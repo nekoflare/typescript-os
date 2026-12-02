@@ -2,7 +2,8 @@
 // rules (comments, strings and escapes as CSS Syntax has them; @media and
 // @supports taken in, @import followed by ./load, other at-rules skipped),
 // selectors matched against parse5's tree, and the cascade: what applies to
-// an element, by specificity and order, !important last. Rules are kept in
+// an element (or its ::before and ::after), by specificity and order,
+// !important last. Rules are kept in
 // buckets by the id, class or tag their selector ends in, so an element is
 // only tried against those that could match it. Media queries are
 // evaluated against the window's width when the page is laid out.
@@ -11,8 +12,15 @@ import { count, now, span } from "./perf";
 
 type Element = DefaultTreeAdapterTypes.Element;
 
-/** A declaration; `lower` is its value in lower case, `vars` whether it has var()s (then both are worked out again for each element). */
-export type Decl = { prop: string; value: string; important: boolean; lower: string; vars: boolean };
+/**
+ * A declaration; `lower` is its value in lower case, `vars` whether it has
+ * var()s (then both are worked out again for each element), `base` the
+ * address its url()s are relative to (null: the page's).
+ */
+export type Decl = { prop: string; value: string; important: boolean; lower: string; vars: boolean; base: string | null };
+
+/** The pseudo-elements rules can be for ("": the element itself). */
+export type PseudoElement = "" | "before" | "after";
 
 // ---- Text ----
 
@@ -106,7 +114,7 @@ function splitTop(s: string, sep: string): string[] {
 }
 
 /** CSS escapes (\41, \:) undone. */
-function unescape(s: string): string {
+export function unescape(s: string): string {
   if (!s.includes("\\")) return s;
   return s.replace(/\\([0-9a-fA-F]{1,6}\s?|[^\n])/g, (_, e: string) => {
     if (/^[0-9a-fA-F]/.test(e)) {
@@ -142,7 +150,7 @@ export function parseDecls(block: string): Decl[] {
       important = true;
       value = value.slice(0, imp.index).trim();
     }
-    out.push({ prop: prop.startsWith("--") ? prop : prop.toLowerCase(), value, important, lower: value.toLowerCase(), vars: value.includes("var(") });
+    out.push({ prop: prop.startsWith("--") ? prop : prop.toLowerCase(), value, important, lower: value.toLowerCase(), vars: value.includes("var("), base: null });
   }
   return out;
 }
@@ -154,10 +162,12 @@ type Pseudo =
   | { k: "nth"; a: number; b: number; ofType: boolean; last: boolean }
   | { k: "not" | "is"; list: Complex[] }
   | { k: "first-child" | "last-child" | "only-child" | "first-of-type" | "last-of-type" | "only-of-type" | "root" | "empty" | "link" | "checked" | "disabled" | "enabled" | "never" | "any" };
-type Compound = { tag: string | null; id: string | null; classes: string[]; attrs: Attr[]; pseudos: Pseudo[] };
+/** `pe`: the pseudo-element it ends in (::before, ::after). */
+type Compound = { tag: string | null; id: string | null; classes: string[]; attrs: Attr[]; pseudos: Pseudo[]; pe: PseudoElement };
 /** Compounds from the right, each with the combinator to the one left of it. */
 /** `need`: the ancestor filter's bits the tags, ids and classes its ancestors must have set (see bloomOf). */
-type Complex = { parts: { c: Compound; comb: string }[]; spec: number; need: number[] };
+/** `pe`: the pseudo-element it selects ("": the element). */
+type Complex = { parts: { c: Compound; comb: string }[]; spec: number; need: number[]; pe: PseudoElement };
 
 /** Pseudo-classes that are states we never have (hover, focus, ...), and those of forms we treat as always so. */
 const NEVER = new Set([
@@ -192,7 +202,7 @@ function parseNth(s: string): [number, number] {
 }
 
 function parseCompound(s: string, i: number): [Compound, number] {
-  const c: Compound = { tag: null, id: null, classes: [], attrs: [], pseudos: [] };
+  const c: Compound = { tag: null, id: null, classes: [], attrs: [], pseudos: [], pe: "" };
   const start = i;
   const first = s.charCodeAt(i);
   if (first === 42) i++;
@@ -222,10 +232,13 @@ function parseCompound(s: string, i: number): [Compound, number] {
       i = close + 1;
     } else if (ch === ":") {
       if (s[i + 1] === ":") {
-        // Pseudo-elements: nothing we make (no generated content).
-        let [, j] = ident(s, i + 2);
+        // Pseudo-elements: ::before and ::after are made; the rest never are.
+        const [pname, j0] = ident(s, i + 2);
+        let j = j0;
         if (s[j] === "(") j = scanTo(s, j + 1, ")") + 1;
-        c.pseudos.push({ k: "never" });
+        const pe = pname.toLowerCase();
+        if ((pe === "before" || pe === "after") && c.pe === "") c.pe = pe;
+        else c.pseudos.push({ k: "never" });
         i = j;
         continue;
       }
@@ -301,6 +314,9 @@ function parseCompound(s: string, i: number): [Compound, number] {
         // CSS 2's pseudo-elements, written with one colon.
         case "before":
         case "after":
+          if (c.pe === "") c.pe = name;
+          else c.pseudos.push({ k: "never" });
+          break;
         case "first-line":
         case "first-letter":
           c.pseudos.push({ k: "never" });
@@ -327,6 +343,7 @@ function specOf(c: Compound): number {
       t += m % 1e3;
     } else if (p.k !== "never") b++;
   }
+  if (c.pe !== "") t++;
   return a * 1e6 + b * 1e3 + t;
 }
 
@@ -366,7 +383,9 @@ function parseComplex(s: string): Complex {
     if (c.id !== null) need.push(hashKey("#" + c.id));
     for (const k of c.classes) need.push(hashKey("." + k));
   }
-  return { parts, spec: seq.reduce((s2, p) => s2 + specOf(p.c), 0), need };
+  // A pseudo-element only at the end.
+  for (let k = 0; k < seq.length - 1; k++) if (seq[k].c.pe !== "") throw new Bad();
+  return { parts, spec: seq.reduce((s2, p) => s2 + specOf(p.c), 0), need, pe: seq[seq.length - 1].c.pe };
 }
 
 /** A selector list; with `forgiving` (:is, :where) the ones that don't parse are left out. */
@@ -374,7 +393,10 @@ function parseList(s: string, forgiving = false): Complex[] {
   const out: Complex[] = [];
   for (const part of splitTop(s, ",")) {
     try {
-      out.push(parseComplex(part));
+      const x = parseComplex(part);
+      // Inside :is() and :not(), a pseudo-element matches nothing.
+      if (forgiving && x.pe !== "") continue;
+      out.push(x);
     } catch (e) {
       if (!forgiving || !(e instanceof Bad)) throw e;
     }
@@ -745,6 +767,7 @@ export class StyleSheets {
       }
       const decls = parseDecls(body);
       if (decls.length === 0) continue;
+      for (const d of decls) if (d.lower.includes("url(")) d.base = base;
       for (const sel of sels) this.rules.push({ sel, decls, order: this.rules.length, media });
     }
   }
@@ -764,37 +787,30 @@ export class StyleSheets {
   }
 }
 
-/** The rules that hold at one width, in buckets, and what they gave each element. */
-export class Cascade {
+/** Rules in buckets by the id, class or tag their selector ends in. */
+class Buckets {
   private byId = new Map<string, Rule[]>();
   private byClass = new Map<string, Rule[]>();
   private byTag = new Map<string, Rule[]>();
   private rest: Rule[] = [];
-  private matched = new WeakMap<Element, Matched>();
+  size = 0;
 
-  constructor(rules: Rule[]) {
-    const put = (m: Map<string, Rule[]>, k: string, r: Rule) => {
+  add(r: Rule): void {
+    const put = (m: Map<string, Rule[]>, k: string) => {
       const l = m.get(k);
       if (l === undefined) m.set(k, [r]);
       else l.push(r);
     };
-    for (const r of rules) {
-      const c = r.sel.parts[0].c;
-      if (c.id !== null) put(this.byId, c.id, r);
-      else if (c.classes.length > 0) put(this.byClass, c.classes[0], r);
-      else if (c.tag !== null) put(this.byTag, c.tag, r);
-      else this.rest.push(r);
-    }
+    const c = r.sel.parts[0].c;
+    if (c.id !== null) put(this.byId, c.id);
+    else if (c.classes.length > 0) put(this.byClass, c.classes[0]);
+    else if (c.tag !== null) put(this.byTag, c.tag);
+    else this.rest.push(r);
+    this.size++;
   }
 
-  /** The declarations that apply to `el`, in the order they're to be applied (by specificity and order): the normal ones and the !important ones. */
-  declsFor(el: Element): Matched {
-    const hit = this.matched.get(el);
-    if (hit !== undefined) {
-      count("match cached");
-      return hit;
-    }
-    const t0 = now();
+  /** The declarations of the rules that match `el`, by specificity and order: the normal ones and the !important ones. */
+  match(el: Element): Matched {
     const found: Rule[] = [];
     let tried = 0;
     let filtered = 0;
@@ -821,8 +837,43 @@ export class Cascade {
     const normal: Decl[] = [];
     const important: Decl[] = [];
     for (const r of found) for (const d of r.decls) (d.important ? important : normal).push(d);
-    const out = { normal, important };
-    this.matched.set(el, out);
+    return { normal, important };
+  }
+}
+
+const NOTHING: Matched = { normal: [], important: [] };
+
+/** The rules that hold at one width, in buckets, and what they gave each element (and its ::before and ::after). */
+export class Cascade {
+  private own = new Buckets();
+  private before = new Buckets();
+  private after = new Buckets();
+  private matched = new WeakMap<Element, Matched>();
+  private matchedBefore = new WeakMap<Element, Matched>();
+  private matchedAfter = new WeakMap<Element, Matched>();
+
+  constructor(rules: Rule[]) {
+    for (const r of rules) (r.sel.pe === "before" ? this.before : r.sel.pe === "after" ? this.after : this.own).add(r);
+  }
+
+  /** Whether any rule is for pseudo-element `pe`. */
+  has(pe: PseudoElement): boolean {
+    return (pe === "before" ? this.before : pe === "after" ? this.after : this.own).size > 0;
+  }
+
+  /** The declarations that apply to `el` (or its pseudo-element `pe`), in the order they're to be applied (by specificity and order): the normal ones and the !important ones. */
+  declsFor(el: Element, pe: PseudoElement = ""): Matched {
+    const buckets = pe === "before" ? this.before : pe === "after" ? this.after : this.own;
+    if (buckets.size === 0) return NOTHING;
+    const cache = pe === "before" ? this.matchedBefore : pe === "after" ? this.matchedAfter : this.matched;
+    const hit = cache.get(el);
+    if (hit !== undefined) {
+      count("match cached");
+      return hit;
+    }
+    const t0 = now();
+    const out = buckets.match(el);
+    cache.set(el, out);
     span("match", t0);
     return out;
   }

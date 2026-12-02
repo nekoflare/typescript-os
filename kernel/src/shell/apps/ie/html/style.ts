@@ -5,10 +5,12 @@
 // `style` attribute, !important ones last. Boxes are as IE 5.5 has them: a
 // width or height is the border box's (padding and border in it) unless
 // `box-sizing: content-box` says otherwise, and a height is only the least
-// the box is. Colors are parsed by color-string.
+// the box is (but for one that clips what overflows it). ::before and
+// ::after are looks of their own, with their content's text. Colors are
+// parsed by color-string.
 import colorString from "color-string";
 import type { FontFamily } from "../../../../fb";
-import { parseDecls } from "./css";
+import { parseDecls, unescape } from "./css";
 import type { Cascade, Decl } from "./css";
 import { now, span } from "./perf";
 import type { DefaultTreeAdapterTypes } from "parse5";
@@ -22,6 +24,12 @@ export type Align = "left" | "center" | "right";
 export type Len = { v: number; pct: boolean };
 /** Top, right, bottom, left. */
 export type Sides<T> = [T, T, T, T];
+export type Position = "static" | "relative" | "absolute" | "fixed";
+/** A linear gradient: which way it goes (degrees, CSS's: 180 is down) and its stops (where along it, 0 to 1; null: spread evenly). */
+export type Gradient = { angle: number; stops: { color: number; at: number | null }[] };
+/** A background picture's address as the page gave it, and what it's relative to (null: the page). */
+export type BgImage = { url: string; base: string | null };
+export type Repeat = "repeat" | "repeat-x" | "repeat-y" | "no-repeat";
 
 /** An element's computed look. The first group is inherited. */
 export type Css = {
@@ -43,9 +51,22 @@ export type Css = {
   lists: number;
   /** Custom properties (--name), for var(). */
   vars: Record<string, string> | null;
+  /** null: normal (the font's own); else pixels, or a factor of the font size (`factor`, which is what's inherited then). */
+  lineHeight: { v: number; factor: boolean } | null;
+  /** The first line's indent. */
+  indent: Len;
+  letterSpacing: number;
+  wordSpacing: number;
+  transform: "none" | "uppercase" | "lowercase" | "capitalize";
+  visible: boolean;
   /** Not inherited. */
   display: Display;
   background: number | null;
+  bgImage: BgImage | null;
+  bgRepeat: Repeat;
+  /** Where the picture's top left is: x and y (a percentage is of the room the box has beyond the picture). */
+  bgPos: [Len, Len];
+  gradient: Gradient | null;
   marginTop: number;
   marginBottom: number;
   marginLeft: number;
@@ -72,13 +93,29 @@ export type Css = {
   overflow: boolean;
   /** A table's border-collapse: collapse (no spacing between its cells). */
   collapse: boolean;
+  /** What overflows it is cut off (overflow: hidden, auto, scroll, clip). */
+  clips: boolean;
+  position: Position;
+  /** top, right, bottom, left (null: auto). */
+  inset: Sides<Len | null>;
+  /** vertical-align: "" (baseline, as nobody said otherwise), a keyword, or "length" (`valignLen`, up). */
+  valign: string;
+  valignLen: Len | null;
+  /** ::before's and ::after's content: the value as CSS gave it, then its text. */
+  content: string | null;
 };
 
+type BoxProps = "display" | "background" | "bgImage" | "bgRepeat" | "bgPos" | "gradient" | "marginTop" | "marginBottom" | "marginLeft" | "marginRight" | "autoLeft" | "autoRight" | "padding" | "borderWidth" | "borderStyle" | "borderColor" | "borderSet" | "width" | "height" | "minWidth" | "maxWidth" | "minHeight" | "contentBox" | "float" | "clear" | "overflow" | "collapse" | "clips" | "position" | "inset" | "valign" | "valignLen" | "content";
+
 /** What isn't inherited, as each element starts. */
-function boxDefaults(): Pick<Css, "display" | "background" | "marginTop" | "marginBottom" | "marginLeft" | "marginRight" | "autoLeft" | "autoRight" | "padding" | "borderWidth" | "borderStyle" | "borderColor" | "borderSet" | "width" | "height" | "minWidth" | "maxWidth" | "minHeight" | "contentBox" | "float" | "clear" | "overflow" | "collapse"> {
+function boxDefaults(): Pick<Css, BoxProps> {
   return {
     display: "inline",
     background: null,
+    bgImage: null,
+    bgRepeat: "repeat",
+    bgPos: [ZERO, ZERO],
+    gradient: null,
     marginTop: 0,
     marginBottom: 0,
     marginLeft: 0,
@@ -100,8 +137,16 @@ function boxDefaults(): Pick<Css, "display" | "background" | "marginTop" | "marg
     clear: "none",
     overflow: false,
     collapse: false,
+    clips: false,
+    position: "static",
+    inset: [null, null, null, null],
+    valign: "",
+    valignLen: null,
+    content: null,
   };
 }
+
+const ZERO: Len = { v: 0, pct: false };
 
 /** A border's width as it's drawn (none and hidden have none). */
 export function borderOf(css: Css): Sides<number> {
@@ -136,6 +181,12 @@ export function rootCss(colors: PageColors): Css {
     listStyle: "disc",
     lists: 0,
     vars: null,
+    lineHeight: null,
+    indent: ZERO,
+    letterSpacing: 0,
+    wordSpacing: 0,
+    transform: "none",
+    visible: true,
     ...boxDefaults(),
     display: "block",
   };
@@ -281,11 +332,224 @@ const wordLists = new Map<string, string[]>();
 function words(v: string): string[] {
   let w = wordLists.get(v);
   if (w === undefined) {
-    w = v.split(/\s+(?![^(]*\))/).filter((x) => x !== "");
+    w = splitWords(v);
     if (wordLists.size > 4000) wordLists.clear();
     wordLists.set(v, w);
   }
   return w;
+}
+
+/** `v` split at white space (or `sep`) outside parentheses and strings. */
+function splitWords(v: string, sep = ""): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let quote = "";
+  let from = 0;
+  for (let i = 0; i <= v.length; i++) {
+    const c = i < v.length ? v[i] : "";
+    if (quote !== "") {
+      if (c === "\\") i++;
+      else if (c === quote) quote = "";
+      continue;
+    }
+    if (c === '"' || c === "'") quote = c;
+    else if (c === "(") depth++;
+    else if (c === ")") depth = Math.max(0, depth - 1);
+    else if (c === "" || (depth === 0 && (sep === "" ? c === " " || c === "\t" || c === "\n" || c === "\r" || c === "\f" : c === sep))) {
+      const w = v.slice(from, i).trim();
+      if (w !== "" || sep !== "") out.push(w);
+      from = i + 1;
+    }
+  }
+  return out;
+}
+
+/** A length or percentage that may be negative (offsets, indents); undefined if it isn't one, null for auto. */
+function offsetLen(value: string, em: number): Len | null | undefined {
+  const lower = value.toLowerCase();
+  if (lower === "auto") return null;
+  const pct = /^\s*(-?[0-9]*\.?[0-9]+)%\s*$/.exec(value);
+  if (pct !== null) return { v: Number(pct[1]), pct: true };
+  const n = parseLength(value, em, 0);
+  return n === null ? undefined : { v: n, pct: false };
+}
+
+/** line-height's value (undefined if it isn't one). */
+function lineHeightOf(value: string, size: number): Css["lineHeight"] | undefined {
+  const lower = value.trim().toLowerCase();
+  if (lower === "normal") return null;
+  if (/^[0-9]*\.?[0-9]+$/.test(lower)) return { v: Number(lower), factor: true };
+  const n = parseLength(lower, size, size);
+  return n === null || n < 0 ? undefined : { v: n, factor: false };
+}
+
+/** A gradient (linear-gradient(...) and its prefixed and repeating forms); null if it isn't one we draw. */
+function gradientOf(value: string): Gradient | null {
+  const m = /^(-webkit-|-moz-|-o-|-ms-)?(?:repeating-)?linear-gradient\((.*)\)$/i.exec(value.trim());
+  if (m === null) return null;
+  const args = splitWords(m[2], ",");
+  if (args.length === 0) return null;
+  let angle = 180;
+  const first = args[0].trim().toLowerCase();
+  const SIDE: Record<string, number> = { top: 0, right: 90, bottom: 180, left: 270 };
+  const deg = /^(-?[0-9]*\.?[0-9]+)(deg|turn|rad|grad)$/.exec(first);
+  if (deg !== null) {
+    const n = Number(deg[1]);
+    angle = deg[2] === "turn" ? n * 360 : deg[2] === "rad" ? (n * 180) / Math.PI : deg[2] === "grad" ? n * 0.9 : n;
+    // The old prefixed syntax counted angles from the right, anticlockwise.
+    if (m[1] !== undefined) angle = 90 - angle;
+    args.shift();
+  } else {
+    const sides = (first.startsWith("to ") ? first.slice(3) : first).split(/\s+/);
+    if (sides.length > 0 && sides.every((w) => w in SIDE)) {
+      // "to bottom right" is between them; the prefixed "top" is where it starts.
+      let a = sides.length === 2 ? (SIDE[sides[0]] + SIDE[sides[1]] + (sides.includes("top") && sides.includes("left") ? 360 : 0)) / 2 : SIDE[sides[0]];
+      if (!first.startsWith("to ")) a += 180;
+      angle = a;
+      args.shift();
+    }
+  }
+  const stops: Gradient["stops"] = [];
+  for (const a of args) {
+    const ws = splitWords(a);
+    if (ws.length === 0) continue;
+    const color = parseColor(ws[0]);
+    // A stop we can't draw (transparent: no alpha here) is left out.
+    if (color === null) continue;
+    const at = ws.length > 1 && /%$/.test(ws[1]) ? Number(ws[1].slice(0, -1)) / 100 : null;
+    stops.push({ color, at: at === null || Number.isNaN(at) ? null : at });
+  }
+  if (stops.length === 0) return null;
+  return { angle: ((angle % 360) + 360) % 360, stops };
+}
+
+/** The first color a gradient of any kind has (what it's drawn as when it can't be drawn as one). */
+function gradientColor(value: string): number | null {
+  const m = /gradient\((.*)\)$/i.exec(value.trim());
+  if (m === null) return null;
+  for (const a of splitWords(m[1], ",")) {
+    const c = parseColor(splitWords(a)[0] ?? "");
+    if (c !== null) return c;
+  }
+  return null;
+}
+
+/** background-position's words: x and y. */
+function bgPosOf(ws: string[], em: number): [Len, Len] | null {
+  const KW: Record<string, number> = { left: 0, top: 0, center: 50, right: 100, bottom: 100 };
+  const vals: { l: Len; kw: string }[] = [];
+  for (const w of ws) {
+    const lower = w.toLowerCase();
+    if (lower in KW) vals.push({ l: { v: KW[lower], pct: true }, kw: lower });
+    else {
+      const l = offsetLen(w, em);
+      if (l === undefined || l === null) return null;
+      vals.push({ l, kw: "" });
+    }
+  }
+  if (vals.length === 0) return null;
+  if (vals.length === 1) {
+    // One word: the other is center ("top" is center top).
+    const v = vals[0];
+    return v.kw === "top" || v.kw === "bottom" ? [{ v: 50, pct: true }, v.l] : [v.l, { v: 50, pct: true }];
+  }
+  // Two (the 3 and 4 value forms' offsets are left out): y first if it says so.
+  const [a, b] = vals;
+  if (a.kw === "top" || a.kw === "bottom" || b.kw === "left" || b.kw === "right") return [b.l, a.l];
+  return [a.l, b.l];
+}
+
+const REPEATS = new Set(["repeat", "repeat-x", "repeat-y", "no-repeat", "space", "round"]);
+
+/** background-repeat's words. */
+function repeatOf(ws: string[]): Repeat {
+  if (ws.length === 1) return ws[0] === "space" || ws[0] === "round" ? "repeat" : (ws[0] as Repeat);
+  const x = ws[0] !== "no-repeat";
+  const y = ws[1] !== "no-repeat";
+  return x && y ? "repeat" : x ? "repeat-x" : y ? "repeat-y" : "no-repeat";
+}
+
+/** A url(...)'s address. */
+function urlOf(w: string): string | null {
+  const m = /^url\(\s*(["']?)(.*?)\1\s*\)$/is.exec(w.trim());
+  return m === null ? null : unescape(m[2]);
+}
+
+/** One background layer's image: a picture or a gradient (the background color, if it's a gradient that can't be drawn). */
+function bgImage(css: Css, w: string, base: string | null): boolean {
+  const url = urlOf(w);
+  if (url !== null) {
+    css.bgImage = url === "" ? null : { url, base };
+    return true;
+  }
+  if (/gradient\(/i.test(w)) {
+    css.gradient = gradientOf(w);
+    if (css.gradient === null) {
+      const c = gradientColor(w);
+      if (c !== null && css.background === null) css.background = c;
+    }
+    return true;
+  }
+  return false;
+}
+
+/** The `background` shorthand: every layer's picture, repeat and position, and the last layer's color (what it doesn't say goes back to none). */
+function backgroundShorthand(css: Css, value: string, base: string | null): void {
+  css.background = null;
+  css.bgImage = null;
+  css.gradient = null;
+  css.bgRepeat = "repeat";
+  css.bgPos = [ZERO, ZERO];
+  const layers = splitWords(value, ",");
+  // The first layer that has a picture is the one drawn (the others are under it).
+  let picked = false;
+  layers.forEach((layer, k) => {
+    const last = k === layers.length - 1;
+    const ws = splitWords(layer);
+    const slash = ws.indexOf("/");
+    const before = slash < 0 ? ws : ws.slice(0, slash);
+    const pos: string[] = [];
+    const reps: string[] = [];
+    let image = false;
+    for (const w of before.flatMap((x) => (x.includes("/") && !x.startsWith("url(") ? x.split("/").slice(0, 1) : [x]))) {
+      const lower = w.toLowerCase();
+      if (/^(url\(|.*gradient\()/i.test(w)) {
+        if (!picked) image = bgImage(css, w, base);
+      } else if (REPEATS.has(lower)) reps.push(lower);
+      else if (/^(left|right|top|bottom|center)$/.test(lower) || /^-?[0-9.]/.test(lower)) pos.push(w);
+      else if (last && lower !== "none") {
+        const c = parseColor(w);
+        if (c !== null) css.background = c;
+      }
+    }
+    if (image && !picked) {
+      picked = true;
+      if (reps.length > 0) css.bgRepeat = repeatOf(reps);
+      const p = bgPosOf(pos, css.size);
+      if (p !== null) css.bgPos = p;
+    }
+  });
+}
+
+/** ::before's or ::after's content as text (null: none, so there's no box). */
+function contentText(value: string, el: Element): string | null {
+  const lower = value.trim().toLowerCase();
+  if (lower === "none" || lower === "normal" || lower === "") return null;
+  let out = "";
+  for (const w of splitWords(value)) {
+    const q = w[0];
+    if (q === '"' || q === "'") out += unescape(w.slice(1, w.endsWith(q) && w.length > 1 ? -1 : undefined));
+    else {
+      const a = /^attr\(\s*([-\w]+)\s*\)$/i.exec(w);
+      if (a !== null) out += attr(el, a[1].toLowerCase()) ?? "";
+      else if (/^open-quote$/i.test(w)) out += "\u201c";
+      else if (/^close-quote$/i.test(w)) out += "\u201d";
+      else if (/^(no-open-quote|no-close-quote)$/i.test(w)) out += "";
+      // counter(), url() and the rest give nothing.
+    }
+  }
+  // Icon fonts' characters (the private use areas) aren't anything in our fonts.
+  return out.replace(/[\ue000-\uf8ff]|[\udb80-\udbff][\udc00-\udfff]/g, "");
 }
 
 /** 1 to 4 values for the four sides, as margin and padding take them. */
@@ -340,19 +604,19 @@ function applyDecls(css: Css, decls: Decl[], parent: Css): void {
   for (let k = 0; k < decls.length; k++) {
     const d = decls[k];
     if (d.prop.charCodeAt(0) === 45 && d.prop.charCodeAt(1) === 45) continue;
-    if (!d.vars) applyDecl(css, d.prop, d.value, d.lower, parent);
+    if (!d.vars) applyDecl(css, d.prop, d.value, d.lower, parent, d.base);
     else {
       const sub = substitute(d.value, css.vars);
       if (sub !== null) {
         const v = sub.trim();
-        applyDecl(css, d.prop, v, v.toLowerCase(), parent);
+        applyDecl(css, d.prop, v, v.toLowerCase(), parent, d.base);
       }
     }
   }
 }
 
-/** Applies one property: `value`, and it in lower case. */
-function applyDecl(css: Css, prop: string, value: string, lower: string, parent: Css): void {
+/** Applies one property: `value`, and it in lower case (its url()s relative to `base`). */
+function applyDecl(css: Css, prop: string, value: string, lower: string, parent: Css, base: string | null): void {
   if (lower === "inherit") {
     inherit(css, prop, parent);
     return;
@@ -365,23 +629,28 @@ function applyDecl(css: Css, prop: string, value: string, lower: string, parent:
       if (c !== null) css.color = c;
       break;
     }
-    case "background-color":
-    case "background": {
-      // `background` takes the first word that is a color; none (only a picture, `none`) is none.
-      if (prop === "background" && /^(none|transparent)$/.test(lower)) {
-        css.background = null;
-        break;
-      }
-      let found: number | null = null;
-      for (const w of prop === "background" ? words(value) : [value]) {
-        const c = parseColor(w);
-        if (c !== null) {
-          found = c;
-          break;
-        }
-      }
-      if (found !== null) css.background = found;
-      else if (prop === "background-color" ? lower === "transparent" : !/url\(|gradient\(/.test(lower)) css.background = null;
+    case "background-color": {
+      const c = parseColor(value);
+      if (c !== null) css.background = c;
+      else if (lower === "transparent") css.background = null;
+      break;
+    }
+    case "background":
+      backgroundShorthand(css, value, base);
+      break;
+    case "background-image":
+      css.bgImage = null;
+      css.gradient = null;
+      bgImage(css, splitWords(value, ",")[0] ?? "", base);
+      break;
+    case "background-repeat": {
+      const ws = words(lower);
+      if (ws.length > 0 && ws.length <= 2 && ws.every((w) => REPEATS.has(w))) css.bgRepeat = repeatOf(ws);
+      break;
+    }
+    case "background-position": {
+      const p = bgPosOf(words(splitWords(value, ",")[0] ?? ""), css.size);
+      if (p !== null) css.bgPos = p;
       break;
     }
     case "font-weight":
@@ -407,14 +676,15 @@ function applyDecl(css: Css, prop: string, value: string, lower: string, parent:
     }
     case "font": {
       // The size and the family, as "bold 12px Verdana, sans-serif" has them; what it doesn't say goes back to normal.
-      const m = /(?:^|\s)([0-9.]+(?:px|pt|em|rem|%)|xx-small|x-small|small|medium|large|x-large|xx-large)(?:\/\S+)?\s+(.+)$/.exec(lower);
+      const m = /(?:^|\s)([0-9.]+(?:px|pt|em|rem|%)|xx-small|x-small|small|medium|large|x-large|xx-large)(?:\s*\/\s*(\S+))?\s+(.+)$/.exec(lower);
       if (m === null) break;
       if (m[1] in KEYWORD_SIZES) css.size = KEYWORD_SIZES[m[1]];
       else {
         const n = parseLength(m[1], parent.size, parent.size);
         if (n !== null && n > 0) css.size = Math.max(6, Math.min(96, Math.round(n)));
       }
-      const f = familyOf(m[2]);
+      css.lineHeight = m[2] === undefined ? null : lineHeightOf(m[2], css.size) ?? null;
+      const f = familyOf(m[3]);
       if (f !== null) css.family = f;
       const before = lower.slice(0, m.index + 1);
       css.bold = /\b(bold|bolder|[6-9]00)\b/.test(before);
@@ -430,6 +700,66 @@ function applyDecl(css: Css, prop: string, value: string, lower: string, parent:
     case "text-decoration-line":
       css.underline = lower.includes("underline");
       css.strike = lower.includes("line-through");
+      break;
+    case "line-height": {
+      const l = lineHeightOf(value, css.size);
+      if (l !== undefined) css.lineHeight = l;
+      break;
+    }
+    case "text-indent": {
+      const l = offsetLen(value, css.size);
+      if (l !== undefined && l !== null) css.indent = l;
+      break;
+    }
+    case "letter-spacing":
+    case "word-spacing": {
+      const n = lower === "normal" ? 0 : parseLength(value, css.size, 0);
+      if (n === null) break;
+      if (prop === "letter-spacing") css.letterSpacing = n;
+      else css.wordSpacing = n;
+      break;
+    }
+    case "text-transform":
+      if (lower === "none" || lower === "uppercase" || lower === "lowercase" || lower === "capitalize") css.transform = lower;
+      break;
+    case "visibility":
+      if (lower === "visible") css.visible = true;
+      else if (lower === "hidden" || lower === "collapse") css.visible = false;
+      break;
+    case "position":
+      if (lower === "static" || lower === "relative" || lower === "absolute" || lower === "fixed") css.position = lower;
+      else if (lower === "sticky" || lower === "-webkit-sticky") css.position = "static";
+      break;
+    case "top":
+    case "right":
+    case "bottom":
+    case "left": {
+      const l = offsetLen(value, css.size);
+      if (l !== undefined) css.inset[sideOf(prop)] = l;
+      break;
+    }
+    case "inset": {
+      const sides = fourSides(words(value).map((w) => {
+        const l = offsetLen(w, css.size);
+        return l === undefined ? null : { l };
+      }));
+      if (sides !== null) css.inset = sides.map((x) => x.l) as Sides<Len | null>;
+      break;
+    }
+    case "vertical-align":
+      if (/^(baseline|sub|super|top|middle|bottom|text-top|text-bottom)$/.test(lower)) {
+        css.valign = lower;
+        css.valignLen = null;
+      } else {
+        const l = offsetLen(value, css.size);
+        if (l !== undefined && l !== null) {
+          css.valign = "length";
+          css.valignLen = l;
+        }
+      }
+      break;
+    case "content":
+      css.content = value;
       break;
     case "white-space":
       css.pre = lower === "pre" || lower === "pre-wrap" || lower === "break-spaces";
@@ -569,9 +899,14 @@ function applyDecl(css: Css, prop: string, value: string, lower: string, parent:
       break;
     case "overflow":
     case "overflow-x":
-    case "overflow-y":
-      css.overflow = lower.split(/\s+/).some((w) => w !== "visible" && w !== "clip");
+    case "overflow-y": {
+      const ws = lower.split(/\s+/);
+      css.overflow = ws.some((w) => w !== "visible" && w !== "clip");
+      const clips = ws.some((w) => w === "hidden" || w === "auto" || w === "scroll" || w === "clip" || w === "overlay");
+      // One axis that's visible leaves what the other said.
+      if (prop === "overflow" || clips) css.clips = clips;
       break;
+    }
   }
 }
 
@@ -596,6 +931,12 @@ function inherit(css: Css, prop: string, parent: Css): void {
       break;
     case "font-size":
       css.size = parent.size;
+      break;
+    case "line-height":
+      css.lineHeight = parent.lineHeight;
+      break;
+    case "visibility":
+      css.visible = parent.visible;
       break;
     case "font":
       css.bold = parent.bold;
@@ -687,6 +1028,7 @@ export function computeCss(el: Element, parent: Css, colors: PageColors, cascade
     case "sub":
     case "sup":
       css.size = Math.max(9, Math.round(parent.size / 1.2));
+      if (tag !== "small") css.valign = tag === "sub" ? "sub" : "super";
       break;
     case "nobr":
       css.nowrap = true;
@@ -811,13 +1153,35 @@ export function computeCss(el: Element, parent: Css, colors: PageColors, cascade
     applyDecls(css, groups[2], parent);
     applyDecls(css, groups[3], parent);
   }
-  // Floats are blocks.
-  if (css.float !== "none" && (css.display === "inline" || css.display === "list-item")) css.display = "block";
+  boxFixups(css);
   // What's cut to a box of a pixel or none (the "visually hidden" text of screen readers) shows nothing.
   const tiny = (l: Len | null) => l !== null && !l.pct && l.v <= 1;
   if (css.overflow && (tiny(css.width) || tiny(css.height))) css.display = "none";
   span("computeCss (with match)", t0);
   return css;
+}
+
+/** What follows from the rest: floats and what's positioned out of the flow are blocks. */
+function boxFixups(css: Css): void {
+  if (css.position === "absolute" || css.position === "fixed") css.float = "none";
+  if ((css.float !== "none" || css.position === "absolute" || css.position === "fixed") && (css.display === "inline" || css.display === "list-item")) css.display = "block";
+}
+
+/** The look of `el`'s ::before or ::after (`el` in `css`), with its text as `content`; null if it has none. */
+export function computePseudo(el: Element, pe: "before" | "after", css: Css, cascade: Cascade | null): Css | null {
+  if (cascade === null || !cascade.has(pe)) return null;
+  const m = cascade.declsFor(el, pe);
+  if (m.normal.length === 0 && m.important.length === 0) return null;
+  const p: Css = { ...css, ...boxDefaults() };
+  customProps(p, [m.normal, m.important]);
+  applyDecls(p, m.normal, css);
+  applyDecls(p, m.important, css);
+  if (p.content === null) return null;
+  const text = contentText(p.content, el);
+  if (text === null) return null;
+  p.content = text;
+  boxFixups(p);
+  return p;
 }
 
 const inlineCache = new Map<string, Decl[]>();

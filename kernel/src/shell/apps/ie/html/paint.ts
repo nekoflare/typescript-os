@@ -1,15 +1,18 @@
 // Paints the part of a laid-out page (./layout's display list) that shows
-// through the window, into a surface: text, backgrounds, CSS borders, IE's
+// through the window, into a surface, each item cut to its clip: text,
+// backgrounds (colors, linear gradients a row or column at a time, and
+// pictures, repeated as they say), CSS borders, IE's
 // 3D table edges, the pictures (scaled to the size the page gives, nearest
 // pixel, as IE 5.5 did) or IE's placeholder for one still coming or broken,
 // and form controls as Windows 2000 draws them.
-import { fill, font, image, target, text, textWidth } from "../../../../fb";
+import { clip, fill, font, image, target, text, textWidth } from "../../../../fb";
 import type { Surface } from "../../../../fb";
 import { metrics } from "../../../../text";
 import { FONT } from "../../paint/widgets";
 import { whole } from "../art";
 import type { FormState } from "./form";
-import type { Item, Laid } from "./layout";
+import type { Clip, Item, Laid } from "./layout";
+import { lenPx } from "./style";
 import { discard, now, report, span } from "./perf";
 import type { Element } from "./style";
 
@@ -22,7 +25,7 @@ const PIXEL = font("pixel", false, false);
 /** A check box's mark. */
 const CHECK = ["......k", ".....kk", "k...kkk", "kk.kkk.", "kkkkk..", ".kkk...", "..k...."];
 
-/** The pictures, scaled: `src` at w x h (null while it's coming, "error" if it can't). */
+/** The pictures, scaled: `src` at w x h (w < 0: as it is; null while it's coming, "error" if it can't). */
 export type Pictures = (src: string, w: number, h: number) => Surface | "error" | null;
 
 /** A select's list, dropped down: where (on the page), its rows, the first one shown and the one under the pointer. */
@@ -259,6 +262,88 @@ function border(it: Extract<Item, { t: "border" }>, y: number): void {
   for (const [o, n, c] of bands(1, r)) side(x + w - r + o, y + t, n, h - t - b, c, plain(1), false);
 }
 
+/** `stops` placed: where each is along the gradient (0 to 1), those that didn't say spread evenly between those that did. */
+function placeStops(stops: { color: number; at: number | null }[]): { color: number; at: number }[] {
+  const at = stops.map((s) => s.at);
+  if (at[0] === null) at[0] = 0;
+  if (at[at.length - 1] === null) at[at.length - 1] = 1;
+  for (let k = 1; k < at.length; k++) {
+    if (at[k] !== null) {
+      at[k] = Math.max(at[k] as number, at[k - 1] as number);
+      continue;
+    }
+    let j = k;
+    while (at[j] === null) j++;
+    const a = at[k - 1] as number;
+    const b = Math.max(a, at[j] as number);
+    for (let m = k; m < j; m++) at[m] = a + ((b - a) * (m - k + 1)) / (j - k + 1);
+  }
+  return stops.map((s, k) => ({ color: s.color, at: at[k] as number }));
+}
+
+/** The color `t` (0 to 1) along stops `st`. */
+function colorAt(st: { color: number; at: number }[], t: number): number {
+  if (t <= st[0].at) return st[0].color;
+  for (let k = 1; k < st.length; k++) {
+    if (t > st[k].at) continue;
+    const a = st[k - 1];
+    const b = st[k];
+    const f = b.at > a.at ? (t - a.at) / (b.at - a.at) : 1;
+    const mix = (sh: number) => Math.round(((a.color >> sh) & 255) + (((b.color >> sh) & 255) - ((a.color >> sh) & 255)) * f);
+    return (mix(16) << 16) | (mix(8) << 8) | mix(0);
+  }
+  return st[st.length - 1].color;
+}
+
+/** A linear gradient, a row (or a column) at a time: the nearest of down, up, right and left to its angle. Only rows from `y0` to `y1` (what shows). */
+function gradient(it: Extract<Item, { t: "gradient" }>, y: number, y0: number, y1: number): void {
+  const st = placeStops(it.stops);
+  const a = it.angle;
+  const across = (a > 45 && a <= 135) || (a > 225 && a <= 315);
+  const back = (a > 225 && a <= 315) || a <= 45 || a > 315;
+  if (across) {
+    for (let k = 0; k < it.w; k++) {
+      const t = (k + 0.5) / it.w;
+      fill(it.x + k, y, 1, it.h, colorAt(st, back ? 1 - t : t));
+    }
+    return;
+  }
+  const from = Math.max(0, y0 - y);
+  const to = Math.min(it.h, y1 - y);
+  for (let k = from; k < to; k++) {
+    const t = (k + 0.5) / it.h;
+    fill(it.x, y + k, it.w, 1, colorAt(st, back ? 1 - t : t));
+  }
+}
+
+/** A background picture in its box (x, y, w, h), from where `pos` puts it, repeated as it says. */
+function bgImage(it: Extract<Item, { t: "bgimage" }>, y: number, pictures: Pictures, box: Clip): void {
+  const p = pictures(it.src, -1, -1);
+  if (p === null || p === "error" || p.width === 0 || p.height === 0) return;
+  const iw = p.width;
+  const ih = p.height;
+  const ox = it.x + Math.round(lenPx(it.pos[0], it.w - iw) as number);
+  const oy = y + Math.round(lenPx(it.pos[1], it.h - ih) as number);
+  const rx = it.repeat === "repeat" || it.repeat === "repeat-x";
+  const ry = it.repeat === "repeat" || it.repeat === "repeat-y";
+  // Repeated both ways from where it is: tiles from the box's edge on.
+  const x0 = rx ? ox - Math.ceil((ox - it.x) / iw) * iw : ox;
+  const y0 = ry ? oy - Math.ceil((oy - y) / ih) * ih : oy;
+  const w = rx ? it.x + it.w - x0 : iw;
+  const h = ry ? y + it.h - y0 : ih;
+  clip(box.x, box.y, box.w, box.h);
+  image(p, x0, y0, w, h, 1, rx || ry);
+}
+
+/** Text with letter and word spacing: a character at a time. */
+function spaced(it: Extract<Item, { t: "text" }>, y: number): void {
+  let x = it.x;
+  for (const ch of it.text) {
+    text(x, y, ch, it.color, undefined, it.size, it.font);
+    x += textWidth(ch, it.size, it.font) + (it.ls ?? 0) + (ch === " " ? it.ws ?? 0 : 0);
+  }
+}
+
 /** Paints `laid` into `s`, the part `scroll` pixels down the page; the fields as `live` has them. */
 export function paintPage(s: Surface, laid: Laid, scroll: number, pictures: Pictures, live: Live | null = null): void {
   discard();
@@ -268,17 +353,44 @@ export function paintPage(s: Surface, laid: Laid, scroll: number, pictures: Pict
   const top = scroll;
   const bottom = scroll + s.height;
   let drawn = 0;
+  // The clip in force (in the surface's coordinates): set only when it changes.
+  let cut: Clip | null = null;
+  const whole: Clip = { x: 0, y: 0, w: s.width, h: s.height };
   for (const it of laid.items) {
     if (it.y >= bottom || it.y + it.h <= top) continue;
+    const c = it.clip;
+    if (c !== undefined && (c.y >= bottom || c.y + c.h <= top)) continue;
     drawn++;
     const y = it.y - scroll;
+    const want = c === undefined ? null : c;
+    const same = want === cut || (want !== null && cut !== null && want.x === cut.x && want.y === cut.y && want.w === cut.w && want.h === cut.h);
+    if (!same) {
+      if (want === null) clip();
+      else clip(want.x, want.y - scroll, want.w, want.h);
+      cut = want;
+    }
     const ti = now();
     switch (it.t) {
       case "rect":
         fill(it.x, y, it.w, it.h, it.color);
         break;
+      case "gradient":
+        gradient(it, y, Math.max(0, c === undefined ? 0 : c.y - scroll), Math.min(s.height, c === undefined ? s.height : c.y - scroll + c.h));
+        break;
+      case "bgimage": {
+        // Cut to its box, and to its clip.
+        const x0 = Math.max(it.x, c?.x ?? -Infinity);
+        const y0 = Math.max(y, c === undefined ? -Infinity : c.y - scroll);
+        const x1 = Math.min(it.x + it.w, c === undefined ? Infinity : c.x + c.w);
+        const y1 = Math.min(y + it.h, c === undefined ? Infinity : c.y - scroll + c.h);
+        if (x1 > x0 && y1 > y0) bgImage(it, y, pictures, { x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
+        clip();
+        cut = null;
+        break;
+      }
       case "text": {
-        text(it.x, y, it.text, it.color, undefined, it.size, it.font);
+        if (it.ls !== undefined || it.ws !== undefined) spaced(it, y);
+        else text(it.x, y, it.text, it.color, undefined, it.size, it.font);
         const thick = Math.max(1, Math.round(it.size / 16));
         if (it.underline) fill(Math.round(it.x), y + it.base + 1, Math.ceil(it.w), thick, it.color);
         if (it.strike) fill(Math.round(it.x), y + it.base - Math.round(it.base * 0.3), Math.ceil(it.w), thick, it.color);
@@ -329,6 +441,7 @@ export function paintPage(s: Surface, laid: Laid, scroll: number, pictures: Pict
     }
     span(it.t, ti);
   }
+  if (cut !== null) clip(whole.x, whole.y, whole.w, whole.h);
   if (live !== null && live.dropped !== null) dropList(live.dropped, live.dropped.y - scroll);
   target();
   // Only paints slow enough to notice.

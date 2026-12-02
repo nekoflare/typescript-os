@@ -47,11 +47,12 @@ export class Pictures {
     return { w: g.width, h: g.height };
   }
 
+  /** Picture `src` at w x h (w < 0: as it is). */
   picture(src: string, w: number, h: number): Surface | "error" | null {
     const g = this.got.get(src);
     if (g === "error") return "error";
     if (g === undefined || g === "loading") return null;
-    return scaleTo(src, g, w, h);
+    return w < 0 ? g : scaleTo(src, g, w, h);
   }
 
   /** Starts getting the ones of `srcs` not yet got. */
@@ -240,15 +241,15 @@ export function HtmlView({ doc, anchor, width, height, scroll, zoom, pictures, v
   const [dropped, setDropped] = useState<Dropped | null>(null);
   const form = useMemo(() => formStateOf(doc.document), [doc]);
   // Laid out again for another page, width or zoom, or when a picture whose size the layout took comes (not for each picture).
-  const last = useRef<{ doc: HtmlDoc; width: number; zoom: number; laid: Laid; sizes: string } | null>(null);
+  const last = useRef<{ doc: HtmlDoc; width: number; height: number; zoom: number; laid: Laid; sizes: string } | null>(null);
   const sizesOf = (srcs: string[]) => srcs.map((src) => JSON.stringify(pictures.size(src))).join();
   const laid = useMemo(() => {
     const l = last.current;
-    if (l !== null && l.doc === doc && l.width === width && l.zoom === zoom && sizesOf(l.laid.sizedBy) === l.sizes) return l.laid;
-    const fresh = layoutPage(doc.document, doc.sheets, Math.max(0, width), (ref) => resolveRef(doc.base, ref), (src) => pictures.size(src), zoom);
-    last.current = { doc, width, zoom, laid: fresh, sizes: sizesOf(fresh.sizedBy) };
+    if (l !== null && l.doc === doc && l.width === width && (l.height === height || !l.laid.byHeight) && l.zoom === zoom && sizesOf(l.laid.sizedBy) === l.sizes) return l.laid;
+    const fresh = layoutPage(doc.document, doc.sheets, Math.max(0, width), (ref, base) => resolveRef(base ?? doc.base, ref), (src) => pictures.size(src), zoom, height);
+    last.current = { doc, width, height, zoom, laid: fresh, sizes: sizesOf(fresh.sizedBy) };
     return fresh;
-  }, [doc, width, zoom, version]);
+  }, [doc, width, height, zoom, version]);
   useEffect(() => onHeight(laid.height), [laid.height]);
   useEffect(() => pictures.want(laid.images), [laid]);
   // The fragment, once for each time it's asked for.

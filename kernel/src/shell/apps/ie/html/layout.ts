@@ -5,25 +5,39 @@
 // table algorithm: each column between its narrowest and its widest
 // content), images (their own size, or the one the page gives), and form
 // controls drawn as Windows draws them. Boxes have their CSS widths,
-// heights, padding and borders, and floats (CSS's, and pictures and tables
-// with align=left/right) go to the side with the lines around them. What
-// comes out is a display list for ./paint, the links' boxes and the
-// anchors' places.
+// heights, padding, borders and backgrounds (pictures and linear
+// gradients), and floats (CSS's, and pictures and tables with
+// align=left/right) go to the side with the lines around them. Lines are as
+// tall as their line-height says, with what's in them vertical-aligned.
+// Relatively positioned boxes are moved after they're laid out; absolutely
+// positioned ones (and fixed ones, as absolute ones on the page) are laid
+// out when their containing block's size is known. What a box that clips
+// holds is cut to its padding box. ::before and ::after are elements of
+// their own, at the ends of their element's content. What comes out is a
+// display list for ./paint, the links' boxes and the anchors' places.
 import { font, textWidth } from "../../../../fb";
 import { metrics } from "../../../../text";
 import { FONT } from "../../paint/widgets";
 import type { Cascade, StyleSheets } from "./css";
 import { count, discard, now, report, span } from "./perf";
-import { attr, borderOf, computeCss, lenPx, parseColor, rootCss } from "./style";
-import type { Css, Element, Node, PageColors, Sides } from "./style";
+import { attr, borderOf, computeCss, computePseudo, lenPx, parseColor, rootCss } from "./style";
+import type { Css, Element, Len, Node, PageColors, Repeat, Sides } from "./style";
 import type { DefaultTreeAdapterTypes } from "parse5";
 
 type ChildNode = DefaultTreeAdapterTypes.ChildNode;
 
-/** What ./paint draws (y from the top of the page); `top`: a float's, painted over the blocks. */
+/** A rectangle on the page, that what's drawn is cut to. */
+export type Clip = { x: number; y: number; w: number; h: number };
+
+/** What ./paint draws (y from the top of the page); `top`: a float's or a positioned box's, painted over the blocks; `clip`: what it's cut to. */
 export type Item = (
-  | { t: "text"; x: number; y: number; w: number; h: number; base: number; text: string; font: number; size: number; color: number; underline: boolean; strike: boolean }
+  /** `ls` and `ws`: letter and word spacing, pixels more after each character and each space. */
+  | { t: "text"; x: number; y: number; w: number; h: number; base: number; text: string; font: number; size: number; color: number; underline: boolean; strike: boolean; ls?: number; ws?: number }
   | { t: "rect"; x: number; y: number; w: number; h: number; color: number }
+  /** A background picture (drawn if it's come), repeated as `repeat` says from `pos`. */
+  | { t: "bgimage"; x: number; y: number; w: number; h: number; src: string; repeat: Repeat; pos: [Len, Len] }
+  /** A linear gradient; `angle` as CSS has it (180: down), `stops` where along it (0 to 1, null: spread evenly). */
+  | { t: "gradient"; x: number; y: number; w: number; h: number; angle: number; stops: { color: number; at: number | null }[] }
   /** A 3D edge `width` pixels wide: light top left (raised) or dark (sunken); or all one color. */
   | { t: "edge"; x: number; y: number; w: number; h: number; width: number; raised: boolean; color?: number }
   /** A picture: drawn if it's come, else IE's frame with its alt text (./paint decides, so a picture coming needs no layout). */
@@ -37,7 +51,7 @@ export type Item = (
   | { t: "field"; x: number; y: number; w: number; h: number; el: Element }
   /** A CSS border: each side's width, color and style. */
   | { t: "border"; x: number; y: number; w: number; h: number; widths: Sides<number>; colors: Sides<number>; styles: Sides<string> }
-) & { top?: boolean };
+) & { top?: boolean; clip?: Clip };
 
 /** A form field's box on the page. */
 export type FieldBox = Extract<Item, { t: "control" | "field" }>;
@@ -58,14 +72,31 @@ export type Laid = {
   sizedBy: string[];
   /** The form fields, in the page's order. */
   fields: FieldBox[];
+  /** Whether the window's height was taken (by boxes positioned on the page, or its background): a new layout is needed when it changes. */
+  byHeight: boolean;
 };
 
 /** A picture's size once it's loaded, "error" if it couldn't be, null while it's coming. */
 export type ImageSize = { w: number; h: number } | "error" | null;
 
+/** An absolutely positioned box waiting for its containing block's size, and where it would have been in the flow. */
+type AbsBox = { el: Element; css: Css; sx: number; sy: number };
+/** A containing block's absolutely positioned boxes. */
+type Containing = { boxes: AbsBox[] };
+
+/** ::before and ::after: elements of our own, with their looks. */
+type PseudoEl = Element & { pseudoCss?: Css };
+
 type Ctx = {
   colors: PageColors;
   cascade: Cascade | null;
+  /** The positioned boxes of the nearest positioned block, and of the page (fixed ones). */
+  abs: Containing;
+  page: Containing;
+  /** The element whose background picture is the page's (not drawn again in its box). */
+  canvas: Element | null;
+  /** Elements' content with their ::before and ::after, as made in the look they had. */
+  kids: Map<Element, { css: Css; nodes: ChildNode[] }>;
   /** The floats of the block that holds them now. */
   floats: Floats;
   /** Elements' looks, as they were computed in the parent's (the same parent object: the same look). */
@@ -73,7 +104,8 @@ type Ctx = {
   /** Elements' narrowest and widest (for floats and inline blocks). */
   intrinsic: Map<Element, { min: number; max: number }>;
   zoom: number;
-  resolve: (ref: string) => string | null;
+  /** An address made absolute (against `base`, a style sheet's; else the page's). */
+  resolve: (ref: string, base?: string | null) => string | null;
   imageSize: (src: string) => ImageSize;
   images: Set<string>;
   sizedBy: Set<string>;
@@ -92,6 +124,8 @@ const EMPTY: Box = { height: 0, used: 0, trailing: 0 };
 
 /** Element `el`'s look inside `parent`'s, computed once a layout. */
 function styleOf(el: Element, parent: Css, ctx: Ctx): Css {
+  const pseudo = (el as PseudoEl).pseudoCss;
+  if (pseudo !== undefined) return pseudo;
   const hit = ctx.styles.get(el);
   if (hit !== undefined && hit.parent === parent) return hit.css;
   const css = computeCss(el, parent, ctx.colors, ctx.cascade);
@@ -184,22 +218,50 @@ const sizeOf = (css: Css, ctx: Ctx) => Math.max(6, Math.round(css.size * ctx.zoo
 
 type Atom = { w: number; h: number; draw: (x: number, y: number, out: Item[]) => void };
 
-/** A piece of a line: a word, a space, a box (a picture, a control), a forced break, or an anchor. */
+/** How the inline elements a piece of a line is in move it: relative positioning (dx, dy), and vertical-align (`raise`, up). */
+type Shift = { dx: number; dy: number; raise: number };
+const NOSHIFT: Shift = { dx: 0, dy: 0, raise: 0 };
+
+/** A piece of a line: a word, a space, a box (a picture, a control; `va`, its vertical-align), a forced break, an anchor, or where an absolutely positioned box would be. */
 type Token =
-  | { k: "word"; text: string; css: Css; bg: number | null; w: number }
-  | { k: "space"; text: string; css: Css; bg: number | null; w: number; breaks: boolean }
-  | { k: "atom"; atom: Atom; css: Css; w: number }
+  | { k: "word"; text: string; css: Css; bg: number | null; w: number; at: Shift }
+  | { k: "space"; text: string; css: Css; bg: number | null; w: number; breaks: boolean; at: Shift }
+  | { k: "atom"; atom: Atom; css: Css; w: number; at: Shift; va: string }
   | { k: "br"; css: Css; clear: Css["clear"] }
   | { k: "anchor"; name: string }
   /** A float, put at the side when the lines reach it (its box made then). */
-  | { k: "float"; el: Element; css: Css; atom: Atom | null };
+  | { k: "float"; el: Element; css: Css; atom: Atom | null }
+  | { k: "abs"; el: Element; css: Css };
 
 const isSpace = (c: string) => c === " " || c === "\n" || c === "\t" || c === "\r" || c === "\f";
 
+/** Text `s` as text-transform has it (`space`: whether a word starts it). */
+function transformed(s: string, css: Css, space: boolean): string {
+  switch (css.transform) {
+    case "uppercase":
+      return s.toUpperCase();
+    case "lowercase":
+      return s.toLowerCase();
+    case "capitalize":
+      return s.replace(/(^|[\s\u00a0])(\S)/g, (all, sp: string, c: string, at: number) => (at === 0 && sp === "" && !space ? all : sp + c.toUpperCase()));
+  }
+  return s;
+}
+
 /** Text `s` in `css` as tokens, white space collapsed (unless it's preformatted). `space` says whether the text before ended in a space. */
-function textTokens(s: string, css: Css, bg: number | null, ctx: Ctx, out: Token[], state: { space: boolean }): void {
+function textTokens(s: string, css: Css, bg: number | null, ctx: Ctx, out: Token[], state: { space: boolean }, at: Shift): void {
   const f = fontOf(css);
   const size = sizeOf(css, ctx);
+  const ls = css.letterSpacing * ctx.zoom;
+  const ws = css.wordSpacing * ctx.zoom;
+  // Letter and word spacing widen what they're in.
+  const wide = (t: string) => {
+    let w = measure(t, f, size);
+    if (ls !== 0) w += ls * t.length;
+    if (ws !== 0) for (let k = 0; k < t.length; k++) if (t.charCodeAt(k) === 32) w += ws;
+    return w;
+  };
+  if (css.transform !== "none") s = transformed(s, css, state.space);
   if (css.pre) {
     // Lines broken only at newlines; tabs to the next multiple of 8.
     const lines = s.replace(/\r\n?/g, "\n").split("\n");
@@ -217,7 +279,7 @@ function textTokens(s: string, css: Css, bg: number | null, ctx: Ctx, out: Token
           col++;
         }
       }
-      if (text !== "") out.push({ k: "word", text, css, bg, w: measure(text, f, size) });
+      if (text !== "") out.push({ k: "word", text, css, bg, w: wide(text), at });
     });
     state.space = false;
     return;
@@ -226,14 +288,14 @@ function textTokens(s: string, css: Css, bg: number | null, ctx: Ctx, out: Token
   while (i < s.length) {
     if (isSpace(s[i])) {
       while (i < s.length && isSpace(s[i])) i++;
-      if (!state.space) out.push({ k: "space", text: " ", css, bg, w: measure(" ", f, size), breaks: !css.nowrap });
+      if (!state.space) out.push({ k: "space", text: " ", css, bg, w: wide(" "), breaks: !css.nowrap, at });
       state.space = true;
       continue;
     }
     let j = i;
     while (j < s.length && !isSpace(s[j])) j++;
     const word = s.slice(i, j);
-    out.push({ k: "word", text: word, css, bg, w: measure(word, f, size) });
+    out.push({ k: "word", text: word, css, bg, w: wide(word), at });
     state.space = false;
     i = j;
   }
@@ -248,27 +310,46 @@ function placeFloat(t: Extract<Token, { k: "float" }>, x: number, y: number, wid
     const start = out.length;
     a.draw(p.x, p.y, out);
     for (let k = start; k < out.length; k++) out[k].top = true;
-    if (t.css.href !== null && ctx.links !== null) addLink(ctx, t.css.href, p.x, p.y, a.w, a.h);
+    if (t.css.href !== null && t.css.visible && ctx.links !== null) addLink(ctx, t.css.href, p.x, p.y, a.w, a.h);
   }
   return left ? p.x + a.w - x : x + width - p.x;
 }
 
 const hasContent = (line: Token[]) => line.some((x) => x.k === "word" || x.k === "atom");
 
-/** Lays out a run of inline tokens in lines at (x, y), `width` wide (the block's `css`), beside the floats. */
-function layoutInline(tokens: Token[], x: number, y: number, width: number, css: Css, out: Item[] | null, ctx: Ctx): Box {
+/** A text's ascent and descent in a line: its font's, or its line-height's with the leading shared above and below. */
+function textExtent(css: Css, ctx: Ctx): { a: number; d: number } {
+  const m = metrics(fontOf(css), sizeOf(css, ctx));
+  if (css.lineHeight === null) return { a: m.baseline, d: m.lineHeight - m.baseline };
+  const lh = Math.max(0, Math.round(css.lineHeight.factor ? css.lineHeight.v * sizeOf(css, ctx) : css.lineHeight.v * ctx.zoom));
+  const a = m.baseline + Math.floor((lh - m.lineHeight) / 2);
+  return { a, d: lh - a };
+}
+
+/** How far above the baseline vertical-align: middle centers a box (half the x-height). */
+const middleOf = (css: Css, ctx: Ctx) => Math.round(sizeOf(css, ctx) * 0.25);
+
+/**
+ * Lays out a run of inline tokens in lines at (x, y), `width` wide (the
+ * block's `css`), beside the floats; the first line `indent` in.
+ */
+function layoutInline(tokens: Token[], x: number, y: number, width: number, css: Css, out: Item[] | null, ctx: Ctx, indent = 0): Box {
   if (!tokens.some((t) => t.k !== "space" && t.k !== "anchor")) return EMPTY;
   count(out === null ? "lines measured" : "lines laid");
   const align = css.align;
   const fl = ctx.floats;
-  // How tall a line is taken to be, to see which floats are beside it.
-  const band = metrics(fontOf(css), sizeOf(css, ctx)).lineHeight;
+  // How tall a line is taken to be, to see which floats are beside it; and the block's own line-height, which every line has at least.
+  const own = textExtent(css, ctx);
+  const band = own.a + own.d;
+  const strut = css.lineHeight !== null ? own : null;
   let cy = y;
   let used = 0;
   let i = 0;
+  let first = true;
   while (i < tokens.length) {
+    const ind = first ? indent : 0;
     let room = fl.room(x, width, cy, band);
-    let avail = room.r - room.l;
+    let avail = room.r - room.l - ind;
     const line: Token[] = [];
     let w = 0;
     const later: Extract<Token, { k: "float" }>[] = [];
@@ -281,7 +362,7 @@ function layoutInline(tokens: Token[], x: number, y: number, width: number, css:
         i++;
         break;
       }
-      if (t.k === "anchor") {
+      if (t.k === "anchor" || t.k === "abs") {
         line.push(t);
         i++;
         continue;
@@ -293,7 +374,7 @@ function layoutInline(tokens: Token[], x: number, y: number, width: number, css:
         if (!hasContent(line) || w + a.w <= avail) {
           used = Math.max(used, placeFloat(t, x, cy, width, out, ctx));
           room = fl.room(x, width, cy, band);
-          avail = room.r - room.l;
+          avail = room.r - room.l - ind;
         } else later.push(t);
         continue;
       }
@@ -313,17 +394,17 @@ function layoutInline(tokens: Token[], x: number, y: number, width: number, css:
         const u = tokens[j];
         if (u.k === "word" || u.k === "atom") cw += u.w;
         else if (u.k === "space" && !u.breaks) cw += u.w;
-        else if (u.k !== "anchor") break;
+        else if (u.k !== "anchor" && u.k !== "abs") break;
         j++;
       }
       if (hasContent(line) && w + cw > avail) break;
-      if (!hasContent(line) && w + cw > avail && avail < width) {
+      if (!hasContent(line) && w + cw > avail && avail < width - ind) {
         // Too wide for beside the floats: under them.
         const b = fl.below(x, width, cy, band);
         if (b !== null) {
           cy = b;
           room = fl.room(x, width, cy, band);
-          avail = room.r - room.l;
+          avail = room.r - room.l - ind;
           continue;
         }
       }
@@ -335,66 +416,142 @@ function layoutInline(tokens: Token[], x: number, y: number, width: number, css:
       i = j;
     }
     while (line.length && line[line.length - 1].k === "space") line.pop();
+    // The line's height: what's on it above and below the baseline, each piece as its line-height and vertical-align have it.
     let asc = 0;
     let desc = 0;
     let lw = 0;
     let content = false;
+    let tallTop = 0;
+    let tallBottom = 0;
     for (const t of line) {
       if (t.k === "word" || t.k === "space") {
-        const m = metrics(fontOf(t.css), sizeOf(t.css, ctx));
-        asc = Math.max(asc, m.baseline);
-        desc = Math.max(desc, m.lineHeight - m.baseline);
+        const e = textExtent(t.css, ctx);
+        asc = Math.max(asc, e.a + t.at.raise);
+        desc = Math.max(desc, e.d - t.at.raise);
         lw += t.w;
         if (t.k === "word") content = true;
       } else if (t.k === "atom") {
-        asc = Math.max(asc, t.atom.h);
+        const h = t.atom.h;
+        const r = t.at.raise;
         lw += t.w;
         content = true;
+        switch (t.va) {
+          case "top":
+            tallTop = Math.max(tallTop, h);
+            break;
+          case "bottom":
+            tallBottom = Math.max(tallBottom, h);
+            break;
+          case "middle": {
+            const q = middleOf(t.css, ctx);
+            asc = Math.max(asc, Math.ceil(h / 2) + q + r);
+            desc = Math.max(desc, h - Math.ceil(h / 2) - q - r);
+            break;
+          }
+          case "text-top":
+          case "text-bottom": {
+            const m = metrics(fontOf(t.css), sizeOf(t.css, ctx));
+            const above = t.va === "text-top" ? m.baseline : h - (m.lineHeight - m.baseline);
+            asc = Math.max(asc, above + r);
+            desc = Math.max(desc, h - above - r);
+            break;
+          }
+          default:
+            asc = Math.max(asc, h + r);
+            desc = Math.max(desc, -r);
+        }
       } else if (t.k === "br" && !content) {
-        const m = metrics(fontOf(t.css), sizeOf(t.css, ctx));
-        asc = Math.max(asc, m.baseline);
-        desc = Math.max(desc, m.lineHeight - m.baseline);
+        const e = textExtent(t.css, ctx);
+        asc = Math.max(asc, e.a);
+        desc = Math.max(desc, e.d);
       }
     }
-    const lh = asc + desc;
+    if (strut !== null && content) {
+      asc = Math.max(asc, strut.a);
+      desc = Math.max(desc, strut.d);
+    }
+    // Boxes at the top or bottom of the line make it as tall as they are, if it isn't.
+    let lh = asc + desc;
+    if (tallTop > lh) {
+      desc += tallTop - lh;
+      lh = tallTop;
+    }
+    if (tallBottom > lh) {
+      asc += tallBottom - lh;
+      lh = tallBottom;
+    }
     used = Math.max(used, Math.ceil(lw) + (width - avail));
     if (ctx.baseline === null && content) ctx.baseline = cy + asc;
     if (out !== null) {
-      let px = room.l + (align === "center" ? Math.max(0, (avail - lw) / 2) : align === "right" ? Math.max(0, avail - lw) : 0);
+      const start = room.l + ind;
+      let px = start + (align === "center" ? Math.max(0, (avail - lw) / 2) : align === "right" ? Math.max(0, avail - lw) : 0);
       px = Math.round(px);
       // Words and spaces of one look in a row go out as one piece of text.
-      let run: { text: string; css: Css; bg: number | null; x: number; w: number } | null = null;
+      let run: { text: string; css: Css; bg: number | null; x: number; w: number; at: Shift } | null = null;
       const flush = () => {
         if (run === null) return;
-        const f = fontOf(run.css);
-        const size = sizeOf(run.css, ctx);
-        const m = metrics(f, size);
-        const ty = cy + asc - m.baseline;
-        if (run.bg !== null) out.push({ t: "rect", x: Math.round(run.x), y: cy, w: Math.ceil(run.w), h: lh, color: run.bg });
-        out.push({ t: "text", x: run.x, y: ty, w: run.w, h: m.lineHeight, base: m.baseline, text: run.text, font: f, size, color: run.css.color, underline: run.css.underline, strike: run.css.strike });
-        if (run.css.href !== null && ctx.links !== null) addLink(ctx, run.css.href, run.x, cy, run.w, lh);
+        const rc = run.css;
+        if (rc.visible) {
+          const f = fontOf(rc);
+          const size = sizeOf(rc, ctx);
+          const m = metrics(f, size);
+          const ty = cy + asc - run.at.raise - m.baseline + run.at.dy;
+          const rx = run.x + run.at.dx;
+          if (run.bg !== null) out.push({ t: "rect", x: Math.round(rx), y: ty, w: Math.ceil(run.w), h: m.lineHeight, color: run.bg });
+          const it: Item = { t: "text", x: rx, y: ty, w: run.w, h: m.lineHeight, base: m.baseline, text: run.text, font: f, size, color: rc.color, underline: rc.underline, strike: rc.strike };
+          if (rc.letterSpacing !== 0) it.ls = rc.letterSpacing * ctx.zoom;
+          if (rc.wordSpacing !== 0) it.ws = rc.wordSpacing * ctx.zoom;
+          out.push(it);
+          if (rc.href !== null && ctx.links !== null) addLink(ctx, rc.href, rx, Math.min(cy, ty), run.w, Math.max(lh, m.lineHeight));
+        }
         run = null;
       };
       for (const t of line) {
         if (t.k === "word" || t.k === "space") {
-          if (run !== null && run.css === t.css && run.bg === t.bg) {
+          if (run !== null && run.css === t.css && run.bg === t.bg && run.at === t.at) {
             run.text += t.text;
             run.w += t.w;
           } else {
             flush();
-            run = { text: t.text, css: t.css, bg: t.bg, x: px, w: t.w };
+            run = { text: t.text, css: t.css, bg: t.bg, x: px, w: t.w, at: t.at };
           }
           px += t.w;
         } else if (t.k === "atom") {
           flush();
-          t.atom.draw(Math.round(px), cy + asc - t.atom.h, out);
-          if (t.css.href !== null && ctx.links !== null) addLink(ctx, t.css.href, Math.round(px), cy + asc - t.atom.h, t.w, t.atom.h);
+          const h = t.atom.h;
+          const r = t.at.raise;
+          let ay: number;
+          switch (t.va) {
+            case "top":
+              ay = cy;
+              break;
+            case "bottom":
+              ay = cy + lh - h;
+              break;
+            case "middle":
+              ay = cy + asc - middleOf(t.css, ctx) - r - Math.ceil(h / 2);
+              break;
+            case "text-top":
+            case "text-bottom": {
+              const m = metrics(fontOf(t.css), sizeOf(t.css, ctx));
+              ay = t.va === "text-top" ? cy + asc - r - m.baseline : cy + asc - r + (m.lineHeight - m.baseline) - h;
+              break;
+            }
+            default:
+              ay = cy + asc - r - h;
+          }
+          const ax = Math.round(px) + t.at.dx;
+          ay += t.at.dy;
+          t.atom.draw(ax, ay, out);
+          if (t.css.href !== null && t.css.visible && ctx.links !== null) addLink(ctx, t.css.href, ax, ay, t.w, h);
           px += t.w;
         } else if (t.k === "anchor" && ctx.anchors !== null && !ctx.anchors.has(t.name)) ctx.anchors.set(t.name, cy);
+        else if (t.k === "abs") queueAbs(ctx, t.el, t.css, Math.round(px), cy);
       }
       flush();
     }
     cy += lh;
+    first = false;
     for (const t of later) used = Math.max(used, placeFloat(t, x, cy, width, out, ctx));
     if (clear !== "none") cy = Math.max(cy, fl.clearY(clear));
   }
@@ -411,6 +568,153 @@ function addLink(ctx: Ctx, href: string, x: number, y: number, w: number, h: num
     return;
   }
   ctx.links.push({ x: Math.round(x), y, w: Math.ceil(w), h, href: url });
+}
+
+// ---- Positioning, clipping, backgrounds ----
+
+/** Where in the display list and the links what's laid out next starts. */
+type Mark = { items: number; links: number };
+const mark = (out: Item[], ctx: Ctx): Mark => ({ items: out.length, links: ctx.links?.length ?? 0 });
+
+/** Item `it` moved by (dx, dy), with what it's cut to. */
+function moveItem(it: Item, dx: number, dy: number): void {
+  it.x += dx;
+  it.y += dy;
+  if (it.clip !== undefined) it.clip = { ...it.clip, x: it.clip.x + dx, y: it.clip.y + dy };
+}
+
+/** What was laid out since `m` moved by (dx, dy) (relative positioning). */
+function shiftFrom(out: Item[], ctx: Ctx, m: Mark, dx: number, dy: number): void {
+  if (dx === 0 && dy === 0) return;
+  for (let k = m.items; k < out.length; k++) moveItem(out[k], dx, dy);
+  if (ctx.links !== null) for (let k = m.links; k < ctx.links.length; k++) {
+    ctx.links[k].x += dx;
+    ctx.links[k].y += dy;
+  }
+}
+
+/** How far relative positioning moves a box (`cb`: its containing block's width; a percentage of its height is taken as none). */
+function relX(css: Css, cb: number): number {
+  const [, r, , l] = css.inset;
+  const v = l !== null ? lenPx(l, cb) : r !== null ? -(lenPx(r, cb) as number) : 0;
+  return Math.round(v ?? 0);
+}
+function relY(css: Css): number {
+  const [t, , b] = css.inset;
+  const v = t !== null ? (t.pct ? 0 : t.v) : b !== null ? (b.pct ? 0 : -b.v) : 0;
+  return Math.round(v);
+}
+
+/** How far up vertical-align moves an inline element (in `parent`) from its parent's baseline. */
+function raiseOf(css: Css, parent: Css, ctx: Ctx): number {
+  switch (css.valign) {
+    case "sub":
+      return -Math.round(sizeOf(parent, ctx) * 0.2);
+    case "super":
+      return Math.round(sizeOf(parent, ctx) / 3);
+    case "length": {
+      const l = css.valignLen as Len;
+      if (!l.pct) return Math.round(l.v * ctx.zoom);
+      const e = textExtent(css, ctx);
+      return Math.round(((e.a + e.d) * l.v) / 100);
+    }
+  }
+  return 0;
+}
+
+/** The shift what's in inline element `css` (in `parent`, in a block `width` wide) has, inside `at`. */
+function shiftIn(at: Shift, css: Css, parent: Css, width: number, ctx: Ctx): Shift {
+  const raise = raiseOf(css, parent, ctx);
+  const rel = css.position === "relative";
+  if (raise === 0 && !rel) return at;
+  return { dx: at.dx + (rel ? relX(css, width) : 0), dy: at.dy + (rel ? relY(css) : 0), raise: at.raise + raise };
+}
+
+const outOfFlow = (css: Css) => css.position === "absolute" || css.position === "fixed";
+
+/** Absolutely positioned `el` waits for its containing block; (sx, sy) is where it would have been. */
+function queueAbs(ctx: Ctx, el: Element, css: Css, sx: number, sy: number): void {
+  (css.position === "fixed" ? ctx.page : ctx.abs).boxes.push({ el, css, sx, sy });
+}
+
+/** Lays out the boxes of containing block `cb`, its padding box at (x, y), w x h; how far down they reach. */
+function placeAbs(cb: Containing, x: number, y: number, w: number, h: number, out: Item[], ctx: Ctx): number {
+  let bottom = 0;
+  // Boxes in them come to the same list, after them.
+  for (let n = 0; n < cb.boxes.length; n++) {
+    const { el, css: c, sx, sy } = cb.boxes[n];
+    const [t, r, b, l] = c.inset.map((len, k) => (len === null ? null : (lenPx(len, k % 2 === 0 ? h : w) as number)));
+    // Both sides given and no size: as wide (or tall) as they leave.
+    let css = c;
+    if (c.width === null && l !== null && r !== null) css = { ...css, width: { v: Math.max(0, w - l - r - c.marginLeft - c.marginRight), pct: false }, contentBox: false };
+    if (c.height === null && t !== null && b !== null) css = { ...css, height: { v: Math.max(0, h - t - b - c.marginTop - c.marginBottom), pct: false }, contentBox: false };
+    const outer = ctx.floats;
+    ctx.floats = new Floats();
+    const a = shrinkBox(el, css, Math.max(0, w - (l ?? 0) - (r ?? 0)), ctx);
+    const ax = Math.round(l !== null ? x + l : r !== null ? x + w - r - a.w : sx);
+    const ay = Math.round(t !== null ? y + t : b !== null ? y + h - b - a.h : sy);
+    const start = out.length;
+    a.draw(ax, ay, out);
+    ctx.floats = outer;
+    for (let k = start; k < out.length; k++) out[k].top = true;
+    bottom = Math.max(bottom, ay + a.h);
+  }
+  cb.boxes = [];
+  return bottom;
+}
+
+/** What's been laid out since item `from` cut to `c`; what's all outside it is left out. */
+function clipItems(out: Item[], from: number, c: Clip): void {
+  let to = from;
+  for (let k = from; k < out.length; k++) {
+    const it = out[k];
+    const old = it.clip;
+    const x0 = Math.max(c.x, old?.x ?? -Infinity);
+    const y0 = Math.max(c.y, old?.y ?? -Infinity);
+    const x1 = Math.min(c.x + c.w, old === undefined ? Infinity : old.x + old.w);
+    const y1 = Math.min(c.y + c.h, old === undefined ? Infinity : old.y + old.h);
+    if (x1 <= x0 || y1 <= y0 || it.x >= x1 || it.y >= y1 || it.x + it.w <= x0 || it.y + it.h <= y0) continue;
+    it.clip = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+    out[to++] = it;
+  }
+  out.length = to;
+}
+
+/** Box `css`'s background at (x, y), w x h: its color, gradient and picture (`picture`: false for the page's, which the page draws). */
+function pushBackground(out: Item[], css: Css, x: number, y: number, w: number, h: number, ctx: Ctx, picture = true): void {
+  if (css.background !== null) out.push({ t: "rect", x, y, w, h, color: css.background });
+  if (!picture) return;
+  if (css.gradient !== null) out.push({ t: "gradient", x, y, w, h, angle: css.gradient.angle, stops: css.gradient.stops });
+  if (css.bgImage !== null) {
+    const src = ctx.resolve(css.bgImage.url, css.bgImage.base);
+    if (src !== null) {
+      ctx.images.add(src);
+      out.push({ t: "bgimage", x, y, w, h, src, repeat: css.bgRepeat, pos: css.bgPos });
+    }
+  }
+}
+
+/** What has no ::before or ::after. */
+const NO_PSEUDO = new Set(["br", "hr", "wbr", "img", "input", "select", "textarea", "button", "table", "tr", "thead", "tbody", "tfoot"]);
+
+/** Element `el`'s content (in `css`), with its ::before and ::after. */
+function kids(el: Element, css: Css, ctx: Ctx): ChildNode[] {
+  const cascade = ctx.cascade;
+  if (cascade === null || (!cascade.has("before") && !cascade.has("after")) || (el as PseudoEl).pseudoCss !== undefined || NO_PSEUDO.has(el.tagName)) return el.childNodes;
+  const hit = ctx.kids.get(el);
+  if (hit !== undefined && hit.css === css) return hit.nodes;
+  const make = (pe: "before" | "after"): ChildNode[] => {
+    const p = computePseudo(el, pe, css, cascade);
+    if (p === null || p.display === "none") return [];
+    const e = { nodeName: `::${pe}`, tagName: `::${pe}`, attrs: [], namespaceURI: el.namespaceURI, childNodes: [] as ChildNode[], parentNode: el, pseudoCss: p };
+    e.childNodes.push({ nodeName: "#text", value: p.content ?? "", parentNode: e } as unknown as ChildNode);
+    return [e as unknown as ChildNode];
+  };
+  const before = make("before");
+  const after = make("after");
+  const nodes = before.length === 0 && after.length === 0 ? el.childNodes : [...before, ...el.childNodes, ...after];
+  ctx.kids.set(el, { css, nodes });
+  return nodes;
 }
 
 // ---- Pictures and controls ----
@@ -566,10 +870,10 @@ function hasBlock(el: Element, css: Css, ctx: Ctx): boolean {
   let v = ctx.blockish.get(el);
   if (v !== undefined) return v;
   v = false;
-  for (const c of el.childNodes) {
+  for (const c of kids(el, css, ctx)) {
     if (!("tagName" in c)) continue;
     const cc = styleOf(c, css, ctx);
-    if (cc.display === "none" || cc.float !== "none") continue;
+    if (cc.display === "none" || cc.float !== "none" || outOfFlow(cc)) continue;
     if (blockLevel(cc) || (cc.display === "inline" && hasBlock(c, cc, ctx))) {
       v = true;
       break;
@@ -580,9 +884,9 @@ function hasBlock(el: Element, css: Css, ctx: Ctx): boolean {
 }
 
 /** Adds the inline content of `node` (in `css`) to `tokens`. */
-function collectInline(node: ChildNode, css: Css, bg: number | null, width: number, tokens: Token[], state: { space: boolean }, ctx: Ctx): void {
+function collectInline(node: ChildNode, css: Css, bg: number | null, width: number, tokens: Token[], state: { space: boolean }, ctx: Ctx, at: Shift = NOSHIFT): void {
   if (node.nodeName === "#text") {
-    textTokens((node as DefaultTreeAdapterTypes.TextNode).value, css, bg, ctx, tokens, state);
+    textTokens((node as DefaultTreeAdapterTypes.TextNode).value, css, bg, ctx, tokens, state, at);
     return;
   }
   if (!("tagName" in node)) return;
@@ -592,6 +896,10 @@ function collectInline(node: ChildNode, css: Css, bg: number | null, width: numb
   const name = attr(el, "id") ?? (el.tagName === "a" ? attr(el, "name") : null);
   if (name !== null) tokens.push({ k: "anchor", name });
   const tag = el.tagName;
+  if (outOfFlow(c)) {
+    tokens.push({ k: "abs", el, css: c });
+    return;
+  }
   if (c.float !== "none") {
     tokens.push({ k: "float", el, css: c, atom: null });
     return;
@@ -605,16 +913,19 @@ function collectInline(node: ChildNode, css: Css, bg: number | null, width: numb
   }
   if (REPLACED.has(tag) || c.display === "inline-block") {
     const atom = shrinkBox(el, c, width, ctx);
-    tokens.push({ k: "atom", atom, css: c, w: atom.w });
+    // Its own relative positioning is its box's; what it's in moves it, and so does its vertical-align.
+    const raise = raiseOf(c, css, ctx);
+    tokens.push({ k: "atom", atom, css: c, w: atom.w, at: raise === 0 ? at : { ...at, raise: at.raise + raise }, va: c.valign });
     state.space = false;
     return;
   }
   if (tag === "wbr") {
-    tokens.push({ k: "space", text: "", css: c, bg, w: 0, breaks: true });
+    tokens.push({ k: "space", text: "", css: c, bg, w: 0, breaks: true, at });
     return;
   }
-  const inner = c.background ?? bg;
-  for (const child of el.childNodes) collectInline(child, c, inner, width, tokens, state, ctx);
+  const inner = c.visible ? c.background ?? bg : bg;
+  const inAt = shiftIn(at, c, css, width, ctx);
+  for (const child of kids(el, c, ctx)) collectInline(child, c, inner, width, tokens, state, ctx, inAt);
 }
 
 /** Lays out `nodes`, the content of a block in `css`, at (x, y), `width` wide. */
@@ -631,16 +942,19 @@ function layoutChildren(nodes: ChildNode[], css: Css, x: number, y: number, widt
     tokens = [];
     state.space = true;
     if (!run.some((t) => t.k === "word" || t.k === "atom" || t.k === "br")) {
-      // Only floats and anchors: they go where the next thing is.
+      // Only floats, anchors and positioned boxes: they go where the next thing is.
       for (const t of run) {
         if (t.k === "float") used = Math.max(used, placeFloat(t, x, cy + pending, width, out, ctx));
         else if (t.k === "anchor" && ctx.anchors !== null && out !== null && !ctx.anchors.has(t.name)) ctx.anchors.set(t.name, cy + pending);
+        else if (t.k === "abs" && out !== null) queueAbs(ctx, t.el, t.css, x, cy + pending);
       }
       return;
     }
     cy += pending;
     pending = 0;
-    const r = layoutInline(run, x, cy, width, css, out, ctx);
+    // The block's first line is indented.
+    const indent = started ? 0 : Math.round(lenPx(css.indent, width) as number);
+    const r = layoutInline(run, x, cy, width, css, out, ctx, indent);
     cy += r.height;
     used = Math.max(used, r.used);
     started = true;
@@ -653,6 +967,12 @@ function layoutChildren(nodes: ChildNode[], css: Css, x: number, y: number, widt
     const el = node as Element;
     const c = styleOf(el, css, ctx);
     if (c.display === "none") continue;
+    if (outOfFlow(c)) {
+      // Where it would be: after the lines so far, or here.
+      if (tokens.length > 0) tokens.push({ k: "abs", el, css: c });
+      else if (out !== null) queueAbs(ctx, el, c, x, cy + pending);
+      continue;
+    }
     if (c.float !== "none") {
       tokens.push({ k: "float", el, css: c, atom: null });
       continue;
@@ -700,7 +1020,9 @@ function layoutChildren(nodes: ChildNode[], css: Css, x: number, y: number, widt
       else if (!c.autoRight && css.align === "center") bx += Math.floor(over / 2);
       else if (!c.autoRight && css.align === "right") bx += over;
     }
+    const rel = out !== null && c.position === "relative" ? mark(out, ctx) : null;
     const r = layoutBlock(el, c, Math.round(bx), cy, bw, out, ctx, list);
+    if (rel !== null && out !== null) shiftFrom(out, ctx, rel, relX(c, width), relY(c));
     cy += r.height;
     used = Math.max(used, bx - x + (spec !== null ? bw : r.used) + mr);
     pending = Math.max(c.marginBottom, r.trailing);
@@ -751,7 +1073,7 @@ function layoutBlock(el: Element, css: Css, x: number, y: number, width: number,
     const w = Math.min(width, lengthAttr(el, "width", width) ?? width);
     const align = (attr(el, "align") ?? "center").toLowerCase();
     const hx = x + (align === "left" ? 0 : align === "right" ? width - w : Math.floor((width - w) / 2));
-    if (out !== null) {
+    if (out !== null && css.visible) {
       const color = parseColor(attr(el, "color"));
       if (attr(el, "noshade") !== null || color !== null) out.push({ t: "rect", x: hx, y, w, h: size, color: color ?? 0x808080 });
       else {
@@ -763,10 +1085,17 @@ function layoutBlock(el: Element, css: Css, x: number, y: number, width: number,
     return { height: size, used: w, trailing: 0 };
   }
   // A background and border go under what is in it: their places in the list are kept until its height is known.
-  const bgAt = out !== null && css.background !== null ? out.push({ t: "rect", x, y, w: width, h: 0, color: css.background }) - 1 : -1;
-  const bdAt = out !== null ? out.length : -1;
-  if (out !== null) pushBorder(out, css, x, y, width, 0);
-  const hasBorder = out !== null && out.length > bdAt;
+  const boxAt = out !== null ? out.length : -1;
+  if (out !== null && css.visible) {
+    pushBackground(out, css, x, y, width, 0, ctx, el !== ctx.canvas);
+    pushBorder(out, css, x, y, width, 0);
+  }
+  const contentAt = out !== null ? out.length : -1;
+  const hasBg = out !== null && css.background !== null;
+  // A positioned block is the containing block of the absolutely positioned boxes in it.
+  const positioned = out !== null && css.position !== "static";
+  const outerAbs = ctx.abs;
+  if (positioned) ctx.abs = { boxes: [] };
   const [bt, br, bb, bl] = borderOf(css);
   const [pt, pr, pb, pl] = css.padding;
   const ix = x + bl + pl;
@@ -785,10 +1114,10 @@ function layoutBlock(el: Element, css: Css, x: number, y: number, width: number,
     if (value !== null && list !== null && !Number.isNaN(Number(value))) list.n = Number(value);
     const saved = ctx.baseline;
     ctx.baseline = null;
-    r = layoutChildren(el.childNodes, css, ix, iy, iw, out, ctx, null);
+    r = layoutChildren(kids(el, css, ctx), css, ix, iy, iw, out, ctx, null);
     const base = ctx.baseline ?? iy + metrics(fontOf(css), sizeOf(css, ctx)).baseline;
     ctx.baseline = saved ?? (ctx.baseline === null ? null : base);
-    if (out !== null && css.listStyle !== "none") {
+    if (out !== null && css.listStyle !== "none" && css.visible) {
       const size = sizeOf(css, ctx);
       const f = fontOf(css);
       const m = metrics(f, size);
@@ -802,24 +1131,35 @@ function layoutBlock(el: Element, css: Css, x: number, y: number, width: number,
       }
     }
     if (r.height === 0) r = { ...r, height: metrics(fontOf(css), sizeOf(css, ctx)).lineHeight };
-  } else r = layoutChildren(el.childNodes, css, ix, iy, iw, out, ctx, ownList);
+  } else r = layoutChildren(kids(el, css, ctx), css, ix, iy, iw, out, ctx, ownList);
   let h = r.height;
   let trailing = r.trailing;
   if (own || pb > 0 || bb > 0) {
     // The last margin is inside: padding or a border closes it in.
     h += trailing;
     trailing = 0;
-  } else if (bgAt >= 0) trailing = 0;
+  } else if (hasBg) trailing = 0;
   if (own) {
     h = Math.max(h, ctx.floats.clearY("both") - iy);
     ctx.floats = outer;
   }
   let total = bt + pt + h + pb + bb;
   // A height is only the least it is, as in IE 5.5.
-  for (const l of [css.height, css.minHeight])
-    if (l !== null && !l.pct) total = Math.max(total, Math.round(css.contentBox ? l.v + bt + pt + pb + bb : l.v));
-  if (bgAt >= 0 && out !== null) (out[bgAt] as { h: number }).h = total;
-  if (hasBorder && out !== null) (out[bdAt] as { h: number }).h = total;
+  const given = (l: Len) => Math.round(css.contentBox ? l.v + bt + pt + pb + bb : l.v);
+  // One that clips is as tall as it says, and what's below that is cut off.
+  if (css.clips && css.height !== null && !css.height.pct) total = given(css.height);
+  else if (css.height !== null && !css.height.pct) total = Math.max(total, given(css.height));
+  if (css.minHeight !== null && !css.minHeight.pct) total = Math.max(total, given(css.minHeight));
+  if (out !== null) {
+    for (let k = boxAt; k < contentAt; k++) out[k].h = total;
+    const pad: Clip = { x: x + bl, y: y + bt, w: Math.max(0, width - bl - br), h: Math.max(0, total - bt - bb) };
+    if (positioned) {
+      const cb = ctx.abs;
+      ctx.abs = outerAbs;
+      placeAbs(cb, pad.x, pad.y, pad.w, pad.h, out, ctx);
+    }
+    if (css.clips) clipItems(out, contentAt, pad);
+  }
   return { height: total, used: bl + pl + r.used + pr + br, trailing };
 }
 
@@ -829,7 +1169,7 @@ const REPLACED = new Set(["img", "input", "select", "textarea", "button"]);
 
 /** Whether a box keeps its floats in it, and keeps out of the floats beside it: floats, tables, cells, inline blocks, overflow other than visible, and (IE's "layout") a width or height. */
 function holdsFloats(css: Css): boolean {
-  return css.float !== "none" || css.overflow || css.display === "table" || css.display === "cell" || css.display === "inline-block" || css.width !== null || css.height !== null;
+  return css.float !== "none" || outOfFlow(css) || css.overflow || css.display === "table" || css.display === "cell" || css.display === "inline-block" || css.width !== null || css.height !== null;
 }
 
 /** Padding and border across. */
@@ -881,7 +1221,7 @@ function shrinkBox(el: Element, css: Css, avail: number, ctx: Ctx): Atom {
   const mr = css.marginRight;
   if (REPLACED.has(tag)) {
     const a = (tag === "img" ? imageAtom(el, css, avail, ctx) : controlAtom(el, ctx)) ?? { w: 0, h: 0, draw: () => {} };
-    return { w: a.w + ml + mr, h: a.h + mt + mb, draw: (x, y, out) => a.draw(x + ml, y + mt, out) };
+    return relative({ w: a.w + ml + mr, h: a.h + mt + mb, draw: (x, y, out) => css.visible && a.draw(x + ml, y + mt, out) }, css, avail, ctx);
   }
   const room = Math.max(0, avail - ml - mr);
   const saved = ctx.baseline;
@@ -901,14 +1241,35 @@ function shrinkBox(el: Element, css: Css, avail: number, ctx: Ctx): Atom {
     h = layoutBlock(el, css, 0, 0, w, null, ctx, null).height;
   }
   ctx.baseline = saved;
+  return relative(
+    {
+      w: w + ml + mr,
+      h: h + mt + mb,
+      draw: (x, y, out) => {
+        const keep = ctx.baseline;
+        if (css.display === "table") layoutTable(el, css, x + ml, y + mt, w, out, ctx);
+        else layoutBlock(el, css, x + ml, y + mt, w, out, ctx, null);
+        ctx.baseline = keep;
+      },
+    },
+    css,
+    avail,
+    ctx,
+  );
+}
+
+/** Box `a` drawn where relative positioning (`css`'s, in a containing block `cb` wide) moves it. */
+function relative(a: Atom, css: Css, cb: number, ctx: Ctx): Atom {
+  if (css.position !== "relative") return a;
+  const dx = relX(css, cb);
+  const dy = relY(css);
+  if (dx === 0 && dy === 0) return a;
   return {
-    w: w + ml + mr,
-    h: h + mt + mb,
+    ...a,
     draw: (x, y, out) => {
-      const keep = ctx.baseline;
-      if (css.display === "table") layoutTable(el, css, x + ml, y + mt, w, out, ctx);
-      else layoutBlock(el, css, x + ml, y + mt, w, out, ctx, null);
-      ctx.baseline = keep;
+      const m = mark(out, ctx);
+      a.draw(x, y, out);
+      shiftFrom(out, ctx, m, dx, dy);
     },
   };
 }
@@ -941,7 +1302,7 @@ function measureCell(el: Element, css: Css, width: number, ctx: Ctx): Box {
     const saved = ctx.baseline;
     const links = ctx.links;
     ctx.links = null;
-    r = layoutFlow(el.childNodes, css, 0, 0, width, null, ctx, true);
+    r = layoutFlow(kids(el, css, ctx), css, 0, 0, width, null, ctx, true);
     ctx.links = links;
     ctx.baseline = saved;
     byWidth.set(width, r);
@@ -1006,7 +1367,9 @@ function layoutTable(el: Element, css: Css, x: number, y: number, avail: number,
         pct = cellCss.width.pct ? cellCss.width.v : null;
         fixed = cellCss.width.pct ? null : Math.round(cellCss.contentBox ? cellCss.width.v + ins[1] + ins[3] : cellCss.width.v);
       }
-      cells.push({ el: e, css: cellCss, row: r, col, colspan, rowspan, min: 0, max: 0, fixed, pct, valign: (attr(e, "valign") ?? rowValign).toLowerCase(), ins });
+      // CSS's vertical-align over the attribute.
+      const cssValign = cellCss.valign === "top" || cellCss.valign === "bottom" || cellCss.valign === "middle" || cellCss.valign === "baseline" ? cellCss.valign : row.css.valign === "top" || row.css.valign === "bottom" || row.css.valign === "middle" ? row.css.valign : null;
+      cells.push({ el: e, css: cellCss, row: r, col, colspan, rowspan, min: 0, max: 0, fixed, pct, valign: cssValign ?? (attr(e, "valign") ?? rowValign).toLowerCase(), ins });
       col += colspan;
       cols = Math.max(cols, col);
     }
@@ -1102,13 +1465,14 @@ function layoutTable(el: Element, css: Css, x: number, y: number, avail: number,
   let cy = y;
   for (const cap of caption) {
     const cc = styleOf(cap, css, ctx);
-    const r = layoutChildren(cap.childNodes, { ...cc, align: "center" }, tx, cy, realW, out, ctx);
+    const r = layoutChildren(kids(cap, cc, ctx), { ...cc, align: "center" }, tx, cy, realW, out, ctx);
     cy += r.height;
   }
   const top = cy;
 
   // The cells laid out at their widths; then the rows' heights.
-  type Done = { cell: Cell; w: number; h: number; items: Item[] | null; links: LinkBox[]; anchors: [string, number][]; content: number };
+  /** `abs`: the positioned boxes the cell gave its containing blocks outside it (laid out where the cell was, at 0, 0). */
+  type Done = { cell: Cell; w: number; h: number; items: Item[] | null; links: LinkBox[]; anchors: [string, number][]; content: number; abs: AbsBox[] };
   const done: Done[] = cells.map((c) => {
     const w = widths.slice(c.col, c.col + c.colspan).reduce((s, v) => s + v, 0) + (c.colspan - 1) * spacing;
     const items: Item[] | null = out !== null ? [] : null;
@@ -1121,11 +1485,14 @@ function layoutTable(el: Element, css: Css, x: number, y: number, avail: number,
       ctx.anchors = savedAnchors !== null ? anchors : null;
     }
     const inner = Math.max(0, w - c.ins[1] - c.ins[3]);
-    const r = out !== null ? layoutFlow(c.el.childNodes, c.css, 0, 0, inner, items, ctx, true) : measureCell(c.el, c.css, inner, ctx);
+    const absFrom = ctx.abs.boxes.length;
+    const pageFrom = ctx.page.boxes.length;
+    const r = out !== null ? layoutFlow(kids(c.el, c.css, ctx), c.css, 0, 0, inner, items, ctx, true) : measureCell(c.el, c.css, inner, ctx);
+    const abs = ctx.abs === ctx.page ? ctx.abs.boxes.slice(absFrom) : [...ctx.abs.boxes.slice(absFrom), ...ctx.page.boxes.slice(pageFrom)];
     ctx.links = savedLinks;
     ctx.anchors = savedAnchors;
     const hAttr = c.css.height !== null && !c.css.height.pct ? c.css.height.v : lengthAttr(c.el, "height", 0) ?? 0;
-    return { cell: c, w, h: Math.max(r.height + c.ins[0] + c.ins[2], hAttr), items, links, anchors: [...anchors], content: r.height };
+    return { cell: c, w, h: Math.max(r.height + c.ins[0] + c.ins[2], hAttr), items, links, anchors: [...anchors], content: r.height, abs };
   });
   const rowH = new Array<number>(rows.length).fill(0);
   rows.forEach((row, r) => (rowH[r] = lengthAttr(row.el, "height", 0) ?? 0));
@@ -1153,25 +1520,32 @@ function layoutTable(el: Element, css: Css, x: number, y: number, avail: number,
   const tableH = (rows.length > 0 ? ry - top : 2 * spacing) + border;
 
   if (out !== null) {
-    if (css.background !== null) out.push({ t: "rect", x: tx, y: top, w: realW, h: tableH, color: css.background });
-    if (cssBorder) pushBorder(out, css, tx, top, realW, tableH);
-    else if (border > 0) out.push({ t: "edge", x: tx, y: top, w: realW, h: tableH, width: border, raised: true, color: borderColor ?? undefined });
+    if (css.visible) {
+      pushBackground(out, css, tx, top, realW, tableH, ctx);
+      if (cssBorder) pushBorder(out, css, tx, top, realW, tableH);
+      else if (border > 0) out.push({ t: "edge", x: tx, y: top, w: realW, h: tableH, width: border, raised: true, color: borderColor ?? undefined });
+    }
     for (const d of done) {
       const c = d.cell;
       const cx0 = colX[c.col];
       const cy0 = rowY[c.row];
       const ch = rowY[c.row + c.rowspan - 1] + rowH[c.row + c.rowspan - 1] - cy0;
-      if (c.css.background !== null) out.push({ t: "rect", x: cx0, y: cy0, w: d.w, h: ch, color: c.css.background });
-      if (c.css.borderSet) pushBorder(out, c.css, cx0, cy0, d.w, ch);
-      else if (cellBorder > 0) out.push({ t: "edge", x: cx0, y: cy0, w: d.w, h: ch, width: 1, raised: false, color: borderColor ?? undefined });
+      if (c.css.visible) {
+        pushBackground(out, c.css, cx0, cy0, d.w, ch, ctx);
+        if (c.css.borderSet) pushBorder(out, c.css, cx0, cy0, d.w, ch);
+        else if (cellBorder > 0) out.push({ t: "edge", x: cx0, y: cy0, w: d.w, h: ch, width: 1, raised: false, color: borderColor ?? undefined });
+      }
       const room = ch - c.ins[0] - c.ins[2] - d.content;
       const dy = c.valign === "top" || c.valign === "baseline" ? 0 : c.valign === "bottom" ? room : Math.floor(room / 2);
       const ox = cx0 + c.ins[3];
       const oy = cy0 + c.ins[0] + Math.max(0, dy);
       for (const it of d.items ?? []) {
-        it.x += ox;
-        it.y += oy;
+        moveItem(it, ox, oy);
         out.push(it);
+      }
+      for (const b of d.abs) {
+        b.sx += ox;
+        b.sy += oy;
       }
       if (ctx.links !== null) for (const l of d.links) ctx.links.push({ ...l, x: l.x + ox, y: l.y + oy });
       if (ctx.anchors !== null) for (const [n, ay] of d.anchors) if (!ctx.anchors.has(n)) ctx.anchors.set(n, ay + oy);
@@ -1182,8 +1556,13 @@ function layoutTable(el: Element, css: Css, x: number, y: number, avail: number,
 
 // ---- The page ----
 
-/** Lays out document `doc` (with its style sheets) at `width`; `resolve` makes a page's link or picture address absolute (null: not one to follow). */
-export function layoutPage(doc: DefaultTreeAdapterTypes.Document, sheets: StyleSheets | null, width: number, resolve: (ref: string) => string | null, imageSize: (src: string) => ImageSize, zoom = 1): Laid {
+/**
+ * Lays out document `doc` (with its style sheets) at `width`, in a window
+ * `viewHeight` tall; `resolve` makes a page's link or picture address
+ * absolute, against `base` if it's given (a style sheet's), else the page's
+ * (null: not one to follow).
+ */
+export function layoutPage(doc: DefaultTreeAdapterTypes.Document, sheets: StyleSheets | null, width: number, resolve: (ref: string, base?: string | null) => string | null, imageSize: (src: string) => ImageSize, zoom = 1, viewHeight = 0): Laid {
   discard();
   const t0 = now();
   const html = doc.childNodes.find((n) => n.nodeName === "html") as Element | undefined;
@@ -1193,9 +1572,14 @@ export function layoutPage(doc: DefaultTreeAdapterTypes.Document, sheets: StyleS
     link: parseColor(body ? attr(body, "link") : null) ?? 0x0000ff,
     background: 0xffffff,
   };
+  const page: Containing = { boxes: [] };
   const ctx: Ctx = {
     colors,
     cascade: sheets === null ? null : sheets.at({ width: width / zoom }),
+    abs: page,
+    page,
+    canvas: null,
+    kids: new Map(),
     floats: new Floats(),
     intrinsic: new Map(),
     styles: new Map(),
@@ -1213,6 +1597,7 @@ export function layoutPage(doc: DefaultTreeAdapterTypes.Document, sheets: StyleS
   let items: Item[] = [];
   let height = 0;
   let used = 0;
+  let byHeight = false;
   if (html !== undefined) {
     const root = rootCss(colors);
     const htmlCss = computeCss(html, root, colors, ctx.cascade);
@@ -1220,16 +1605,28 @@ export function layoutPage(doc: DefaultTreeAdapterTypes.Document, sheets: StyleS
     // The window's background is <html>'s, or else <body>'s; tables start over in body's color.
     colors.background = htmlCss.background ?? bodyCss?.background ?? colors.background;
     if (bodyCss !== null) colors.text = bodyCss.color;
-    const r = layoutFlow(html.childNodes, htmlCss, 0, 0, Math.max(0, width), items, ctx);
+    // So are its picture and gradient, drawn over the whole page.
+    const hasPicture = (c: Css) => c.bgImage !== null || c.gradient !== null;
+    const canvas = hasPicture(htmlCss) ? htmlCss : bodyCss !== null && hasPicture(bodyCss) ? bodyCss : null;
+    if (canvas === bodyCss) ctx.canvas = body ?? null;
+    const r = layoutFlow(kids(html, htmlCss, ctx), htmlCss, 0, 0, Math.max(0, width), items, ctx);
     height = r.height + r.trailing;
     used = r.used;
+    // The page's positioned boxes, in the window (and they make the page taller if they're below it).
+    byHeight = page.boxes.length > 0 || canvas !== null;
+    height = Math.max(height, placeAbs(page, 0, 0, Math.max(0, width), Math.max(height, viewHeight), items, ctx));
+    if (canvas !== null) {
+      const under: Item[] = [];
+      pushBackground(under, { ...canvas, background: null }, 0, 0, Math.max(width, used), Math.max(height, viewHeight), ctx);
+      items = [...under, ...items];
+    }
   }
   const fields = items.filter((it): it is FieldBox => it.t === "control" || it.t === "field");
   // Floats paint over the blocks round them.
   if (items.some((it) => it.top)) items = [...items.filter((it) => !it.top), ...items.filter((it) => it.top)];
   span("layout", t0);
   report(`layout at ${width} px: ${items.length} items, ${Math.round(height)} px tall`);
-  return { items, links: ctx.links ?? [], anchors: ctx.anchors ?? new Map(), height, width: used, background: colors.background, images: [...ctx.images], sizedBy: [...ctx.sizedBy], fields };
+  return { items, links: ctx.links ?? [], anchors: ctx.anchors ?? new Map(), height, width: used, background: colors.background, images: [...ctx.images], sizedBy: [...ctx.sizedBy], fields, byHeight };
 }
 
 export { textOf };
