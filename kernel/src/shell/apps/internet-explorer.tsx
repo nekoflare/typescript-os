@@ -14,10 +14,12 @@ import { Text, View } from "../../react-fb";
 import type { KeyEvent, PointerEvent } from "../../react-fb";
 import { clearInterval, setInterval } from "../../globals";
 import type { AppProps } from "../apps";
-import { useWM } from "../wm";
+import { onDesktop, useWM } from "../wm";
+import { shortcutOnDesktop } from "../internet-shortcut";
+import { shapeCursor } from "../cursors";
 import { OwnedWindow } from "../owned-window";
-import { BLACK, FACE, FONT, MenuPopup, Mnemonic, NAVY, Pixels, ScrollBar, SHADOW, WHITE, accessKey, justDismissed } from "./paint/widgets";
-import type { Menu, MenuItem } from "./paint/widgets";
+import { BLACK, FACE, FONT, MenuPopup, MessageBox, Mnemonic, NAVY, Pixels, ScrollBar, SHADOW, WHITE, accessKey, justDismissed } from "./paint/widgets";
+import type { Menu, MenuItem, MessageSpec } from "./paint/widgets";
 import { AboutIE } from "./ie/about";
 import { BRAND_FRAMES, BRAND_SIZE, COMBO_DROP, DROP, DROP_DISABLED, GRIP, SMALL_CLOSE, TB, brand, button, goButton, whole } from "./ie/art";
 import type { ButtonArt } from "./ie/art";
@@ -228,6 +230,44 @@ function MenuBand({ menus, open, onOpen, onClose }: { menus: Menu[]; open: strin
   );
 }
 
+// ---- Dragging out ----
+
+const NO_DROP = shapeCursor(14);
+/** How far the pointer goes before a press is a drag (Windows' SM_CXDRAG). */
+const DRAG = 2;
+
+/** What can be dragged out of the window (the Address Bar's page icon): `onDrop` hears where it was let go, where `canDrop` says it can be. */
+function DragSource({ children, canDrop, onDrop }: { children: ReactNode; canDrop: (x: number, y: number) => boolean; onDrop: (x: number, y: number) => void }) {
+  const press = useRef<{ x: number; y: number; dragging: boolean } | null>(null);
+  /** Whether it can be dropped where the pointer is (null: it isn't being dragged). */
+  const [ok, setOk] = useState<boolean | null>(null);
+  return (
+    <View
+      cursor={ok === false ? NO_DROP : undefined}
+      onMouseDown={(e) => {
+        press.current = e.button === 0 ? { x: e.x, y: e.y, dragging: false } : null;
+      }}
+      onMouseMove={(e) => {
+        const p = press.current;
+        if (p === null || (e.buttons & 1) === 0) return;
+        if (!p.dragging && (Math.abs(e.x - p.x) > DRAG || Math.abs(e.y - p.y) > DRAG)) p.dragging = true;
+        if (!p.dragging) return;
+        const now = canDrop(e.x, e.y);
+        if (now !== ok) setOk(now);
+      }}
+      onMouseUp={(e) => {
+        const p = press.current;
+        press.current = null;
+        if (p === null || !p.dragging) return;
+        setOk(null);
+        if (canDrop(e.x, e.y)) onDrop(e.x, e.y);
+      }}
+    >
+      {children}
+    </View>
+  );
+}
+
 // ---- The Address Bar ----
 
 /**
@@ -235,7 +275,7 @@ function MenuBand({ menus, open, onOpen, onClose }: { menus: Menu[]; open: strin
  * it selected on the first click, as IE does), and the drop-down button for
  * the addresses typed before.
  */
-function AddressBox({ url, onGo, typed, origin, textRef, blurRef, testID }: {
+function AddressBox({ url, onGo, typed, origin, textRef, blurRef, canDrop, onDropIcon, testID }: {
   url: string;
   onGo: (url: string) => void;
   typed: string[];
@@ -245,6 +285,9 @@ function AddressBox({ url, onGo, typed, origin, textRef, blurRef, testID }: {
   textRef: { current: string };
   /** Gets how to take the caret away (a press elsewhere in the window). */
   blurRef: { current: () => void };
+  /** The page's icon dragged out: where it can be let go, and where it was. */
+  canDrop: (x: number, y: number) => boolean;
+  onDropIcon: (x: number, y: number) => void;
   testID?: string;
 }) {
   const [text, setText] = useState(url);
@@ -328,7 +371,9 @@ function AddressBox({ url, onGo, typed, origin, textRef, blurRef, testID }: {
       onLayout={(r) => (width.current = r.w)}
     >
       <View style={{ width: 2 }} />
-      <Pixels img={whole("ie/page.png")} />
+      <DragSource canDrop={canDrop} onDrop={onDropIcon}>
+        <Pixels img={whole("ie/page.png")} />
+      </DragSource>
       <View
         style={{ flexGrow: 1, flexShrink: 1, height: 18, justifyContent: "center", marginLeft: 4 }}
         onKeyDown={keys}
@@ -451,6 +496,8 @@ export function InternetExplorer({ id, arg }: AppProps) {
   const [menu, setMenu] = useState<{ menu: Menu; x: number; y: number } | null>(null);
   const [menuName, setMenuName] = useState<string | null>(null);
   const [about, setAbout] = useState(false);
+  const [message, setMessage] = useState<MessageSpec | null>(null);
+  const [size, setSize] = useState({ w: 0, h: 0 });
   const [bar, setBar] = useState<Bar>(null);
   const [show, setShow] = useState({ buttons: true, address: true, links: false, status: true });
   const [textSize, setTextSize] = useState(2);
@@ -594,6 +641,78 @@ export function InternetExplorer({ id, arg }: AppProps) {
   const canBack = nav.at > 0;
   const canForward = nav.at < nav.pages.length - 1;
 
+  // ---- Shortcuts on the desktop ----
+
+  /** Whether screen point (x, y) is the desktop, where a page or link dragged out of the window can be let go. */
+  const canDrop = (x: number, y: number) => onDesktop(wm.state(), x, y);
+  /** A shortcut to `url` (named after `title`) put on the desktop: where it was dropped (screen point `at`), or where there's room. */
+  const shortcut = (title: string, url: string, at?: { x: number; y: number }) => {
+    const failed = (why: string) => setMessage({ title: APP_NAME, text: `The shortcut could not be created.\n${why}`, icon: "error", buttons: [{ label: "OK", onClick: () => {} }] });
+    shortcutOnDesktop(title, url, at === undefined ? undefined : (name) => wm.placeIcon(name, at.x, at.y))
+      .then((name) => {
+        if (name === null) failed("Nobody is logged on.");
+      })
+      .catch((e: unknown) => failed(e instanceof Error ? e.message : String(e)));
+  };
+  /** Create Shortcut: asked first, as IE asks. */
+  const askShortcut = () =>
+    setMessage({
+      title: APP_NAME,
+      text: "The shortcut will be placed on your desktop.",
+      icon: "info",
+      buttons: [
+        { label: "OK", onClick: () => shortcut(page.title, page.url) },
+        { label: "Cancel", onClick: () => {} },
+      ],
+    });
+  /** The page's menu (or, on a link, the link's), where the right button was let go. */
+  const contextMenu = (e: PointerEvent, href: string | null) => {
+    addressBlur.current();
+    const sep: MenuItem = { label: "", separator: true };
+    const items: MenuItem[] =
+      href !== null
+        ? [
+            { label: "&Open", onClick: () => navigate(href) },
+            { label: "Open in &New Window", onClick: () => wm.open("ie", href) },
+            { label: "Save Target &As..." },
+            { label: "&Print Target" },
+            sep,
+            { label: "Cu&t", disabled: true },
+            { label: "&Copy" },
+            { label: "Copy Shor&tcut" },
+            { label: "&Paste", disabled: true },
+            sep,
+            { label: "Add to &Favorites..." },
+            sep,
+            { label: "P&roperties" },
+          ]
+        : [
+            { label: "&Back", disabled: !canBack, onClick: back },
+            { label: "F&orward", disabled: !canForward, onClick: forward },
+            sep,
+            { label: "&Save Background As..." },
+            { label: "Set as Back&ground" },
+            { label: "&Copy Background" },
+            { label: "Set as &Desktop Item..." },
+            sep,
+            { label: "Select &All" },
+            { label: "&Paste", disabled: true },
+            sep,
+            { label: "Create Shor&tcut", onClick: askShortcut, testID: "ie-create-shortcut" },
+            { label: "Add to &Favorites..." },
+            { label: "&View Source" },
+            sep,
+            { label: "E&ncoding", submenu: ENCODING },
+            sep,
+            { label: "&Print" },
+            { label: "R&efresh", onClick: refresh },
+            sep,
+            { label: "P&roperties" },
+          ];
+    setMenuName(null);
+    setMenu({ menu: { name: "context", items, testID: "ie-context-menu" }, x: e.x - origin.current.x, y: e.y - origin.current.y });
+  };
+
   // ---- Menus ----
 
   const toolbarsMenu: MenuItem[] = [
@@ -628,7 +747,7 @@ export function InternetExplorer({ id, arg }: AppProps) {
         { label: "&Print...", shortcut: "Ctrl+P" },
         { label: "Print Pre&view..." },
         { label: "", separator: true },
-        { label: "S&end", submenu: [{ label: "&Page by E-mail..." }, { label: "&Link by E-mail..." }, { label: "&Shortcut to Desktop" }] },
+        { label: "S&end", submenu: [{ label: "&Page by E-mail..." }, { label: "&Link by E-mail..." }, { label: "&Shortcut to Desktop", onClick: () => shortcut(page.title, page.url), testID: "ie-send-shortcut" }] },
         { label: "&Import and Export..." },
         { label: "", separator: true },
         { label: "P&roperties" },
@@ -684,7 +803,7 @@ export function InternetExplorer({ id, arg }: AppProps) {
           label: "Te&xt Size",
           submenu: ["La&rgest", "&Larger", "&Medium", "&Smaller", "Sm&allest"].map((label, i) => ({ label, checked: textSize === i, onClick: () => setTextSize(i) })),
         },
-        { label: "Enco&ding", submenu: [{ label: "&Auto-Select" }, { label: "", separator: true }, { label: "Western European (Windows)", checked: true }] },
+        { label: "Enco&ding", submenu: ENCODING },
         { label: "", separator: true },
         { label: "Sour&ce", disabled: page.kind === "blank" },
         { label: "&Full Screen", shortcut: "F11" },
@@ -846,7 +965,10 @@ export function InternetExplorer({ id, arg }: AppProps) {
       autoFocus={!about}
       style={{ flexGrow: 1, backgroundColor: FACE, fontFamily: "pixel", fontSize: FONT, color: BLACK }}
       onKeyDown={onKeyDown}
-      onLayout={(r) => (origin.current = { x: r.x, y: r.y })}
+      onLayout={(r) => {
+        origin.current = { x: r.x, y: r.y };
+        if (r.w !== size.w || r.h !== size.h) setSize({ w: r.w, h: r.h });
+      }}
       onMouseDownCapture={() => {
         addressBlur.current();
         pageBlur.current();
@@ -904,7 +1026,7 @@ export function InternetExplorer({ id, arg }: AppProps) {
             <View style={{ paddingRight: 4, justifyContent: "center", height: ADDRESS_ROW }}>
               <Mnemonic label="A&ddress" />
             </View>
-            <AddressBox url={loading !== null ? loading.url : page.url} onGo={(u) => navigate(u)} typed={typed} origin={origin} textRef={addressText} blurRef={addressBlur} testID="ie-address" />
+            <AddressBox url={loading !== null ? loading.url : page.url} onGo={(u) => navigate(u)} typed={typed} origin={origin} textRef={addressText} blurRef={addressBlur} canDrop={canDrop} onDropIcon={(x, y) => shortcut(page.title, page.url, { x, y })} testID="ie-address" />
             <View style={{ width: 2 }} />
             <ToolButton art={goButton()} label="Go" tip="Go to the address in the Address bar" onClick={() => navigate(addressText.current)} testID="ie-go" />
             <View style={{ width: 2 }} />
@@ -955,6 +1077,9 @@ export function InternetExplorer({ id, arg }: AppProps) {
                   onSubmit={(s) => navigate(s.url, false, s.post)}
                   onHover={setHoverUrl}
                   blurRef={pageBlur}
+                  onContextMenu={contextMenu}
+                  onDragLink={(href, x, y) => canDrop(x, y) && shortcut("", href, { x, y })}
+                  canDrop={canDrop}
                 />
               </View>
             ) : (
@@ -991,10 +1116,14 @@ export function InternetExplorer({ id, arg }: AppProps) {
         </View>
       ) : null}
       {menu !== null ? <MenuPopup menu={menu.menu} x={menu.x} y={menu.y} onClose={closeMenu} onHelp={setHelp} /> : null}
+      {message !== null ? <MessageBox spec={message} area={size} onClose={() => setMessage(null)} /> : null}
       {about ? <AboutIE onClose={() => setAbout(false)} onNavigate={(u) => navigate(u)} /> : null}
     </View>
   );
 }
+
+/** View > Encoding (and the page menu's). */
+const ENCODING: MenuItem[] = [{ label: "&Auto-Select" }, { label: "", separator: true }, { label: "Western European (Windows)", checked: true }];
 
 const MAIL_ITEMS: MenuItem[] = [
   { label: "Read &Mail" },

@@ -28,6 +28,7 @@ import { runArg } from "./bash";
 import { SharingDialog } from "./sharing";
 import { BLACK, CheckBox, Etched, FACE, FONT, Group, MenuBar, MenuPopup, MessageBox, NAVY, PushButton, SHADOW, ScrollBar, WHITE } from "./paint/widgets";
 import type { Menu, MenuItem, MessageSpec } from "./paint/widgets";
+import { openShortcut } from "../internet-shortcut";
 
 type ViewKind = "icons" | "list" | "details";
 type Sort = "name" | "size" | "type" | "date";
@@ -227,6 +228,8 @@ export function FileManager({ id, arg, width, height }: AppProps) {
         return wm.open("video", p);
       case "sound":
         return wm.open("audio", p);
+      case "shortcut":
+        return openShortcut(wm, p, (why) => say(why, "warning"));
       case "program":
         return run();
       case "text":

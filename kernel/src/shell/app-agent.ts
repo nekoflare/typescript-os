@@ -47,6 +47,7 @@ const wm: WM = {
   minimize: wmCall("minimize"),
   maximize: wmCall("maximize"),
   setTitle: wmCall("setTitle"),
+  placeIcon: wmCall("placeIcon"),
   // Its own windows open with owned-window.tsx's OwnedWindow.
   openOwned: () => print("app agent: open owned windows with OwnedWindow"),
   // (Wayland clients' windows.)

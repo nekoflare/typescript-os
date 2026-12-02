@@ -47,6 +47,7 @@ import { mountDrive, unmountDrive, useDrives } from "../drives";
 import type { Device } from "../fs/protocol";
 import { runArg } from "./apps/bash";
 import { showError } from "./apps/message";
+import { openShortcut } from "./internet-shortcut";
 
 /** Whether the focus is in top-level window `id` or a window it owns (its taskbar button looks pressed). */
 function groupFocused(s: WMState, id: number): boolean {
@@ -670,6 +671,8 @@ function openDeskFile(wm: WM, { name, path, entry }: DeskFile): void {
       return wm.open("video", path);
     case "text":
       return wm.open("notes", path);
+    case "shortcut":
+      return openShortcut(wm, path, (why) => showError(wm, name, why));
     case "program":
       return run();
     case "file":
@@ -796,6 +799,8 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
     return p === undefined ? null : patternSurface(p.bits, theme.wallpaper.colors[0]);
   }, [theme.wallpaper.pattern, theme.wallpaper.colors[0]]);
 
+  /** WM.placeIcon, as this render's grid has it. */
+  const placeIconRef = useRef<(name: string, x: number, y: number) => void>(() => {});
   const wm = useMemo((): WM => {
     let current = state;
     const send = (a: WMAction) => {
@@ -836,6 +841,7 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
         setEnding(what);
       },
       state: () => current,
+      placeIcon: (name, x, y) => placeIconRef.current(name, x, y),
       sync: (s) => {
         current = s;
       },
@@ -893,6 +899,15 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
     return x < y ? -1 : x > y ? 1 : 0;
   };
   const typeRank = (id: string) => (id.startsWith("file-") ? 3 : id.startsWith("drive-") ? 2 : id === "pipes" ? 1 : 0);
+  placeIconRef.current = (name, x, y) => {
+    if (auto) return;
+    const c = Math.floor((x - grid.x0) / grid.w);
+    const r = Math.floor((y - grid.y0) / grid.h);
+    if (c < 0 || r < 0 || c >= cols || r >= rows) return;
+    const id = `file-${name}`;
+    if (ids.some((k) => k !== id && layout[k].c === c && layout[k].r === r)) return;
+    persist({ ...savedIcons, ...layout, [id]: { c, r } }, auto);
+  };
   /**
    * The selected icons dropped (`id` the one dragged, by `dx`, `dy`): each
    * moves by the same number of cells, as near the drop as keeps them all on

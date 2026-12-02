@@ -13,6 +13,7 @@ import type { KeyEvent, PointerEvent } from "../../../../react-fb";
 import { clearInterval, clearTimeout, setInterval, setTimeout } from "../../../../globals";
 import { metrics } from "../../../../text";
 import { paintCursor } from "../../paint/art";
+import { shapeCursor } from "../../../cursors";
 import { FONT } from "../../paint/widgets";
 import { HAND } from "../art";
 import { fieldType, formStateOf, isSubmit, isTextField, optionsOf } from "./form";
@@ -140,10 +141,20 @@ type Props = {
   onHover: (url: string | null) => void;
   /** Gets how to take the caret out of the page's fields (a press elsewhere in the window). */
   blurRef: { current: () => void };
+  /** The right button let go over the page: on a link (its address), or not (null). */
+  onContextMenu: (e: PointerEvent, href: string | null) => void;
+  /** A link dragged, and let go at screen point (x, y). */
+  onDragLink: (href: string, x: number, y: number) => void;
+  /** Whether a link can be dropped at screen point (x, y). */
+  canDrop: (x: number, y: number) => boolean;
 };
+
+/** How far the pointer goes before a press is a drag (Windows' SM_CXDRAG). */
+const DRAG = 2;
 
 const PIXEL = font("pixel", false, false);
 const IBEAM = paintCursor("ibeam");
+const NO_DROP = shapeCursor(14);
 /** A field's font (the controls' own unless CSS gave it one). */
 type Face = { font: number; size: number };
 const NATIVE: Face = { font: PIXEL, size: FONT };
@@ -219,7 +230,7 @@ function typeIn(form: FormState, el: Element, e: KeyEvent, face: Face): boolean 
   return true;
 }
 
-export function HtmlView({ doc, anchor, width, height, scroll, zoom, pictures, version, onHeight, onScrollTo, onNavigate, onSubmit, onHover, blurRef }: Props) {
+export function HtmlView({ doc, anchor, width, height, scroll, zoom, pictures, version, onHeight, onScrollTo, onNavigate, onSubmit, onHover, blurRef, onContextMenu, onDragLink, canDrop }: Props) {
   const renderStart = now();
   // Times the event loop was held up (a timer late by more than a quarter second), with the collector's part.
   useEffect(() => {
@@ -236,7 +247,13 @@ export function HtmlView({ doc, anchor, width, height, scroll, zoom, pictures, v
     return () => clearInterval(t);
   }, []);
   const box = useRef<unknown>(null);
+  /** A press on a link, which may become a drag of it: where it was, and whether it has. */
+  const linkPress = useRef<{ href: string; x: number; y: number; dragging: boolean } | null>(null);
+  /** The last press was a link's drag (its click isn't a click). */
+  const dragged = useRef(false);
   const [hot, setHot] = useState<LinkBox | null>(null);
+  /** A link's being dragged: whether it can be dropped where the pointer is (null: it isn't being dragged). */
+  const [dragging, setDragging] = useState<boolean | null>(null);
   const [overText, setOverText] = useState(false);
   /** Bumped when the fields change (they're kept in `form`, not in React's state). */
   const [tick, setTick] = useState(0);
@@ -390,6 +407,8 @@ export function HtmlView({ doc, anchor, width, height, scroll, zoom, pictures, v
 
   const onMouseDown = (e: PointerEvent) => {
     blurring.current = false;
+    linkPress.current = null;
+    dragged.current = false;
     if (e.button !== 0) return;
     const row = rowAt(e.localX, e.localY);
     if (row !== null) return;
@@ -398,6 +417,11 @@ export function HtmlView({ doc, anchor, width, height, scroll, zoom, pictures, v
       const same = f !== null && f.el === dropped.el;
       setDropped(null);
       if (same) return;
+    }
+    if (f === null) {
+      // A link: followed when the press ends where it began, or dragged.
+      const l = linkAt(e.localX, e.localY);
+      if (l !== null) linkPress.current = { href: l.href, x: e.x, y: e.y, dragging: false };
     }
     if (f === null || !takesFocus(f)) return focus(null);
     const el = f.el;
@@ -432,6 +456,20 @@ export function HtmlView({ doc, anchor, width, height, scroll, zoom, pictures, v
     focus(el);
   };
   const onMouseUp = (e: PointerEvent) => {
+    const press = linkPress.current;
+    linkPress.current = null;
+    if (press !== null && press.dragging) {
+      dragged.current = true;
+      setDragging(null);
+      onDragLink(press.href, e.x, e.y);
+      return;
+    }
+    if (e.button === 2) {
+      if (rowAt(e.localX, e.localY) !== null || fieldAt(e.localX, e.localY) !== null) return;
+      const l = linkAt(e.localX, e.localY);
+      onContextMenu(e, l === null ? null : l.href);
+      return;
+    }
     const row = rowAt(e.localX, e.localY);
     if (row !== null && row >= 0) return pick(row);
     const pressed = form.pressed;
@@ -507,9 +545,21 @@ export function HtmlView({ doc, anchor, width, height, scroll, zoom, pictures, v
       ref={box}
       testID="ie-page"
       image={surface}
-      cursor={hot !== null ? HAND : overText ? IBEAM : undefined}
+      cursor={dragging !== null ? (dragging ? undefined : NO_DROP) : hot !== null ? HAND : overText ? IBEAM : undefined}
       style={{ width, height }}
       onMouseMove={(e) => {
+        const press = linkPress.current;
+        if (press !== null && (e.buttons & 1) !== 0) {
+          if (!press.dragging && (Math.abs(e.x - press.x) > DRAG || Math.abs(e.y - press.y) > DRAG)) {
+            press.dragging = true;
+            hover(null);
+          }
+          if (press.dragging) {
+            const ok = canDrop(e.x, e.y);
+            if (ok !== dragging) setDragging(ok);
+            return;
+          }
+        }
         const row = rowAt(e.localX, e.localY);
         if (row !== null && row >= 0 && dropped !== null && row !== dropped.hot) setDropped({ ...dropped, hot: row });
         const f = row === null ? fieldAt(e.localX, e.localY) : null;
@@ -532,6 +582,10 @@ export function HtmlView({ doc, anchor, width, height, scroll, zoom, pictures, v
         setDropped({ ...dropped, first });
       }}
       onClick={(e) => {
+        if (dragged.current) {
+          dragged.current = false;
+          return;
+        }
         if (e.button !== 0 || rowAt(e.localX, e.localY) !== null || fieldAt(e.localX, e.localY) !== null) return;
         const l = linkAt(e.localX, e.localY);
         if (l !== null) onNavigate(l.href);

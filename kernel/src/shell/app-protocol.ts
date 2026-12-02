@@ -47,7 +47,7 @@ export type FromApp =
   /** The app closed window `win`. */
   | { type: "closed"; win: number }
   /** A window manager call the app made (its window's id among the arguments, as in the shell). */
-  | { type: "wm"; call: "open" | "close" | "focus" | "move" | "resize" | "fit" | "minimize" | "maximize" | "setTitle"; args: unknown[] }
+  | { type: "wm"; call: "open" | "close" | "focus" | "move" | "resize" | "fit" | "minimize" | "maximize" | "setTitle" | "placeIcon"; args: unknown[] }
   | { type: "pong"; n: number }
   /** A system sound for the desktop to play (a message box's). */
   | { type: "sound"; name: SystemSound }

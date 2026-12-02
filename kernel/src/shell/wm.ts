@@ -150,6 +150,16 @@ export function isShown(wins: Win[], w: Win): boolean {
   return r !== undefined && !r.minimized;
 }
 
+/** Whether screen point (x, y) is the desktop's own: on it (not the taskbar), with no window that shows over it. */
+export function onDesktop(s: WMState, x: number, y: number): boolean {
+  if (x < 0 || y < 0 || x >= s.area.w || y >= s.area.h) return false;
+  return !s.wins.some((w) => {
+    if (!isShown(s.wins, w)) return false;
+    const p = placeOf(w, s.area.w, s.area.h);
+    return x >= p.x && x < p.x + p.w && y >= p.y && y < p.y + p.h;
+  });
+}
+
 /** The topmost window that shows and can take the focus (not a popup). */
 function topmost(wins: Win[]): number | null {
   for (let i = wins.length - 1; i >= 0; i--) if (wins[i].kind !== "popup" && isShown(wins, wins[i])) return wins[i].id;
@@ -314,6 +324,8 @@ export type WM = {
   shutdown(what?: "shutdown" | "restart" | "logoff"): void;
   /** The windows as of the last render (for apps that list them: Task Manager polls it). */
   state(): WMState;
+  /** A file about to be put in the Desktop folder, `name`, is to have its icon in the cell at screen point (x, y), if that's free. */
+  placeIcon(name: string, x: number, y: number): void;
 };
 
 export const WMContext = createContext<WM | null>(null);

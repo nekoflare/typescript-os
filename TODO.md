@@ -371,6 +371,7 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 - [ ] No tooltips on the toolbar buttons; no progress bar in the status bar while loading; Text Size and Encoding are only check marks; Full Screen is missing.
 - [ ] Text is MS Sans Serif (`pixel`), not Windows 2000's Tahoma; the error pages' Verdana is DejaVu Sans. Window colors are the desktop's Win95 gray (0xC0C0C0), not 2000's 0xD4D0C8.
 - [ ] Dialog title bars have no icon (the About box's has IE's in Windows).
+- [ ] Shortcuts: the page menus' items other than Back, Forward, Create Shortcut, Refresh, Open and Open in New Window do nothing (Copy Shortcut and Add to Favorites among them); a link dragged to the desktop is named after its address, not its text; the pointer while dragging is the arrow (over the desktop) or the no-entry sign, without Windows' shortcut badge; only the desktop takes a drop (not a Files window or a folder); a shortcut shows IE's icon, never the site's own.
 - [ ] The Messenger button (an MSN Messenger add-on in the reference screenshot) isn't there: its picture isn't IE's.
 
 ## mIRC

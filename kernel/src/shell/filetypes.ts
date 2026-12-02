@@ -1,10 +1,11 @@
 // What files are, as people see them: by their types, and their names' endings.
 import type { Entry } from "../fs/client";
 import { extension } from "../fs/names";
-import { DEVICE_FILE, DISK, FILE, FOLDER, PICTURE_FILE, PROGRAM_FILE, SCRIPT_FILE, SOUND_FILE, TEXT_FILE, VIDEO_FILE, linked } from "./art";
+import { DEVICE_FILE, DISK, FILE, FOLDER, INTERNET_SHORTCUT, PICTURE_FILE, PROGRAM_FILE, SCRIPT_FILE, SOUND_FILE, TEXT_FILE, VIDEO_FILE, linked } from "./art";
 import type { Art } from "./art";
 
-export type Kind = "folder" | "text" | "picture" | "video" | "sound" | "program" | "file" | "other" | "broken";
+/** shortcut: an Internet Shortcut (.url), which Internet Explorer opens. */
+export type Kind = "folder" | "text" | "picture" | "video" | "sound" | "shortcut" | "program" | "file" | "other" | "broken";
 
 const PICTURES = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"];
 const VIDEOS = [".webm"];
@@ -38,11 +39,12 @@ export function kindOf(e: Seen): Kind {
   if (PICTURES.includes(ext)) return "picture";
   if (VIDEOS.includes(ext)) return "video";
   if (SOUNDS.includes(ext) || PLAYLISTS.includes(ext)) return "sound";
+  if (ext === ".url") return "shortcut";
   if (mode & 0o111) return "program";
   return ext in TEXTS ? "text" : "file";
 }
 
-const ART: Record<Kind, Art> = { folder: FOLDER, text: TEXT_FILE, picture: PICTURE_FILE, video: VIDEO_FILE, sound: SOUND_FILE, program: PROGRAM_FILE, file: FILE, other: DEVICE_FILE, broken: FILE };
+const ART: Record<Kind, Art> = { folder: FOLDER, text: TEXT_FILE, picture: PICTURE_FILE, video: VIDEO_FILE, sound: SOUND_FILE, shortcut: INTERNET_SHORTCUT, program: PROGRAM_FILE, file: FILE, other: DEVICE_FILE, broken: FILE };
 export function artOf(e: Seen): Art {
   const kind = kindOf(e);
   const a = kind === "program" && extension(e.name) in TEXTS ? SCRIPT_FILE : kind === "other" && (reached(e) & S_IFMT) === 0o060000 ? DISK : ART[kind];
@@ -61,6 +63,7 @@ export function describeKind(e: Seen): string {
     kind === "picture" ? `${ext.slice(1).toUpperCase()} Picture` :
     kind === "video" ? "WebM Video" :
     kind === "sound" ? (PLAYLISTS.includes(ext) ? "Playlist" : "Sound") :
+    kind === "shortcut" ? "Internet Shortcut" :
     ext in TEXTS ? TEXTS[ext] :
     kind === "program" ? "Program" :
     ext === "" ? "File" : `${ext.slice(1).toUpperCase()} File`;

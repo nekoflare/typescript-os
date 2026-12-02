@@ -58,6 +58,9 @@ export function linked(a: Art): Art {
   return l;
 }
 
+/** An Internet Shortcut: Internet Explorer's, with a shortcut's arrow. */
+export const INTERNET_SHORTCUT = linked(ico("ie"));
+
 // ------------------------------------------------------------ places
 
 export const DISK = ico("disk");
