@@ -6,14 +6,14 @@ import { systemSound } from "../../aud/sounds";
 import { useWM } from "../wm";
 import type { WM } from "../wm";
 import { useForm, FormView } from "../form";
-import { BLACK, FACE, FONT, Pixels, PushButton, messageIcon } from "./paint/widgets";
+import { BLACK, FACE, FONT, Pixels, PushButton, messageIcon, messageWidth } from "./paint/widgets";
 
 const LINE = 13;
 
 /** Says that something went wrong. */
 export function showError(wm: WM, title: string, text: string): void {
   const lines = text.split("\n");
-  wm.openSized("message", text, title, Math.max(240, 80 + Math.max(...lines.map((l) => l.length)) * 6), 78 + lines.length * LINE, {});
+  wm.openSized("message", text, title, Math.max(240, messageWidth(lines) - 6 + 4), 78 + lines.length * LINE, {});
 }
 
 export function Message({ id, arg }: AppProps) {

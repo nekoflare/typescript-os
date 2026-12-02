@@ -855,12 +855,20 @@ export function messageIcon(k: "error" | "warning" | "question" | "info"): Surfa
   return ICONS[k];
 }
 
+/**
+ * A message box's width for its text's lines: its frame (6), the body's
+ * padding (2 x 10), the icon's indent (4), the icon (32) and the gap after it
+ * (14), the longest line as it's drawn, and as much again as the indent on
+ * the right.
+ */
+export const messageWidth = (lines: string[]): number => 6 + 20 + 4 + 32 + 14 + Math.ceil(Math.max(0, ...lines.map((l) => textWidth(l, FONT, PIXEL)))) + 14;
+
 export type MessageSpec = { title: string; text: string; icon: "error" | "warning" | "question" | "info"; buttons: { label: string; onClick: () => void }[] };
 
 /** A message box: an icon, the text, a row of buttons (the first is the default). */
 export function MessageBox({ spec, area, onClose }: { spec: MessageSpec; area: { w: number; h: number }; onClose: () => void }) {
   const lines = spec.text.split("\n");
-  const width = Math.max(240, Math.min(area.w - 20, 80 + Math.max(...lines.map((l) => l.length)) * 6), spec.buttons.length * 84 + 20);
+  const width = Math.max(240, Math.min(area.w - 20, messageWidth(lines)), spec.buttons.length * 84 + 20);
   const height = 96 + lines.length * 13;
   const press = (b: { onClick: () => void }) => {
     onClose();
