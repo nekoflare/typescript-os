@@ -139,8 +139,8 @@ language/expressions/generators/static-init-await-binding.js uses await as an id
 language/expressions/generators/static-init-await-reference.js uses await as an identifier in script code; jsosc compiles modules, where it is reserved
 language/expressions/tagged-template/cache-differing-expressions-new-function.js no Function constructor
 language/expressions/tagged-template/cache-identical-source-new-function.js no Function constructor
-language/expressions/tagged-template/tco-call.js deep recursion overflows the stack (no proper tail calls, and no RangeError yet)
-language/expressions/tagged-template/tco-member.js deep recursion overflows the stack (no proper tail calls, and no RangeError yet)
+language/expressions/tagged-template/tco-call.js needs proper tail calls, which V8 has none of either (a RangeError)
+language/expressions/tagged-template/tco-member.js needs proper tail calls, which V8 has none of either (a RangeError)
 language/statements/async-function/returns-async-arrow-returns-newtarget.js new.target isn't supported in any function yet
 language/statements/async-function/returns-async-function-returns-newtarget.js new.target isn't supported in any function yet
 language/statements/generators/length-dflt.js functions' name and length are virtual, not configurable (TODO.md)

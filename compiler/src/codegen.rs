@@ -286,6 +286,9 @@ const RUNTIME_DECLS: &[&str] = &[
     "declare void @jsos_array_init(i64, i64, i64)",
     "declare i64 @jsos_array_from(ptr, i64)",
     "declare i64 @jsos_template_object(ptr, ptr, ptr, i64)",
+    "declare i64 @llvm.read_register.i64(metadata)",
+    "@jsos_stack_limit = external thread_local(localexec) global i64",
+    "declare void @jsos_stack_overflow() cold noreturn",
     "declare i64 @jsos_object_literal(ptr, ptr, i64, ptr)",
     "declare i64 @jsos_arguments_new(i64, ptr)",
     "declare i64 @jsos_rest_array(i64, ptr, i64)",
@@ -1898,6 +1901,7 @@ impl<'s> Compiler<'s> {
         cx.fb.external = code.starts_with("@\"jsf.");
         self.debug_function(&mut cx.fb, name, src.span.start);
         cx.fb.hot = self.listed_hot(name, src.span.start) as u32;
+        self.stack_check(&mut cx);
         self.debug_names.push(if name.is_empty() { "<anonymous>".into() } else { name.to_string() });
         let module_views = if src.generator || src.is_async { HashSet::new() } else { self.attach_module_views(&mut cx, src.span) };
         let n = numeric_fn(src, &|sym| self.excluded(sym), &HashSet::new(), &module_views, self.scoping, &self.num_fns);
@@ -4380,6 +4384,26 @@ impl<'s> Compiler<'s> {
             }
         };
         Ok(cx.fb.value(&format!("call i64 {code}(i64 {f}, i64 {this}, i64 {argc}, ptr {argv})")))
+    }
+
+    /// Where a function starts: below the agent's stack limit, a RangeError
+    /// (runtime/src/exception.h, jsos_stack_overflow) instead of running
+    /// off the end of the stack. A coroutine checks in its ramp only: its
+    /// resumptions come through the runtime, from frames that checked.
+    fn stack_check(&mut self, cx: &mut FnCtx) {
+        let sp = match self.arch {
+            Arch::X86_64 => "rsp",
+            Arch::Aarch64 | Arch::Riscv64 => "sp",
+        };
+        let sp = cx.fb.value(&format!("call i64 @llvm.read_register.i64(metadata !{{!\"{sp}\"}})"));
+        let limit = cx.fb.value("load i64, ptr @jsos_stack_limit");
+        let low = cx.fb.value(&format!("icmp ult i64 {sp}, {limit}"));
+        let (over, go) = (cx.fb.label("stack.over"), cx.fb.label("stack.ok"));
+        cx.fb.terminate(&format!("br i1 {low}, label %{over}, label %{go}"));
+        cx.fb.block(&over);
+        cx.fb.emit("call void @jsos_stack_overflow()");
+        cx.fb.terminate("unreachable");
+        cx.fb.block(&go);
     }
 
     /// The function and `this` of a call to `o.f`, `o[k]`, `o.#f` or `super.f`.

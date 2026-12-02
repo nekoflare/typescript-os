@@ -5,6 +5,7 @@
 // numbers.
 #include <stddef.h>
 #include <stdint.h>
+#include "exception.h"
 #include "gc.h"
 #include "jsstring.h"
 #include "platform.h"
@@ -97,6 +98,8 @@ void _start(void) {
   void *lo, *hi;
   jsos_tls_block_range(&tls, tp, &lo, &hi);
   jsos_gc_init(__builtin_frame_address(0), lo, hi);
+  // qemu-user gives the program an 8 MiB stack; half of it is plenty.
+  jsos_stack_floor((char *)__builtin_frame_address(0) - (4 << 20));
   jsos_main();
   exit_group(0);
 }

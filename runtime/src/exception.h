@@ -56,6 +56,22 @@ jsval jsos_caught(void);
 // ": ", then the message as UTF-8). Traps if the name isn't a native error.
 _Noreturn void jsos_throw_message(const char *msg);
 
+// Running out of stack. Compiled functions compare the stack pointer with
+// jsos_stack_limit when they start, and the runtime's own recursions
+// (jsos_call, JSON, ...) with jsos_stack_check; below it, they throw
+// "RangeError: Maximum call stack size exceeded" (jsos_stack_overflow).
+// The limit is JSOS_STACK_RESERVE above the lowest address the stack may
+// reach, which the platform tells each agent's runtime (jsos_stack_floor,
+// before it runs code): room for making the error and for the C and the
+// compiled frame between two checks. 0: no limit.
+#define JSOS_STACK_RESERVE (128 * 1024)
+extern JSOS_AGENT uintptr_t jsos_stack_limit;
+void jsos_stack_floor(void *lowest);
+__attribute__((cold)) _Noreturn void jsos_stack_overflow(void);
+static inline void jsos_stack_check(void) {
+  if ((uintptr_t)__builtin_frame_address(0) < jsos_stack_limit) jsos_stack_overflow();
+}
+
 // Traps with prefix + ToString(v) ("Uncaught ", "Uncaught (in promise) ").
 _Noreturn void jsos_trap_uncaught(const char *prefix, jsval v);
 

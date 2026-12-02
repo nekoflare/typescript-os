@@ -221,6 +221,7 @@ static jsval property_value(stringifier *st, jsval key, jsval holder) {
 }
 
 static void write_value(stringifier *st, jsval key, jsval v) {
+  jsos_stack_check();
   sb *b = &st->out;
   if (v == JS_NULL) return sb_ascii(b, "null");
   if (v == JS_TRUE) return sb_ascii(b, "true");
@@ -492,6 +493,7 @@ static void literal(parser *p, const char *word) {
 }
 
 static jsval parse_value(parser *p) {
+  jsos_stack_check();
   skip_ws(p);
   if (at_end(p)) unexpected(p);
   uint16_t c = cur(p);
@@ -546,6 +548,7 @@ static jsval parse_value(parser *p) {
 
 // InternalizeJSONProperty: the reviver sees every value, innermost first.
 static jsval internalize(jsval holder, jsval name, jsval reviver) {
+  jsos_stack_check();
   jsval v = jsos_get(holder, name);
   if (js_is_object(v)) {
     jsval keys;

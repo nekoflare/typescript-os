@@ -182,7 +182,8 @@ static void idle_loop(void) {
 #endif
 
 // How far down an agent's stack may go: there's a page, which agent 0's
-// hasn't, and room for what exceptions need.
+// hasn't, and room for what exceptions need. JavaScript stops short of it
+// (jsos_stack_floor: a RangeError, JSOS_STACK_RESERVE above).
 static uint64_t stack_limit(const agent *a) { return a == &idle ? 0 : (uint64_t)a->stack + 4096 + STACK_RESERVE; }
 
 void jsos_agents_init(const struct jsos_tls_image *img, uintptr_t tp) {
@@ -197,6 +198,8 @@ void jsos_agents_init(const struct jsos_tls_image *img, uintptr_t tp) {
   jsos_arch_guard_page(kernel_stack);
   jsos_set_stack_limit(stack_limit(&agent0));
 }
+
+void *jsos_agent0_stack_floor(void) { return (void *)stack_limit(&agent0); }
 
 void jsos_agent_stack(uint64_t *lo, uint64_t *hi) {
   *lo = (uint64_t)current->stack;
@@ -615,6 +618,7 @@ static void agent_start(void) {
   void *lo, *hi;
   jsos_tls_block_range(&tls_image, a->tp, &lo, &hi);
   jsos_gc_init(a->stack + a->stack_bytes, lo, hi);
+  jsos_stack_floor((void *)stack_limit(a));
   event_loop = JS_UNDEFINED;
   jsos_handler h;
   if (JSOS_TRY(&h)) {

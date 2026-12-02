@@ -63,6 +63,7 @@ jsos_code jsos_callee_code(jsval f, const char *what) {
 }
 
 jsval jsos_call(jsval f, jsval self, uint64_t argc, const jsval *argv) {
+  jsos_stack_check();  // natives calling natives: no compiled prologue checks
   return jsos_callee_code(f, 0)(f, self, argc, argv);
 }
 
@@ -87,6 +88,7 @@ static void init_fields(jsval cls, jsval obj) {
 // of Error, Map, ...). Derived class constructors get it as `this` too:
 // they make no object, super() does.
 jsval jsos_construct_new(jsval f, uint64_t argc, const jsval *argv, jsval new_target, const char *what) {
+  jsos_stack_check();
   if (!js_is_function(f)) not_callable(what, f, " is not a constructor");
   const jsos_fn_desc *d = jsos_fn_desc_of(f);
   if (d->construct) {

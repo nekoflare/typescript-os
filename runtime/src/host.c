@@ -3,8 +3,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/random.h>
 #include <time.h>
+#include "exception.h"
 #include "gc.h"
 #include "jsstring.h"
 #include "platform.h"
@@ -23,6 +25,12 @@ int main(void) {
   if (!jsos_tls_image_from_elf(__ehdr_start, &tls)) jsos_trap("no TLS segment");
   jsos_tls_block_range(&tls, jsos_thread_pointer(), &lo, &hi);
   jsos_gc_init(__builtin_frame_address(0), lo, hi);
+  // The main thread's stack goes down as far as RLIMIT_STACK lets it (less
+  // what's above main: the environment, the arguments; a MiB covers it).
+  struct rlimit r;
+  size_t size = 8 << 20;
+  if (getrlimit(RLIMIT_STACK, &r) == 0 && r.rlim_cur != RLIM_INFINITY && r.rlim_cur < size) size = r.rlim_cur;
+  jsos_stack_floor((char *)__builtin_frame_address(0) - (size - (1 << 20)));
   jsos_main();
   return 0;
 }

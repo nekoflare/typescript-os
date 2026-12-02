@@ -4,7 +4,7 @@
 //   P_STATE      raw: PENDING, FULFILLED or REJECTED
 //   P_RESULT     its value or reason once settled
 //   P_REACTIONS  while pending: an array of reaction records, or undefined
-//   P_HANDLED    raw: a then() has been attached ([[PromiseIsHandled]])
+//   P_HANDLED    raw: a then() has been attached ([[PromiseIsHandled]]; see below)
 //
 // A reaction record (a VALUES cell) is what then() leaves for when the
 // promise settles: the capability to settle with the handler's outcome (its
@@ -30,7 +30,10 @@
 
 extern JSOS_AGENT jsval jsos_global_TypeError;
 
+// P_HANDLED: 1 once it has a handler; else 0, or, while it's rejected and
+// in `unhandled`, its index there plus UNHANDLED_AT.
 enum { P_STATE = OBJ_SLOTS, P_RESULT, P_REACTIONS, P_HANDLED, P_SLOTS };
+#define UNHANDLED_AT 2
 enum { PENDING, FULFILLED, REJECTED };
 enum { R_PROMISE, R_RESOLVE, R_REJECT, R_ON_FULFILLED, R_ON_REJECTED, R_SLOTS };
 enum { JOB_FULFILL, JOB_REJECT, JOB_THENABLE, JOB_CALLBACK };
@@ -137,12 +140,16 @@ static void enqueue(uint64_t kind, jsval a, jsval b, jsval c) {
 
 // ---------------------------------------------------------------- settling
 
-static void track_rejection(jsval p) { jsos_array_push(unhandled, p); }
+static void track_rejection(jsval p) {
+  pslots(p)[P_HANDLED] = UNHANDLED_AT + jsos_array_length_raw(unhandled);
+  jsos_array_push(unhandled, p);
+}
 
+// Where it was (unless takeUnhandledRejections has taken it since), not a
+// search: a chain of many rejections, each then handled, stays linear.
 static void track_handled(jsval p) {
-  uint64_t n = jsos_array_length_raw(unhandled);
-  for (uint64_t i = 0; i < n; i++)
-    if (jsos_array_elem_raw(unhandled, i) == p) jsos_array_init(unhandled, i, JS_UNDEFINED);
+  uint64_t i = pslots(p)[P_HANDLED] - UNHANDLED_AT;
+  if (i < jsos_array_length_raw(unhandled) && jsos_array_elem_raw(unhandled, i) == p) jsos_array_init(unhandled, i, JS_UNDEFINED);
 }
 
 static void settle(jsval p, uint64_t state, jsval result) {
@@ -285,7 +292,7 @@ static void perform_then(jsval p, jsval on_fulfilled, jsval on_rejected, capabil
   } else if (state == FULFILLED) {
     enqueue(JOB_FULFILL, r, pslots(p)[P_RESULT], JS_UNDEFINED);
   } else {
-    if (!pslots(p)[P_HANDLED]) track_handled(p);
+    if (pslots(p)[P_HANDLED] >= UNHANDLED_AT) track_handled(p);
     enqueue(JOB_REJECT, r, pslots(p)[P_RESULT], JS_UNDEFINED);
   }
   pslots(p)[P_HANDLED] = 1;

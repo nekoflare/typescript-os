@@ -126,10 +126,13 @@ impl ModuleBuilder {
         // No red zone: the same code runs in the kernel, where interrupts
         // would clobber it (clang's -mno-red-zone only affects C sources).
         // Frame pointers, so the kernel's profiler can walk the stack.
+        // No tail calls in compiled JavaScript, as in V8: `return f()`
+        // recursing without end has to run out of stack (a RangeError, at
+        // a function's start) rather than loop forever as a jump.
         // #1: the fast paths (fastpath.rs), inlined or called as each call
         // says (#3, #4: FunctionBuilder::emit); #2: the rarer ones they
         // call, a copy per module.
-        out += "\n\nattributes #0 = { noredzone \"frame-pointer\"=\"all\" }\nattributes #1 = { noredzone \"frame-pointer\"=\"all\" }\nattributes #2 = { noinline noredzone \"frame-pointer\"=\"all\" }\n\
+        out += "\n\nattributes #0 = { noredzone \"frame-pointer\"=\"all\" \"disable-tail-calls\"=\"true\" }\nattributes #1 = { noredzone \"frame-pointer\"=\"all\" }\nattributes #2 = { noinline noredzone \"frame-pointer\"=\"all\" }\n\
                  attributes #3 = { alwaysinline }\nattributes #4 = { noinline }\n";
         if let Some(d) = &self.debug {
             out += "\n";

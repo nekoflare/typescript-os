@@ -56,7 +56,7 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 - [ ] The built-in constructors (`Object`, `Map`, ...) are read from runtime variables, not the global object, so replacing `globalThis.Map` (a polyfill) doesn't change what `Map` means
 - [ ] Global object lookups are linear property scans
 - [ ] `Error.prototype.stack`, `Error.captureStackTrace`
-- [ ] JSON: the reviver gets no third `context` argument (`{source}`, node 22+); no `JSON.rawJSON`/`isRawJSON`; parse and stringify recurse in C, so very deep nesting overflows the stack instead of throwing a RangeError; V8 elides the middle of a long circular-structure chain, we print all of it
+- [ ] JSON: the reviver gets no third `context` argument (`{source}`, node 22+); no `JSON.rawJSON`/`isRawJSON`; parse and stringify recurse in C, so nesting deeper than the stack goes is a RangeError, where V8 (which doesn't recurse) gets through; V8 elides the middle of a long circular-structure chain, we print all of it
 - [ ] `parseInt` with a radix other than 10 accumulates in a double: inexact past 2^53 (V8 is exact for powers of two)
 - [ ] `encodeURIComponent` (React's production error messages use it)
 
@@ -66,7 +66,6 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 - [ ] `for...in`: skip keys deleted during the loop, walk the prototype chain (enumerable inherited keys)
 - [ ] `Symbol.asyncDispose`/`Symbol.dispose` and `using` (explicit resource management) aren't there
 - [ ] `catch (e) { var e }` is a compile error (`var` conflicts with the catch parameter); Annex B allows it
-- [ ] Running out of stack (deep recursion) is a CPU exception, which ends the system, rather than a `RangeError: Maximum call stack size exceeded`
 
 ### Modules
 

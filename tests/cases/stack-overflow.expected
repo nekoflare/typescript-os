@@ -1,0 +1,15 @@
+RangeError: Maximum call stack size exceeded
+RangeError: Maximum call stack size exceeded
+RangeError: Maximum call stack size exceeded
+Maximum call stack size exceeded
+RangeError
+true
+true
+true
+true
+true
+RangeError 1
+RangeError
+generator RangeError
+true
+async RangeError

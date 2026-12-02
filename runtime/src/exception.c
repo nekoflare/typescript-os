@@ -336,6 +336,22 @@ static jsval utf8_string(const char *s) {
   return jsos_string_utf16(units, n);
 }
 
+JSOS_AGENT uintptr_t jsos_stack_limit;
+
+void jsos_stack_floor(void *lowest) { jsos_stack_limit = lowest ? (uintptr_t)lowest + JSOS_STACK_RESERVE : 0; }
+
+_Noreturn void jsos_stack_overflow(void) {
+  // Making the error takes some of the reserve, without checks: they'd
+  // throw again. The handler it goes to is further up, where the limit is
+  // as it was.
+  uintptr_t limit = jsos_stack_limit;
+  jsos_stack_limit = 0;
+  jsval m = utf8_string("Maximum call stack size exceeded");
+  jsval e = make_error(ERR_RANGE, 1, &m);
+  jsos_stack_limit = limit;
+  jsos_throw(e);
+}
+
 _Noreturn void jsos_throw_message(const char *msg) {
   for (int k = 0; k < ERR_AGGREGATE; k++) {
     const char *name = error_names[k];

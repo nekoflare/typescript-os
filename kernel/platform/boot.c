@@ -7,6 +7,7 @@
 // TypeScript drivers hw.c.
 #include <stddef.h>
 #include <stdint.h>
+#include "../../runtime/src/exception.h"
 #include "../../runtime/src/gc.h"
 #include "../../runtime/src/jsstring.h"
 #include "../../runtime/src/platform.h"
@@ -197,6 +198,7 @@ __attribute__((used, noreturn)) void kmain(const char *(*boot_info)(void)) {
   jsos_machine_init();
   jsos_fb_init();
   jsos_gc_init(kernel_stack + KERNEL_STACK_SIZE, tls_lo, tls_hi);
+  jsos_stack_floor(jsos_agent0_stack_floor());
   jsos_main();
   jsos_arch_exit(0);
   jsos_halt();

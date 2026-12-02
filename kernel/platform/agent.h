@@ -106,5 +106,7 @@ void jsos_agent_user(uint64_t until);
 uintptr_t jsos_agent_thread_pointer(void);
 // The current agent's stack.
 void jsos_agent_stack(uint64_t *lo, uint64_t *hi);
+// How far down agent 0's stack may go (boot.c's jsos_stack_floor).
+void *jsos_agent0_stack_floor(void);
 
 #endif
