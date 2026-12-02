@@ -6,8 +6,12 @@
 //
 // Queue 0 receives and queue 1 transmits; a frame either way starts with
 // the virtio_net_hdr (12 bytes; 10 for the legacy interface without
-// mergeable buffers), all zeroes going out, as nothing is offloaded
-// (checksums, segmentation). The legacy interface without ANY_LAYOUT wants
+// mergeable buffers). With CSUM, a frame going out whose checksum the
+// stack left to the card says where it is (NEEDS_CSUM, csum_start,
+// csum_offset); with GUEST_CSUM, one coming in is either checked already
+// (DATA_VALID) or has only a partial checksum (NEEDS_CSUM: from another
+// guest, or the host, which never put it on a wire), finished here; both
+// go to the stack verified. The legacy interface without ANY_LAYOUT wants
 // the header in a descriptor of its own. Features taken: the MAC address
 // (else one is made up, locally administered), the link's status and its
 // speed and duplex, mergeable receive buffers and, with them, the MTU the
@@ -45,12 +49,14 @@ import {
 import { virtioPci, virtioPciIds } from "@/hw/virtio/pci";
 import { F_ANY_LAYOUT, Features } from "@/hw/virtio/virtio";
 import type { Transport, Virtqueue, VirtioCause } from "@/hw/virtio/virtio";
-import { addNic, removeNic } from "@/net/nic";
-import type { Nic } from "@/net/nic";
+import { addNic, finishChecksum, removeNic } from "@/net/nic";
+import type { Nic, Offload } from "@/net/nic";
 
 const DEVICE_NET = 1;
 
 // Features (§5.1.3).
+const F_CSUM = 0;
+const F_GUEST_CSUM = 1;
 const F_MTU = 3;
 const F_MAC = 5;
 const F_MRG_RXBUF = 15;
@@ -90,6 +96,12 @@ const CTRLQ = 2;
 const HEADER = 12;
 const HEADER_LEGACY = 10;
 const HDR_NUM_BUFFERS = 10;
+// The header's fields: flags, gso_type, hdr_len, gso_size, csum_start, csum_offset.
+const HDR_FLAGS = 0;
+const HDR_CSUM_START = 6;
+const HDR_CSUM_OFFSET = 8;
+const NEEDS_CSUM = 1;
+const DATA_VALID = 2;
 const BUFFER = 2048;
 /** An Ethernet header and a VLAN tag, on top of the MTU. */
 const ETHERNET = 14;
@@ -101,6 +113,10 @@ type Assembly = {
   bytes: number;
   left: number;
   bad: boolean;
+  /** The first header's flags, csum_start and csum_offset. */
+  flags: number;
+  csumStart: number;
+  csumOffset: number;
 };
 
 class VirtioNet {
@@ -148,6 +164,8 @@ class VirtioNet {
           F_MRG_RXBUF,
           F_ANY_LAYOUT,
           ...(offered.has(F_MRG_RXBUF) ? [F_MTU] : []),
+          F_CSUM,
+          F_GUEST_CSUM,
           F_CTRL_VQ,
           // These need the control queue.
           ...(offered.has(F_CTRL_VQ)
@@ -193,7 +211,8 @@ class VirtioNet {
     this.nic = addNic(this.dev, {
       mac,
       mtu: this.mtu,
-      transmit: (frame) => this.transmit(frame),
+      offloads: { checksum: t.accepted.has(F_CSUM) },
+      transmit: (frame, offload) => this.transmit(frame, offload),
       describe: () => "Virtio network device",
     });
     this.updateLink();
@@ -385,7 +404,17 @@ class VirtioNet {
           u8[off + HDR_NUM_BUFFERS] | (u8[off + HDR_NUM_BUFFERS + 1] << 8);
         if (count === 0 || count > this.rx!.size) ((count = 1), (bad = true));
       }
-      a = { parts: [], bytes: 0, left: count, bad };
+      const u16 = (at: number): number =>
+        u8[off + at] | (u8[off + at + 1] << 8);
+      a = {
+        parts: [],
+        bytes: 0,
+        left: count,
+        bad,
+        flags: bad ? 0 : u8[off + HDR_FLAGS],
+        csumStart: bad ? 0 : u16(HDR_CSUM_START),
+        csumOffset: bad ? 0 : u16(HDR_CSUM_OFFSET),
+      };
       if (!bad) {
         off += this.hdr;
         length -= this.hdr;
@@ -405,11 +434,21 @@ class VirtioNet {
     this.assembly = null;
     const nic = this.nic;
     if (nic === null) return;
-    if (a.bad || a.bytes < ETHERNET) nic.droppedByCard(1);
-    else nic.received(concat(a.parts, a.bytes));
+    if (a.bad || a.bytes < ETHERNET) return nic.droppedByCard(1);
+    const frame = concat(a.parts, a.bytes);
+    let verified = false;
+    if (this.t.accepted.has(F_GUEST_CSUM)) {
+      if (a.flags & NEEDS_CSUM)
+        verified = finishChecksum(frame, {
+          csumStart: a.csumStart,
+          csumOffset: a.csumOffset,
+        });
+      else verified = (a.flags & DATA_VALID) !== 0;
+    }
+    nic.received(frame, verified);
   }
 
-  private transmit(frame: Uint8Array): boolean {
+  private transmit(frame: Uint8Array, offload?: Offload): boolean {
     if (this.stopped || frame.length > this.mtu + ETHERNET + VLAN) return false;
     const tx = this.tx!;
     // Chunks the device has sent are free again.
@@ -433,6 +472,13 @@ class VirtioNet {
       let fill = 0;
       if (k === 0) {
         bufs.u8.fill(0, off, off + hdr);
+        if (offload !== undefined) {
+          bufs.u8[off + HDR_FLAGS] = NEEDS_CSUM;
+          bufs.u8[off + HDR_CSUM_START] = offload.csumStart & 0xff;
+          bufs.u8[off + HDR_CSUM_START + 1] = offload.csumStart >>> 8;
+          bufs.u8[off + HDR_CSUM_OFFSET] = offload.csumOffset & 0xff;
+          bufs.u8[off + HDR_CSUM_OFFSET + 1] = offload.csumOffset >>> 8;
+        }
         fill = hdr;
       }
       const room = k === 0 && this.apart ? 0 : BUFFER - fill;
@@ -465,6 +511,7 @@ class VirtioNet {
     if (nic === null) return this.stopped ? "stopped" : "starting";
     const f =
       (this.t.legacy ? ", legacy interface" : "") +
+      (this.t.accepted.has(F_CSUM) ? ", checksum offload" : "") +
       (this.filtering === "" ? "" : `, ${this.filtering}`);
     return `${nic.name}, link ${nic.link ? nic.speed : "down"}${f}, ${this.t.describeInterrupts()}`;
   }

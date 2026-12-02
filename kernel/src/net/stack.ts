@@ -31,7 +31,7 @@ import {
   subnetBroadcast,
 } from "./addr";
 import { formatMac, onNic } from "./nic";
-import type { Nic } from "./nic";
+import type { Nic, Offload } from "./nic";
 import {
   ARP_REPLY,
   ARP_REQUEST,
@@ -56,6 +56,7 @@ import {
   icmpEcho,
   ipv4,
   pseudoChecksum,
+  pseudoSum,
   udp,
 } from "./packets";
 
@@ -183,9 +184,11 @@ function sendFrame(
   dst: Uint8Array,
   type: number,
   payload: Uint8Array,
+  offload?: Offload,
 ): boolean {
   return i.nic.send(
     concat(ethernet.toBuffer({ dst, src: i.nic.mac, type }), payload),
+    offload,
   );
 }
 
@@ -197,7 +200,7 @@ function sameMac(a: Uint8Array, b: Uint8Array): boolean {
 /** Lines about packets that can't be read. */
 const complaints = new Rate(2);
 
-function input(i: Iface, frame: Uint8Array): void {
+function input(i: Iface, frame: Uint8Array, verified: boolean): void {
   if (frame.length < ETH_HEADER) return;
   const eth = ethernet.fromBuffer(frame);
   const broadcast = sameMac(eth.dst, BROADCAST_MAC);
@@ -205,7 +208,7 @@ function input(i: Iface, frame: Uint8Array): void {
   const payload = frame.subarray(ETH_HEADER);
   try {
     if (eth.type === ETH_ARP) arpInput(i, payload);
-    else if (eth.type === ETH_IPV4) ipInput(i, payload, broadcast);
+    else if (eth.type === ETH_IPV4) ipInput(i, payload, broadcast, verified);
   } catch (e) {
     // A malformed packet is dropped, not a crash.
     i.stats.ipDropped++;
@@ -342,7 +345,17 @@ export function route(dst: number): Iface | null {
   return null;
 }
 
-export type IpSendOptions = { iface?: Iface; src?: number; ttl?: number };
+/**
+ * `checksumAt`: where the payload's TCP or UDP checksum field is, holding
+ * the pseudo-header's sum (pseudoSum): the rest is worked out as the frame
+ * goes, by the card if it can.
+ */
+export type IpSendOptions = {
+  iface?: Iface;
+  src?: number;
+  ttl?: number;
+  checksumAt?: number;
+};
 
 /**
  * Sends an IPv4 packet with `payload` to `dst`, through `opts.iface` (or
@@ -380,7 +393,15 @@ export async function ipSend(
   };
   header.checksum = checksum(ipv4.toBuffer(header));
   i.stats.ipOut++;
-  sendFrame(i, mac, ETH_IPV4, concat(ipv4.toBuffer(header), payload));
+  const offload =
+    opts.checksumAt === undefined
+      ? undefined
+      : {
+          csumStart: ETH_HEADER + IP_HEADER,
+          csumOffset: opts.checksumAt,
+          udp: protocol === IP_UDP,
+        };
+  sendFrame(i, mac, ETH_IPV4, concat(ipv4.toBuffer(header), payload), offload);
 }
 
 /** Whether nobody can have sent a packet from `src`. */
@@ -393,7 +414,13 @@ function impossibleSource(i: Iface, src: number): boolean {
   );
 }
 
-function ipInput(i: Iface, packet: Uint8Array, broadcast: boolean): void {
+/** `verified`: the card checked the TCP or UDP checksum. */
+function ipInput(
+  i: Iface,
+  packet: Uint8Array,
+  broadcast: boolean,
+  verified: boolean,
+): void {
   i.stats.ipIn++;
   if (packet.length < IP_HEADER) return void i.stats.ipDropped++;
   const h = ipv4.fromBuffer(packet);
@@ -426,15 +453,21 @@ function ipInput(i: Iface, packet: Uint8Array, broadcast: boolean): void {
   )
     return void i.stats.ipDropped++;
   if (h.protocol === IP_ICMP) icmpInput(i, h, payload);
-  else if (h.protocol === IP_UDP) udpInput(i, h, payload);
-  else protocols.get(h.protocol)?.input(i, h, payload);
+  else if (h.protocol === IP_UDP) udpInput(i, h, payload, verified);
+  else protocols.get(h.protocol)?.input(i, h, payload, verified);
 }
 
 export type IpHeader = ReturnType<typeof ipv4.fromBuffer>;
 
 /** A transport protocol above IP: its packets, and ICMP errors about the ones it sent (the original header and the first bytes of its payload). */
 export type IpProtocol = {
-  input: (i: Iface, h: IpHeader, payload: Uint8Array) => void;
+  /** `verified`: the card checked its checksum. */
+  input: (
+    i: Iface,
+    h: IpHeader,
+    payload: Uint8Array,
+    verified: boolean,
+  ) => void;
   error?: (
     orig: IpHeader,
     head: Uint8Array,
@@ -648,11 +681,6 @@ export function udpUnbind(port: number): void {
   ports.delete(port);
 }
 
-function udpChecksum(src: number, dst: number, segment: Uint8Array): number {
-  const c = pseudoChecksum(src, dst, IP_UDP, segment);
-  return c === 0 ? 0xffff : c;
-}
-
 /** Sends a datagram (opts as ipSend's: an interface and source address for one that has none yet). */
 export function udpSend(
   dst: number,
@@ -663,19 +691,39 @@ export function udpSend(
 ): Promise<void> {
   const i = opts.iface ?? route(dst);
   const src = opts.src ?? (i !== null ? i.ip : 0);
-  const d = { srcPort, dstPort, length: 8 + data.length, checksum: 0, data };
-  d.checksum = udpChecksum(src, dst, udp.toBuffer(d));
+  const length = 8 + data.length;
+  // The checksum is the card's (or nic.ts's) to finish.
+  const d = {
+    srcPort,
+    dstPort,
+    length,
+    checksum: pseudoSum(src, dst, IP_UDP, length),
+    data,
+  };
   if (i !== null) i.stats.udpOut++;
-  return ipSend(dst, IP_UDP, udp.toBuffer(d), { ...opts, src });
+  return ipSend(dst, IP_UDP, udp.toBuffer(d), {
+    ...opts,
+    src,
+    checksumAt: 6,
+  });
 }
 
-function udpInput(i: Iface, h: IpHeader, payload: Uint8Array): void {
+function udpInput(
+  i: Iface,
+  h: IpHeader,
+  payload: Uint8Array,
+  verified: boolean,
+): void {
   if (payload.length < 8) return void i.stats.ipDropped++;
   const d = udp.fromBuffer(payload);
   if (d.length < 8 || d.length > payload.length)
     return void i.stats.ipDropped++;
   const segment = payload.subarray(0, d.length);
-  if (d.checksum !== 0 && pseudoChecksum(h.src, h.dst, IP_UDP, segment) !== 0)
+  if (
+    !verified &&
+    d.checksum !== 0 &&
+    pseudoChecksum(h.src, h.dst, IP_UDP, segment) !== 0
+  )
     return void i.stats.ipDropped++;
   i.stats.udpIn++;
   const port = ports.get(d.dstPort);
@@ -712,7 +760,7 @@ export function startNet(): void {
     (nic) => {
       const i = new Iface(nic);
       ifaces.push(i);
-      nic.onFrame = (f) => input(i, f);
+      nic.onFrame = (f, verified) => input(i, f, verified);
       nic.onLink = (up) => {
         netLog(i.name, up ? `link up, ${nic.speed}` : "link down");
         if (!up) i.arp.clear();

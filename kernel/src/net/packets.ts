@@ -313,6 +313,23 @@ export function pseudoChecksum(
   );
 }
 
+/**
+ * The pseudo-header's sum for a UDP or TCP segment of `length` bytes, folded
+ * and not complemented: what its checksum field holds when a card (or
+ * nic.ts's finishChecksum) works out the rest.
+ */
+export function pseudoSum(
+  src: number,
+  dst: number,
+  protocol: number,
+  length: number,
+): number {
+  return (
+    ~checksum(ipPseudo.toBuffer({ src, dst, zero: 0, protocol, length })) &
+    0xffff
+  );
+}
+
 /** `buf` decoded as a whole by `type`: a Struct whose last field takes the rest (its `_length` is the buffer's). */
 export function decodeWhole<T>(type: Type<T>, buf: Uint8Array): T {
   return type.decode(new r.DecodeStream(buf), undefined, buf.length);

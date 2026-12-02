@@ -14,6 +14,13 @@
 // checks it): destination MAC, source MAC, EtherType, payload. Short ones
 // are padded to the 60-byte minimum here.
 //
+// A card that offloads says so (NicOps.offloads). Then a frame going out
+// may come with an Offload: its TCP or UDP checksum for the card to work
+// out (the field holding the pseudo-header's sum, as RFC 1071 adds it, not
+// complemented); a frame coming in may come verified, its checksum checked
+// by the card. A frame with an Offload for a card without is finished
+// here.
+//
 // Drivers run in agents of their own (hw/agent.ts): there, a card added is
 // added in agent 0 too (which names it), and frames, the link and drops go
 // there as news; what agent 0 sends comes back the same way.
@@ -21,17 +28,26 @@ import { deviceAt, root } from "@/hw/device";
 import type { Device } from "@/hw/device";
 import { askNow, handle, isDriverAgent, tell } from "@/hw/link";
 
+/** What's asked of the card for a frame: its transport checksum, from csumStart (a byte of the frame) to its end, put at csumStart + csumOffset; UDP's, where a sum of 0 goes as FFFFh (0 is none). */
+export type Offload = { csumStart: number; csumOffset: number; udp?: boolean };
+
+/** What a card does for the stack. */
+export type Offloads = { checksum: boolean };
+
 /** What a NIC driver gives for each card. */
 export type NicOps = {
   /** Its MAC address (6 bytes). */
   mac: Uint8Array;
   /** The largest payload a frame may carry (1500 unless the card does jumbo frames). */
   mtu?: number;
+  /** What it does itself (default: nothing). */
+  offloads?: Offloads;
   /**
-   * Queues a frame (at least 60 bytes, no FCS) to go out. False if it
-   * couldn't (its ring is full, the link is down): the frame is dropped.
+   * Queues a frame (at least 60 bytes, no FCS) to go out, with what's
+   * offloaded (only what `offloads` says). False if it couldn't (its ring
+   * is full, the link is down): the frame is dropped.
    */
-  transmit(frame: Uint8Array): boolean;
+  transmit(frame: Uint8Array, offload?: Offload): boolean;
   /** What the card is: "Intel 82540EM Gigabit Ethernet". */
   describe(): string;
 };
@@ -49,6 +65,7 @@ export type NicStats = {
 
 export class Nic {
   readonly mtu: number;
+  readonly offloads: Offloads;
   readonly stats: NicStats = {
     rxPackets: 0,
     rxBytes: 0,
@@ -60,8 +77,8 @@ export class Nic {
   /** Whether the link is up, and at what speed ("1000 Mb/s full duplex"). */
   link = false;
   speed = "";
-  /** Who takes received frames (the stack). Frames with nobody to take them count as dropped. */
-  onFrame: ((frame: Uint8Array) => void) | null = null;
+  /** Who takes received frames (the stack), and whether the card checked their checksums. Frames with nobody to take them count as dropped. */
+  onFrame: ((frame: Uint8Array, verified: boolean) => void) | null = null;
   /** Told when the link goes up or down. */
   onLink: ((up: boolean) => void) | null = null;
   /** Told when the card asks for the addresses on it to be announced (a virtual machine moved). */
@@ -77,6 +94,7 @@ export class Nic {
     if (ops.mac.length !== 6)
       throw new Error(`a MAC address is 6 bytes, not ${ops.mac.length}`);
     this.mtu = ops.mtu ?? 1500;
+    this.offloads = ops.offloads ?? { checksum: false };
   }
 
   get mac(): Uint8Array {
@@ -87,8 +105,8 @@ export class Nic {
     return this.ops.describe();
   }
 
-  /** Sends a frame (padded to 60 bytes). Whether the driver took it. */
-  send(frame: Uint8Array): boolean {
+  /** Sends a frame (padded to 60 bytes), the card working out its checksum if `offload` says so. Whether the driver took it. */
+  send(frame: Uint8Array, offload?: Offload): boolean {
     if (frame.length > this.mtu + 14)
       throw new RangeError(
         `${this.name}: a ${frame.length}-byte frame is over the MTU (${this.mtu})`,
@@ -98,7 +116,11 @@ export class Nic {
       padded.set(frame);
       frame = padded;
     }
-    if (!this.link || !this.ops.transmit(frame)) {
+    if (offload !== undefined && !this.offloads.checksum) {
+      finishChecksum(frame, offload);
+      offload = undefined;
+    }
+    if (!this.link || !this.ops.transmit(frame, offload)) {
       this.stats.txDropped++;
       return false;
     }
@@ -109,8 +131,8 @@ export class Nic {
 
   // ---- for the driver
 
-  /** A frame the card received (the driver's to give away: it isn't reused). */
-  received(frame: Uint8Array): void {
+  /** A frame the card received (the driver's to give away: it isn't reused); `verified`: the card checked its TCP or UDP checksum. */
+  received(frame: Uint8Array, verified = false): void {
     const take = this.onFrame;
     if (take === null) {
       this.stats.rxDropped++;
@@ -118,7 +140,7 @@ export class Nic {
     }
     this.stats.rxPackets++;
     this.stats.rxBytes += frame.length;
-    take(frame);
+    take(frame, verified);
   }
 
   /** The link went up (at `speed`) or down. */
@@ -201,6 +223,27 @@ export function onNic(
   for (const n of nics) added(n);
 }
 
+/**
+ * Puts the checksum `o` asks for in `frame` (its field holding the
+ * pseudo-header's sum): what a card that offloads does. False if `o` is
+ * outside the frame.
+ */
+export function finishChecksum(frame: Uint8Array, o: Offload): boolean {
+  const at = o.csumStart + o.csumOffset;
+  if (o.csumStart < 0 || at + 2 > frame.length) return false;
+  let sum = 0;
+  const n = frame.length;
+  let i = o.csumStart;
+  for (; i + 1 < n; i += 2) sum += (frame[i] << 8) | frame[i + 1];
+  if (i < n) sum += frame[i] << 8;
+  while (sum > 0xffff) sum = (sum & 0xffff) + (sum >>> 16);
+  let c = ~sum & 0xffff;
+  if (c === 0 && o.udp === true) c = 0xffff;
+  frame[at] = c >>> 8;
+  frame[at + 1] = c & 0xff;
+  return true;
+}
+
 /** "52:54:00:12:34:56". */
 export function formatMac(mac: Uint8Array): string {
   let s = "";
@@ -223,10 +266,12 @@ function addRemote(device: Device, ops: NicOps): Nic {
     ops.mac,
     ops.mtu ?? 1500,
     ops.describe(),
+    ops.offloads ?? { checksum: false },
   ]) as string;
   const nic = new Nic(name, device, ops);
   nic.remote = id;
-  nic.onFrame = (frame) => void tell(0, "nic.rx", id, frame);
+  nic.onFrame = (frame, verified) =>
+    void tell(0, "nic.rx", id, frame, verified);
   nic.onLink = (up) => void tell(0, "nic.link", id, up, nic.speed);
   nic.onAnnounce = () => void tell(0, "nic.announce", id);
   remoteNics.set(id, nic);
@@ -235,8 +280,8 @@ function addRemote(device: Device, ops: NicOps): Nic {
 
 handle(
   "nic.tx",
-  (_from, id: number, frame: Uint8Array) =>
-    void remoteNics.get(id)?.send(frame),
+  (_from, id: number, frame: Uint8Array, offload: Offload | undefined) =>
+    void remoteNics.get(id)?.send(frame, offload),
 );
 
 /** Agent 0: the cards drivers' agents have, by agent and number. */
@@ -253,19 +298,21 @@ handle(
     mac: Uint8Array,
     mtu: number,
     what: string,
+    offloads: Offloads,
   ) => {
     const nic = addNic(deviceAt(path) ?? root, {
       mac,
       mtu,
+      offloads,
       describe: () => what,
-      transmit: (frame) => tell(from, "nic.tx", id, frame),
+      transmit: (frame, offload) => tell(from, "nic.tx", id, frame, offload),
     });
     fromAgents.set(`${from}:${id}`, nic);
     return nic.name;
   },
 );
-handle("nic.rx", (from, id: number, frame: Uint8Array) =>
-  at(from, id)?.received(frame),
+handle("nic.rx", (from, id: number, frame: Uint8Array, verified: boolean) =>
+  at(from, id)?.received(frame, verified),
 );
 handle("nic.link", (from, id: number, up: boolean, speed: string) =>
   at(from, id)?.setLink(up, speed),

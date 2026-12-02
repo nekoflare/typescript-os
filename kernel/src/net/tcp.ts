@@ -44,6 +44,7 @@ import {
   TCPOPT_NOP,
   concat,
   pseudoChecksum,
+  pseudoSum,
   tcp,
 } from "./packets";
 import { NetError, Rate, ipProtocol, ipSend, route } from "./stack";
@@ -393,13 +394,15 @@ export class TcpConnection {
       urgent: 0,
     };
     const segment = concat(tcp.toBuffer(header), options, data);
-    const c = pseudoChecksum(this.localIp, this.remoteIp, IP_TCP, segment);
+    // The checksum is the card's (or nic.ts's) to finish.
+    const c = pseudoSum(this.localIp, this.remoteIp, IP_TCP, segment.length);
     segment[16] = c >> 8;
     segment[17] = c & 255;
     tcpStats.segsOut++;
     ipSend(this.remoteIp, IP_TCP, segment, {
       iface: this.iface,
       src: this.localIp,
+      checksumAt: 16,
     }).catch((e: unknown) => {
       // No ARP reply for the next hop: a connection still opening gives up; one open retransmits.
       if (this.opening)
@@ -1067,9 +1070,14 @@ function parseMss(options: Uint8Array): number | null {
   return null;
 }
 
-function tcpInput(i: Iface, h: IpHeader, payload: Uint8Array): void {
+function tcpInput(
+  i: Iface,
+  h: IpHeader,
+  payload: Uint8Array,
+  verified: boolean,
+): void {
   if (payload.length < TCP_HEADER || i.ip === 0 || h.dst !== i.ip) return;
-  if (pseudoChecksum(h.src, h.dst, IP_TCP, payload) !== 0)
+  if (!verified && pseudoChecksum(h.src, h.dst, IP_TCP, payload) !== 0)
     return void tcpStats.badChecksum++;
   tcpStats.segsIn++;
   const t = tcp.fromBuffer(payload);
