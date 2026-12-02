@@ -646,7 +646,8 @@ void jsos_fb_panic(const char *title, const char *details) {
   X(dev_processor) X(dev_infrared) X(dev_pcmcia) X(dev_other) \
   X(speaker) X(speaker_muted) X(mixer) \
   X(keys) X(users) X(user) X(admin) X(no) X(folder) X(folder_open) X(file) X(text_file) \
-  X(script_file) X(picture_file) X(video_file) X(sound_file) X(program_file) X(disk) X(home) X(shortcut)
+  X(script_file) X(picture_file) X(video_file) X(sound_file) X(program_file) X(disk) X(home) X(shortcut) \
+  X(recycle_empty) X(recycle_full)
 
 #define ICON_FILE(name)                       \
   __asm__(".section .rodata\n"                \

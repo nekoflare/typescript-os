@@ -20,7 +20,7 @@ import { useHostname } from "../config";
 import { AppIcon, Button } from "./ui";
 import { Dropdown, MENU_TEXT, itemTop } from "./apps/paint/widgets";
 import type { MenuItem as DropItem } from "./apps/paint/widgets";
-import { DISC, DISK, KEYS, mounted } from "./art";
+import { DISC, DISK, KEYS, RECYCLE_EMPTY, RECYCLE_FULL, mounted } from "./art";
 import type { Art } from "./art";
 import { Screensaver } from "./screensaver";
 import { useSystem } from "../store";
@@ -46,7 +46,10 @@ import { sessionFiles } from "../session";
 import { mountDrive, unmountDrive, useDrives } from "../drives";
 import type { Device } from "../fs/protocol";
 import { runArg } from "./apps/bash";
-import { showError } from "./apps/message";
+import { askQuestion, showError } from "./apps/message";
+import { binFiles, binnable, emptyBin, recycle, useBinFull } from "./recycle";
+import { fileClipboard } from "./file-clipboard";
+import { basename, dirname, join } from "../fs/client";
 import { openShortcut } from "./internet-shortcut";
 
 /** Whether the focus is in top-level window `id` or a window it owns (its taskbar button looks pressed). */
@@ -747,7 +750,9 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
   const [deskMenu, setDeskMenu] = useState<{ x: number; y: number } | null>(null);
   const [deskSub, setDeskSub] = useState(-1);
   /** A drive's: whose, and where. */
-  const [driveMenu, setDriveMenu] = useState<{ name: string; x: number; y: number } | null>(null);
+  /** An icon's right-click menu: whose, and where. */
+  const [iconMenu, setIconMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  const binFull = useBinFull();
   const [deskW, setDeskW] = useState(0);
   const [tray, setTray] = useState<string | null>(null);
   // Windows 98's startup sound, once the desktop is up.
@@ -861,6 +866,7 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
     ...SHOWN_APPS()
       .filter((a) => a.id !== "bash-admin" && a.id !== "settings" && a.id !== "fonts" && a.id !== "imageview" && a.id !== "volume")
       .map((a) => ({ id: a.id, title: a.title, icon: a.icon, open: () => wm.open(a.id) })),
+    { id: "recycle", title: "Recycle Bin", icon: binFull ? RECYCLE_FULL : RECYCLE_EMPTY, open: () => openBin() },
     {
       id: "pipes",
       title: "3D Pipes",
@@ -899,6 +905,63 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
     return x < y ? -1 : x > y ? 1 : 0;
   };
   const typeRank = (id: string) => (id.startsWith("file-") ? 3 : id.startsWith("drive-") ? 2 : id === "pipes" ? 1 : 0);
+
+  // ---- The Recycle Bin, and what's done with the Desktop folder's files
+
+  const openBin = () => {
+    const dir = binFiles();
+    if (dir !== null) wm.open("files", dir);
+  };
+  const fileOf = (id: string): DeskFile | undefined => (id.startsWith("file-") ? deskFiles.find((f) => `file-${f.name}` === id) : undefined);
+  /** The files of these icons (the others aren't files). */
+  const filesOf = (ids: string[]): DeskFile[] => ids.flatMap((k) => fileOf(k) ?? []);
+  /** The icons a menu or a drop is about: the selected ones, if `id` is one of them; else it alone. */
+  const meant = (id: string): string[] => (selected.has(id) ? ids.filter((k) => selected.has(k)) : [id]);
+  const fail = (title: string) => (e: unknown) => showError(wm, title, e instanceof Error ? e.message : String(e));
+  /** Deletes these files: to the Recycle Bin, as Windows 95 asks, where they can go there; else for good, if that's what's wanted. */
+  const deleteFiles = async (list: DeskFile[]): Promise<void> => {
+    if (list.length === 0) return;
+    const many = list.length > 1;
+    const title = many ? "Confirm Multiple File Delete" : "Confirm File Delete";
+    const what = many ? `these ${list.length} items` : `'${list[0].name}'`;
+    try {
+      if ((await Promise.all(list.map((f) => binnable(f.path)))).every((b) => b)) {
+        if ((await askQuestion(wm, title, `Are you sure you want to send ${what} to the Recycle Bin?`, ["&Yes", "&No"])) !== "&Yes") return;
+        for (const f of list) await recycle(f.path);
+        log("shell", `sent ${list.map((f) => f.path).join(", ")} to the Recycle Bin`);
+      } else {
+        if ((await askQuestion(wm, title, `Are you sure you want to delete ${what}?\nWhat is deleted can't be brought back.`, ["&Yes", "&No"], "warning")) !== "&Yes") return;
+        for (const f of list) await sessionFiles().remove(f.path);
+        log("shell", `deleted ${list.map((f) => f.path).join(", ")}`);
+      }
+    } catch (e) {
+      fail(title)(e);
+    }
+  };
+  const emptyTheBin = async (): Promise<void> => {
+    if ((await askQuestion(wm, "Confirm Multiple File Delete", "Are you sure you want to delete everything in the Recycle Bin?", ["&Yes", "&No"])) !== "&Yes") return;
+    emptyBin().then(() => log("shell", "emptied the Recycle Bin"), fail("Recycle Bin"));
+  };
+  /** Paste: what was cut or copied, moved or copied into the Desktop folder (beside what's there, under another name, if it's taken). */
+  const pasteFiles = async (): Promise<void> => {
+    const clip = fileClipboard.current;
+    const user = currentUser();
+    if (clip === null || user === null) return;
+    const to = join(user.home, "Desktop");
+    if (clip.cut) fileClipboard.current = null;
+    const files = sessionFiles();
+    try {
+      for (const p of clip.paths) {
+        if (clip.cut && dirname(p) === to) continue;
+        const target = await files.freeName(to, basename(p));
+        if (clip.cut) await files.move(p, target);
+        else await files.copy(p, target);
+      }
+      log("shell", `${clip.cut ? "moved" : "copied"} ${clip.paths.join(", ")} to ${to}`);
+    } catch (e) {
+      fail("Paste")(e);
+    }
+  };
   placeIconRef.current = (name, x, y) => {
     if (auto) return;
     const c = Math.floor((x - grid.x0) / grid.w);
@@ -924,6 +987,13 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
       dr = Math.min(rows - 1 - layout[k].r, Math.max(-layout[k].r, dr));
     }
     if (dc === 0 && dr === 0) return;
+    // Dropped on the Recycle Bin: the files among them are deleted (the rest stay where they were).
+    const onto = { c: from.c + dc, r: from.r + dr };
+    const binAt = layout.recycle;
+    if (binAt !== undefined && id !== "recycle" && onto.c === binAt.c && onto.r === binAt.r) {
+      void deleteFiles(filesOf(moving));
+      return;
+    }
     const key = (p: Cell) => `${p.c},${p.r}`;
     const next: Layout = { ...savedIcons, ...layout };
     const targets = new Set<string>();
@@ -974,7 +1044,7 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
       setMenuOpen(false);
       setTray(null);
       setDeskMenu(null);
-      setDriveMenu(id.startsWith("drive-") ? { name: id.slice(6), x, y } : null);
+      setIconMenu({ id, x, y });
     },
     boxes: iconBoxes,
   };
@@ -1006,7 +1076,7 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
     },
     { label: "Line &up Icons", testID: "desk-lineup", onClick: () => persist(layout, auto) },
     { separator: true, label: "" },
-    { label: "&Paste", disabled: true },
+    { label: "&Paste", testID: "desk-paste", disabled: fileClipboard.current === null, onClick: () => void pasteFiles() },
     { label: "Paste &Shortcut", disabled: true },
     { separator: true, label: "" },
     {
@@ -1029,11 +1099,31 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
   };
 
   // A drive's.
-  const drive = driveMenu === null ? undefined : drives.find((d) => d.name === driveMenu.name);
+  const line: DropItem = { separator: true, label: "" };
+  const drive = iconMenu === null || !iconMenu.id.startsWith("drive-") ? undefined : drives.find((d) => `drive-${d.name}` === iconMenu.id);
+  const menuFile = iconMenu === null ? undefined : fileOf(iconMenu.id);
+  const menuIcon = iconMenu === null ? undefined : icons.find((i) => i.id === iconMenu.id);
   const DRIVE_MENU: DropItem[] =
-    drive === undefined
+    menuIcon === undefined
       ? []
-      : [
+      : menuIcon.id === "recycle"
+        ? [
+            { label: "&Open", testID: "recycle-open", onClick: openBin },
+            line,
+            { label: "Empty Recycle &Bin", testID: "recycle-empty", disabled: !binFull, onClick: () => void emptyTheBin() },
+          ]
+        : menuFile !== undefined
+          ? [
+              { label: "&Open", testID: "file-open", onClick: () => meant(menuIcon.id).forEach((k) => icons.find((i) => i.id === k)?.open()) },
+              line,
+              { label: "Cu&t", testID: "file-cut", onClick: () => (fileClipboard.current = { paths: filesOf(meant(menuIcon.id)).map((f) => f.path), cut: true }) },
+              { label: "&Copy", testID: "file-copy", onClick: () => (fileClipboard.current = { paths: filesOf(meant(menuIcon.id)).map((f) => f.path), cut: false }) },
+              line,
+              { label: "&Delete", testID: "file-delete", onClick: () => void deleteFiles(filesOf(meant(menuIcon.id))) },
+            ]
+          : drive === undefined
+            ? [{ label: "&Open", testID: "icon-open", onClick: menuIcon.open }]
+            : [
           { label: "&Open", testID: "drive-open", onClick: () => void openDrive(wm, drive) },
           { separator: true, label: "" },
           drive.mounted === null
@@ -1061,7 +1151,7 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
     if (to === undefined) wm.minimize(w.id);
     else if (canArrange(w)) wm.arrange(w.id, to);
   };
-  const menus = deskMenu !== null || driveMenu !== null || menuOpen;
+  const menus = deskMenu !== null || iconMenu !== null || menuOpen;
   // Meta and Ctrl+Alt are the desktop's: no window hears of keys with them. (What's over all of it takes the keys itself.)
   const onKeyDownCapture = (e: KeyEvent) => {
     taken.current.delete(e.code);
@@ -1076,7 +1166,7 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
       else if (e.code === "KeyB" && hasUserland()) wm.open("bash");
     } else if (e.key === "Escape" && menus) {
       setDeskMenu(null);
-      setDriveMenu(null);
+      setIconMenu(null);
       setMenuOpen(false);
     } else return;
     taken.current.add(e.code);
@@ -1108,7 +1198,7 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
             setMenuOpen(false);
             setTray(null);
             setDeskMenu(null);
-            setDriveMenu(null);
+            setIconMenu(null);
           }}
           keepFocus
           onKeyDown={onKeyDown}
@@ -1147,7 +1237,7 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
               onContext={(x, y) => {
                 setMenuOpen(false);
                 setTray(null);
-                setDriveMenu(null);
+                setIconMenu(null);
                 setDeskSub(-1);
                 setDeskMenu({ x, y });
               }}
@@ -1212,12 +1302,12 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
               })()}
             </>
           ) : null}
-          {driveMenu !== null && drive !== undefined ? (
-            <View testID="drive-menu" style={{ position: "absolute", left: Math.max(0, Math.min(driveMenu.x, width - 120)), top: Math.max(0, Math.min(driveMenu.y, height - driveH)), ...MENU_TEXT }}>
+          {iconMenu !== null && DRIVE_MENU.length > 0 ? (
+            <View testID={drive !== undefined ? "drive-menu" : "icon-menu"} style={{ position: "absolute", left: Math.max(0, Math.min(iconMenu.x, width - 120)), top: Math.max(0, Math.min(iconMenu.y, height - driveH)), ...MENU_TEXT }}>
               <Dropdown
                 items={DRIVE_MENU}
                 onPick={(it) => {
-                  setDriveMenu(null);
+                  setIconMenu(null);
                   it.onClick?.();
                 }}
                 onHelp={() => {}}

@@ -709,6 +709,9 @@ export const ICONS = [
   "disk",
   "home",
   "shortcut",
+  // Windows 95's Recycle Bin, empty and full (shell32's; win95-winxp_icons: w95_32, w95_33)
+  "recycle_empty",
+  "recycle_full",
 ] as const;
 export type IconName = (typeof ICONS)[number];
 

@@ -29,9 +29,11 @@ import { SharingDialog } from "./sharing";
 import { BLACK, CheckBox, Etched, FACE, FONT, Group, MenuBar, MenuPopup, MessageBox, NAVY, PushButton, SHADOW, ScrollBar, WHITE } from "./paint/widgets";
 import type { Menu, MenuItem, MessageSpec } from "./paint/widgets";
 import { openShortcut } from "../internet-shortcut";
+import { fileClipboard } from "../file-clipboard";
+import { binFiles, binnable, binned, emptyBin, purge, recycle, restore } from "../recycle";
 
 type ViewKind = "icons" | "list" | "details";
-type Sort = "name" | "size" | "type" | "date";
+type Sort = "name" | "size" | "type" | "date" | "from";
 
 const MENU_H = 19;
 const TOOL_H = 30;
@@ -47,9 +49,15 @@ const COLUMNS: { sort: Sort; title: string; width: number }[] = [
   { sort: "type", title: "Type", width: 120 },
   { sort: "date", title: "Modified", width: 112 },
 ];
+/** The Recycle Bin's: where each was, and when it was deleted. */
+const BIN_COLUMNS: { sort: Sort; title: string; width: number }[] = [
+  { sort: "name", title: "Name", width: 160 },
+  { sort: "from", title: "Original Location", width: 150 },
+  { sort: "date", title: "Date Deleted", width: 112 },
+  { sort: "type", title: "Type", width: 100 },
+  { sort: "size", title: "Size", width: 66 },
+];
 
-/** What was cut or copied, in any window. */
-let clipboard: { paths: string[]; cut: boolean } | null = null;
 
 export function FileManager({ id, arg, width, height }: AppProps) {
   const wm = useWM();
@@ -81,6 +89,10 @@ export function FileManager({ id, arg, width, height }: AppProps) {
   const [sharing, setSharing] = useState<string | null>(null);
   const [work, setWork] = useState<{ title: string; text: string; done: number; total: number; job: Job } | null>(null);
   const [, setTick] = useState(0);
+  /** In the Recycle Bin: where each thing was, and when it was deleted (ms), by its name there. */
+  const [binInfo, setBinInfo] = useState<ReadonlyMap<string, { from: string; when: number }>>(new Map());
+  const bin = path === binFiles();
+  const columns = bin ? BIN_COLUMNS : COLUMNS;
   const alive = useRef(true);
   const files = sessionFiles();
 
@@ -99,7 +111,9 @@ export function FileManager({ id, arg, width, height }: AppProps) {
       .then(async (all) => {
         const space = await files.space(p);
         const m = await files.mounts();
+        const info = p === binFiles() ? new Map((await binned()).map((b) => [b.name, { from: b.from, when: b.when }])) : new Map();
         if (!alive.current || current.current !== p) return;
+        setBinInfo(info);
         setEntries(all);
         setTrouble(null);
         setMounts(m);
@@ -117,7 +131,7 @@ export function FileManager({ id, arg, width, height }: AppProps) {
   const current = useRef(path);
   current.current = path;
   useEffect(() => {
-    wm.setTitle(id, path === "/" ? "/" : basename(path));
+    wm.setTitle(id, path === binFiles() ? "Recycle Bin" : path === "/" ? "/" : basename(path));
     load(path);
     let stop: (() => void) | null = null;
     let gone = false;
@@ -164,17 +178,21 @@ export function FileManager({ id, arg, width, height }: AppProps) {
     if (path !== "/") go(dirname(path));
   };
 
+  /** When it was changed; in the Recycle Bin, when it was deleted. */
+  const whenOf = (e: Entry): number => (bin ? (binInfo.get(e.name)?.when ?? 0) : e.stat.mtime);
+  const fromOf = (e: Entry): string => binInfo.get(e.name)?.from ?? "";
   const shown = useMemo(() => {
     const list = entries.filter((e) => hidden || !e.name.startsWith("."));
     const compare: Record<Sort, (a: Entry, b: Entry) => number> = {
       name: byName,
       size: (a, b) => a.stat.size - b.stat.size || byName(a, b),
       type: (a, b) => (describeKind(a) < describeKind(b) ? -1 : describeKind(a) > describeKind(b) ? 1 : byName(a, b)),
-      date: (a, b) => a.stat.mtime - b.stat.mtime || byName(a, b),
+      date: (a, b) => whenOf(a) - whenOf(b) || byName(a, b),
+      from: (a, b) => (fromOf(a) < fromOf(b) ? -1 : fromOf(a) > fromOf(b) ? 1 : byName(a, b)),
     };
     const folder = (e: Entry): number => (kindOf(e) === "folder" ? 0 : 1);
     return list.sort((a, b) => folder(a) - folder(b) || (sort.down ? -1 : 1) * compare[sort.by](a, b));
-  }, [entries, hidden, sort]);
+  }, [entries, hidden, sort, binInfo]);
   const chosen = shown.filter((e) => sel.has(e.name));
   const art = (e: Entry): Art => (mounts.some((m) => m.path === join(path, e.name)) ? DISK : artOf(e));
 
@@ -247,11 +265,42 @@ export function FileManager({ id, arg, width, height }: AppProps) {
 
   // ---- Changing
 
-  const remove = async (): Promise<void> => {
+  /** Deletes what's chosen: to the Recycle Bin where it can go there (not `forGood`: Shift+Delete), else for good. */
+  const remove = async (forGood = false): Promise<void> => {
     const list = chosen.map((e) => join(path, e.name));
     if (list.length === 0) return;
-    const what = list.length === 1 ? basename(list[0]) : `these ${list.length} items`;
-    if ((await ask(`Do you want to delete ${what}?\nWhat is deleted can't be brought back.`, ["&Yes", "&No"])) !== "&Yes") return;
+    const what = list.length === 1 ? `'${basename(list[0])}'` : `these ${list.length} items`;
+    let toBin = false;
+    if (!forGood && !bin)
+      try {
+        toBin = (await Promise.all(list.map(binnable))).every((b) => b);
+      } catch (e) {
+        return failed(e);
+      }
+    if (toBin) {
+      if ((await ask(`Are you sure you want to send ${what} to the Recycle Bin?`, ["&Yes", "&No"])) !== "&Yes") return;
+      try {
+        for (const p of list) await recycle(p);
+        log("files", `sent ${list.join(", ")} to the Recycle Bin`);
+      } catch (e) {
+        failed(e);
+      } finally {
+        if (alive.current) load(current.current);
+      }
+      return;
+    }
+    if ((await ask(`Are you sure you want to delete ${what}?\nWhat is deleted can't be brought back.`, ["&Yes", "&No"])) !== "&Yes") return;
+    if (bin) {
+      try {
+        for (const e of chosen) await purge(e.name);
+        log("files", `deleted ${list.join(", ")} from the Recycle Bin`);
+      } catch (e) {
+        failed(e);
+      } finally {
+        if (alive.current) load(current.current);
+      }
+      return;
+    }
     const job = newJob();
     let count = 0;
     job.progress = (p) => {
@@ -270,16 +319,29 @@ export function FileManager({ id, arg, width, height }: AppProps) {
       }
     }
   };
+  /** In the Recycle Bin: what's chosen put back where it was. */
+  const putBack = (): void =>
+    then(
+      (async () => {
+        for (const e of chosen) log("files", `restored ${await restore(e.name)}`);
+      })(),
+    );
+  const emptyAll = async (): Promise<void> => {
+    if (entries.length === 0) return;
+    const what = entries.length === 1 ? `'${entries[0].name}'` : `these ${entries.length} items`;
+    if ((await ask(`Are you sure you want to delete ${what}?`, ["&Yes", "&No"])) !== "&Yes") return;
+    then(emptyBin().then(() => log("files", "emptied the Recycle Bin")));
+  };
   const take = (cut: boolean): void => {
     if (chosen.length === 0) return;
-    clipboard = { paths: chosen.map((e) => join(path, e.name)), cut };
+    fileClipboard.current = { paths: chosen.map((e) => join(path, e.name)), cut };
     setTick((t) => t + 1);
   };
   const paste = async (): Promise<void> => {
-    if (clipboard === null) return;
-    const { paths, cut } = clipboard;
+    if (fileClipboard.current === null) return;
+    const { paths, cut } = fileClipboard.current;
     const to = path;
-    if (cut) clipboard = null;
+    if (cut) fileClipboard.current = null;
     const job = newJob();
     let all = false;
     job.conflict = async (p) => {
@@ -354,7 +416,7 @@ export function FileManager({ id, arg, width, height }: AppProps) {
 
   const none = chosen.length === 0;
   const one = chosen.length === 1 ? chosen[0] : null;
-  const openItems: MenuItem[] = [
+  const openItems: MenuItem[] = bin ? [{ label: "R&estore", onClick: putBack, disabled: none, testID: "files-restore" }] : [
     { label: "&Open", onClick: () => chosen.forEach((e) => open(e)), disabled: none, testID: "files-open" },
     {
       label: "Open &With", disabled: one === null || kindOf(one) === "folder",
@@ -371,17 +433,18 @@ export function FileManager({ id, arg, width, height }: AppProps) {
     { label: "&Text Document", onClick: newText, testID: "files-new-text" },
     { label: "&Link...", onClick: () => setLinking(true), testID: "files-new-link" },
   ];
+  // (What's in the Recycle Bin is put back with Restore, not cut, copied or pasted: its records would be left behind.)
   const editItems: MenuItem[] = [
-    { label: "Cu&t", shortcut: "Ctrl+X", onClick: () => take(true), disabled: none, testID: "files-cut" },
-    { label: "&Copy", shortcut: "Ctrl+C", onClick: () => take(false), disabled: none, testID: "files-copy" },
-    { label: "&Paste", shortcut: "Ctrl+V", onClick: () => void paste(), disabled: clipboard === null, testID: "files-paste" },
+    { label: "Cu&t", shortcut: "Ctrl+X", onClick: () => take(true), disabled: none || bin, testID: "files-cut" },
+    { label: "&Copy", shortcut: "Ctrl+C", onClick: () => take(false), disabled: none || bin, testID: "files-copy" },
+    { label: "&Paste", shortcut: "Ctrl+V", onClick: () => void paste(), disabled: fileClipboard.current === null || bin, testID: "files-paste" },
   ];
   const itemItems: MenuItem[] = [
     { label: "&Delete", shortcut: "Del", onClick: () => void remove(), disabled: none, testID: "files-delete" },
-    { label: "Rena&me", shortcut: "F2", onClick: () => one !== null && setRenaming(one.name), disabled: one === null, testID: "files-rename" },
+    { label: "Rena&me", shortcut: "F2", onClick: () => one !== null && setRenaming(one.name), disabled: one === null || bin, testID: "files-rename" },
     {
       label: "S&haring...", testID: "files-sharing",
-      disabled: currentUser() === null || !(none || (one !== null && kindOf(one) === "folder")),
+      disabled: bin || currentUser() === null || !(none || (one !== null && kindOf(one) === "folder")),
       onClick: () => setSharing(one !== null ? join(path, one.name) : path),
     },
     { label: "P&roperties", shortcut: "Alt+Enter", onClick: () => setProps(none ? [path] : chosen.map((e) => join(path, e.name))), testID: "files-properties" },
@@ -405,7 +468,14 @@ export function FileManager({ id, arg, width, height }: AppProps) {
   };
   const home = homeFolder();
   const menus: Menu[] = [
-    { name: "&File", testID: "files-menu-file", items: [...openItems, { label: "&New", submenu: newItems }, line, ...itemItems, line, { label: "&Close", onClick: () => wm.close(id) }] },
+    {
+      name: "&File", testID: "files-menu-file",
+      items: [
+        ...openItems,
+        bin ? { label: "Empty Recycle &Bin", onClick: () => void emptyAll(), disabled: entries.length === 0, testID: "files-empty-bin" } : { label: "&New", submenu: newItems },
+        line, ...itemItems, line, { label: "&Close", onClick: () => wm.close(id) },
+      ],
+    },
     { name: "&Edit", testID: "files-menu-edit", items: [...editItems, line, { label: "Select &All", shortcut: "Ctrl+A", onClick: () => selectAll() }] },
     { name: "&View", testID: "files-menu-view", items: viewItems },
     {
@@ -416,6 +486,7 @@ export function FileManager({ id, arg, width, height }: AppProps) {
         { label: "&Up", shortcut: "Backspace", onClick: up, disabled: path === "/" },
         line,
         { label: "&Home", onClick: () => go(home) },
+        { label: "&Recycle Bin", onClick: () => binFiles() !== null && go(binFiles() as string), disabled: binFiles() === null, testID: "files-go-bin" },
         ...mounts.map((m): MenuItem => ({ label: m.path, onClick: () => go(m.path) })),
       ],
     },
@@ -452,7 +523,7 @@ export function FileManager({ id, arg, width, height }: AppProps) {
   } else {
     perLine = 1;
     room = inH - 18;
-    place = (i) => ({ x: 0, y: i * ROW, w: COLUMNS.reduce((a, c) => a + c.width, 0), h: ROW });
+    place = (i) => ({ x: 0, y: i * ROW, w: columns.reduce((a, c) => a + c.width, 0), h: ROW });
     length = n * ROW;
   }
   const most = Math.max(0, length - room);
@@ -516,7 +587,9 @@ export function FileManager({ id, arg, width, height }: AppProps) {
   };
   const contextMenu: MenuItem[] =
     contextItems.current === "pane"
-      ? [{ label: "&View", submenu: viewItems.slice(0, 3) }, { label: "&New", submenu: newItems }, line, editItems[2], line, itemItems[2], itemItems[3]]
+      ? bin
+        ? [{ label: "&View", submenu: viewItems.slice(0, 3) }, line, { label: "Empty Recycle &Bin", onClick: () => void emptyAll(), disabled: entries.length === 0 }, line, itemItems[3]]
+        : [{ label: "&View", submenu: viewItems.slice(0, 3) }, { label: "&New", submenu: newItems }, line, editItems[2], line, itemItems[2], itemItems[3]]
       : [...openItems, line, ...editItems.slice(0, 2), line, ...itemItems];
   const typed = useRef({ text: "", at: 0 });
   const onKeyUp = (e: KeyEvent): void => {
@@ -554,9 +627,9 @@ export function FileManager({ id, arg, width, height }: AppProps) {
     else if (k === "PageDown") move(i + page);
     else if (k === "Home") move(0);
     else if (k === "End") move(n - 1);
-    else if (k === "Enter") chosen.forEach((x) => open(x));
+    else if (k === "Enter" && !bin) chosen.forEach((x) => open(x));
     else if (k === "Backspace") up();
-    else if (k === "Delete") void remove();
+    else if (k === "Delete") void remove(e.shiftKey);
     else if (k === "F2") one !== null && setRenaming(one.name);
     else if (k === "F5") load(path);
     else if (k === "Escape") setSel(new Set());
@@ -575,7 +648,7 @@ export function FileManager({ id, arg, width, height }: AppProps) {
 
   // ---- What's drawn
 
-  const dim = (e: Entry): boolean => e.name.startsWith(".") || (clipboard !== null && clipboard.cut && clipboard.paths.includes(join(path, e.name)));
+  const dim = (e: Entry): boolean => e.name.startsWith(".") || (fileClipboard.current !== null && fileClipboard.current.cut && fileClipboard.current.paths.includes(join(path, e.name)));
   const item = (e: Entry, i: number): ReactNode => {
     const p = place(i);
     const [x, y] = across ? [p.x - at, p.y] : [p.x, p.y - at];
@@ -607,10 +680,14 @@ export function FileManager({ id, arg, width, height }: AppProps) {
           {label(p.w - 26, 1)}
         </View>
       );
-    const cells = [null, kindOf(e) === "folder" ? "" : sizeText(e.stat.size), mounts.some((m) => m.path === join(path, e.name)) ? "Filesystem" : describeKind(e), fileTime(e.stat.mtime)];
+    const cell = (c: Sort): string =>
+      c === "size" ? (kindOf(e) === "folder" ? "" : sizeText(e.stat.size)) :
+      c === "type" ? (mounts.some((m) => m.path === join(path, e.name)) ? "Filesystem" : describeKind(e)) :
+      c === "from" ? dirname(fromOf(e) || "/") :
+      c === "date" ? (whenOf(e) === 0 ? "" : fileTime(whenOf(e))) : "";
     return (
       <View key={e.name} testID={tid} style={{ position: "absolute", left: x, top: y, width: p.w, height: p.h, flexDirection: "row", alignItems: "center" }}>
-        {COLUMNS.map((c, k) => (
+        {columns.map((c, k) => (
           <View key={c.sort} style={{ width: c.width, flexDirection: "row", alignItems: "center", gap: 3, paddingX: 3, justifyContent: c.sort === "size" ? "end" : "start", flexShrink: 0 }}>
             {k === 0 ? (
               <>
@@ -619,7 +696,7 @@ export function FileManager({ id, arg, width, height }: AppProps) {
               </>
             ) : (
               <Text numberOfLines={1} style={{ fontSize: FONT, color: BLACK, flexShrink: 1 }}>
-                {cells[k]}
+                {cell(c.sort)}
               </Text>
             )}
           </View>
@@ -640,7 +717,7 @@ export function FileManager({ id, arg, width, height }: AppProps) {
         <View style={{ width: 6 }} />
         {tool("Cut", "files-tool-cut", () => take(true), none)}
         {tool("Copy", "files-tool-copy", () => take(false), none)}
-        {tool("Paste", "files-tool-paste", () => void paste(), clipboard === null)}
+        {tool("Paste", "files-tool-paste", () => void paste(), fileClipboard.current === null)}
         {tool("Delete", "files-tool-delete", () => void remove(), none)}
         <View style={{ width: 6 }} />
         {tool("Views", "files-tool-views", () => setViewKind(view === "icons" ? "list" : view === "list" ? "details" : "icons"))}
@@ -659,18 +736,19 @@ export function FileManager({ id, arg, width, height }: AppProps) {
           onMouseDown={press}
           onDoubleClick={(e) => {
             const hit = entryAt(e.localX, e.localY);
-            if (hit !== null) open(hit);
+            // (What's in the Recycle Bin isn't opened: it's described.)
+            if (hit !== null) bin ? setProps([join(path, hit.name)]) : open(hit);
           }}
           onWheel={(e) => setScroll(Math.max(0, Math.min(most, at + (e.deltaY > 0 ? 3 : -3) * (view === "icons" ? ICON_H / 2 : view === "list" ? LIST_W / 3 : ROW))))}
         >
           <View style={{ position: "absolute", left: 0, top, width: inW - (bar && !across ? 16 : 0), height: inH - top - (bar && across ? 16 : 0) }}>{shown.map(item)}</View>
           {view === "details" ? (
             <View style={{ position: "absolute", left: 0, top: 0, height: 18, right: 0, backgroundColor: FACE }}>
-              {COLUMNS.map((c, i) => (
+              {columns.map((c, i) => (
                 <View
                   key={c.sort}
                   testID={`files-sort-${c.sort}`}
-                  style={{ position: "absolute", left: COLUMNS.slice(0, i).reduce((a, x) => a + x.width, 0), top: 0, width: c.width, height: 18, bevel: "raised", paddingX: 5, justifyContent: "center" }}
+                  style={{ position: "absolute", left: columns.slice(0, i).reduce((a, x) => a + x.width, 0), top: 0, width: c.width, height: 18, bevel: "raised", paddingX: 5, justifyContent: "center" }}
                   onMouseDown={(e) => {
                     e.stopPropagation();
                     setSort({ by: c.sort, down: sort.by === c.sort && !sort.down });

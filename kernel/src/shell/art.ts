@@ -63,6 +63,9 @@ export const INTERNET_SHORTCUT = linked(ico("ie"));
 
 // ------------------------------------------------------------ places
 
+export const RECYCLE_EMPTY = ico("recycle_empty");
+export const RECYCLE_FULL = ico("recycle_full");
+
 export const DISK = ico("disk");
 export const DISC = ico("dev_cdrom");
 

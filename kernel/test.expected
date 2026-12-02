@@ -339,7 +339,7 @@ terminal: user@tsos:/tmp/two$ ls
 terminal: $ ls
 terminal: a.txt  link@
 wm: open Files
-script: files: 640x440 at 356,220, 1 item (and 1 hidden)
+script: files: 640x440 at 356,220, 1 item (and 2 hidden)
 files: shows /tmp/two
 script: files shows 2 items: a.txt 78x74 at 536,329, link 78x74 at 614,329
 files: renamed /tmp/two/a.txt to /tmp/two/b.txt
