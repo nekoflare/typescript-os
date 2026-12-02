@@ -59,6 +59,8 @@ export type Css = {
   wordSpacing: number;
   transform: "none" | "uppercase" | "lowercase" | "capitalize";
   visible: boolean;
+  /** Whether it or a box it's in has opacity 0: nothing in it shows, whatever its visibility. */
+  faded: boolean;
   /** Not inherited. */
   display: Display;
   background: number | null;
@@ -66,6 +68,13 @@ export type Css = {
   bgRepeat: Repeat;
   /** Where the picture's top left is: x and y (a percentage is of the room the box has beyond the picture). */
   bgPos: [Len, Len];
+  /** How big the picture is drawn: width and height (null: auto), or as big as fits in the box, or covers it. */
+  bgSize: BgSize;
+  /** mask-image's picture, and how it's placed (as a background's): the background is drawn through its alpha. */
+  maskImage: BgImage | null;
+  maskRepeat: Repeat;
+  maskPos: [Len, Len];
+  maskSize: BgSize;
   gradient: Gradient | null;
   marginTop: number;
   marginBottom: number;
@@ -105,7 +114,9 @@ export type Css = {
   content: string | null;
 };
 
-type BoxProps = "display" | "background" | "bgImage" | "bgRepeat" | "bgPos" | "gradient" | "marginTop" | "marginBottom" | "marginLeft" | "marginRight" | "autoLeft" | "autoRight" | "padding" | "borderWidth" | "borderStyle" | "borderColor" | "borderSet" | "width" | "height" | "minWidth" | "maxWidth" | "minHeight" | "contentBox" | "float" | "clear" | "overflow" | "collapse" | "clips" | "position" | "inset" | "valign" | "valignLen" | "content";
+export type BgSize = [Len | null, Len | null] | "contain" | "cover";
+
+type BoxProps = "display" | "background" | "bgImage" | "bgRepeat" | "bgPos" | "bgSize" | "maskImage" | "maskRepeat" | "maskPos" | "maskSize" | "gradient" | "marginTop" | "marginBottom" | "marginLeft" | "marginRight" | "autoLeft" | "autoRight" | "padding" | "borderWidth" | "borderStyle" | "borderColor" | "borderSet" | "width" | "height" | "minWidth" | "maxWidth" | "minHeight" | "contentBox" | "float" | "clear" | "overflow" | "collapse" | "clips" | "position" | "inset" | "valign" | "valignLen" | "content";
 
 /** What isn't inherited, as each element starts. */
 export function boxDefaults(): Pick<Css, BoxProps> {
@@ -115,6 +126,11 @@ export function boxDefaults(): Pick<Css, BoxProps> {
     bgImage: null,
     bgRepeat: "repeat",
     bgPos: [ZERO, ZERO],
+    bgSize: [null, null],
+    maskImage: null,
+    maskRepeat: "repeat",
+    maskPos: [ZERO, ZERO],
+    maskSize: [null, null],
     gradient: null,
     marginTop: 0,
     marginBottom: 0,
@@ -187,6 +203,7 @@ export function rootCss(colors: PageColors): Css {
     wordSpacing: 0,
     transform: "none",
     visible: true,
+    faded: false,
     ...boxDefaults(),
     display: "block",
   };
@@ -243,6 +260,7 @@ export function setRem(px: number): void {
 const lengths = new Map<string, { n: number; unit: string } | null>();
 
 export function parseLength(s: string, em: number, pct: number): number | null {
+  if (/^\s*(calc|min|max|clamp)\(/i.test(s)) return calcLength(s, em, pct);
   let l = lengths.get(s);
   if (l === undefined) {
     const m = /^\s*(-?[0-9]*\.?[0-9]+)\s*(px|pt|pc|em|rem|ex|%|in|cm|mm)?\s*$/i.exec(s);
@@ -304,7 +322,7 @@ const BORDER_STYLES = new Set(["none", "hidden", "solid", "dashed", "dotted", "d
 const BORDER_WIDTHS: Record<string, number> = { thin: 1, medium: 3, thick: 5 };
 
 /** `value`'s var()s put in from `vars` (null if one isn't there and has no fallback). */
-function substitute(value: string, vars: Record<string, string> | null, depth = 0): string | null {
+function substitute(value: string, vars: Record<string, string> | null, depth = 0, within: string[] = []): string | null {
   if (!value.includes("var(")) return value;
   if (depth > 8) return null;
   let out = "";
@@ -324,8 +342,10 @@ function substitute(value: string, vars: Record<string, string> | null, depth = 
     const inner = value.slice(at + 4, j - 1);
     const comma = inner.indexOf(",");
     const name = (comma < 0 ? inner : inner.slice(0, comma)).trim();
-    let v: string | null = vars !== null && name in vars ? vars[name] : comma < 0 ? null : inner.slice(comma + 1).trim();
-    if (v !== null) v = substitute(v, vars, depth + 1);
+    // A property that refers to itself (in a cycle) is no value: its fallback is used.
+    const own = vars !== null && name in vars && !within.includes(name);
+    let v: string | null = own ? (vars as Record<string, string>)[name] : comma < 0 ? null : inner.slice(comma + 1).trim();
+    if (v !== null) v = substitute(v, vars, depth + 1, own ? [...within, name] : within);
     if (v === null) return null;
     out += v;
     i = j;
@@ -481,6 +501,87 @@ function urlOf(w: string): string | null {
   return m === null ? null : unescape(m[2]);
 }
 
+/** background-size's words: contain, cover, or a width and a height (auto, a length or a percentage of the box's). */
+function bgSizeOf(ws: string[], em: number): BgSize | null {
+  if (ws.length === 1 && (ws[0].toLowerCase() === "contain" || ws[0].toLowerCase() === "cover")) return ws[0].toLowerCase() as "contain" | "cover";
+  if (ws.length < 1 || ws.length > 2) return null;
+  const one = (w: string): Len | null | undefined => {
+    if (w.toLowerCase() === "auto") return null;
+    const l = boxLen(w, em);
+    return l === null ? undefined : l;
+  };
+  const x = one(ws[0]);
+  const y = ws.length > 1 ? one(ws[1]) : null;
+  if (x === undefined || y === undefined) return null;
+  return [x, y];
+}
+
+/** calc(), min(), max() and clamp() of lengths (percentages of `pct`): + - * / and parentheses; null if it isn't one. */
+function calcLength(s: string, em: number, pct: number): number | null {
+  const toks = s.toLowerCase().match(/[a-z-]+\(|-?(?:[0-9]*\.)?[0-9]+(?:e[-+]?[0-9]+)?(?:[a-z]+|%)?|[-+*/(),]/g);
+  if (toks === null) return null;
+  let i = 0;
+  const fail = (): never => {
+    throw new RangeError("calc");
+  };
+  const args = (): number[] => {
+    const out = [sum()];
+    while (toks[i] === ",") {
+      i++;
+      out.push(sum());
+    }
+    if (toks[i++] !== ")") fail();
+    return out;
+  };
+  const atom = (): number => {
+    const t = toks[i++];
+    if (t === undefined) return fail();
+    if (t === "(" || t === "calc(") {
+      const v = sum();
+      if (toks[i++] !== ")") fail();
+      return v;
+    }
+    if (t === "min(") return Math.min(...args());
+    if (t === "max(") return Math.max(...args());
+    if (t === "clamp(") {
+      const a = args();
+      if (a.length !== 3) fail();
+      return Math.max(a[0], Math.min(a[1], a[2]));
+    }
+    if (t === "-") return -atom();
+    const m = /^(-?(?:[0-9]*\.)?[0-9]+(?:e[-+]?[0-9]+)?)([a-z]+|%)?$/.exec(t);
+    if (m === null) return fail();
+    if (m[2] === undefined) return Number(m[1]);
+    const v = parseLength(m[1] + m[2], em, pct);
+    return v === null ? fail() : v;
+  };
+  const product = (): number => {
+    let v = atom();
+    while (toks[i] === "*" || toks[i] === "/") {
+      const op = toks[i++];
+      const w = atom();
+      v = op === "*" ? v * w : v / w;
+    }
+    return v;
+  };
+  const sum = (): number => {
+    let v = product();
+    while (toks[i] === "+" || toks[i] === "-") {
+      const op = toks[i++];
+      const w = product();
+      v = op === "+" ? v + w : v - w;
+    }
+    return v;
+  };
+  try {
+    const v = sum();
+    return i === toks.length && Number.isFinite(v) ? v : null;
+  } catch (e) {
+    if (e instanceof RangeError) return null;
+    throw e;
+  }
+}
+
 /** One background layer's image: a picture or a gradient (the background color, if it's a gradient that can't be drawn). */
 function bgImage(css: Css, w: string, base: string | null): boolean {
   const url = urlOf(w);
@@ -508,6 +609,7 @@ function backgroundShorthand(css: Css, value: string, base: string | null): void
   css.gradient = null;
   css.bgRepeat = "repeat";
   css.bgPos = [ZERO, ZERO];
+  css.bgSize = [null, null];
   const layers = splitWords(value, ",");
   // The first layer that has a picture is the one drawn (the others are under it).
   let picked = false;
@@ -535,6 +637,16 @@ function backgroundShorthand(css: Css, value: string, base: string | null): void
       if (reps.length > 0) css.bgRepeat = repeatOf(reps);
       const p = bgPosOf(pos, css.size);
       if (p !== null) css.bgPos = p;
+      if (slash >= 0) {
+        // The words just after the slash that are sizes.
+        const after: string[] = [];
+        for (const w of ws.slice(slash + 1)) {
+          if (after.length === 2 || !/^(auto|contain|cover|calc\(|min\(|max\(|clamp\(|-?[0-9.])/i.test(w)) break;
+          after.push(w);
+        }
+        const z = bgSizeOf(after, css.size);
+        if (z !== null) css.bgSize = z;
+      }
     }
   });
 }
@@ -570,6 +682,8 @@ function fourSides<T>(vals: (T | null)[]): Sides<T> | null {
 /** A length or percentage for width and the like; undefined if it isn't one, null for auto/none. */
 function boxLen(value: string, em: number): Len | null | undefined {
   const lower = value.toLowerCase();
+  // calc() and the like, with a percentage in it, aren't one Len.
+  if (/^\s*(calc|min|max|clamp)\(/.test(lower) && lower.includes("%")) return undefined;
   if (lower === "auto" || lower === "none" || lower === "initial" || lower === "fit-content" || lower === "max-content" || lower === "min-content") return null;
   const pct = /^\s*(-?[0-9]*\.?[0-9]+)%\s*$/.exec(value);
   if (pct !== null) return { v: Number(pct[1]), pct: true };
@@ -657,6 +771,56 @@ function applyDecl(css: Css, prop: string, value: string, lower: string, parent:
       if (ws.length > 0 && ws.length <= 2 && ws.every((w) => REPEATS.has(w))) css.bgRepeat = repeatOf(ws);
       break;
     }
+    case "mask-image":
+    case "-webkit-mask-image": {
+      const u = urlOf(splitWords(value, ",")[0] ?? "");
+      css.maskImage = u === null || u === "" ? null : { url: u, base };
+      break;
+    }
+    case "mask-repeat":
+    case "-webkit-mask-repeat": {
+      const ws = words(lower);
+      if (ws.length > 0 && ws.length <= 2 && ws.every((w) => REPEATS.has(w))) css.maskRepeat = repeatOf(ws);
+      break;
+    }
+    case "mask-position":
+    case "-webkit-mask-position": {
+      const p = bgPosOf(words(splitWords(value, ",")[0] ?? ""), css.size);
+      if (p !== null) css.maskPos = p;
+      break;
+    }
+    case "mask-size":
+    case "-webkit-mask-size": {
+      const z = bgSizeOf(splitWords(splitWords(value, ",")[0] ?? ""), css.size);
+      if (z !== null) css.maskSize = z;
+      break;
+    }
+    case "mask":
+    case "-webkit-mask": {
+      // The shorthand: its picture, repeat and position (the rest as they start).
+      css.maskImage = null;
+      css.maskRepeat = "repeat";
+      css.maskPos = [ZERO, ZERO];
+      css.maskSize = [null, null];
+      const ws = splitWords(splitWords(value, ",")[0] ?? "");
+      const pos: string[] = [];
+      const reps: string[] = [];
+      for (const w of ws) {
+        const u = urlOf(w);
+        if (u !== null) css.maskImage = u === "" ? null : { url: u, base };
+        else if (REPEATS.has(w.toLowerCase())) reps.push(w.toLowerCase());
+        else if (/^(left|right|top|bottom|center)$/i.test(w) || /^-?[0-9.]/.test(w)) pos.push(w);
+      }
+      if (reps.length > 0) css.maskRepeat = repeatOf(reps);
+      const p = bgPosOf(pos, css.size);
+      if (p !== null) css.maskPos = p;
+      break;
+    }
+    case "background-size": {
+      const z = bgSizeOf(splitWords(splitWords(value, ",")[0] ?? ""), css.size);
+      if (z !== null) css.bgSize = z;
+      break;
+    }
     case "background-position": {
       const p = bgPosOf(words(splitWords(value, ",")[0] ?? ""), css.size);
       if (p !== null) css.bgPos = p;
@@ -735,6 +899,12 @@ function applyDecl(css: Css, prop: string, value: string, lower: string, parent:
       if (lower === "visible") css.visible = true;
       else if (lower === "hidden" || lower === "collapse") css.visible = false;
       break;
+    case "opacity": {
+      // Only none at all is drawn as such (no translucency): what pages hide that way (check boxes under labels, menus) is gone.
+      const n = lower.endsWith("%") ? parseFloat(lower) / 100 : parseFloat(lower);
+      if (!Number.isNaN(n)) css.faded = parent.faded || n <= 0;
+      break;
+    }
     case "position":
       if (lower === "static" || lower === "relative" || lower === "absolute" || lower === "fixed") css.position = lower;
       else if (lower === "sticky" || lower === "-webkit-sticky") css.position = "static";
@@ -946,6 +1116,9 @@ function inherit(css: Css, prop: string, parent: Css): void {
       break;
     case "visibility":
       css.visible = parent.visible;
+      break;
+    case "opacity":
+      css.faded = parent.faded;
       break;
     case "font":
       css.bold = parent.bold;
@@ -1177,6 +1350,7 @@ export function computeCss(el: Element, parent: Css, colors: PageColors, cascade
     applyDecls(css, groups[3], parent);
   }
   boxFixups(css);
+  if (css.faded) css.visible = false;
   // What's cut to a box of a pixel or none (the "visually hidden" text of screen readers) shows nothing.
   const tiny = (l: Len | null) => l !== null && !l.pct && l.v <= 1;
   if (css.overflow && (tiny(css.width) || tiny(css.height))) css.display = "none";
@@ -1199,6 +1373,7 @@ export function computePseudo(el: Element, pe: "before" | "after", css: Css, cas
   customProps(p, [m.normal, m.important]);
   applyDecls(p, m.normal, css);
   applyDecls(p, m.important, css);
+  if (p.faded) p.visible = false;
   if (p.content === null) return null;
   const text = contentText(p.content, el);
   if (text === null) return null;

@@ -21,7 +21,7 @@ import { FONT } from "../../paint/widgets";
 import type { Cascade, StyleSheets } from "./css";
 import { count, discard, now, report, span } from "./perf";
 import { attr, borderOf, boxDefaults, computeCss, computePseudo, lenPx, parseColor, rootCss, setRem } from "./style";
-import type { Css, Element, Len, Node, PageColors, Repeat, Sides } from "./style";
+import type { BgSize, Css, Element, Len, Node, PageColors, Repeat, Sides } from "./style";
 import type { DefaultTreeAdapterTypes } from "parse5";
 
 type ChildNode = DefaultTreeAdapterTypes.ChildNode;
@@ -34,8 +34,8 @@ export type Item = (
   /** `ls` and `ws`: letter and word spacing, pixels more after each character and each space. */
   | { t: "text"; x: number; y: number; w: number; h: number; base: number; text: string; font: number; size: number; color: number; underline: boolean; strike: boolean; ls?: number; ws?: number }
   | { t: "rect"; x: number; y: number; w: number; h: number; color: number }
-  /** A background picture (drawn if it's come), repeated as `repeat` says from `pos`. */
-  | { t: "bgimage"; x: number; y: number; w: number; h: number; src: string; repeat: Repeat; pos: [Len, Len] }
+  /** A background picture (drawn if it's come), repeated as `repeat` says from `pos`; with `tint`, a mask: that color where the picture is. */
+  | { t: "bgimage"; x: number; y: number; w: number; h: number; src: string; repeat: Repeat; pos: [Len, Len]; size: BgSize; tint?: number }
   /** A linear gradient; `angle` as CSS has it (180: down), `stops` where along it (0 to 1, null: spread evenly). */
   | { t: "gradient"; x: number; y: number; w: number; h: number; angle: number; stops: { color: number; at: number | null }[] }
   /** A 3D edge `width` pixels wide: light top left (raised) or dark (sunken); or all one color. */
@@ -695,6 +695,15 @@ function clipItems(out: Item[], from: number, c: Clip): void {
 
 /** Box `css`'s background at (x, y), w x h: its color, gradient and picture (`picture`: false for the page's, which the page draws). */
 function pushBackground(out: Item[], css: Css, x: number, y: number, w: number, h: number, ctx: Ctx, picture = true): void {
+  if (css.maskImage !== null) {
+    // Masked: its color through the mask's picture (nothing while that's coming), which is what icons drawn that way are.
+    const src = ctx.resolve(css.maskImage.url, css.maskImage.base);
+    if (src !== null && css.background !== null) {
+      ctx.images.add(src);
+      out.push({ t: "bgimage", x, y, w, h, src, repeat: css.maskRepeat, pos: css.maskPos, size: css.maskSize, tint: css.background });
+    }
+    return;
+  }
   if (css.background !== null) out.push({ t: "rect", x, y, w, h, color: css.background });
   if (!picture) return;
   if (css.gradient !== null) out.push({ t: "gradient", x, y, w, h, angle: css.gradient.angle, stops: css.gradient.stops });
@@ -702,7 +711,7 @@ function pushBackground(out: Item[], css: Css, x: number, y: number, w: number, 
     const src = ctx.resolve(css.bgImage.url, css.bgImage.base);
     if (src !== null) {
       ctx.images.add(src);
-      out.push({ t: "bgimage", x, y, w, h, src, repeat: css.bgRepeat, pos: css.bgPos });
+      out.push({ t: "bgimage", x, y, w, h, src, repeat: css.bgRepeat, pos: css.bgPos, size: css.bgSize });
     }
   }
 }

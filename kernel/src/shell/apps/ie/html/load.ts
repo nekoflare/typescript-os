@@ -268,6 +268,8 @@ async function postThenGet(url: string, body: string, opts: Opts): Promise<HttpR
 export function resolveRef(base: string, ref: string): string | null {
   const r = ref.trim();
   if (r === "" || r.startsWith("#")) return r === "" ? null : base.replace(/#.*$/, "") + r;
+  // A picture in the address itself is that.
+  if (/^data:image\//i.test(r)) return r;
   if (/^[a-z][a-z0-9+.-]*:/i.test(r) && !/^https?:/i.test(r)) return null;
   const hash = r.indexOf("#");
   const path = hash >= 0 ? r.slice(0, hash) : r;
@@ -282,6 +284,7 @@ export function resolveRef(base: string, ref: string): string | null {
 /** Gets and decodes a picture. */
 export async function loadPicture(url: string, dl: Download): Promise<Surface> {
   const t0 = now();
+  if (/^data:/i.test(url)) return decodeImage(dataBytes(url));
   const res = await get(url, { headers: HEADERS, insecure: true, timeout: 20000, onSocket: (s) => dl.watch(s) });
   if (res.status !== 200) {
     res.close();
@@ -292,4 +295,43 @@ export async function loadPicture(url: string, dl: Download): Promise<Surface> {
   const s = decodeImage(bytes);
   note(`picture ${url}: ${bytes.length} bytes, ${s.width}x${s.height}; got in ${round(t1 - t0)} ms, decoded in ${round(now() - t1)} ms`);
   return s;
+}
+
+/** A data: URL's bytes: base64, or percent-encoded (what isn't is taken as UTF-8 text). */
+function dataBytes(url: string): Uint8Array {
+  const comma = url.indexOf(",");
+  if (comma < 0) throw new Error("bad data: URL");
+  const head = url.slice(5, comma).toLowerCase();
+  const body = url.slice(comma + 1);
+  if (head.split(";").includes("base64")) {
+    const A = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const clean = body.replace(/%2b/gi, "+").replace(/%2f/gi, "/").replace(/%3d/gi, "=").replace(/[^A-Za-z0-9+/]/g, "");
+    const out = new Uint8Array(Math.floor((clean.length * 3) / 4));
+    let n = 0;
+    let acc = 0;
+    let bits = 0;
+    for (let i = 0; i < clean.length; i++) {
+      acc = (acc << 6) | A.indexOf(clean[i]);
+      bits += 6;
+      if (bits >= 8) {
+        bits -= 8;
+        out[n++] = (acc >> bits) & 0xff;
+      }
+    }
+    return out.subarray(0, n);
+  }
+  // Percent escapes are bytes; the rest is text.
+  const bytes: number[] = [];
+  const text = new TextEncoder();
+  for (let i = 0; i < body.length; i++) {
+    if (body[i] === "%" && /^[0-9a-f]{2}$/i.test(body.slice(i + 1, i + 3))) {
+      bytes.push(parseInt(body.slice(i + 1, i + 3), 16));
+      i += 2;
+    } else {
+      const cp = body.codePointAt(i) as number;
+      if (cp > 0xffff) i++;
+      for (const b of text.encode(String.fromCodePoint(cp))) bytes.push(b);
+    }
+  }
+  return new Uint8Array(bytes);
 }

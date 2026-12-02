@@ -1,6 +1,6 @@
 // Style sheets for IE: <style> and <link rel=stylesheet> text parsed into
 // rules (comments, strings and escapes as CSS Syntax has them; @media and
-// @supports taken in, @import followed by ./load, other at-rules skipped),
+// @supports by what ./style does, @import followed by ./load, other at-rules skipped),
 // selectors matched against parse5's tree, and the cascade: what applies to
 // an element (or its ::before and ::after), by specificity and order,
 // !important last. Rules are kept in
@@ -679,6 +679,59 @@ function feature(f: string, media: Media): boolean {
 }
 
 /** Whether a media query list ("screen and (max-width: 600px), print") is true here. Empty is all. */
+/** The properties ./style does something with (for @supports): what else a page tests for, it falls back from. */
+const PROPERTIES = new Set(
+  ("color background-color background background-image background-repeat background-position font-weight font-style font-family font-size font " +
+    "text-align text-decoration text-decoration-line line-height text-indent letter-spacing word-spacing text-transform visibility opacity position top right bottom left inset " +
+    "vertical-align content white-space display list-style-type list-style margin margin-top margin-bottom margin-left margin-right padding padding-top padding-right " +
+    "padding-bottom padding-left border border-top border-right border-bottom border-left border-width border-style border-color border-top-width border-right-width " +
+    "border-bottom-width border-left-width border-top-style border-right-style border-bottom-style border-left-style border-top-color border-right-color " +
+    "border-bottom-color border-left-color width height min-width max-width min-height border-collapse box-sizing float clear overflow overflow-x overflow-y " +
+    "background-size mask mask-image mask-position mask-size mask-repeat -webkit-mask -webkit-mask-image -webkit-mask-position -webkit-mask-size -webkit-mask-repeat").split(" "),
+);
+/** The displays laid out as what they are (flex and grid are blocks here: a page that tests for them shouldn't count on them). */
+const DISPLAYS = new Set(["none", "block", "inline", "inline-block", "list-item", "table", "table-row", "table-cell", "inline-table", "table-row-group", "table-caption", "flow-root", "contents"]);
+
+/** Whether an @supports condition holds: (property: value) for what ./style does, selector() for any, combined by not, and and or. */
+export function supportsMatches(cond: string): boolean {
+  const c = cond.trim();
+  if (/^not\b/i.test(c)) return !supportsMatches(c.slice(3));
+  const ors = splitWordsTop(c, "or");
+  if (ors.length > 1) return ors.some(supportsMatches);
+  const ands = splitWordsTop(c, "and");
+  if (ands.length > 1) return ands.every(supportsMatches);
+  const fn = /^([-\w]+)\((.*)\)$/s.exec(c);
+  if (fn !== null) return fn[1].toLowerCase() === "selector";
+  if (!c.startsWith("(") || !c.endsWith(")")) return false;
+  const inner = c.slice(1, -1).trim();
+  const colon = inner.indexOf(":");
+  if (colon < 0 || /^\(|^not\b|^[-\w]+\(/i.test(inner)) return supportsMatches(inner);
+  const prop = inner.slice(0, colon).trim().toLowerCase();
+  const value = inner.slice(colon + 1).trim().toLowerCase();
+  if (prop.startsWith("--")) return true;
+  if (!PROPERTIES.has(prop)) return false;
+  return prop !== "display" || DISPLAYS.has(value);
+}
+
+/** `s` split at `word` (and, or) where it stands between parenthesized parts, outside them. */
+function splitWordsTop(s: string, word: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === "(") depth++;
+    else if (ch === ")") depth--;
+    else if (depth === 0 && /\s/.test(ch) && s.slice(i + 1, i + 1 + word.length).toLowerCase() === word && /\s|\(/.test(s[i + 1 + word.length] ?? "")) {
+      out.push(s.slice(start, i));
+      start = i + 1 + word.length;
+      i = start - 1;
+    }
+  }
+  out.push(s.slice(start));
+  return out.map((x) => x.trim()).filter((x) => x !== "");
+}
+
 export function mediaMatches(list: string, media: Media): boolean {
   if (list.trim() === "") return true;
   return splitTop(list, ",").some((q) => {
@@ -753,7 +806,9 @@ export class StyleSheets {
         const name = (/^@([-\w]+)/.exec(prelude)?.[1] ?? "").toLowerCase();
         const rest = prelude.slice(name.length + 1).trim();
         if (name === "media") this.parse(body, base, [...media, rest], imported, depth);
-        else if (name === "supports" || name === "layer" || name === "document" || name === "-moz-document" || name === "container" || name === "scope" || name === "starting-style") {
+        else if (name === "supports") {
+          if (supportsMatches(rest)) this.parse(body, base, media, imported, depth);
+        } else if (name === "layer" || name === "document" || name === "-moz-document" || name === "container" || name === "scope" || name === "starting-style") {
           if (name !== "starting-style") this.parse(body, base, media, imported, depth);
         }
         continue;

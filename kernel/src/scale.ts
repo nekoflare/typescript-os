@@ -9,8 +9,11 @@ import type { Surface } from "./fb";
 export function fitSurface(s: Surface, w: number, h: number): Surface {
   const k = Math.min(1, w / s.width, h / s.height);
   if (k === 1) return s;
-  const dw = Math.max(1, Math.round(s.width * k));
-  const dh = Math.max(1, Math.round(s.height * k));
+  return shrinkSurface(s, Math.max(1, Math.round(s.width * k)), Math.max(1, Math.round(s.height * k)));
+}
+
+/** `s` shrunk to dw x dh (neither more than it is), by the same box filter. */
+export function shrinkSurface(s: Surface, dw: number, dh: number): Surface {
   const sx = s.width / dw;
   const sy = s.height / dh;
   const src = s.pixels;

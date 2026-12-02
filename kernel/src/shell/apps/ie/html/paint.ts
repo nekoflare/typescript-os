@@ -13,6 +13,7 @@ import { whole } from "../art";
 import type { FormState } from "./form";
 import type { Clip, Item, Laid } from "./layout";
 import { lenPx } from "./style";
+import { shrinkSurface } from "../../../../scale";
 import { discard, now, report, span } from "./perf";
 import type { Element } from "./style";
 
@@ -344,10 +345,28 @@ function gradient(it: Extract<Item, { t: "gradient" }>, y: number, y0: number, y
 
 /** A background picture in its box (x, y, w, h), from where `pos` puts it, repeated as it says. */
 function bgImage(it: Extract<Item, { t: "bgimage" }>, y: number, pictures: Pictures, box: Clip): void {
-  const p = pictures(it.src, -1, -1);
-  if (p === null || p === "error" || p.width === 0 || p.height === 0) return;
-  const iw = p.width;
-  const ih = p.height;
+  const full = pictures(it.src, -1, -1);
+  if (full === null || full === "error" || full.width === 0 || full.height === 0) return;
+  // Its size: its own, or what background-size makes of the box's (auto keeps its shape).
+  let iw = full.width;
+  let ih = full.height;
+  const z = it.size;
+  if (z === "contain" || z === "cover") {
+    const k = (z === "contain" ? Math.min : Math.max)(it.w / iw, it.h / ih);
+    iw *= k;
+    ih *= k;
+  } else {
+    const zw = lenPx(z[0], it.w);
+    const zh = lenPx(z[1], it.h);
+    if (zw !== null && zh !== null) [iw, ih] = [zw, zh];
+    else if (zw !== null) [iw, ih] = [zw, (zw * ih) / iw];
+    else if (zh !== null) [iw, ih] = [(zh * iw) / ih, zh];
+  }
+  iw = Math.max(1, Math.round(iw));
+  ih = Math.max(1, Math.round(ih));
+  const sized = iw === full.width && ih === full.height ? full : pictures(it.src, iw, ih);
+  if (sized === null || sized === "error") return;
+  const p = it.tint === undefined ? sized : tinted(it.src, sized, it.tint);
   const ox = it.x + Math.round(lenPx(it.pos[0], it.w - iw) as number);
   const oy = y + Math.round(lenPx(it.pos[1], it.h - ih) as number);
   const rx = it.repeat === "repeat" || it.repeat === "repeat-x";
@@ -359,6 +378,28 @@ function bgImage(it: Extract<Item, { t: "bgimage" }>, y: number, pictures: Pictu
   const h = ry ? y + it.h - y0 : ih;
   clip(box.x, box.y, box.w, box.h);
   image(p, x0, y0, w, h, 1, rx || ry);
+}
+
+const tints = new Map<string, Surface>();
+
+/** Color `c` where `s` is, as opaque as it (a mask), premultiplied. */
+function tinted(key: string, s: Surface, c: number): Surface {
+  const k = `${key}|${s.width}x${s.height}|${c}`;
+  let out = tints.get(k);
+  if (out === undefined) {
+    const px = new Uint32Array(s.pixels.length);
+    const r = (c >> 16) & 255;
+    const g = (c >> 8) & 255;
+    const b = c & 255;
+    for (let i = 0; i < px.length; i++) {
+      const a = s.pixels[i] >>> 24;
+      if (a !== 0) px[i] = ((a << 24) | (((r * a + 127) / 255) << 16) | (((g * a + 127) / 255) << 8) | ((b * a + 127) / 255)) >>> 0;
+    }
+    out = { pixels: px, width: s.width, height: s.height };
+    if (tints.size > 200) tints.clear();
+    tints.set(k, out);
+  }
+  return out;
 }
 
 /** Text with letter and word spacing: a character at a time. */
@@ -486,6 +527,14 @@ export function scaleTo(key: string, s: Surface, w: number, h: number): Surface 
   let out = scaled.get(k);
   if (out === undefined) {
     const t0 = now();
+    // Smaller both ways: averaged (a box filter), so that it's smooth; else the nearest pixels.
+    if (w <= s.width && h <= s.height && w > 0 && h > 0) {
+      out = shrinkSurface(s, w, h);
+      if (scaled.size > 200) scaled.clear();
+      scaled.set(k, out);
+      span("picture scaled", t0);
+      return out;
+    }
     const px = new Uint32Array(Math.max(1, w * h));
     for (let y = 0; y < h; y++) {
       const sy = Math.min(s.height - 1, Math.floor(((y + 0.5) * s.height) / h));
