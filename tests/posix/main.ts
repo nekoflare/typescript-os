@@ -3,7 +3,8 @@
 // and how they end.
 import { print, rawMemory, runMicrotasks, timeNow, userBegin, userCode, userFlush, userFlushAll, userForget, userRoot, userRun, wallClock } from "jsos:intrinsics";
 import { programs } from "programs";
-import { startGic, startInterrupts } from "../../kernel/src/hw/irq/irq";
+import { startGic } from "../../kernel/src/hw/irq/aarch64/gic";
+import { startInterrupts } from "../../kernel/src/hw/irq/x86_64/apic";
 import { startFiles } from "../../kernel/src/fs/boot";
 import { SOUND, device } from "../../kernel/src/fs/devices";
 import { create } from "../../kernel/src/fs/vfs";

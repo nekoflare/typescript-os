@@ -193,7 +193,7 @@ jsval jsos_intrinsic_irqDone(jsval vvector) {
 // irqWait(until): gives the CPU up (to other agents, or halts) until an
 // interrupt arrives or `until` (timeNow() milliseconds; Infinity: no
 // deadline), whichever is first. The scheduler arms its timer for the
-// deadline (x86-64: the LAPIC's, which src/hw/irq/lapic.ts sets up); without one
+// deadline (x86-64: the LAPIC's, which src/hw/irq/x86_64/lapic.ts sets up); without one
 // it spins instead.
 jsval jsos_intrinsic_irqWait(jsval vuntil) {
   double until = js_to_number(vuntil);

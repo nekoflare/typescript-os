@@ -97,7 +97,7 @@ void jsos_aarch64_irq_disable(uint32_t intid) {
 
 // ---------------------------------------------------------------- intrinsics
 //
-// For src/hw/irq/irq.ts, which routes the device tree's interrupts on this
+// For src/hw/irq/aarch64/gic.ts, which routes the device tree's interrupts on this
 // controller to drivers: INTIDs are its vectors (irqTake's).
 
 // gicInfo(): [version, INTIDs the distributor has, the controller's

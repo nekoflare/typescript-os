@@ -10,7 +10,7 @@
 #include "../../runtime/src/value.h"
 #include "cpu.h"
 
-// Vectors the scheduler owns: the LAPIC timer (src/hw/irq/irq.ts programs it
+// Vectors the scheduler owns: the LAPIC timer (src/hw/irq/x86_64/apic.ts programs it
 // for this vector) and the software interrupt an
 // agent gives the CPU up with. On aarch64 interrupts are the GIC's INTIDs,
 // the timer is a PPI the GIC hides from TypeScript, and the timer's

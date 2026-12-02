@@ -13,14 +13,14 @@
 // or its host's map).
 //
 // Where messages go is the host's MSI controller (PciHost.msi): x86's
-// local APIC when the host doesn't say (irq.ts's onMsi), a GICv2m frame
-// on aarch64 (gicv2m.ts); a host without one gets INTx.
+// local APIC when the host doesn't say (irq/x86_64/apic.ts's onMsi), a GICv2m frame
+// on aarch64 (irq/aarch64/gicv2m.ts); a host without one gets INTx.
 //
 //   const irq = pciVectors(dev, "xhci", (i) => service(i), { max: 1 });
 //   irq.kind; // "msix", "msi" or "intx"
 import type { Device } from "@/hw/device";
 import { Phys, hex } from "@/hw/io";
-import { onMsi } from "@/hw/irq/irq";
+import { onMsi } from "@/hw/irq/x86_64/apic";
 import type { Line, MsiOps } from "@/hw/irq/irq";
 import {
   CAP_MSI,

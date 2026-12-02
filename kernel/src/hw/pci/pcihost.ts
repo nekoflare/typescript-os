@@ -26,7 +26,7 @@ import {
   fdtTranslate,
   sizeCells,
 } from "@/hw/fdt";
-import { gicV2mFrame } from "@/hw/irq/gicv2m";
+import { gicV2mFrame } from "@/hw/irq/aarch64/gicv2m";
 import { hex } from "@/hw/io";
 import type { MsiController } from "./msi";
 import { EcamHost, type PciWindow } from "./pci";

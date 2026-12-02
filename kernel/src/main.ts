@@ -10,12 +10,9 @@ import { opsLine, startAml } from "./hw/acpi/aml";
 import { settleDevices } from "./hw/device";
 import { startDevices } from "./hw/enumerate";
 import { startEvents } from "./hw/acpi/events";
-import {
-  describeInterrupts,
-  selfTest,
-  startGic,
-  startInterrupts,
-} from "./hw/irq/irq";
+import { describeInterrupts, selfTest } from "./hw/irq/irq";
+import { startGic } from "./hw/irq/aarch64/gic";
+import { startInterrupts } from "./hw/irq/x86_64/apic";
 import { describePci, pciDevices } from "./hw/pci/pci";
 import { registerPciHosts } from "./hw/pci/pcihost";
 import { describePower, startPower } from "./hw/pwr/dt";

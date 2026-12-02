@@ -6,7 +6,7 @@
 import type { FdtNode } from "@/hw/fdt";
 import { fdtRegs } from "@/hw/fdt";
 import { Phys, hex } from "@/hw/io";
-import { onGicMsi } from "./irq";
+import { onGicMsi } from "./gic";
 import type { MsiController } from "@/hw/pci/msi";
 
 const MSI_TYPER = 0x008;

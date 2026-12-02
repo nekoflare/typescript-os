@@ -202,7 +202,7 @@ void jsos_x86_timer_set(uint64_t at) {
 
 // Records the vector for irqTake. A level-triggered line would interrupt
 // again as soon as it's acknowledged, until its driver has dealt with the
-// device, so it's masked at its IOAPIC first (irq.ts unmasks it after the
+// device, so it's masked at its IOAPIC first (src/hw/irq/irq.ts unmasks it after the
 // handler). The IOAPIC's register window is shared with TypeScript, which
 // may be between choosing a register and using it: the selector is put back.
 void jsos_irq(uint64_t vector) {
