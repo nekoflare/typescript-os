@@ -1030,6 +1030,19 @@ export function computeCss(el: Element, parent: Css, colors: PageColors, cascade
       css.size = Math.max(9, Math.round(parent.size / 1.2));
       if (tag !== "small") css.valign = tag === "sub" ? "sub" : "super";
       break;
+    case "input":
+    case "button":
+    case "select":
+    case "textarea":
+      // Controls have the system's font and colors, not the page's, unless CSS says so (font: inherit too).
+      css.family = "pixel";
+      css.size = 13;
+      css.bold = css.italic = css.underline = css.strike = false;
+      css.color = 0x000000;
+      css.lineHeight = null;
+      css.letterSpacing = css.wordSpacing = 0;
+      css.transform = "none";
+      break;
     case "nobr":
       css.nowrap = true;
       break;

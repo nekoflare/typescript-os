@@ -46,12 +46,25 @@ export type Item = (
   | { t: "missing"; x: number; y: number; w: number; h: number; alt: string; broken: boolean }
   | { t: "bullet"; x: number; y: number; w: number; h: number; kind: "disc" | "circle" | "square"; color: number }
   /** A form field (its label and state as the page gives them; ./form has what they are now). */
-  | { t: "control"; x: number; y: number; w: number; h: number; kind: "text" | "button" | "check" | "radio" | "select" | "area"; label: string; on: boolean; el: Element }
+  | { t: "control"; x: number; y: number; w: number; h: number; kind: "text" | "button" | "check" | "radio" | "select" | "area"; label: string; on: boolean; el: Element; look: ControlLook }
   /** Where a picture button is (nothing to paint: the picture is). */
   | { t: "field"; x: number; y: number; w: number; h: number; el: Element }
   /** A CSS border: each side's width, color and style. */
   | { t: "border"; x: number; y: number; w: number; h: number; widths: Sides<number>; colors: Sides<number>; styles: Sides<string> }
 ) & { top?: boolean; clip?: Clip };
+
+/** A control as CSS has it. */
+export type ControlLook = {
+  font: number;
+  size: number;
+  color: number;
+  /** null: the control's own (white, or a button's face). */
+  bg: number | null;
+  /** CSS's border, in place of the control's 3D edge (null: that edge, 2 pixels). */
+  border: { widths: Sides<number>; colors: Sides<number>; styles: Sides<string> } | null;
+  /** From the border box's edge to the text: border and padding. */
+  inset: Sides<number>;
+};
 
 /** A form field's box on the page. */
 export type FieldBox = Extract<Item, { t: "control" | "field" }>;
@@ -800,47 +813,95 @@ function pushBorder(out: Item[], css: Css, x: number, y: number, w: number, h: n
   out.push({ t: "border", x, y, w, h, widths, colors: css.borderColor.map((c) => c ?? css.color) as Sides<number>, styles: [...css.borderStyle] as Sides<string> });
 }
 
-function controlAtom(el: Element, ctx: Ctx): Atom | null {
+/** The control's own padding, inside its 3D edge, where CSS gives none. */
+const OWN_PAD: Record<string, Sides<number>> = { text: [1, 1, 1, 1], area: [0, 1, 0, 1], select: [1, 2, 1, 2], button: [2, 4, 2, 4] };
+
+/**
+ * A form control: as wide and high as CSS says (its border box), else as
+ * its content and the attributes have it; CSS's border, background,
+ * padding, font and color in place of the control's own. Check boxes and
+ * radio buttons are as Windows draws them whatever CSS says.
+ */
+function controlAtom(el: Element, css: Css, avail: number, ctx: Ctx): Atom | null {
   const tag = el.tagName;
   const type = (attr(el, "type") ?? (tag === "button" ? "submit" : "text")).toLowerCase();
-  const cw = (s: string) => Math.ceil(measure(s, CONTROL_FONT, FONT));
-  const make = (kind: Extract<Item, { t: "control" }>["kind"], w: number, h: number, label: string, on = false, margin = 0): Atom => ({
-    w: w + 2 * margin,
-    h: h + 2 * margin,
-    draw: (x, y, out) => out.push({ t: "control", kind, x: x + margin, y: y + margin, w, h, label, on, el }),
+  const f = fontOf(css);
+  const size = sizeOf(css, ctx);
+  const lh = metrics(f, size).lineHeight;
+  const cw = (s: string) => Math.ceil(measure(s, f, size));
+  const native: ControlLook = { font: CONTROL_FONT, size: FONT, color: 0x000000, bg: null, border: null, inset: [2, 2, 2, 2] };
+  const make = (kind: Extract<Item, { t: "control" }>["kind"], cw0: number, ch0: number, label: string, on = false): Atom => {
+    const widths: Sides<number> = css.borderSet ? borderOf(css) : [2, 2, 2, 2];
+    const pad: Sides<number> = css.padding.some((p) => p !== 0) ? css.padding : OWN_PAD[kind];
+    const inset = widths.map((b, k) => b + pad[k]) as Sides<number>;
+    let w = cw0 + inset[1] + inset[3];
+    let h = ch0 + inset[0] + inset[2];
+    // The border box's, as CSS gives it (content-box: plus border and padding, where CSS gave the border).
+    const given = (l: Len | null, of: number, across: boolean) => {
+      // A percentage of no width in particular (a cell's widest) is none.
+      const v = l !== null && l.pct && of >= BIG ? null : lenPx(l, of);
+      if (v === null) return null;
+      return Math.round(css.contentBox && css.borderSet ? v + (across ? inset[1] + inset[3] : inset[0] + inset[2]) : v);
+    };
+    const gw = given(css.width, avail, true);
+    if (gw !== null) w = gw;
+    const max = given(css.maxWidth, avail, true);
+    if (max !== null) w = Math.min(w, max);
+    const min = given(css.minWidth, avail, true);
+    if (min !== null) w = Math.max(w, min);
+    if (css.height !== null && !css.height.pct) h = given(css.height, 0, false) as number;
+    if (css.minHeight !== null && !css.minHeight.pct) h = Math.max(h, given(css.minHeight, 0, false) as number);
+    w = Math.max(w, inset[1] + inset[3]);
+    h = Math.max(h, inset[0] + inset[2]);
+    const look: ControlLook = {
+      font: f,
+      size,
+      color: css.color,
+      bg: css.background,
+      border: css.borderSet ? { widths, colors: css.borderColor.map((c) => c ?? css.color) as Sides<number>, styles: [...css.borderStyle] as Sides<string> } : null,
+      inset,
+    };
+    return { w, h, draw: (x, y, out) => out.push({ t: "control", kind, x, y, w, h, label, on, el, look }) };
+  };
+  /** Check boxes and radio buttons: Windows's, with a margin round them. */
+  const box = (kind: "check" | "radio", s: number): Atom => ({
+    w: s + 6,
+    h: s + 6,
+    draw: (x, y, out) => out.push({ t: "control", kind, x: x + 3, y: y + 3, w: s, h: s, label: "", on: attr(el, "checked") !== null, el, look: native }),
   });
   if (tag === "textarea") {
     const cols = Number(attr(el, "cols") ?? "20") || 20;
     const rows = Number(attr(el, "rows") ?? "2") || 2;
-    return make("area", cols * 6 + 4 + 16, rows * 13 + 4, textOf(el).replace(/^\n/, ""));
+    // The scroll bar is in the content box.
+    return make("area", cols * cw("0") + 16, rows * lh, textOf(el).replace(/^\n/, ""));
   }
   if (tag === "select") {
     const options = el.childNodes.flatMap((c) => (c.nodeName === "option" ? [c as Element] : c.nodeName === "optgroup" ? (c as Element).childNodes.filter((o) => o.nodeName === "option").map((o) => o as Element) : []));
     const label = (o: Element) => textOf(o).replace(/\s+/g, " ").trim();
     const chosen = options.find((o) => attr(o, "selected") !== null) ?? options[0];
-    const w = Math.max(16, ...options.map((o) => cw(label(o)))) + 4 + 16 + 4;
+    const w = Math.max(16, ...options.map((o) => cw(label(o)))) + 2 + 16;
     const size = Number(attr(el, "size") ?? "1");
     if (size > 1 || attr(el, "multiple") !== null)
-      return make("area", w, Math.max(1, size || 4) * 13 + 4, options.map(label).join("\n"));
-    return make("select", w, 21, chosen === undefined ? "" : label(chosen));
+      return make("area", w, Math.max(1, size || 4) * lh, options.map(label).join("\n"));
+    return make("select", w, lh, chosen === undefined ? "" : label(chosen));
   }
   if (tag === "button") {
     const label = textOf(el).replace(/\s+/g, " ").trim();
-    return make("button", cw(label) + 12, 23, label);
+    return make("button", cw(label), lh, label);
   }
   switch (type) {
     case "submit":
     case "reset":
     case "button": {
       const label = attr(el, "value") ?? (type === "submit" ? "Submit Query" : type === "reset" ? "Reset" : "");
-      return make("button", Math.max(cw(label) + 12, 20), 23, label);
+      return make("button", Math.max(cw(label), 8), lh, label);
     }
     case "checkbox":
-      return make("check", 13, 13, "", attr(el, "checked") !== null, 3);
+      return box("check", 13);
     case "radio":
-      return make("radio", 12, 12, "", attr(el, "checked") !== null, 3);
+      return box("radio", 12);
     case "image": {
-      const pic = imageAtom(el, rootCss(ctx.colors), 0, ctx);
+      const pic = imageAtom(el, css, avail, ctx);
       if (pic === null) return null;
       return {
         ...pic,
@@ -851,11 +912,11 @@ function controlAtom(el: Element, ctx: Ctx): Atom | null {
       };
     }
     case "file":
-      return make("text", 20 * 6 + 4, 21, "");
+      return make("text", 20 * cw("0") + 20, lh, "");
     default: {
-      const size = Number(attr(el, "size") ?? "20") || 20;
+      const n = Number(attr(el, "size") ?? "20") || 20;
       const value = attr(el, "value") ?? "";
-      return make("text", size * 6 + 26, 21, type === "password" ? "*".repeat(value.length) : value);
+      return make("text", n * cw("0") + 20, lh, type === "password" ? "*".repeat(value.length) : value);
     }
   }
 }
@@ -1220,7 +1281,7 @@ function shrinkBox(el: Element, css: Css, avail: number, ctx: Ctx): Atom {
   const ml = css.marginLeft;
   const mr = css.marginRight;
   if (REPLACED.has(tag)) {
-    const a = (tag === "img" ? imageAtom(el, css, avail, ctx) : controlAtom(el, ctx)) ?? { w: 0, h: 0, draw: () => {} };
+    const a = (tag === "img" ? imageAtom(el, css, avail, ctx) : controlAtom(el, css, avail, ctx)) ?? { w: 0, h: 0, draw: () => {} };
     return relative({ w: a.w + ml + mr, h: a.h + mt + mb, draw: (x, y, out) => css.visible && a.draw(x + ml, y + mt, out) }, css, avail, ctx);
   }
   const room = Math.max(0, avail - ml - mr);

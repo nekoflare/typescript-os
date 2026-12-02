@@ -144,22 +144,26 @@ type Props = {
 
 const PIXEL = font("pixel", false, false);
 const IBEAM = paintCursor("ibeam");
-const tw = (s: string) => textWidth(s, FONT, PIXEL);
-const lineH = () => metrics(PIXEL, FONT).lineHeight;
+/** A field's font (the controls' own unless CSS gave it one). */
+type Face = { font: number; size: number };
+const NATIVE: Face = { font: PIXEL, size: FONT };
+const faceOf = (f: FieldBox | undefined): Face => (f !== undefined && f.t === "control" ? f.look : NATIVE);
+const tw = (s: string, face: Face = NATIVE) => textWidth(s, face.size, face.font);
+const lineH = (face: Face = NATIVE) => metrics(face.font, face.size).lineHeight;
 /** The most rows a dropped list shows (more scroll). */
 const DROP_ROWS = 11;
 
 /** The character of `s` nearest `x` pixels along. */
-function indexAt(s: string, x: number): number {
+function indexAt(s: string, x: number, face: Face): number {
   let best = 0;
-  for (let i = 1; i <= s.length; i++) if (Math.abs(tw(s.slice(0, i)) - x) < Math.abs(tw(s.slice(0, best)) - x)) best = i;
+  for (let i = 1; i <= s.length; i++) if (Math.abs(tw(s.slice(0, i), face) - x) < Math.abs(tw(s.slice(0, best), face) - x)) best = i;
   return best;
 }
 
 /** Where a text field's text starts (as ./paint scrolls it, for the caret to show). */
-function startOf(s: string, caret: number, room: number): number {
+function startOf(s: string, caret: number, room: number, face: Face): number {
   let start = 0;
-  while (start < caret && tw(s.slice(start, caret)) > room) start++;
+  while (start < caret && tw(s.slice(start, caret), face) > room) start++;
   return start;
 }
 
@@ -180,7 +184,7 @@ const caretOf = (lines: string[], line: number, col: number) => lines.slice(0, l
 const takesFocus = (f: FieldBox) => attr(f.el, "disabled") === null;
 
 /** A key in a text field; false if it's not one for the field. */
-function typeIn(form: FormState, el: Element, e: KeyEvent): boolean {
+function typeIn(form: FormState, el: Element, e: KeyEvent, face: Face): boolean {
   const k = e.key;
   const area = el.tagName === "textarea";
   let v = form.value(el);
@@ -196,7 +200,7 @@ function typeIn(form: FormState, el: Element, e: KeyEvent): boolean {
   } else if ((k === "ArrowUp" || k === "ArrowDown") && area) {
     const lc = lineCol(v, c);
     const to = lc.line + (k === "ArrowUp" ? -1 : 1);
-    if (to >= 0 && to < lc.lines.length) c = caretOf(lc.lines, to, indexAt(lc.lines[to], tw(lc.lines[lc.line].slice(0, lc.col))));
+    if (to >= 0 && to < lc.lines.length) c = caretOf(lc.lines, to, indexAt(lc.lines[to], tw(lc.lines[lc.line].slice(0, lc.col), face), face));
   } else if (k === "Backspace") {
     if (c > 0) {
       v = v.slice(0, c - 1) + v.slice(c);
@@ -400,15 +404,19 @@ export function HtmlView({ doc, anchor, width, height, scroll, zoom, pictures, v
     const t = fieldType(el);
     if (isTextField(el)) {
       const v = form.shown(el);
+      // The text's box, inside the border and padding (as ./paint has it).
+      const face = faceOf(f);
+      const [it, ir, ib, il] = f.t === "control" ? f.look.inset : [2, 2, 2, 2];
+      const lh = lineH(face);
       if (el.tagName === "textarea") {
         const lc = lineCol(form.value(el), form.focus === el ? form.caret : 0);
-        const fit = Math.max(1, Math.floor((f.h - 4) / lineH()));
+        const fit = Math.max(1, Math.floor((f.h - it - ib) / lh));
         const top = form.focus === el ? Math.max(0, lc.line - fit + 1) : 0;
-        const line = Math.max(0, Math.min(lc.lines.length - 1, top + Math.floor((e.localY + scroll - f.y - 2) / lineH())));
-        return focus(el, caretOf(lc.lines, line, indexAt(lc.lines[line], e.localX - f.x - 3)));
+        const line = Math.max(0, Math.min(lc.lines.length - 1, top + Math.floor((e.localY + scroll - f.y - it) / lh)));
+        return focus(el, caretOf(lc.lines, line, indexAt(lc.lines[line], e.localX - f.x - il, face)));
       }
-      const start = form.focus === el ? startOf(v, Math.min(form.caret, v.length), f.w - 7) : 0;
-      return focus(el, start + indexAt(v.slice(start), e.localX - f.x - 3));
+      const start = form.focus === el ? startOf(v, Math.min(form.caret, v.length), f.w - il - ir - 1, face) : 0;
+      return focus(el, start + indexAt(v.slice(start), e.localX - f.x - il, face));
     }
     if (t === "select") {
       focus(el);
@@ -465,7 +473,7 @@ export function HtmlView({ doc, anchor, width, height, scroll, zoom, pictures, v
         take();
         return enter(el);
       }
-      if (typeIn(form, el, e)) {
+      if (typeIn(form, el, e, faceOf(laid.fields.find((f) => f.el === el)))) {
         take();
         again();
       }

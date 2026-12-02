@@ -49,21 +49,24 @@ function well(x: number, y: number, w: number, h: number): void {
   frame(x + 1, y + 1, w - 2, h - 2, DARK, FACE);
 }
 
-/** A push button's edge. */
-function raised(x: number, y: number, w: number, h: number): void {
-  fill(x, y, w, h, FACE);
+/** A push button's edge, filled with `face`. */
+function raised(x: number, y: number, w: number, h: number, face = FACE): void {
+  fill(x, y, w, h, face);
   frame(x, y, w, h, WHITE, DARK);
   frame(x + 1, y + 1, w - 2, h - 2, FACE, SHADOW);
 }
 
-/** Text in the controls' font, cut to `w`. */
-function label(x: number, y: number, s: string, w: number, color = BLACK): void {
+/** The controls' own font. */
+const NATIVE = { font: PIXEL, size: FONT };
+
+/** Text in font `f` (the controls' own unless given), cut to `w`. */
+function label(x: number, y: number, s: string, w: number, color = BLACK, f: { font: number; size: number } = NATIVE): void {
   let t = s;
-  while (t.length > 0 && textWidthOf(t) > w) t = t.slice(0, -1);
-  text(x, y, t, color, undefined, FONT, PIXEL);
+  while (t.length > 0 && textWidth(t, f.size, f.font) > w) t = t.slice(0, -1);
+  text(x, y, t, color, undefined, f.size, f.font);
 }
 
-const textWidthOf = (s: string) => textWidth(s, FONT, PIXEL);
+const textWidthOf = (s: string, f: { font: number; size: number } = NATIVE) => textWidth(s, f.size, f.font);
 
 /** A select's arrow button: up, or held down while its list is dropped. */
 function arrowButton(x: number, y: number, h: number, down: boolean): void {
@@ -76,36 +79,54 @@ function arrowButton(x: number, y: number, h: number, down: boolean): void {
   for (let k = 0; k < 4; k++) fill(ax + k, ay + k, 7 - 2 * k, 1, BLACK);
 }
 
+/** A field's box: its background, and CSS's border or else the sunken well. */
+function fieldBox(it: Extract<Item, { t: "control" }>, y: number): void {
+  const { x, w, h, look } = it;
+  fill(x, y, w, h, look.bg ?? WHITE);
+  if (look.border !== null) border({ t: "border", x, y, w, h, ...look.border }, y);
+  else well(x, y, w, h);
+}
+
 function control(it: Extract<Item, { t: "control" }>, y: number, live: Live | null): void {
-  const { x, w, h, el } = it;
-  const lh = metrics(PIXEL, FONT).lineHeight;
+  const { x, w, h, el, look } = it;
+  const lh = metrics(look.font, look.size).lineHeight;
   const form = live?.form ?? null;
   const focused = form !== null && form.focus === el;
   const caretOn = focused && live !== null && live.caretOn;
+  // The edge's widths, and the box inside the padding.
+  const edge = look.border?.widths ?? [2, 2, 2, 2];
+  const [it0, ir, ib, il] = look.inset;
+  const ix = x + il;
+  const iy = y + it0;
+  const iw = Math.max(0, w - il - ir);
+  const ih = Math.max(0, h - it0 - ib);
+  const color = look.color;
   switch (it.kind) {
     case "text": {
-      fill(x, y, w, h, WHITE);
-      well(x, y, w, h);
+      fieldBox(it, y);
       const s = form !== null && el.tagName === "input" ? form.shown(el) : it.label;
-      const ty = y + Math.floor((h - lh) / 2);
+      const ty = iy + Math.floor((ih - lh) / 2);
       // Scrolled along so that the caret shows.
-      const room = w - 7;
+      const room = iw - 1;
       const caret = focused ? Math.min(form.caret, s.length) : 0;
       let start = 0;
-      while (start < caret && textWidthOf(s.slice(start, caret)) > room) start++;
-      label(x + 3, ty, s.slice(start), w - 6);
-      if (caretOn) fill(x + 3 + textWidthOf(s.slice(start, caret)), ty, 1, lh, BLACK);
+      while (start < caret && textWidthOf(s.slice(start, caret), look) > room) start++;
+      label(ix, ty, s.slice(start), iw, color, look);
+      if (caretOn) fill(ix + textWidthOf(s.slice(start, caret), look), ty, 1, lh, color);
       break;
     }
     case "area": {
-      fill(x, y, w, h, WHITE);
-      well(x, y, w, h);
-      // The scroll bar, gray (nothing to scroll), along the right.
-      fill(x + w - 18, y + 2, 16, h - 4, 0xe0e0e0);
-      raised(x + w - 18, y + 2, 16, Math.min(16, h - 4));
-      if (h > 36) raised(x + w - 18, y + h - 18, 16, 16);
+      fieldBox(it, y);
+      // The scroll bar, gray (nothing to scroll), along the right inside the edge.
+      const sx = x + w - edge[1] - 16;
+      const sy = y + edge[0];
+      const sh = h - edge[0] - edge[2];
+      fill(sx, sy, 16, sh, 0xe0e0e0);
+      raised(sx, sy, 16, Math.min(16, sh));
+      if (sh > 32) raised(sx, sy + sh - 16, 16, 16);
       const lines = (form !== null && el.tagName === "textarea" ? form.value(el) : it.label).split("\n");
-      const fit = Math.max(1, Math.floor((h - 4) / lh));
+      const room = Math.max(0, sx - ix - 1);
+      const fit = Math.max(1, Math.floor(ih / lh));
       // The caret's line and column; the lines scrolled so that it shows.
       let cl = 0;
       let cc = 0;
@@ -118,34 +139,39 @@ function control(it: Extract<Item, { t: "control" }>, y: number, live: Live | nu
         cc = Math.min(left, lines[cl].length);
       }
       const top = focused ? Math.max(0, cl - fit + 1) : 0;
-      for (let i = top; i < Math.min(lines.length, top + fit); i++) label(x + 3, y + 2 + (i - top) * lh, lines[i], w - 24);
-      if (caretOn) fill(x + 3 + Math.min(w - 25, textWidthOf(lines[cl].slice(0, cc))), y + 2 + (cl - top) * lh, 1, lh, BLACK);
+      for (let i = top; i < Math.min(lines.length, top + fit); i++) label(ix, iy + (i - top) * lh, lines[i], room, color, look);
+      if (caretOn) fill(ix + Math.min(room - 1, textWidthOf(lines[cl].slice(0, cc), look)), iy + (cl - top) * lh, 1, lh, color);
       break;
     }
     case "button": {
       const down = form !== null && form.pressed === el;
-      if (down) {
+      const face = look.bg ?? FACE;
+      if (look.border !== null) {
+        fill(x, y, w, h, face);
+        border({ t: "border", x, y, w, h, ...look.border }, y);
+      } else if (down) {
         // Held down: black, then dark gray, all round; the label a pixel down and right.
-        fill(x, y, w, h, FACE);
+        fill(x, y, w, h, face);
         frame(x, y, w, h, BLACK, BLACK);
         frame(x + 1, y + 1, w - 2, h - 2, SHADOW, SHADOW);
-      } else raised(x, y, w, h);
+      } else raised(x, y, w, h, face);
       const d = down ? 1 : 0;
-      label(x + Math.floor((w - textWidthOf(it.label)) / 2) + d, y + Math.floor((h - lh) / 2) + d, it.label, w - 4);
+      label(ix + Math.max(0, Math.floor((iw - textWidthOf(it.label, look)) / 2)) + d, iy + Math.floor((ih - lh) / 2) + d, it.label, iw, color, look);
       break;
     }
     case "select": {
-      fill(x, y, w, h, WHITE);
-      well(x, y, w, h);
+      fieldBox(it, y);
       const open = live !== null && live.dropped !== null && live.dropped.el === el;
-      arrowButton(x + w - 18, y + 2, h - 4, open);
+      const ax = x + w - edge[1] - 16;
+      arrowButton(ax, y + edge[0], h - edge[0] - edge[2], open);
       const s = form !== null ? form.chosenLabel(el) : it.label;
-      const ty = y + Math.floor((h - lh) / 2);
+      const ty = iy + Math.floor((ih - lh) / 2);
+      const room = Math.max(0, ax - ix - 2);
       if (focused && !open) {
         // Focused: the choice highlighted.
-        fill(x + 3, y + 3, w - 22, h - 6, NAVY);
-        label(x + 4, ty, s, w - 25, WHITE);
-      } else label(x + 4, ty, s, w - 25);
+        fill(x + edge[3] + 1, y + edge[0] + 1, Math.max(0, ax - x - edge[3] - 2), h - edge[0] - edge[2] - 2, NAVY);
+        label(ix, ty, s, room, WHITE, look);
+      } else label(ix, ty, s, room, color, look);
       break;
     }
     case "check":
