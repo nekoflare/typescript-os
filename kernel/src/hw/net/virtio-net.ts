@@ -1,10 +1,13 @@
 // Virtio's network device (§5.1 of the virtio specification): QEMU's
 // `virtio-net-pci`, the default NIC of its virt machines, and other
-// hypervisors'. Through the transport (hw/virtio/), modern interface only.
+// hypervisors' (VirtualBox's, which is legacy). Through the transport
+// (hw/virtio/): the modern interface, or the legacy one.
 //
 // Queue 0 receives and queue 1 transmits; a frame either way starts with
-// the 12-byte virtio_net_hdr, all zeroes going out, as nothing is
-// offloaded (checksums, segmentation). Features taken: the MAC address
+// the virtio_net_hdr (12 bytes; 10 for the legacy interface without
+// mergeable buffers), all zeroes going out, as nothing is offloaded
+// (checksums, segmentation). The legacy interface without ANY_LAYOUT wants
+// the header in a descriptor of its own. Features taken: the MAC address
 // (else one is made up, locally administered), the link's status and its
 // speed and duplex, mergeable receive buffers and, with them, the MTU the
 // device says (jumbo frames), when the device has them.
@@ -33,9 +36,9 @@ import { dmaPages } from "@/hw/dma";
 import type { DmaBuffer } from "@/hw/dma";
 import { interruptsRunning } from "@/hw/irq/irq";
 import { sleep } from "@/hw/wait";
-import { VirtioPci, virtioPciIds } from "@/hw/virtio/pci";
-import { Features } from "@/hw/virtio/virtio";
-import type { Virtqueue, VirtioCause } from "@/hw/virtio/virtio";
+import { virtioPci, virtioPciIds } from "@/hw/virtio/pci";
+import { F_ANY_LAYOUT, Features } from "@/hw/virtio/virtio";
+import type { Transport, Virtqueue, VirtioCause } from "@/hw/virtio/virtio";
 import { addNic, removeNic } from "@/net/nic";
 import type { Nic } from "@/net/nic";
 
@@ -77,8 +80,9 @@ const CTRL_TIMEOUT = 1000;
 const RXQ = 0;
 const TXQ = 1;
 const CTRLQ = 2;
-/** virtio_net_hdr with num_buffers, as VERSION_1 always has it. */
+/** virtio_net_hdr with num_buffers, as VERSION_1 always has it; without, the legacy interface's without mergeable buffers. */
 const HEADER = 12;
+const HEADER_LEGACY = 10;
 const HDR_NUM_BUFFERS = 10;
 const BUFFER = 2048;
 /** An Ethernet header and a VLAN tag, on top of the MTU. */
@@ -94,7 +98,10 @@ type Assembly = {
 };
 
 class VirtioNet {
-  private readonly t: VirtioPci;
+  private readonly t: Transport;
+  /** The header's size, and whether it goes in a descriptor of its own. */
+  private hdr = HEADER;
+  private apart = false;
   private rx: Virtqueue | null = null;
   private tx: Virtqueue | null = null;
   private rxBuffers: DmaBuffer | null = null;
@@ -120,7 +127,7 @@ class VirtioNet {
   problem: string | null = null;
 
   constructor(private readonly dev: Device) {
-    this.t = new VirtioPci(dev);
+    this.t = virtioPci(dev);
   }
 
   async start(): Promise<void> {
@@ -133,6 +140,7 @@ class VirtioNet {
           F_STATUS,
           F_SPEED_DUPLEX,
           F_MRG_RXBUF,
+          F_ANY_LAYOUT,
           ...(offered.has(F_MRG_RXBUF) ? [F_MTU] : []),
           F_CTRL_VQ,
           // These need the control queue.
@@ -142,6 +150,10 @@ class VirtioNet {
         ]),
     );
     this.merge = t.accepted.has(F_MRG_RXBUF);
+    if (t.legacy) {
+      if (!this.merge) this.hdr = HEADER_LEGACY;
+      this.apart = !t.accepted.has(F_ANY_LAYOUT);
+    }
     if (t.accepted.has(F_MTU))
       this.mtu = Math.max(
         68,
@@ -160,7 +172,9 @@ class VirtioNet {
     // Every receive buffer is the device's from the start.
     this.rxBuffers = dmaPages(rx.size * BUFFER);
     this.rxSlot = new Int32Array(rx.size);
-    for (let i = 0; i < rx.size; i++) this.giveRx(i);
+    // (Two descriptors each when the header is apart.)
+    const buffers = this.apart && !this.merge ? rx.size / 2 : rx.size;
+    for (let i = 0; i < buffers; i++) this.giveRx(i);
     this.txBuffers = dmaPages(tx.size * BUFFER);
     this.txChunks = new Array<number[]>(tx.size);
     for (let i = tx.size - 1; i >= 0; i--) this.txFree.push(i);
@@ -307,13 +321,16 @@ class VirtioNet {
 
   /** Buffer `slot` to the receive queue (kicked by whoever gives it). */
   private giveRx(slot: number): void {
-    const head = this.rx!.add([
-      {
-        phys: this.rxBuffers!.phys + slot * BUFFER,
-        length: BUFFER,
-        write: true,
-      },
-    ]);
+    const phys = this.rxBuffers!.phys + slot * BUFFER;
+    // Apart, the header and the rest of the buffer, one after the other.
+    const head = this.rx!.add(
+      this.apart && !this.merge
+        ? [
+            { phys, length: this.hdr, write: true },
+            { phys: phys + this.hdr, length: BUFFER - this.hdr, write: true },
+          ]
+        : [{ phys, length: BUFFER, write: true }],
+    );
     if (head === null) throw new Error("the receive queue is full");
     this.rxSlot[head] = slot;
   }
@@ -356,7 +373,7 @@ class VirtioNet {
     if (a === null) {
       // How many buffers the frame takes: never more than the queue has.
       let count = 1,
-        bad = length < HEADER;
+        bad = length < this.hdr;
       if (this.merge && !bad) {
         count =
           u8[off + HDR_NUM_BUFFERS] | (u8[off + HDR_NUM_BUFFERS + 1] << 8);
@@ -364,8 +381,8 @@ class VirtioNet {
       }
       a = { parts: [], bytes: 0, left: count, bad };
       if (!bad) {
-        off += HEADER;
-        length -= HEADER;
+        off += this.hdr;
+        length -= this.hdr;
       }
     }
     if (!a.bad) {
@@ -394,27 +411,33 @@ class VirtioNet {
       for (const c of this.txChunks[u.head]) this.txFree.push(c);
       this.txChunks[u.head] = [];
     }
-    const total = HEADER + frame.length;
-    const n = Math.ceil(total / BUFFER);
+    const hdr = this.hdr;
+    // The header, then the frame, across the chunks; the header alone in the first when it's apart.
+    const n = this.apart
+      ? 1 + Math.ceil(frame.length / BUFFER)
+      : Math.ceil((hdr + frame.length) / BUFFER);
     if (n > this.txFree.length || n > tx.free) return false;
     const bufs = this.txBuffers!;
     const taken: number[] = [];
     const chunks = [];
-    // The header, then the frame, across the chunks.
     for (let k = 0, at = 0; k < n; k++) {
       const c = this.txFree.pop()!;
       taken.push(c);
       const off = c * BUFFER;
-      const length = Math.min(BUFFER, total - k * BUFFER);
       let fill = 0;
       if (k === 0) {
-        bufs.u8.fill(0, off, off + HEADER);
-        fill = HEADER;
+        bufs.u8.fill(0, off, off + hdr);
+        fill = hdr;
       }
-      const from = frame.subarray(at, at + length - fill);
+      const room = k === 0 && this.apart ? 0 : BUFFER - fill;
+      const from = frame.subarray(at, at + room);
       bufs.u8.set(from, off + fill);
       at += from.length;
-      chunks.push({ phys: bufs.phys + off, length, write: false });
+      chunks.push({
+        phys: bufs.phys + off,
+        length: fill + from.length,
+        write: false,
+      });
     }
     const head = tx.add(chunks)!;
     this.txChunks[head] = taken;
@@ -434,7 +457,9 @@ class VirtioNet {
     if (this.problem !== null) return this.problem;
     const nic = this.nic;
     if (nic === null) return this.stopped ? "stopped" : "starting";
-    const f = this.filtering === "" ? "" : `, ${this.filtering}`;
+    const f =
+      (this.t.legacy ? ", legacy interface" : "") +
+      (this.filtering === "" ? "" : `, ${this.filtering}`);
     return `${nic.name}, link ${nic.link ? nic.speed : "down"}${f}, ${this.t.describeInterrupts()}`;
   }
 }

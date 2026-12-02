@@ -1,8 +1,11 @@
-// Virtio over PCI (§4.1 of the virtio specification), the modern
-// interface: vendor 1AF4h, device 1040h + the device's ID (1000h-103Fh for
-// transitional ones, which have it too). Where its structures are, the
-// device says with vendor-specific capabilities (09h), each naming a BAR,
-// an offset and a length:
+// Virtio over PCI (§4.1 of the virtio specification): vendor 1AF4h,
+// device 1040h + the device's ID, or 1000h-103Fh for transitional ones
+// (and legacy ones, which have the same IDs). virtioPci() gives the modern
+// interface when the device has it, and the legacy one when not.
+//
+// The modern interface: where its structures are, the device says with
+// vendor-specific capabilities (09h), each naming a BAR, an offset and a
+// length:
 //
 // - common configuration (1): features, status, the number of queues and,
 //   for the queue that queue_select picks, its size, MSI-X vector, rings
@@ -13,9 +16,16 @@
 //   the configuration) and deasserts the line;
 // - device configuration (4): the kind's own layout.
 //
+// The legacy interface (§4.1.4.8) is registers in I/O BAR 0: features,
+// queue_pfn (where the queue is, in pages), queue_num, queue_select,
+// queue_notify, status and ISR, then the MSI-X vectors when MSI-X is on,
+// then the device configuration. Only x86-64 reaches it: elsewhere I/O
+// space is a host bridge's window, which drivers' agents don't have.
+//
 // Interrupts are MSI-X vectors (a vector for configuration changes and
 // one for each queue, or one for all of them), or INTx. There's no MSI.
 import type { Device } from "@/hw/device";
+import { IoPorts } from "@/hw/device";
 import { Phys } from "@/hw/io";
 import { describeVectors, pciVectors } from "@/hw/pci/msi";
 import type { PciVectors } from "@/hw/pci/msi";
@@ -57,8 +67,24 @@ const QUEUE_DESC = 0x20;
 const QUEUE_DRIVER = 0x28;
 const QUEUE_DEVICE = 0x30;
 
+// The legacy interface's registers.
+const L_HOST_FEATURES = 0x00;
+const L_GUEST_FEATURES = 0x04;
+const L_QUEUE_PFN = 0x08;
+const L_QUEUE_NUM = 0x0c;
+const L_QUEUE_SEL = 0x0e;
+const L_QUEUE_NOTIFY = 0x10;
+const L_STATUS = 0x12;
+const L_ISR = 0x13;
+const L_CONFIG_VECTOR = 0x14;
+const L_QUEUE_VECTOR = 0x16;
+/** Where the device configuration starts: after the vectors when MSI-X is on. */
+const L_CONFIG = 0x14;
+const L_CONFIG_MSIX = 0x18;
+
 const NO_VECTOR = 0xffff;
 const TWO_32 = 4294967296;
+const PAGE = 4096;
 
 /** Vendor 1AF4h's PCI device IDs for a kind of device (§5): the transitional one (absent for kinds without) and the modern one. */
 export function virtioPciIds(
@@ -69,6 +95,26 @@ export function virtioPciIds(
   if (transitional !== undefined)
     ids.unshift({ pci: { vendor: 0x1af4, device: transitional } });
   return ids;
+}
+
+/** The transport for PCI function `dev` (reset): its modern interface, or its legacy one if that's all it has. Throws if neither can be had. */
+export function virtioPci(dev: Device): Transport {
+  dev.pciEnable(false);
+  const common = structure(dev, CFG_COMMON);
+  const notify = structure(dev, CFG_NOTIFY);
+  if (common !== null && notify !== null)
+    return new ModernPci(dev, common.regs, notify);
+  const id = dev.pci!.deviceId;
+  if (id < 0x1000 || id > 0x103f)
+    throw new Error("it has no virtio capabilities");
+  if (__JSOS_ARCH__ !== "x86_64")
+    throw new Error(
+      "it has only the legacy interface, in I/O space, which isn't reached here",
+    );
+  const bar = dev.bar(0);
+  if (!(bar instanceof IoPorts))
+    throw new Error("it has only the legacy interface, and no I/O BAR 0");
+  return new LegacyPci(dev, bar);
 }
 
 /** The structure of type `type` a capability points at, mapped; null if there's none (or it's in an I/O BAR). */
@@ -94,44 +140,37 @@ function structure(
   return null;
 }
 
-export class VirtioPci implements Transport {
-  private readonly common: Phys;
-  private readonly notifyRegs: Phys;
-  private readonly notifyMultiplier: number;
-  private readonly isr: Phys | null;
-  private readonly device: Phys | null;
+/** What both interfaces do alike: interrupts, and the steps of negotiating. */
+abstract class PciTransport implements Transport {
   readonly offered = new Features();
   accepted = new Features();
+  abstract readonly legacy: boolean;
   private vectors: PciVectors | null = null;
+  /** MSI-X is on (the legacy interface's configuration moves then). */
+  protected msix = false;
   /** Queue q's MSI-X vector (NO_VECTOR: INTx). */
-  private queueVector: (q: number) => number = () => NO_VECTOR;
+  protected queueVector: (q: number) => number = () => NO_VECTOR;
 
-  /** Takes the function (its BARs decoding) and resets it. Throws if it hasn't the modern interface. */
-  constructor(private readonly dev: Device) {
-    dev.pciEnable(false);
-    const common = structure(dev, CFG_COMMON);
-    const notify = structure(dev, CFG_NOTIFY);
-    if (common === null || notify === null)
-      throw new Error(
-        "it has only the legacy interface (no virtio 1.0 capabilities)",
-      );
-    this.common = common.regs;
-    this.notifyRegs = notify.regs;
-    this.notifyMultiplier = dev.pci!.config.u32(notify.cap + 16) >>> 0;
-    this.isr = structure(dev, CFG_ISR)?.regs ?? null;
-    this.device = structure(dev, CFG_DEVICE)?.regs ?? null;
-    this.reset();
-  }
+  constructor(protected readonly dev: Device) {}
 
-  private status(): number {
-    return this.common.u8(DEVICE_STATUS);
-  }
-  private addStatus(bits: number): void {
-    this.common.w8(DEVICE_STATUS, this.status() | bits);
+  protected abstract status(): number;
+  protected abstract setStatus(v: number): void;
+  /** Reads (and so clears) the ISR status; null if there's none. */
+  protected abstract isr(): number | null;
+  /** Sets the configuration change vector: whether the device took it. */
+  protected abstract configVector(v: number): boolean;
+  /** Offered features, as many words as the interface has. */
+  protected abstract readFeatures(): void;
+  protected abstract writeFeatures(): void;
+  abstract queue(index: number, maxSize?: number): Virtqueue;
+  abstract config<T>(read: (c: ConfigSpace) => T): T;
+
+  protected addStatus(bits: number): void {
+    this.setStatus(this.status() | bits);
   }
 
   reset(): void {
-    this.common.w8(DEVICE_STATUS, 0);
+    this.setStatus(0);
     // It's reset when the status reads 0 again.
     for (let i = 0; this.status() !== 0; i++)
       if (i === 1000000) throw new Error("it didn't reset");
@@ -140,25 +179,21 @@ export class VirtioPci implements Transport {
   negotiate(wanted: Features | ((offered: Features) => Features)): void {
     this.addStatus(STATUS_ACKNOWLEDGE);
     this.addStatus(STATUS_DRIVER);
-    for (let w = 0; w < 2; w++) {
-      this.common.w32(DEVICE_FEATURE_SELECT, w);
-      this.offered.words[w] = this.common.u32(DEVICE_FEATURE);
-    }
-    if (!this.offered.has(F_VERSION_1)) {
+    this.readFeatures();
+    if (!this.legacy && !this.offered.has(F_VERSION_1)) {
       this.addStatus(STATUS_FAILED);
       throw new Error("it doesn't offer VIRTIO_F_VERSION_1");
     }
-    const take = new Features([F_VERSION_1]);
+    const take = new Features(this.legacy ? [] : [F_VERSION_1]);
     // There's no IOMMU: what it'd translate is physical already.
     if (this.offered.has(F_ACCESS_PLATFORM)) take.set(F_ACCESS_PLATFORM);
     const want = typeof wanted === "function" ? wanted(this.offered) : wanted;
     take.words[0] |= want.words[0];
     take.words[1] |= want.words[1];
     this.accepted = take.and(this.offered);
-    for (let w = 0; w < 2; w++) {
-      this.common.w32(DRIVER_FEATURE_SELECT, w);
-      this.common.w32(DRIVER_FEATURE, this.accepted.words[w]);
-    }
+    this.writeFeatures();
+    // The legacy interface has no FEATURES_OK.
+    if (this.legacy) return;
     this.addStatus(STATUS_FEATURES_OK);
     if ((this.status() & STATUS_FEATURES_OK) === 0) {
       this.addStatus(STATUS_FAILED);
@@ -179,7 +214,7 @@ export class VirtioPci implements Transport {
       (i) => {
         if (v.kind === "intx") {
           // Reading it clears it: a shared line may not be ours.
-          const isr = this.isr === null ? 3 : this.isr.u8(0);
+          const isr = this.isr() ?? 3;
           if (isr === 0) return;
           handler({
             config: (isr & 2) !== 0,
@@ -192,10 +227,10 @@ export class VirtioPci implements Transport {
       { max: own, kinds: ["msix", "intx"] },
     ));
     if (v.kind === "intx") return;
+    this.msix = true;
     perQueue = v.lines.length >= own;
     this.queueVector = perQueue ? (q) => 1 + q : () => 0;
-    this.common.w16(CONFIG_MSIX_VECTOR, 0);
-    if (this.common.u16(CONFIG_MSIX_VECTOR) === NO_VECTOR)
+    if (!this.configVector(0))
       throw new Error("it took no MSI-X vector for configuration changes");
   }
 
@@ -203,6 +238,60 @@ export class VirtioPci implements Transport {
     return this.vectors === null
       ? "no interrupts"
       : describeVectors(this.dev, this.vectors);
+  }
+
+  ready(): void {
+    // Bus mastering only now: until then it has nothing to read or write.
+    this.dev.pciEnable(true);
+    this.addStatus(STATUS_DRIVER_OK);
+  }
+}
+
+/** The modern interface: structures in memory BARs. */
+class ModernPci extends PciTransport {
+  readonly legacy = false;
+  private readonly notifyMultiplier: number;
+  private readonly notifyRegs: Phys;
+  private readonly isrRegs: Phys | null;
+  private readonly device: Phys | null;
+
+  constructor(
+    dev: Device,
+    private readonly common: Phys,
+    notify: { regs: Phys; cap: number },
+  ) {
+    super(dev);
+    this.notifyRegs = notify.regs;
+    this.notifyMultiplier = dev.pci!.config.u32(notify.cap + 16) >>> 0;
+    this.isrRegs = structure(dev, CFG_ISR)?.regs ?? null;
+    this.device = structure(dev, CFG_DEVICE)?.regs ?? null;
+    this.reset();
+  }
+
+  protected status(): number {
+    return this.common.u8(DEVICE_STATUS);
+  }
+  protected setStatus(v: number): void {
+    this.common.w8(DEVICE_STATUS, v);
+  }
+  protected isr(): number | null {
+    return this.isrRegs === null ? null : this.isrRegs.u8(0);
+  }
+  protected configVector(v: number): boolean {
+    this.common.w16(CONFIG_MSIX_VECTOR, v);
+    return this.common.u16(CONFIG_MSIX_VECTOR) === v;
+  }
+  protected readFeatures(): void {
+    for (let w = 0; w < 2; w++) {
+      this.common.w32(DEVICE_FEATURE_SELECT, w);
+      this.offered.words[w] = this.common.u32(DEVICE_FEATURE);
+    }
+  }
+  protected writeFeatures(): void {
+    for (let w = 0; w < 2; w++) {
+      this.common.w32(DRIVER_FEATURE_SELECT, w);
+      this.common.w32(DRIVER_FEATURE, this.accepted.words[w]);
+    }
   }
 
   queue(index: number, maxSize = 256): Virtqueue {
@@ -235,12 +324,6 @@ export class VirtioPci implements Transport {
     return q;
   }
 
-  ready(): void {
-    // Bus mastering only now: until then it has nothing to read or write.
-    this.dev.pciEnable(true);
-    this.addStatus(STATUS_DRIVER_OK);
-  }
-
   config<T>(read: (c: ConfigSpace) => T): T {
     const d = this.device;
     if (d === null) throw new Error("it has no device configuration");
@@ -254,5 +337,81 @@ export class VirtioPci implements Transport {
       const v = read(space);
       if (this.common.u8(CONFIG_GENERATION) === before) return v;
     }
+  }
+}
+
+/** The legacy interface: registers in I/O BAR 0. */
+class LegacyPci extends PciTransport {
+  readonly legacy = true;
+
+  constructor(
+    dev: Device,
+    private readonly io: IoPorts,
+  ) {
+    super(dev);
+    this.reset();
+  }
+
+  protected status(): number {
+    return this.io.in8(L_STATUS);
+  }
+  protected setStatus(v: number): void {
+    this.io.out8(L_STATUS, v);
+  }
+  protected isr(): number | null {
+    return this.io.in8(L_ISR);
+  }
+  protected configVector(v: number): boolean {
+    this.io.out16(L_CONFIG_VECTOR, v);
+    return this.io.in16(L_CONFIG_VECTOR) === v;
+  }
+  protected readFeatures(): void {
+    this.offered.words[0] = this.io.in32(L_HOST_FEATURES);
+  }
+  protected writeFeatures(): void {
+    this.io.out32(L_GUEST_FEATURES, this.accepted.words[0]);
+  }
+
+  /** The device's size, whatever `maxSize` (a legacy queue's can't be changed). */
+  queue(index: number): Virtqueue {
+    const io = this.io;
+    io.out16(L_QUEUE_SEL, index);
+    const size = io.in16(L_QUEUE_NUM);
+    if (size === 0) throw new Error(`it has no queue ${index}`);
+    const q = new Virtqueue(
+      index,
+      size,
+      () => io.out16(L_QUEUE_NOTIFY, index),
+      true,
+    );
+    if (this.msix) {
+      const vector = this.queueVector(index);
+      io.out16(L_QUEUE_VECTOR, vector);
+      if (io.in16(L_QUEUE_VECTOR) !== vector)
+        throw new Error(`queue ${index} took no MSI-X vector`);
+    }
+    const pfn = q.desc.phys / PAGE;
+    if (pfn >= TWO_32)
+      throw new Error(`queue ${index} is beyond what the device reaches`);
+    io.out32(L_QUEUE_PFN, pfn);
+    return q;
+  }
+
+  /** No generation counter here: read until two reads agree. */
+  config<T>(read: (c: ConfigSpace) => T): T {
+    const io = this.io;
+    const base = this.msix ? L_CONFIG_MSIX : L_CONFIG;
+    const space: ConfigSpace = {
+      u8: (off) => io.in8(base + off),
+      u16: (off) => io.in16(base + off),
+      u32: (off) => io.in32(base + off) >>> 0,
+    };
+    let v = read(space);
+    for (let i = 0; i < 10; i++) {
+      const again = read(space);
+      if (JSON.stringify(again) === JSON.stringify(v)) return again;
+      v = again;
+    }
+    return v;
   }
 }

@@ -14,8 +14,13 @@
 //   const rx = t.queue(0), tx = t.queue(1);     // allocated and enabled
 //   t.ready();                                  // DRIVER_OK
 //
-// Only the modern interface (VIRTIO_F_VERSION_1) is driven: legacy and
-// transitional devices' legacy side isn't.
+// Devices with the modern interface (VIRTIO_F_VERSION_1) are driven
+// through it; those with only the legacy one (virtio 0.9.5: VirtualBox's,
+// QEMU's with disable-modern) through that. Legacy differs in what a driver
+// sees: 32 bits of features and no FEATURES_OK, rings in one block whose
+// used ring is page aligned, of the size the device says, a net header
+// 2 bytes shorter without mergeable buffers, and the header in a
+// descriptor of its own unless ANY_LAYOUT was taken (net/virtio-net.ts).
 //
 // Virtqueues are split ones (§2.7): a descriptor table, an available ring
 // the driver writes heads of descriptor chains to, a used ring the device
@@ -33,6 +38,7 @@ export const STATUS_NEEDS_RESET = 64;
 export const STATUS_FAILED = 128;
 
 // Features every kind of device may have (§6).
+export const F_ANY_LAYOUT = 27;
 export const F_RING_EVENT_IDX = 29;
 export const F_VERSION_1 = 32;
 export const F_ACCESS_PLATFORM = 33;
@@ -66,10 +72,13 @@ export interface Transport {
   /** Offered features; accepted (after negotiate). */
   readonly offered: Features;
   readonly accepted: Features;
+  /** Whether it's the legacy interface that's driven (no VERSION_1). */
+  readonly legacy: boolean;
   /**
    * Accepts what's both offered and in `wanted` (or what `wanted` makes of
-   * what's offered), plus VERSION_1 (required) and ACCESS_PLATFORM if
-   * offered; FEATURES_OK. Throws if the device refuses.
+   * what's offered), plus VERSION_1 (required, but for the legacy
+   * interface) and ACCESS_PLATFORM if offered; FEATURES_OK. Throws if the
+   * device refuses.
    */
   negotiate(wanted: Features | ((offered: Features) => Features)): void;
   /** Routes the device's interrupts for `queues` queues to `handler` (from the event loop): before queue(). */
@@ -80,7 +89,7 @@ export interface Transport {
   ): void;
   /** "MSI-X (3 vectors)", "INTx (...)". */
   describeInterrupts(): string;
-  /** Queue `index`, of at most `maxSize` entries (fewer if the device has fewer), allocated and enabled. */
+  /** Queue `index`, of at most `maxSize` entries (fewer if the device has fewer; a legacy device's own size, whatever it is), allocated and enabled. */
   queue(index: number, maxSize?: number): Virtqueue;
   /** DRIVER_OK: the device is live. */
   ready(): void;
@@ -110,7 +119,9 @@ export type Chunk = { phys: number; length: number; write: boolean };
 
 /**
  * A split virtqueue (§2.7): `size` descriptors (a power of two), the rings,
- * and a free list of descriptors. add() puts a chain in the available ring,
+ * and a free list of descriptors. `legacy`: laid out as the legacy
+ * interface has it (§2.7.2's legacy layout), the used ring on a page of
+ * its own, so the device finds all of it from where it starts. add() puts a chain in the available ring,
  * kick() tells the device (unless it said it needn't), and used() takes
  * back what it's done with.
  */
@@ -130,13 +141,18 @@ export class Virtqueue {
     readonly index: number,
     readonly size: number,
     private readonly notify: () => void,
+    legacy = false,
   ) {
+    if (size === 0 || (size & (size - 1)) !== 0)
+      throw new Error(`queue ${index}'s size ${size} isn't a power of two`);
     // Descriptors (16 bytes, 16-aligned), the available ring (flags, idx,
     // ring, used_event: 2-aligned) and the used ring (flags, idx, ring of
-    // 8-byte elements, avail_event: 4-aligned), one after another.
+    // 8-byte elements, avail_event: 4-aligned, or page aligned for legacy),
+    // one after another.
     const descBytes = 16 * size;
     const availBytes = 6 + 2 * size;
-    const usedOff = (descBytes + availBytes + 3) & ~3;
+    const align = legacy ? 4096 : 4;
+    const usedOff = (descBytes + availBytes + align - 1) & ~(align - 1);
     const usedBytes = 6 + 8 * size;
     const all = dmaPages(usedOff + usedBytes);
     this.desc = all.slice(0, descBytes);
