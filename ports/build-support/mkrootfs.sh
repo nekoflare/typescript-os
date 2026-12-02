@@ -6,7 +6,7 @@
 
 set -e
 
-: "${PKGS_TO_INSTALL=bc cmatrix e2fsprogs fastfetch gcc git gtk3 limine lua m4 make nyancat os-test oss python tree vim weston}"
+: "${PKGS_TO_INSTALL=bc cmatrix dosfstools e2fsprogs fastfetch gcc git gtk3 limine lua m4 make mtools nyancat os-test oss python tree vim weston xbps xorriso}"
 : "${IMAGE=rootfs.tar}"
 
 script_dir="$(dirname "$0")"

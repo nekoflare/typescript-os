@@ -1,0 +1,37 @@
+#! /bin/sh
+
+version=0.60.7
+revision=1
+git_url="https://github.com/void-linux/xbps.git"
+commit=34e6a1a1a9917c881246ef538e312a3fc0228ed2
+hostdeps="gcc pkg-config"
+deps="core-libs libarchive openssl zlib"
+
+configure() {
+    cp -rp "${source_dir}"/. ./
+
+        CFLAGS="$TARGET_CFLAGS -Wno-error" \
+        LDFLAGS="$TARGET_LDFLAGS" \
+    ./configure \
+        --verbose \
+        --host=${OS_TRIPLET} \
+        --prefix="${prefix}" \
+        --sysconfdir=/etc
+}
+
+build() {
+    make -j${parallelism} \
+        AR="${OS_TRIPLET}-ar" \
+        RANLIB="${OS_TRIPLET}-ranlib"
+}
+
+package() {
+    DESTDIR="${dest_dir}" make install
+
+    rm "${dest_dir}${prefix}"/lib/*.a
+
+    # There's no repository to name yet: the live image names its own (mkrootfs.sh).
+    rm "${dest_dir}${prefix}"/share/xbps.d/00-repository-main.conf
+
+    post_package_strip
+}

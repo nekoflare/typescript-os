@@ -1,0 +1,29 @@
+#! /bin/sh
+
+version=4.0.50
+revision=1
+tarball_url="https://ftpmirror.gnu.org/gnu/mtools/mtools-${version}.tar.gz"
+tarball_blake2b="a87d994bd84ca0dd79604ead0f0fd8590963960db6e8f99673a21718078296725fc14b3a9a39069413ebf27c779088822d27e509f298625c8761206b0cc30dfb"
+hostdeps="gcc pkg-config"
+deps="core-libs texinfo"
+
+prepare() {
+    autotools_recursive_regen
+}
+
+configure() {
+    autotools_configure \
+        --without-x
+}
+
+build() {
+    make -j${parallelism}
+}
+
+package() {
+    DESTDIR="${dest_dir}" make install
+
+    post_package_strip
+
+    generate_info_hooks
+}
