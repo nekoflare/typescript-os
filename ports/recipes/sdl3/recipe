@@ -1,0 +1,51 @@
+#! /bin/sh
+
+version=3.4.22
+revision=1
+tarball_url="https://github.com/libsdl-org/SDL/releases/download/release-${version}/SDL3-${version}.tar.gz"
+tarball_blake2b="cec3943e6507024f0a9df94f45a7a91769d7125e09bcced4af18930672f74f5264e1be10ca8d25d2fa594d155386a43a0014902b7668eb2f1a51aa78c7acd811"
+hostdeps="gcc pkg-config wayland"
+deps="core-libs wayland libxkbcommon mesa oss dbus fribidi"
+builddeps="wayland-protocols"
+
+# Windows through Wayland (the desktop decorates them: no libdecor), sound
+# through OSS.
+configure() {
+    cmake_configure \
+        -DSDL_OPENGL=ON \
+        -DSDL_OPENGLES=ON \
+        -DSDL_PTHREADS=ON \
+        -DSDL_OSS=ON \
+        -DSDL_ALSA=OFF \
+        -DSDL_JACK=OFF \
+        -DSDL_PIPEWIRE=OFF \
+        -DSDL_PULSEAUDIO=OFF \
+        -DSDL_SNDIO=OFF \
+        -DSDL_RPATH=OFF \
+        -DSDL_X11=OFF \
+        -DSDL_WAYLAND=ON \
+        -DSDL_WAYLAND_LIBDECOR=OFF \
+        -DSDL_RPI=OFF \
+        -DSDL_COCOA=OFF \
+        -DSDL_DIRECTX=OFF \
+        -DSDL_WASAPI=OFF \
+        -DSDL_RENDER_D3D=OFF \
+        -DSDL_VIVANTE=OFF \
+        -DSDL_VULKAN=OFF \
+        -DSDL_KMSDRM=OFF \
+        -DSDL_LIBUDEV=OFF \
+        -DSDL_HIDAPI=ON \
+        -DSDL_SHARED=ON \
+        -DSDL_STATIC=OFF \
+        -DSDL_TEST_LIBRARY=OFF
+}
+
+build() {
+    cmake --build . -j${parallelism}
+}
+
+package() {
+    DESTDIR="${dest_dir}" cmake --install .
+
+    post_package_strip
+}
