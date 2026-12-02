@@ -64,6 +64,8 @@ export class Nic {
   onFrame: ((frame: Uint8Array) => void) | null = null;
   /** Told when the link goes up or down. */
   onLink: ((up: boolean) => void) | null = null;
+  /** Told when the card asks for the addresses on it to be announced (a virtual machine moved). */
+  onAnnounce: (() => void) | null = null;
 
   constructor(
     /** "eth0". */
@@ -128,6 +130,15 @@ export class Nic {
     if (this.onLink !== null) this.onLink(up);
   }
 
+  /**
+   * The card asks for the interface to be announced to the network
+   * (virtio's after a virtual machine migrated): the stack sends a
+   * gratuitous ARP, so switches and neighbours learn where it is now.
+   */
+  announce(): void {
+    if (this.onAnnounce !== null) this.onAnnounce();
+  }
+
   /** Frames the card dropped itself (no receive descriptors left). */
   droppedByCard(n: number): void {
     this.stats.rxDropped += n;
@@ -178,6 +189,7 @@ export function removeNic(nic: Nic): void {
   for (const w of watchers) w.removed(nic);
   nic.onFrame = null;
   nic.onLink = null;
+  nic.onAnnounce = null;
 }
 
 /** Calls `added` with every NIC there is and every one that comes, `removed` with every one that goes. */
@@ -216,6 +228,7 @@ function addRemote(device: Device, ops: NicOps): Nic {
   nic.remote = id;
   nic.onFrame = (frame) => void tell(0, "nic.rx", id, frame);
   nic.onLink = (up) => void tell(0, "nic.link", id, up, nic.speed);
+  nic.onAnnounce = () => void tell(0, "nic.announce", id);
   remoteNics.set(id, nic);
   return nic;
 }
@@ -257,6 +270,7 @@ handle("nic.rx", (from, id: number, frame: Uint8Array) =>
 handle("nic.link", (from, id: number, up: boolean, speed: string) =>
   at(from, id)?.setLink(up, speed),
 );
+handle("nic.announce", (from, id: number) => at(from, id)?.announce());
 handle("nic.dropped", (from, id: number, n: number) =>
   at(from, id)?.droppedByCard(n),
 );

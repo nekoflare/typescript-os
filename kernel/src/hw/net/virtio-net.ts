@@ -17,6 +17,16 @@
 // descriptor each; the transmit queue asks for no interrupts: chunks are
 // reclaimed as frames are sent. It knows nothing of protocols: it's a Nic
 // (net/nic.ts) to whatever stack takes it.
+//
+// With a control queue (queue 2), commands go to the device one at a time,
+// each a class, a command, its data and an ack the device writes:
+// - the MAC address, when one was made up (MAC_ADDR_SET, or the receive
+//   filter's table), so the device's filter knows it;
+// - receive filtering: promiscuous mode off and no multicast, which is
+//   what the stack takes (its address and broadcasts);
+// - announcements: after a virtual machine migrated, the device asks (a
+//   status bit) for a gratuitous ARP, which the Nic passes on to the
+//   stack, and is told when it's been sent.
 import { print } from "jsos:intrinsics";
 import type { Device, Driver, DriverInstance } from "@/hw/device";
 import { dmaPages } from "@/hw/dma";
@@ -36,6 +46,10 @@ const F_MTU = 3;
 const F_MAC = 5;
 const F_MRG_RXBUF = 15;
 const F_STATUS = 16;
+const F_CTRL_VQ = 17;
+const F_CTRL_RX = 18;
+const F_GUEST_ANNOUNCE = 21;
+const F_CTRL_MAC_ADDR = 23;
 const F_SPEED_DUPLEX = 63;
 
 // Its configuration: mac[6], status, max_virtqueue_pairs, mtu, speed, duplex.
@@ -45,9 +59,24 @@ const CONFIG_MTU = 10;
 const CONFIG_SPEED = 12;
 const CONFIG_DUPLEX = 16;
 const STATUS_LINK_UP = 1;
+const STATUS_ANNOUNCE = 2;
+
+// Control commands (§5.1.6.5): class, command.
+const CTRL_RX = 0;
+const CTRL_RX_PROMISC = 0;
+const CTRL_RX_ALLMULTI = 1;
+const CTRL_MAC = 1;
+const CTRL_MAC_TABLE_SET = 0;
+const CTRL_MAC_ADDR_SET = 1;
+const CTRL_ANNOUNCE = 3;
+const CTRL_ANNOUNCE_ACK = 0;
+const CTRL_OK = 0;
+/** How long a command may take before the control queue is given up on. */
+const CTRL_TIMEOUT = 1000;
 
 const RXQ = 0;
 const TXQ = 1;
+const CTRLQ = 2;
 /** virtio_net_hdr with num_buffers, as VERSION_1 always has it. */
 const HEADER = 12;
 const HDR_NUM_BUFFERS = 10;
@@ -77,6 +106,14 @@ class VirtioNet {
   private mtu = 1500;
   private merge = false;
   private assembly: Assembly | null = null;
+  private ctrl: Virtqueue | null = null;
+  private ctrlBuffer: DmaBuffer | null = null;
+  /** The command in flight's ack, when the device has used it; commands wait their turn on `ctrlChain`. */
+  private ctrlDone: (() => void) | null = null;
+  private ctrlChain: Promise<unknown> = Promise.resolve();
+  private announcing = false;
+  /** What the device filters on: promiscuous mode off (or why not). */
+  private filtering = "";
   private going = false;
   private stopped = false;
   nic: Nic | null = null;
@@ -86,7 +123,7 @@ class VirtioNet {
     this.t = new VirtioPci(dev);
   }
 
-  start(): void {
+  async start(): Promise<void> {
     const t = this.t;
     // The MTU only with mergeable buffers: a frame bigger than a buffer needs several.
     t.negotiate(
@@ -97,6 +134,11 @@ class VirtioNet {
           F_SPEED_DUPLEX,
           F_MRG_RXBUF,
           ...(offered.has(F_MRG_RXBUF) ? [F_MTU] : []),
+          F_CTRL_VQ,
+          // These need the control queue.
+          ...(offered.has(F_CTRL_VQ)
+            ? [F_CTRL_RX, F_CTRL_MAC_ADDR, F_GUEST_ANNOUNCE]
+            : []),
         ]),
     );
     this.merge = t.accepted.has(F_MRG_RXBUF);
@@ -105,10 +147,15 @@ class VirtioNet {
         68,
         t.config((c) => c.u16(CONFIG_MTU)),
       );
-    t.interrupts("virtio-net", 2, (cause) => this.service(cause));
+    const control = t.accepted.has(F_CTRL_VQ);
+    t.interrupts("virtio-net", control ? 3 : 2, (cause) => this.service(cause));
     const rx = (this.rx = t.queue(RXQ));
     const tx = (this.tx = t.queue(TXQ));
     tx.quiet(true);
+    if (control) {
+      this.ctrl = t.queue(CTRLQ, 64);
+      this.ctrlBuffer = dmaPages(4096);
+    }
 
     // Every receive buffer is the device's from the start.
     this.rxBuffers = dmaPages(rx.size * BUFFER);
@@ -121,6 +168,7 @@ class VirtioNet {
     const mac = this.mac();
     t.ready();
     rx.kick();
+    await this.filter(mac);
     if (this.stopped) return;
     this.nic = addNic(this.dev, {
       mac,
@@ -145,12 +193,98 @@ class VirtioNet {
     return mac;
   }
 
+  /**
+   * Tells the device a made-up MAC address, and has it filter on it:
+   * promiscuous mode and all multicasts off. Promiscuous mode stays on
+   * when the device doesn't know the address.
+   */
+  private async filter(mac: Uint8Array): Promise<void> {
+    const t = this.t;
+    if (!t.accepted.has(F_CTRL_RX)) {
+      this.filtering = "no receive filter";
+      return;
+    }
+    let known = t.accepted.has(F_MAC);
+    if (!known && t.accepted.has(F_CTRL_MAC_ADDR))
+      known = await this.command(CTRL_MAC, CTRL_MAC_ADDR_SET, mac);
+    if (!known) {
+      // A table of one unicast address, and no multicast ones (each count is 32 bits).
+      const table = new Uint8Array(4 + 6 + 4);
+      table[0] = 1;
+      table.set(mac, 4);
+      known = await this.command(CTRL_MAC, CTRL_MAC_TABLE_SET, table);
+    }
+    if (!known) {
+      this.filtering = "promiscuous (the device has no address)";
+      return;
+    }
+    const ok =
+      (await this.command(CTRL_RX, CTRL_RX_PROMISC, Uint8Array.of(0))) &&
+      (await this.command(CTRL_RX, CTRL_RX_ALLMULTI, Uint8Array.of(0)));
+    this.filtering = ok ? "" : "promiscuous (refused)";
+  }
+
+  /**
+   * Sends a command on the control queue, after those before it: whether
+   * the device said OK. False if there's no control queue, or (and then
+   * never again) the device took longer than CTRL_TIMEOUT.
+   */
+  private command(
+    cls: number,
+    cmd: number,
+    data: Uint8Array,
+  ): Promise<boolean> {
+    const run = async (): Promise<boolean> => {
+      const q = this.ctrl,
+        b = this.ctrlBuffer;
+      if (q === null || b === null || this.stopped) return false;
+      // The command and its data; the ack 2 KiB on.
+      b.u8[0] = cls;
+      b.u8[1] = cmd;
+      b.u8.set(data, 2);
+      b.u8[2048] = 0xff;
+      const done = new Promise<boolean>((resolve) => {
+        this.ctrlDone = () => resolve(true);
+        void sleep(CTRL_TIMEOUT).then(() => resolve(false));
+      });
+      q.add([
+        { phys: b.phys, length: 2 + data.length, write: false },
+        { phys: b.phys + 2048, length: 1, write: true },
+      ]);
+      q.kick();
+      // Some devices answer at once, before any interrupt.
+      this.controlUsed();
+      if (!(await done)) {
+        this.ctrlDone = null;
+        this.ctrl = null;
+        print(`virtio-net ${this.dev.name}: the control queue didn't answer`);
+        return false;
+      }
+      return b.u8[2048] === CTRL_OK;
+    };
+    const p = this.ctrlChain.then(run);
+    this.ctrlChain = p;
+    return p;
+  }
+
+  /** The control queue's command done, if it is. */
+  private controlUsed(): void {
+    const q = this.ctrl;
+    if (q === null || q.takeUsed() === null) return;
+    const done = this.ctrlDone;
+    this.ctrlDone = null;
+    done?.();
+  }
+
   private updateLink(): void {
     const t = this.t;
-    const { up, speed, duplex } = t.config((c) => ({
+    const { up, speed, duplex, announce } = t.config((c) => ({
       up:
         !t.accepted.has(F_STATUS) ||
         (c.u16(CONFIG_STATUS) & STATUS_LINK_UP) !== 0,
+      announce:
+        t.accepted.has(F_GUEST_ANNOUNCE) &&
+        (c.u16(CONFIG_STATUS) & STATUS_ANNOUNCE) !== 0,
       speed: t.accepted.has(F_SPEED_DUPLEX) ? c.u32(CONFIG_SPEED) : 0xffffffff,
       duplex: t.accepted.has(F_SPEED_DUPLEX) ? c.u8(CONFIG_DUPLEX) : 0xff,
     }));
@@ -159,6 +293,16 @@ class VirtioNet {
     const dup =
       duplex === 1 ? " full duplex" : duplex === 0 ? " half duplex" : "";
     this.nic?.setLink(up, rate + dup);
+    // Announced, then the device told so (which clears the bit).
+    if (announce && !this.announcing && this.nic !== null) {
+      this.announcing = true;
+      this.nic.announce();
+      void this.command(
+        CTRL_ANNOUNCE,
+        CTRL_ANNOUNCE_ACK,
+        new Uint8Array(0),
+      ).then(() => (this.announcing = false));
+    }
   }
 
   /** Buffer `slot` to the receive queue (kicked by whoever gives it). */
@@ -178,6 +322,7 @@ class VirtioNet {
     if (this.stopped) return;
     if (cause.config) this.updateLink();
     if (cause.queue === "all" || cause.queue === RXQ) this.receive();
+    if (cause.queue === "all" || cause.queue === CTRLQ) this.controlUsed();
   }
 
   /** Takes the frames the device has written, and gives the buffers back: a queue's worth, then whatever else is to be done gets its turn. */
@@ -289,7 +434,8 @@ class VirtioNet {
     if (this.problem !== null) return this.problem;
     const nic = this.nic;
     if (nic === null) return this.stopped ? "stopped" : "starting";
-    return `${nic.name}, link ${nic.link ? nic.speed : "down"}, ${this.t.describeInterrupts()}`;
+    const f = this.filtering === "" ? "" : `, ${this.filtering}`;
+    return `${nic.name}, link ${nic.link ? nic.speed : "down"}${f}, ${this.t.describeInterrupts()}`;
   }
 }
 
@@ -299,13 +445,11 @@ export const virtioNetDriver: Driver = {
   probe(dev): DriverInstance | null {
     if (!interruptsRunning()) return null;
     const v = new VirtioNet(dev);
-    const ready = Promise.resolve()
-      .then(() => v.start())
-      .catch((err: unknown) => {
-        v.problem = `virtio-net: ${err instanceof Error ? err.message : String(err)}`;
-        print(`virtio-net ${dev.name}: ${v.problem}`);
-        v.stop();
-      });
+    const ready = v.start().catch((err: unknown) => {
+      v.problem = `virtio-net: ${err instanceof Error ? err.message : String(err)}`;
+      print(`virtio-net ${dev.name}: ${v.problem}`);
+      v.stop();
+    });
     return { status: () => v.status(), remove: () => v.stop(), ready };
   },
 };

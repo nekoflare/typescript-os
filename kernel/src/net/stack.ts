@@ -720,6 +720,12 @@ export function startNet(): void {
       };
       netLog(i.name, `${nic.describe()}, ${formatMac(nic.mac)}`);
       for (const w of ifaceWatchers) w.added?.(i);
+      // A gratuitous ARP: our address, asked for by ourselves.
+      nic.onAnnounce = () => {
+        if (i.ip === 0) return;
+        arpSend(i, ARP_REQUEST, ZERO_MAC, i.ip, BROADCAST_MAC);
+        netLog(i.name, `announced ${formatIp(i.ip)}`);
+      };
       if (nic.link) nic.onLink(true);
     },
     (nic) => {
