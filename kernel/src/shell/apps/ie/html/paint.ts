@@ -259,6 +259,7 @@ function border(it: Extract<Item, { t: "border" }>, y: number): void {
   const bands = (k: number, width: number): [number, number, number][] => {
     const c = it.colors[k];
     const st = it.styles[k];
+    if (c < 0) return []; // transparent
     // Top and left are "light" for outset/ridge's outer half, dark for inset/groove's.
     const lit = k === 0 || k === 3;
     const dark = shade(c, -0.5);

@@ -133,6 +133,8 @@ export type Css = {
   position: Position;
   /** top, right, bottom, left (null: auto). */
   inset: Sides<Len | null>;
+  /** transform's translations, across and down (a percentage is of the box's own size); the other transforms aren't done. */
+  translate: [Len, Len][];
   /** vertical-align: "" (baseline, as nobody said otherwise), a keyword, or "length" (`valignLen`, up). */
   valign: string;
   valignLen: Len | null;
@@ -142,7 +144,7 @@ export type Css = {
 
 export type BgSize = [Len | null, Len | null] | "contain" | "cover";
 
-type BoxProps = "display" | "background" | "bgImage" | "bgRepeat" | "bgPos" | "bgSize" | "maskImage" | "maskRepeat" | "maskPos" | "maskSize" | "flex" | "flexDir" | "flexWrap" | "justify" | "alignItems" | "alignSelf" | "grow" | "shrink" | "basis" | "order" | "rowGap" | "colGap" | "grid" | "gridCols" | "gridRows" | "gridAreas" | "gridAutoRows" | "gridAutoCols" | "justifyItems" | "gridPlace" | "justifySelf" | "gradient" | "marginTop" | "marginBottom" | "marginLeft" | "marginRight" | "autoLeft" | "autoRight" | "padding" | "borderWidth" | "borderStyle" | "borderColor" | "borderSet" | "width" | "height" | "minWidth" | "maxWidth" | "minHeight" | "contentBox" | "float" | "clear" | "overflow" | "collapse" | "clips" | "position" | "inset" | "valign" | "valignLen" | "content";
+type BoxProps = "display" | "background" | "bgImage" | "bgRepeat" | "bgPos" | "bgSize" | "maskImage" | "maskRepeat" | "maskPos" | "maskSize" | "flex" | "flexDir" | "flexWrap" | "justify" | "alignItems" | "alignSelf" | "grow" | "shrink" | "basis" | "order" | "rowGap" | "colGap" | "grid" | "gridCols" | "gridRows" | "gridAreas" | "gridAutoRows" | "gridAutoCols" | "justifyItems" | "gridPlace" | "justifySelf" | "gradient" | "marginTop" | "marginBottom" | "marginLeft" | "marginRight" | "autoLeft" | "autoRight" | "padding" | "borderWidth" | "borderStyle" | "borderColor" | "borderSet" | "width" | "height" | "minWidth" | "maxWidth" | "minHeight" | "contentBox" | "float" | "clear" | "overflow" | "collapse" | "clips" | "position" | "inset" | "translate" | "valign" | "valignLen" | "content";
 
 /** What isn't inherited, as each element starts. */
 export function boxDefaults(): Pick<Css, BoxProps> {
@@ -203,6 +205,7 @@ export function boxDefaults(): Pick<Css, BoxProps> {
     clips: false,
     position: "static",
     inset: [null, null, null, null],
+    translate: [],
     valign: "",
     valignLen: null,
     content: null,
@@ -285,6 +288,18 @@ export function parseColor(s: string | null): number | null {
     colors.set(s, c);
   }
   return c;
+}
+
+/** A border's color: -1 currentcolor, TRANSPARENT nothing drawn (the border still takes its room), else the color. */
+export const TRANSPARENT = -2;
+function borderColorOf(w: string): number | null {
+  const lower = w.trim().toLowerCase();
+  if (lower === "currentcolor") return -1;
+  if (lower === "transparent") return TRANSPARENT;
+  const c = parseColor(w);
+  if (c !== null) return c;
+  const rgb = colorString.get.rgb(lower);
+  return rgb !== null && rgb[3] === 0 ? TRANSPARENT : null;
 }
 
 function colorOf(s: string): number | null {
@@ -785,8 +800,8 @@ function borderShorthand(css: Css, sides: number[], value: string): void {
     if (BORDER_STYLES.has(lower)) style = lower;
     else if (borderWidth(w, css.size) !== null) width = borderWidth(w, css.size) as number;
     else {
-      const c = parseColor(w);
-      if (c !== null) color = c;
+      const c = borderColorOf(w);
+      if (c !== null) color = c === -1 ? null : c;
     }
   }
   for (const k of sides) {
@@ -979,6 +994,18 @@ function applyDecl(css: Css, prop: string, value: string, lower: string, parent:
       // Only none at all is drawn as such (no translucency): what pages hide that way (check boxes under labels, menus) is gone.
       const n = lower.endsWith("%") ? parseFloat(lower) / 100 : parseFloat(lower);
       if (!Number.isNaN(n)) css.faded = parent.faded || n <= 0;
+      break;
+    }
+    case "transform": {
+      const moves: [Len, Len][] = [];
+      const zero: Len = { v: 0, pct: false };
+      const len = (w: string | undefined) => (w === undefined ? zero : offsetLen(w.trim(), css.size) ?? zero);
+      for (const m of value.matchAll(/translate(x|y|3d)?\(([^)]*)\)/gi)) {
+        const args = m[2].split(",");
+        const kind = (m[1] ?? "").toLowerCase();
+        moves.push(kind === "x" ? [len(args[0]), zero] : kind === "y" ? [zero, len(args[0])] : [len(args[0]), len(args[1])]);
+      }
+      css.translate = moves;
       break;
     }
     case "position":
@@ -1255,7 +1282,7 @@ function applyDecl(css: Css, prop: string, value: string, lower: string, parent:
       break;
     }
     case "border-color": {
-      const sides = fourSides(words(value).map((w) => (w.toLowerCase() === "currentcolor" ? -1 : parseColor(w))));
+      const sides = fourSides(words(value).map(borderColorOf));
       if (sides !== null) css.borderColor = sides.map((c) => (c === -1 ? null : c)) as Sides<number | null>;
       break;
     }
@@ -1279,8 +1306,8 @@ function applyDecl(css: Css, prop: string, value: string, lower: string, parent:
     case "border-right-color":
     case "border-bottom-color":
     case "border-left-color": {
-      const c = lower === "currentcolor" ? null : parseColor(value);
-      if (c !== null || lower === "currentcolor") css.borderColor[sideOf(prop.split("-")[1])] = c;
+      const c = borderColorOf(value);
+      if (c !== null) css.borderColor[sideOf(prop.split("-")[1])] = c === -1 ? null : c;
       break;
     }
     case "width":

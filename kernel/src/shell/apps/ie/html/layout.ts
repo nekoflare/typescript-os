@@ -1184,6 +1184,7 @@ function layoutBlock(el: Element, css: Css, x: number, y: number, width: number,
   }
   // A background and border go under what is in it: their places in the list are kept until its height is known.
   const boxAt = out !== null ? out.length : -1;
+  const moved = out !== null && css.translate.length > 0 ? mark(out, ctx) : null;
   if (out !== null && css.visible) {
     pushBackground(out, css, x, y, width, 0, ctx, el !== ctx.canvas);
     pushBorder(out, css, x, y, width, 0);
@@ -1232,7 +1233,9 @@ function layoutBlock(el: Element, css: Css, x: number, y: number, width: number,
   } else if (css.flex) {
     // Its content box's height, if CSS gives it one (a column's room).
     const ih = css.height === null || css.height.pct ? null : Math.max(0, Math.round(css.contentBox ? css.height.v : css.height.v - bt - pt - pb - bb));
-    r = layoutFlex(kids(el, css, ctx), css, ix, iy, iw, ih, out, ctx);
+    // And the least it is (min-height), which a single line fills too.
+    const least = css.minHeight === null || css.minHeight.pct ? 0 : Math.max(0, Math.round(css.contentBox ? css.minHeight.v : css.minHeight.v - bt - pt - pb - bb));
+    r = layoutFlex(kids(el, css, ctx), css, ix, iy, iw, ih, out, ctx, least);
   } else if (css.grid) {
     const ih = css.height === null || css.height.pct ? null : Math.max(0, Math.round(css.contentBox ? css.height.v : css.height.v - bt - pt - pb - bb));
     r = layoutGrid(kids(el, css, ctx), css, ix, iy, iw, ih, out, ctx);
@@ -1264,6 +1267,16 @@ function layoutBlock(el: Element, css: Css, x: number, y: number, width: number,
       placeAbs(cb, pad.x, pad.y, pad.w, pad.h, out, ctx);
     }
     if (css.clips) clipItems(out, contentAt, pad);
+    // transform: translate() moves what it drew, by lengths or shares of its own size.
+    if (moved !== null) {
+      let dx = 0;
+      let dy = 0;
+      for (const [tx, ty] of css.translate) {
+        dx += lenPx(tx, width) as number;
+        dy += lenPx(ty, total) as number;
+      }
+      shiftFrom(out, ctx, moved, Math.round(dx), Math.round(dy));
+    }
   }
   return { height: total, used: bl + pl + r.used + pr + br, trailing };
 }
@@ -1512,10 +1525,10 @@ function crossAlign(container: Css, c: Css): "start" | "end" | "center" | "stret
  * Lines go one after another (align-content isn't done); baseline alignment
  * is the start's.
  */
-function layoutFlex(nodes: ChildNode[], css: Css, x: number, y: number, width: number, innerH: number | null, out: Item[] | null, ctx: Ctx): Box {
+function layoutFlex(nodes: ChildNode[], css: Css, x: number, y: number, width: number, innerH: number | null, out: Item[] | null, ctx: Ctx, least = 0): Box {
   count("flex containers");
   const items = flexItems(nodes, css, x, y, width, out, ctx);
-  if (items.length === 0) return { height: innerH ?? 0, used: 0, trailing: 0 };
+  if (items.length === 0) return { height: Math.max(innerH ?? 0, least), used: 0, trailing: 0 };
   const row = css.flexDir === "row" || css.flexDir === "row-reverse";
   const reverse = css.flexDir.endsWith("reverse");
   const colGap = Math.round(lenPx(css.colGap, width) as number);
@@ -1633,8 +1646,9 @@ function layoutFlex(nodes: ChildNode[], css: Css, x: number, y: number, width: n
       if (own !== null) return own;
     }
     if (!row && lines.length === 1) return width;
-    void k;
-    return line.reduce((t, s) => Math.max(t, cross(s) + s.c0 + s.c1), 0);
+    const tallest = line.reduce((t, s) => Math.max(t, cross(s) + s.c0 + s.c1), 0);
+    // A single line of a row without a height is as tall as its tallest item, but no less than the container's min-height.
+    return row && lines.length === 1 && !css.flexWrap ? Math.max(tallest, least) : (void k, tallest);
   });
   // Place them.
   let lc = 0;
@@ -1703,7 +1717,7 @@ function layoutFlex(nodes: ChildNode[], css: Css, x: number, y: number, width: n
   const crossTotal = lineCross.reduce((t, v) => t + v, 0) + crossGap * (lines.length - 1);
   if (row) return { height: Math.max(innerH ?? 0, crossTotal), used: contentUsed, trailing: 0 };
   // A column: as tall as what's in it (or as it says), as wide as its widest item's natural width.
-  const tall = innerH ?? lines.reduce((t, line) => Math.max(t, line.reduce((u, s) => u + s.size + s.m0 + s.m1, 0) + mainGap * (line.length - 1)), 0);
+  const tall = innerH ?? Math.max(least, lines.reduce((t, line) => Math.max(t, line.reduce((u, s) => u + s.size + s.m0 + s.m1, 0) + mainGap * (line.length - 1)), 0));
   const wide = sized.reduce((t, s) => Math.max(t, (s.it.fixed ? s.it.max : specWidth(s.it.css, width) ?? Math.min(s.it.max, Math.max(s.it.min, width - s.c0 - s.c1))) + s.c0 + s.c1), 0);
   return { height: tall, used: wide, trailing: 0 };
 }
