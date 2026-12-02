@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+
+# llvm-config for the sysroot's LLVM (llvm-libs), which Meson runs (the cross
+# files name it) where the target's own can't: what it says is what LLVM's
+# CMake package there records of the build.
+
+import argparse
+import re
+import sys
+
+SYSROOT = '/sysroot'
+INCLUDEDIR = SYSROOT + '/usr/include'
+LIBDIR = SYSROOT + '/usr/lib'
+
+
+def cmake_value(text, name):
+    m = re.search(r'^set\(' + name + r' (.*)\)$', text, re.M)
+    if m is None:
+        sys.exit('cross-llvm-config: no ' + name + ' in LLVMConfig.cmake')
+    return m.group(1)
+
+
+with open(LIBDIR + '/cmake/llvm/LLVMConfig.cmake') as f:
+    config = f.read()
+version = cmake_value(config, 'LLVM_PACKAGE_VERSION')
+major = cmake_value(config, 'LLVM_VERSION_MAJOR')
+targets = cmake_value(config, 'LLVM_TARGETS_TO_BUILD').split(';')
+libs = cmake_value(config, 'LLVM_AVAILABLE_LIBS').split(';')
+
+
+def do_version():
+    return version
+
+
+def do_targets_built():
+    return ' '.join(targets)
+
+
+# The libraries' components, and the names that stand for several.
+def do_components():
+    names = {lib[4:].lower() for lib in libs if lib.startswith('LLVM')}
+    names |= {t.lower() for t in targets}
+    names |= {'all', 'all-targets', 'engine', 'native', 'nativecodegen'}
+    return ' '.join(sorted(names))
+
+
+def do_includedir():
+    return INCLUDEDIR
+
+
+def do_libdir():
+    return LIBDIR
+
+
+def do_has_rtti():
+    return 'YES' if cmake_value(config, 'LLVM_ENABLE_RTTI') == 'ON' else 'NO'
+
+
+def do_shared_mode():
+    return 'shared'
+
+
+# Everything is in libLLVM.
+def do_libs():
+    return '-lLLVM-' + major
+
+
+def do_system_libs():
+    return ''
+
+
+def do_cppflags():
+    return ''
+
+
+def do_cxxflags():
+    return ''
+
+
+def do_ldflags():
+    return '-L' + LIBDIR
+
+
+parser = argparse.ArgumentParser()
+for flag, f in [('--version', do_version), ('--targets-built', do_targets_built), ('--components', do_components),
+                ('--includedir', do_includedir), ('--libdir', do_libdir), ('--has-rtti', do_has_rtti),
+                ('--shared-mode', do_shared_mode), ('--cppflags', do_cppflags), ('--cxxflags', do_cxxflags),
+                ('--ldflags', do_ldflags), ('--libs', do_libs), ('--system-libs', do_system_libs)]:
+    parser.add_argument(flag, action='append_const', dest='command', const=f)
+parser.add_argument('--link-shared', action='store_const', dest='link', const='shared')
+parser.add_argument('components', type=str, nargs='*')
+
+args = parser.parse_args()
+for command in args.command or []:
+    print(command())

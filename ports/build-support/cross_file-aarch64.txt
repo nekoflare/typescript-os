@@ -5,6 +5,7 @@ ar = 'aarch64-tsos-gnu-ar'
 nm = 'aarch64-tsos-gnu-nm'
 strip = 'aarch64-tsos-gnu-strip'
 pkg-config = 'aarch64-tsos-gnu-pkg-config'
+llvm-config = '/base_dir/build-support/cross-llvm-config'
 
 [host_machine]
 system = 'tsos'

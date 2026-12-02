@@ -1,0 +1,48 @@
+#! /bin/sh
+
+repology_id="llvm"
+version=23.1.7
+revision=1
+tarball_url="https://github.com/llvm/llvm-project/releases/download/llvmorg-${version}/llvm-project-${version}.src.tar.xz"
+tarball_blake2b="ff329786781e35a1aec4ecb25ad2a9b755280c39aa9677ece17bc85a36d25a8482a2e4e58597528b87eb0b50ce35792c4dbdad4a12c04e083879d636e9daf513"
+imagedeps="build-essential"
+hostdeps="gcc pkg-config"
+deps="core-libs zlib zstd libffi libxml2"
+
+# The libraries alone (libLLVM), for Mesa's llvmpipe: what it JIT-compiles
+# for is the CPU it runs on, so only that architecture's code generator.
+configure() {
+        cmake_source_dir="${source_dir}/llvm" \
+    cmake_configure \
+        -UBUILD_SHARED_LIBS \
+        -UENABLE_STATIC \
+        -DLLVM_LINK_LLVM_DYLIB=ON \
+        -DLLVM_ENABLE_FFI=ON \
+        -DLLVM_INCLUDE_TESTS=OFF \
+        -DLLVM_INCLUDE_BENCHMARKS=OFF \
+        -DLLVM_INCLUDE_EXAMPLES=OFF \
+        -DLLVM_ENABLE_BINDINGS=OFF \
+        -DCMAKE_SKIP_RPATH=ON \
+        -DLLVM_BUILD_TESTS=OFF \
+        -DLLVM_ENABLE_RTTI=ON \
+        -DLLVM_TARGETS_TO_BUILD=host \
+        -DLLVM_DEFAULT_TARGET_TRIPLE=${OS_TRIPLET} \
+        -DLLVM_HOST_TRIPLE=${OS_TRIPLET} \
+        -Wno-dev
+}
+
+build() {
+    cmake --build . -j${parallelism}
+}
+
+package() {
+    DESTDIR="${dest_dir}" cmake --install .
+
+    rm -rf "${dest_dir}${prefix}"/lib/*.a
+    rm -rf "${dest_dir}${prefix}"/bin
+
+    sed -i 's|^set(LLVM_DEFAULT_EXTERNAL_LIT .*|set(LLVM_DEFAULT_EXTERNAL_LIT "")|' \
+        "${dest_dir}${prefix}"/lib/cmake/llvm/LLVMConfig.cmake
+
+    post_package_strip
+}
