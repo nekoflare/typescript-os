@@ -117,6 +117,17 @@ export type Css = {
   /** gap: between rows and between columns. */
   rowGap: Len;
   colGap: Len;
+  /** Whether it's a grid container (display: grid or inline-grid): its tracks and areas as CSS gives them (./layout's layoutGrid parses them). */
+  grid: boolean;
+  gridCols: string | null;
+  gridRows: string | null;
+  gridAreas: string[][] | null;
+  gridAutoRows: string | null;
+  gridAutoCols: string | null;
+  justifyItems: string;
+  /** As a grid item: where it goes (grid-row-start, -end, grid-column-start, -end: "auto", a line, "span n" or an area's name), and justify-self. */
+  gridPlace: [string, string, string, string];
+  justifySelf: string;
   /** What overflows it is cut off (overflow: hidden, auto, scroll, clip). */
   clips: boolean;
   position: Position;
@@ -131,7 +142,7 @@ export type Css = {
 
 export type BgSize = [Len | null, Len | null] | "contain" | "cover";
 
-type BoxProps = "display" | "background" | "bgImage" | "bgRepeat" | "bgPos" | "bgSize" | "maskImage" | "maskRepeat" | "maskPos" | "maskSize" | "flex" | "flexDir" | "flexWrap" | "justify" | "alignItems" | "alignSelf" | "grow" | "shrink" | "basis" | "order" | "rowGap" | "colGap" | "gradient" | "marginTop" | "marginBottom" | "marginLeft" | "marginRight" | "autoLeft" | "autoRight" | "padding" | "borderWidth" | "borderStyle" | "borderColor" | "borderSet" | "width" | "height" | "minWidth" | "maxWidth" | "minHeight" | "contentBox" | "float" | "clear" | "overflow" | "collapse" | "clips" | "position" | "inset" | "valign" | "valignLen" | "content";
+type BoxProps = "display" | "background" | "bgImage" | "bgRepeat" | "bgPos" | "bgSize" | "maskImage" | "maskRepeat" | "maskPos" | "maskSize" | "flex" | "flexDir" | "flexWrap" | "justify" | "alignItems" | "alignSelf" | "grow" | "shrink" | "basis" | "order" | "rowGap" | "colGap" | "grid" | "gridCols" | "gridRows" | "gridAreas" | "gridAutoRows" | "gridAutoCols" | "justifyItems" | "gridPlace" | "justifySelf" | "gradient" | "marginTop" | "marginBottom" | "marginLeft" | "marginRight" | "autoLeft" | "autoRight" | "padding" | "borderWidth" | "borderStyle" | "borderColor" | "borderSet" | "width" | "height" | "minWidth" | "maxWidth" | "minHeight" | "contentBox" | "float" | "clear" | "overflow" | "collapse" | "clips" | "position" | "inset" | "valign" | "valignLen" | "content";
 
 /** What isn't inherited, as each element starts. */
 export function boxDefaults(): Pick<Css, BoxProps> {
@@ -158,6 +169,15 @@ export function boxDefaults(): Pick<Css, BoxProps> {
     order: 0,
     rowGap: ZERO,
     colGap: ZERO,
+    grid: false,
+    gridCols: null,
+    gridRows: null,
+    gridAreas: null,
+    gridAutoRows: null,
+    gridAutoCols: null,
+    justifyItems: "stretch",
+    gridPlace: ["auto", "auto", "auto", "auto"],
+    justifySelf: "auto",
     gradient: null,
     marginTop: 0,
     marginBottom: 0,
@@ -526,6 +546,35 @@ function repeatOf(ws: string[]): Repeat {
 function urlOf(w: string): string | null {
   const m = /^url\(\s*(["']?)(.*?)\1\s*\)$/is.exec(w.trim());
   return m === null ? null : unescape(m[2]);
+}
+
+/** grid-template-areas' strings: each a row of names (. for none); null for none or rows that differ in length. */
+function areasOf(value: string): string[][] | null {
+  const rows = [...value.matchAll(/"([^"]*)"|'([^']*)'/g)].map((m) => (m[1] ?? m[2]).trim().split(/\s+/).map((n) => (/^\.+$/.test(n) ? "." : n)));
+  if (rows.length === 0 || rows.some((r) => r.length !== rows[0].length)) return null;
+  return rows;
+}
+
+/** `v` split at `sep` where it isn't in parentheses or quotes. */
+function splitTop(v: string, sep: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let q = "";
+  let start = 0;
+  for (let i = 0; i < v.length; i++) {
+    const ch = v[i];
+    if (q !== "") {
+      if (ch === q) q = "";
+    } else if (ch === '"' || ch === "'") q = ch;
+    else if (ch === "(") depth++;
+    else if (ch === ")") depth--;
+    else if (depth === 0 && ch === sep) {
+      out.push(v.slice(start, i));
+      start = i + 1;
+    }
+  }
+  out.push(v.slice(start));
+  return out;
 }
 
 /** background-size's words: contain, cover, or a width and a height (auto, a length or a percentage of the box's). */
@@ -979,6 +1028,7 @@ function applyDecl(css: Css, prop: string, value: string, lower: string, parent:
       else if (lower === "list-item") css.display = "list-item";
       if (lower === "flow-root") css.overflow = true;
       css.flex = lower === "flex" || lower === "inline-flex" || lower === "-webkit-flex" || lower === "-webkit-inline-flex";
+      css.grid = lower === "grid" || lower === "inline-grid";
       if (lower === "-webkit-flex") css.display = "block";
       else if (lower === "-webkit-inline-flex") css.display = "inline-block";
       break;
@@ -1041,6 +1091,78 @@ function applyDecl(css: Css, prop: string, value: string, lower: string, parent:
         css.shrink = nums[1] ?? 1;
         css.basis = basis === undefined ? ZERO : basis;
       }
+      break;
+    }
+    case "grid-template-columns":
+      css.gridCols = lower === "none" ? null : lower;
+      break;
+    case "grid-template-rows":
+      css.gridRows = lower === "none" ? null : lower;
+      break;
+    case "grid-template-areas":
+      css.gridAreas = areasOf(value);
+      break;
+    case "grid-template": {
+      // none; rows / columns; or areas with their rows' sizes after each, then / columns.
+      if (lower === "none") {
+        css.gridRows = css.gridCols = null;
+        css.gridAreas = null;
+        break;
+      }
+      const slash = splitTop(value, "/");
+      const rows = slash[0] ?? "";
+      css.gridCols = slash.length > 1 ? slash[1].trim().toLowerCase() : null;
+      if (/["']/.test(rows)) {
+        css.gridAreas = areasOf(rows);
+        const sizes = rows.replace(/"[^"]*"|'[^']*'/g, "\u0000").split("\u0000").slice(1).map((t) => t.trim().toLowerCase() || "auto");
+        css.gridRows = sizes.join(" ");
+      } else css.gridRows = rows.trim().toLowerCase();
+      break;
+    }
+    case "grid-auto-rows":
+      css.gridAutoRows = lower;
+      break;
+    case "grid-auto-columns":
+      css.gridAutoCols = lower;
+      break;
+    case "justify-items":
+      css.justifyItems = lower.replace(/^(safe|unsafe|legacy)\s+/, "");
+      break;
+    case "justify-self":
+      css.justifySelf = lower.replace(/^(safe|unsafe)\s+/, "");
+      break;
+    case "grid-row-start":
+    case "grid-row-end":
+    case "grid-column-start":
+    case "grid-column-end": {
+      const k = ["grid-row-start", "grid-row-end", "grid-column-start", "grid-column-end"].indexOf(prop);
+      const p: [string, string, string, string] = [...css.gridPlace];
+      // Areas' names keep their case.
+      p[k] = value.trim();
+      css.gridPlace = p;
+      break;
+    }
+    case "grid-row":
+    case "grid-column": {
+      // start / end; a name alone is that area's both ends; anything else alone, auto at the end.
+      const parts = splitTop(value, "/").map((t) => t.trim());
+      const a = parts[0] ?? "auto";
+      const b = parts[1] ?? (/^-?[a-z_][-\w]*$/i.test(a) && a.toLowerCase() !== "auto" && !/^span/i.test(a) ? a : "auto");
+      const p: [string, string, string, string] = [...css.gridPlace];
+      if (prop === "grid-row") [p[0], p[1]] = [a, b];
+      else [p[2], p[3]] = [a, b];
+      css.gridPlace = p;
+      break;
+    }
+    case "grid-area": {
+      // row-start / column-start / row-end / column-end; a name stands for what's left out.
+      const parts = splitTop(value, "/").map((t) => t.trim());
+      const a = parts[0] ?? "auto";
+      const named = (v: string) => /^-?[a-z_][-\w]*$/i.test(v) && v.toLowerCase() !== "auto" && !/^span/i.test(v);
+      const c = parts[1] ?? (named(a) ? a : "auto");
+      const b = parts[2] ?? (named(a) ? a : "auto");
+      const d = parts[3] ?? (named(c) ? c : "auto");
+      css.gridPlace = [a, b, c, d];
       break;
     }
     case "order": {

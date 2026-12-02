@@ -687,11 +687,12 @@ const PROPERTIES = new Set(
     "padding-bottom padding-left border border-top border-right border-bottom border-left border-width border-style border-color border-top-width border-right-width " +
     "border-bottom-width border-left-width border-top-style border-right-style border-bottom-style border-left-style border-top-color border-right-color " +
     "border-bottom-color border-left-color width height min-width max-width min-height border-collapse box-sizing float clear overflow overflow-x overflow-y " +
+    "grid grid-template grid-template-columns grid-template-rows grid-template-areas grid-area grid-row grid-column grid-row-start grid-row-end grid-column-start grid-column-end grid-auto-rows grid-auto-columns justify-items justify-self " +
     "flex flex-direction flex-wrap flex-flow flex-grow flex-shrink flex-basis justify-content align-items align-self order gap row-gap column-gap " +
     "background-size mask mask-image mask-position mask-size mask-repeat -webkit-mask -webkit-mask-image -webkit-mask-position -webkit-mask-size -webkit-mask-repeat").split(" "),
 );
-/** The displays laid out as what they are (grid is blocks here: a page that tests for it shouldn't count on it). */
-const DISPLAYS = new Set(["none", "block", "inline", "inline-block", "list-item", "table", "table-row", "table-cell", "inline-table", "table-row-group", "table-caption", "flow-root", "contents", "flex", "inline-flex"]);
+/** The displays laid out as what they are. */
+const DISPLAYS = new Set(["none", "block", "inline", "inline-block", "list-item", "table", "table-row", "table-cell", "inline-table", "table-row-group", "table-caption", "flow-root", "contents", "flex", "inline-flex", "grid", "inline-grid"]);
 
 /** Whether an @supports condition holds: (property: value) for what ./style does, selector() for any, combined by not, and and or. */
 export function supportsMatches(cond: string): boolean {
