@@ -982,7 +982,8 @@ export function computeCss(el: Element, parent: Css, colors: PageColors, cascade
   const t0 = now();
   const tag = el.tagName;
   const css: Css = { ...parent, ...boxDefaults() };
-  if (NONE.has(tag) || attr(el, "hidden") !== null) css.display = "none";
+  // A <dialog> shows only while it's open.
+  if (NONE.has(tag) || attr(el, "hidden") !== null || (tag === "dialog" && attr(el, "open") === null)) css.display = "none";
   else if (BLOCK.has(tag)) css.display = "block";
   else if (tag === "li") css.display = "list-item";
   else if (tag === "table") css.display = "table";
