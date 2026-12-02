@@ -506,7 +506,8 @@ $(RUN_DISK): $(ROOTFS) | $(LIMINE) $(B)/jsos.elf
 	mv $@.new $@
 # The kernel and Limine in it are the newest there are.
 %.img.kernel: %.img $(B)/jsos.elf limine.conf $(LIMINE)
-	-mmd -i $<@@1M ::/limine 2>/dev/null
+	@# (Images made before /limine was: mmd would ask what to do if it's there.)
+	mdir -i $<@@1M ::/limine > /dev/null 2>&1 || mmd -i $<@@1M ::/limine < /dev/null
 	mcopy -o -i $<@@1M $(B)/jsos.elf ::/jsos.elf
 	mcopy -o -i $<@@1M limine.conf ::/limine/limine.conf
 	mcopy -o -i $<@@1M $(LIMINE_DIR)/$(EFI_LOADER) ::/EFI/BOOT/$(EFI_LOADER)
