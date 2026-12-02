@@ -24,6 +24,13 @@ extern char jsos_vectors[];
 void jsos_arch_init(void) {
   jsos_set_stack_limit(0);  // agent.c's jsos_agents_init knows it
   __asm__ volatile("msr vbar_el1, %0; isb" ::"r"(jsos_vectors) : "memory");
+  // Programs keep the caches coherent with the code they write themselves (JITs:
+  // __clear_cache), as the architecture lets EL0 do once allowed: reading
+  // CTR_EL0 (UCT) and cleaning and invalidating to the point of unification (UCI).
+  uint64_t sctlr;
+  __asm__ volatile("mrs %0, sctlr_el1" : "=r"(sctlr));
+  sctlr |= (1ull << 15) | (1ull << 26);
+  __asm__ volatile("msr sctlr_el1, %0; isb" ::"r"(sctlr) : "memory");
 }
 
 // ---------------------------------------------------------------- reports
