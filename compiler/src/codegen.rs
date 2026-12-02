@@ -285,6 +285,7 @@ const RUNTIME_DECLS: &[&str] = &[
     "declare i64 @jsos_array_new(i64)",
     "declare void @jsos_array_init(i64, i64, i64)",
     "declare i64 @jsos_array_from(ptr, i64)",
+    "declare i64 @jsos_template_object(ptr, ptr, ptr, i64)",
     "declare i64 @jsos_object_literal(ptr, ptr, i64, ptr)",
     "declare i64 @jsos_arguments_new(i64, ptr)",
     "declare i64 @jsos_rest_array(i64, ptr, i64)",
@@ -1169,6 +1170,10 @@ pub struct Compiler<'s> {
     next_ic: usize,
     /// Constant tables of array and object literals (`@.elems.N`, `@.keys.N`).
     next_elems: usize,
+    /// Tagged templates' sites made so far (`@.tpl.START`, by where their
+    /// template starts in the source: a body compiled more than once, inlined or in
+    /// versions, still has one strings array per site).
+    template_sites: HashSet<u32>,
     arch: Arch,
     /// Compiling one module of several (see "modules"): its ID, and whether
     /// it's the entry (which defines `jsos_main`). None: a whole program.
@@ -1226,6 +1231,7 @@ impl<'s> Compiler<'s> {
             next_fn: 0,
             next_ic: 0,
             next_elems: 0,
+            template_sites: HashSet::new(),
             module_id: None,
             entry: false,
             exports: HashMap::new(),
@@ -3901,6 +3907,7 @@ impl<'s> Compiler<'s> {
                 self.string_const(cx, &units)
             }
             Expression::TemplateLiteral(t) => self.template(cx, t)?,
+            Expression::TaggedTemplateExpression(t) => self.tagged_template(cx, t)?,
             Expression::RegExpLiteral(r) => {
                 // A new object each time it is evaluated: /source/flags.
                 let text = &self.source[r.span.start as usize..r.span.end as usize];
@@ -4321,25 +4328,7 @@ impl<'s> Compiler<'s> {
     fn call(&mut self, cx: &mut FnCtx, call: &CallExpression) -> Result<String> {
         let mut direct = None;
         let (f, this) = match &call.callee {
-            callee if callee.is_member_expression() => {
-                let m = callee.as_member_expression().unwrap();
-                match self.super_member(cx, m)? {
-                    Some(r) => r,
-                    None if matches!(m, MemberExpression::PrivateFieldExpression(_)) => {
-                        let MemberExpression::PrivateFieldExpression(p) = m else { unreachable!() };
-                        let obj = self.private_object(cx, p)?;
-                        (self.private_get(cx, &obj, &format!("#{}", p.field.name)), obj)
-                    }
-                    None => {
-                        let (obj, key) = self.member_parts(cx, m)?;
-                        let f = match m {
-                            MemberExpression::StaticMemberExpression(_) => self.get_named(cx, &obj, &key),
-                            _ => cx.fb.value(&format!("call i64 @jsos_get(i64 {obj}, i64 {key})")),
-                        };
-                        (f, obj)
-                    }
-                }
-            }
+            callee if callee.is_member_expression() => self.member_callee(cx, callee.as_member_expression().unwrap())?,
             Expression::Identifier(id) => {
                 match cx.resolve(&id.name, id.span).and_then(|b| b.direct.clone()) {
                     Some(Direct::Intrinsic(name, arity)) if !has_spread(&call.arguments) => {
@@ -4390,6 +4379,65 @@ impl<'s> Compiler<'s> {
                 cx.fb.value(&format!("call ptr @jsos_callee_code(i64 {f}, ptr {what})"))
             }
         };
+        Ok(cx.fb.value(&format!("call i64 {code}(i64 {f}, i64 {this}, i64 {argc}, ptr {argv})")))
+    }
+
+    /// The function and `this` of a call to `o.f`, `o[k]`, `o.#f` or `super.f`.
+    fn member_callee(&mut self, cx: &mut FnCtx, m: &MemberExpression) -> Result<(String, String)> {
+        Ok(match self.super_member(cx, m)? {
+            Some(r) => r,
+            None if matches!(m, MemberExpression::PrivateFieldExpression(_)) => {
+                let MemberExpression::PrivateFieldExpression(p) = m else { unreachable!() };
+                let obj = self.private_object(cx, p)?;
+                (self.private_get(cx, &obj, &format!("#{}", p.field.name)), obj)
+            }
+            None => {
+                let (obj, key) = self.member_parts(cx, m)?;
+                let f = match m {
+                    MemberExpression::StaticMemberExpression(_) => self.get_named(cx, &obj, &key),
+                    _ => cx.fb.value(&format!("call i64 @jsos_get(i64 {obj}, i64 {key})")),
+                };
+                (f, obj)
+            }
+        })
+    }
+
+    /// tag`a${x}b`: the tag is called (with `this` as for a call) with the
+    /// site's strings array (`jsos_template_object`: the same object each
+    /// time this site runs, in this agent) and the substitutions, unconverted.
+    fn tagged_template(&mut self, cx: &mut FnCtx, t: &TaggedTemplateExpression) -> Result<String> {
+        let (f, this) = match &t.tag {
+            tag if tag.is_member_expression() => self.member_callee(cx, tag.as_member_expression().unwrap())?,
+            tag => (self.expr(cx, tag)?, c(UNDEFINED)),
+        };
+        let n = t.quasi.quasis.len();
+        // The template's start, not the tag's: tag`a``b` has two sites.
+        let id = t.quasi.span.start;
+        if self.template_sites.insert(id) {
+            let mut cooked = Vec::with_capacity(n);
+            let mut raw = Vec::with_capacity(n);
+            for q in &t.quasi.quasis {
+                cooked.push(match &q.value.cooked {
+                    Some(s) => format!("ptr {}", self.module.js_string(&s.encode_utf16().collect::<Vec<u16>>())),
+                    None => "ptr null".into(),
+                });
+                // The raw text with each CR LF and lone CR read as LF (TRV).
+                let text = q.value.raw.as_str().replace("\r\n", "\n").replace('\r', "\n");
+                raw.push(format!("ptr {}", self.module.js_string(&text.encode_utf16().collect::<Vec<u16>>())));
+            }
+            self.module.add_global(format!("@.tpl.cooked.{id} = private unnamed_addr constant [{n} x ptr] [{}], align 8", cooked.join(", ")));
+            self.module.add_global(format!("@.tpl.raw.{id} = private unnamed_addr constant [{n} x ptr] [{}], align 8", raw.join(", ")));
+            // Per agent, like inline caches: thread-local, in the block the GC scans.
+            self.module.add_global(format!("@.tpl.{id} = internal thread_local(localexec) global i64 {}, align 8", c(UNDEFINED)));
+        }
+        let strings = cx.fb.value(&format!("call i64 @jsos_template_object(ptr @.tpl.{id}, ptr @.tpl.cooked.{id}, ptr @.tpl.raw.{id}, i64 {n})"));
+        let mut args = vec![strings];
+        for e in &t.quasi.expressions {
+            args.push(self.expr(cx, e)?);
+        }
+        let (argc, argv) = self.argv(cx, &args);
+        let what = self.callee_text(&t.tag);
+        let code = cx.fb.value(&format!("call ptr @jsos_callee_code(i64 {f}, ptr {what})"));
         Ok(cx.fb.value(&format!("call i64 {code}(i64 {f}, i64 {this}, i64 {argc}, ptr {argv})")))
     }
 

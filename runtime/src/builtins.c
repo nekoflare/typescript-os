@@ -411,6 +411,28 @@ NATIVE(function_bind, "bind", 1) {
   return f;
 }
 
+// ---------------------------------------------------------------- tagged templates
+
+// GetTemplateObject: the strings a tagged template's tag is called with,
+// one array per site (`*site`, the site's thread-local slot, which starts
+// undefined), made the first time it runs: the cooked strings (null in
+// `cooked` for an invalid escape, undefined) and, as its `raw`, the raw
+// ones, both frozen.
+jsval jsos_template_object(jsval *site, jsos_cell *const *cooked, jsos_cell *const *raw, uint64_t n) {
+  if (*site != JS_UNDEFINED) return *site;
+  jsval strings = jsos_array_new(0), raws = jsos_array_new(0);
+  for (uint64_t i = 0; i < n; i++) {
+    jsos_array_init(strings, i, cooked[i] ? js_from_cell(cooked[i]) : JS_UNDEFINED);
+    jsos_array_init(raws, i, js_from_cell(raw[i]));
+  }
+  JSOS_STATIC_STRING(s_raw, "raw");
+  jsos_set_integrity(raws, 1);
+  jsos_define(strings, JSOS_STR(s_raw), raws, 0);
+  jsos_set_integrity(strings, 1);
+  *site = strings;
+  return strings;
+}
+
 // ---------------------------------------------------------------- Reflect
 
 // "TypeError: Reflect.<method> called on non-object" unless `o` is one.
@@ -1073,6 +1095,19 @@ NATIVE(string_from_char_code, "fromCharCode", 1) {
 }
 // String.fromCodePoint(...points): RangeError unless each is an integer in
 // [0, 0x10FFFF]; those past 0xFFFF become surrogate pairs.
+// String.raw(strings, ...subs): strings.raw's pieces with the substitutions between.
+NATIVE(string_raw, "raw", 1) {
+  JSOS_STATIC_STRING(s_raw_key, "raw");
+  jsval raw = to_object(jsos_get(to_object(ARG(0)), JSOS_STR(s_raw_key)));
+  uint64_t len = jsos_length_of(raw);
+  jsos_strbuf out;
+  jsos_strbuf_init(&out);
+  for (uint64_t i = 0; i < len; i++) {
+    jsos_strbuf_append(&out, jsos_to_string(GET(raw, i)));
+    if (i + 1 < len && i + 1 < argc) jsos_strbuf_append(&out, jsos_to_string(argv[i + 1]));
+  }
+  return jsos_strbuf_finish(&out);
+}
 NATIVE(string_from_code_point, "fromCodePoint", 1) {
   uint16_t *buf = (uint16_t *)jsos_cell_bytes(jsos_gc_alloc(JSOS_CELL_BYTES, (uint32_t)argc * 4 + 2));
   uint32_t n = 0;
@@ -1785,6 +1820,7 @@ void jsos_runtime_init(void) {
   jsval string = jsos_global_String = jsos_make_constructor(&string_call_desc, sp);
   jsos_method(string, &string_from_char_code_desc);
   jsos_method(string, &string_from_code_point_desc);
+  jsos_method(string, &string_raw_desc);
 
   jsos_method(jsos_proto_number, &number_to_string_desc);
   jsos_method(jsos_proto_number, &number_to_fixed_desc);

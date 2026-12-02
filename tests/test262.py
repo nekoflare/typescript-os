@@ -42,8 +42,11 @@ DEFAULT = [
     "test/built-ins/AsyncGeneratorFunction",
     "test/built-ins/AsyncFromSyncIteratorPrototype",
     "test/built-ins/AsyncIteratorPrototype",
+    "test/built-ins/Reflect",
+    "test/language/expressions/tagged-template",
+    "test/built-ins/String/raw",
 ]
-SKIP_FEATURES = {"Reflect", "Reflect.construct", "Proxy", "await-dictionary", "BigInt", "top-level-await", "explicit-resource-management"}
+SKIP_FEATURES = {"Proxy", "await-dictionary", "BigInt", "top-level-await", "explicit-resource-management"}
 SKIP_INCLUDES = set()
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

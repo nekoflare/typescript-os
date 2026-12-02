@@ -1500,8 +1500,8 @@ static int same_value(jsval a, jsval b) {
 // Object.defineProperty; Reflect.defineProperty returns false).
 static int define_from_descriptor(jsval o, jsval key, jsval desc, int throws) {
   changing(o);
-  if (!js_is_object(desc)) jsos_throw_with("TypeError: Property description must be an object: ", desc, "");
   key = property_key(key);
+  if (!js_is_object(desc)) jsos_throw_with("TypeError: Property description must be an object: ", desc, "");
   jsval enumerable, configurable, value, writable, get, set;
   int has_enum = desc_field(desc, JSOS_STR(s_enumerable), &enumerable);
   int has_conf = desc_field(desc, JSOS_STR(s_configurable), &configurable);

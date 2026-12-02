@@ -11,7 +11,6 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 
 ### Values and types
 
-- [ ] Tagged templates
 - [ ] StringToNumber's slow path divides bignums a bit at a time (a few µs); add Eisel-Lemire before it if parsing numbers ever shows up in a profile
 - [ ] No `localeCompare`; no `substr` (Annex B, but npm code uses it: a call is a TypeError, "substr is not a function")
 - [ ] String concatenation copies, so `s += x` in a loop is quadratic (ropes); the built-ins that build strings use a buffer (`jsos_strbuf`)
@@ -76,7 +75,7 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 ## Compiler: infrastructure
 
 - [ ] Report more than the first error
-- [ ] test262: 128 known failures (`tests/test262.known`), and most of its directories aren't run
+- [ ] test262: 149 known failures (`tests/test262.known`), and most of its directories aren't run
 - [ ] `__JSOS_ARCH__`: bindings aren't folded, as a `var` (what esbuild makes of a module's `export const`) reads as undefined until its initialiser has run, which code can see. `const ARCH = __JSOS_ARCH__; if (ARCH === ...)` keeps both branches, and the dead one's references. A dead branch also still names what esbuild removed
 - [ ] Maybe a per-arch intrinsic table, now that jsosc knows the architecture, so x86-only intrinsics are compile errors elsewhere (on use: esbuild keeps import specifiers whose uses it dropped)
 - [ ] Code size: `.text` is 40 MB for 7.5 MB of JavaScript. What runs once still has its own inline caches and call sequences; the kind and Math copies of versioned bodies are 3-4% of it; NaN-boxing's 64-bit constants (`movabs`, 10 bytes) are everywhere. `hot.txt` goes stale as the code changes (a function no longer listed only loses its fast paths outside loops)
