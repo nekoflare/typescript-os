@@ -20,7 +20,7 @@ import { metrics } from "../../../../text";
 import { FONT } from "../../paint/widgets";
 import type { Cascade, StyleSheets } from "./css";
 import { count, discard, now, report, span } from "./perf";
-import { attr, borderOf, computeCss, computePseudo, lenPx, parseColor, rootCss } from "./style";
+import { attr, borderOf, boxDefaults, computeCss, computePseudo, lenPx, parseColor, rootCss, setRem } from "./style";
 import type { Css, Element, Len, Node, PageColors, Repeat, Sides } from "./style";
 import type { DefaultTreeAdapterTypes } from "parse5";
 
@@ -830,7 +830,8 @@ function controlAtom(el: Element, css: Css, avail: number, ctx: Ctx): Atom | nul
   const lh = metrics(f, size).lineHeight;
   const cw = (s: string) => Math.ceil(measure(s, f, size));
   const native: ControlLook = { font: CONTROL_FONT, size: FONT, color: 0x000000, bg: null, border: null, inset: [2, 2, 2, 2] };
-  const make = (kind: Extract<Item, { t: "control" }>["kind"], cw0: number, ch0: number, label: string, on = false): Atom => {
+  /** A control whose content box is cw0 x ch0 (`content` lays out what's in it, given that box). */
+  const make = (kind: Extract<Item, { t: "control" }>["kind"], cw0: number, ch0: number, label: string, on = false, content?: (x: number, y: number, w: number, h: number, out: Item[]) => void): Atom => {
     const widths: Sides<number> = css.borderSet ? borderOf(css) : [2, 2, 2, 2];
     const pad: Sides<number> = css.padding.some((p) => p !== 0) ? css.padding : OWN_PAD[kind];
     const inset = widths.map((b, k) => b + pad[k]) as Sides<number>;
@@ -861,7 +862,14 @@ function controlAtom(el: Element, css: Css, avail: number, ctx: Ctx): Atom | nul
       border: css.borderSet ? { widths, colors: css.borderColor.map((c) => c ?? css.color) as Sides<number>, styles: [...css.borderStyle] as Sides<string> } : null,
       inset,
     };
-    return { w, h, draw: (x, y, out) => out.push({ t: "control", kind, x, y, w, h, label, on, el, look }) };
+    return {
+      w,
+      h,
+      draw: (x, y, out) => {
+        out.push({ t: "control", kind, x, y, w, h, label, on, el, look });
+        content?.(x + inset[3], y + inset[0], Math.max(0, w - inset[1] - inset[3]), Math.max(0, h - inset[0] - inset[2]), out);
+      },
+    };
   };
   /** Check boxes and radio buttons: Windows's, with a margin round them. */
   const box = (kind: "check" | "radio", s: number): Atom => ({
@@ -886,8 +894,19 @@ function controlAtom(el: Element, css: Css, avail: number, ctx: Ctx): Atom | nul
     return make("select", w, lh, chosen === undefined ? "" : label(chosen));
   }
   if (tag === "button") {
-    const label = textOf(el).replace(/\s+/g, " ").trim();
-    return make("button", cw(label), lh, label);
+    // Its content is HTML, laid out on the face, centered, as wide as it is unless CSS says otherwise.
+    // An inline block's, so that it keeps its floats, and keeps out of the button's own (when it floats).
+    const inner: Css = { ...css, ...boxDefaults(), display: "inline-block", align: "center" };
+    const saved = ctx.baseline;
+    const wide = layoutBlock(el, inner, 0, 0, BIG, null, ctx, null).used;
+    const high = layoutBlock(el, inner, 0, 0, wide, null, ctx, null).height;
+    ctx.baseline = saved;
+    return make("button", wide, high || lh, "", false, (x, y, w, h, out) => {
+      const keep = ctx.baseline;
+      const hc = layoutBlock(el, inner, 0, 0, w, null, ctx, null).height;
+      layoutBlock(el, inner, x, y + Math.max(0, Math.floor((h - hc) / 2)), w, out, ctx, null);
+      ctx.baseline = keep;
+    });
   }
   switch (type) {
     case "submit":
@@ -1038,7 +1057,8 @@ function layoutChildren(nodes: ChildNode[], css: Css, x: number, y: number, widt
       tokens.push({ k: "float", el, css: c, atom: null });
       continue;
     }
-    if (!blockLevel(c) && !hasBlock(el, c, ctx)) {
+    // An inline element with a block in it is laid out as a block (<a href><div>...</div></a>); an inline block isn't.
+    if (!blockLevel(c) && (c.display !== "inline" || !hasBlock(el, c, ctx))) {
       collectInline(el, css, null, width, tokens, state, ctx);
       continue;
     }
@@ -1071,8 +1091,10 @@ function layoutChildren(nodes: ChildNode[], css: Css, x: number, y: number, widt
     let bx = fx + ml;
     let bw = avail;
     let spec: number | null = null;
+    // A picture or control made a block: its own box, on a line of its own.
+    const replaced = REPLACED.has(el.tagName) ? (el.tagName === "img" ? imageAtom(el, c, avail, ctx) : controlAtom(el, c, avail, ctx)) ?? { w: 0, h: 0, draw: () => {} } : null;
     if (c.display !== "table") {
-      spec = specWidth(c, width);
+      spec = replaced !== null ? replaced.w : specWidth(c, width);
       bw = Math.round(spec ?? clampWidth(c, avail, width));
       // Auto margins center it (or put it right); so does text-align in IE.
       const over = Math.max(0, avail - bw);
@@ -1082,7 +1104,11 @@ function layoutChildren(nodes: ChildNode[], css: Css, x: number, y: number, widt
       else if (!c.autoRight && css.align === "right") bx += over;
     }
     const rel = out !== null && c.position === "relative" ? mark(out, ctx) : null;
-    const r = layoutBlock(el, c, Math.round(bx), cy, bw, out, ctx, list);
+    let r: Box;
+    if (replaced !== null) {
+      if (out !== null && c.visible) replaced.draw(Math.round(bx), cy, out);
+      r = { height: replaced.h, used: replaced.w, trailing: 0 };
+    } else r = layoutBlock(el, c, Math.round(bx), cy, bw, out, ctx, list);
     if (rel !== null && out !== null) shiftFrom(out, ctx, rel, relX(c, width), relY(c));
     cy += r.height;
     used = Math.max(used, bx - x + (spec !== null ? bw : r.used) + mr);
@@ -1661,7 +1687,10 @@ export function layoutPage(doc: DefaultTreeAdapterTypes.Document, sheets: StyleS
   let byHeight = false;
   if (html !== undefined) {
     const root = rootCss(colors);
+    // <html>'s own rem is the initial size; everything else's is <html>'s.
+    setRem(16);
     const htmlCss = computeCss(html, root, colors, ctx.cascade);
+    setRem(htmlCss.size);
     const bodyCss = body === undefined ? null : computeCss(body, htmlCss, colors, ctx.cascade);
     // The window's background is <html>'s, or else <body>'s; tables start over in body's color.
     colors.background = htmlCss.background ?? bodyCss?.background ?? colors.background;

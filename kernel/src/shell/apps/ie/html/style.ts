@@ -108,7 +108,7 @@ export type Css = {
 type BoxProps = "display" | "background" | "bgImage" | "bgRepeat" | "bgPos" | "gradient" | "marginTop" | "marginBottom" | "marginLeft" | "marginRight" | "autoLeft" | "autoRight" | "padding" | "borderWidth" | "borderStyle" | "borderColor" | "borderSet" | "width" | "height" | "minWidth" | "maxWidth" | "minHeight" | "contentBox" | "float" | "clear" | "overflow" | "collapse" | "clips" | "position" | "inset" | "valign" | "valignLen" | "content";
 
 /** What isn't inherited, as each element starts. */
-function boxDefaults(): Pick<Css, BoxProps> {
+export function boxDefaults(): Pick<Css, BoxProps> {
   return {
     display: "inline",
     background: null,
@@ -233,7 +233,13 @@ function colorOf(s: string): number | null {
   return ((c[0] << 16) | (c[1] << 8) | c[2]) >>> 0;
 }
 
-/** A length in pixels (px, pt, em, ex, %, a bare number); `em` is the font size, `pct` what 100% is. */
+/** What 1rem is: the root's font size (./layout sets it once <html>'s is known). */
+let remPx = 16;
+export function setRem(px: number): void {
+  remPx = px;
+}
+
+/** A length in pixels (px, pt, em, rem, ex, %, a bare number); `em` is the font size, `pct` what 100% is. */
 const lengths = new Map<string, { n: number; unit: string } | null>();
 
 export function parseLength(s: string, em: number, pct: number): number | null {
@@ -256,7 +262,7 @@ export function parseLength(s: string, em: number, pct: number): number | null {
     case "em":
       return n * em;
     case "rem":
-      return n * 16;
+      return n * remPx;
     case "ex":
       return (n * em) / 2;
     case "%":
