@@ -125,6 +125,7 @@ export const CALL = {
   ioctl: 99, // (fd, request, argument) -> whatever it says; not POSIX's
   mount: 100, // (type, path, flags, struct mount_args *); the BSDs'
   unmount: 101, // (path, flags); the BSDs'
+  chroot: 102, // (dirfd, path): where its paths' "/" is from now on, for root; the BSDs'
 
   // Terminals.
   tcgetattr: 104, // (fd, struct termios *)

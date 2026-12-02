@@ -95,6 +95,7 @@
 #define __NR_ioctl 99
 #define __NR_mount 100
 #define __NR_unmount 101
+#define __NR_chroot 102
 #define __NR_tcgetattr 104
 #define __NR_tcsetattr 105
 #define __NR_tcflow 106

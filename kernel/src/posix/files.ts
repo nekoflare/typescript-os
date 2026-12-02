@@ -607,6 +607,17 @@ export function fileCalls(k: Kernel): void {
       t.proc.changeDirectory(d);
       return 0;
     },
+    chroot: (t, c) => {
+      if (t.proc.euid !== 0) fail(E.EPERM);
+      const d = on(
+        t,
+        c,
+        (root, dir, path, who) => k.nodes.directory(root, dir, path, who),
+        () => fail(E.ENOTDIR),
+      );
+      t.proc.changeRoot(d);
+      return 0;
+    },
     getcwd: (t, c) => {
       const room = ulong(c, 1);
       if (room === 0) fail(E.EINVAL);

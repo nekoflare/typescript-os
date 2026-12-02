@@ -296,7 +296,8 @@ export class Process {
   umask = 0o022;
   /** Where its paths start: it uses it. */
   cwd: Node;
-  readonly root: Node;
+  /** Where "/" is for it (chroot): it uses that, too. */
+  root: Node;
   fds!: FdTable;
   actions: SigAction[] = [];
   pending: SigInfo[] = [];
@@ -341,7 +342,7 @@ export class Process {
       this.pgid = pid;
       this.session = new Session(pid);
       this.cwd = this.root = kernel.root;
-      this.cwd.users++;
+      this.cwd.users += 2;
       for (let i = 0; i < 10; i++) this.limits.push({ cur: Infinity, max: Infinity });
       this.limits[RLIMIT.RLIMIT_STACK] = { cur: 8 << 20, max: Infinity };
       this.limits[RLIMIT.RLIMIT_NOFILE] = { cur: 1024, max: 4096 };
@@ -354,6 +355,7 @@ export class Process {
     this.cwd = from.cwd;
     this.cwd.users++;
     this.root = from.root;
+    this.root.users++;
     this.ruid = from.ruid;
     this.euid = from.euid;
     this.suid = from.suid;
@@ -386,6 +388,14 @@ export class Process {
     const was = this.cwd;
     to.users++;
     this.cwd = to;
+    was.users--;
+    was.released();
+  }
+  /** "/" is there for it from now on. */
+  changeRoot(to: Node): void {
+    const was = this.root;
+    to.users++;
+    this.root = to;
     was.users--;
     was.released();
   }
@@ -649,6 +659,7 @@ export class Kernel {
   abandon(p: Process): void {
     p.fds.closeAll();
     p.changeDirectory(this.root);
+    p.changeRoot(this.root);
     if (--p.space.users === 0) p.space.destroy();
     this.reap(p);
   }
@@ -686,6 +697,7 @@ export class Kernel {
     }
     p.fds.closeAll();
     p.changeDirectory(this.root);
+    p.changeRoot(this.root);
     if (--p.space.users === 0) p.space.destroy();
     // Its children become init's, which doesn't wait for them.
     for (const c of [...p.children]) {

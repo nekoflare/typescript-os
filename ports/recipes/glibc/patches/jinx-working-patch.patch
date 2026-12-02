@@ -1346,6 +1346,23 @@ index 0000000..ae0be38
 +}
 +libc_hidden_def (__chown)
 +weak_alias (__chown, chown)
+diff --git glibc-workdir/sysdeps/unix/sysv/tsos/chroot.c glibc-workdir/sysdeps/unix/sysv/tsos/chroot.c
+new file mode 100644
+index 0000000..b4f91bf
+--- /dev/null
++++ glibc-workdir/sysdeps/unix/sysv/tsos/chroot.c
+@@ -0,0 +1,11 @@
++#include <fcntl.h>
++#include <unistd.h>
++#include <sysdep.h>
++
++/* The BSDs': for root only, and "/" is that directory from then on, as are
++   ".." in it and absolute symbolic links.  */
++int
++chroot (const char *path)
++{
++  return INLINE_SYSCALL_CALL (chroot, AT_FDCWD, path);
++}
 diff --git glibc-workdir/sysdeps/unix/sysv/tsos/clock_getcpuclockid.c glibc-workdir/sysdeps/unix/sysv/tsos/clock_getcpuclockid.c
 new file mode 100644
 index 0000000..b4a4239

@@ -346,6 +346,17 @@ group: 20
 who listened: 1
 of a pair: 0
 user: 30
+chroot: 0
+inside: 0
+above the root: 0
+through a link: 0
+outside: -2
+relative: 0
+getcwd: 1
+/etc: 0
+not a directory: -20
+status: 0
+still outside: 0
 groups: 0
 group: 0
 user: 0
@@ -373,6 +384,7 @@ kill root's: -1
 low port: -13
 hostname: -1
 power: -1
+chroot: -1
 /tmp/set-user 1000 0 0 1000 1000 1000
 secure: 1
 standard input: 0

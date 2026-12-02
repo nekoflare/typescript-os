@@ -91,6 +91,7 @@ static void as_user(void) {
   sys(close, s);
   show("hostname", sys(sethostname, "mine", 4));
   show("power", sys(power, 0));
+  show("chroot", sys(chroot, AT_FDCWD, "/tmp"));
   child("/tmp/set-user", "ids");
   child("/tmp/set-group", "ids");
   child("/tmp/plain", "ids");
@@ -146,6 +147,29 @@ int main(int argc, char **argv) {
   sys(set_ids, 0, -1, 0, -1);
   show("of a pair", sys(getpeereid, pair[1], &uid, &gid));
   show("user", uid);
+  // A root of its own: "/", ".." and absolute links stay in it.
+  sys(mkdir, AT_FDCWD, "/tmp/jail", 0755);
+  sys(mkdir, AT_FDCWD, "/tmp/jail/etc", 0755);
+  make("/tmp/jail/etc/inside", 0644);
+  sys(symlink, "/etc", AT_FDCWD, "/tmp/jail/link");
+  pid = fork();
+  if (pid == 0) {
+    char where[64];
+    sys(chdir, AT_FDCWD, "/tmp/jail/etc");
+    show("chroot", sys(chroot, AT_FDCWD, "/tmp/jail"));
+    show("inside", may_open("/etc/inside", O_RDONLY));
+    show("above the root", may_open("/../../etc/inside", O_RDONLY));
+    show("through a link", may_open("/link/inside", O_RDONLY));
+    show("outside", may_open("/tmp/secret", O_RDONLY));
+    show("relative", may_open("inside", O_RDONLY));
+    show("getcwd", sys(getcwd, where, sizeof where) != 0);
+    show(where, 0);
+    show("not a directory", sys(chroot, AT_FDCWD, "/etc/inside"));
+    quit(0);
+  }
+  wait_for(pid);
+  show("status", waited.si_status);
+  show("still outside", may_open("/tmp/jail/etc/inside", O_RDONLY));
   pid = fork();
   if (pid == 0) as_user();
   wait_for(pid);
