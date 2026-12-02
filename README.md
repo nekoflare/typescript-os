@@ -46,7 +46,7 @@ Options for a boot go in fw_cfg (`QEMUFLAGS`: `-fw_cfg name=opt/jsos/NAME,string
 The userland (bash, coreutils, nano, vim, GCC, make, git, Python, GTK 3, ... on glibc) is optional and built on its own, with [Jinx](https://github.com/Mintsuki/Jinx). That needs user namespaces and what Jinx needs (`ports/README.md` has the list: the usual Unix tools, curl, wget, git, zstd, perl; no root); it downloads the sources and a Debian image to build in, builds a cross toolchain first (binutils, GCC, glibc) and takes about half an hour:
 
     mkdir -p ports/build-x86_64 && cd ports/build-x86_64      # or build-aarch64
-    ../build-support/mkrootfs.sh    # makes rootfs.tar (about 960 MB)
+    ../build-support/mkrootfs.sh    # makes rootfs.tar (about 1.2 GB), building the kernel first
     cd ../../kernel && make run     # an image of it (with 2 GB of memory): Ctrl+Alt+B, or the icon, opens Bash
                                     # (gtk3-demo, weston-terminal, ...: in the Start menu, too)
 

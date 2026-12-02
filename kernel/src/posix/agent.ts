@@ -186,7 +186,7 @@ function receive(m: Exclude<ToPosix, Start>): void {
     case "launch":
       try {
         posix.directory(runtimeDirectory(m.user.uid), m.user.uid, m.user.gid);
-        posix.start(m.path, m.args, environment(m.user), null, m.cwd ?? m.user.home, m.user, session, (x) => send({ type: "log", line: `cannot run ${m.path}: ${x}` }));
+        posix.start(m.path, m.args, environment(m.user), null, m.cwd ?? m.user.home, m.user, m.system === true ? 0 : session, (x) => send({ type: "log", line: `cannot run ${m.path}: ${x}` }));
       } catch (x) {
         if (!(x instanceof SysError)) throw x;
         send({ type: "log", line: `cannot run ${m.path}: ${x}` });

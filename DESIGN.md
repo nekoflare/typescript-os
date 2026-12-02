@@ -126,7 +126,9 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 - Sources are used as released: what has to change in them is a patch next to the recipe. Packages aren't autoreconfed where that can be avoided, but patched: `autotools_recursive_regen` puts in current `config.sub` and `config.guess`, and teaches the libtool scripts that are there about `tsos`.
 - Libraries are shared ones, but for those of the C library and the compiler. All programs are in `/usr/bin` and all libraries in `/usr/lib`; `/bin`, `/sbin`, `/usr/sbin`, `/lib` and `/lib64` are links to them.
 - Limine is a port: `limine` for the userland, and `host:limine`, with every architecture's Limine, which the kernel's images are made with (`kernel/Makefile` has Jinx build it when it isn't there).
+- The kernel is a package too, `tsos-kernel`, of the ELF `kernel/Makefile` builds (not built by Jinx), which puts it on `/boot`. `base` has it, Limine and XBPS.
 - The userland is optional, built on its own, and what the image's root is made of. The same packages give the same archive, byte for byte. `README.md` says how to build it.
+- The image has every package built, as the repository the system installs from (`/usr/share/tsos/repository`): there's no other yet. XBPS knows the image's packages, and its first boot does what they do when they're installed (`xbps-reconfigure -a`, by `tsos-first-boot`, which the kernel runs as root until it's done).
 - The default image has GCC.
 
 ## Wayland

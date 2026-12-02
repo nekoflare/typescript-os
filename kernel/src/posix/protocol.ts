@@ -22,8 +22,8 @@ export type ToPosix =
   /** So many bytes of output were taken: more may come. */
   | { type: "ack"; id: number; bytes: number }
   | { type: "close"; id: number }
-  /** Starts a program that has windows of its own. */
-  | { type: "launch"; path: string; args: string[]; user: User; cwd?: string }
+  /** Starts a program that has windows of its own, or one of the system's (`system`: no session's end ends it). */
+  | { type: "launch"; path: string; args: string[]; user: User; cwd?: string; system?: boolean }
   | ToWayland
   | FromNet
   | FromSound;

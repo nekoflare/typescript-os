@@ -1,0 +1,12 @@
+#! /bin/sh
+
+skip_pkg_check=yes
+version=0.0git
+revision=1
+
+# The kernel, as kernel/Makefile builds it (with the host's compilers, not
+# here): mkrootfs.sh puts it in the build directory, and has this packaged
+# anew when it's another. Limine loads it from the boot partition, /boot.
+package() {
+    install -D -m644 "${build_dir}"/kernel/jsos.elf "${dest_dir}"/boot/jsos.elf
+}

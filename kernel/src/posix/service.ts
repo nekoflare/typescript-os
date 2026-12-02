@@ -135,6 +135,12 @@ export function launch(path: string, args: string[], user: User, cwd?: string): 
   post({ type: "launch", path, args, user, cwd });
 }
 
+/** Starts a program of the system's, as `user`, without a terminal: no session's end ends it. */
+export function runForSystem(path: string, args: string[], user: User): void {
+  start();
+  post({ type: "launch", path, args, user, cwd: "/", system: true });
+}
+
 /** Runs somebody's shell on a new terminal, or a program: its path, and argv. */
 export function openSession(rows: number, cols: number, user: User, events: Events, argv?: string[], cwd?: string): Session {
   start();

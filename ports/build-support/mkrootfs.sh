@@ -2,11 +2,12 @@
 
 # Builds the packages named in $PKGS_TO_INSTALL (base is implied; "*" is all)
 # and packs a root file system of them as $IMAGE (rootfs.tar), which the
-# kernel's Makefile makes its disk image of. Run it in the build directory.
+# kernel's Makefile makes its disk image of, with every package built, as the
+# repository the system installs from. Run it in the build directory.
 
 set -e
 
-: "${PKGS_TO_INSTALL=bc cmatrix dosfstools e2fsprogs fastfetch gcc git gtk3 limine lua m4 make mtools nyancat os-test oss python tree vim weston xbps xorriso}"
+: "${PKGS_TO_INSTALL=bc cmatrix dosfstools e2fsprogs fastfetch gcc git gtk3 lua m4 make mtools nyancat os-test oss python tree vim weston xorriso}"
 : "${IMAGE=rootfs.tar}"
 
 script_dir="$(dirname "$0")"
@@ -49,6 +50,17 @@ if ! [ -f .jinx-parameters ]; then
     "${source_dir}"/jinx init "${source_dir}" ARCH="${ARCH}"
 fi
 
+# The kernel is a package too (tsos-kernel), of what kernel/Makefile builds:
+# packaged anew when it's another.
+mkdir -p kernel
+make -C "${source_dir}"/../kernel ARCH="${ARCH}" elf ELF="${build_dir}"/kernel/jsos.elf.new
+if cmp -s kernel/jsos.elf.new kernel/jsos.elf && [ -n "$(find pkgs -maxdepth 1 -name 'tsos-kernel-*.xbps' 2>/dev/null)" ]; then
+    rm kernel/jsos.elf.new
+else
+    mv kernel/jsos.elf.new kernel/jsos.elf
+    "${source_dir}"/jinx rebuild tsos-kernel
+fi
+
 # (With all they need when they run: those may be out of date, too.)
 "${source_dir}"/jinx update -b $("${source_dir}"/jinx closure base $PKGS_TO_INSTALL)
 
@@ -67,13 +79,27 @@ as_root chmod 750 sysroot/root
 as_root chmod 1777 sysroot/tmp sysroot/var/spool/mail
 as_root chmod 710 sysroot/home/user
 
+# What XBPS knows of them, so that the first boot does what they do when
+# they're installed (tsos-first-boot: xbps-reconfigure -a). It says where they
+# came from, and when, which would make every archive another.
+as_root sed -i -e "s|<string>${build_dir}/pkgs</string>|<string>/usr/share/tsos/repository</string>|" \
+    -e '/<key>install-date<\/key>/{n;s|<string>[^<]*</string>|<string>1970-01-01 00:00 UTC</string>|}' \
+    sysroot/var/db/xbps/pkgdb-0.38.plist
+
+# Every package built, which the system installs from (its installer, or
+# xbps-install), as there's no repository to download them from yet.
+as_root mkdir -p sysroot/usr/share/tsos/repository sysroot/etc/xbps.d
+as_root cp -l pkgs/*.xbps "pkgs/${ARCH}-repodata" sysroot/usr/share/tsos/repository/
+echo "repository=/usr/share/tsos/repository" | as_root tee sysroot/etc/xbps.d/00-repository-live.conf >/dev/null
+
 trap 'rm -f rootfs.tar.tmp' EXIT HUP INT TERM
 
-# The same packages yield the same archive (what XBPS notes of them has dates).
+# The same packages yield the same archive. /boot is the boot partition's,
+# which has the kernel the image is made with.
 as_root tar --create --file=rootfs.tar.tmp --directory=sysroot \
     --format=pax --pax-option=delete=atime,delete=ctime,exthdr.name=%d/PaxHeaders/%f \
     --sort=name --mtime=@0 --numeric-owner --owner=0 --group=0 \
-    --anchored --exclude=./var/db/xbps --exclude=./home/user .
+    --anchored --exclude=./var/db/xbps/lock --exclude='./boot/*' --exclude=./home/user .
 as_root tar --append --file=rootfs.tar.tmp --directory=sysroot \
     --format=pax --pax-option=delete=atime,delete=ctime,exthdr.name=%d/PaxHeaders/%f \
     --sort=name --mtime=@0 --numeric-owner --owner=1000 --group=1000 \

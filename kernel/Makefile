@@ -11,6 +11,7 @@
 # what it needs).
 #
 #   make          the disk image, build/jsos-rootfs.img (build/jsos.img without a userland)
+#   make elf      the kernel alone, build/jsos.elf (ELF=...: and a copy there)
 #   make run      boot it in QEMU, serial on stdio: the desktop, with keyboard and mouse
 #                 (what's done in it stays: only the kernel in it is replaced; make new-image for another)
 #   make run-profile  the same, with the live profiler in the browser (tools/kprof)
@@ -514,6 +515,11 @@ $(RUN_DISK): $(ROOTFS) | $(LIMINE) $(B)/jsos.elf
 	@touch $@
 .PHONY: run-disk
 run-disk: $(RUN_DISK).kernel
+# The kernel alone, which the ports package (ports/recipes/tsos-kernel): ELF= is
+# where mkrootfs.sh wants it.
+.PHONY: elf
+elf: $(B)/jsos.elf
+	$(if $(ELF),cp $(B)/jsos.elf $(ELF))
 new-image:
 	rm -f $(RUN_DISK) $(RUN_DISK).kernel
 	$(MAKE) run-disk

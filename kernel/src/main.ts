@@ -3,7 +3,8 @@ import { startAccounts } from "./accounts";
 import { agentSelfTest } from "./agents";
 import { startConfig } from "./config";
 import { startDeviceNodes } from "./devnodes";
-import { startFilesystem } from "./fs/service";
+import { firstBoot } from "./firstboot";
+import { hasUserland, startFilesystem } from "./fs/service";
 import { acpi, describeAcpi } from "./hw/acpi";
 import { opsLine, startAml } from "./hw/aml";
 import { settleDevices } from "./hw/device";
@@ -74,6 +75,8 @@ waitFor(partitionsSettled(), 5000);
 // Files, which an agent of their own has, and what they say of the system and of who
 // there is: the root is on what the command line (root=) says, or in memory.
 if (!waitFor(startFilesystem(bootOption("root") ?? null).then(() => Promise.all([startAccounts(), startConfig(), startDeviceNodes()])), 20000)) print("the filesystem didn't start");
+// A system's first boot has its packages configured, while the desktop starts.
+if (hasUserland()) void firstBoot();
 // And the network has its addresses (or the first try gave up).
 waitFor(dhcpSettled(), 5000);
 flushNetLog();

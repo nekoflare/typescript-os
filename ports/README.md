@@ -34,6 +34,13 @@ everything. `IMAGE` is the name of the archive, so that there can be several:
     IMAGE=small.tar PKGS_TO_INSTALL="nano tree" ../build-support/mkrootfs.sh
     make -C ../../kernel run ROOTFS=../ports/build-x86_64/small.tar
 
+The kernel is a package as well, `tsos-kernel`, which `base` has: `mkrootfs.sh`
+has `kernel/Makefile` build it first (`make elf`), so it needs what that needs.
+The archive has every package built (`pkgs/`) as a repository,
+`/usr/share/tsos/repository`, which `xbps-install` there uses, and what XBPS
+knows of what's installed: the system's first boot does what the packages do
+when they're installed, which can't be done here (`xbps-reconfigure -a`).
+
 Programs with windows speak Wayland, to the kernel (`kernel/src/wayland/`): the
 libraries are ports like others (`wayland`, without its server's side, and
 `libxkbcommon`), and so are GTK 3 (`gtk3`: `gtk3-demo`, `gtk3-widget-factory`,

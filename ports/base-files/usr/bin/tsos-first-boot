@@ -1,0 +1,16 @@
+#! /bin/sh
+
+# What the packages do when they're installed, on the system's first boot:
+# its image was made where that couldn't be done. The kernel runs this, as
+# root, until it's done.
+
+set -e
+
+if [ -f "/var/db/tsos-first-boot/done" ]; then
+    exit 0
+fi
+
+xbps-reconfigure -a >/dev/null
+
+mkdir -p /var/db/tsos-first-boot
+touch /var/db/tsos-first-boot/done
