@@ -32,6 +32,8 @@ struct jsos_mem_range {
 
 #define JSOS_BOOT_MEMMAP_MAX 256
 
+enum { JSOS_FIRMWARE_UNKNOWN, JSOS_FIRMWARE_BIOS, JSOS_FIRMWARE_UEFI };
+
 struct jsos_boot_info {
   // The higher-half direct map: physical address p is at virtual p + hhdm,
   // for the memory map's USABLE, BOOTLOADER_RECLAIMABLE, KERNEL and
@@ -59,6 +61,8 @@ struct jsos_boot_info {
     uint8_t memory_rgb;                  // channels as below (Limine's RGB model)
     uint8_t red_size, red_shift, green_size, green_shift, blue_size, blue_shift;
   } fb;
+  // What started the bootloader: JSOS_FIRMWARE_* (UNKNOWN when it doesn't say).
+  uint8_t firmware;
   // Something the protocol's code noticed but could carry on past (a
   // memory map it couldn't take whole, say), for kmain to report once it
   // can print; 0 if nothing.

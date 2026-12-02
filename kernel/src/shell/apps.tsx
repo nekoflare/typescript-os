@@ -13,6 +13,7 @@ import { DOOM_H, DOOM_W, Doom } from "./apps/doom";
 import { FileManager } from "./apps/files";
 import { Fonts } from "./apps/fonts";
 import { ImageViewer } from "./apps/imageview";
+import { Installer } from "./apps/installer";
 import { InternetExplorer } from "./apps/internet-explorer";
 import { Message } from "./apps/message";
 import { Minesweeper } from "./apps/minesweeper";
@@ -95,6 +96,8 @@ export const APPS: App[] = [
   { id: "display", title: "Display Properties", blurb: "Wallpaper, saver and screen size", icon: "dev_display", size: [401, 420], single: true, fixed: true, component: DisplayProperties },
   // In the desktop's agent: the accounts are there.
   { id: "users", title: "Users", blurb: "Who may log on", icon: USERS, size: [480, 420], single: true, component: Users },
+  // In the desktop's agent: the disks and the POSIX programs are there.
+  { id: "installer", title: "Install TypeScriptOS", blurb: "Put it on a disk", icon: "dev_disk", size: [560, 400], single: true, component: Installer },
   { id: "settings", title: "Settings", blurb: "Accent and wallpaper", icon: "settings", size: [420, 330], single: true, component: Settings },
   { id: "wayland", title: "Wayland", blurb: "A Wayland client's window", icon: "programs", size: [640, 480], single: false, wayland: true, hidden: true, component: () => null },
   { id: "message", title: "Message", blurb: "", icon: "help", size: [300, 100], single: false, fixed: true, hidden: true, component: Message },
@@ -114,8 +117,8 @@ function userland(): App[] {
   return started;
 }
 
-/** The apps the desktop offers: Bash only with a userland to run it in. */
-export const SHOWN_APPS = (): App[] => APPS.filter((a) => a.hidden !== true && ((a.id !== "bash" && a.id !== "bash-admin") || hasUserland()));
+/** The apps the desktop offers: Bash and the installer only with a userland. */
+export const SHOWN_APPS = (): App[] => APPS.filter((a) => a.hidden !== true && ((a.id !== "bash" && a.id !== "bash-admin" && a.id !== "installer") || hasUserland()));
 /** The apps the menus offer: those, and the userland's. */
 export const MENU_APPS = (): App[] => [...SHOWN_APPS(), ...userland()];
 

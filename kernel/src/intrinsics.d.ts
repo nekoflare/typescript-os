@@ -78,7 +78,7 @@ declare module "jsos:intrinsics" {
   export function wallClock(): number;
   /** The string QEMU was given as `-fw_cfg name=opt/jsos/<name>,string=...`, if any. */
   export function bootOption(name: string): string | undefined;
-    export function machineInfo(): { cpu: string; memory: number; tscHz: number };
+    export function machineInfo(): { cpu: string; memory: number; tscHz: number; firmware: "bios" | "uefi" | null };
   export function gcStats(): {
     heap: number;
     live: number;
