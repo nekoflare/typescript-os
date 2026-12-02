@@ -16,7 +16,7 @@ extern volatile uint64_t jsos_irq_pending[JSOS_IRQ_WORDS];
 #define JSOS_IRQ_VECTORS (64 * JSOS_IRQ_WORDS)
 
 // Which agent each vector's interrupts are for: the one whose driver has
-// it (src/hw/irq.ts says, irqOwner), agent 0 otherwise. irqTake gives an
+// it (src/hw/irq/irq.ts says, irqOwner), agent 0 otherwise. irqTake gives an
 // agent only its own; an interrupt wakes only its agent.
 extern volatile int32_t jsos_irq_owner[JSOS_IRQ_VECTORS];
 

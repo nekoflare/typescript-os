@@ -25,12 +25,17 @@ import type { Worker } from "@/globals";
 import { screen } from "@/fb";
 import { Device, deviceAt, registerDriver, removeDevice } from "./device";
 import type { Bus, Driver, DriverInstance, Match } from "./device";
-import { interruptStats, interruptsRunning, requestIrq, setCount } from "./irq";
-import type { Line } from "./irq";
+import {
+  interruptStats,
+  interruptsRunning,
+  requestIrq,
+  setCount,
+} from "./irq/irq";
+import type { Line } from "./irq/irq";
 import { Phys } from "./io";
 import { addDriverAgent, askNow, handle } from "./link";
-import { controllerFor } from "./msi";
-import type { Bar, Capability, PciFunction } from "./pci";
+import { controllerFor } from "./pci/msi";
+import type { Bar, Capability, PciFunction } from "./pci/pci";
 import type { Irq, Resource } from "./resource";
 import type { Interface } from "@/usb/descriptors";
 import type { DeviceDescriptor } from "@/usb/descriptors";

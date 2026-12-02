@@ -4,7 +4,7 @@
 // and interrupt pins (pci.ts, through _PRT) all become these, so drivers
 // (device.ts) ask for "my first I/O range" or "my interrupt" without caring
 // which.
-import type { Polarity, Trigger } from "./acpi";
+import type { Polarity, Trigger } from "./acpi/acpi";
 import { hex } from "./io";
 
 /**

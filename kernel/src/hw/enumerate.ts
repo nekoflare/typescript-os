@@ -12,9 +12,9 @@
 //    _CRS; the pin swizzled across bridges without one).
 // 3. A device tree's nodes, when there's no ACPI (the way arm64 Linux
 //    picks): those with compatible strings and status okay.
-import { acpi } from "./acpi";
-import { aml, deviceStatus, evaluateNode, hardwareId } from "./aml";
-import type { Node } from "./aml";
+import { acpi } from "./acpi/acpi";
+import { aml, deviceStatus, evaluateNode, hardwareId } from "./acpi/aml";
+import type { Node } from "./acpi/aml";
 import {
   BUFFER,
   Buffer,
@@ -43,8 +43,8 @@ import {
   hostIntx,
   pciDevices,
   vendorName,
-} from "./pci";
-import type { PciFunction, PciHost } from "./pci";
+} from "./pci/pci";
+import type { PciFunction, PciHost } from "./pci/pci";
 import type { Irq, Resource } from "./resource";
 
 /** What the common ACPI/PNP IDs are. */

@@ -1,8 +1,8 @@
 // Framebuffer: the linear framebuffer the bootloader set up (jsos_boot.fb;
 // with Limine, limine.conf picks the mode; on a Qualcomm phone, its splash
 // screen: aarch64/qcom_fb.c), or the one a TypeScript display
-// driver set up and attached (fbAttach: QEMU's ramfb, src/hw/ramfb.ts) or
-// set a mode on (fbSetMode: the Bochs display, src/hw/bochs.ts),
+// driver set up and attached (fbAttach: QEMU's ramfb, src/hw/display/ramfb.ts) or
+// set a mode on (fbSetMode: the Bochs display, src/hw/display/bochs.ts),
 // drawn through a back buffer. The jsos_intrinsic_fb* functions are
 // kernel internals for the kernel's own TypeScript (kernel/src/fb.ts wraps
 // them). All drawing is fb.ts's, into the back buffer (fbBackBuffer shows it

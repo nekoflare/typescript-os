@@ -16,7 +16,7 @@ import { allNics, formatMac } from "@/net/nic";
 import { allIfaces } from "@/net/stack";
 import { formatIp, maskOf } from "@/net/addr";
 import type { Nic } from "@/net/nic";
-import { interruptStats } from "@/hw/irq";
+import { interruptStats } from "@/hw/irq/irq";
 import type { AppProps } from "@/shell/apps";
 import { APPS, app } from "@/shell/apps";
 import { formatDuration } from "@/shell/clock";

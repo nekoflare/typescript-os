@@ -12,7 +12,7 @@
 //
 // Drivers run in agents of their own (hw/agent.ts): there, events go to
 // agent 0 as news, and the locks come from it.
-import { handle, isDriverAgent, tell, tellDriverAgents } from "./link";
+import { handle, isDriverAgent, tell, tellDriverAgents } from "@/hw/link";
 
 /** Pointer events' `buttons` are 1 left, 2 right, 4 middle; `wheel` is in notches, positive toward the user (scrolling down). */
 export type InputEvent =

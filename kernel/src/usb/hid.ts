@@ -17,7 +17,7 @@
 //   are gathered into frames; a multi-touch device is asked for them
 //   (Input Mode) rather than its mouse emulation;
 // and lights a keyboard's LEDs (page 8) with SET_REPORT when the locks
-// change (hw/inputdev.ts). Keys repeat in input.ts: USB keyboards don't.
+// change (hw/input/inputdev.ts). Keys repeat in input.ts: USB keyboards don't.
 //
 // A boot keyboard or mouse whose report descriptor can't be read is run in
 // the boot protocol, with its layout. Quirks, by vendor and product ID
@@ -29,9 +29,9 @@
 // requests and an interrupt IN pipe, whatever the host controller.
 import { bootOption, print } from "jsos:intrinsics";
 import type { Driver, DriverInstance } from "@/hw/device";
-import { powerButton } from "@/hw/events";
-import { emitInput, watchLeds } from "@/hw/inputdev";
-import type { InputEvent, Leds } from "@/hw/inputdev";
+import { powerButton } from "@/hw/acpi/events";
+import { emitInput, watchLeds } from "@/hw/input/inputdev";
+import type { InputEvent, Leds } from "@/hw/input/inputdev";
 import { RECIPIENT_INTERFACE, TYPE_CLASS } from "./core";
 import type { UsbDevice } from "./core";
 import type { Interface } from "./descriptors";

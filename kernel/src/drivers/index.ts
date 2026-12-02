@@ -5,13 +5,13 @@
 // finds (USB's hubs, HID and storage, behind xHCI) are only the agent's (usb.ts).
 import { Worker } from "@/globals";
 import { registerAgentDrivers } from "@/hw/agent";
-import { bochsDriver } from "@/hw/bochs";
-import { e1000Driver } from "@/hw/e1000";
+import { bochsDriver } from "@/hw/display/bochs";
+import { e1000Driver } from "@/hw/net/e1000";
 import { fwCfgDriver } from "@/hw/fwcfg";
-import { gpioKeysDriver } from "@/hw/gpio";
-import { hdaDriver } from "@/hw/hda";
-import { pl061Driver } from "@/hw/pl061";
-import { keyboardDriver, mouseDriver } from "@/hw/ps2";
+import { gpioKeysDriver } from "@/hw/gpio/gpio";
+import { hdaDriver } from "@/hw/sound/hda";
+import { pl061Driver } from "@/hw/gpio/pl061";
+import { keyboardDriver, mouseDriver } from "@/hw/input/ps2";
 import { ahciDriver } from "@/block/ata/ahci";
 import { nvmeDriver } from "@/block/nvme";
 import { xhciDriver } from "@/usb/xhci";

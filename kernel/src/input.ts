@@ -1,14 +1,19 @@
 // Keyboard and mouse for the framebuffer UI: turns the input drivers' events
-// (src/hw/inputdev.ts: key codes, pointer moves and positions) into what
+// (src/hw/input/inputdev.ts: key codes, pointer moves and positions) into what
 // react-fb dispatches (KeyboardEvent-like keys with modifiers, repeated
 // while held; the one pointer, with its cursor drawn), and the Host that
 // runs the event loop in real time.
 import { fbCursor, irqWait, timeNow } from "jsos:intrinsics";
 import { screen } from "./fb";
 import type { Host } from "./globals";
-import { inputPending, pollInput, setInputSink, setLeds } from "./hw/inputdev";
-import type { InputEvent } from "./hw/inputdev";
-import { dispatch, interruptsRunning } from "./hw/irq";
+import {
+  inputPending,
+  pollInput,
+  setInputSink,
+  setLeds,
+} from "./hw/input/inputdev";
+import type { InputEvent } from "./hw/input/inputdev";
+import { dispatch, interruptsRunning } from "./hw/irq/irq";
 import { nextTimer, runTimers } from "./hw/wait";
 import {
   NUMPAD_NAV,
@@ -249,7 +254,7 @@ export function clampPointer(): void {
 }
 
 /**
- * Hands the input drivers' events (hw/inputdev.ts) to react-fb, keeping
+ * Hands the input drivers' events (hw/input/inputdev.ts) to react-fb, keeping
  * the pointer on the screen and drawing it. Moves with the same buttons
  * and no wheel merge: only where the pointer ends up matters.
  */
@@ -287,7 +292,7 @@ function deliver(events: InputEvent[]): void {
 
 /**
  * The event loop's Host: the TSC's clock, and the input drivers (the PS/2
- * one, bound at boot: src/hw/ps2.ts) into react-fb. With interrupts
+ * one, bound at boot: src/hw/input/ps2.ts) into react-fb. With interrupts
  * running, their interrupts deliver input and the loop halts while there's
  * nothing to do (they and the LAPIC timer wake it); without, it polls them.
  * Drivers' sleeps (hw/wait.ts) are resolved here too.

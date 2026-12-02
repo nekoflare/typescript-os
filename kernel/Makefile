@@ -151,7 +151,7 @@ QEMU_DISK_DEVICES :=
 QEMU_IMAGE = -kernel $(B)/Image -append 'root=$(ROOT)'
 ifeq ($(ARCH),aarch64)
 # The display: ramfb for edk2 to hand Limine (UEFI GOP); for the Image,
-# bochs-display (src/hw/bochs.ts), whose dirty-page tracking lets QEMU
+# bochs-display (src/hw/display/bochs.ts), whose dirty-page tracking lets QEMU
 # redraw only what changed (ramfb's every refresh is the whole screen,
 # which under TCG starves the guest: TODO.md).
 QEMU_DISK_DEVICES += -device ramfb

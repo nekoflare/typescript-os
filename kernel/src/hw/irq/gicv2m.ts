@@ -3,11 +3,11 @@
 // a device raises one by writing its INTID to the frame's SETSPI register,
 // so a message is an edge on an SPI. The range is MSI_TYPER's, unless the
 // node overrides it (arm,msi-base-spi, arm,msi-num-spis).
-import type { FdtNode } from "./fdt";
-import { fdtRegs } from "./fdt";
-import { Phys, hex } from "./io";
+import type { FdtNode } from "@/hw/fdt";
+import { fdtRegs } from "@/hw/fdt";
+import { Phys, hex } from "@/hw/io";
 import { onGicMsi } from "./irq";
-import type { MsiController } from "./msi";
+import type { MsiController } from "@/hw/pci/msi";
 
 const MSI_TYPER = 0x008;
 const MSI_SETSPI_NS = 0x040;

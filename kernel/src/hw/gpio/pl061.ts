@@ -1,14 +1,14 @@
 // Arm's PL061 GPIO controller (QEMU virt's, whose pin 3 is the power
 // button): 8 pins, each an interrupt source on the controller's one line.
 // Here only for edges on inputs (gpio.ts's watch).
-import { type Device, type Driver, type DriverInstance } from "./device";
+import { type Device, type Driver, type DriverInstance } from "@/hw/device";
 import {
   addGpioController,
   removeGpioController,
   type GpioController,
 } from "./gpio";
-import type { Phys } from "./io";
-import { powerOf } from "./pwr/use";
+import type { Phys } from "@/hw/io";
+import { powerOf } from "@/hw/pwr/use";
 
 const GPIODIR = 0x400; // 1: output
 const GPIOIS = 0x404; // 1: level, 0: edge

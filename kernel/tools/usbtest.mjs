@@ -7,7 +7,7 @@
 // hands transfers to the simulated devices; the core (usb/core.ts), the hub,
 // HID and storage drivers, the device tree and the block layer are the
 // kernel's own, bundled by esbuild with jsos:intrinsics, hw/wait, hw/link,
-// hw/inputdev and hw/events replaced by what's here. Time runs ten times
+// hw/input/inputdev and hw/acpi/events replaced by what's here. Time runs ten times
 // as fast as it says.
 //
 //   node tools/usbtest.mjs [-v]     (from kernel/; -v prints what the kernel prints)
@@ -40,7 +40,7 @@ const shims = {
           /(^|\/)(wait|link|io|irq|pci|resource|inputdev|events|aml|fdt|dma|msi)$/,
       },
       (a) => {
-        const m = /\/src\/hw\/(\w+)$/.exec(
+        const m = /\/src\/hw\/(?:\w+\/)*(\w+)$/.exec(
           a.path.startsWith("@/")
             ? path.resolve("src", a.path.slice(2))
             : path.resolve(a.resolveDir, a.path),

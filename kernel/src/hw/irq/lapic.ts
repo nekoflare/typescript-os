@@ -2,8 +2,8 @@
 // IOAPICs arrive through it, its timer wakes the event loop (one shot; the
 // scheduler sets it: agent.c), and it can interrupt itself (a self-IPI: how
 // the interrupt path is tested).
-import type { LapicNmi } from "./acpi";
-import { Phys, bit, rdmsr, wrmsr } from "./io";
+import type { LapicNmi } from "@/hw/acpi/acpi";
+import { Phys, bit, rdmsr, wrmsr } from "@/hw/io";
 
 const ID = 0x20;
 const VERSION = 0x30;

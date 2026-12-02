@@ -2,9 +2,9 @@
 // to the tables the kernel uses: the MADT (interrupt controllers and how ISA
 // IRQs map onto them), MCFG (where PCI configuration space is), FADT (power
 // management and event registers, the DSDT) and HPET. The DSDT and SSDTs
-// are AML, which acpi.js runs (src/hw/aml.ts).
+// are AML, which acpi.js runs (src/hw/acpi/aml.ts).
 import { acpiRsdp } from "jsos:intrinsics";
-import { Phys, bit, hex } from "./io";
+import { Phys, bit, hex } from "@/hw/io";
 
 /** Every table's common header. */
 export type TableHeader = {

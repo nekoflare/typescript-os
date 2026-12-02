@@ -28,11 +28,11 @@
 // (an ACPI _HID before its _CIDs, the first compatible string first), and
 // drivers in the order they registered.
 import { print, timeNow } from "jsos:intrinsics";
-import type { Node } from "./aml";
+import type { Node } from "./acpi/aml";
 import type { FdtNode } from "./fdt";
 import { inb, inl, inw, outb, outl, outw, Phys, hex } from "./io";
-import { requestIrq } from "./irq";
-import type { Line } from "./irq";
+import { requestIrq } from "./irq/irq";
+import type { Line } from "./irq/irq";
 import {
   COMMAND_BUS_MASTER,
   COMMAND_INTX_DISABLE,
@@ -40,8 +40,8 @@ import {
   COMMAND_MEMORY,
   pciBar,
   pciCommand,
-} from "./pci";
-import type { PciFunction } from "./pci";
+} from "./pci/pci";
+import type { PciFunction } from "./pci/pci";
 import type { UsbLink } from "@/usb/core";
 import { describeResource } from "./resource";
 import { waitFor } from "./wait";

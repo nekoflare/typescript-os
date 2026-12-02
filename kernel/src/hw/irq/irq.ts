@@ -30,14 +30,14 @@ import {
   irqTake,
   print,
 } from "jsos:intrinsics";
-import { acpi } from "./acpi";
-import { fdt } from "./fdt";
-import type { Madt, Polarity, Trigger } from "./acpi";
-import { hex } from "./io";
+import { acpi } from "@/hw/acpi/acpi";
+import { fdt } from "@/hw/fdt";
+import type { Madt, Polarity, Trigger } from "@/hw/acpi/acpi";
+import { hex } from "@/hw/io";
 import { IoApicChip } from "./ioapic";
 import { LocalApic } from "./lapic";
 import { PIC_VECTORS, disablePics } from "./pic";
-import type { Irq } from "./resource";
+import type { Irq } from "@/hw/resource";
 
 /** What irqTake returns when a deadline woke the CPU (platform/agent.h). */
 export const TIMER_VECTOR = __JSOS_ARCH__ === "aarch64" ? 1020 : 0x40;

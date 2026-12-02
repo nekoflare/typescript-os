@@ -19,7 +19,7 @@ import {
   useDisplay,
 } from "@/display";
 import type { Mode } from "@/display";
-import { onPowerButton } from "@/hw/events";
+import { onPowerButton } from "@/hw/acpi/events";
 import { runEventLoop, setHost } from "@/globals";
 import { machineHost } from "@/input";
 import { render } from "@/react-fb";

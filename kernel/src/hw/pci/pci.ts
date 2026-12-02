@@ -16,10 +16,10 @@
 //   Raspberry Pi 4 and 5) returns objects that select before each access,
 //   and registers its host from its driver once the link is up.
 import { print } from "jsos:intrinsics";
-import { acpi } from "./acpi";
-import { Phys, bit, hex } from "./io";
+import { acpi } from "@/hw/acpi/acpi";
+import { Phys, bit, hex } from "@/hw/io";
 import type { MsiController } from "./msi";
-import type { Irq } from "./resource";
+import type { Irq } from "@/hw/resource";
 
 export type Bar = {
   index: number;

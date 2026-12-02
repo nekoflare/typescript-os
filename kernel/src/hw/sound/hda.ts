@@ -28,15 +28,15 @@
 // It knows nothing of mixing or apps: it's a Pcm (aud/pcm.ts), a ring that
 // plays, to whatever takes it (aud/mixer.ts).
 import { timeNow } from "jsos:intrinsics";
-import type { Device, Driver, DriverInstance } from "./device";
-import { dmaBarrier, dmaChunk, dmaPages } from "./dma";
-import type { DmaBuffer } from "./dma";
-import { hex } from "./io";
-import type { Phys } from "./io";
-import { interruptsRunning } from "./irq";
-import { describeVectors, pciVectors } from "./msi";
-import type { PciVectors } from "./msi";
-import { sleep } from "./wait";
+import type { Device, Driver, DriverInstance } from "@/hw/device";
+import { dmaBarrier, dmaChunk, dmaPages } from "@/hw/dma";
+import type { DmaBuffer } from "@/hw/dma";
+import { hex } from "@/hw/io";
+import type { Phys } from "@/hw/io";
+import { interruptsRunning } from "@/hw/irq/irq";
+import { describeVectors, pciVectors } from "@/hw/pci/msi";
+import type { PciVectors } from "@/hw/pci/msi";
+import { sleep } from "@/hw/wait";
 import { audioLog } from "@/aud/mixer";
 import { addPcm, removePcm } from "@/aud/pcm";
 import type { Pcm, PcmFormat } from "@/aud/pcm";

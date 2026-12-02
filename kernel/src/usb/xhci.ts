@@ -29,9 +29,9 @@ import type { Device, Driver, DriverInstance } from "@/hw/device";
 import { dmaBarrier, dmaChunk, dmaPages } from "@/hw/dma";
 import type { DmaBuffer } from "@/hw/dma";
 import { Phys, hex } from "@/hw/io";
-import { interruptsRunning } from "@/hw/irq";
-import { describeVectors, pciVectors } from "@/hw/msi";
-import type { PciVectors } from "@/hw/msi";
+import { interruptsRunning } from "@/hw/irq/irq";
+import { describeVectors, pciVectors } from "@/hw/pci/msi";
+import type { PciVectors } from "@/hw/pci/msi";
 import { sleep, timer } from "@/hw/wait";
 import { usbAddHost, usbDropHost } from "./core";
 import {

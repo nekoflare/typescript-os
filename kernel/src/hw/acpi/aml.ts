@@ -21,7 +21,7 @@ import {
 import type { AccessWidth, Host, Node, Obj, PciAddress, Table } from "acpi.js";
 import { acpi } from "./acpi";
 import type { TableHeader } from "./acpi";
-import { Phys, inb, inl, inw, outb, outl, outw } from "./io";
+import { Phys, inb, inl, inw, outb, outl, outw } from "@/hw/io";
 
 export { hardwareId } from "acpi.js";
 export type { Node, Obj } from "acpi.js";

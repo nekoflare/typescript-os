@@ -15,8 +15,8 @@ import {
   type Driver,
   type DriverInstance,
   registerDriver,
-} from "./device";
-import { addPciHost } from "./enumerate";
+} from "@/hw/device";
+import { addPciHost } from "@/hw/enumerate";
 import {
   type FdtNode,
   addressCells,
@@ -25,9 +25,9 @@ import {
   fdtRegs,
   fdtTranslate,
   sizeCells,
-} from "./fdt";
-import { gicV2mFrame } from "./gicv2m";
-import { hex } from "./io";
+} from "@/hw/fdt";
+import { gicV2mFrame } from "@/hw/irq/gicv2m";
+import { hex } from "@/hw/io";
 import type { MsiController } from "./msi";
 import { EcamHost, type PciWindow } from "./pci";
 

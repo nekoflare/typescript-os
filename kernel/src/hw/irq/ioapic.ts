@@ -2,8 +2,8 @@
 // base in the MADT) and sends each pin's to a vector on a CPU, by its
 // redirection table. Registers are reached through a window: write the
 // register's number to IOREGSEL, then read or write IOWIN.
-import type { IoApic, Polarity, Trigger } from "./acpi";
-import { Phys } from "./io";
+import type { IoApic, Polarity, Trigger } from "@/hw/acpi/acpi";
+import { Phys } from "@/hw/io";
 
 const IOREGSEL = 0x00;
 const IOWIN = 0x10;

@@ -1155,7 +1155,10 @@ function ChangeDisplayType({
             adapter !== null ? "QEMU" : "(Standard display types)",
           )}
           {field("Version:", "TypeScriptOS")}
-          {field("Current Files:", adapter !== null ? "hw/bochs.ts" : "fb.c")}
+          {field(
+            "Current Files:",
+            adapter !== null ? "hw/display/bochs.ts" : "fb.c",
+          )}
         </Group>
         <Group label="Monitor Type">
           <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>

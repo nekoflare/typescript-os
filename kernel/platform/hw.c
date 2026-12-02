@@ -140,7 +140,7 @@ jsval jsos_intrinsic_fdtAddress(void) {
 
 // ---------------------------------------------------------------- interrupts
 //
-// The entry (irq.c) records vectors; these let TypeScript (src/hw/irq.ts)
+// The entry (irq.c) records vectors; these let TypeScript (src/hw/irq/irq.ts)
 // take them, wait for them, and tell the entry what it needs to know.
 
 static int any_pending(void) { return jsos_irq_pending_for(jsos_agent_id()); }
@@ -193,7 +193,7 @@ jsval jsos_intrinsic_irqDone(jsval vvector) {
 // irqWait(until): gives the CPU up (to other agents, or halts) until an
 // interrupt arrives or `until` (timeNow() milliseconds; Infinity: no
 // deadline), whichever is first. The scheduler arms its timer for the
-// deadline (x86-64: the LAPIC's, which src/hw/lapic.ts sets up); without one
+// deadline (x86-64: the LAPIC's, which src/hw/irq/lapic.ts sets up); without one
 // it spins instead.
 jsval jsos_intrinsic_irqWait(jsval vuntil) {
   double until = js_to_number(vuntil);

@@ -15,10 +15,14 @@ import {
   psciCall,
   timeNow,
 } from "jsos:intrinsics";
-import { acpi } from "./acpi";
-import type { Gas } from "./acpi";
-import { aml, amlInt, evaluate, sleepType } from "./aml";
-import { clearWakeStatus, disableAllEvents, enableAcpiMode } from "./events";
+import { acpi } from "./acpi/acpi";
+import type { Gas } from "./acpi/acpi";
+import { aml, amlInt, evaluate, sleepType } from "./acpi/aml";
+import {
+  clearWakeStatus,
+  disableAllEvents,
+  enableAcpiMode,
+} from "./acpi/events";
 import { inw, mapPhysRegister, outb, outw } from "./io";
 import { waitFor } from "./wait";
 

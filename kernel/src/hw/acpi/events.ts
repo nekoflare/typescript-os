@@ -5,7 +5,7 @@
 // event is disabled and cleared, then the power button and the GPEs that
 // have a handler method (\_GPE._Lxx for level-triggered GPE xx, _Exx for
 // edge) are enabled. The SCI's handler runs from the event loop
-// (src/hw/irq.ts): for a fixed event it clears the status bit and acts, for
+// (src/hw/irq/irq.ts): for a fixed event it clears the status bit and acts, for
 // a GPE it runs the method (an edge's status is cleared first, a level's
 // after, so it doesn't fire again at once). Methods may Notify devices; a
 // power button device (PNP0C0C) notified with 0x80 counts as a press too.
@@ -14,11 +14,11 @@ import { acpi } from "./acpi";
 import type { Fadt, Gas } from "./acpi";
 import { aml, evaluateNode, hardwareId } from "./aml";
 import type { Node } from "./aml";
-import { inb, inw, mapPhysRegister, outb, outw } from "./io";
-import { interruptsRunning, onGsi } from "./irq";
-import type { Line } from "./irq";
-import { handle, isDriverAgent, tell } from "./link";
-import { powerOff } from "./power";
+import { inb, inw, mapPhysRegister, outb, outw } from "@/hw/io";
+import { interruptsRunning, onGsi } from "@/hw/irq/irq";
+import type { Line } from "@/hw/irq/irq";
+import { handle, isDriverAgent, tell } from "@/hw/link";
+import { powerOff } from "@/hw/power";
 
 // PM1 status/enable bits.
 const TMR = 1 << 0;

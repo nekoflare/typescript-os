@@ -1,6 +1,6 @@
 // Network interface cards, whatever their driver: the one thing the network
 // stack (stack.ts) knows of the hardware, after Linux's net_device. A NIC
-// driver (hw/e1000.ts) moves Ethernet frames and nothing more: it adds a
+// driver (hw/net/e1000.ts) moves Ethernet frames and nothing more: it adds a
 // Nic for each card it starts, with how to transmit, and hands it every
 // frame the card receives and every change of the link. The stack (or
 // anything else: a packet capture, a bridge) watches NICs come and go

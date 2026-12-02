@@ -1,5 +1,5 @@
 // The display: the modes the display adapter's driver can set (a driver
-// that can registers itself: hw/bochs.ts), and the one it is in, in a
+// that can registers itself: hw/display/bochs.ts), and the one it is in, in a
 // zustand store the desktop follows (its size) and Display Properties
 // changes (setDisplayMode). Without such a driver the screen stays as the
 // bootloader or a fixed driver (ramfb) left it, and there is one mode.

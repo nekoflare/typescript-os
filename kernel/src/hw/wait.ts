@@ -8,7 +8,7 @@
 // (drivers' `ready`, before the desktop starts: device.ts settleDevices).
 import { irqWait, print, runMicrotasks, timeNow } from "jsos:intrinsics";
 import { deliverMessages } from "@/globals";
-import { dispatch, interruptsRunning } from "./irq";
+import { dispatch, interruptsRunning } from "./irq/irq";
 
 type Sleeper = { at: number; resolve: () => void };
 let sleepers: Sleeper[] = [];

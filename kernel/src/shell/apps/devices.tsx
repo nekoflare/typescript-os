@@ -17,7 +17,7 @@ import type { KeyEvent, Style } from "@/react-fb";
 import { bindDrivers, eachDevice, root, unbind } from "@/hw/device";
 import type { Device } from "@/hw/device";
 import type { Resource } from "@/hw/resource";
-import { deviceName, vendorName } from "@/hw/pci";
+import { deviceName, vendorName } from "@/hw/pci/pci";
 import type { AppProps } from "@/shell/apps";
 import { useWM } from "@/shell/wm";
 import { clearInterval, setInterval } from "@/globals";

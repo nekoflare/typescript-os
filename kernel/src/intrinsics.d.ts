@@ -249,7 +249,7 @@ declare module "jsos:intrinsics" {
     arg: number,
   ): [number, number, number, number];
 
-  // Interrupts (kernel/platform/irq.c records them, src/hw/irq.ts dispatches).
+  // Interrupts (kernel/platform/irq.c records them, src/hw/irq/irq.ts dispatches).
 
   /** The local APIC's registers are at physical `lapic` (mapped): interrupts send their EOI there. */
   export function irqController(lapic: number): void;

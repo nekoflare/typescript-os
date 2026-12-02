@@ -8,8 +8,8 @@
 // Linux input code: KEY_POWER (116) is the power button (QEMU virt's,
 // pressed by system_powerdown), the rest are only counted, yet.
 import { print } from "jsos:intrinsics";
-import { type Device, type Driver, type DriverInstance } from "./device";
-import { powerButton } from "./events";
+import { type Device, type Driver, type DriverInstance } from "@/hw/device";
+import { powerButton } from "@/hw/acpi/events";
 
 export interface GpioController {
   readonly name: string;

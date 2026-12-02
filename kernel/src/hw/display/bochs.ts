@@ -24,8 +24,8 @@ import {
   type Driver,
   type DriverInstance,
   registerDriver,
-} from "./device";
-import { pciBar } from "./pci";
+} from "@/hw/device";
+import { pciBar } from "@/hw/pci/pci";
 
 const DISPI = 0x500;
 const INDEX_ID = 0;

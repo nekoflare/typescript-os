@@ -18,10 +18,10 @@
 //
 //   const irq = pciVectors(dev, "xhci", (i) => service(i), { max: 1 });
 //   irq.kind; // "msix", "msi" or "intx"
-import type { Device } from "./device";
-import { Phys, hex } from "./io";
-import { onMsi } from "./irq";
-import type { Line, MsiOps } from "./irq";
+import type { Device } from "@/hw/device";
+import { Phys, hex } from "@/hw/io";
+import { onMsi } from "@/hw/irq/irq";
+import type { Line, MsiOps } from "@/hw/irq/irq";
 import {
   CAP_MSI,
   CAP_MSIX,
@@ -32,7 +32,7 @@ import {
   pciCommand,
 } from "./pci";
 import type { PciFunction } from "./pci";
-import { describeIrq } from "./resource";
+import { describeIrq } from "@/hw/resource";
 
 export type PciIrqKind = "msix" | "msi" | "intx";
 

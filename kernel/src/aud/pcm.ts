@@ -1,6 +1,6 @@
 // PCM outputs, whatever their driver: the one thing the audio stack
 // (mixer.ts) knows of the hardware, as net/nic.ts is for the network. A
-// sound driver (hw/hda.ts) plays a ring of samples and nothing more: it adds
+// sound driver (hw/sound/hda.ts) plays a ring of samples and nothing more: it adds
 // a Pcm for each output it can drive, says what formats it takes, and, once
 // started, plays the ring over and over, telling the Pcm every time a
 // period of it has gone by. Who fills the ring (the mixer, or anything else

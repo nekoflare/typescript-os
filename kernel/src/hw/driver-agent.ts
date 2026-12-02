@@ -13,7 +13,7 @@
 // a driver's start (its `ready`, and what it found meanwhile) is done.
 //
 // The layers' halves in this agent (net/nic.ts, aud/pcm.ts, block/disk.ts,
-// hw/inputdev.ts, display.ts) pass what drivers give them on to agent 0.
+// hw/input/inputdev.ts, display.ts) pass what drivers give them on to agent 0.
 import { irqWait, timeNow } from "jsos:intrinsics";
 import { setHost } from "@/globals";
 import type { DeviceInfo, MirrorInfo, PciInfo, UsbInfo } from "./agent";
@@ -32,9 +32,9 @@ import type { Driver } from "./device";
 import { fdt } from "./fdt";
 import type { FdtNode } from "./fdt";
 import { Phys } from "./io";
-import { counts, dispatch, remoteMsi, setIrqRouter } from "./irq";
+import { counts, dispatch, remoteMsi, setIrqRouter } from "./irq/irq";
 import { askNow, becomeDriverAgent, handle, tell } from "./link";
-import type { PciFunction, PciHost } from "./pci";
+import type { PciFunction, PciHost } from "./pci/pci";
 import { nextTimer, runTimers } from "./wait";
 
 /** What agent 0 said of the machine when it last asked for a probe. */

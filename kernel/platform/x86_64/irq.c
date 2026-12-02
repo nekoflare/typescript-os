@@ -5,7 +5,7 @@
 // struct jsos_user. A device interrupt is
 // for TypeScript, but TypeScript can't run here (the runtime isn't
 // reentrant: the interrupted code may be mid-allocation, mid-GC, mid-try),
-// so this only records it for the event loop (src/hw/irq.ts) to dispatch.
+// so this only records it for the event loop (src/hw/irq/irq.ts) to dispatch.
 //
 // Built with -mgeneral-regs-only: an interrupt may land anywhere in compiled
 // TypeScript, which keeps doubles in XMM registers, and the entry saves only
@@ -221,7 +221,7 @@ void jsos_irq(uint64_t vector) {
 // ---------------------------------------------------------------- sampling profiler
 
 // profileStart(hz) (hw.c): the LAPIC timer (on
-// TIMER_VECTOR in src/hw/irq.ts), re-armed on every tick, records where the
+// TIMER_VECTOR in src/hw/irq/irq.ts), re-armed on every tick, records where the
 // CPU was and the return addresses up the stack (walk_stack); profileDump() prints them for
 // tools/profile.py. Only for make perf: the scripted session runs on the
 // virtual clock, so nothing else (irqWait) uses the timer.

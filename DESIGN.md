@@ -35,7 +35,7 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 
 - What's specific to an architecture is in `kernel/platform/ARCH/`; the rest of the platform is generic C. Whatever booted the kernel (Limine, the Linux boot protocol), the rest of it sees one structure, `jsos_boot`.
 - Drivers are TypeScript (`kernel/src/hw/`). C does only what takes an instruction: port I/O, MSRs, page tables, the interrupt entry.
-- The AML interpreter is a package of its own, `acpi.js` (`packages/acpi.js/`), for npm: it knows no kernel, and gets the time, a log and the hardware its regions reach from a host the kernel implements (`kernel/src/hw/aml.ts`). Packages of the repository's own are in `packages/`, as they'd be published, and the kernel has them by `file:`.
+- The AML interpreter is a package of its own, `acpi.js` (`packages/acpi.js/`), for npm: it knows no kernel, and gets the time, a log and the hardware its regions reach from a host the kernel implements (`kernel/src/hw/acpi/aml.ts`). Packages of the repository's own are in `packages/`, as they'd be published, and the kernel has them by `file:`.
 - The scheduler's timer on x86-64 is the local APIC's, one-shot (no TSC deadlines).
 - TypeScript never runs inside an interrupt, as the runtime isn't reentrant: the C entry records which it was, and handlers run from the event loop of the agent whose driver has the vector.
 - There is one tree of devices, whatever described them (ACPI, a device tree, PCI, USB), and no platform bus. Drivers match ACPI IDs, compatible strings, PCI or USB IDs and classes.

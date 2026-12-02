@@ -5,22 +5,22 @@ import { startConfig } from "./config";
 import { startDeviceNodes } from "./devnodes";
 import { firstBoot } from "./firstboot";
 import { hasUserland, startFilesystem } from "./fs/service";
-import { acpi, describeAcpi } from "./hw/acpi";
-import { opsLine, startAml } from "./hw/aml";
+import { acpi, describeAcpi } from "./hw/acpi/acpi";
+import { opsLine, startAml } from "./hw/acpi/aml";
 import { settleDevices } from "./hw/device";
 import { startDevices } from "./hw/enumerate";
-import { startEvents } from "./hw/events";
+import { startEvents } from "./hw/acpi/events";
 import {
   describeInterrupts,
   selfTest,
   startGic,
   startInterrupts,
-} from "./hw/irq";
-import { describePci, pciDevices } from "./hw/pci";
-import { registerPciHosts } from "./hw/pcihost";
+} from "./hw/irq/irq";
+import { describePci, pciDevices } from "./hw/pci/pci";
+import { registerPciHosts } from "./hw/pci/pcihost";
 import { describePower, startPower } from "./hw/pwr/dt";
 import { registerPowerDrivers } from "./hw/pwr/drivers";
-import { startRamfb } from "./hw/ramfb";
+import { startRamfb } from "./hw/display/ramfb";
 import { waitFor } from "./hw/wait";
 import { flushAudioLog, startAudio } from "./aud/mixer";
 import { flushDiskLog } from "./block/disk";

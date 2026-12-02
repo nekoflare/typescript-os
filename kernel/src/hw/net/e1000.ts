@@ -24,14 +24,14 @@
 // frames: MSI, or INTx. It knows nothing of protocols: it's a Nic
 // (net/nic.ts) to whatever stack takes it.
 import { print } from "jsos:intrinsics";
-import type { Device, Driver, DriverInstance } from "./device";
-import { dmaBarrier, dmaPages } from "./dma";
-import type { DmaBuffer } from "./dma";
-import type { Phys } from "./io";
-import { interruptsRunning } from "./irq";
-import { describeVectors, pciVectors } from "./msi";
-import type { PciVectors } from "./msi";
-import { sleep } from "./wait";
+import type { Device, Driver, DriverInstance } from "@/hw/device";
+import { dmaBarrier, dmaPages } from "@/hw/dma";
+import type { DmaBuffer } from "@/hw/dma";
+import type { Phys } from "@/hw/io";
+import { interruptsRunning } from "@/hw/irq/irq";
+import { describeVectors, pciVectors } from "@/hw/pci/msi";
+import type { PciVectors } from "@/hw/pci/msi";
+import { sleep } from "@/hw/wait";
 import { addNic, removeNic } from "@/net/nic";
 import type { Nic } from "@/net/nic";
 

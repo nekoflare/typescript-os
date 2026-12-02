@@ -8,10 +8,10 @@
 // relative moves. QEMU's vmmouse, if present, gives absolute positions
 // instead. The events go out through inputdev.ts.
 import { timeNow } from "jsos:intrinsics";
-import type { Device, Driver, DriverInstance, IoPorts } from "./device";
+import type { Device, Driver, DriverInstance, IoPorts } from "@/hw/device";
 import { addInputSource, emitInput } from "./inputdev";
 import type { InputEvent } from "./inputdev";
-import { interruptsRunning } from "./irq";
+import { interruptsRunning } from "@/hw/irq/irq";
 import { vmmouseActive, vmmouseInit, vmmouseRead } from "./vmmouse";
 
 const OUTPUT_FULL = 0x01;

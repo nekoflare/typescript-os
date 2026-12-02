@@ -1,7 +1,7 @@
 // The two 8259 PICs, which the IOAPIC replaces: remapped to vectors
 // 0x20-0x2f (so a spurious IRQ can't look like a CPU exception), then every
 // line masked.
-import { outb } from "./io";
+import { outb } from "@/hw/io";
 
 export const PIC_VECTORS = 0x20;
 

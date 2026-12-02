@@ -4,7 +4,7 @@
 // A command may keep running (ping, curl): it returns a promise, the prompt
 // waits for it, and Ctrl+C tells it to stop (c.job.cancelled). What isn't one of its
 // commands but a POSIX program runs in a window of its own (bash.tsx).
-import { acpi, describeAcpi } from "@/hw/acpi";
+import { acpi, describeAcpi } from "@/hw/acpi/acpi";
 import {
   amlSummary,
   describeAml,
@@ -12,11 +12,11 @@ import {
   evaluate,
   namespaceLines,
   opsLine,
-} from "@/hw/aml";
+} from "@/hw/acpi/aml";
 import { eachDevice } from "@/hw/device";
-import { eventStats } from "@/hw/events";
+import { eventStats } from "@/hw/acpi/events";
 import { describeResource } from "@/hw/resource";
-import { describeBars, describePci, pciDevices } from "@/hw/pci";
+import { describeBars, describePci, pciDevices } from "@/hw/pci/pci";
 import { lsusb } from "@/usb/core";
 import { allDisks, findDisk, formatSize } from "@/block/disk";
 import type { Disk } from "@/block/disk";

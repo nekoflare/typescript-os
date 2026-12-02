@@ -11,11 +11,11 @@
 import { fbAttach } from "jsos:intrinsics";
 import { screenAttached } from "@/display";
 import { screen } from "@/fb";
-import { agentOfDevice } from "./agent";
-import { findDevice } from "./device";
-import { dmaChunk, dmaPages } from "./dma";
-import { fwCfg } from "./fwcfg";
-import { askNow, handle } from "./link";
+import { agentOfDevice } from "@/hw/agent";
+import { findDevice } from "@/hw/device";
+import { dmaChunk, dmaPages } from "@/hw/dma";
+import { fwCfg } from "@/hw/fwcfg";
+import { askNow, handle } from "@/hw/link";
 
 const XRGB8888 = 0x34325258; // "XR24"
 const CONFIG_BYTES = 28; // addr u64, fourcc, flags, width, height, stride
