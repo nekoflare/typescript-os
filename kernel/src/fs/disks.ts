@@ -21,11 +21,17 @@ export class DiskError extends Error {}
 
 /** What's on each, as far as it was looked for. */
 const found = new Map<string, Promise<Contents | null>>();
-/** Called when there's another disk, or one less, or other things on one; and when one is written. */
-let onNews: () => void = () => {};
+/** Who's told when there's another disk, or one less, or other things on one. */
+const listeners = new Set<() => void>();
+const onNews = (): void => {
+  for (const f of [...listeners]) f();
+};
+/** Called when one is written. */
 let onWrite: (name: string, disk: string) => void = () => {};
-export function whenDisks(f: () => void): void {
-  onNews = f;
+/** `f` is told when there's another disk, or one less, or other things on one, until what this returns is called. */
+export function whenDisks(f: () => void): () => void {
+  listeners.add(f);
+  return () => void listeners.delete(f);
 }
 export function whenWritten(f: (name: string, disk: string) => void): void {
   onWrite = f;

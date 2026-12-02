@@ -1,6 +1,6 @@
-// What's on the disks, as the desktop shows it: nothing of it is mounted by itself. Who's
-// logged on mounts it (a double click on its icon) on /mnt/NAME, as theirs, until they
-// unmount it or log off.
+// What's on the disks, as the desktop shows it: what the system didn't mount (the root,
+// and what /etc/fstab says). Who's logged on mounts it (a double click on its icon) on
+// /mnt/NAME, as theirs, until they unmount it or log off.
 import { print } from "jsos:intrinsics";
 import { create } from "zustand";
 import { Files, FsError } from "./fs/client";
@@ -14,7 +14,7 @@ const PLACE = "/mnt";
 const PATIENCE = 8000;
 const AGAIN = 250;
 
-/** What can be mounted, the root (which is) aside. */
+/** What can be mounted: what isn't, and what this session mounted. */
 export const useDrives = create<{ drives: Device[] }>()(() => ({ drives: [] }));
 /** The disk the root is on: what else there is on that is root's. */
 let systemDisk = "";
@@ -26,7 +26,7 @@ const system = new Files(ROOT);
 async function look(): Promise<void> {
   const all = await system.devices();
   systemDisk = all.find((d) => d.mounted === "/")?.disk ?? "";
-  useDrives.setState({ drives: all.filter((d) => d.type !== null && d.mounted !== "/") });
+  useDrives.setState({ drives: all.filter((d) => d.type !== null && (d.mounted === null || mine.has(d.name))) });
   // What was pulled out is nowhere any more.
   const pulled = [...mine].filter((name) => !all.some((d) => d.name === name));
   for (const name of pulled) mine.delete(name);

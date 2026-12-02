@@ -36,6 +36,7 @@ const FILES: readonly (readonly [string, number, string])[] = [
 /** And directories: path, permissions, owner. */
 const DIRECTORIES: readonly (readonly [string, number, number])[] = [
   ["/bin", 0o755, 0],
+  ["/boot", 0o755, 0],
   ["/etc/skel", 0o755, 0],
   ["/etc/skel/Desktop", 0o755, 0],
   ["/home", 0o755, 0],
@@ -152,6 +153,77 @@ export async function startFiles(b: Boot): Promise<FileServer> {
   return server;
 }
 
+/** A line of /etc/fstab: what (a disk as `root=` names one, or a filesystem's name), where, its type, its options. */
+export type TableEntry = { spec: string; file: string; type: string; options: string[] };
+/** /etc/fstab's lines, as getmntent reads them (spaces as \040). */
+export function parseTable(text: string): TableEntry[] {
+  const field = (f: string): string => f.replace(/\\([0-7]{3})/g, (_, o: string) => String.fromCharCode(parseInt(o, 8)));
+  const out: TableEntry[] = [];
+  for (const line of text.split("\n")) {
+    const f = line.replace(/#.*/, "").trim().split(/\s+/);
+    if (f.length < 3 || f[0] === "") continue;
+    out.push({ spec: field(f[0]), file: field(f[1]), type: f[2], options: (f[3] ?? "defaults").split(",").filter((o) => o !== "") });
+  }
+  return out;
+}
+/**
+ * Mounts what /etc/fstab says, as root, as the system starts: all but the root, swap and what's
+ * `noauto`. `disk` finds a disk as `root=` would name it (waiting for it, unless the entry is
+ * `nofail`), and says what's on it. Whatever can't be mounted is told of, and the rest is.
+ */
+export async function mountTable(
+  server: FileServer,
+  disk: (spec: string, wait: boolean) => Promise<{ name: string; type: string } | null>,
+  print: (s: string) => void,
+): Promise<void> {
+  const root = server.root;
+  let file: Vnode;
+  try {
+    file = await settle(() => resolve({ root, who: ROOT }, root, "/etc/fstab"));
+  } catch {
+    return;
+  }
+  if (!(file instanceof RegularFile)) return;
+  const node = file;
+  const bytes = new Uint8Array(Math.min(node.size, 1 << 16));
+  for (let done = 0; done < bytes.length; ) {
+    const n = await settle(() => node.read(bytes.subarray(done), done));
+    if (n === 0) break;
+    done += n;
+  }
+  for (const e of parseTable(new TextDecoder().decode(bytes))) {
+    if (e.file === "/" || e.type === "swap" || e.file === "none" || e.options.includes("noauto")) continue;
+    const say = (why: string): void => print(`filesystem: /etc/fstab: ${e.spec} on ${e.file}: ${why}`);
+    // What's in memory has no disk; what's on one is found as root= names it.
+    let source = e.spec;
+    let type = e.type;
+    if (!["tmpfs", "devfs", "fdescfs"].includes(type)) {
+      const found = await disk(e.spec, !e.options.includes("nofail"));
+      if (found === null) {
+        say("there's no such disk");
+        continue;
+      }
+      source = found.name;
+      if (type === "auto" || type === "msdos") type = found.type;
+    }
+    const options: Record<string, string> = {};
+    for (const o of e.options) {
+      const eq = o.indexOf("=");
+      if (eq >= 0) options[o.slice(0, eq)] = o.slice(eq + 1);
+      else if (o === "ro" || o === "nosuid" || o === "nodev") options[o] = "";
+    }
+    try {
+      await settle(() => {
+        const on = resolve({ root, who: ROOT }, root, e.file);
+        if (!(on instanceof Directory)) throw new Error("it isn't a directory");
+        server.mountOn(on, type, source, options);
+      });
+    } catch (err) {
+      say(err instanceof Error ? err.message : String(err));
+    }
+  }
+  await writeMountTable(server);
+}
 /** Says in /etc/mtab what's mounted, for programs (getmntent). */
 export async function writeMountTable(s: FileServer): Promise<void> {
   const escape = (t: string): string => t.replace(/[ \t\n\\]/g, (c) => `\\${c.charCodeAt(0).toString(8).padStart(3, "0")}`);

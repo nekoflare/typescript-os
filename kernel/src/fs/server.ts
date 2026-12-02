@@ -477,6 +477,10 @@ export class FileServer {
     if (who.uid !== 0) fail("EPERM");
     const on = this.place(root, at, path, who, true);
     if (!(on instanceof Directory)) return fail("ENOTDIR");
+    this.mountOn(on, type, source, options);
+  }
+  /** Mounts a filesystem of a type, on what `source` names (a disk; or nothing, for one in memory), on a directory. */
+  mountOn(on: Directory, type: string, source: string, options: Options): void {
     const { ro, nosuid, nodev, ...own } = options;
     const device = this.on.device?.(source) ?? null;
     if (device !== null && !source.startsWith("/dev/")) source = `/dev/${source}`;

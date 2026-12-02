@@ -459,14 +459,14 @@ define make_boot
 	printf '%s\n' 'label: dos' 'label-id: 0x$(DISK_ID)' "start=2048, size=$$(($(3) * 2048)), type=ef, bootable" \
 		$(if $(4),"start=$$(((1 + $(3)) * 2048))$(comma) size=$$(($(4) * 2048))$(comma) type=83") | sfdisk -q $(1)
 	mformat -i $(1)@@1M -F -T $$(($(3) * 2048)) -h 255 -s 63 -H 2048 -v TSOS_BOOT -N $(DISK_ID) ::
-	mmd -i $(1)@@1M ::/EFI ::/EFI/BOOT ::/boot ::/boot/limine
-	mcopy -i $(1)@@1M $(2) ::/boot/jsos.elf
-	mcopy -i $(1)@@1M limine.conf ::/boot/limine/limine.conf
+	mmd -i $(1)@@1M ::/EFI ::/EFI/BOOT ::/limine
+	mcopy -i $(1)@@1M $(2) ::/jsos.elf
+	mcopy -i $(1)@@1M limine.conf ::/limine/limine.conf
 	mcopy -i $(1)@@1M $(LIMINE_DIR)/$(EFI_LOADER) ::/EFI/BOOT/$(EFI_LOADER)
 $(if $(filter x86_64,$(ARCH)),$(call make_boot_bios,$(1)))
 endef
 define make_boot_bios
-	mcopy -i $(1)@@1M $(LIMINE_DIR)/limine-bios.sys ::/boot/limine/limine-bios.sys
+	mcopy -i $(1)@@1M $(LIMINE_DIR)/limine-bios.sys ::/limine/limine-bios.sys
 	$(LIMINE) bios-install --quiet $(1)
 endef
 
@@ -505,10 +505,11 @@ $(RUN_DISK): $(ROOTFS) | $(LIMINE) $(B)/jsos.elf
 	mv $@.new $@
 # The kernel and Limine in it are the newest there are.
 %.img.kernel: %.img $(B)/jsos.elf limine.conf $(LIMINE)
-	mcopy -o -i $<@@1M $(B)/jsos.elf ::/boot/jsos.elf
-	mcopy -o -i $<@@1M limine.conf ::/boot/limine/limine.conf
+	-mmd -i $<@@1M ::/limine 2>/dev/null
+	mcopy -o -i $<@@1M $(B)/jsos.elf ::/jsos.elf
+	mcopy -o -i $<@@1M limine.conf ::/limine/limine.conf
 	mcopy -o -i $<@@1M $(LIMINE_DIR)/$(EFI_LOADER) ::/EFI/BOOT/$(EFI_LOADER)
-	$(if $(filter x86_64,$(ARCH)),mcopy -o -i $<@@1M $(LIMINE_DIR)/limine-bios.sys ::/boot/limine/limine-bios.sys)
+	$(if $(filter x86_64,$(ARCH)),mcopy -o -i $<@@1M $(LIMINE_DIR)/limine-bios.sys ::/limine/limine-bios.sys)
 	$(if $(filter x86_64,$(ARCH)),$(LIMINE) bios-install --quiet $<)
 	@touch $@
 .PHONY: run-disk

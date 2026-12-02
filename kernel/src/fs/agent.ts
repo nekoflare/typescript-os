@@ -7,7 +7,7 @@
 import { imageFile, machineInfo, print, rawMemory, wallClock } from "jsos:intrinsics";
 import { deserialize } from "../clone";
 import { onPeer, postPeer } from "../globals";
-import { startFiles, writeMountTable } from "./boot";
+import { mountTable, startFiles, writeMountTable } from "./boot";
 import { codeOf } from "./errors";
 import { PAGE } from "./frames";
 import type { Supply } from "./frames";
@@ -52,21 +52,25 @@ function memory(userland: boolean): Uint8Array | Supply {
   if (block === undefined) throw new Error("no memory for files");
   return block.bytes;
 }
-/** How long the disk the root is on may take to be there (ms). */
+/** How long the disk the root is on may take to be there (ms), and those /etc/fstab names. */
 const ROOT_WAIT = 10000;
-/** The disk that `root` names, once it's there. */
-async function rootDisk(root: string): Promise<Awaited<ReturnType<typeof findDisk>>> {
-  const end = performance.now() + ROOT_WAIT;
+/** The disk that `root` (as root= says it) names, once it's there; or now, if it's not to be waited for. */
+async function rootDisk(root: string, wait = true): Promise<Awaited<ReturnType<typeof findDisk>>> {
+  const end = performance.now() + (wait ? ROOT_WAIT : 0);
   for (;;) {
     let wake: () => void = () => {};
     const news = new Promise<void>((resolve) => (wake = resolve));
-    whenDisks(wake);
-    const found = await findDisk(root);
-    const left = end - performance.now();
-    if (found !== null || left <= 0) return found;
-    const late = setTimeout(wake, left);
-    await news;
-    clearTimeout(late);
+    const stop = whenDisks(wake);
+    try {
+      const found = await findDisk(root);
+      const left = end - performance.now();
+      if (found !== null || left <= 0) return found;
+      const late = setTimeout(wake, left);
+      await news;
+      clearTimeout(late);
+    } finally {
+      stop();
+    }
   }
 }
 /** Starts, with the root on what `root` says. */
@@ -94,6 +98,8 @@ async function boot(root: string | null): Promise<void> {
   const disksChanged = (): void => server.setDisks(allDisks());
   whenDisks(disksChanged);
   disksChanged();
+  // What else is mounted as the system starts (the boot partition, on /boot).
+  await mountTable(server, rootDisk, print);
   attach({ agent: 0, who: null });
   const early = waiting!;
   waiting = null;

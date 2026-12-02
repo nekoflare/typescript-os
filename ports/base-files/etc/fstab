@@ -1,0 +1,7 @@
+# What's mounted as the system starts, besides the root (which root= on the
+# kernel's command line names): the boot partition, with Limine and the kernel,
+# on /boot. This is the image's: its disk's ID is 54534f53, so the first
+# partition is PARTUUID=54534f53-01. An installed system has its own.
+#
+# what                where   type    options         dump    pass
+PARTUUID=54534f53-01  /boot   vfat    defaults        0       2
