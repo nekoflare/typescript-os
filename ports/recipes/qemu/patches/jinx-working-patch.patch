@@ -1,0 +1,54 @@
+diff --git qemu-clean/block/file-posix.c qemu-workdir/block/file-posix.c
+index 90c086f..47fe933 100644
+--- qemu-clean/block/file-posix.c
++++ qemu-workdir/block/file-posix.c
+@@ -2111,7 +2111,7 @@ static int handle_aiocb_write_zeroes_unmap(void *opaque)
+ }
+ 
+ #ifndef HAVE_COPY_FILE_RANGE
+-#if !defined(EMSCRIPTEN) && !defined(__GNU__)
++#if !defined(EMSCRIPTEN) && !defined(__GNU__) && !defined(__tsos__)
+ static
+ #endif
+ ssize_t copy_file_range(int in_fd, off_t *in_off, int out_fd,
+diff --git qemu-clean/chardev/char-serial.c qemu-workdir/chardev/char-serial.c
+index 0c73baf..87d2d5b 100644
+--- qemu-clean/chardev/char-serial.c
++++ qemu-workdir/chardev/char-serial.c
+@@ -56,7 +56,7 @@ static bool serial_chr_open(Chardev *chr, ChardevBackend *backend, Error **errp)
+ 
+ #elif defined(__linux__) || defined(__sun__) || defined(__FreeBSD__)      \
+     || defined(__NetBSD__) || defined(__OpenBSD__) || defined(__DragonFly__) \
+-    || defined(__GLIBC__) || defined(__APPLE__)
++    || (defined(__GLIBC__) && !defined(__tsos__)) || defined(__APPLE__)
+ 
+ static void tty_serial_init(int fd, int speed,
+                             int parity, int data_bits, int stop_bits)
+diff --git qemu-clean/configure qemu-workdir/configure
+index 6ddfe4b..7b61997 100755
+--- qemu-clean/configure
++++ qemu-workdir/configure
+@@ -348,7 +348,9 @@ int main(void) { return 0; }
+ EOF
+ }
+ 
+-if check_define __linux__ ; then
++if check_define __tsos__ ; then
++  host_os=tsos
++elif check_define __linux__ ; then
+   host_os=linux
+ elif check_define _WIN32 ; then
+   host_os=windows
+diff --git qemu-clean/include/qemu/osdep.h qemu-workdir/include/qemu/osdep.h
+index 1ec5b42..ec62ea3 100644
+--- qemu-clean/include/qemu/osdep.h
++++ qemu-workdir/include/qemu/osdep.h
+@@ -545,7 +545,7 @@ int qemu_shm_alloc(size_t size, Error **errp);
+ #else
+ #if defined(__linux__) || defined(__sun__) || defined(__FreeBSD__)   \
+     || defined(__NetBSD__) || defined(__OpenBSD__) || defined(__DragonFly__) \
+-    || defined(__GLIBC__) || defined(__APPLE__)
++    || (defined(__GLIBC__) && !defined(__tsos__)) || defined(__APPLE__)
+ #define HAVE_CHARDEV_SERIAL 1
+ #endif
+ #if defined(__linux__) || defined(__FreeBSD__) \

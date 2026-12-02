@@ -47,6 +47,15 @@ libraries are ports like others (`wayland`, without its server's side, and
 `gtk3-icon-browser`) and Weston's demo clients and terminal (`weston`, which
 is not a compositor here).
 
+OpenGL, OpenGL ES and EGL are Mesa's (`mesa`: llvmpipe and softpipe, which
+draw with the CPU, LLVM compiling llvmpipe's shaders; lavapipe for Vulkan),
+behind `libglvnd`'s `libOpenGL` and `libEGL`. Mesa runs as on GNU/Hurd, with
+DRI and no KMS, and its Wayland platform needs no `libwayland-server`. Meson
+asks `build-support/cross-llvm-config` about the sysroot's LLVM (`llvm-libs`,
+only the native target's code generator). SDL 3 (`sdl3`, and `sdl2-compat`)
+uses Wayland and OSS; Taisei (`taisei`) and QEMU (`qemu`: TCG only, GTK's,
+SDL's and VNC's displays) are its users.
+
 `oss` is Open Sound System's `<sys/soundcard.h>` and `ossplay`: the devices are the
 kernel's (`ABI.md`), and its mixers' programs aren't there, as volumes are the
 desktop's. `util-tsos/` has the sources of what's TypeScriptOS's own: `mount` and

@@ -1,0 +1,51 @@
+#! /bin/sh
+
+version=11.1.4
+revision=1
+tarball_url="https://download.qemu.org/qemu-${version}.tar.xz"
+tarball_blake2b="1a028a2b616fcebec0b9835071624b5305327ddaa4b04ee6e73bcdc970bf428987d5f8af2070b97698e9c6e6eacfd189652d235c7d0b10528cc7e4d42b820037"
+imagedeps="build-essential python3-venv python3-qemu-qmp python3-wheel python3-pip libglib2.0-dev python3-sphinx python3-sphinx-rtd-theme"
+hostdeps="gcc pkg-config"
+deps="core-libs sdl2-compat gtk3 glib2 ncurses pixman libjpeg-turbo libpng zlib bzip2 zstd cairo gdk-pixbuf libxkbcommon libtasn1 curl"
+
+early_prepare() {
+    meson subprojects download
+}
+
+# System emulation by TCG alone (no accelerator), of the machines TypeScriptOS
+# itself runs on and 32-bit x86; GTK's and SDL's windows, and slirp's network.
+configure() {
+    cp -rp "${source_dir}"/* ./
+
+        CFLAGS="${TARGET_CFLAGS}" \
+        LDFLAGS="${TARGET_LDFLAGS}" \
+    ./configure \
+        -Db_colorout=always \
+        -Ddtc:werror=false \
+        --enable-docs \
+        --cross-prefix=${OS_TRIPLET}- \
+        --host=${OS_TRIPLET} \
+        --prefix=${prefix} \
+        --target-list=x86_64-softmmu,i386-softmmu,aarch64-softmmu,riscv64-softmmu \
+        --enable-tcg \
+        --disable-kvm \
+        --with-coroutine=sigaltstack \
+        --enable-slirp \
+        --disable-tpm
+}
+
+build() {
+    cd build
+
+    meson compile --verbose -j${parallelism}
+}
+
+package() {
+    cd build
+
+    DESTDIR="${dest_dir}" meson install --no-rebuild
+
+    rm -f "${dest_dir}${prefix}"/share/man/man8/qemu-pr-helper.8
+
+    post_package_strip
+}

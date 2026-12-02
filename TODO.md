@@ -241,6 +241,7 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 - [ ] No repository to download packages from: systems have the one their image brought (`/usr/share/tsos/repository`). The kernel's package (`tsos-kernel`) is version 0.0git whatever kernel it has, so XBPS takes no other for newer
 - [ ] The installer makes no partitions on a disk it doesn't erase whole, nor resizes any: a partition is taken as it is, with its disk's EFI system partition as `/boot`. Nothing for BIOS on a GPT disk (a BIOS boot partition). It installs what the running system has, and the accounts are root and user
 - [ ] Programs' OpenGL, GLES and Vulkan are drawn by the CPU, the one CPU programs have (llvmpipe, lavapipe): no GPU drivers, no dmabuf. Nothing loads lavapipe (no Vulkan loader)
+- [ ] QEMU emulates with TCG alone: no accelerator, for now. No host serial ports for it (nor modem lines' ioctls)
 - [ ] git is without what's in Perl, Tcl or Rust (git-send-email, git-svn, gitk), Python without Tk (tkinter, IDLE) and pip
 - [ ] os-test: basic 1040 of 1190 (most of the rest are glibc's mathematics, off in the last digit or without errno, and what's optional), limits 102 of 126 (the rest of those is optional), signal 31 of 32 (one has no expected result)
 - [ ] Users: one session at a time (no switching between several); nothing is kept between users who aren't root (one can use all that isn't root's); no `sudo`, PAM or utmp; supplementary groups up to 64; the network knows no users
