@@ -1343,6 +1343,7 @@ jsval jsos_own_property_keys(jsval v, int which) {
       if (!all && !(prop_attrs(v, i) & JSOS_ATTR_ENUMERABLE)) continue;
       jsval key = prop_key(v, i);
       if (js_is_symbol(key) != symbols) continue;
+      if (symbols && (js_as_cell(key)->flags & JSOS_CELL_PRIVATE)) continue;
       elem_put(out, n++, key);
       uint32_t idx;
       if (symbols || !array_index(key, &idx)) continue;
@@ -1541,6 +1542,93 @@ int jsos_test_integrity(jsval o, int frozen) {
     if (frozen && r.kind == DATA && (attrs & JSOS_ATTR_WRITABLE)) return 0;
   }
   return 1;
+}
+
+// ---------------------------------------------------------------- private names
+//
+// A class's private names (`#x`) are symbols marked JSOS_CELL_PRIVATE, one
+// per evaluation of the class, kept among an object's properties but never
+// listed as its keys (jsos_own_property_keys). Only private fields are kept
+// per object, and a brand (also a private name, the description the class's
+// name) for a class with private methods or accessors, whose functions are
+// the class's. Their lookups are own and ignore attributes: freezing an
+// object or making it not extensible doesn't change them.
+
+jsval jsos_private_name(jsval description) {
+  jsval s = jsos_symbol_new(description);
+  js_as_cell(s)->flags |= JSOS_CELL_PRIVATE;
+  return s;
+}
+
+static int64_t private_find(jsval o, jsval name) { return js_is_object(o) ? find_key(o, name) : -1; }
+
+static void private_add(jsval o, jsval name, jsval v) {
+  uint16_t f = js_as_cell(o)->flags;
+  js_as_cell(o)->flags = f & ~(uint16_t)JSOS_CELL_NOT_EXTENSIBLE;
+  add_prop(o, name, v, JSOS_ATTR_WRITABLE);
+  js_as_cell(o)->flags |= f & JSOS_CELL_NOT_EXTENSIBLE;
+}
+
+static jsval private_description(jsval name) { return jsos_cell_values(js_as_cell(name))[0]; }
+
+jsval jsos_private_get(jsval o, jsval name) {
+  if (js_is_nullish(o)) nullish_error("read", "reading", o, private_description(name));
+  int64_t i = private_find(o, name);
+  if (i < 0)
+    jsos_throw_with("TypeError: Cannot read private member ", private_description(name),
+                    " from an object whose class did not declare it");
+  return prop_value(o, (uint64_t)i);
+}
+
+void jsos_private_set(jsval o, jsval name, jsval v) {
+  if (js_is_nullish(o)) nullish_error("set", "setting", o, private_description(name));
+  int64_t i = private_find(o, name);
+  if (i < 0)
+    jsos_throw_with("TypeError: Cannot write private member ", private_description(name),
+                    " to an object whose class did not declare it");
+  set_prop_value(o, (uint64_t)i, v);
+}
+
+// A field's initialisation (`this` is an object: a class's instance).
+void jsos_private_define(jsval o, jsval name, jsval v) {
+  if (private_find(o, name) >= 0)
+    jsos_throw_with("TypeError: Cannot initialize ", private_description(name), " twice on the same object");
+  private_add(o, name, v);
+}
+
+void jsos_private_brand_add(jsval o, jsval brand) {
+  if (private_find(o, brand) >= 0)
+    jsos_throw_with("TypeError: Cannot initialize private methods of class ", private_description(brand),
+                    " twice on the same object");
+  private_add(o, brand, JS_TRUE);
+}
+
+// Before a private method or accessor of an instance is used: V8 names the
+// class where it would name the member.
+void jsos_private_brand_check(jsval o, jsval brand) {
+  if (js_is_nullish(o)) nullish_error("read", "reading", o, private_description(brand));
+  if (private_find(o, brand) < 0)
+    jsos_throw_with("TypeError: Receiver must be an instance of class ", private_description(brand), "");
+}
+
+// A static private method or accessor: only the class itself has it.
+void jsos_private_static_check(jsval o, jsval cls, jsval class_name) {
+  if (o != cls) jsos_throw_with("TypeError: Receiver must be class ", class_name, "");
+}
+
+// `#x in o`: `name` a field's private name or a brand, or for a static
+// method the class (compared with o); `what` names it in the TypeError.
+jsval jsos_private_in(jsval name, jsval o, jsval what) {
+  if (!js_is_object(o)) {
+    size_t n = msg_append(0, "TypeError: Cannot use 'in' operator to search for '");
+    n = msg_append_string(n, what);
+    n = msg_append(n, "' in ");
+    n = msg_append_string(n, jsos_describe(o));
+    msg_buf[n] = 0;
+    jsos_throw_message(msg_buf);
+  }
+  if (js_is_object(name)) return o == name ? JS_TRUE : JS_FALSE;
+  return private_find(o, name) >= 0 ? JS_TRUE : JS_FALSE;
 }
 
 // TODO: walk the prototype chain, and skip keys deleted during the loop.

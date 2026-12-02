@@ -47,6 +47,9 @@ enum jsos_cell_flags {
   // must go through jsos_gc_barrier, which puts it there (gc.c,
   // "generations"). Keep in sync with compiler/src/fastpath.rs.
   JSOS_CELL_OLD = 32,
+  // A symbol that is a class's private name (`#x`) or brand (object.c,
+  // "private names"): never among an object's keys.
+  JSOS_CELL_PRIVATE = 64,
 };
 
 // Every cell starts with this header. Heap cells are 16-byte aligned.

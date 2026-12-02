@@ -1,0 +1,45 @@
+3
+6
+12
+10
+2
+static Counter
+true,true,true,false,false
+false,false,false,true,true
+false,false,false,false,false
+{}
+0 0 0
+{}
+TypeError: Cannot read private member #x from an object whose class did not declare it
+TypeError: Cannot write private member #x to an object whose class did not declare it
+TypeError: Receiver must be an instance of class A
+TypeError: Receiver must be an instance of class A
+TypeError: Receiver must be an instance of class A
+TypeError: Cannot read private member #x from an object whose class did not declare it
+TypeError: Receiver must be an instance of class A
+#sm
+TypeError: Receiver must be class A
+TypeError: '#s' was defined without a getter
+TypeError: '#g' was defined without a setter
+TypeError: Private method '#sm' is not writable
+2
+TypeError: '#sg' was defined without a setter
+TypeError: Cannot use 'in' operator to search for '#x' in 1
+#m
+undefined
+TypeError: Cannot read properties of null (reading '#x')
+TypeError: Cannot read private member #x from an object whose class did not declare it
+undefined
+TypeError: Receiver must be an instance of class A
+8
+TypeError: o[#x] is not a function
+TypeError: o.a[#x] is not a function
+TypeError: Receiver must be an instance of class anonymous
+1
+TypeError: Cannot read private member #v from an object whose class did not declare it
+stamped
+TypeError: Cannot initialize #stamp twice on the same object
+TypeError: Cannot initialize private methods of class Branded twice on the same object
+inner,outer m,outer m
+pq
+#f,#g

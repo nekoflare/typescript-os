@@ -24,7 +24,7 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 - [ ] `Array.prototype`: copyWithin/toSorted/toReversed/toSpliced/with/... (not written yet); species constructors
 - [ ] Assigning to or deleting `super.x` (compile error), `super` in object literal methods (compile error), `new.target` expressions (only derived constructors have it, internally)
 - [ ] Extending String/Number/Boolean (no wrapper objects) or Function (no eval); native parents only get the subclass prototype after they've built the object, so a native constructor can't see newTarget otherwise
-- [ ] Private members (`#x`, `#m()`, `#x in o`), static blocks, `accessor` fields, computed field names (compile errors now)
+- [ ] Static blocks, `accessor` fields, computed field names (compile errors now)
 - [ ] A class constructor returning a primitive other than undefined should throw; it is ignored
 - [ ] `WeakMap`/`WeakSet` hold their keys strongly (no ephemerons in the GC yet)
 - [ ] A Map/Set iterator abandoned before its end keeps that map from compacting deleted entries (it only grows)
@@ -324,7 +324,7 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 - [ ] The IWAD is in the kernel's .rodata: if anything in the engine writes into a lump it faults (nothing should)
 - [ ] No sound or music (there's an audio stack now, `aud/stream.ts`, but upstream's mixer and OPL music driver, `launcher/win32Audio.ts`, `oplMusicDriver.ts`, weren't ported to it)
 - [ ] Missing from upstream's host or not wired: demos on the title screen, save/load, the options menu's sliders and toggles (drawn, do nothing), screen size/detail, messages on the HUD ("Picked up a clip"), cheats, mouse turning (no pointer lock), the death view turning to the killer, the automap's zoom/follow keys
-- [ ] `Object.freeze` is an identity function in the engine's `jsos.ts`, and `Math.tan` a constant: the runtime has both now. Private `#names` are renamed, until jsosc has them
+- [ ] `Object.freeze` is an identity function in the engine's `jsos.ts`, and `Math.tan` a constant: the runtime has both now. Private `#names` are renamed (`_x`), though jsosc has them now
 - [ ] Freedoom (BSD) would be a freer IWAD; untried: the engine targets DOOM1.WAD, and its renderer keeps vanilla's limits, which some Freedoom levels may exceed
 - [ ] Held keys are cleared only by key-up: if the window loses focus with a key down, it stays down until pressed again
 

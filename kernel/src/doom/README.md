@@ -15,7 +15,7 @@ kernel's (`kernel/wads/doom1.wad`, embedded by `platform/wad.c`, read with the `
 Mechanically, in every file:
 
 - imports drop their `.ts` extensions (TypeScriptOS's tsc has no `allowImportingTsExtensions`)
-- private names (`#x`) are `_x`: jsosc doesn't compile private members yet
+- private names (`#x`) are `_x`, from before jsosc compiled private members
 - `Object.freeze(...)` is `freeze(...)` from `./jsos.ts`, which returns its argument: TypeScriptOS has no
   `Object.freeze` yet, and the engine freezes only to catch its own mistakes
 - `Number.MAX_SAFE_INTEGER`/`MIN_SAFE_INTEGER`/`POSITIVE_INFINITY` are literals (not in TypeScriptOS's `Number` yet)

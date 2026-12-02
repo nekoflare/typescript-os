@@ -322,6 +322,14 @@ const RUNTIME_DECLS: &[&str] = &[
     "declare i64 @jsos_global_get(i64, ptr)",
     "declare i64 @jsos_global_typeof(i64)",
     "declare void @jsos_global_set(i64, i64, ptr)",
+    "declare i64 @jsos_private_name(i64)",
+    "declare i64 @jsos_private_get(i64, i64)",
+    "declare void @jsos_private_set(i64, i64, i64)",
+    "declare void @jsos_private_define(i64, i64, i64)",
+    "declare void @jsos_private_brand_add(i64, i64)",
+    "declare void @jsos_private_brand_check(i64, i64)",
+    "declare void @jsos_private_static_check(i64, i64, i64)",
+    "declare i64 @jsos_private_in(i64, i64, i64)",
 ];
 
 /// Built-in globals, read from `@jsos_global_<name>` (runtime/src/builtins.c)
@@ -384,6 +392,10 @@ struct FnSrc<'b, 'a> {
     /// `HOME_PROTO` (class methods, constructors, instance fields) or
     /// `HOME_CLASS` (static methods and fields). Arrows use their parent's.
     home: Option<&'static str>,
+    /// A class's instance initialiser that adds the class's brand
+    /// (`BRAND`) to `this` before its fields: the class has private
+    /// methods or accessors.
+    brand: bool,
 }
 
 /// Hidden bindings in a class's scope: its prototype and the class itself
@@ -394,6 +406,34 @@ const HOME_CLASS: &str = "%class";
 /// itself (whose [[Prototype]] super() constructs).
 const NEW_TARGET: &str = "new.target";
 const ACTIVE_FN: &str = "%fn";
+/// A hidden binding in the scope of a class with private methods or
+/// accessors: its brand (a private name), which its instances get.
+const BRAND: &str = "%brand";
+
+/// The hidden bindings a class declares for its private name `#x` (each
+/// where its kind of member has it): the private name of a field, a
+/// method itself, an accessor's getter and setter, and what a method or
+/// accessor is checked against (`BRAND`'s value, or the class for a
+/// static one).
+fn private_bindings(name: &str) -> [String; 4] {
+    [name.to_string(), format!("get {name}"), format!("set {name}"), format!("{name} brand")]
+}
+
+/// What a class's private name `#x` is, at compile time (`Compiler::privates`).
+#[derive(Clone)]
+struct Private {
+    kind: PrivateKind,
+    is_static: bool,
+    /// The class's name as V8's messages have it ("anonymous").
+    class_name: String,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum PrivateKind {
+    Field,
+    Method,
+    Accessor { get: bool, set: bool },
+}
 
 impl<'b, 'a> FnSrc<'b, 'a> {
     fn function(f: &'b Function<'a>, method: bool) -> Self {
@@ -411,6 +451,7 @@ impl<'b, 'a> FnSrc<'b, 'a> {
             class: false,
             derived: false,
             home: None,
+            brand: false,
         }
     }
 
@@ -430,6 +471,7 @@ impl<'b, 'a> FnSrc<'b, 'a> {
             class: true,
             derived,
             home: Some(HOME_PROTO),
+            brand: false,
         }
     }
 
@@ -448,6 +490,7 @@ impl<'b, 'a> FnSrc<'b, 'a> {
             class: false,
             derived: false,
             home: Some(home),
+            brand: false,
         }
     }
 
@@ -474,6 +517,7 @@ impl<'b, 'a> FnSrc<'b, 'a> {
             class: false,
             derived: false,
             home: None,
+            brand: false,
         }
     }
 
@@ -535,9 +579,24 @@ fn free_names(f: &FnSrc) -> BTreeSet<String> {
             walk::walk_function(self, it, flags);
             self.depth -= 1;
         }
+        // A private name's bindings (whichever its class has).
+        fn visit_private_identifier(&mut self, it: &PrivateIdentifier<'a>) {
+            self.names.extend(private_bindings(&format!("#{}", it.name)));
+        }
     }
     let mut v = Names { names: BTreeSet::new(), arrow: f.arrow, depth: 0 };
     f.visit(&mut v);
+    if let Some(FnBody::Fields(fields)) = &f.body {
+        // Private fields are defined with their names' bindings.
+        for f in fields {
+            if let PropertyKey::PrivateIdentifier(id) = &f.key {
+                v.visit_private_identifier(id);
+            }
+        }
+    }
+    if f.brand {
+        v.names.insert(BRAND.into());
+    }
     v.names
 }
 
@@ -630,6 +689,8 @@ enum Place<'p> {
     Var(&'p str, Span),
     /// `computed`: `o[k]` rather than `o.name`.
     Member { obj: String, key: String, computed: bool },
+    /// `o.#x`.
+    Private { obj: String, name: String },
 }
 
 /// How a call to a binding can skip the generic path.
@@ -1131,6 +1192,8 @@ pub struct Compiler<'s> {
     /// The classes and functions being compiled, outermost first: what a
     /// function's name is qualified with in the debug information.
     debug_names: Vec<String>,
+    /// The private names of the classes being compiled, innermost last.
+    privates: Vec<HashMap<String, Private>>,
 }
 
 /// What compiling a module gives besides its IR: its interface, and the
@@ -1173,6 +1236,7 @@ impl<'s> Compiler<'s> {
             dep_interfaces: HashMap::new(),
             debug: None,
             debug_names: Vec::new(),
+            privates: Vec::new(),
             hot: None,
         }
     }
@@ -1955,8 +2019,23 @@ impl<'s> Compiler<'s> {
                     }
                 }
                 Some(FnBody::Fields(fields)) => {
+                    // The brand first (private methods and accessors), then
                     // CreateDataPropertyOrThrow on `this`, in order.
+                    if src.brand {
+                        let brand = self.private_binding(&mut cx, BRAND);
+                        cx.fb.emit(&format!("call void @jsos_private_brand_add(i64 %this, i64 {brand})"));
+                    }
                     for f in fields {
+                        if let PropertyKey::PrivateIdentifier(id) = &f.key {
+                            let name = format!("#{}", id.name);
+                            let v = match &f.value {
+                                Some(e) => self.expr_named(&mut cx, e, &name)?,
+                                None => c(UNDEFINED),
+                            };
+                            let key = self.private_binding(&mut cx, &name);
+                            cx.fb.emit(&format!("call void @jsos_private_define(i64 %this, i64 {key}, i64 {v})"));
+                            continue;
+                        }
                         let (key, units) = self.prop_key(&mut cx, &f.key)?;
                         let name = units.as_deref().map(String::from_utf16_lossy).unwrap_or_default();
                         let v = match &f.value {
@@ -3851,6 +3930,16 @@ impl<'s> Compiler<'s> {
                 self.member_get(cx, m)?
             }
             Expression::ChainExpression(ch) => self.chain(cx, ch)?,
+            Expression::PrivateInExpression(p) => {
+                let name = format!("#{}", p.left.name);
+                let o = self.expr(cx, &p.right)?;
+                let what = self.name_const(cx, &name);
+                let key = match self.private(&name).kind {
+                    PrivateKind::Field => self.private_binding(cx, &name),
+                    _ => self.private_binding(cx, &format!("{name} brand")),
+                };
+                cx.fb.value(&format!("call i64 @jsos_private_in(i64 {key}, i64 {o}, i64 {what})"))
+            }
             Expression::ObjectExpression(o) => self.object_literal(cx, o)?,
             Expression::ArrayExpression(a) => self.array_literal(cx, a)?,
             Expression::SequenceExpression(s) => {
@@ -3944,7 +4033,7 @@ impl<'s> Compiler<'s> {
                 let value = if a.operator == AssignmentOperator::Assign {
                     match &place {
                         Place::Var(name, _) => self.expr_named(cx, &a.right, name)?,
-                        Place::Member { .. } => self.expr(cx, &a.right)?,
+                        Place::Member { .. } | Place::Private { .. } => self.expr(cx, &a.right)?,
                     }
                 } else {
                     let op = a.operator.to_binary_operator().and_then(binary_op).ok_or_else(|| {
@@ -4141,7 +4230,7 @@ impl<'s> Compiler<'s> {
         cx.fb.block(&rhs_l);
         let v = match place {
             Place::Var(name, _) => self.expr_named(cx, right, name)?,
-            Place::Member { .. } => self.expr(cx, right)?,
+            Place::Member { .. } | Place::Private { .. } => self.expr(cx, right)?,
         };
         self.store_place(cx, place, &v)?;
         cx.fb.emit(&format!("store i64 {v}, ptr {slot}"));
@@ -4173,6 +4262,7 @@ impl<'s> Compiler<'s> {
                 }
                 k => format!("{}[{}]", self.callee_source(&m.object), source(k.span())),
             },
+            Expression::PrivateFieldExpression(m) => format!("{}[#{}]", self.callee_source(&m.object), m.field.name),
             e => source(e.span()),
         }
     }
@@ -4200,6 +4290,10 @@ impl<'s> Compiler<'s> {
     fn member_get(&mut self, cx: &mut FnCtx, m: &MemberExpression) -> Result<String> {
         if let Some((v, _)) = self.super_member(cx, m)? {
             return Ok(v);
+        }
+        if let MemberExpression::PrivateFieldExpression(p) = m {
+            let obj = self.private_object(cx, p)?;
+            return Ok(self.private_get(cx, &obj, &format!("#{}", p.field.name)));
         }
         let (obj, key) = self.member_parts(cx, m)?;
         Ok(match m {
@@ -4231,6 +4325,11 @@ impl<'s> Compiler<'s> {
                 let m = callee.as_member_expression().unwrap();
                 match self.super_member(cx, m)? {
                     Some(r) => r,
+                    None if matches!(m, MemberExpression::PrivateFieldExpression(_)) => {
+                        let MemberExpression::PrivateFieldExpression(p) = m else { unreachable!() };
+                        let obj = self.private_object(cx, p)?;
+                        (self.private_get(cx, &obj, &format!("#{}", p.field.name)), obj)
+                    }
                     None => {
                         let (obj, key) = self.member_parts(cx, m)?;
                         let f = match m {
@@ -4391,6 +4490,10 @@ impl<'s> Compiler<'s> {
     }
 
     fn member_place<'p>(&mut self, cx: &mut FnCtx, m: &MemberExpression) -> Result<Place<'p>> {
+        if let MemberExpression::PrivateFieldExpression(p) = m {
+            let obj = self.private_object(cx, p)?;
+            return Ok(Place::Private { obj, name: format!("#{}", p.field.name) });
+        }
         let (obj, key) = self.member_parts(cx, m)?;
         Ok(Place::Member { obj, key, computed: matches!(m, MemberExpression::ComputedMemberExpression(_)) })
     }
@@ -4412,6 +4515,7 @@ impl<'s> Compiler<'s> {
             Place::Var(name, span) => self.load_ident(cx, name, *span),
             Place::Member { obj, key, computed: false } => Ok(self.get_named(cx, obj, key)),
             Place::Member { obj, key, computed: true } => Ok(cx.fb.value(&format!("call i64 {}(i64 {obj}, i64 {key})", get_fn(true)))),
+            Place::Private { obj, name } => Ok(self.private_get(cx, obj, name)),
         }
     }
 
@@ -4425,6 +4529,10 @@ impl<'s> Compiler<'s> {
             }
             Place::Member { obj, key, computed: true } => {
                 cx.fb.emit(&format!("call void @jsos.set_elem(i64 {obj}, i64 {key}, i64 {v})"));
+                Ok(())
+            }
+            Place::Private { obj, name } => {
+                self.private_set(cx, obj, name, v);
                 Ok(())
             }
         }
@@ -4556,7 +4664,88 @@ impl<'s> Compiler<'s> {
         })
     }
 
-    /// ClassDefinitionEvaluation (no private members or static blocks yet).
+    /// What the private name `name` (`#x`) is here: the innermost class's
+    /// that declares it (oxc_semantic rejects names no class declares).
+    fn private(&self, name: &str) -> Private {
+        self.privates.iter().rev().find_map(|p| p.get(name)).cloned().expect("undeclared private name")
+    }
+
+    /// The value of a class's hidden binding for a private name (`private_bindings`).
+    fn private_binding(&mut self, cx: &mut FnCtx, name: &str) -> String {
+        let b = cx.lookup(name).cloned().expect("a private name's binding");
+        read_binding(&mut cx.fb, &b)
+    }
+
+    /// The object of `o.#x` or `o?.#x`.
+    fn private_object(&mut self, cx: &mut FnCtx, p: &PrivateFieldExpression) -> Result<String> {
+        let obj = self.expr(cx, &p.object)?;
+        if p.optional {
+            self.optional_check(cx, &obj, p.span)?;
+        }
+        Ok(obj)
+    }
+
+    /// That `obj` has private method or accessor `name`: it's branded by
+    /// the class, or it's the class for a static one.
+    fn private_check(&mut self, cx: &mut FnCtx, obj: &str, name: &str, private: &Private) {
+        let brand = self.private_binding(cx, &format!("{name} brand"));
+        if private.is_static {
+            let class_name = self.name_const(cx, &private.class_name);
+            cx.fb.emit(&format!("call void @jsos_private_static_check(i64 {obj}, i64 {brand}, i64 {class_name})"));
+        } else {
+            cx.fb.emit(&format!("call void @jsos_private_brand_check(i64 {obj}, i64 {brand})"));
+        }
+    }
+
+    /// `obj.#x`.
+    fn private_get(&mut self, cx: &mut FnCtx, obj: &str, name: &str) -> String {
+        let private = self.private(name);
+        match private.kind {
+            PrivateKind::Field => {
+                let key = self.private_binding(cx, name);
+                cx.fb.value(&format!("call i64 @jsos_private_get(i64 {obj}, i64 {key})"))
+            }
+            PrivateKind::Method => {
+                self.private_check(cx, obj, name, &private);
+                self.private_binding(cx, name)
+            }
+            PrivateKind::Accessor { get, .. } => {
+                self.private_check(cx, obj, name, &private);
+                if !get {
+                    self.throw_message(cx, &format!("TypeError: '{name}' was defined without a getter"));
+                    return c(UNDEFINED);
+                }
+                let getter = self.private_binding(cx, &format!("get {name}"));
+                cx.fb.value(&format!("call i64 @jsos_call(i64 {getter}, i64 {obj}, i64 0, ptr null)"))
+            }
+        }
+    }
+
+    /// `obj.#x = v`.
+    fn private_set(&mut self, cx: &mut FnCtx, obj: &str, name: &str, v: &str) {
+        let private = self.private(name);
+        match private.kind {
+            PrivateKind::Field => {
+                let key = self.private_binding(cx, name);
+                cx.fb.emit(&format!("call void @jsos_private_set(i64 {obj}, i64 {key}, i64 {v})"));
+            }
+            PrivateKind::Method => {
+                self.private_check(cx, obj, name, &private);
+                self.throw_message(cx, &format!("TypeError: Private method '{name}' is not writable"));
+            }
+            PrivateKind::Accessor { set, .. } => {
+                self.private_check(cx, obj, name, &private);
+                if !set {
+                    return self.throw_message(cx, &format!("TypeError: '{name}' was defined without a setter"));
+                }
+                let setter = self.private_binding(cx, &format!("set {name}"));
+                let (argc, argv) = self.argv(cx, &[v.to_string()]);
+                cx.fb.emit(&format!("call i64 @jsos_call(i64 {setter}, i64 {obj}, i64 {argc}, ptr {argv})"));
+            }
+        }
+    }
+
+    /// ClassDefinitionEvaluation (no static blocks yet).
     fn class(&mut self, cx: &mut FnCtx, class: &Class, name: &str) -> Result<String> {
         self.debug_names.push(if name.is_empty() { "<class>".into() } else { name.to_string() });
         let r = self.class_eval(cx, class, name);
@@ -4568,19 +4757,35 @@ impl<'s> Compiler<'s> {
         let mut ctor = None;
         let mut fields = Vec::new();
         let mut static_fields = Vec::new();
+        let mut privates: HashMap<String, Private> = HashMap::new();
+        let class_name = class.id.as_ref().map_or("anonymous".to_string(), |id| id.name.to_string());
         for el in &class.body.body {
             match el {
                 ClassElement::MethodDefinition(m) if m.kind == MethodDefinitionKind::Constructor => ctor = Some(&*m.value),
                 ClassElement::MethodDefinition(m) if m.r#type == MethodDefinitionType::TSAbstractMethodDefinition => {}
-                ClassElement::MethodDefinition(_) => {}
+                ClassElement::MethodDefinition(m) => {
+                    let PropertyKey::PrivateIdentifier(id) = &m.key else { continue };
+                    let (get, set) = (m.kind == MethodDefinitionKind::Get, m.kind == MethodDefinitionKind::Set);
+                    let p = privates.entry(format!("#{}", id.name)).or_insert(Private {
+                        kind: if get || set { PrivateKind::Accessor { get: false, set: false } } else { PrivateKind::Method },
+                        is_static: m.r#static,
+                        class_name: class_name.clone(),
+                    });
+                    if let PrivateKind::Accessor { get: g, set: s } = &mut p.kind {
+                        *g |= get;
+                        *s |= set;
+                    }
+                }
                 ClassElement::PropertyDefinition(p) => {
                     if p.r#type == PropertyDefinitionType::TSAbstractPropertyDefinition || p.declare {
                         continue;
                     }
                     if let PropertyKey::PrivateIdentifier(id) = &p.key {
-                        return err(id.span, "private class members are not supported yet");
-                    }
-                    if static_key(&p.key).is_none() && !matches!(p.key, PropertyKey::StaticNumericLiteral(_)) {
+                        privates.insert(
+                            format!("#{}", id.name),
+                            Private { kind: PrivateKind::Field, is_static: p.r#static, class_name: class_name.clone() },
+                        );
+                    } else if static_key(&p.key).is_none() && !matches!(p.key, PropertyKey::StaticNumericLiteral(_)) {
                         return err(p.key.span(), "computed class field names are not supported yet");
                     }
                     if p.r#static { static_fields.push(&**p) } else { fields.push(&**p) }
@@ -4594,7 +4799,7 @@ impl<'s> Compiler<'s> {
         // The class's own name is a constant binding inside it, in its TDZ
         // until the methods are defined.
         cx.scopes.push(HashMap::new());
-        let r = self.class_body(cx, class, name, ctor, fields, static_fields);
+        let r = self.class_body(cx, class, name, ctor, fields, static_fields, privates);
         cx.scopes.pop();
         r
     }
@@ -4607,6 +4812,7 @@ impl<'s> Compiler<'s> {
         ctor: Option<&'b Function<'a>>,
         fields: Vec<&'b PropertyDefinition<'a>>,
         static_fields: Vec<&'b PropertyDefinition<'a>>,
+        privates: HashMap<String, Private>,
     ) -> Result<String> {
         if let Some(id) = &class.id {
             cx.declare(id.span, &id.name, true, Init::No)?;
@@ -4619,10 +4825,61 @@ impl<'s> Compiler<'s> {
         // The home objects, set once they exist (the methods capture their boxes).
         let home_proto = cx.declare(class.span, HOME_PROTO, true, Init::Yes)?;
         let home_class = cx.declare(class.span, HOME_CLASS, true, Init::Yes)?;
-        let fields_fn = if fields.is_empty() {
+        // Private names (after the heritage, which sees the outer class's):
+        // the bindings of each, boxed for the members to capture, and the
+        // brand, made now; methods and accessors are bound as they're made.
+        let brand = privates.values().any(|p| p.kind != PrivateKind::Field && !p.is_static);
+        let mut sorted: Vec<(&String, &Private)> = privates.iter().collect();
+        sorted.sort_by_key(|(n, _)| n.as_str());
+        let declare_hidden = |cx: &mut FnCtx, name: &str| {
+            cx.boxed.insert(name.to_string());
+            cx.declare(class.span, name, true, Init::Yes)
+        };
+        let brand_value = if brand {
+            let b = declare_hidden(cx, BRAND)?;
+            let class_name = self.name_const(cx, &privates.values().next().unwrap().class_name);
+            let v = cx.fb.value(&format!("call i64 @jsos_private_name(i64 {class_name})"));
+            write_binding(&mut cx.fb, &b, &v);
+            Some(v)
+        } else {
+            None
+        };
+        let mut static_brands = Vec::new();
+        for (name, p) in &sorted {
+            let [field, get, set, branded] = private_bindings(name);
+            match p.kind {
+                PrivateKind::Field => {
+                    let b = declare_hidden(cx, &field)?;
+                    let description = self.name_const(cx, name);
+                    let v = cx.fb.value(&format!("call i64 @jsos_private_name(i64 {description})"));
+                    write_binding(&mut cx.fb, &b, &v);
+                    continue;
+                }
+                PrivateKind::Method => {
+                    declare_hidden(cx, &field)?;
+                }
+                PrivateKind::Accessor { get: g, set: s } => {
+                    if g {
+                        declare_hidden(cx, &get)?;
+                    }
+                    if s {
+                        declare_hidden(cx, &set)?;
+                    }
+                }
+            }
+            let b = declare_hidden(cx, &branded)?;
+            match &brand_value {
+                Some(v) if !p.is_static => write_binding(&mut cx.fb, &b, v),
+                _ => static_brands.push(b),
+            }
+        }
+        self.privates.push(privates);
+        let fields_fn = if fields.is_empty() && !brand {
             c(UNDEFINED)
         } else {
-            self.closure(cx, &FnSrc::fields(class.span, fields, HOME_PROTO), "<instance_members_initializer>")?
+            let mut src = FnSrc::fields(class.span, fields, HOME_PROTO);
+            src.brand = brand;
+            self.closure(cx, &src, "<instance_members_initializer>")?
         };
         let (desc, env) = self.closure_parts(cx, &FnSrc::class_constructor(class, ctor), name)?;
         let f = cx.fb.value(&format!("call i64 @jsos_class_new(ptr {desc}, i64 {env}, i64 {fields_fn})"));
@@ -4632,6 +4889,9 @@ impl<'s> Compiler<'s> {
         }
         write_binding(&mut cx.fb, &home_proto, &proto);
         write_binding(&mut cx.fb, &home_class, &f);
+        for b in &static_brands {
+            write_binding(&mut cx.fb, b, &f);
+        }
         let prototype = self.string_const(cx, &"prototype".encode_utf16().collect::<Vec<_>>());
         let constructor = self.string_const(cx, &"constructor".encode_utf16().collect::<Vec<_>>());
         cx.fb.emit(&format!("call void @jsos_define(i64 {f}, i64 {prototype}, i64 {proto}, i64 0)"));
@@ -4643,6 +4903,19 @@ impl<'s> Compiler<'s> {
                 continue;
             }
             let target = if m.r#static { &f } else { &proto };
+            let home = if m.r#static { HOME_CLASS } else { HOME_PROTO };
+            if let PropertyKey::PrivateIdentifier(id) = &m.key {
+                let name = format!("#{}", id.name);
+                let prefix = match m.kind {
+                    MethodDefinitionKind::Get => "get ",
+                    MethodDefinitionKind::Set => "set ",
+                    _ => "",
+                };
+                let method = self.closure(cx, &FnSrc::function(&m.value, true).with_home(home), &format!("{prefix}{name}"))?;
+                let b = cx.lookup(&format!("{prefix}{name}")).cloned().unwrap();
+                write_binding(&mut cx.fb, &b, &method);
+                continue;
+            }
             let (key, units) = self.prop_key(cx, &m.key)?;
             let base = units.as_deref().map(String::from_utf16_lossy).unwrap_or_default();
             let (prefix, define) = match m.kind {
@@ -4650,7 +4923,6 @@ impl<'s> Compiler<'s> {
                 MethodDefinitionKind::Set => ("set ", "setter"),
                 _ => ("", ""),
             };
-            let home = if m.r#static { HOME_CLASS } else { HOME_PROTO };
             let method = self.closure(cx, &FnSrc::function(&m.value, true).with_home(home), &format!("{prefix}{base}"))?;
             if define.is_empty() {
                 self.define(cx, target, &key, units.is_some(), &method, ATTR_METHOD);
@@ -4668,6 +4940,7 @@ impl<'s> Compiler<'s> {
             let init = self.closure(cx, &FnSrc::fields(class.span, static_fields, HOME_CLASS), "<static_initializer>")?;
             cx.fb.emit(&format!("call i64 @jsos_call(i64 {init}, i64 {f}, i64 0, ptr null)"));
         }
+        self.privates.pop();
         Ok(f)
     }
 

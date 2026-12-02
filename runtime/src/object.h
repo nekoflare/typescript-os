@@ -236,6 +236,15 @@ jsval jsos_symbol_new(jsval description);
 jsval jsos_symbol_string(jsval sym);
 // Symbol.keyFor without the type check.
 jsval jsos_symbol_registered(jsval sym);
+// Private names (object.c, "private names"), with V8's TypeErrors.
+jsval jsos_private_name(jsval description);
+jsval jsos_private_get(jsval o, jsval name);
+void jsos_private_set(jsval o, jsval name, jsval v);
+void jsos_private_define(jsval o, jsval name, jsval v);
+void jsos_private_brand_add(jsval o, jsval brand);
+void jsos_private_brand_check(jsval o, jsval brand);
+void jsos_private_static_check(jsval o, jsval cls, jsval class_name);
+jsval jsos_private_in(jsval name, jsval o, jsval what);
 // Own property keys: OrdinaryOwnPropertyKeys, as an array.
 enum { JSOS_KEYS_STRINGS = 1, JSOS_KEYS_SYMBOLS = 2, JSOS_KEYS_ENUMERABLE_ONLY = 4 };
 jsval jsos_own_property_keys(jsval v, int which);
