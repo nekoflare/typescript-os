@@ -14,13 +14,31 @@
 // agent 0 as news, and the locks come from it.
 import { handle, isDriverAgent, tell, tellDriverAgents } from "@/hw/link";
 
-/** Pointer events' `buttons` are 1 left, 2 right, 4 middle; `wheel` is in notches, positive toward the user (scrolling down). */
+/**
+ * Pointer events' `buttons` are 1 left, 2 right, 4 middle; `wheel` is in
+ * notches, positive toward the user (scrolling down); `pan`, a horizontal
+ * wheel's (where there's one), in notches too, positive to the right.
+ */
 export type InputEvent =
   | { type: "key"; code: string; down: boolean }
   /** The pointer moved by (dx, dy), in the device's counts (about pixels), y down. */
-  | { type: "move"; dx: number; dy: number; buttons: number; wheel: number }
+  | {
+      type: "move";
+      dx: number;
+      dy: number;
+      buttons: number;
+      wheel: number;
+      pan?: number;
+    }
   /** The pointer is at (x, y), fractions of the screen's width and height in [0, 1). */
-  | { type: "position"; x: number; y: number; buttons: number; wheel: number };
+  | {
+      type: "position";
+      x: number;
+      y: number;
+      buttons: number;
+      wheel: number;
+      pan?: number;
+    };
 
 export type InputSource = {
   name: string;
@@ -30,8 +48,14 @@ export type InputSource = {
   pending(): boolean;
 };
 
-/** The keyboard lights: what input.ts says the locks are. */
-export type Leds = { numLock: boolean; capsLock: boolean; scrollLock: boolean };
+/** The keyboard lights: what input.ts says the locks are (Compose and Kana: where something says). */
+export type Leds = {
+  numLock: boolean;
+  capsLock: boolean;
+  scrollLock: boolean;
+  compose?: boolean;
+  kana?: boolean;
+};
 
 const sources: InputSource[] = [];
 let leds: Leds = { numLock: true, capsLock: false, scrollLock: false };

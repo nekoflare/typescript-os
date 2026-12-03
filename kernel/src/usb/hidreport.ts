@@ -1,17 +1,21 @@
 // HID report descriptors (HID 1.11, chapter 6.2.2): what a HID device's
 // reports hold. The descriptor is a list of items: global ones set state
-// that lasts (usage page, logical range, report size, count and ID; push
-// and pop), local ones describe the next main item (usages, usage ranges),
-// and main items (Input, Output, Feature) lay out that many fields of that
-// size in their report; Collections group them, the outermost Application
-// collection saying what it all is (a keyboard, a mouse).
+// that lasts (usage page, logical and physical ranges, unit, report size,
+// count and ID; push and pop), local ones describe the next main item
+// (usages, usage ranges, delimited sets of them), and main items (Input,
+// Output, Feature) lay out that many fields of that size in their report;
+// Collections group them, the innermost Application collection a field is
+// in saying what it's part of (a keyboard, a mouse, a gamepad).
 //
 // parseReportDescriptor turns it into reports and their fields, with bit
 // offsets and the collection each is in (a touchscreen's fingers are a
 // logical collection each); fieldValue reads a field's elements out of a
 // report as it comes. Descriptors that get things wrong in ways devices
-// commonly do are read as they meant: a logical maximum that only makes
-// sense unsigned, a usage range given backwards, a field too big to be one.
+// commonly do are read as they meant: a logical or physical maximum that
+// only makes sense unsigned, a usage range given backwards, a usage page
+// given after the usages it's for, a field too big to be one. One that
+// can't be read (a data field's range backwards, report ID 0, a report
+// longer than 64 KiB, no reports at all) throws.
 
 export type ReportKind = "input" | "output" | "feature";
 
@@ -25,6 +29,12 @@ export type HidField = {
   count: number;
   logicalMin: number;
   logicalMax: number;
+  /** What the logical range stands for, in `unit`s of 10^unitExponent (the logical range itself if it says nothing). */
+  physicalMin: number;
+  physicalMax: number;
+  /** HID 1.11 6.2.2.7's unit: a nibble each for the system, then length, mass, time and so on, as exponents (0: none). */
+  unit: number;
+  unitExponent: number;
   /** Its values are signed (two's complement): its logical minimum is negative, and its maximum was meant signed. */
   signed: boolean;
   /** Constant (padding), not data. */
@@ -33,9 +43,11 @@ export type HidField = {
   variable: boolean;
   /** Relative (a mouse's motion) rather than absolute. */
   relative: boolean;
+  /** A value outside its logical range means nothing (a hat switch let go, a pen out of range). */
+  nullState: boolean;
   /** Full usages (page << 16 | id): one per element for a variable field (the last repeats), the choices for an array. */
   usages: number[];
-  /** The outermost Application collection's usage (0 if none). */
+  /** The innermost Application collection's usage (0 if none). */
   application: number;
   /** The innermost collection it's in: a number for each one the descriptor opens (0: none), and its usage. */
   collection: number;
@@ -63,19 +75,35 @@ type Globals = {
   /** The logical maximum read unsigned and signed: it's signed when the minimum is negative. */
   logicalMaxU: number;
   logicalMaxS: number;
+  physicalMin: number;
+  physicalMaxU: number;
+  physicalMaxS: number;
+  unit: number;
+  unitExponent: number;
   reportSize: number;
   reportCount: number;
   reportId: number;
 };
 
+/** A usage as a local item gave it: an ID with the usage page of the moment, or a 32-bit one with its own (extended). */
+type LocalUsage = { usage: number; extended: boolean };
+
 const MAX_USAGES = 4096;
 /** The most elements a field may have, and bits an element: more is a broken descriptor's. */
 const MAX_COUNT = 4096;
 const MAX_SIZE = 32;
+/** The most bits a report may have: more is a broken descriptor's. */
+const MAX_REPORT_BITS = 65536 * 8;
 
 export const usage = (page: number, id: number): number => page * 65536 + id;
 export const usagePage = (u: number): number => Math.floor(u / 65536);
 export const usageId = (u: number): number => u % 65536;
+
+/** A maximum as it was meant: signed where the minimum is negative, unless only the unsigned reading is at least the minimum (0xffff for 65535). */
+function maximum(min: number, unsigned: number, signed: number): number {
+  const max = min < 0 ? signed : unsigned;
+  return max < min ? unsigned : max;
+}
 
 export function parseReportDescriptor(d: Uint8Array): ReportDescriptor {
   let g: Globals = {
@@ -83,17 +111,23 @@ export function parseReportDescriptor(d: Uint8Array): ReportDescriptor {
     logicalMin: 0,
     logicalMaxU: 0,
     logicalMaxS: 0,
+    physicalMin: 0,
+    physicalMaxU: 0,
+    physicalMaxS: 0,
+    unit: 0,
+    unitExponent: 0,
     reportSize: 0,
     reportCount: 0,
     reportId: 0,
   };
   const stack: Globals[] = [];
-  // Locals: usages as given (an id alone takes the page at the main item), and ranges.
-  let usages: { value: number; full: boolean }[] = [];
-  let usageMin: { value: number; full: boolean } | null = null;
-  const collections: { usage: number; id: number }[] = []; // the open collections
+  let usages: LocalUsage[] = [];
+  let usageMin: LocalUsage | null = null;
+  // In a delimited set (HID 1.11 6.2.2.8) the first usage, or range, is the one: the others are other names for it.
+  let delimited = false;
+  let named = false;
+  const collections: { usage: number; id: number; application: boolean }[] = []; // the open ones
   let collectionIds = 0;
-  let application = 0;
   const applications: number[] = [];
   const reports: HidReport[] = [];
   let numbered = false;
@@ -106,8 +140,27 @@ export function parseReportDescriptor(d: Uint8Array): ReportDescriptor {
     }
     return r;
   };
-  const full = (u: { value: number; full: boolean }): number =>
-    u.full ? u.value : usage(g.usagePage, u.value);
+  const local = (value: number, size: number): LocalUsage =>
+    size === 4
+      ? { usage: value, extended: true }
+      : { usage: usage(g.usagePage, value), extended: false };
+  const add = (lo: LocalUsage, hi: LocalUsage): void => {
+    if (delimited) {
+      if (named) return;
+      named = true;
+    }
+    let a = lo.usage;
+    let b = hi.usage;
+    if (b < a) [a, b] = [b, a];
+    const extended = lo.extended || hi.extended;
+    for (let x = a; x <= b && usages.length < MAX_USAGES; x++)
+      usages.push({ usage: x, extended });
+  };
+  const application = (): number => {
+    for (let i = collections.length - 1; i >= 0; i--)
+      if (collections[i].application) return collections[i].usage;
+    return 0;
+  };
 
   for (let off = 0; off < d.length;) {
     const prefix = d[off];
@@ -131,7 +184,7 @@ export function parseReportDescriptor(d: Uint8Array): ReportDescriptor {
       // Global.
       switch (tag) {
         case 0:
-          g.usagePage = u;
+          g.usagePage = u % 65536; // (a 32-bit one's high half is nothing)
           break;
         case 1:
           g.logicalMin = s;
@@ -140,10 +193,26 @@ export function parseReportDescriptor(d: Uint8Array): ReportDescriptor {
           g.logicalMaxU = u;
           g.logicalMaxS = s;
           break;
+        case 3:
+          g.physicalMin = s;
+          break;
+        case 4:
+          g.physicalMaxU = u;
+          g.physicalMaxS = s;
+          break;
+        case 5:
+          // A nibble, in two's complement (HID 1.11 6.2.2.7); some give a whole byte.
+          g.unitExponent = u <= 0xf ? (u < 8 ? u : u - 16) : s;
+          break;
+        case 6:
+          g.unit = u;
+          break;
         case 7:
           g.reportSize = u;
           break;
         case 8:
+          // 0 is reserved (HID 1.11 6.2.2.7), and an ID is the byte reports start with.
+          if (u === 0 || u > 255) throw new Error(`report ID ${u}`);
           g.reportId = u;
           numbered = true;
           break;
@@ -159,32 +228,55 @@ export function parseReportDescriptor(d: Uint8Array): ReportDescriptor {
           break;
         }
         default:
-          break; // physical range, units: not needed
+          break;
       }
     } else if (type === 2) {
       // Local.
-      const value = { value: u, full: size === 4 };
-      if (tag === 0) {
-        if (usages.length < MAX_USAGES) usages.push(value);
-      } else if (tag === 1) usageMin = value;
+      if (tag === 0) add(local(u, size), local(u, size));
+      else if (tag === 1) usageMin = local(u, size);
       else if (tag === 2 && usageMin !== null) {
-        let lo = full(usageMin);
-        let hi = full(value);
-        if (hi < lo) [lo, hi] = [hi, lo];
-        for (let x = lo; x <= hi && usages.length < MAX_USAGES; x++)
-          usages.push({ value: x, full: true });
+        add(usageMin, local(u, size));
         usageMin = null;
+      } else if (tag === 10) {
+        delimited = u === 1; // 1 opens a set, 0 closes it
+        named = false;
       }
     } else if (type === 0) {
-      // Main.
-      const resolved = usages.map(full);
+      // Main. Usages before the last Usage Page take it, as Windows reads
+      // them (HID 1.11 6.2.2.8), unless one came after it: then those
+      // before keep the page they came with, as Linux reads them.
+      for (let i = usages.length - 1; i >= 0; i--) {
+        const x = usages[i];
+        if (x.extended) continue;
+        if (usagePage(x.usage) === g.usagePage) break;
+        x.usage = usage(g.usagePage, usageId(x.usage));
+      }
+      const resolved = usages.map((x) => x.usage);
       if (tag === 8 || tag === 9 || tag === 11) {
         const kind: ReportKind =
           tag === 8 ? "input" : tag === 9 ? "output" : "feature";
         const r = report(kind, g.reportId);
-        // A maximum that's less than the minimum signed was meant unsigned (0xffff for 65535 with a negative minimum).
-        let logicalMax = g.logicalMin < 0 ? g.logicalMaxS : g.logicalMaxU;
-        if (logicalMax < g.logicalMin) logicalMax = g.logicalMaxU;
+        const bits = g.reportSize * g.reportCount;
+        const constant = (u & 1) !== 0;
+        const logicalMax = maximum(g.logicalMin, g.logicalMaxU, g.logicalMaxS);
+        if (logicalMax < g.logicalMin && !constant && bits > 0)
+          throw new Error(
+            `a field's logical range is backwards (${g.logicalMin} to ${logicalMax})`,
+          );
+        // No physical range (both 0), or one backwards: the logical range (HID 1.11 6.2.2.7).
+        let physicalMin = g.physicalMin;
+        let physicalMax = maximum(
+          g.physicalMin,
+          g.physicalMaxU,
+          g.physicalMaxS,
+        );
+        if (
+          (physicalMin === 0 && physicalMax === 0) ||
+          physicalMax < physicalMin
+        ) {
+          physicalMin = g.logicalMin;
+          physicalMax = logicalMax;
+        }
         const inner = collections.length
           ? collections[collections.length - 1]
           : { usage: 0, id: 0 };
@@ -196,16 +288,23 @@ export function parseReportDescriptor(d: Uint8Array): ReportDescriptor {
           count: g.reportCount,
           logicalMin: g.logicalMin,
           logicalMax,
+          physicalMin,
+          physicalMax,
+          unit: g.unit,
+          unitExponent: g.unitExponent,
           signed: g.logicalMin < 0 && logicalMax === g.logicalMaxS,
-          constant: (u & 1) !== 0,
+          constant,
           variable: (u & 2) !== 0,
           relative: (u & 4) !== 0,
+          nullState: (u & 0x40) !== 0,
           usages: resolved,
-          application,
+          application: application(),
           collection: inner.id,
           collectionUsage: inner.usage,
         };
-        r.bits += g.reportSize * g.reportCount;
+        r.bits += bits;
+        if (r.bits > MAX_REPORT_BITS)
+          throw new Error(`${kind} report ${r.id} is longer than 64 KiB`);
         if (
           field.size > 0 &&
           field.count > 0 &&
@@ -216,19 +315,18 @@ export function parseReportDescriptor(d: Uint8Array): ReportDescriptor {
       } else if (tag === 10) {
         // Collection: 1 is Application.
         const cu = resolved.length ? resolved[0] : 0;
-        if (u === 1 && collections.length === 0) {
-          application = cu;
-          applications.push(cu);
-        }
-        collections.push({ usage: cu, id: ++collectionIds });
+        const app = (u & 0xff) === 1;
+        if (app) applications.push(cu);
+        collections.push({ usage: cu, id: ++collectionIds, application: app });
       } else if (tag === 12) {
         collections.pop();
-        if (collections.length === 0) application = 0;
       }
       usages = [];
       usageMin = null;
+      delimited = false;
     }
   }
+  if (reports.length === 0) throw new Error("it describes no reports");
   return { reports, numbered, applications };
 }
 
@@ -250,6 +348,17 @@ export function fieldValue(data: Uint8Array, f: HidField, i: number): number {
   return f.signed && f.size < 53 && v >= 2 ** (f.size - 1)
     ? v - 2 ** f.size
     : v;
+}
+
+/** Whether a value of field `f` means nothing: it's outside the logical range, and the field has a null state (HID 1.11 6.2.2.5). */
+export function isNull(f: HidField, v: number): boolean {
+  return f.nullState && (v < f.logicalMin || v > f.logicalMax);
+}
+
+/** The usage an element of array field `f` selects with value `v` (its index from the logical minimum), or undefined: outside the logical range, it's none. */
+export function arrayUsage(f: HidField, v: number): number | undefined {
+  if (v < f.logicalMin || v > f.logicalMax) return undefined;
+  return f.usages[v - f.logicalMin];
 }
 
 /** Writes element `i` of field `f` into a report's data (for output reports). */
@@ -328,16 +437,17 @@ export const BOOT_KEYBOARD = Uint8Array.of(
   0x08,
   0x15,
   0x00,
-  0x25,
-  0x65,
+  0x26,
+  0xff,
+  0x00,
   0x05,
   0x07,
   0x19,
   0x00,
   0x29,
-  0x65,
+  0xff,
   0x81,
-  0x00, // keys
+  0x00, // keys: any of the page's 256
   0xc0,
 );
 

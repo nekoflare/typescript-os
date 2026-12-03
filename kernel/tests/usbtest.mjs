@@ -594,19 +594,25 @@ class HubModel extends Model {
   }
 }
 
-// HID devices.
+// HID devices. Options: `out` an interrupt OUT endpoint (what comes there
+// is in `outs`), `hidAfter` the HID descriptor after the endpoints',
+// `endpoints` others, `noReportEntry` a HID descriptor without the report
+// descriptor's, `features` what GET_REPORT gives by feature report ID,
+// `failSetIdle` SET_IDLE failing as transactions do.
 class HidModel extends Model {
   constructor(o) {
-    const hidDesc = [
-      9,
-      0x21,
-      0x11,
-      0x01,
-      0,
-      1,
-      0x22,
-      le16(o.report.flat(Infinity).length),
+    const hidDesc = o.noReportEntry
+      ? [9, 0x21, 0x11, 0x01, 0, 0, 0, 0, 0]
+      : [9, 0x21, 0x11, 0x01, 0, 1, 0x22, le16(o.report.flat(Infinity).length)];
+    const endpoints = o.endpoints ?? [
+      { addr: 0x81, type: 3, mps: 64, interval: 4 },
+      ...(o.out ? [{ addr: 0x02, type: 3, mps: 8, interval: 4 }] : []),
     ];
+    if (o.hidAfter)
+      endpoints[endpoints.length - 1] = {
+        ...endpoints[endpoints.length - 1],
+        extra: [hidDesc],
+      };
     super({
       ...o,
       config: {
@@ -617,8 +623,8 @@ class HidModel extends Model {
             cls: 3,
             sub: o.boot ? 1 : 0,
             proto: o.boot ?? 0,
-            extra: [hidDesc],
-            endpoints: [{ addr: 0x81, type: 3, mps: 64, interval: 4 }],
+            extra: o.hidAfter ? [] : [hidDesc],
+            endpoints,
           },
         ],
         attributes: 0xa0,
@@ -627,6 +633,7 @@ class HidModel extends Model {
     this.report = Uint8Array.from(o.report.flat(Infinity));
     this.reports = new Queue();
     this.sets = [];
+    this.outs = [];
   }
   descriptor(type, index, s) {
     if (type === 0x22) {
@@ -636,17 +643,29 @@ class HidModel extends Model {
     return null;
   }
   async classRequest(s, data) {
+    if (s.request === 0x01) {
+      const got = this.o.features?.[s.value & 0xff];
+      if (s.value >> 8 === 3 && got) return Uint8Array.from(got);
+      throw stall();
+    }
     if (s.request === 0x0a || s.request === 0x0b || s.request === 0x09) {
       this.sets.push({
         request: s.request,
         value: s.value,
         data: data ? Uint8Array.from(data) : null,
       });
+      if (s.request === 0x0a && this.o.failSetIdle)
+        throw new k.UsbError("transaction", "USB transaction error");
       return new Uint8Array(0);
     }
     throw stall();
   }
-  async transfer(ep) {
+  async transfer(ep, data) {
+    if (ep === 0x02 && this.o.out) {
+      this.outs.push(Uint8Array.from(data));
+      await sleep(5);
+      return new Uint8Array(0);
+    }
     if (ep !== 0x81) throw stall();
     return this.reports.take();
   }
@@ -1601,7 +1620,7 @@ function bootKeyboard() {
     5, 1, 9, 6, 0xa1, 1, 5, 7, 0x19, 0xe0, 0x29, 0xe7, 0x15, 0, 0x25, 1, 0x75,
     1, 0x95, 8, 0x81, 2, 0x95, 1, 0x75, 8, 0x81, 1, 0x95, 5, 0x75, 1, 5, 8,
     0x19, 1, 0x29, 5, 0x91, 2, 0x95, 1, 0x75, 3, 0x91, 1, 0x95, 6, 0x75, 8,
-    0x15, 0, 0x25, 0x65, 5, 7, 0x19, 0, 0x29, 0x65, 0x81, 0, 0xc0,
+    0x15, 0, 0x26, 0xff, 0, 5, 7, 0x19, 0, 0x29, 0xff, 0x81, 0, 0xc0,
   ];
 }
 function bootMouse() {
@@ -1729,6 +1748,14 @@ const keyEvents = () =>
   check(
     "its reports read as the boot layout",
     keyEvents().join(" ") === "ShiftLeft+ KeyB+",
+    keyEvents().join(" "),
+  );
+  T.input.length = 0;
+  kbd.send(0, 0, 0x7c, 0, 0, 0, 0, 0); // Copy, past the 101 keys
+  await sleep(20);
+  check(
+    "the boot layout has every key of the page",
+    keyEvents().join(" ") === "ShiftLeft- KeyB- Copy+",
     keyEvents().join(" "),
   );
   hc.unplug(7);
@@ -2028,6 +2055,567 @@ const keyEvents = () =>
   );
   hc.unplug(7);
   await settled();
+}
+{
+  // A boot keyboard in the report protocol, with an interrupt OUT endpoint, that fails SET_IDLE.
+  const kbd = new HidModel({
+    product: "Keyboard",
+    boot: 1,
+    report: bootKeyboard(),
+    out: true,
+    failSetIdle: true,
+  });
+  hc.plug(7, kbd);
+  await settled();
+  const order = kbd.sets.map((s) => `${s.request}:${s.value}`).join(" ");
+  check(
+    "SET_PROTOCOL (the report protocol), then SET_IDLE; a SET_IDLE that fails is gone on from",
+    order.startsWith("11:1 10:0") &&
+      /^keyboard \(5 LEDs\)$/.test(node("1-7:1.0")?.instance?.status() ?? ""),
+    `${order}; ${node("1-7:1.0")?.instance?.status()}`,
+  );
+  T.input.length = 0;
+  kbd.send(0, 0, 0x04, 0, 0, 0, 0, 0); // A
+  kbd.send(0x02, 0, 1, 1, 1, 1, 1, 1); // Shift, and too many keys
+  kbd.send(0x02, 0, 0x04, 0x7c, 0, 0, 0, 0); // A still, and Copy
+  kbd.send(0, 0, 0, 0, 0, 0, 0, 0);
+  await sleep(30);
+  check(
+    "a phantom state leaves the keys as they were, but for the modifiers",
+    keyEvents().join(" ") === "KeyA+ ShiftLeft+ Copy+ KeyA- ShiftLeft- Copy-",
+    keyEvents().join(" "),
+  );
+  const outs0 = kbd.outs.length;
+  T.leds({ numLock: false, capsLock: false, scrollLock: false });
+  T.leds({ numLock: false, capsLock: true, scrollLock: false });
+  T.leds({
+    numLock: true,
+    capsLock: true,
+    scrollLock: false,
+    compose: true,
+    kana: true,
+  });
+  await sleep(100);
+  const outs = kbd.outs.map((o) => o[0]);
+  check(
+    "LEDs on the interrupt OUT endpoint, Compose and Kana too; changes on the way come to one report",
+    outs0 === 1 &&
+      outs.join(",") === "1,0,27" &&
+      !kbd.sets.some((s) => s.request === 0x09),
+    outs.join(","),
+  );
+  hc.unplug(7);
+  await settled();
+}
+{
+  // A boot keyboard whose report descriptor won't parse (report ID 0): the boot protocol.
+  const kbd = new HidModel({
+    product: "Report ID 0",
+    boot: 1,
+    report: [
+      H.page(1),
+      H.usage(6),
+      H.collection(1),
+      H.id(0),
+      H.size(8),
+      H.count(1),
+      H.input(DATA_VAR),
+      H.end(),
+    ],
+  });
+  hc.plug(7, kbd);
+  await settled();
+  check(
+    "a boot keyboard whose report descriptor won't parse runs the boot protocol",
+    kbd.sets.some((s) => s.request === 0x0b && s.value === 0) &&
+      /boot protocol/.test(node("1-7:1.0")?.instance?.status() ?? ""),
+    node("1-7:1.0")?.instance?.status(),
+  );
+  hc.unplug(7);
+  await settled();
+}
+{
+  // Keys in two reports, a 6-key array and a bitmap: whichever says a key, the other may let it go.
+  const report = [
+    H.page(1),
+    H.usage(6),
+    H.collection(1),
+    H.id(1),
+    H.page(7),
+    H.umin(0xe0),
+    H.umax(0xe7),
+    H.min(0),
+    H.max(1),
+    H.size(1),
+    H.count(8),
+    H.input(DATA_VAR),
+    H.size(8),
+    H.count(6),
+    H.max(0xff),
+    H.umin(0),
+    H.umax(0xff),
+    H.input(DATA_ARRAY),
+    H.id(2),
+    H.umin(0x04),
+    H.umax(0x23),
+    H.max(1),
+    H.size(1),
+    H.count(32),
+    H.input(DATA_VAR),
+    H.end(),
+  ];
+  const kbd = new HidModel({ product: "NKRO", report, hidAfter: true });
+  hc.plug(7, kbd);
+  await settled();
+  check(
+    "a HID descriptor after the endpoints' is found",
+    /^keyboard$/.test(node("1-7:1.0")?.instance?.status() ?? ""),
+    node("1-7:1.0")?.instance?.status(),
+  );
+  T.input.length = 0;
+  kbd.send(1, 0, 0, 0x04, 0, 0, 0, 0, 0); // A, in the array
+  kbd.send(2, 0x01, 0, 0, 0); // A, in the bitmap: no news
+  kbd.send(2, 0, 0, 0, 0); // let go, in the bitmap
+  kbd.send(1, 0, 0, 0, 0, 0, 0, 0, 0);
+  await sleep(30);
+  check(
+    "a key's state is one, whichever report says it",
+    keyEvents().join(" ") === "KeyA+ KeyA-",
+    keyEvents().join(" "),
+  );
+  hc.unplug(7);
+  await settled();
+}
+{
+  // A mouse: buttons as an array, button 32, a wheel and AC Pan; and a gamepad besides.
+  const report = [
+    H.page(1),
+    H.usage(2),
+    H.collection(1),
+    H.id(1),
+    H.usage(1),
+    H.collection(0),
+    H.page(9),
+    H.umin(1),
+    H.umax(3),
+    H.min(1),
+    H.max(3),
+    H.size(8),
+    H.count(2),
+    H.input(DATA_ARRAY),
+    H.usage(32),
+    H.min(0),
+    H.max(1),
+    H.size(1),
+    H.count(1),
+    H.input(DATA_VAR),
+    H.count(7),
+    H.input(CONST),
+    H.page(1),
+    H.usage(0x30),
+    H.usage(0x31),
+    H.usage(0x38),
+    H.min(-127),
+    H.max(127),
+    H.size(8),
+    H.count(3),
+    H.input(DATA_VAR_REL),
+    H.page(0x0c),
+    H.usage(0x238),
+    H.count(1),
+    H.input(DATA_VAR_REL),
+    H.end(),
+    H.end(),
+    H.page(1),
+    H.usage(5),
+    H.collection(1),
+    H.id(2),
+    H.page(9),
+    H.umin(1),
+    H.umax(8),
+    H.min(0),
+    H.max(1),
+    H.size(1),
+    H.count(8),
+    H.input(DATA_VAR),
+    H.page(1),
+    H.usage(0x30),
+    H.usage(0x31),
+    H.max(255),
+    H.size(8),
+    H.count(2),
+    H.input(DATA_VAR),
+    H.page(0x0c),
+    H.usage(0x223),
+    H.max(1),
+    H.size(1),
+    H.count(1),
+    H.input(DATA_VAR),
+    H.count(7),
+    H.input(CONST),
+    H.end(),
+  ];
+  const m = new HidModel({ product: "Mouse and gamepad", report });
+  hc.plug(7, m);
+  await settled();
+  check(
+    "a mouse with 32 buttons, a wheel and a horizontal one, and a gamepad",
+    node("1-7:1.0")?.instance?.status() ===
+      "mouse (32 buttons, wheel, horizontal wheel), game controller (unused)",
+    node("1-7:1.0")?.instance?.status(),
+  );
+  T.input.length = 0;
+  m.send(2, 0xff, 10, 20, 1); // the gamepad: every button, its stick, Home
+  m.send(1, 1, 3, 1, 5, 0xfd, 0xff, 2); // buttons 1, 3 and 32; moved; wheel and pan
+  m.send(1, 0, 0, 0, 0, 0, 0, 0);
+  await sleep(30);
+  const ev = T.input.map((e) =>
+    e.type === "move"
+      ? `${e.dx},${e.dy},${e.buttons},${e.wheel},${e.pan}`
+      : e.type,
+  );
+  check(
+    "array buttons, button 32, the wheel and AC Pan; the gamepad is no pointer",
+    ev.join(" ") === `5,-3,${(2 ** 31 + 5).toString()},1,2 0,0,0,0,0`,
+    ev.join(" "),
+  );
+  hc.unplug(7);
+  await settled();
+}
+{
+  // A touchscreen's Input Mode report with a field of its own besides: what GET_REPORT said of it is kept.
+  const report = [
+    H.page(0x0d),
+    H.usage(4),
+    H.collection(1),
+    H.id(1),
+    H.usage(0x22),
+    H.collection(2),
+    H.usage(0x42),
+    H.min(0),
+    H.max(1),
+    H.size(1),
+    H.count(1),
+    H.input(DATA_VAR),
+    H.count(7),
+    H.input(CONST),
+    H.page(1),
+    H.usage(0x30),
+    H.usage(0x31),
+    H.max(4095),
+    H.size(16),
+    H.count(2),
+    H.input(DATA_VAR),
+    H.end(),
+    H.end(),
+    H.page(0x0d),
+    H.usage(0x0e),
+    H.collection(1),
+    H.id(2),
+    H.usage(0x52),
+    H.max(10),
+    H.size(8),
+    H.count(1),
+    H.feature(DATA_VAR),
+    H.page(0xff00),
+    H.usage(1),
+    H.max(255),
+    H.feature(DATA_VAR),
+    H.end(),
+  ];
+  const ts = new HidModel({
+    product: "Touchscreen",
+    report,
+    features: { 2: [2, 0, 0x5a] },
+  });
+  hc.plug(7, ts);
+  await settled();
+  const mode = ts.sets.find((s) => s.request === 0x09 && s.value === 0x302);
+  check(
+    "Input Mode set, the rest of its report as GET_REPORT said",
+    mode !== undefined && [...mode.data].join(",") === "2,2,90",
+    JSON.stringify(mode),
+  );
+  hc.unplug(7);
+  await settled();
+}
+{
+  // Quirks from the table: HID that isn't input, a keyboard run in the boot protocol, an Apple ISO keyboard, a trackball's vendor buttons.
+  const ups = new HidModel({
+    product: "UPS",
+    vid: 0x051d,
+    pid: 0x0002,
+    report: [
+      H.page(0x84),
+      H.usage(4),
+      H.collection(1),
+      H.size(8),
+      H.count(1),
+      H.feature(DATA_VAR),
+      H.end(),
+    ],
+  });
+  hc.plug(7, ups);
+  await settled();
+  check(
+    "an APC UPS isn't bound",
+    node("1-7:1.0") !== null &&
+      node("1-7:1.0").driver === null &&
+      !ups.requests.some((r) => r.value === 0x2200),
+  );
+  hc.unplug(7);
+  await settled();
+  const k70 = new HidModel({
+    product: "K70",
+    vid: 0x1b1c,
+    pid: 0x1b09,
+    boot: 1,
+    report: bootKeyboard(),
+  });
+  hc.plug(7, k70);
+  await settled();
+  check(
+    "a Corsair K70 runs the boot protocol",
+    k70.sets.some((s) => s.request === 0x0b && s.value === 0) &&
+      !k70.requests.some((r) => r.value === 0x2200),
+  );
+  hc.unplug(7);
+  await settled();
+  const iso = new HidModel({
+    product: "Apple ISO",
+    vid: 0x05ac,
+    pid: 0x0250,
+    boot: 1,
+    report: bootKeyboard(),
+  });
+  hc.plug(7, iso);
+  await settled();
+  T.input.length = 0;
+  iso.send(0, 0, 0x35, 0x64, 0, 0, 0, 0);
+  await sleep(20);
+  check(
+    "an Apple ISO keyboard's two keys swapped back",
+    keyEvents().join(" ") === "IntlBackslash+ Backquote+",
+    keyEvents().join(" "),
+  );
+  hc.unplug(7);
+  await settled();
+  const ball = new HidModel({
+    product: "SlimBlade",
+    vid: 0x047d,
+    pid: 0x2041,
+    report: [
+      H.page(1),
+      H.usage(2),
+      H.collection(1),
+      H.page(9),
+      H.umin(1),
+      H.umax(2),
+      H.min(0),
+      H.max(1),
+      H.size(1),
+      H.count(2),
+      H.input(DATA_VAR),
+      H.page(0xff00),
+      H.umin(1),
+      H.umax(2),
+      H.input(DATA_VAR),
+      H.count(4),
+      H.input(CONST),
+      H.page(1),
+      H.usage(0x30),
+      H.usage(0x31),
+      H.min(-127),
+      H.max(127),
+      H.size(8),
+      H.count(2),
+      H.input(DATA_VAR_REL),
+      H.end(),
+    ],
+  });
+  hc.plug(7, ball);
+  await settled();
+  T.input.length = 0;
+  ball.send(0b0100, 0, 0); // the vendor page's 1: right
+  ball.send(0b1001, 0, 0); // button 1 and the vendor page's 2: left and middle
+  await sleep(20);
+  check(
+    "a Kensington SlimBlade's vendor buttons are its right and middle",
+    T.input.map((e) => e.buttons).join(",") === "2,5",
+    T.input.map((e) => e.buttons).join(","),
+  );
+  hc.unplug(7);
+  await settled();
+}
+{
+  // Interfaces it can't drive aren't taken: no interrupt IN endpoint; neither a report descriptor nor a boot layout.
+  const mouse = [
+    H.page(1),
+    H.usage(2),
+    H.collection(1),
+    H.page(9),
+    H.usage(1),
+    H.min(0),
+    H.max(1),
+    H.size(8),
+    H.count(1),
+    H.input(DATA_VAR),
+    H.end(),
+  ];
+  const noIn = new HidModel({
+    product: "No IN",
+    report: mouse,
+    endpoints: [{ addr: 0x02, type: 3, mps: 8, interval: 4 }],
+  });
+  hc.plug(7, noIn);
+  await settled();
+  check(
+    "a HID interface without an interrupt IN endpoint isn't taken",
+    node("1-7:1.0")?.driver === null &&
+      /no interrupt IN endpoint/.test(node("1-7:1.0")?.problem ?? ""),
+    node("1-7:1.0")?.problem,
+  );
+  hc.unplug(7);
+  await settled();
+  const noDesc = new HidModel({
+    product: "No report descriptor",
+    report: mouse,
+    noReportEntry: true,
+  });
+  hc.plug(7, noDesc);
+  await settled();
+  check(
+    "nor one with neither a report descriptor nor a boot layout",
+    node("1-7:1.0")?.driver === null &&
+      /no report descriptor/.test(node("1-7:1.0")?.problem ?? ""),
+    node("1-7:1.0")?.problem,
+  );
+  hc.unplug(7);
+  await settled();
+}
+{
+  // Report descriptors, as parsed.
+  const p = (...items) => k.parseReportDescriptor(bytes(items));
+  const usagesOf = (d, i = 0) => d.reports[0].fields[i].usages.join(",");
+  const u = (page, id) => page * 65536 + id;
+  const delimited = p(
+    H.page(1),
+    [0xa9, 1],
+    H.usage(0x30),
+    H.usage(0x40),
+    [0xa9, 0],
+    H.usage(0x31),
+    H.size(8),
+    H.count(2),
+    H.input(DATA_VAR),
+  );
+  check(
+    "a delimited set's first usage is the one",
+    usagesOf(delimited) === `${u(1, 0x30)},${u(1, 0x31)}`,
+    usagesOf(delimited),
+  );
+  const late = p(
+    H.page(9),
+    H.usage(0x30),
+    H.usage(0x31),
+    H.page(1),
+    H.size(8),
+    H.count(2),
+    H.input(DATA_VAR),
+  );
+  const mixed = p(
+    H.page(9),
+    H.usage(1),
+    H.page(1),
+    H.usage(0x30),
+    H.size(8),
+    H.count(2),
+    H.input(DATA_VAR),
+  );
+  check(
+    "usages take a Usage Page after them, unless another usage came after it",
+    usagesOf(late) === `${u(1, 0x30)},${u(1, 0x31)}` &&
+      usagesOf(mixed) === `${u(9, 1)},${u(1, 0x30)}`,
+    `${usagesOf(late)} ${usagesOf(mixed)}`,
+  );
+  const extended = p(
+    [0x07, 0x09, 0x00, 0x01, 0x00],
+    H.usage(1),
+    [0x0b, 0x38, 0x02, 0x0c, 0x00],
+    H.size(8),
+    H.count(2),
+    H.input(DATA_VAR),
+  );
+  check(
+    "a 32-bit usage page is its low half; a 32-bit usage has its own page",
+    usagesOf(extended) === `${u(9, 1)},${u(12, 0x238)}`,
+    usagesOf(extended),
+  );
+  const nested = p(
+    H.page(1),
+    H.usage(6),
+    H.collection(1),
+    H.page(0x0c),
+    H.usage(1),
+    H.collection(1),
+    H.usage(0xe9),
+    H.max(1),
+    H.size(1),
+    H.count(1),
+    H.input(DATA_VAR),
+    H.end(),
+    H.page(7),
+    H.usage(4),
+    H.input(DATA_VAR),
+    H.end(),
+  );
+  const f = nested.reports[0].fields;
+  check(
+    "a field's application is the innermost one",
+    f[0].application === u(12, 1) &&
+      f[1].application === u(1, 6) &&
+      nested.applications.length === 2,
+  );
+  const phys = p(
+    H.page(1),
+    H.usage(0x30),
+    H.max(4000),
+    [0x46, 0xe8, 0x03], // Physical Maximum 1000
+    [0x55, 0x0e], // Unit Exponent -2
+    [0x65, 0x11], // Unit: centimetres
+    H.size(16),
+    H.count(1),
+    H.input(DATA_VAR),
+    [0x45, 0], // Physical Maximum 0
+    H.usage(0x31),
+    H.input(DATA_VAR),
+  );
+  const [px, py] = phys.reports[0].fields;
+  check(
+    "physical ranges, units and exponents; none is the logical range",
+    px.physicalMax === 1000 &&
+      px.unitExponent === -2 &&
+      px.unit === 0x11 &&
+      py.physicalMin === 0 &&
+      py.physicalMax === 4000,
+    JSON.stringify([px.physicalMax, px.unitExponent, px.unit, py.physicalMax]),
+  );
+  const throws = (...items) => {
+    try {
+      p(...items);
+      return false;
+    } catch {
+      return true;
+    }
+  };
+  check(
+    "what can't be read throws: a data field's range backwards, report ID 0, a report over 64 KiB, no reports",
+    throws(H.min(10), H.max(5), H.size(8), H.count(1), H.input(DATA_VAR)) &&
+      !throws(H.min(10), H.max(5), H.size(8), H.count(1), H.input(CONST)) &&
+      throws(H.id(0), H.size(8), H.count(1), H.input(DATA_VAR)) &&
+      throws(H.size(32), H.count(20000), H.input(DATA_VAR)) &&
+      throws(H.page(1), H.usage(2), H.collection(1), H.end()),
+  );
 }
 
 // --- Storage: a floppy drive on CBI, a stick that misbehaves.

@@ -3,43 +3,64 @@
 // as one driver for every HID interface. It reads the interface's report
 // descriptor (hidreport.ts) rather than assuming the boot protocol's
 // layouts (QEMU's usb-tablet has none), and handles whatever usages its
-// input reports carry:
+// input reports carry, by the innermost application collection each field
+// is in:
 // - keys: the keyboard page (7), consumer controls (page 12: volume, media,
 //   browser and launch keys) and Generic Desktop's system controls (power,
 //   sleep, wake) become key events (KeyboardEvent.code names), as they
-//   appear in and leave the reports; a power key presses the power button;
-// - buttons (page 9) and Generic Desktop X, Y and wheel: relative ones
-//   (mice) become moves, absolute ones (tablets) positions;
+//   appear in and leave the reports: each report says what's held of the
+//   keys it has, whichever report pressed them. A phantom state (too many
+//   keys at once) leaves its keys as they were. A power key presses the
+//   power button;
+// - buttons (page 9, the first 32, as variables or as an array) and
+//   Generic Desktop X, Y and wheel, and AC Pan (a horizontal wheel):
+//   relative ones (mice) become moves, absolute ones (tablets) positions;
 // - digitizers (page 13): a pen's tip and barrel are buttons where it
 //   points; a touchscreen's first finger down is the pointer, with the
 //   left button held; a touchpad's moves it, two fingers scroll. Reports
 //   of several fingers each, and fingers spread over reports (hybrid mode),
 //   are gathered into frames; a multi-touch device is asked for them
 //   (Input Mode) rather than its mouse emulation;
-// and lights a keyboard's LEDs (page 8) with SET_REPORT when the locks
-// change (hw/input/inputdev.ts). Keys repeat in input.ts: USB keyboards don't.
+// and lights a keyboard's LEDs (page 8: the locks, Compose and Kana) when
+// they change (hw/input/inputdev.ts), with output reports: on its
+// interrupt OUT endpoint if it has one, else by SET_REPORT (HID 1.11 4.4).
+// What changes while a report is on its way goes in one after it. Keys
+// repeat in input.ts: USB keyboards don't. Joysticks, gamepads and the like
+// are left alone: their axes aren't the pointer, nor their buttons keys.
 //
-// A boot keyboard or mouse whose report descriptor can't be read is run in
-// the boot protocol, with its layout. Quirks, by vendor and product ID
-// (QUIRKS, and the usbhid.quirks= boot option: "046d:c52b:boot+noidle,..."):
-// boot (the boot protocol even so), noidle (no SET_IDLE: some hang on it),
-// ignore (not bound at all).
+// It starts as HID 1.11 has a host do: the report descriptor read (from
+// where its HID descriptor says, which may come before the endpoints' or
+// after them), SET_PROTOCOL on boot interfaces (the report protocol: the
+// firmware may have left the boot one), SET_IDLE(0) (reports only when
+// something changes), then a digitizer's Input Mode. A device that gets
+// any but the first wrong is used even so. A boot keyboard or mouse whose
+// report descriptor can't be read, or won't parse, is run in the boot
+// protocol, with its layout. An interface without an interrupt IN
+// endpoint, or with neither a report descriptor nor a boot layout, isn't
+// taken. Quirks, by vendor and product ID (QUIRKS, and the usbhid.quirks=
+// boot option: "046d:c52b:boot+noidle,..."): ignore (not bound at all:
+// HID that isn't input, as UPSes are), boot (the boot protocol even so),
+// noidle (no SET_IDLE: some hang on it), vendorbuttons (buttons on the
+// vendor page), swapiso (two keys an Apple ISO keyboard swaps).
 //
 // It talks to the device only through the core (core.ts): control
-// requests and an interrupt IN pipe, whatever the host controller.
-import { bootOption, print } from "jsos:intrinsics";
+// requests and its interrupt pipes, whatever the host controller. Parts
+// are derived from FreeBSD's (BSD-2-Clause: ./NOTICES.md).
+import { print } from "jsos:intrinsics";
 import type { Driver, DriverInstance } from "@/hw/device";
 import { powerButton } from "@/hw/acpi/events";
 import { emitInput, watchLeds } from "@/hw/input/inputdev";
 import type { InputEvent, Leds } from "@/hw/input/inputdev";
 import { RECIPIENT_INTERFACE, TYPE_CLASS } from "./core";
 import type { UsbDevice } from "./core";
-import type { Interface } from "./descriptors";
+import type { Endpoint, Interface } from "./descriptors";
 import { UsbError, XFER_INTERRUPT } from "./hcd";
 import {
   BOOT_KEYBOARD,
   BOOT_MOUSE,
+  arrayUsage,
   fieldValue,
+  isNull,
   parseReportDescriptor,
   reportBytes,
   setFieldValue,
@@ -47,21 +68,34 @@ import {
   usagePage,
   usageId,
 } from "./hidreport";
-import type { HidField, HidReport, ReportDescriptor } from "./hidreport";
+import type {
+  HidField,
+  HidReport,
+  ReportDescriptor,
+  ReportKind,
+} from "./hidreport";
+import { quirksOf } from "./quirks";
 
 const DESC_HID = 0x21;
 const DESC_REPORT = 0x22;
 // Class requests.
+const GET_REPORT = 0x01;
 const SET_REPORT = 0x09;
 const SET_IDLE = 0x0a;
 const SET_PROTOCOL = 0x0b;
-const REPORT_OUTPUT = 2;
-const REPORT_FEATURE = 3;
+/** GET_REPORT's and SET_REPORT's report types (HID 1.11 7.2.1). */
+const REPORT_TYPE: Record<ReportKind, number> = {
+  input: 1,
+  output: 2,
+  feature: 3,
+};
 const PROTOCOL_BOOT = 0;
 const PROTOCOL_REPORT = 1;
 const SUBCLASS_BOOT = 1;
 const BOOT_KEYBOARD_PROTOCOL = 1;
 const BOOT_MOUSE_PROTOCOL = 2;
+/** How long a GET_REPORT may take (ms): it's only ever asked in passing. */
+const GET_REPORT_MS = 1000;
 
 const PAGE_DESKTOP = 0x01;
 const PAGE_KEYBOARD = 0x07;
@@ -69,16 +103,18 @@ const PAGE_LED = 0x08;
 const PAGE_BUTTON = 0x09;
 const PAGE_CONSUMER = 0x0c;
 const PAGE_DIGITIZER = 0x0d;
+/** The first vendor-defined page (HID Usage Tables 3). */
+const PAGE_VENDOR = 0xff00;
 const DESKTOP_X = usage(PAGE_DESKTOP, 0x30);
 const DESKTOP_Y = usage(PAGE_DESKTOP, 0x31);
 const DESKTOP_WHEEL = usage(PAGE_DESKTOP, 0x38);
 const CONSUMER_PAN = usage(PAGE_CONSUMER, 0x238); // AC Pan: a horizontal wheel
-const KEY_ERROR_ROLLOVER = 0x01;
 const LED_NUM_LOCK = usage(PAGE_LED, 1);
 const LED_CAPS_LOCK = usage(PAGE_LED, 2);
 const LED_SCROLL_LOCK = usage(PAGE_LED, 3);
+const LED_COMPOSE = usage(PAGE_LED, 4);
+const LED_KANA = usage(PAGE_LED, 5);
 // Digitizers.
-const DIG_PEN = usage(PAGE_DIGITIZER, 0x02);
 const DIG_TOUCHSCREEN = usage(PAGE_DIGITIZER, 0x04);
 const DIG_TOUCHPAD = usage(PAGE_DIGITIZER, 0x05);
 const DIG_CONFIGURATION = usage(PAGE_DIGITIZER, 0x0e);
@@ -98,7 +134,9 @@ const DIG_SECONDARY_BARREL = usage(PAGE_DIGITIZER, 0x5a);
 const MODE_MULTI_INPUT = 2;
 const MODE_TOUCHPAD = 3;
 
-// The keyboard page's usages (HID Usage Tables 10) as KeyboardEvent.code.
+// The keyboard page's usages (HID Usage Tables 10) as KeyboardEvent.code;
+// those it has no code for (International6-9, Lang6-9, the mainframes'
+// keys, most of the calculator keypad's) aren't keys here.
 const KEYS: Record<number, string> = {
   0x28: "Enter",
   0x29: "Escape",
@@ -143,10 +181,25 @@ const KEYS: Record<number, string> = {
   0x65: "ContextMenu",
   0x66: "Power",
   0x67: "NumpadEqual",
+  0x74: "Open", // Execute
+  0x75: "Help",
+  0x76: "Props", // Menu
+  0x77: "Select",
+  0x79: "Again",
+  0x7a: "Undo",
+  0x7b: "Cut",
+  0x7c: "Copy",
+  0x7d: "Paste",
+  0x7e: "Find",
   0x7f: "AudioVolumeMute",
   0x80: "AudioVolumeUp",
   0x81: "AudioVolumeDown",
+  // Locking keys: down while they're locked.
+  0x82: "CapsLock",
+  0x83: "NumLock",
+  0x84: "ScrollLock",
   0x85: "NumpadComma",
+  0x86: "NumpadEqual", // the AS/400's
   0x87: "IntlRo",
   0x88: "KanaMode",
   0x89: "IntlYen",
@@ -154,6 +207,21 @@ const KEYS: Record<number, string> = {
   0x8b: "NonConvert",
   0x90: "Lang1",
   0x91: "Lang2",
+  0x92: "Lang3", // Katakana
+  0x93: "Lang4", // Hiragana
+  0x94: "Lang5", // Zenkaku/Hankaku
+  0x9b: "Abort", // Cancel
+  0xb6: "NumpadParenLeft",
+  0xb7: "NumpadParenRight",
+  0xbb: "NumpadBackspace",
+  0xcc: "NumpadHash",
+  0xd0: "NumpadMemoryStore",
+  0xd1: "NumpadMemoryRecall",
+  0xd2: "NumpadMemoryClear",
+  0xd3: "NumpadMemoryAdd",
+  0xd4: "NumpadMemorySubtract",
+  0xd8: "NumpadClear",
+  0xd9: "NumpadClearEntry",
   0xe0: "ControlLeft",
   0xe1: "ShiftLeft",
   0xe2: "AltLeft",
@@ -169,6 +237,9 @@ for (let i = 0; i < 10; i++) KEYS[0x1e + i] = `Digit${(i + 1) % 10}`;
 for (let i = 0; i < 12; i++) KEYS[0x3a + i] = `F${i + 1}`;
 for (let i = 0; i < 12; i++) KEYS[0x68 + i] = `F${i + 13}`;
 for (let i = 0; i < 9; i++) KEYS[0x59 + i] = `Numpad${i + 1}`;
+/** The keyboard page's Grave Accent and Non-US Backslash: the keys an Apple ISO keyboard swaps. */
+const KEY_GRAVE = 0x35;
+const KEY_NON_US_BACKSLASH = 0x64;
 
 // Consumer controls (HID Usage Tables 15) that are KeyboardEvent.codes.
 const CONSUMER: Record<number, string> = {
@@ -227,32 +298,160 @@ function keyPage(u: number): boolean {
   );
 }
 
-/** What's off about a device, by its vendor and product IDs ("0627:0001"). */
-type Quirk = "boot" | "noidle" | "ignore";
-const QUIRKS: Record<string, Quirk[]> = {};
-
-function quirksOf(usb: UsbDevice): Set<Quirk> {
-  const out = new Set<Quirk>(QUIRKS[usb.ids] ?? []);
-  for (const entry of (bootOption("usbhid.quirks") ?? "").split(",")) {
-    const [vendor, product, flags] = entry.split(":");
-    if (flags === undefined || `${vendor}:${product}`.toLowerCase() !== usb.ids)
-      continue;
-    for (const f of flags.split("+"))
-      if (f === "boot" || f === "noidle" || f === "ignore") out.add(f);
-  }
-  return out;
+/**
+ * Whether an application is a game controller's: Generic Desktop's
+ * joystick, gamepad or multi-axis controller, or one of the simulation,
+ * VR, sport or game controls pages'.
+ */
+function gameController(app: number): boolean {
+  const page = usagePage(app);
+  const id = usageId(app);
+  return (
+    (page === PAGE_DESKTOP && (id === 0x04 || id === 0x05 || id === 0x08)) ||
+    (page >= 0x02 && page <= 0x05)
+  );
 }
 
-/** The HID descriptor (after the interface descriptor): how long the report descriptor is. */
-function reportDescriptorLength(i: Interface): number {
-  for (const d of i.extra) {
-    if (d[1] !== DESC_HID || d.length < 9) continue;
-    for (let k = 0; 6 + k * 3 + 2 < d.length && k < d[5]; k++) {
-      if (d[6 + k * 3] === DESC_REPORT)
-        return d[7 + k * 3] | (d[8 + k * 3] << 8);
-    }
+/** Whether an application's fields are keys and the pointer: not a digitizer's (which has its own) or a game controller's. */
+function plainApplication(app: number): boolean {
+  return usagePage(app) !== PAGE_DIGITIZER && !gameController(app);
+}
+
+/** What's off about a HID device, by its IDs (the usbhid.quirks= boot option adds to the table). */
+type HidQuirk =
+  /** It isn't bound at all: HID that isn't input (a UPS, a display, a radio). */
+  | "ignore"
+  /** It's run in the boot protocol, whatever its report descriptor says. */
+  | "boot"
+  /** It isn't sent SET_IDLE: some hang on it. */
+  | "noidle"
+  /** The vendor page's usages 1 and 2 are its right and middle buttons (a trackball's). */
+  | "vendorbuttons"
+  /** An Apple ISO keyboard: the key left of 1 and the one right of the left Shift come swapped. */
+  | "swapiso";
+
+const HID_QUIRK_NAMES: readonly HidQuirk[] = [
+  "ignore",
+  "boot",
+  "noidle",
+  "vendorbuttons",
+  "swapiso",
+];
+
+const QUIRKS: Readonly<Record<string, readonly HidQuirk[]>> = {
+  // HID that isn't input: UPSes, displays, a GPS receiver, spectrum
+  // analysers, phones.
+  "0b05:1726": ["ignore"], // ASUS LCM
+  "051d:0002": ["ignore"], // APC UPS
+  "051d:0003": ["ignore"], // APC UPS 1000
+  "050d:0375": ["ignore"], // Belkin F6H375-USB
+  "050d:0551": ["ignore"], // Belkin F6C550-AVR
+  "050d:0750": ["ignore"], // Belkin F6C1250-TW-RK
+  "050d:0751": ["ignore"], // Belkin F6C1500-TW-RK
+  "050d:0900": ["ignore"], // Belkin F6C900-UNV
+  "050d:0910": ["ignore"], // Belkin F6C100-UNV
+  "050d:0912": ["ignore"], // Belkin F6C120-UNV
+  "050d:0980": ["ignore"], // Belkin F6C800-UNV
+  "050d:1100": ["ignore"], // Belkin F6C1100-UNV
+  "0764:0005": ["ignore"], // CyberPower BC900D
+  "0764:0501": ["ignore"], // CyberPower 1500CAVRLCD
+  "0764:0601": ["ignore"], // CyberPower OR2200LCDRM2U
+  "047c:ffff": ["ignore"], // Dell's UPSes
+  "04b4:fd13": ["ignore"], // Cypress SilverShield
+  "1163:0100": ["ignore"], // DeLorme Earthmate
+  "1d34:0004": ["ignore"], // Dream Link DL100B
+  "04d8:0002": ["ignore"], // Microchip PicoLCD 20x2
+  "04d8:c001": ["ignore"], // Microchip PicoLCD 4x20
+  "06da:ffff": ["ignore"], // Liebert PowerSure PXT
+  "10af:0004": ["ignore"], // Liebert PSI1000
+  "10af:0001": ["ignore"], // Liebert PowerSure PSA
+  "0463:0001": ["ignore"], // MGE UPS
+  "0463:ffff": ["ignore"], // MGE UPS
+  "0d9f:00a2": ["ignore"], // Powercom Imperial
+  "0d9f:00a3": ["ignore"], // Powercom Smart King Pro
+  "0d9f:00a4": ["ignore"], // Powercom WOW
+  "0d9f:00a5": ["ignore"], // Powercom Vanguard
+  "0d9f:00a6": ["ignore"], // Powercom Black Knight Pro
+  "09ae:1003": ["ignore"], // Tripp Lite AVR550U
+  "09ae:1007": ["ignore"], // Tripp Lite AVR750U
+  "09ae:1008": ["ignore"], // Tripp Lite ECO550UPS
+  "09ae:1f06": ["ignore"], // Tripp Lite T750 INTL
+  "09ae:1f0a": ["ignore"], // Tripp Lite RT 2200 INTL
+  "09ae:2005": ["ignore"], // Tripp Lite OMNI1000LCD
+  "09ae:2007": ["ignore"], // Tripp Lite OMNI900LCD
+  "09ae:3012": ["ignore"], // Tripp Lite SMART2200RMXL2U
+  "09ae:3014": ["ignore"], // Tripp Lite UPS
+  "09ae:4001": ["ignore"], // Tripp Lite SU1500RTXL2UA
+  "09ae:4002": ["ignore"], // Tripp Lite SU6000RT4U
+  "09ae:4003": ["ignore"], // Tripp Lite SU1500RTXL2UA
+  "05ac:1290": ["ignore"], // Apple iPhone
+  "05ac:1292": ["ignore"], // Apple iPhone 3G
+  "0665:5161": ["ignore"], // Megatec UPS
+  "04b4:0bad": ["ignore"], // MetaGeek Wi-Spy
+  "1781:083e": ["ignore"], // MetaGeek Wi-Spy
+  "1781:083f": ["ignore"], // MetaGeek Wi-Spy 2.4x
+  "1dd5:5000": ["ignore"], // MetaGeek Wi-Spy DBx
+  // Keyboards whose own reports are wrong.
+  "046d:c22d": ["boot"], // Logitech G510s
+  "045e:00db": ["boot"], // Microsoft Natural Ergonomic Keyboard 4000
+  "1b1c:0a60": ["boot"], // Corsair K60
+  "1b1c:1b3f": ["boot"], // Corsair K68
+  "1b1c:1b09": ["boot"], // Corsair K70
+  "1b1c:1b13": ["boot"], // Corsair K70 RGB
+  "1b1c:1b15": ["boot"], // Corsair Strafe
+  "1b1c:1b44": ["boot"], // Corsair Strafe
+  "04d9:a030": ["boot"], // Holtek F85
+  "047d:2041": ["vendorbuttons"], // Kensington SlimBlade
+  // Apple's ISO keyboards.
+  "05ac:020f": ["swapiso"], // Fountain
+  "05ac:0215": ["swapiso"], // Geyser
+  "05ac:0218": ["swapiso"], // Geyser 3
+  "05ac:021b": ["swapiso"], // Geyser 4
+  "05ac:022a": ["swapiso"], // Geyser 4
+  "05ac:021e": ["swapiso"], // Aluminium Mini
+  "05ac:0221": ["swapiso"], // Aluminium
+  "05ac:0250": ["swapiso"], // Aluminium
+  "05ac:0224": ["swapiso"], // Wellspring
+  "05ac:0231": ["swapiso"], // Wellspring 2
+  "05ac:0237": ["swapiso"], // Wellspring 3
+  "05ac:0240": ["swapiso"], // Wellspring 4
+  "05ac:0243": ["swapiso"], // Wellspring 4A
+  "05ac:0246": ["swapiso"], // Wellspring 5
+  "05ac:0253": ["swapiso"], // Wellspring 5A
+  "05ac:024d": ["swapiso"], // Wellspring 6
+  "05ac:024a": ["swapiso"], // Wellspring 6A
+  "05ac:0263": ["swapiso"], // Wellspring 7
+  "05ac:025a": ["swapiso"], // Wellspring 7A
+  "05ac:0291": ["swapiso"], // Wellspring 8
+  "05ac:0273": ["swapiso"], // Wellspring 9
+};
+
+/** The interface's HID descriptor (HID 1.11 6.2.1), wherever it is among its descriptors: some come after the endpoints'. */
+function hidDescriptor(i: Interface): Uint8Array | null {
+  const d = i.descriptors;
+  for (let off = 0; off + 2 <= d.length && d[off] >= 2; off += d[off]) {
+    if (d[off + 1] === DESC_HID && d[off] >= 9 && off + d[off] <= d.length)
+      return d.subarray(off, off + d[off]);
   }
-  return 0;
+  return null;
+}
+
+/** How long its report descriptor is, as its HID descriptor says (null: it doesn't say). */
+function reportDescriptorLength(i: Interface): number | null {
+  const d = hidDescriptor(i);
+  if (d === null) return null;
+  for (let k = 0; 6 + k * 3 + 2 < d.length && k < d[5]; k++) {
+    if (d[6 + k * 3] === DESC_REPORT) return d[7 + k * 3] | (d[8 + k * 3] << 8);
+  }
+  return null;
+}
+
+/** The boot protocol's layout, if the interface has one: a boot keyboard's or mouse's (HID 1.11 4.2, 4.3). */
+function bootLayout(i: Interface): Uint8Array | null {
+  if (i.subclass !== SUBCLASS_BOOT) return null;
+  if (i.protocol === BOOT_KEYBOARD_PROTOCOL) return BOOT_KEYBOARD;
+  if (i.protocol === BOOT_MOUSE_PROTOCOL) return BOOT_MOUSE;
+  return null;
 }
 
 type Capabilities = {
@@ -263,10 +462,12 @@ type Capabilities = {
   relative: boolean;
   absolute: boolean;
   wheel: boolean;
+  pan: boolean;
   leds: number;
   pen: boolean;
   touchscreen: boolean;
   touchpad: boolean;
+  controller: boolean;
 };
 
 /** What an interface's reports can say, for the status line. */
@@ -279,14 +480,20 @@ function capabilities(r: ReportDescriptor): Capabilities {
     relative: false,
     absolute: false,
     wheel: false,
+    pan: false,
     leds: 0,
     pen: false,
     touchscreen: false,
     touchpad: false,
+    controller: false,
   };
   for (const rep of r.reports) {
     for (const f of rep.fields) {
       if (f.constant) continue;
+      if (rep.kind === "input" && gameController(f.application)) {
+        c.controller = true;
+        continue;
+      }
       if (rep.kind === "input" && usagePage(f.application) === PAGE_DIGITIZER) {
         if (f.application === DIG_TOUCHSCREEN) c.touchscreen = true;
         else if (f.application === DIG_TOUCHPAD) c.touchpad = true;
@@ -308,11 +515,12 @@ function capabilities(r: ReportDescriptor): Capabilities {
         )
           c.system = true;
         else if (usagePage(u) === PAGE_BUTTON)
-          c.buttons = Math.max(c.buttons, usageId(u));
+          c.buttons = Math.max(c.buttons, Math.min(usageId(u), 32));
         else if (u === DESKTOP_X || u === DESKTOP_Y) {
           if (f.relative) c.relative = true;
           else c.absolute = true;
         } else if (u === DESKTOP_WHEEL) c.wheel = true;
+        else if (u === CONSUMER_PAN && f.relative) c.pan = true;
       }
     }
   }
@@ -333,19 +541,26 @@ type Contact = {
   hasY: boolean;
 };
 
+/** Which keys a report says anything of: every key usage its fields have, and those its variable fields have. */
+type Coverage = { all: Set<number>; variable: Set<number> };
+
 class HidDevice {
-  readonly descriptor: ReportDescriptor;
   readonly caps: Capabilities;
-  /** Key usages held, by input report ID, as of each one's last report. */
-  private keys = new Map<number, Set<number>>();
+  /** Key usages held, as the reports that have them last said. */
+  private keys = new Set<number>();
+  /** Each input report's keys, worked out when it first comes. */
+  private coverage = new Map<HidReport, Coverage>();
   private buttons = 0;
   /** The last absolute position, as fractions (a report may carry one axis). */
   private x = 0;
   private y = 0;
   private stopped = false;
   private stopLeds: (() => void) | null = null;
-  /** Its interrupt IN endpoint, while it's read. */
-  private endpoint = -1;
+  /** The LEDs to light once the report on its way is done (null: none), and whether one is. */
+  private ledsNext: Leds | null = null;
+  private lighting = false;
+  /** Reading its interrupt IN endpoint. */
+  private reading = false;
   readonly kind: string;
   // A multi-touch frame being gathered (hybrid mode: over several reports), and what the last one did.
   private frame: Contact[] = [];
@@ -360,13 +575,15 @@ class HidDevice {
   constructor(
     readonly usb: UsbDevice,
     readonly iface: Interface,
-    raw: Uint8Array,
+    readonly descriptor: ReportDescriptor,
     /** In the boot protocol (its own report descriptor not used). */
     readonly boot: boolean,
-    readonly quirks: Set<Quirk>,
+    readonly quirks: Set<HidQuirk>,
+    /** Its interrupt IN endpoint, and its interrupt OUT one if it has one. */
+    readonly input: Endpoint,
+    readonly output: Endpoint | null,
   ) {
-    this.descriptor = parseReportDescriptor(raw);
-    const c = capabilities(this.descriptor);
+    const c = capabilities(descriptor);
     this.caps = c;
     const parts: string[] = [];
     if (c.keyboard) parts.push(`keyboard${c.leds ? ` (${c.leds} LEDs)` : ""}`);
@@ -375,13 +592,15 @@ class HidDevice {
     if (c.relative || c.absolute) {
       const extras = [`${c.buttons} button${c.buttons === 1 ? "" : "s"}`];
       if (c.wheel) extras.push("wheel");
+      if (c.pan) extras.push("horizontal wheel");
       parts.push(`${c.absolute ? "tablet" : "mouse"} (${extras.join(", ")})`);
     }
     if (c.pen) parts.push("pen");
     if (c.touchscreen) parts.push("touchscreen");
     if (c.touchpad) parts.push("touchpad");
+    if (c.controller) parts.push("game controller (unused)");
     if (parts.length === 0) {
-      const apps = this.descriptor.applications.map(
+      const apps = descriptor.applications.map(
         (a) => `${usagePage(a).toString(16)}:${usageId(a).toString(16)}`,
       );
       parts.push(
@@ -406,24 +625,17 @@ class HidDevice {
     );
   }
 
-  /** SET_IDLE(0): reports only when something changes; SET_PROTOCOL on boot interfaces; a digitizer's Input Mode; the LEDs. */
+  /** SET_PROTOCOL on boot interfaces; SET_IDLE(0): reports only when something changes; a digitizer's Input Mode; the LEDs. */
   async setUp(): Promise<void> {
     const n = this.iface.number;
+    // What the device gets wrong of these is gone on from: it works without them.
     const optional = async (f: () => Promise<void>): Promise<void> => {
       try {
         await f();
       } catch (e) {
-        if (!(
-          e instanceof UsbError &&
-          (e.status === "stall" || e.status === "timeout")
-        ))
-          throw e; // optional for the device
+        if (!(e instanceof UsbError) || e.status === "gone") throw e;
       }
     };
-    if (!this.quirks.has("noidle"))
-      await optional(() =>
-        this.usb.controlOut(TYPE_CLASS | RECIPIENT_INTERFACE, SET_IDLE, 0, n),
-      );
     if (this.iface.subclass === SUBCLASS_BOOT)
       await optional(() =>
         this.usb.controlOut(
@@ -433,38 +645,84 @@ class HidDevice {
           n,
         ),
       );
+    if (!this.quirks.has("noidle"))
+      await optional(() =>
+        this.usb.controlOut(TYPE_CLASS | RECIPIENT_INTERFACE, SET_IDLE, 0, n),
+      );
     await optional(() => this.inputMode());
-    if (this.caps.leds > 0) {
-      this.stopLeds = watchLeds((l) => {
-        this.lights(l).catch((e: unknown) => {
-          if (!this.stopped)
-            print(
-              `usbhid ${this.usb.name}: setting the LEDs: ${e instanceof Error ? e.message : String(e)}`,
-            );
-        });
-      });
-    }
+    if (this.caps.leds > 0) this.stopLeds = watchLeds((l) => this.light(l));
   }
 
-  /** A multi-touch device starts as a mouse (or single-touch): its feature reports' Input Mode asks for contacts. */
+  /** GET_REPORT (HID 1.11 7.2.1): a report as the device has it now, `length` bytes, its ID byte first if reports are numbered. */
+  private async getReport(
+    kind: ReportKind,
+    id: number,
+    length: number,
+  ): Promise<Uint8Array> {
+    const got = await this.usb.controlIn(
+      TYPE_CLASS | RECIPIENT_INTERFACE,
+      GET_REPORT,
+      (REPORT_TYPE[kind] << 8) | id,
+      this.iface.number,
+      length,
+      GET_REPORT_MS,
+    );
+    if (this.descriptor.numbered && got[0] !== id)
+      throw new Error(`report ${id} came as ${got[0] ?? "nothing"}`);
+    const data = new Uint8Array(length);
+    data.set(got.subarray(0, length));
+    return data;
+  }
+
+  /** A report to the device, its ID byte first if reports are numbered: an output report on its interrupt OUT endpoint if it has one (HID 1.11 4.4), else SET_REPORT (7.2.2). */
+  private async setReport(
+    kind: ReportKind,
+    id: number,
+    data: Uint8Array,
+  ): Promise<void> {
+    if (kind === "output" && this.output !== null) {
+      await this.usb.transfer(this.output.address, data);
+      return;
+    }
+    await this.usb.controlOut(
+      TYPE_CLASS | RECIPIENT_INTERFACE,
+      SET_REPORT,
+      (REPORT_TYPE[kind] << 8) | id,
+      this.iface.number,
+      data,
+    );
+  }
+
+  /**
+   * A multi-touch device starts as a mouse (or single-touch): its feature
+   * reports' Input Mode asks for contacts. What else such a report holds
+   * (a device index, a latency mode) keeps the device's values, if it
+   * says them.
+   */
   private async inputMode(): Promise<void> {
     const d = this.descriptor;
     const mode = this.caps.touchpad ? MODE_TOUCHPAD : MODE_MULTI_INPUT;
+    const ours = (u: number): boolean =>
+      u === DIG_INPUT_MODE ||
+      u === DIG_SURFACE_SWITCH ||
+      u === DIG_BUTTON_SWITCH;
     for (const r of d.reports) {
       if (r.kind !== "feature") continue;
       const fields = r.fields.filter(
-        (f) =>
-          !f.constant &&
-          f.variable &&
-          f.usages.some(
-            (u) =>
-              u === DIG_INPUT_MODE ||
-              u === DIG_SURFACE_SWITCH ||
-              u === DIG_BUTTON_SWITCH,
-          ),
+        (f) => !f.constant && f.variable && f.usages.some(ours),
       );
       if (fields.length === 0) continue;
-      const data = new Uint8Array(reportBytes(d, r));
+      const length = reportBytes(d, r);
+      const others = r.fields.some(
+        (f) =>
+          !f.constant &&
+          (!f.variable || f.usages.slice(0, f.count).some((u) => !ours(u))),
+      );
+      const data = others
+        ? await this.getReport("feature", r.id, length).catch(
+            () => new Uint8Array(length),
+          )
+        : new Uint8Array(length);
       const body = d.numbered ? data.subarray(1) : data;
       if (d.numbered) data[0] = r.id;
       for (const f of fields) {
@@ -475,28 +733,19 @@ class HidDevice {
             setFieldValue(body, f, i, 1);
         }
       }
-      await this.usb.controlOut(
-        TYPE_CLASS | RECIPIENT_INTERFACE,
-        SET_REPORT,
-        (REPORT_FEATURE << 8) | r.id,
-        this.iface.number,
-        data,
-      );
+      await this.setReport("feature", r.id, data);
     }
   }
 
   /** Reads its interrupt IN endpoint until it goes (or the driver does). */
   async run(): Promise<void> {
-    const ep = this.iface.endpoints.find(
-      (e) => e.type === XFER_INTERRUPT && (e.address & 0x80) !== 0,
-    );
-    if (ep === undefined) throw new Error("no interrupt IN endpoint");
-    let length = ep.maxPacket;
+    if (this.stopped) return;
+    let length = this.input.maxPacket;
     for (const r of this.descriptor.reports)
       if (r.kind === "input")
         length = Math.max(length, reportBytes(this.descriptor, r));
-    this.endpoint = ep.address;
-    for await (const data of this.usb.interruptIn(ep.address, length)) {
+    this.reading = true;
+    for await (const data of this.usb.interruptIn(this.input.address, length)) {
       if (this.stopped) break;
       this.report(data);
     }
@@ -505,7 +754,9 @@ class HidDevice {
   /** An input report: the events it means. */
   private report(data: Uint8Array): void {
     const d = this.descriptor;
-    const id = d.numbered ? data[0] : 0;
+    // Numbered reports start with their ID: 0 is reserved (HID 1.11 6.2.2.7), and one no input report has is nothing to go by.
+    const id = d.numbered ? (data[0] ?? 0) : 0;
+    if (d.numbered && id === 0) return;
     const r = d.reports.find((x) => x.kind === "input" && x.id === id);
     if (r === undefined) return;
     const body = d.numbered ? data.subarray(1) : data;
@@ -516,56 +767,82 @@ class HidDevice {
     if (out.length) emitInput(out);
   }
 
-  private keyboard(r: HidReport, body: Uint8Array, out: InputEvent[]): void {
-    const now = new Set<number>();
-    let any = false;
+  /** A keyboard-page usage as the key it is: an Apple ISO keyboard's two swapped keys swapped back. */
+  private swap(u: number): number {
+    if (!this.quirks.has("swapiso") || usagePage(u) !== PAGE_KEYBOARD) return u;
+    const id = usageId(u);
+    return id === KEY_GRAVE
+      ? usage(PAGE_KEYBOARD, KEY_NON_US_BACKSLASH)
+      : id === KEY_NON_US_BACKSLASH
+        ? usage(PAGE_KEYBOARD, KEY_GRAVE)
+        : u;
+  }
+
+  private covers(r: HidReport): Coverage {
+    let c = this.coverage.get(r);
+    if (c !== undefined) return c;
+    c = { all: new Set(), variable: new Set() };
     for (const f of r.fields) {
-      if (f.constant || usagePage(f.application) === PAGE_DIGITIZER) continue;
-      for (let i = 0; i < f.count; i++) {
-        const v = fieldValue(body, f, i);
-        let u: number;
-        if (f.variable) {
-          u = f.usages[Math.min(i, f.usages.length - 1)];
-          if (u === undefined || !keyPage(u)) continue;
-          any = true;
-          if (v === 0) continue;
-        } else {
-          const k = v - f.logicalMin;
-          if (k < 0 || k >= f.usages.length) {
-            // (An array's out-of-range value is "nothing", as is the first usage of pages that have one.)
-            if (f.usages.some(keyPage)) any = true;
-            continue;
-          }
-          u = f.usages[k];
-          if (!keyPage(u)) continue;
-          any = true;
-          if (
-            usagePage(u) === PAGE_KEYBOARD &&
-            usageId(u) === KEY_ERROR_ROLLOVER
-          )
-            return; // too many keys: this report says nothing
-          if (
-            usagePage(u) === PAGE_KEYBOARD ? usageId(u) <= 3 : usageId(u) === 0
-          )
-            continue; // none, POST fail, undefined; unassigned
-        }
-        now.add(u);
+      if (f.constant || !plainApplication(f.application)) continue;
+      for (const u of f.variable ? f.usages.slice(0, f.count) : f.usages) {
+        if (!keyPage(u)) continue;
+        c.all.add(this.swap(u));
+        if (f.variable) c.variable.add(this.swap(u));
       }
     }
-    if (!any) return;
-    const held = this.keys.get(r.id) ?? new Set<number>();
-    for (const k of held) {
+    this.coverage.set(r, c);
+    return c;
+  }
+
+  private keyboard(r: HidReport, body: Uint8Array, out: InputEvent[]): void {
+    const cover = this.covers(r);
+    if (cover.all.size === 0) return;
+    const now = new Set<number>();
+    let phantom = false;
+    for (const f of r.fields) {
+      if (f.constant || !plainApplication(f.application)) continue;
+      for (let i = 0; i < f.count; i++) {
+        const v = fieldValue(body, f, i);
+        if (f.variable) {
+          const u = f.usages[Math.min(i, f.usages.length - 1)];
+          if (u !== undefined && keyPage(u) && v !== 0 && !isNull(f, v))
+            now.add(this.swap(u));
+          continue;
+        }
+        const u = arrayUsage(f, v);
+        if (u === undefined || !keyPage(u) || usageId(u) === 0) continue; // none
+        // ErrorRollOver, POSTFail, ErrorUndefined (HID Usage Tables 10): too many keys, or a muddle.
+        if (usagePage(u) === PAGE_KEYBOARD && usageId(u) <= 3) phantom = true;
+        else now.add(this.swap(u));
+      }
+    }
+    // A phantom state says nothing of its arrays' keys, which stay as they were; its modifiers are as it says (HID 1.11 appendix C).
+    if (phantom)
+      for (const k of this.keys) if (!cover.variable.has(k)) now.add(k);
+    // Keys let go first, so that one let go and pressed again isn't lost.
+    for (const k of [...this.keys]) {
+      if (!cover.all.has(k) || now.has(k)) continue;
+      this.keys.delete(k);
       const code = keyName(k);
-      if (!now.has(k) && code !== undefined)
-        out.push({ type: "key", code, down: false });
+      if (code !== undefined) out.push({ type: "key", code, down: false });
     }
     for (const k of now) {
+      if (this.keys.has(k)) continue;
+      this.keys.add(k);
       const code = keyName(k);
-      if (held.has(k) || code === undefined) continue;
+      if (code === undefined) continue;
       out.push({ type: "key", code, down: true });
       if (code === "Power") powerButton(`usbhid ${this.usb.name}`);
     }
-    this.keys.set(r.id, now);
+  }
+
+  /** Which button (from 1) a usage is, if it's one: the button page's first 32, and the vendor page's 1 and 2 (right and middle) for a device with vendorbuttons. */
+  private button(u: number): number | null {
+    const id = usageId(u);
+    if (usagePage(u) === PAGE_BUTTON) return id >= 1 && id <= 32 ? id : null;
+    if (usagePage(u) === PAGE_VENDOR && this.quirks.has("vendorbuttons"))
+      return id === 1 ? 2 : id === 2 ? 3 : null;
+    return null;
   }
 
   private pointer(r: HidReport, body: Uint8Array, out: InputEvent[]): void {
@@ -574,24 +851,30 @@ class HidDevice {
     let dx = 0;
     let dy = 0;
     let wheel = 0;
-    let buttons = this.buttons;
+    let pan = 0;
+    // The buttons this report says anything of, and those of them it says are down.
+    let said = 0;
+    let down = 0;
     for (const f of r.fields) {
-      if (
-        f.constant ||
-        !f.variable ||
-        usagePage(f.application) === PAGE_DIGITIZER
-      )
+      if (f.constant || !plainApplication(f.application)) continue;
+      if (!f.variable) {
+        // An array of buttons: those it lists are down, the rest of its choices up.
+        for (const u of f.usages) said = withButton(said, this.button(u));
+        for (let i = 0; i < f.count; i++) {
+          const u = arrayUsage(f, fieldValue(body, f, i));
+          if (u !== undefined) down = withButton(down, this.button(u));
+        }
         continue;
+      }
       for (let i = 0; i < f.count; i++) {
         const u = f.usages[Math.min(i, f.usages.length - 1)];
         if (u === undefined) continue;
         const v = fieldValue(body, f, i);
-        if (usagePage(u) === PAGE_BUTTON) {
-          const b = usageId(u);
-          if (b < 1 || b > 31) continue;
-          any = true;
-          // Button 1 is the left, 2 the right, 3 the middle: inputdev's bits as they are.
-          buttons = v ? buttons | (1 << (b - 1)) : buttons & ~(1 << (b - 1));
+        if (isNull(f, v)) continue;
+        const b = this.button(u);
+        if (b !== null) {
+          said = withButton(said, b);
+          if (v !== 0) down = withButton(down, b);
         } else if (u === DESKTOP_X || u === DESKTOP_Y) {
           any = true;
           if (f.relative) {
@@ -606,16 +889,19 @@ class HidDevice {
         } else if (u === DESKTOP_WHEEL && f.relative) {
           any = true;
           wheel -= v; // HID's wheel is positive away from the user; inputdev's toward
-        } else if (u === CONSUMER_PAN) {
-          any = true; // (no horizontal scrolling yet)
+        } else if (u === CONSUMER_PAN && f.relative) {
+          any = true;
+          pan += v; // positive to the right, as inputdev's
         }
       }
     }
-    if (!any) return;
+    if (!any && said === 0) return;
+    // Button 1 is the left, 2 the right, 3 the middle: inputdev's bits as they are.
+    const buttons = ((this.buttons & ~said) | down) >>> 0;
     this.buttons = buttons;
     if (absolute)
-      out.push({ type: "position", x: this.x, y: this.y, buttons, wheel });
-    else out.push({ type: "move", dx, dy, buttons, wheel });
+      out.push({ type: "position", x: this.x, y: this.y, buttons, wheel, pan });
+    else out.push({ type: "move", dx, dy, buttons, wheel, pan });
   }
 
   /** A digitizer's report: its contacts, and the buttons of a touchpad. */
@@ -624,7 +910,9 @@ class HidDevice {
     let count = -1;
     let buttons = 0;
     let app = 0;
-    let aspect = 1;
+    // How big the surface is (physically, where it says), across and down.
+    let width = 0;
+    let height = 0;
     for (const f of r.fields) {
       if (
         f.constant ||
@@ -673,15 +961,16 @@ class HidDevice {
         else if (u === DESKTOP_X) {
           c.x = fraction(f, v);
           c.hasX = true;
-          aspect = f.logicalMax - f.logicalMin;
+          width = extent(f);
         } else if (u === DESKTOP_Y) {
           c.y = fraction(f, v);
           c.hasY = true;
-          if (aspect > 0) aspect = (f.logicalMax - f.logicalMin) / aspect;
+          height = extent(f);
         }
       }
     }
     if (app === 0) return;
+    const aspect = width > 0 && height > 0 ? height / width : 1;
     const list = [...contacts.values()].filter((c) => c.hasX && c.hasY);
     if (app === DIG_TOUCHSCREEN || app === DIG_TOUCHPAD) {
       // A frame: this report's fingers (as many as its count says, if it says), or the rest of one that came in pieces.
@@ -775,49 +1064,64 @@ class HidDevice {
     out.push({ type: "move", dx, dy, buttons, wheel: -wheel });
   }
 
-  /** The keyboard's LEDs, by an output report through SET_REPORT. */
+  /** The LEDs, from now on: lit by the report after the one on its way, if one is (what changes meanwhile comes to one report). */
+  private light(l: Leds): void {
+    this.ledsNext = l;
+    if (this.lighting) return;
+    this.lighting = true;
+    void (async () => {
+      while (this.ledsNext !== null && !this.stopped) {
+        const next = this.ledsNext;
+        this.ledsNext = null;
+        try {
+          await this.lights(next);
+        } catch (e) {
+          if (!this.stopped)
+            print(
+              `usbhid ${this.usb.name}: setting the LEDs: ${e instanceof Error ? e.message : String(e)}`,
+            );
+        }
+      }
+      this.lighting = false;
+    })();
+  }
+
+  /** The keyboard's LEDs, by its output reports that have them. */
   private async lights(l: Leds): Promise<void> {
     const d = this.descriptor;
     for (const r of d.reports) {
       if (r.kind !== "output") continue;
       const fields = r.fields.filter(
-        (f) => !f.constant && f.usages.some((u) => usagePage(u) === PAGE_LED),
+        (f) =>
+          !f.constant &&
+          f.variable &&
+          f.usages.some((u) => usagePage(u) === PAGE_LED),
       );
       if (fields.length === 0) continue;
       const data = new Uint8Array(reportBytes(d, r));
       const body = d.numbered ? data.subarray(1) : data;
       if (d.numbered) data[0] = r.id;
-      for (const f of fields) {
-        for (let i = 0; i < f.count && f.variable; i++) {
-          const u = f.usages[Math.min(i, f.usages.length - 1)];
-          const on =
-            (u === LED_NUM_LOCK && l.numLock) ||
-            (u === LED_CAPS_LOCK && l.capsLock) ||
-            (u === LED_SCROLL_LOCK && l.scrollLock);
-          setFieldValue(body, f, i, on ? 1 : 0);
-        }
-      }
-      await this.usb.controlOut(
-        TYPE_CLASS | RECIPIENT_INTERFACE,
-        SET_REPORT,
-        (REPORT_OUTPUT << 8) | r.id,
-        this.iface.number,
-        data,
-      );
+      for (const f of fields)
+        for (let i = 0; i < f.count; i++)
+          setFieldValue(
+            body,
+            f,
+            i,
+            lit(f.usages[Math.min(i, f.usages.length - 1)], l) ? 1 : 0,
+          );
+      await this.setReport("output", r.id, data);
     }
   }
 
   /** The driver goes: its interrupt transfer is called off, keys still held come up, the LEDs are left alone. */
   stop(): void {
     this.stopped = true;
-    if (this.endpoint >= 0) void this.usb.cancel(this.endpoint);
+    if (this.reading) void this.usb.cancel(this.input.address);
     if (this.stopLeds !== null) this.stopLeds();
     const out: InputEvent[] = [];
-    for (const held of this.keys.values()) {
-      for (const k of held) {
-        const code = keyName(k);
-        if (code !== undefined) out.push({ type: "key", code, down: false });
-      }
+    for (const k of this.keys) {
+      const code = keyName(k);
+      if (code !== undefined) out.push({ type: "key", code, down: false });
     }
     this.keys.clear();
     if (this.buttons !== 0 || this.touching || this.penButtons !== 0) {
@@ -825,6 +1129,29 @@ class HidDevice {
       this.buttons = 0;
     }
     if (out.length) emitInput(out);
+  }
+}
+
+/** `buttons` with button `b` (from 1) in, if it's one: bit b - 1. */
+function withButton(buttons: number, b: number | null): number {
+  return b === null ? buttons : (buttons | (2 ** (b - 1))) >>> 0;
+}
+
+/** Whether LED usage `u` is lit. */
+function lit(u: number, l: Leds): boolean {
+  switch (u) {
+    case LED_NUM_LOCK:
+      return l.numLock;
+    case LED_CAPS_LOCK:
+      return l.capsLock;
+    case LED_SCROLL_LOCK:
+      return l.scrollLock;
+    case LED_COMPOSE:
+      return l.compose === true;
+    case LED_KANA:
+      return l.kana === true;
+    default:
+      return false;
   }
 }
 
@@ -836,26 +1163,24 @@ function fraction(f: HidField, v: number): number {
   );
 }
 
-/** The report descriptor, read from the device, or a boot protocol's (null: neither). */
+/** How far an absolute field's range goes: physically, in its units, where it says (else its logical range). */
+function extent(f: HidField): number {
+  return (f.physicalMax - f.physicalMin) * 10 ** f.unitExponent;
+}
+
+/** Its report descriptor, read from the device and parsed, or the boot protocol's layout where that fails (or the boot quirk says), if it has one. */
 async function reportDescriptor(
   usb: UsbDevice,
   iface: Interface,
-  quirks: Set<Quirk>,
-): Promise<{ raw: Uint8Array; boot: boolean }> {
-  const bootLayout =
-    iface.subclass === SUBCLASS_BOOT
-      ? iface.protocol === BOOT_KEYBOARD_PROTOCOL
-        ? BOOT_KEYBOARD
-        : iface.protocol === BOOT_MOUSE_PROTOCOL
-          ? BOOT_MOUSE
-          : null
-      : null;
-  if (quirks.has("boot") && bootLayout !== null)
-    return { raw: bootLayout, boot: true };
+  length: number | null,
+  quirks: Set<HidQuirk>,
+): Promise<{ descriptor: ReportDescriptor; boot: boolean }> {
+  const layout = bootLayout(iface);
+  if (quirks.has("boot") && layout !== null)
+    return { descriptor: parseReportDescriptor(layout), boot: true };
   let why: string;
   try {
-    const length = reportDescriptorLength(iface);
-    if (length === 0)
+    if (length === null)
       throw new Error("no report descriptor in its HID descriptor");
     const raw = await usb.getDescriptor(
       DESC_REPORT,
@@ -864,15 +1189,21 @@ async function reportDescriptor(
       iface.number,
       RECIPIENT_INTERFACE,
     );
-    if (raw.length > 0) return { raw, boot: false };
-    why = "its report descriptor is empty";
+    if (raw.length === 0) throw new Error("its report descriptor is empty");
+    try {
+      return { descriptor: parseReportDescriptor(raw), boot: false };
+    } catch (e) {
+      throw new Error(
+        `its report descriptor won't do (${e instanceof Error ? e.message : String(e)})`,
+      );
+    }
   } catch (e) {
     if (e instanceof UsbError && e.status === "gone") throw e;
     why = e instanceof Error ? e.message : String(e);
   }
-  if (bootLayout === null) throw new Error(why);
+  if (layout === null) throw new Error(why);
   print(`usbhid ${usb.name}: ${why}: the boot protocol`);
-  return { raw: bootLayout, boot: true };
+  return { descriptor: parseReportDescriptor(layout), boot: true };
 }
 
 export const hidDriver: Driver = {
@@ -883,13 +1214,49 @@ export const hidDriver: Driver = {
     if (link === null || link.interface === null) return null;
     const usb = link.device;
     const iface = link.interface;
-    const quirks = quirksOf(usb);
+    const d = usb.descriptor;
+    const quirks =
+      d === null
+        ? new Set<HidQuirk>()
+        : quirksOf(
+            QUIRKS,
+            HID_QUIRK_NAMES,
+            "usbhid.quirks",
+            d.vendor,
+            d.product,
+            d.release,
+          );
     if (quirks.has("ignore")) return null;
+    // What it couldn't drive it doesn't take.
+    const input = iface.endpoints.find(
+      (e) => e.type === XFER_INTERRUPT && (e.address & 0x80) !== 0,
+    );
+    if (input === undefined) throw new Error("no interrupt IN endpoint");
+    const length = reportDescriptorLength(iface);
+    if (length === null && bootLayout(iface) === null)
+      throw new Error("no report descriptor in its HID descriptor");
+    const output =
+      iface.endpoints.find(
+        (e) => e.type === XFER_INTERRUPT && (e.address & 0x80) === 0,
+      ) ?? null;
     let hid: HidDevice | null = null;
     let state = "starting";
     const ready = (async () => {
-      const { raw, boot } = await reportDescriptor(usb, iface, quirks);
-      const h = new HidDevice(usb, iface, raw, boot, quirks);
+      const { descriptor, boot } = await reportDescriptor(
+        usb,
+        iface,
+        length,
+        quirks,
+      );
+      const h = new HidDevice(
+        usb,
+        iface,
+        descriptor,
+        boot,
+        quirks,
+        input,
+        output,
+      );
       hid = h;
       await h.setUp();
       state = h.kind;
