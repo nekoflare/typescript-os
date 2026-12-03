@@ -179,17 +179,20 @@ export function pl2303Rate(v: Pl2303Variant, rate: number): number | null {
   if (rate < 1 || rate > RATE_MAX[v]) return null;
   if (NAMED_RATES.has(rate)) return rate;
   if (v === "PL2303") return null;
-  // rate = 383385600 / (mantissa * 4^exponent): 9 bits of mantissa, 3 of exponent.
-  let mantissa = Math.max(1, Math.floor(DIVISOR_BASE / rate));
-  let exponent = 0;
-  while (mantissa >= 512) {
-    if (exponent === 7) {
-      mantissa = 511;
-      break;
-    }
-    mantissa >>= 2;
-    exponent++;
+  // rate = 383385600 / (mantissa * 4^exponent): 9 bits of mantissa, 3 of
+  // exponent; the pair whose rate is nearest (31250 baud: 192 x 4^3,
+  // 31200 baud, rather than 191's 31363). A rate slower than the slowest
+  // there is (about 46 baud) can't be had.
+  let best: { mantissa: number; exponent: number; error: number } | null = null;
+  for (let exponent = 0; exponent <= 7; exponent++) {
+    const mantissa = Math.round(DIVISOR_BASE / (rate * 4 ** exponent));
+    if (mantissa < 1 || mantissa > 511) continue;
+    const error = Math.abs(DIVISOR_BASE / (mantissa * 4 ** exponent) - rate);
+    if (best === null || error < best.error)
+      best = { mantissa, exponent, error };
   }
+  if (best === null) return null;
+  const { mantissa, exponent } = best;
   return (
     (DIVISOR_FORM |
       (((exponent << 1) | (mantissa >> 8)) << 8) |

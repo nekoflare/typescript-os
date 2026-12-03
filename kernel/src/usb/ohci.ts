@@ -52,7 +52,7 @@ import { interruptsRunning } from "@/hw/irq/irq";
 import { describeVectors, pciVectors } from "@/hw/pci/msi";
 import type { PciVectors } from "@/hw/pci/msi";
 import { sleep, timer } from "@/hw/wait";
-import { usbAddHost, usbDropHost } from "./core";
+import { Repowers, usbAddHost, usbDropHost } from "./core";
 import { ehciFirst } from "./ehci";
 import {
   CONTROL_MS,
@@ -294,6 +294,8 @@ const ROOT_RESET_MS = 200;
 const FRAMES_MS = 50;
 /** How many times a controller that failed is started again. */
 const RESTARTS = 3;
+/** A controller that ran this long since it was started gets its RESTARTS again (ms). */
+const RESTART_WINDOW = 10 * 60000;
 
 /** Spins for up to `ms` milliseconds until `done()` (where nothing may wait: the reset's 2 ms, removal). */
 function spin(ms: number, done: () => boolean): boolean {
@@ -450,6 +452,10 @@ export class Ohci implements HostController {
   private state = "starting";
   private restarts = 0;
   private restarting = false;
+  /** When it was last started. */
+  private runningSince = 0;
+  /** When ports that lost their power to over-currents get it back. */
+  private readonly repowers: Repowers;
   private starting = false;
   /** Removed: nothing is done any more. */
   private dead = false;
@@ -458,6 +464,7 @@ export class Ohci implements HostController {
 
   constructor(readonly dev: Device) {
     this.name = `ohci ${dev.name}`;
+    this.repowers = new Repowers(this.name);
     dev.pciEnable(false); // its BAR decodes (bus mastering waits for the reset)
     this.regs = dev.memBar(0);
     const rev = this.regs.u32(REVISION);
@@ -514,7 +521,9 @@ export class Ohci implements HostController {
   private async fromFirmware(): Promise<void> {
     const ctl = this.r(CONTROL);
     if ((ctl & CTL_IR) !== 0 && !this.quirks.has("nohandoff")) {
-      this.w(INTR_ENABLE, INT_OC); // (the request interrupts SMM only if it's unmasked)
+      // (The request interrupts SMM only if it's unmasked, OHCI 6.5.8, and
+      // MasterInterruptEnable is a condition of every interrupt, 7.1.5.)
+      this.w(INTR_ENABLE, INT_OC | INT_MIE);
       this.w(COMMAND_STATUS, CMD_OCR);
       try {
         await this.until(CONTROL, CTL_IR, 0, "SMM to let go", HANDOFF_MS);
@@ -728,7 +737,7 @@ export class Ohci implements HostController {
       print(
         `${this.name}: ${rs & RHS_OCI ? "over-current" : "over-current gone"}`,
       );
-      if ((rs & RHS_OCI) === 0) void this.repower(0);
+      if ((rs & RHS_OCI) === 0) void this.repower(0, this.repowers.delay(0));
     }
     for (let p = 1; p <= this.maxPorts; p++) {
       const v = this.portStatus(p);
@@ -746,15 +755,16 @@ export class Ohci implements HostController {
       print(
         `${this.name}: port ${n}: ${v & PS_POCI ? "over-current" : "over-current gone"}`,
       );
-      if ((v & PS_POCI) === 0) void this.repower(n);
+      if ((v & PS_POCI) === 0) void this.repower(n, this.repowers.delay(n));
     }
   }
 
-  /** A port (0: all of them) lost its power to an over-current: it gets it back once that's over. */
-  private async repower(n: number): Promise<void> {
-    await sleep(100);
+  /** A port (0: all of them) lost its power to an over-current: it gets it back once that's over, `wait` ms after. */
+  private async repower(n: number, wait: number): Promise<void> {
+    await sleep(100 + wait);
     if (this.dead || (this.descA & RHA_NPS) !== 0) return;
     if (this.r(RH_STATUS) & RHS_OCI) return;
+    this.repowers.powered(n);
     if (n === 0 || !this.perPortPower) this.w(RH_STATUS, RHS_LPSC);
     if (!this.perPortPower) return;
     const ports =
@@ -1380,6 +1390,7 @@ export class Ohci implements HostController {
         this.starting = false;
         print(`${this.name}: ${this.describe()}`);
         await ehciFirst(this.dev);
+        this.runningSince = timeNow();
         await usbAddHost(this, this.dev);
         return;
       } catch (e) {
@@ -1403,9 +1414,10 @@ export class Ohci implements HostController {
       this.state = why;
       this.forget(`the controller is restarting (${why})`);
       this.resetBus();
+      if (timeNow() - this.runningSince >= RESTART_WINDOW) this.restarts = 0;
       if (++this.restarts > RESTARTS) {
         this.stop();
-        this.state = `stopped: ${why}, ${RESTARTS} times`;
+        this.state = `stopped: ${why}, ${RESTARTS} times in a row`;
         print(`${this.name}: ${this.state}`);
         return;
       }

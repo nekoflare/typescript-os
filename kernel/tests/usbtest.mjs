@@ -8104,11 +8104,218 @@ for (const d of [
       String.fromCharCode(...got.bytes) === "OK\r\n",
     json(got),
   );
+  // Its endpoint's packets are 8 bytes: a SerialState comes as its header, then its data.
+  acm.status.push(bytes(0xa1, 0x20, 0, 0, 0, 0, 2, 0));
+  await sleep(50);
+  const between = got.status?.dcd;
+  acm.status.push(bytes(0x00, 0));
+  await until(() => got.status?.dcd === false);
+  check(
+    "a SerialState in two transfers (its header, then its data) is put together",
+    between === true && got.status?.dcd === false && got.status?.dsr === false,
+    json(got.status),
+  );
   hc.unplug(3);
   await settled();
   check(
     "unplugged, both interfaces' nodes and the port are gone",
     k.allSerialPorts().length === 0 && node("1-3:1.1") === null,
+  );
+}
+
+// --- Bugs found when the stack was compared with another: fixed.
+{
+  // A self-powered configuration still draws its bMaxPower from the bus (USB 2.0 9.6.3).
+  const bus = new HubModel({
+    speed: "full",
+    ports: 2,
+    selfPowered: false,
+    product: "Bus Hub",
+  });
+  hc.plug(7, bus);
+  await settled();
+  const greedy = new VendorModel({
+    product: "Greedy",
+    speed: "full",
+    configs: [
+      {
+        attributes: 0xc0,
+        maxPower: 400,
+        interfaces: [
+          {
+            number: 0,
+            cls: 0xff,
+            endpoints: [{ addr: 0x81, type: 2, mps: 64 }],
+          },
+        ],
+      },
+    ],
+  });
+  bus.plug(1, greedy);
+  await settled();
+  const gd = device("1-7.1");
+  check(
+    "a self-powered configuration that needs 400 mA of the bus isn't set on a bus-powered hub's port",
+    gd !== null && gd.configuration === null && /400 mA/.test(gd.unconfigured),
+    gd?.unconfigured,
+  );
+  hc.unplug(7);
+  await settled();
+
+  // A SET_INTERFACE that stalls: the old setting's endpoints back, and their toggles with the device's.
+  class Stubborn extends VendorModel {
+    async control(s, data) {
+      if (s.request === 11 && s.value === 1) {
+        this.requests.push({ ...s });
+        throw stall();
+      }
+      return super.control(s, data);
+    }
+  }
+  const stub = new Stubborn({
+    product: "Stubborn",
+    configs: [
+      {
+        interfaces: [
+          {
+            number: 0,
+            alt: 0,
+            cls: 0xff,
+            endpoints: [{ addr: 0x82, type: 2, mps: 512 }],
+          },
+          {
+            number: 0,
+            alt: 1,
+            cls: 0xff,
+            endpoints: [{ addr: 0x81, type: 2, mps: 512 }],
+          },
+        ],
+      },
+    ],
+  });
+  hc.plug(7, stub);
+  await settled();
+  const sd = device("1-7");
+  const before = stub.requests.length;
+  const refused = await sd.setInterface(0, 1).catch((e) => e);
+  check(
+    "SET_INTERFACE refused (a stall): it fails, the old setting's endpoints are the controller's again",
+    refused instanceof k.UsbError &&
+      refused.status === "stall" &&
+      stub.slot.endpoints.includes(0x82) &&
+      !stub.slot.endpoints.includes(0x81),
+    json(stub.slot.endpoints),
+  );
+  check(
+    "and CLEAR_FEATURE(ENDPOINT_HALT) starts their toggles at DATA0 on the device too",
+    stub.requests
+      .slice(before)
+      .some(
+        (r) =>
+          r.request === 1 &&
+          r.requestType === 2 &&
+          r.value === 0 &&
+          r.index === 0x82,
+      ),
+    json(stub.requests.slice(before)),
+  );
+  hc.unplug(7);
+  await settled();
+
+  // A device reset calls the interrupt endpoint's transfer off: it's read again after.
+  const rk = new HidModel({
+    speed: "full",
+    product: "Reset Keyboard",
+    boot: 1,
+    report: bootKeyboard(),
+  });
+  hc.plug(7, rk);
+  await settled();
+  await device("1-7").reset();
+  await settled();
+  // (The transfer the reset called off still waits on the model's queue, and takes its next report.)
+  rk.send(0, 0, 0, 0, 0, 0, 0, 0);
+  T.input.length = 0;
+  rk.send(0, 0, 5, 0, 0, 0, 0, 0);
+  rk.send(0, 0, 0, 0, 0, 0, 0, 0);
+  await until(() => keyEvents().length >= 2, 2000);
+  check(
+    "a keyboard's reports read again after its device was reset",
+    keyEvents().join(" ") === "KeyB+ KeyB-",
+    keyEvents().join(" "),
+  );
+  hc.unplug(7);
+  await settled();
+
+  // A SuperSpeed hub's port isn't put in eSS.Disabled when its device is given up on (a replug wouldn't be seen).
+  const ssh = new HubModel({
+    speed: "super",
+    ports: 2,
+    selfPowered: true,
+    product: "SS Hub",
+  });
+  hc.plug(7, ssh);
+  await settled();
+  const bad = new VendorModel({
+    product: "Bad",
+    speed: "super",
+    failEnumerations: 99,
+  });
+  ssh.plug(1, bad);
+  await settled();
+  await settled();
+  check(
+    "a SuperSpeed hub's port: its device given up on, its link left as it is (no eSS.Disabled)",
+    logged(/1-7\.1: enumeration failed: .*port disabled/) &&
+      !ssh.requests.some(
+        (r) => r.request === 3 && r.value === 5 && r.index >> 8 === 4,
+      ),
+    json(ssh.requests.filter((r) => r.request === 3)),
+  );
+  ssh.unplug(1);
+  await settled();
+  const good = new VendorModel({ product: "Good", speed: "super" });
+  ssh.plug(1, good);
+  await settled();
+  check(
+    "and what's plugged in there next is enumerated",
+    device("1-7.1") !== null,
+  );
+  hc.unplug(7);
+  await settled();
+
+  // Over-currents that keep coming: the port's power back at once three times, then after a while.
+  const och = new HubModel({
+    speed: "high",
+    ports: 2,
+    selfPowered: true,
+    product: "OC Hub",
+  });
+  hc.plug(7, och);
+  await settled();
+  const powered = () => (och.ports[1].status & (1 << 8)) !== 0;
+  for (let i = 0; i < 4; i++) {
+    och.overCurrent(1, true);
+    await sleep(50);
+    och.overCurrent(1, false);
+    await sleep(i < 3 ? 200 : 300);
+  }
+  check(
+    "a fourth over-current within a minute: its power isn't back at once",
+    logged(/hub 1-7: port 1: over-current again: power back in 2 s/) &&
+      !powered(),
+    och.ports[1].status.toString(16),
+  );
+  check("but after the pause", await until(powered, 4000));
+  hc.unplug(7);
+  await settled();
+
+  // PL2303: the divisor whose rate is nearest; what's slower than the slowest isn't had.
+  check(
+    "PL2303 HX: 31250 baud (MIDI) is 192 x 4^3 (31200), not 191 (31363); 40 baud can't be had",
+    k.pl2303Rate("PL2303HX", 31250) === (0x80000000 | (6 << 8) | 0xc0) >>> 0 &&
+      k.pl2303Rate("PL2303HX", 40) === null,
+    String(k.pl2303Rate("PL2303HX", 31250)?.toString(16)),
   );
 }
 

@@ -47,7 +47,7 @@ import { interruptsRunning } from "@/hw/irq/irq";
 import { describeVectors, pciVectors } from "@/hw/pci/msi";
 import type { PciVectors } from "@/hw/pci/msi";
 import { sleep, timer } from "@/hw/wait";
-import { usbAddHost, usbDropHost } from "./core";
+import { Repowers, usbAddHost, usbDropHost } from "./core";
 import {
   CONTROL_MS,
   MAX_TRANSFER,
@@ -142,7 +142,6 @@ const PLS_MASK = 0xf << PLS_SHIFT;
 // Port link states.
 const PLS_U0 = 0;
 const PLS_U3 = 3;
-const PLS_DISABLED = 4;
 const PLS_INACTIVE = 6;
 const PLS_COMPLIANCE = 10;
 const PLS_RESUME = 15;
@@ -216,7 +215,6 @@ const COMPLETION: Record<number, string> = {
 };
 export const COMPLETION_SUCCESS = 1;
 const COMPLETION_SHORT_PACKET = 13;
-const COMPLETION_EVENT_RING_FULL = 21;
 const COMPLETION_MISSED_SERVICE = 23;
 const COMPLETION_RING_STOPPED = 24;
 const COMPLETION_STOPPED = 26;
@@ -312,6 +310,8 @@ const IMOD_LP = 1016;
 const COMMAND_MS = 5000;
 /** How many times a controller that failed is started again. */
 const RESTARTS = 3;
+/** A controller that ran this long since it was started gets its RESTARTS again (ms). */
+const RESTART_WINDOW = 10 * 60000;
 
 // ---------------------------------------------------------------- rings
 
@@ -551,6 +551,10 @@ export class Xhci implements HostController {
   private state = "starting";
   private restarts = 0;
   private restarting = false;
+  /** When it was last started. */
+  private runningSince = 0;
+  /** When root ports that lost their power to over-currents get it back. */
+  private readonly repowers: Repowers;
   /** Being started (bringUp): what fails, fails the start. */
   private starting = false;
   /** Removed: nothing is done any more. */
@@ -562,6 +566,7 @@ export class Xhci implements HostController {
 
   constructor(readonly dev: Device) {
     this.name = `xhci ${dev.name}`;
+    this.repowers = new Repowers(this.name);
     dev.pciEnable(false); // its BARs decode (bus mastering waits for the reset)
     this.cap = dev.memBar(0);
     // CAPLENGTH and HCIVERSION are read together: some controllers (QEMU's) only answer dword reads.
@@ -1000,8 +1005,7 @@ export class Xhci implements HostController {
       print(
         `xhci ${this.dev.name}: host controller event: ${completionName(code)}`,
       );
-      if (code === COMPLETION_EVENT_RING_FULL)
-        void this.restart("its event ring was full");
+      // (Event Ring Full: it waits for room, and loses nothing, xHCI 4.9.4.)
     }
   }
 
@@ -1032,7 +1036,8 @@ export class Xhci implements HostController {
         `xhci ${this.dev.name}: port ${n}: ${v & PORT_OCA ? "over-current" : "over-current gone"}`,
       );
       // The port lost its power: it gets it back once that's over.
-      if ((v & PORT_OCA) === 0 && (v & PORT_PP) === 0) void this.repower(n);
+      if ((v & PORT_OCA) === 0 && (v & PORT_PP) === 0)
+        void this.repower(n, this.repowers.delay(n));
     }
     // A device woke itself up: a USB 2 port signals resume, which software
     // ends after 20 ms; a USB 3 one is put in U0 at once (xHCI 4.15.2.3).
@@ -1047,9 +1052,11 @@ export class Xhci implements HostController {
     }
   }
 
-  private async repower(n: number): Promise<void> {
-    await sleep(100);
-    if ((this.portStatus(n) & PORT_OCA) === 0) this.portWrite(n, PORT_PP);
+  private async repower(n: number, wait: number): Promise<void> {
+    await sleep(100 + wait);
+    if (this.dead || (this.portStatus(n) & PORT_OCA) !== 0) return;
+    this.portWrite(n, PORT_PP);
+    this.repowers.powered(n);
   }
 
   private async finishResume(n: number): Promise<void> {
@@ -1155,14 +1162,15 @@ export class Xhci implements HostController {
     return (await this.resetDone(port, 500)) ?? null;
   }
 
+  /**
+   * A USB 3 port is left as it is: a disabled one (PED written) leaves the
+   * Disabled state only when software writes RxDetect, the controller is
+   * reset or the port's power goes (xHCI 4.19.1.2.1), not when its device
+   * is unplugged, so one plugged in again there wouldn't be seen. Its
+   * device is ignored until it's unplugged.
+   */
   async disablePort(port: number): Promise<void> {
-    if (this.usb3(port))
-      this.portWrite(
-        port,
-        PORT_LWS | (PLS_DISABLED << PLS_SHIFT),
-        PORT_KEEP & ~PLS_MASK,
-      );
-    else if (!this.quirks.has("noportdisable"))
+    if (!this.usb3(port) && !this.quirks.has("noportdisable"))
       this.op.w32(
         PORTSC + (port - 1) * 16,
         ((this.portStatus(port) & (PORT_KEEP | PORT_RO_HIGH)) | PORT_PED) >>> 0,
@@ -1321,6 +1329,7 @@ export class Xhci implements HostController {
         print(
           `xhci ${this.dev.name}: ${this.describe()}; No-Op command completed`,
         );
+        this.runningSince = timeNow();
         await usbAddHost(this, this.dev);
         // A USB 3 device may take a while to show after the reset (its receiver detection): looked for again then.
         void sleep(RECONNECT_MS).then(() => {
@@ -1349,9 +1358,10 @@ export class Xhci implements HostController {
       this.state = why;
       this.forget(`the controller is restarting (${why})`);
       this.haltAndReset();
+      if (timeNow() - this.runningSince >= RESTART_WINDOW) this.restarts = 0;
       if (++this.restarts > RESTARTS) {
         this.stop();
-        this.state = `stopped: ${why}, ${RESTARTS} times`;
+        this.state = `stopped: ${why}, ${RESTARTS} times in a row`;
         print(`xhci ${this.dev.name}: ${this.state}`);
         return;
       }
@@ -1470,6 +1480,8 @@ export class XhciDevice implements HcDevice {
   /** Its speed, as the slot context says it: the root port's ID (its PSIs may define it), or the default IDs behind a hub. */
   private readonly speedId: number;
   private released = false;
+  /** The context command under way: one goes at a time, as they share the input context. */
+  private turn: Promise<unknown> = Promise.resolve();
 
   constructor(
     private readonly hc: Xhci,
@@ -1595,6 +1607,18 @@ export class XhciDevice implements HcDevice {
     inp.w32(o + 16, opts.avgTrb | ((esit & 0xffff) << 16));
   }
 
+  /**
+   * Runs `f` once the device's context commands before it are done: they
+   * all fill the one input context, which the controller reads until the
+   * command completes (xHCI 3.2.5: "After a command is complete, software
+   * may reuse or free the Input Context data structure").
+   */
+  private inTurn<T>(f: () => Promise<T>): Promise<T> {
+    const next = this.turn.then(f, f);
+    this.turn = next.catch(() => undefined);
+    return next;
+  }
+
   private async contextCommand(what: string, type: number): Promise<void> {
     const inp = this.input.phys;
     await this.hc.run(
@@ -1605,7 +1629,11 @@ export class XhciDevice implements HcDevice {
     );
   }
 
-  async setAddress(): Promise<number> {
+  setAddress(): Promise<number> {
+    return this.inTurn(() => this.setAddressNow());
+  }
+
+  private async setAddressNow(): Promise<number> {
     if (this.released) throw this.gone();
     this.begin(0, 0b11, 1);
     this.endpoint(1, EP_CONTROL, this.maxPacket0, this.rings[1], null, {
@@ -1638,7 +1666,11 @@ export class XhciDevice implements HcDevice {
     this.entries = 1;
   }
 
-  async setMaxPacket0(bytes: number): Promise<void> {
+  setMaxPacket0(bytes: number): Promise<void> {
+    return this.inTurn(() => this.setMaxPacket0Now(bytes));
+  }
+
+  private async setMaxPacket0Now(bytes: number): Promise<void> {
     this.maxPacket0 = bytes;
     this.begin(0, 0b10, this.entries);
     this.endpoint(1, EP_CONTROL, bytes, this.rings[1], null, {
@@ -2187,7 +2219,11 @@ export class XhciDevice implements HcDevice {
   }
 
   /** The slot context's hub fields are taken by Configure Endpoint (xHCI 6.2.2.2), with only the slot context added. */
-  async setHub(info: HubInfo): Promise<void> {
+  setHub(info: HubInfo): Promise<void> {
+    return this.inTurn(() => this.setHubNow(info));
+  }
+
+  private async setHubNow(info: HubInfo): Promise<void> {
     if (this.released) throw this.gone();
     this.hubInfo = info;
     this.begin(0, 1, this.entries);
@@ -2197,7 +2233,11 @@ export class XhciDevice implements HcDevice {
     );
   }
 
-  async configure(endpoints: EndpointInfo[]): Promise<void> {
+  configure(endpoints: EndpointInfo[]): Promise<void> {
+    return this.inTurn(() => this.configureNow(endpoints));
+  }
+
+  private async configureNow(endpoints: EndpointInfo[]): Promise<void> {
     if (this.released) throw this.gone();
     const want = new Map<number, EndpointInfo>();
     // (Only the default pipe is a control endpoint here; one with no packet size, as alternate settings 0 have, can't be one at all.)
@@ -2297,7 +2337,14 @@ export class XhciDevice implements HcDevice {
     );
   }
 
-  async setStreams(endpoints: number[], count: number): Promise<number> {
+  setStreams(endpoints: number[], count: number): Promise<number> {
+    return this.inTurn(() => this.setStreamsNow(endpoints, count));
+  }
+
+  private async setStreamsNow(
+    endpoints: number[],
+    count: number,
+  ): Promise<number> {
     if (this.released) throw this.gone();
     const max = this.hc.maxStreamArray;
     let streams = count;
@@ -2639,9 +2686,11 @@ export class XhciDevice implements HcDevice {
         st.array.w64(s * 16, r.dequeuePointer() + (SCT_PRIMARY << 1));
       }
     }
-    this.begin(1 << index, ((1 << index) | 1) >>> 0, this.entries);
-    this.describe(info, null);
-    await this.contextCommand("Configure Endpoint", TRB_CONFIGURE_ENDPOINT);
+    await this.inTurn(async () => {
+      this.begin(1 << index, ((1 << index) | 1) >>> 0, this.entries);
+      this.describe(info, null);
+      await this.contextCommand("Configure Endpoint", TRB_CONFIGURE_ENDPOINT);
+    });
   }
 
   resetEndpoint(endpoint: number): Promise<void> {

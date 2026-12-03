@@ -40,6 +40,7 @@ import {
   REQ_SET_FEATURE,
   TYPE_CLASS,
   TYPE_STANDARD,
+  Repowers,
   usbAddHub,
 } from "./core";
 import type { HubHandle, HubPorts, UsbDevice } from "./core";
@@ -72,7 +73,6 @@ const SS_LINK_MASK = 0xf << SS_LINK_SHIFT;
 const SS_PORT_POWER = 1 << 9;
 const LINK_U0 = 0;
 const LINK_U3 = 3;
-const LINK_DISABLED = 4;
 const LINK_INACTIVE = 6;
 const LINK_POLLING = 7;
 const LINK_COMPLIANCE = 10;
@@ -128,6 +128,8 @@ class UsbHub implements HubPorts {
     { reset: boolean; value: number }
   >();
   private ttBusy = false;
+  /** When ports that lost their power to over-currents get it back. */
+  private repowers: Repowers | null = null;
   /** How many connect changes each port had, and how many the core was told of (PortState.changed). */
   private connectChanges: number[] = [];
   private connectSeen: number[] = [];
@@ -315,7 +317,8 @@ class UsbHub implements HubPorts {
       print(
         `hub ${this.usb.name}: port ${port}: ${now ? "over-current" : "over-current gone"}`,
       );
-      if (!now && !this.powered(status)) void this.repower(port);
+      if (!now && !this.powered(status))
+        void this.repower(port, this.repowerDelay(port));
     }
   }
 
@@ -323,11 +326,19 @@ class UsbHub implements HubPorts {
     return (status & (this.superSpeed ? SS_PORT_POWER : PORT_POWER)) !== 0;
   }
 
-  /** A port that lost its power to an over-current gets it back (and what's on it is found again). */
-  private async repower(port: number): Promise<void> {
+  /** How long port `port` (0: all) waits for its power after an over-current. */
+  private repowerDelay(port: number): number {
+    this.repowers ??= new Repowers(`hub ${this.usb.name}`);
+    return this.repowers.delay(port);
+  }
+
+  /** A port that lost its power to an over-current gets it back after `wait` ms (and what's on it is found again); `key` is what the wait was counted for (0: all the ports). */
+  private async repower(port: number, wait: number, key = port): Promise<void> {
+    if (wait > 0) await sleep(wait);
     if (this.stopped) return;
     try {
       await this.portFeature(REQ_SET_FEATURE, FEATURE_PORT_POWER, port);
+      this.repowers?.powered(key);
       await sleep(this.powerGood);
       this.handle?.changed(port);
     } catch (e) {
@@ -430,15 +441,15 @@ class UsbHub implements HubPorts {
     return null;
   }
 
+  /**
+   * A SuperSpeed hub's port has no PORT_ENABLE, and one whose link is put
+   * in eSS.Disabled leaves it only when told to (USB 3.2 7.5.1.1.2): a device
+   * unplugged and plugged in again there wouldn't be seen. Its link is left
+   * as it is, the device ignored until it's unplugged.
+   */
   async disablePort(port: number): Promise<void> {
-    if (this.superSpeed)
-      await this.portFeature(
-        REQ_SET_FEATURE,
-        FEATURE_PORT_LINK_STATE,
-        port,
-        LINK_DISABLED,
-      );
-    else await this.portFeature(REQ_CLEAR_FEATURE, FEATURE_PORT_ENABLE, port);
+    if (!this.superSpeed)
+      await this.portFeature(REQ_CLEAR_FEATURE, FEATURE_PORT_ENABLE, port);
   }
 
   /** Waits for the port's status to be as `ok` says: whether it came to that within `ms`. */
@@ -605,7 +616,10 @@ class UsbHub implements HubPorts {
         FEATURE_C_HUB_OVER_CURRENT,
         0,
       );
-      if (!now) for (let p = 1; p <= this.ports; p++) void this.repower(p);
+      if (!now) {
+        const wait = this.repowerDelay(0);
+        for (let p = 1; p <= this.ports; p++) void this.repower(p, wait, 0);
+      }
     }
   }
 

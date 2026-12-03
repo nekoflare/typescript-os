@@ -59,7 +59,7 @@ import { ask } from "@/hw/link";
 import { describeVectors, pciVectors } from "@/hw/pci/msi";
 import type { PciVectors } from "@/hw/pci/msi";
 import { sleep, timer } from "@/hw/wait";
-import { usbAddHost, usbDropHost } from "./core";
+import { Repowers, usbAddHost, usbDropHost } from "./core";
 import {
   CONTROL_MS,
   MAX_TRANSFER,
@@ -259,6 +259,8 @@ const LOST_MS = 8;
 const ISO_LEAD = 4;
 /** How many times a controller that failed is started again. */
 const RESTARTS = 3;
+/** A controller that ran this long since it was started gets its RESTARTS again (ms). */
+const RESTART_WINDOW = 10 * 60000;
 /** The default pipe's buffer: the setup packet, then the data stage from DATA_AT. */
 const CONTROL_BUFFER = 4096;
 const DATA_AT = 64;
@@ -1227,6 +1229,10 @@ export class Ehci implements HostController {
   private state = "starting";
   private restarts = 0;
   private restarting = false;
+  /** When it was last started. */
+  private runningSince = 0;
+  /** When ports that lost their power to over-currents get it back. */
+  private readonly repowers: Repowers;
   /** Being started (bringUp): what fails, fails the start. */
   private starting = false;
   /** Its schedules are running. */
@@ -1238,6 +1244,7 @@ export class Ehci implements HostController {
 
   constructor(readonly dev: Device) {
     this.name = `ehci ${dev.name}`;
+    this.repowers = new Repowers(this.name);
     dev.pciEnable(false); // its BARs decode (bus mastering waits for the reset)
     this.regs = dev.memBar(0);
     // CAPLENGTH and HCIVERSION are read together: some controllers only answer dword reads.
@@ -1820,7 +1827,7 @@ export class Ehci implements HostController {
       );
       // The port may have lost its power: it gets it back once that's over.
       if ((v & PORT_OCA) === 0 && this.powerSwitches && (v & PORT_PP) === 0)
-        void this.repower(n);
+        void this.repower(n, this.repowers.delay(n));
     }
     // A device woke itself up: the port signals resume, which software
     // ends after 20 ms (EHCI 4.3.1); the core hears of it after.
@@ -1838,10 +1845,13 @@ export class Ehci implements HostController {
     return true;
   }
 
-  private async repower(n: number): Promise<void> {
-    await sleep(100);
+  private async repower(n: number, wait: number): Promise<void> {
+    await sleep(100 + wait);
+    if (this.dead) return;
     const v = this.portStatus(n);
-    if ((v & PORT_OCA) === 0) this.portWrite(n, v | PORT_PP);
+    if ((v & PORT_OCA) !== 0) return;
+    this.portWrite(n, v | PORT_PP);
+    this.repowers.powered(n);
   }
 
   portProtocol(): string {
@@ -2060,6 +2070,7 @@ export class Ehci implements HostController {
         await this.start();
         this.starting = false;
         print(`${this.name}: ${this.describe()}`);
+        this.runningSince = timeNow();
         await usbAddHost(this, this.dev);
         return;
       } catch (e) {
@@ -2083,9 +2094,10 @@ export class Ehci implements HostController {
       this.state = why;
       this.haltAndReset();
       this.forget(`the controller is restarting (${why})`);
+      if (timeNow() - this.runningSince >= RESTART_WINDOW) this.restarts = 0;
       if (++this.restarts > RESTARTS) {
         this.stop();
-        this.state = `stopped: ${why}, ${RESTARTS} times`;
+        this.state = `stopped: ${why}, ${RESTARTS} times in a row`;
         print(`${this.name}: ${this.state}`);
         return;
       }

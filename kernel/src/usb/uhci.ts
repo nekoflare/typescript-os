@@ -195,6 +195,8 @@ const TIMEOUT = 100;
 const TD_COOL_MS = 2;
 /** How many times a controller that failed is started again. */
 const RESTARTS = 3;
+/** A controller that ran this long since it was started gets its RESTARTS again (ms). */
+const RESTART_WINDOW = 10 * 60000;
 
 /** What's off about controllers, by their PCI vendor and device IDs: none known yet. */
 const QUIRKS: Readonly<Record<string, readonly HcQuirk[]>> = {};
@@ -395,6 +397,8 @@ export class Uhci implements HostController {
   private state = "starting";
   private restarts = 0;
   private restarting = false;
+  /** When it was last started. */
+  private runningSince = 0;
   private starting = false;
   /** Removed: nothing is done any more. */
   private dead = false;
@@ -1211,6 +1215,7 @@ export class Uhci implements HostController {
         print(`${this.name}: ${this.describe()}`);
         void this.watch(++this.generation);
         await ehciFirst(this.dev);
+        this.runningSince = timeNow();
         await usbAddHost(this, this.dev);
         return;
       } catch (e) {
@@ -1234,9 +1239,10 @@ export class Uhci implements HostController {
       this.state = why;
       this.forget(`the controller is restarting (${why})`);
       this.stopRunning();
+      if (timeNow() - this.runningSince >= RESTART_WINDOW) this.restarts = 0;
       if (++this.restarts > RESTARTS) {
         this.stop();
-        this.state = `stopped: ${why}, ${RESTARTS} times`;
+        this.state = `stopped: ${why}, ${RESTARTS} times in a row`;
         print(`${this.name}: ${this.state}`);
         return;
       }

@@ -149,8 +149,13 @@ function dataInterface(
   return before?.number ?? null;
 }
 
+/** The longest notification taken (SerialState is 10 bytes). */
+const NOTIFICATION_MAX = 64;
+
 class Acm implements Chip {
   readonly name = "CDC ACM";
+  /** A notification come so far: one is a transfer, which on an endpoint of 8-byte packets ends after its header, its data in the next. */
+  private partial: Uint8Array = new Uint8Array(0);
 
   constructor(
     private readonly usb: UsbDevice,
@@ -214,10 +219,31 @@ class Acm implements Chip {
     await this.request(SEND_BREAK, on ? BREAK_ON : 0);
   }
 
-  /** A notification: its 8-byte header, then for SerialState its UART state. */
+  /**
+   * A notification: its 8-byte header, then for SerialState its UART state
+   * (PSTN 1.2 6.5.4). Its header says how long it is (wLength, CDC 1.2
+   * 6.3), so what's still to come is waited for; what's longer than any
+   * notification taken is dropped.
+   */
   notified(bytes: Uint8Array): LineReport | null {
-    if (bytes.length < 10 || bytes[1] !== SERIAL_STATE) return null;
-    return uartState(bytes[8], true);
+    let b = bytes;
+    if (this.partial.length > 0) {
+      b = new Uint8Array(this.partial.length + bytes.length);
+      b.set(this.partial);
+      b.set(bytes, this.partial.length);
+    }
+    const length = b.length < 8 ? NOTIFICATION_MAX : 8 + (b[6] | (b[7] << 8));
+    if (length > NOTIFICATION_MAX) {
+      this.partial = new Uint8Array(0);
+      return null;
+    }
+    if (b.length < length) {
+      this.partial = b;
+      return null;
+    }
+    this.partial = new Uint8Array(0);
+    if (b.length < 10 || b[1] !== SERIAL_STATE) return null;
+    return uartState(b[8], true);
   }
 }
 

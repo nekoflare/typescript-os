@@ -298,6 +298,10 @@ export class UsbDevice {
   private lastUse = 0;
   /** Its remote wakeup is armed (or its functions suspended) for the suspend it's in. */
   private armed = false;
+  /** Endpoints whose transfers their driver called off (cancel()), for interruptIn to end. */
+  private readonly calledOff = new Set<number>();
+  /** The reset under way, if there is one. */
+  private resetting: Promise<void> | null = null;
   /** Interface number -> the endpoint descriptors' types (for which transfers clear a TT). */
   private readonly endpointTypes = new Map<number, number>();
   /** It's a hub with a transaction translator per port (hub.ts says). */
@@ -517,8 +521,10 @@ export class UsbDevice {
       );
     const was = this.alternates.get(number) ?? 0;
     this.alternates.set(number, alternate);
+    let asked = false;
     try {
       await this.hc.configure(this.endpoints());
+      asked = true;
       await this.controlOut(
         TYPE_STANDARD | RECIPIENT_INTERFACE,
         REQ_SET_INTERFACE,
@@ -537,6 +543,17 @@ export class UsbDevice {
       )) {
         this.alternates.set(number, was);
         await this.hc.configure(this.endpoints()).catch(() => {});
+        // The old setting's endpoints, added again, start at DATA0 on the
+        // controller, while the device's toggles weren't touched (it kept
+        // that setting, after a stall at least): CLEAR_FEATURE(ENDPOINT_HALT)
+        // starts them at DATA0 too (USB 2.0 9.4.5).
+        if (asked) {
+          const old = cfg?.interfaces.find(
+            (i) => i.number === number && i.alternate === was,
+          );
+          for (const ep of old?.endpoints ?? [])
+            await this.clearHalt(ep.address).catch(() => {});
+        }
         throw e;
       }
     }
@@ -609,6 +626,7 @@ export class UsbDevice {
   /** Calls off the transfer in flight on an endpoint (a stream of it): it fails with "cancelled". */
   async cancel(endpoint: number, stream?: number): Promise<void> {
     if (this.gone) return;
+    if (stream === undefined) this.calledOff.add(endpoint);
     await this.hc.cancel(endpoint, stream);
   }
 
@@ -624,9 +642,10 @@ export class UsbDevice {
    * is cleared and the endpoint read again; transaction errors (a flaky
    * cable) are retried after a pause, up to `errors` in a row (10, or as
    * `options` says; Infinity: for as long as it takes, a pause of `pause` ms
-   * each). It ends when the device goes, when the transfer is called off
-   * (cancel(), as a driver that lets go does), or when the loop does
-   * (break: return()).
+   * each). It ends when the device goes, when its driver calls the
+   * transfer off (cancel(), as a driver that lets go does), or when the loop
+   * does (break: return()); a transfer called off otherwise (the device
+   * was reset) is read again, once the reset is done.
    *
    *   for await (const report of usb.interruptIn(0x81, 8)) handle(report);
    */
@@ -637,25 +656,29 @@ export class UsbDevice {
   ): AsyncGenerator<Uint8Array, void, undefined> {
     const most = options.errors ?? 10;
     let errors = 0;
+    this.calledOff.delete(endpoint);
     for (;;) {
+      if (this.calledOff.delete(endpoint)) return;
       let data: Uint8Array;
       try {
         data = await this.transfer(endpoint, length);
       } catch (e) {
-        if (
-          !(e instanceof UsbError) ||
-          e.status === "gone" ||
-          e.status === "cancelled" ||
-          this.gone
-        )
-          return;
+        if (this.gone || (e instanceof UsbError && e.status === "gone")) return;
+        if (e instanceof UsbError && e.status === "cancelled") {
+          if (this.calledOff.delete(endpoint)) return;
+          await this.resetting?.catch(() => {});
+          continue;
+        }
+        // (What isn't a UsbError, no memory for a buffer say, is retried as one.)
         if (++errors > most) throw e;
+        const what = e instanceof Error ? e.message : String(e);
         if (errors === 10 && most === Infinity)
           print(
-            `usb ${this.name}: endpoint ${hex(endpoint)} keeps failing (${e.message}); trying on`,
+            `usb ${this.name}: endpoint ${hex(endpoint)} keeps failing (${what}); trying on`,
           );
         try {
-          if (e.status === "stall") await this.clearHalt(endpoint);
+          if (e instanceof UsbError && e.status === "stall")
+            await this.clearHalt(endpoint);
           else {
             await sleep(options.pause ?? 10 * Math.min(errors, 10));
             await this.hc.resetEndpoint(endpoint);
@@ -698,7 +721,7 @@ export class UsbDevice {
    * enumerated anew. Waits for the bus (other enumerations).
    */
   reset(): Promise<void> {
-    return exclusive(this.host, async () => {
+    const done = exclusive(this.host, async () => {
       if (this.gone) throw new UsbError("gone", `${this.name} is unplugged`);
       print(`usb ${this.name}: resetting it`);
       try {
@@ -769,6 +792,12 @@ export class UsbDevice {
         );
       }
     });
+    this.resetting = done;
+    const clear = (): void => {
+      if (this.resetting === done) this.resetting = null;
+    };
+    done.then(clear, clear);
+    return done;
   }
 
   /**
@@ -1021,9 +1050,9 @@ export class UsbDevice {
 function chooseConfiguration(d: UsbDevice): Configuration | string | null {
   if (d.configurations.length === 0)
     return "none of its configurations could be read";
+  // (bMaxPower is what it draws from the bus whatever its power source: a
+  // self-powered configuration says so too, USB 2.0 9.6.3.)
   const power = d.hub.ports.portPower(d.port);
-  const selfPowered = (c: Configuration): boolean =>
-    (c.attributes & 0x40) !== 0 && !d.quirks.has("buspowered");
   const index = d.quirks.has("firstconfig")
     ? 0
     : d.quirks.has("secondconfig")
@@ -1031,12 +1060,10 @@ function chooseConfiguration(d: UsbDevice): Configuration | string | null {
       : -1;
   const forced = d.configurations.find((c) => c.index === index);
   if (forced !== undefined)
-    return selfPowered(forced) || forced.maxPowerMa <= power
+    return forced.maxPowerMa <= power
       ? forced
       : `it needs ${forced.maxPowerMa} mA, and its port has ${power} mA`;
-  const fits = d.configurations.filter(
-    (c) => selfPowered(c) || c.maxPowerMa <= power,
-  );
+  const fits = d.configurations.filter((c) => c.maxPowerMa <= power);
   if (fits.length === 0) {
     const least = Math.min(...d.configurations.map((c) => c.maxPowerMa));
     return `it needs ${least} mA, and its port has ${power} mA`;
@@ -1068,6 +1095,43 @@ const RESUME_DELAY = 20;
 const RESUME_RECOVERY = 30;
 /** After a device's link is suspended (USB 2.0 7.1.7.6). */
 const SUSPEND_SETTLE = 10;
+/** Over-currents: how many times a port gets its power back at once within REPOWER_WINDOW ms, and the longest it waits after that. */
+const REPOWERS = 3;
+const REPOWER_WINDOW = 60000;
+const REPOWER_MAX = 5 * 60000;
+
+/**
+ * When a port (of a hub, or a controller's root ports) that lost its power
+ * to an over-current gets it back: at once the first REPOWERS times within
+ * a minute of having it, then after longer and longer, so that a short
+ * that's still there doesn't cycle the port's power without end.
+ */
+export class Repowers {
+  private readonly ports = new Map<number, { count: number; at: number }>();
+  constructor(private readonly name: string) {}
+
+  /** How long port `port` (0: all of them) waits before its power is switched on again (ms). */
+  delay(port: number): number {
+    const now = timeNow();
+    const r = this.ports.get(port) ?? { count: 0, at: -Infinity };
+    if (now - r.at >= REPOWER_WINDOW) r.count = 0;
+    r.count++;
+    r.at = now;
+    this.ports.set(port, r);
+    if (r.count <= REPOWERS) return 0;
+    const wait = Math.min(REPOWER_MAX, 1000 * 2 ** (r.count - REPOWERS));
+    print(
+      `${this.name}: ${port === 0 ? "its ports" : `port ${port}`}: over-current again: power back in ${wait / 1000} s`,
+    );
+    return wait;
+  }
+
+  /** Port `port`'s power is on again (from now on, a minute without an over-current starts the count again). */
+  powered(port: number): void {
+    const r = this.ports.get(port);
+    if (r !== undefined) r.at = timeNow();
+  }
+}
 /** Enumerations a device gets before it's given up on. */
 const ATTEMPTS = 3;
 /** Configurations of a device that are read. */
