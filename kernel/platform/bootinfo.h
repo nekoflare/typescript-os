@@ -60,6 +60,10 @@ struct jsos_boot_info {
     uint32_t width, height, pitch, bpp;  // pitch in bytes
     uint8_t memory_rgb;                  // channels as below (Limine's RGB model)
     uint8_t red_size, red_shift, green_size, green_shift, blue_size, blue_shift;
+    // The monitor's EDID as the firmware read it (VBE's, or UEFI's EDID
+    // protocol), copied: edid_size bytes (0: none).
+    uint32_t edid_size;
+    uint8_t edid[1024];
   } fb;
   // What started the bootloader: JSOS_FIRMWARE_* (UNKNOWN when it doesn't say).
   uint8_t firmware;

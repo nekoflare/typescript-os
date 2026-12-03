@@ -1110,6 +1110,7 @@ function ChangeDisplayType({
   onClose: () => void;
 }) {
   const adapter = useDisplay((d) => d.adapter);
+  const monitor = useDisplay((d) => d.monitor);
   const field = (k: string, v: string) => (
     <View style={{ flexDirection: "row", height: 16 }}>
       <View style={{ width: 90 }}>
@@ -1170,7 +1171,7 @@ function ChangeDisplayType({
             />
             <View style={{ flexGrow: 1 }}>
               <Text style={{ fontSize: FONT }}>
-                {monitorName(adapter?.monitor ?? null)}
+                {monitorName(monitor ?? null)}
               </Text>
             </View>
             <PushButton label="Ch&ange..." disabled />

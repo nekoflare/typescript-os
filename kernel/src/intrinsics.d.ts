@@ -54,6 +54,8 @@ declare module "jsos:intrinsics" {
   ): boolean;
   /** The fixed palette an indexed screen of `bpp` bits (8 or 4) is drawn in: 256 or 16 0xRRGGBB colors, for the driver's DAC (don't write to it); undefined for other depths. */
   export function fbPalette(bpp: number): Uint32Array | undefined;
+  /** The monitor's EDID as the firmware read it at boot (a view of the kernel's copy: never write it), or undefined. */
+  export function fbEdid(): Uint8Array | undefined;
   /** The screen's physical address, 0 without one. */
   export function fbAddress(): number;
   /** Shows the mouse pointer with its tip at (x, y), drawn over the screen; with no arguments, hides it. */

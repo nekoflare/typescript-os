@@ -286,6 +286,14 @@ jsval jsos_intrinsic_fbSetMode(jsval vphys, jsval vw, jsval vh, jsval vpitch, js
   return JS_TRUE;
 }
 
+// fbEdid(): the monitor's EDID as the firmware read it when it booted
+// (jsos_boot.fb.edid), as a Uint8Array over it (never write it), or
+// undefined if it gave none.
+jsval jsos_intrinsic_fbEdid(void) {
+  if (!jsos_boot.fb.edid_size) return JS_UNDEFINED;
+  return jsos_typed_array_external(JSOS_TA_UINT8, jsos_boot.fb.edid, jsos_boot.fb.edid_size);
+}
+
 // fbAddress(): the screen's physical address (0 without one), for a display
 // driver to tell whether the bootloader's framebuffer is its device's.
 jsval jsos_intrinsic_fbAddress(void) { return js_from_double(screen ? (double)screen_phys : 0); }

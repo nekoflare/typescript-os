@@ -26,7 +26,7 @@ import { screen } from "@/fb";
 import {
   Device,
   deviceAt,
-  eachDevice,
+  memoryOwner,
   registerDriver,
   removeDevice,
 } from "./device";
@@ -196,26 +196,10 @@ function describe(dev: Device): DeviceInfo {
             address: fbAddress(),
             width: fbScreenWidth(),
             height: fbScreenHeight(),
-            owner: screenOwner(fbAddress()),
+            owner: memoryOwner(fbAddress())?.path() ?? null,
           }
         : null,
   };
-}
-
-/** The PCI function one of whose memory BARs has `address` in it, by its path: null if none (RAM). */
-function screenOwner(address: number): string | null {
-  let owner: string | null = null;
-  eachDevice((d) => {
-    if (owner !== null || d.pci === null) return;
-    for (const b of d.pci.bars)
-      if (
-        b.kind === "memory" &&
-        address >= b.address &&
-        address < b.address + b.size
-      )
-        owner = d.path();
-  });
-  return owner;
 }
 
 /** A driver's instance in another agent: what it said its status was, and how to let it go. */

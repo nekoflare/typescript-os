@@ -17,7 +17,8 @@
 // BAR 2, at 0x400 (port 0x3c0 there). bochs-display has no VGA: 16 and 32
 // bits only (QEMU won't show anything else). The monitor's EDID (QEMU's
 // made-up one, with `edid=on`, the default) is the first 1 KiB of BAR 2:
-// its name and size go with the adapter, and it's put in the tree.
+// its name and size go with the adapter, it's put in the tree, and its
+// sizes are offered with the standard ones where they fit.
 import { fbPalette, print } from "jsos:intrinsics";
 import {
   STANDARD_SIZES,
@@ -90,9 +91,21 @@ export const bochsDriver: Driver = {
     if (regs === null || !("u16" in regs)) return null;
     const get = (i: number): number => regs.u16(DISPI + i * 2);
     const put = (i: number, v: number): void => regs.w16(DISPI + i * 2, v);
-    const edid = new Uint8Array(128);
+    // Block 0, and the extensions it says there are (1 KiB at most).
+    const blocks = Math.min(8, 1 + regs.u8(126));
+    const edid = new Uint8Array(128 * blocks);
     for (let i = 0; i < edid.length; i++) edid[i] = regs.u8(i);
     const monitor = parseEdid(edid) ?? undefined;
+    // The standard sizes and the monitor's (from 640x480 up), smallest first.
+    const sizes: [number, number][] = [...SIZES];
+    for (const s of monitor?.sizes ?? [])
+      if (
+        s.width >= 640 &&
+        s.height >= 480 &&
+        !sizes.some(([w, h]) => w === s.width && h === s.height)
+      )
+        sizes.push([s.width, s.height]);
+    sizes.sort((a, b) => a[0] * a[1] - b[0] * b[1]);
     const id = get(INDEX_ID);
     if (id < ID_MIN)
       throw new Error(`DISPI version ${id.toString(16)} is too old`);
@@ -108,8 +121,9 @@ export const bochsDriver: Driver = {
     put(INDEX_ENABLE, enable);
     const modes: Mode[] = [];
     for (const bpp of depths)
-      for (const [w, h] of SIZES)
+      for (const [w, h] of sizes)
         if (
+          (bpp !== 4 || w % 8 === 0) &&
           w <= maxW &&
           h <= maxH &&
           bpp <= maxBpp &&

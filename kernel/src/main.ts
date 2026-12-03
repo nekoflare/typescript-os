@@ -19,6 +19,7 @@ import { registerPciHosts } from "./hw/pci/pcihost";
 import { describePower, startPower } from "./hw/pwr/dt";
 import { registerPowerDrivers } from "./hw/pwr/drivers";
 import { startRamfb } from "./hw/display/ramfb";
+import { firmwareMonitor } from "./display";
 import { waitFor } from "./hw/wait";
 import { flushAudioLog, startAudio } from "./aud/mixer";
 import { flushDiskLog } from "./block/disk";
@@ -123,5 +124,8 @@ for (const line of blockLines) print(line);
 // protocol); limine.conf's size.
 const ramfb = startRamfb(1280, 800);
 if (ramfb !== null) print(ramfb);
+// The monitor, as the firmware saw it, where no display driver read it.
+const monitor = firmwareMonitor();
+if (monitor !== null) print(monitor);
 // Last: interactive, it never returns.
 desktop();

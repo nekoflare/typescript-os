@@ -21,6 +21,7 @@
 // it preferred, it follows to the new one.
 import {
   fbAddress,
+  fbEdid,
   fbHardwareCursor,
   fbHeight,
   fbScale,
@@ -32,7 +33,9 @@ import {
 import { create } from "zustand";
 import { ARROW, refreshScreen, screen, setDisplayHooks } from "./fb";
 import type { Cursor } from "./fb";
+import { addMonitor, monitorName, parseEdid } from "./hw/display/edid";
 import type { Monitor } from "./hw/display/edid";
+import { memoryOwner, root } from "./hw/device";
 import { bootScreen } from "./hw/driver-agent";
 import { askNow, handle, isDriverAgent, tell } from "./hw/link";
 import { clampPointer } from "./input";
@@ -114,6 +117,8 @@ export type DisplayState = {
   mode: Mode;
   /** The driver that can change it, or null. */
   adapter: DisplayAdapter | null;
+  /** The monitor, as its EDID says: the adapter's, or the firmware's (firmwareMonitor). */
+  monitor: Monitor | undefined;
   /** The UI scale, in percent: 200 draws each logical pixel as 2x2 of the screen's. */
   scale: number;
   /** The desktop's size in logical pixels: the mode's divided by the scale. */
@@ -134,6 +139,7 @@ const logical = (): { width: number; height: number } => {
 export const useDisplay = create<DisplayState>()(() => ({
   mode: fallback(),
   adapter: null,
+  monitor: undefined,
   scale: fbScale(),
   size: logical(),
 }));
@@ -204,6 +210,22 @@ export function setDisplayScale(percent: number): void {
   if (current()?.cursor !== undefined) giveCursor();
 }
 
+/**
+ * Where no display adapter's driver came (a firmware's or bootloader's
+ * framebuffer alone), the monitor the firmware read the EDID of when it
+ * booted (fbEdid): put in the tree, under the device whose memory the
+ * screen is in, or the root. A line for the boot log, or null.
+ */
+export function firmwareMonitor(): string | null {
+  const edid = fbEdid();
+  if (useDisplay.getState().adapter !== null || edid === undefined) return null;
+  const m = parseEdid(edid);
+  if (m === null) return "display: the firmware's EDID isn't one";
+  addMonitor(memoryOwner(fbAddress()) ?? root, m);
+  useDisplay.setState({ monitor: m });
+  return `display: ${monitorName(m)} (${m.manufacturer}, ${m.widthMm}x${m.heightMm} mm), as the firmware read it`;
+}
+
 /** There's a screen now, where there was none when this started: a driver without modes attached it. */
 export function screenAttached(): void {
   refreshScreen();
@@ -238,7 +260,12 @@ export function registerDisplayAdapter(
     throw new Error(
       `fb.c won't take ${now.width}x${now.height} at ${now.bpp} bits`,
     );
-  useDisplay.setState({ adapter: a, mode: now, size: logical() });
+  useDisplay.setState({
+    adapter: a,
+    monitor: a.monitor,
+    mode: now,
+    size: logical(),
+  });
   hook(a);
 }
 
@@ -267,7 +294,7 @@ export function displayModesChanged(
     remoteOf.set(now, key);
     remotes.set(key, now);
   }
-  useDisplay.setState({ adapter: now });
+  useDisplay.setState({ adapter: now, monitor });
   if (
     preferred !== undefined &&
     before !== undefined &&

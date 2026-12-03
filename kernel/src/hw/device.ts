@@ -512,6 +512,22 @@ export function allDevices(): Device[] {
 }
 
 /** The first device with ID `id` (a _HID/_CID or compatible string), or null. */
+/** The PCI function one of whose memory BARs has physical `address` in it (a framebuffer's), or null (RAM's). */
+export function memoryOwner(address: number): Device | null {
+  let owner: Device | null = null;
+  eachDevice((d) => {
+    if (owner !== null || d.pci === null) return;
+    for (const b of d.pci.bars)
+      if (
+        b.kind === "memory" &&
+        address >= b.address &&
+        address < b.address + b.size
+      )
+        owner = d;
+  });
+  return owner;
+}
+
 export function findDevice(id: string): Device | null {
   let found: Device | null = null;
   eachDevice((d) => {

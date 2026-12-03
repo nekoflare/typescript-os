@@ -1,12 +1,15 @@
 // EDID (VESA's Extended Display Identification Data, 1.3 and 1.4): what a
-// monitor says of itself, in a 128-byte block (and extensions, not read
-// here) that a display adapter reads from it (DDC) or, in a virtual
-// machine, the host makes up: virtio-gpu's GET_EDID, the Bochs display's
-// BAR 2. What's taken from it: who made it and its name, its size, the
-// mode it prefers (its first detailed timing: its native one) and the
-// others it lists (the established and standard timings, and the other
-// detailed ones), as sizes; refresh rates aren't kept, as nothing here
-// sets one.
+// monitor says of itself, in a 128-byte block and extension blocks after
+// it, that a display adapter reads from it (DDC) or, in a virtual
+// machine, the host makes up (virtio-gpu's GET_EDID, the Bochs display's
+// BAR 2), or the firmware read at boot (fbEdid). What's taken from it:
+// who made it and its name, its size, the mode it prefers (its first
+// detailed timing: its native one) and the others it lists (the
+// established and standard timings, and the other detailed ones), as
+// sizes; and from CTA-861 extensions (a TV's, an HDMI monitor's), their
+// detailed timings and the sizes of the video formats they list by code
+// (VICs). Refresh rates aren't kept, as nothing here sets one; other
+// kinds of extension block are skipped.
 //
 // A display adapter's driver reads it, gives it to ../../display with the
 // adapter (`monitor`), and puts the monitor in the tree under the adapter
@@ -35,6 +38,66 @@ export type Monitor = {
 
 const HEADER = [0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00];
 const BLOCK = 128;
+/** CTA-861's extension block, and its data blocks' tag for video. */
+const CTA = 0x02;
+const VIDEO_DATA = 2;
+
+/**
+ * CTA-861's video formats by code (VIC), as ranges [first, last, width,
+ * height]: a frame's pixels (interlaced ones' too). Those that repeat
+ * pixels (720 or 1440 drawn as 1440 or 2880) aren't sizes a desktop would
+ * take, and aren't listed.
+ */
+const VICS: [number, number, number, number][] = [
+  [1, 1, 640, 480],
+  [2, 3, 720, 480],
+  [4, 4, 1280, 720],
+  [5, 5, 1920, 1080],
+  [14, 15, 1440, 480],
+  [16, 16, 1920, 1080],
+  [17, 18, 720, 576],
+  [19, 19, 1280, 720],
+  [20, 20, 1920, 1080],
+  [29, 30, 1440, 576],
+  [31, 34, 1920, 1080],
+  [39, 40, 1920, 1080],
+  [41, 41, 1280, 720],
+  [42, 43, 720, 576],
+  [46, 46, 1920, 1080],
+  [47, 47, 1280, 720],
+  [48, 49, 720, 480],
+  [52, 53, 720, 576],
+  [56, 57, 720, 480],
+  [60, 62, 1280, 720],
+  [63, 64, 1920, 1080],
+  [65, 71, 1280, 720],
+  [72, 78, 1920, 1080],
+  [79, 85, 1680, 720],
+  [86, 92, 2560, 1080],
+  [93, 97, 3840, 2160],
+  [98, 102, 4096, 2160],
+  [103, 107, 3840, 2160],
+  [108, 109, 1280, 720],
+  [110, 110, 1680, 720],
+  [111, 112, 1920, 1080],
+  [113, 113, 2560, 1080],
+  [114, 114, 3840, 2160],
+  [115, 115, 4096, 2160],
+  [116, 120, 3840, 2160],
+  [121, 127, 5120, 2160],
+  [193, 196, 5120, 2160],
+  [197, 210, 7680, 4320],
+  [211, 218, 10240, 4320],
+  [219, 219, 4096, 2160],
+];
+
+/** A detailed timing descriptor's size (a frame's lines, where it's interlaced), or null if `d` is another kind of descriptor. */
+function detailed(d: Uint8Array): { width: number; height: number } | null {
+  if (d[0] === 0 && d[1] === 0) return null;
+  const w = d[2] | ((d[4] & 0xf0) << 4);
+  const h = d[5] | ((d[7] & 0xf0) << 4);
+  return { width: w, height: d[17] & 0x80 ? h * 2 : h };
+}
 
 /** The established timings (bytes 35-37), bit 7 of byte 35 first. */
 const ESTABLISHED: [number, number][] = [
@@ -57,7 +120,7 @@ const ESTABLISHED: [number, number][] = [
   [1152, 870],
 ];
 
-/** EDID block 0 in `b`, parsed; null if it isn't one (no header, a bad checksum, too short). */
+/** The EDID in `b` (block 0, and the extensions that are there whole and check), parsed; null if it isn't one (no header, a bad checksum, too short). */
 export function parseEdid(b: Uint8Array): Monitor | null {
   if (b.length < BLOCK) return null;
   for (let i = 0; i < HEADER.length; i++) if (b[i] !== HEADER[i]) return null;
@@ -89,13 +152,10 @@ export function parseEdid(b: Uint8Array): Monitor | null {
   let heightMm = widthMm !== 0 ? b[22] * 10 : 0;
   for (let at = 54; at < 126; at += 18) {
     const d = b.subarray(at, at + 18);
-    if (d[0] !== 0 || d[1] !== 0) {
-      const w = d[2] | ((d[4] & 0xf0) << 4);
-      const h = d[5] | ((d[7] & 0xf0) << 4);
-      // Interlaced timings give a field's lines: a frame has twice.
-      const lines = d[17] & 0x80 ? h * 2 : h;
+    const t = detailed(d);
+    if (t !== null) {
       if (preferred === null) {
-        preferred = { width: w, height: lines };
+        preferred = t;
         // Its image size, in millimeters, is finer than the centimeters above.
         const wm = d[12] | ((d[14] & 0xf0) << 4);
         const hm = d[13] | ((d[14] & 0x0f) << 8);
@@ -104,7 +164,7 @@ export function parseEdid(b: Uint8Array): Monitor | null {
           heightMm = hm;
         }
       }
-      add(w, lines);
+      add(t.width, t.height);
       continue;
     }
     const text = (): string => {
@@ -138,6 +198,35 @@ export function parseEdid(b: Uint8Array): Monitor | null {
             ? (w * 4) / 5
             : (w * 9) / 16;
     add(w, Math.round(h));
+  }
+
+  // Extension blocks (as many as block 0 says, and are there).
+  const blocks = Math.min(b[126], Math.floor(b.length / BLOCK) - 1);
+  for (let n = 1; n <= blocks; n++) {
+    const e = b.subarray(n * BLOCK, (n + 1) * BLOCK);
+    let esum = 0;
+    for (let i = 0; i < BLOCK; i++) esum += e[i];
+    if ((esum & 0xff) !== 0 || e[0] !== CTA || e[1] < 3) continue;
+    // Data blocks from byte 4 to where the detailed timings start.
+    const dtds = e[2];
+    for (let at = 4; dtds > 4 && at < dtds && dtds <= 127;) {
+      const tag = e[at] >> 5;
+      const len = e[at] & 0x1f;
+      if (tag === VIDEO_DATA)
+        for (let i = at + 1; i <= at + len && i < dtds; i++) {
+          // Codes 1-64 have a "native" bit (bit 7); others are whole.
+          const v = e[i];
+          const vic = v >= 129 && v <= 192 ? v & 0x7f : v;
+          const r = VICS.find(([a, z]) => vic >= a && vic <= z);
+          if (r !== undefined) add(r[2], r[3]);
+        }
+      at += 1 + len;
+    }
+    for (let at = dtds; dtds >= 4 && at + 18 <= 127; at += 18) {
+      const t = detailed(e.subarray(at, at + 18));
+      if (t === null) break;
+      add(t.width, t.height);
+    }
   }
 
   sizes.sort((a, c) =>

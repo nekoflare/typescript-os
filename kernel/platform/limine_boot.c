@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <limine.h>
+#include <memory.h>
 #include "bootinfo.h"
 
 #define REQUEST __attribute__((used, section(".limine_requests"))) static volatile
@@ -74,6 +75,12 @@ const char *jsos_limine_boot_info(void) {
     jsos_boot.fb.red_size = f->red_mask_size, jsos_boot.fb.red_shift = f->red_mask_shift;
     jsos_boot.fb.green_size = f->green_mask_size, jsos_boot.fb.green_shift = f->green_mask_shift;
     jsos_boot.fb.blue_size = f->blue_mask_size, jsos_boot.fb.blue_shift = f->blue_mask_shift;
+    // (Limine's copy is in memory that's reclaimed.)
+    if (f->edid && f->edid_size) {
+      uint64_t n = f->edid_size < sizeof jsos_boot.fb.edid ? f->edid_size : sizeof jsos_boot.fb.edid;
+      memcpy(jsos_boot.fb.edid, (const void *)f->edid, n);
+      jsos_boot.fb.edid_size = (uint32_t)n;
+    }
   }
   return 0;
 }
