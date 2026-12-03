@@ -271,7 +271,8 @@ SUCH DAMAGE.
 ## FreeBSD: `sys/dev/usb/controller/uhci.c`
 
 Commit `dcc5adb27e3b00f003c2256a9e9aa2fcc20c4d32`. UHCI root port reset
-sequence (`src/hcd/uhci.c`).
+sequence (`src/hcd/uhci.c`); here only, the schedule ending on an inactive TD,
+as PIIX controllers want.
 
 ```text
 Copyright (c) 2008 Hans Petter Selasky. All rights reserved.

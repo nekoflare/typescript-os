@@ -7,7 +7,9 @@
 // answering, say more came than did; units that don't answer or have to
 // be started; UAS commands that hang, or fail with their data still to
 // come). The host controller (xHCI's place) is a fake one that
-// hands transfers to the simulated devices; the core (usb/core.ts), the hub,
+// hands transfers to the simulated devices; a UHCI controller is simulated
+// besides, at its registers and its schedule in memory, for uhci.ts to
+// drive the same devices a packet at a time. The core (usb/core.ts), the hub,
 // HID and storage drivers, the device tree and the block layer are the
 // kernel's own, bundled by esbuild with jsos:intrinsics, hw/wait, hw/link,
 // hw/input/inputdev and hw/acpi/events replaced by what's here. Time runs ten times
@@ -28,6 +30,7 @@ globalThis.__usbtest = {
   leds: null,
   verbose: VERBOSE,
   options: {},
+  dma: [],
 };
 
 const shims = {
@@ -92,7 +95,7 @@ const shims = {
       aml: ``,
       fdt: ``,
       msi: `export const pciVectors = () => { throw new Error("no MSIs here"); }; export const describeVectors = () => "";`,
-      // DMA memory: plain memory, at made-up physical addresses (a page apart, from 1 MiB).
+      // DMA memory: plain memory, at made-up physical addresses (a page apart, from 1 MiB), listed for the simulated UHCI to find.
       dma: `
         let next = 0x100000;
         export class DmaBuffer {
@@ -104,7 +107,7 @@ const shims = {
           w64(o, v) { this.u32[o >>> 2] = v % 4294967296; this.u32[(o >>> 2) + 1] = Math.floor(v / 4294967296); }
           clear() { this.u8.fill(0); }
         }
-        export const dmaPages = (bytes) => { const n = Math.ceil(bytes / 4096) * 4096; const b = new DmaBuffer(new Uint8Array(n), next); next += n; return b; };
+        export const dmaPages = (bytes) => { const n = Math.ceil(bytes / 4096) * 4096; const b = new DmaBuffer(new Uint8Array(n), next); next += n; ${T}.dma.push(b); return b; };
         export const dmaChunk = (bytes) => dmaPages(bytes);
         export const dmaBarrier = () => {};
         export const memory = () => next;`,
@@ -126,6 +129,7 @@ const entry = `
   export { allDisks, findDisk } from "./src/block/disk";
   export { parseReportDescriptor } from "./src/usb/hidreport";
   export { ProducerRing } from "./src/usb/xhci";
+  export { Uhci } from "./src/usb/uhci";
   export { quirksOf } from "./src/usb/quirks";
   export { STORAGE_QUIRKS, STORAGE_QUIRK_NAMES } from "./src/usb/storagequirks";
   export { parseString, parseConfiguration } from "./src/usb/descriptors";
@@ -4288,6 +4292,880 @@ const keyEvents = () =>
       return r.malformed && r.frames.length === 0;
     })(),
   );
+}
+
+// --- UHCI (usb/uhci.ts), against a controller simulated here: its I/O
+// registers, and its schedule followed in memory a frame each (kernel)
+// millisecond (UHCI 1.1 3.4), each packet handed to the models above.
+// Bulk and interrupt models take whole transfers: one starts at a
+// transfer's first packet, as long as what's queued up to the TD that
+// interrupts on completion (the driver's last of each transfer).
+{
+  const U_ACTIVE = 1 << 23;
+  const U_IOC = 1 << 24;
+  const U_IOS = 1 << 25;
+  const U_LS = 1 << 26;
+  const U_SPD = 1 << 29;
+  const U_STALLED = 1 << 22;
+  const U_TIMEOUT = 1 << 18;
+  const U_IN = 0x69;
+  const U_OUT = 0xe1;
+  const U_SETUP = 0x2d;
+  const h2 = (v) => v.toString(16).padStart(2, "0");
+
+  /** DMA memory at a physical address (the shim lists its buffers in order). */
+  const dmaAt = (phys) => {
+    const list = T.dma;
+    let lo = 0;
+    let hi = list.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const b = list[mid];
+      if (phys < b.phys) hi = mid - 1;
+      else if (phys >= b.phys + b.size) lo = mid + 1;
+      else return { b, off: phys - b.phys };
+    }
+    throw new Error(`no memory at ${phys.toString(16)}`);
+  };
+  const r32 = (phys) => {
+    const { b, off } = dmaAt(phys);
+    return b.r32(off);
+  };
+  const w32 = (phys, v) => {
+    const { b, off } = dmaAt(phys);
+    b.w32(off, v);
+  };
+  const read = (phys, n) => {
+    if (n === 0) return new Uint8Array(0);
+    const { b, off } = dmaAt(phys);
+    return b.u8.slice(off, off + n);
+  };
+  const write = (phys, d) => {
+    if (d.length === 0) return;
+    const { b, off } = dmaAt(phys);
+    b.u8.set(d, off);
+  };
+  const concat = (parts) => {
+    const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    let at = 0;
+    for (const p of parts) {
+      out.set(p, at);
+      at += p.length;
+    }
+    return out;
+  };
+
+  /** What the simulated controller keeps of a model: its address, toggles, what's under way. */
+  const states = new WeakMap();
+  const stateOf = (m) => {
+    let st = states.get(m);
+    if (st) return st;
+    st = { addr: 0, toggles: new Map(), ctl: null, pending: new Map() };
+    states.set(m, st);
+    const reset = m.reset.bind(m);
+    m.reset = () => {
+      reset();
+      st.addr = 0;
+      st.toggles.clear();
+      st.ctl = null;
+      st.pending.clear();
+    };
+    return st;
+  };
+  /** Runs a model's request into `p`: what it gave, or its throw, once it's done. */
+  const run = (p, f) =>
+    Promise.resolve()
+      .then(f)
+      .then(
+        (d) => {
+          p.data = d;
+          p.done = true;
+        },
+        (e) => {
+          p.error = e;
+          p.done = true;
+        },
+      );
+
+  class SimUhci {
+    constructor(ports) {
+      this.size = 32;
+      this.cmd = 0;
+      this.sts = 0;
+      this.intr = 0;
+      this.frnum = 0;
+      this.flbase = 0;
+      this.sof = 0x41; // as the firmware left it
+      this.greset = false;
+      this.ports = [null];
+      for (let p = 1; p <= ports; p++)
+        this.ports.push({ ctrl: 0x80, model: null, redetect: false });
+      this.nextAt = 0;
+      this.service = null;
+      this.irqPending = false;
+      this.faults = [];
+      this.resets = [];
+      this.resumes = [];
+      this.lsPackets = 0;
+      this.timer = setInterval(() => this.catchUp(), 1);
+    }
+    get running() {
+      return (this.cmd & 1) !== 0;
+    }
+    now() {
+      return performance.now() * SPEED;
+    }
+    fault(why) {
+      if (this.faults.length < 20) this.faults.push(why);
+    }
+    close() {
+      clearInterval(this.timer);
+    }
+    // Registers.
+    in8(off) {
+      this.catchUp();
+      return off === 0x0c ? this.sof : 0xff;
+    }
+    in16(off) {
+      this.catchUp();
+      if (off === 0) return this.cmd;
+      if (off === 2) return this.sts | (this.running ? 0 : 0x20);
+      if (off === 4) return this.intr;
+      if (off === 6) return this.frnum;
+      const p = this.portAt(off);
+      return p === null ? 0xff7f : p.ctrl; // (no port: bit 7 clear, as QEMU's)
+    }
+    in32(off) {
+      this.catchUp();
+      return off === 8 ? this.flbase : 0xffffffff;
+    }
+    out8(off, v) {
+      if (off === 0x0c) this.sof = v & 0xff;
+    }
+    out32(off, v) {
+      if (off === 8) this.flbase = (v & ~0xfff) >>> 0;
+    }
+    out16(off, v) {
+      this.catchUp();
+      if (off === 0) this.command(v);
+      else if (off === 2) this.sts &= ~(v & 0x1f);
+      else if (off === 4) this.intr = v & 0xf;
+      else if (off === 6) {
+        if (this.running) this.fault("FRNUM written while running");
+        else this.frnum = v & 0x7ff;
+      } else {
+        const p = this.portAt(off);
+        if (p !== null) this.portWrite(p, v);
+      }
+    }
+    portAt(off) {
+      const n = (off - 0x10) / 2 + 1;
+      return off >= 0x10 && n < this.ports.length && Number.isInteger(n)
+        ? this.ports[n]
+        : null;
+    }
+    attach(p) {
+      p.ctrl = 0x80 | 1 | 2 | (p.model.speed === "low" ? 0x100 : 0);
+    }
+    command(v) {
+      if (v & 4) {
+        // A global reset: nothing on the ports while it lasts.
+        this.greset = true;
+        this.cmd = v;
+        this.sof = 0x40;
+        for (const p of this.ports.slice(1)) p.ctrl = 0x80;
+        return;
+      }
+      if (this.greset) {
+        this.greset = false;
+        for (const p of this.ports.slice(1)) if (p.model) this.attach(p);
+      }
+      if (v & 2) {
+        // The controller's reset: its ports disabled (a disconnect, and the device seen again), its registers as they start.
+        for (const p of this.ports.slice(1)) {
+          const was = p.ctrl;
+          p.ctrl &= ~(4 | 0x40 | 0x200 | 0x1000);
+          if (p.model) p.ctrl |= 2 | (was & 4 ? 8 : 0);
+        }
+        this.intr = 0;
+        this.sts = 0;
+        this.frnum = 0;
+        this.sof = 0x40;
+        this.cmd = v & ~3;
+        return;
+      }
+      if (v & 1 && !this.running) this.nextAt = this.now() + 1;
+      this.cmd = v;
+    }
+    portWrite(p, v) {
+      const old = p.ctrl;
+      const now = this.now();
+      if (v & 0xe000) this.fault("PORTSC's reserved bits written");
+      p.ctrl &= ~(v & (2 | 8 | 0x800));
+      if (v & 0x200) {
+        if (!(old & 0x200)) {
+          p.ctrl = (p.ctrl | 0x200) & ~(4 | 0x40 | 0x1000);
+          p.resetAt = now;
+          p.model?.reset();
+        }
+        return;
+      }
+      if (old & 0x200) {
+        p.ctrl &= ~0x200;
+        this.resets.push(now - p.resetAt);
+        // As Intel's: the device seen again (CSC) before it can be enabled; the first enable is lost.
+        if (p.model) {
+          p.ctrl |= 2;
+          p.redetect = true;
+        }
+      }
+      if (v & 4) {
+        if (p.model && p.ctrl & 1) {
+          if (p.redetect) p.redetect = false;
+          else p.ctrl |= 4;
+        }
+      } else p.ctrl &= ~4;
+      const susp = (v & 0x1000) !== 0;
+      const rd = (v & 0x40) !== 0;
+      if (rd && !(old & 0x40)) {
+        p.ctrl |= 0x40;
+        p.rdAt = now;
+      }
+      if (susp && !(old & 0x1000) && p.ctrl & 4) p.ctrl |= 0x1000;
+      if (!susp && old & 0x1000) {
+        if (rd) this.fault("Suspend cleared without Resume Detect");
+        p.ctrl &= ~(0x1000 | 0x40);
+        this.resumes.push(now - (p.rdAt ?? now));
+      } else if (!rd && old & 0x40) p.ctrl &= ~0x40;
+    }
+    plug(n, m) {
+      const p = this.ports[n];
+      p.model = m;
+      stateOf(m);
+      if (!this.greset) this.attach(p);
+    }
+    unplug(n) {
+      const p = this.ports[n];
+      p.model = null;
+      p.ctrl = 0x80 | 2 | (p.ctrl & 4 ? 8 : p.ctrl & 8);
+    }
+    /** The device on port `n` signals a resume (remote wakeup). */
+    wake(n) {
+      const p = this.ports[n];
+      if (p.ctrl & 0x1000) {
+        p.ctrl |= 0x40;
+        p.rdAt = this.now();
+      }
+    }
+    /** The device at `addr` that packets reach: its ports enabled and not suspended, down the hubs. */
+    find(addr) {
+      const out = [];
+      const walk = (m) => {
+        if (stateOf(m).addr === addr) out.push(m);
+        if (m instanceof HubModel)
+          for (let p = 1; p <= m.n; p++) {
+            const hp = m.ports[p];
+            if (hp.child && hp.status & 2 && !(hp.status & 4)) walk(hp.child);
+          }
+      };
+      for (const p of this.ports.slice(1))
+        if (p.model && p.ctrl & 4 && !(p.ctrl & 0x1000)) walk(p.model);
+      if (out.length > 1)
+        this.fault(`${out.length} devices at address ${addr}`);
+      return out[0] ?? null;
+    }
+    catchUp() {
+      if (!this.running) return;
+      const now = this.now();
+      for (let n = 0; this.running && now >= this.nextAt && n < 200; n++) {
+        this.frame();
+        this.nextAt += 1;
+      }
+      if (now > this.nextAt) this.nextAt = now;
+      if (this.sts & 3 && this.intr && !this.irqPending && this.service) {
+        this.irqPending = true;
+        setImmediate(() => {
+          this.irqPending = false;
+          this.service?.();
+        });
+      }
+    }
+    /** A frame: its entry's isochronous TDs, then the queue heads, depth first where the TDs say, while there's time. */
+    frame() {
+      let budget = 1500;
+      let entry = r32(this.flbase + (this.frnum & 0x3ff) * 4);
+      const seen = new Set();
+      for (let guard = 0; !(entry & 1) && budget > 0 && guard < 4096; guard++) {
+        const at = (entry & ~0xf) >>> 0;
+        if (entry & 2) {
+          if (seen.has(at)) {
+            this.fault("a loop in the schedule");
+            break;
+          }
+          seen.add(at);
+          for (let n = 0; n < 4096 && budget > 0; n++) {
+            const el = r32(at + 4);
+            if (el & 1) break;
+            if (el & 2) {
+              this.fault("a queue head in a queue");
+              break;
+            }
+            const r = this.td((el & ~0xf) >>> 0, at, budget);
+            budget -= r.cost;
+            if (!r.deeper) break;
+          }
+        } else budget -= this.td(at, null, budget).cost;
+        entry = r32(at);
+      }
+      this.frnum = (this.frnum + 1) & 0x7ff;
+    }
+    /** Runs TD `td` (of queue head `qh`, or none: isochronous): the time it took, and whether to go on down the queue. */
+    td(td, qh, budget) {
+      const status = r32(td + 4);
+      const tok = r32(td + 8);
+      if (!(status & U_ACTIVE)) {
+        if (status & U_IOC) this.sts |= 1;
+        return { cost: 1, deeper: false };
+      }
+      const pid = tok & 0xff;
+      const maxLen = ((tok >>> 21) + 1) & 0x7ff;
+      const ls = (status & U_LS) !== 0;
+      const iso = (status & U_IOS) !== 0;
+      const cost = (maxLen + 20) * (ls ? 8 : 1);
+      if (cost > budget) return { cost: budget, deeper: false };
+      if (maxLen > 1023) this.fault(`a TD of ${maxLen} bytes`);
+      if (ls) this.lsPackets++;
+      const m = this.find((tok >>> 8) & 0x7f);
+      let r;
+      if (m === null) r = { error: U_TIMEOUT };
+      else if ((m.speed === "low") !== ls) {
+        this.fault(
+          `a ${m.speed} speed device's TD ${ls ? "with" : "without"} LS`,
+        );
+        r = { error: U_TIMEOUT };
+      } else
+        r = this.packet(
+          m,
+          pid,
+          (tok >>> 15) & 0xf,
+          (tok >>> 19) & 1,
+          maxLen,
+          r32(td + 12),
+          td,
+          iso,
+        );
+      if (r.nak) return { cost, deeper: false };
+      const len = r.len ?? 0;
+      let s = (status & 0x3f000000) | ((len - 1) & 0x7ff);
+      if (r.stall) s |= U_STALLED;
+      if (r.error) s |= U_STALLED | r.error;
+      w32(td + 4, s);
+      if (status & U_IOC) this.sts |= 1;
+      if (r.stall || r.error) {
+        this.sts |= 2;
+        return { cost, deeper: false };
+      }
+      if (iso || qh === null) return { cost, deeper: false };
+      if (pid === U_IN && len < maxLen && status & U_SPD) {
+        this.sts |= 1;
+        return { cost, deeper: false };
+      }
+      const link = r32(td);
+      w32(qh + 4, link & ~4);
+      return { cost, deeper: (link & 5) === 4 };
+    }
+    /** The length of the transfer a TD starts: what's queued up to the TD that interrupts on completion. */
+    transferLength(td) {
+      let n = 0;
+      for (let at = td, i = 0; i < 20000; i++) {
+        n += ((r32(at + 8) >>> 21) + 1) & 0x7ff;
+        const link = r32(at);
+        if (r32(at + 4) & U_IOC || link & 1) break;
+        at = (link & ~0xf) >>> 0;
+      }
+      return n;
+    }
+    packet(m, pid, ep, d, maxLen, buf, td, iso) {
+      const st = stateOf(m);
+      if (iso) {
+        if (d !== 0) this.fault("an isochronous TD with DATA1");
+        if (pid === U_IN && m.isoIn) {
+          const data = m.isoIn(ep | 0x80, maxLen);
+          write(buf, data);
+          return { len: data.length };
+        }
+        if (pid === U_OUT && m.isoOut) {
+          m.isoOut(ep, read(buf, maxLen));
+          return { len: maxLen };
+        }
+        return { error: U_TIMEOUT };
+      }
+      if (ep === 0) return this.control(m, st, pid, d, maxLen, buf);
+      const key = ep | (pid === U_IN ? 0x80 : 0);
+      const due = st.toggles.get(key) ?? 0;
+      if (pid === U_SETUP) {
+        this.fault(`a SETUP to endpoint ${ep}`);
+        return { error: U_TIMEOUT };
+      }
+      if (d !== due) {
+        this.fault(
+          `${pid === U_IN ? "IN" : "OUT"} on ${h2(key)} with DATA${d}, DATA${due} due`,
+        );
+        return { error: U_TIMEOUT };
+      }
+      let p = st.pending.get(key);
+      if (pid === U_IN) {
+        if (p === undefined) {
+          p = { done: false, data: null, error: null, sent: 0 };
+          st.pending.set(key, p);
+          const n = this.transferLength(td);
+          run(p, () => m.transfer(key, n));
+        }
+        if (!p.done) return { nak: true };
+        if (p.error) {
+          st.pending.delete(key);
+          return p.error.status === "stall"
+            ? { stall: true }
+            : { error: U_TIMEOUT };
+        }
+        const chunk = p.data.slice(p.sent, p.sent + maxLen);
+        p.sent += chunk.length;
+        if (chunk.length < maxLen || p.sent >= p.data.length)
+          st.pending.delete(key);
+        st.toggles.set(key, due ^ 1);
+        write(buf, chunk);
+        return { len: chunk.length };
+      }
+      if (p === undefined)
+        st.pending.set(
+          key,
+          (p = { out: [], started: false, done: false, error: null }),
+        );
+      if (!(r32(td + 4) & U_IOC)) {
+        p.out.push(read(buf, maxLen));
+        st.toggles.set(key, due ^ 1);
+        return { len: maxLen };
+      }
+      // The transfer's last packet: answered once the model took it all.
+      if (!p.started) {
+        p.started = true;
+        p.out.push(read(buf, maxLen));
+        run(p, () => m.transfer(key, concat(p.out)));
+      }
+      if (!p.done) return { nak: true };
+      st.pending.delete(key);
+      if (p.error)
+        return p.error.status === "stall"
+          ? { stall: true }
+          : { error: U_TIMEOUT };
+      st.toggles.set(key, due ^ 1);
+      return { len: maxLen };
+    }
+    /** A packet on the default pipe: a SETUP starts a request, the data stage moves it, the status stage ends it once the model answered. */
+    control(m, st, pid, d, maxLen, buf) {
+      if (pid === U_SETUP) {
+        if (maxLen !== 8 || d !== 0)
+          this.fault("a SETUP that isn't 8 bytes of DATA0");
+        const b = read(buf, 8);
+        const setup = {
+          requestType: b[0],
+          request: b[1],
+          value: b[2] | (b[3] << 8),
+          index: b[4] | (b[5] << 8),
+          length: b[6] | (b[7] << 8),
+        };
+        const dirIn = (b[0] & 0x80) !== 0;
+        const c = { setup, dirIn, toggle: 1, out: [], sent: 0, p: null };
+        st.ctl = c;
+        if (dirIn && setup.length > 0) c.p = this.request(m, st, c, undefined);
+        return { len: 8 };
+      }
+      const c = st.ctl;
+      if (c === null) {
+        this.fault("a control packet without a SETUP");
+        return { stall: true };
+      }
+      const dataIn = c.dirIn && c.setup.length > 0;
+      if (dataIn ? pid === U_IN : pid === U_OUT) {
+        if (d !== c.toggle) {
+          this.fault(
+            `a control data packet with DATA${d}, DATA${c.toggle} due`,
+          );
+          return { error: U_TIMEOUT };
+        }
+        if (!dataIn) {
+          c.out.push(read(buf, maxLen));
+          c.toggle ^= 1;
+          return { len: maxLen };
+        }
+        if (!c.p.done) return { nak: true };
+        if (c.p.error) {
+          st.ctl = null;
+          return { stall: true };
+        }
+        const chunk = c.p.data.slice(c.sent, c.sent + maxLen);
+        c.sent += chunk.length;
+        c.toggle ^= 1;
+        write(buf, chunk);
+        return { len: chunk.length };
+      }
+      if (d !== 1 || maxLen !== 0)
+        this.fault("a status stage that isn't a zero-length DATA1");
+      if (dataIn) {
+        st.ctl = null;
+        return { len: 0 };
+      }
+      c.p ??= this.request(
+        m,
+        st,
+        c,
+        c.setup.length > 0 ? concat(c.out) : undefined,
+      );
+      if (!c.p.done) return { nak: true };
+      st.ctl = null;
+      if (c.p.error) return { stall: true };
+      c.p.after?.();
+      return { len: 0 };
+    }
+    request(m, st, c, data) {
+      const s = c.setup;
+      const p = { done: false, data: null, error: null, after: null };
+      if (s.requestType === 0 && s.request === 5) {
+        p.done = true;
+        p.after = () => (st.addr = s.value);
+        return p;
+      }
+      // SET_CONFIGURATION, CLEAR_FEATURE(ENDPOINT_HALT): the toggles start over.
+      if (s.requestType === 0 && s.request === 9)
+        p.after = () => st.toggles.clear();
+      if (s.requestType === 2 && s.request === 1 && s.value === 0)
+        p.after = () => st.toggles.delete(s.index);
+      run(p, () => m.control(s, data));
+      return p;
+    }
+  }
+
+  const sim = new SimUhci(2);
+  const unode = k.addDevice(
+    k.root,
+    new k.Device("pci", "00:1d.0", "simulated UHCI"),
+  );
+  const u = new k.Uhci(unode, sim);
+  sim.service = () => u.service();
+  const faults = () => sim.faults.join("; ");
+  // (Ports are looked at every 100 ms and reset for 200: longer than settled() waits for a word.)
+  const appears = async (name) => {
+    await until(() => device(name) !== null, 4000);
+    await settled();
+  };
+  const kbd = new HidModel({
+    speed: "low",
+    product: "UHCI Keyboard",
+    boot: 1,
+    report: bootKeyboard(),
+  });
+  sim.plug(1, kbd);
+  await u.bringUp();
+  await settled();
+  check(
+    "UHCI: started, its ports counted by their always-one bit",
+    sim.running && u.ports === 2,
+    u.status(),
+  );
+  check(
+    "the SOF timing the firmware set kept across its resets",
+    sim.sof === 0x41,
+  );
+  const kd = device("2-1");
+  check(
+    "a low speed keyboard on root port 1 enumerated and configured",
+    kd !== null && kd.speed === "low" && kd.configuration !== null,
+    T.log.slice(-6).join(" | "),
+  );
+  check(
+    "its port reset held long enough, and the port enabled though its first enable was lost",
+    sim.resets.length > 0 && sim.resets.every((ms) => ms >= 50),
+    sim.resets.join(", "),
+  );
+  check(
+    "its TDs low speed",
+    sim.lsPackets > 0 && sim.faults.length === 0,
+    faults(),
+  );
+  T.input.length = 0;
+  kbd.send(0, 0, 4, 0, 0, 0, 0, 0);
+  kbd.send(0, 0, 0, 0, 0, 0, 0, 0);
+  await until(() => keyEvents().length >= 2, 2000);
+  check(
+    "its keys come through its interrupt endpoint",
+    keyEvents().length === 2 && keyEvents()[0].endsWith("+"),
+    keyEvents().join(" "),
+  );
+
+  // A Bulk-Only stick on port 2: many packets a transfer, toggles carried on, a stall cleared.
+  const stick = new StickModel({ product: "UHCI Stick" });
+  sim.plug(2, stick);
+  await appears("2-2");
+  const disk = k
+    .allDisks()
+    .find((d) => d.device?.path().includes("2-2") && d.parent === null);
+  check(
+    "a full speed stick on port 2: its disk",
+    disk !== undefined && disk.sectors === 2048,
+  );
+  if (disk) {
+    for (let i = 0; i < 64 * 512; i++) stick.media[i] = (i * 13) & 0xff;
+    const b = new Uint8Array(64 * 512);
+    await disk.read(0, 64, b);
+    check(
+      "32 KiB read through it (512 packets)",
+      b.every((v, i) => v === ((i * 13) & 0xff)) && sim.faults.length === 0,
+      faults(),
+    );
+    const w = new Uint8Array(4 * 512).fill(0xa5);
+    await disk.write(200, 4, w);
+    check(
+      "and written",
+      stick.media[200 * 512] === 0xa5 && stick.media[204 * 512 - 1] === 0xa5,
+    );
+    stick.faults.push("stall-data");
+    let ok = true;
+    await disk.read(0, 1, b).catch(() => (ok = false));
+    check(
+      "a stalled data stage: the endpoint halted, cleared (DATA0 again), the read tried again",
+      ok && b[0] === 0 && b[1] === 13 && sim.faults.length === 0,
+      faults(),
+    );
+  }
+  sim.unplug(2);
+  await settled();
+  check(
+    "unplugged: gone",
+    device("2-2") === null && !k.allDisks().includes(disk),
+  );
+
+  // A device of a vendor's own class, driven here: transfers queued, short, timed out, called off, stalled.
+  const vend = new VendorModel({ product: "UHCI Vendor", speed: "full" });
+  const replies = new Queue();
+  vend.transfer = async (ep, n) => {
+    const r = await replies.take();
+    if (r === "stall") throw stall();
+    return r.slice(0, n);
+  };
+  sim.plug(2, vend);
+  await appears("2-2");
+  const vd = device("2-2");
+  check(
+    "a full speed device on port 2",
+    vd !== null && vd.speed === "full",
+    T.log.slice(-4).join(" | "),
+  );
+  if (vd) {
+    const fill = (n, v) => new Uint8Array(n).fill(v);
+    const status = (p) =>
+      p.then(
+        () => "ok",
+        (e) => e.status,
+      );
+    const three = [
+      vd.transfer(0x81, 64),
+      vd.transfer(0x81, 64),
+      vd.transfer(0x81, 64),
+    ];
+    replies.push(fill(64, 1));
+    replies.push(fill(64, 2));
+    replies.push(fill(64, 3));
+    const got = await Promise.all(three);
+    check(
+      "three transfers queued on an endpoint complete in order",
+      got.map((g) => g[0]).join() === "1,2,3" && sim.faults.length === 0,
+      faults(),
+    );
+    // 100 bytes where 256 were asked: the queue taken up after the short packet, the next transfer's toggles put right.
+    const short = vd.transfer(0x81, 256);
+    const next = vd.transfer(0x81, 64);
+    replies.push(fill(100, 4));
+    replies.push(fill(64, 5));
+    const [s1, s2] = await Promise.all([short, next]);
+    check(
+      "a short packet ends a transfer; what's queued after it goes on with the toggle that follows",
+      s1.length === 100 &&
+        s2.length === 64 &&
+        s2[0] === 5 &&
+        sim.faults.length === 0,
+      `${s1.length} ${s2.length} ${faults()}`,
+    );
+    replies.push(fill(10, 6));
+    const notOk = await status(vd.transfer(0x81, 64, { shortNotOk: true }));
+    check("shortNotOk: a short packet fails it", notOk === "short", notOk);
+    const late = await status(vd.transfer(0x81, 64, { ms: 50 }));
+    check("one that takes too long times out", late === "timeout", late);
+    const off = status(vd.transfer(0x81, 64));
+    await sleep(20);
+    await vd.cancel(0x81);
+    check("one called off fails so", (await off) === "cancelled");
+    // (The device had a packet ready by then: the next transfer has it.)
+    replies.push(fill(64, 7));
+    const after = await vd.transfer(0x81, 64);
+    check(
+      "and the endpoint goes on after them",
+      after[0] === 7 && sim.faults.length === 0,
+      faults(),
+    );
+    const stalled = status(vd.transfer(0x81, 64));
+    const behind = status(vd.transfer(0x81, 64));
+    replies.push("stall");
+    check(
+      "a stall halts the endpoint, and fails what was queued after it",
+      (await stalled) === "stall" && (await behind) === "stall",
+    );
+    const refused = await status(vd.transfer(0x81, 64));
+    check("nothing goes on it until it's cleared", refused === "stall");
+    await vd.clearHalt(0x81);
+    replies.push(fill(64, 8));
+    const cleared = await vd.transfer(0x81, 64);
+    check(
+      "cleared, it goes on from DATA0",
+      cleared[0] === 8 && sim.faults.length === 0,
+      faults(),
+    );
+    // Nobody drives it: suspended, then resumed when it's talked to, and woken by itself.
+    await until(() => vd.suspended, 4000);
+    check(
+      "suspended when it's idle (its port's Suspend)",
+      vd.suspended && (sim.ports[2].ctrl & 0x1000) !== 0,
+    );
+    await vd.controlIn(0, 0, 0, 0, 2);
+    // (20 ms of resume signalling: 2 of the host's, whose timers are a millisecond off at times.)
+    check(
+      "resumed when it's talked to, after its resume signalling",
+      !vd.suspended &&
+        (sim.ports[2].ctrl & 0x1000) === 0 &&
+        sim.resumes.at(-1) >= 10,
+      sim.resumes.join(", "),
+    );
+    await until(() => vd.suspended, 4000);
+    sim.wake(2);
+    await until(() => !vd.suspended, 1000);
+    check(
+      "a remote wakeup seen, and the resume ended for it",
+      !vd.suspended &&
+        logged(/usb 2-2: woke up/) &&
+        (sim.ports[2].ctrl & 0x1040) === 0,
+    );
+    await settled(); // (its remote wakeup disarmed)
+  }
+  sim.unplug(2);
+  await settled();
+
+  // A full speed hub on port 2, a low speed mouse behind it (its packets after a preamble: the TDs' LS).
+  const hub = new HubModel({
+    speed: "full",
+    ports: 2,
+    selfPowered: true,
+    product: "UHCI Hub",
+  });
+  const mouse = new HidModel({
+    speed: "low",
+    product: "UHCI Mouse",
+    boot: 2,
+    report: bootMouse(),
+  });
+  sim.plug(2, hub);
+  await appears("2-2");
+  hub.plug(2, mouse);
+  await appears("2-2.2");
+  check(
+    "a low speed mouse behind a full speed hub",
+    device("2-2")?.downstream !== null &&
+      device("2-2.2")?.speed === "low" &&
+      sim.faults.length === 0,
+    `${T.log.slice(-4).join(" | ")} ${faults()}`,
+  );
+  T.input.length = 0;
+  mouse.send(1, 5, 0);
+  await until(() => T.input.length > 0, 2000);
+  check("its reports come through", T.input.length > 0);
+  sim.unplug(2);
+  await settled();
+
+  // Isochronous IN: a packet a frame, back to back.
+  class IsoModel extends Model {
+    constructor() {
+      super({
+        speed: "full",
+        product: "UHCI Iso",
+        config: {
+          interfaces: [
+            { number: 0, alt: 0, cls: 0xff, endpoints: [] },
+            {
+              number: 0,
+              alt: 1,
+              cls: 0xff,
+              endpoints: [{ addr: 0x81, type: 1, mps: 48, interval: 1 }],
+            },
+          ],
+        },
+      });
+      this.packets = 0;
+    }
+    isoIn(ep, n) {
+      this.packets++;
+      return new Uint8Array(Math.min(n, 48)).fill(this.packets & 0xff);
+    }
+  }
+  sim.plug(2, new IsoModel());
+  await appears("2-2");
+  const idv = device("2-2");
+  if (idv) {
+    await idv.setInterface(0, 1);
+    const [a, b] = await Promise.all([
+      idv.isochronous(0x81, [48, 48, 48, 48]),
+      idv.isochronous(0x81, [48, 48]),
+    ]);
+    check(
+      "isochronous IN: a packet a frame",
+      a.packets.length === 4 &&
+        a.packets.every((p) => p.status === "ok" && p.data.length === 48) &&
+        a.packets[1].data[0] === a.packets[0].data[0] + 1,
+      JSON.stringify(a.packets.map((p) => [p.status, p.data.length])),
+    );
+    check(
+      "the next one right after it",
+      b.startFrame === (a.startFrame + 4) % 4294967296 &&
+        b.packets.every((p) => p.status === "ok"),
+      `${a.startFrame} ${b.startFrame}`,
+    );
+    const past = await idv
+      .isochronous(0x81, [48], { startFrame: idv.frameNumber() - 5 })
+      .then(
+        () => "ok",
+        (e) => e.status,
+      );
+    check("one for frames gone by isn't queued", past === "missed", past);
+  } else check("an isochronous device", false, T.log.slice(-4).join(" | "));
+
+  // A host system error: it's started again, and what's on it enumerated anew.
+  sim.cmd &= ~1;
+  sim.sts |= 8;
+  u.service();
+  await appears("2-1");
+  await appears("2-2");
+  check(
+    "a host system error: it's started again, its devices enumerated again",
+    logged(/uhci 00:1d\.0: host system error: starting it again/) &&
+      device("2-1") !== null &&
+      device("2-2") !== null &&
+      sim.running,
+    T.log.slice(-6).join(" | "),
+  );
+  check(
+    "nothing the simulated controller took amiss",
+    sim.faults.length === 0,
+    faults(),
+  );
+  u.stop();
+  sim.close();
 }
 
 console.log(`${checks - failures} of ${checks} checks passed`);
