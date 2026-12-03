@@ -256,3 +256,22 @@ test("sleepType of a package holding a reference that isn't to a name is null", 
   aml.load(dsdt);
   assert.equal(sleepType(aml, 3), null);
 });
+
+test("Processor and PowerResource keep what they declare", () => {
+  // Processor (CPU0, 1, 0x810, 6) {}
+  const cpu = [0x5b, 0x83, ...pkg([...ascii("CPU0"), 1, 0x10, 0x08, 0, 0, 6])];
+  // PowerResource (PWR0, 3, 0x0102) {}
+  const pwr = [0x5b, 0x84, ...pkg([...ascii("PWR0"), 3, 0x02, 0x01])];
+  const dsdt = table("DSDT", 2, [...cpu, ...pwr]);
+  const aml = new Interpreter(mockHost(false).host);
+  aml.load(dsdt);
+  assert.deepEqual(aml.find("\\CPU0").obj.processor, {
+    id: 1,
+    pblkAddress: 0x810,
+    pblkLength: 6,
+  });
+  assert.deepEqual(aml.find("\\PWR0").obj.powerResource, {
+    systemLevel: 3,
+    resourceOrder: 0x102,
+  });
+});

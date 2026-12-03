@@ -1461,8 +1461,10 @@ export class Interpreter {
       case ExtOp.Processor: {
         const end = this.pkgEnd();
         const n = this.name();
-        const s = new Scoped(PROCESSOR);
-        s.info = [this.byte(), this.dword(), this.byte()];
+        const id = this.byte();
+        const pblkAddress = this.dword();
+        const pblkLength = this.byte();
+        const s = new Scoped(PROCESSOR, { id, pblkAddress, pblkLength });
         const node = this.declare(n, s);
         if (node !== null) this.body(node, end);
         this.pc = end;
@@ -1471,8 +1473,12 @@ export class Interpreter {
       case ExtOp.PowerResource: {
         const end = this.pkgEnd();
         const n = this.name();
-        const s = new Scoped(POWER_RESOURCE);
-        s.info = [this.byte(), this.word()];
+        const systemLevel = this.byte();
+        const resourceOrder = this.word();
+        const s = new Scoped(POWER_RESOURCE, null, {
+          systemLevel,
+          resourceOrder,
+        });
         const node = this.declare(n, s);
         if (node !== null) this.body(node, end);
         this.pc = end;

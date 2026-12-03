@@ -326,16 +326,34 @@ export class BufferField {
   ) {}
 }
 
+/** What a Processor declares besides its name. */
+export type ProcessorInfo = {
+  readonly id: number;
+  /** Its processor control block (PBLK) in I/O space: 0 for none. */
+  readonly pblkAddress: number;
+  readonly pblkLength: number;
+};
+
+/** What a PowerResource declares besides its name. */
+export type PowerResourceInfo = {
+  /** The deepest system sleep state (0 for S0, ...) it can be on in. */
+  readonly systemLevel: number;
+  /** Lower ones are turned on before higher ones, and off after them. */
+  readonly resourceOrder: number;
+};
+
 /** Devices, processors, power resources, thermal zones: scopes with a type. */
 export class Scoped {
-  /** Processor: ID, PBLK address and length. PowerResource: system level, resource order. */
-  info: number[] = [];
   constructor(
     readonly type:
       | typeof DEVICE
       | typeof PROCESSOR
       | typeof THERMAL_ZONE
       | typeof POWER_RESOURCE,
+    /** A Processor's. */
+    readonly processor: ProcessorInfo | null = null,
+    /** A PowerResource's. */
+    readonly powerResource: PowerResourceInfo | null = null,
   ) {}
 }
 

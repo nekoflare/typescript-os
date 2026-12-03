@@ -121,6 +121,8 @@ export type {
   NativeMethod,
   NormalFieldUnit,
   Obj,
+  PowerResourceInfo,
+  ProcessorInfo,
   Ref,
   SlotRef,
   Special,
