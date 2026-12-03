@@ -187,6 +187,8 @@ export class Interpreter implements RegionHost {
   busyMs = 0;
   private running = 0;
   private runStart = 0;
+  /** Errors that skipped more than a name (see load()). */
+  private hardErrors = 0;
 
   private code: Uint8Array = new Uint8Array(0);
   /** code.length, kept: a typed array's length is slow to read. */
@@ -345,15 +347,17 @@ export class Interpreter implements RegionHost {
     if (c[this.pc] === Op.RootChar) {
       root = true;
       this.pc++;
-    } else
+    } else {
       while (c[this.pc] === Op.ParentPrefix) {
         up++;
         this.pc++;
       }
+    }
     const b = this.byte();
     let segs: string[];
-    if (b === Op.NullName) segs = [];
-    else if (b === Op.DualNamePrefix) {
+    if (b === Op.NullName) {
+      segs = [];
+    } else if (b === Op.DualNamePrefix) {
       const first = this.nameSeg();
       segs = [first, this.nameSeg()];
     } else if (b === Op.MultiNamePrefix) {
@@ -397,11 +401,12 @@ export class Interpreter implements RegionHost {
     if (path[0] === "\\") {
       n.root = true;
       i = 1;
-    } else
+    } else {
       while (path[i] === "^") {
         n.up++;
         i++;
       }
+    }
     const rest = path.slice(i);
     if (rest.length) {
       for (let seg of rest.split(".")) {
@@ -509,9 +514,6 @@ export class Interpreter implements RegionHost {
     return ok;
   }
 
-  /** Errors that skipped more than a name (see load()). */
-  private hardErrors = 0;
-
   private setCode(code: Uint8Array): void {
     this.code = code;
     this.codeEnd = code.length;
@@ -520,8 +522,9 @@ export class Interpreter implements RegionHost {
   /** A table loaded already, or else the host's, by signature, OEM ID and OEM table ID ("" matches any). */
   private findTable(sig: string, oem: string, oemTable: string): Table | null {
     const id = (s: string) => s.replace(/\0+$/, "");
-    for (const t of this.tables)
+    for (const t of this.tables) {
       if (t.signature === sig && (oem === "" || id(t.oemId) === id(oem)) && (oemTable === "" || id(t.oemTableId) === id(oemTable))) return t;
+    }
     return this.host.findTable !== undefined ? this.host.findTable(sig, oem, oemTable) : null;
   }
 
@@ -590,7 +593,7 @@ export class Interpreter implements RegionHost {
       if (this.frame.method !== null) {
         const s = this.list(end);
         if (s !== NEXT) fail("Return, Break or Continue in a scope body");
-      } else
+      } else {
         while (this.pc < end) {
           const start = this.pc;
           try {
@@ -617,6 +620,7 @@ export class Interpreter implements RegionHost {
             }
           }
         }
+      }
     } finally {
       this.frame.scope = saved;
     }
@@ -657,12 +661,13 @@ export class Interpreter implements RegionHost {
       this.depth--;
       if (--this.running === 0) this.busyMs += this.host.now() - this.runStart;
       const created = f.created;
-      if (created !== null)
+      if (created !== null) {
         for (let i = created.length - 1; i >= 0; i--) {
           const o = created[i].obj;
           if (o.type === REGION) this.disconnect(o as Region);
           created[i].remove();
         }
+      }
       if (this.code !== code) this.setCode(code);
       this.pc = pc;
       this.frame = frame;
@@ -1247,16 +1252,19 @@ export class Interpreter implements RegionHost {
       const args: Obj[] = [];
       for (let i = 0; i < m.argCount; i++) args.push(argument(this.term()));
       let r: Obj;
-      if (this.loading())
+      if (this.loading()) {
+        // A method that fails while loading fails only its call. (Only then
+        // is there a try: under jsosc, each is a setjmp.)
         try {
           r = this.call(node, args);
         } catch (e) {
-          // A method that fails while loading fails only its call.
           if (!(e instanceof Error)) throw e;
           this.loadWarning(`${node.path()} failed: ${e.message}`);
           r = UNINITIALIZED;
         }
-      else r = this.call(node, args);
+      } else {
+        r = this.call(node, args);
+      }
       return r.type === UNINIT ? this.integer(U.ZERO) : r;
     }
     return this.value(node);

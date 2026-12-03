@@ -63,28 +63,24 @@ class Special implements Obj {
 
 export class Integer implements Obj {
   readonly type: number = INTEGER;
-  constructor(public v: U64) {
-  }
+  constructor(public v: U64) {}
 }
 
 export class Str implements Obj {
   readonly type: number = STRING;
   /** A name in a package (kept as its path, resolved when used, as NT does), relative to `scope`. */
   scope: Node | null = null;
-  constructor(public s: string) {
-  }
+  constructor(public s: string) {}
 }
 
 export class Buffer implements Obj {
   readonly type: number = BUFFER;
-  constructor(public data: Uint8Array) {
-  }
+  constructor(public data: Uint8Array) {}
 }
 
 export class Package implements Obj {
   readonly type: number = PACKAGE;
-  constructor(public items: Obj[]) {
-  }
+  constructor(public items: Obj[]) {}
 }
 
 /** What a native method (\_OSI, ...) is: it gets the arguments, returns the result. */
@@ -107,16 +103,14 @@ export class Method implements Obj {
     readonly argCount: number,
     readonly serialized: boolean,
     readonly syncLevel: number,
-  ) {
-  }
+  ) {}
 }
 
 export class Mutex implements Obj {
   readonly type: number = MUTEX;
   /** How many times it's held (one thread: only the depth matters). */
   depth = 0;
-  constructor(readonly syncLevel: number) {
-  }
+  constructor(readonly syncLevel: number) {}
 }
 
 export class Event implements Obj {
@@ -162,8 +156,7 @@ export class Region implements Obj {
     readonly offset: U64,
     readonly length: number,
     readonly node: Node,
-  ) {
-  }
+  ) {}
 }
 
 // Field flags.
@@ -200,8 +193,7 @@ export class FieldUnit implements Obj {
     readonly access: number,
     readonly lock: boolean,
     readonly update: number,
-  ) {
-  }
+  ) {}
 }
 
 export class BufferField implements Obj {
@@ -212,8 +204,7 @@ export class BufferField implements Obj {
     readonly bitLength: number,
     /** CreateField's: read as a Buffer however short it is (as NT does). */
     readonly forceBuffer = false,
-  ) {
-  }
+  ) {}
 }
 
 /** Devices, processors, power resources, thermal zones: scopes with a type. */
@@ -245,8 +236,7 @@ export class Ref implements Obj {
   buf: Buffer | null = null;
   str: Str | null = null;
   index = 0;
-  constructor(readonly kind: number) {
-  }
+  constructor(readonly kind: number) {}
 }
 
 export const DEBUG_OBJECT: Obj = new Special(DEBUG);
