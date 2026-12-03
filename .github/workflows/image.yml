@@ -1,11 +1,13 @@
 # The x86-64 disk image without the userland (tsos-x86_64.hdd), made on every
-# push and kept as the run's artifact: the userland takes hours and more disk
-# than a hosted runner has.
+# push and kept as the run's artifact; master's is the release `latest` too.
+# The userland takes hours and more disk than a hosted runner has.
 
 name: Image
 
+# Branches only: the tag `latest` moves with every release of master.
 on:
   push:
+    branches: ["**"]
   workflow_dispatch:
 
 # A newer push to the same branch makes the image of an older one moot.
@@ -16,6 +18,9 @@ concurrency:
 jobs:
   x86_64:
     runs-on: ubuntu-24.04
+    # To move the tag `latest` and replace its release's image.
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v7
 
@@ -132,3 +137,23 @@ jobs:
           name: tsos-x86_64-${{ github.sha }}
           path: tsos-x86_64.hdd
           if-no-files-found: error
+
+      # One prerelease, `latest`, whose image is master's newest: the tag is
+      # moved to the commit, and the image replaced, compressed (zstd, as
+      # it's mostly zeros).
+      - name: Publish the image as the release latest
+        if: github.ref == 'refs/heads/master'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          zstd -q -19 -T0 tsos-x86_64.hdd -o tsos-x86_64.hdd.zst
+          git push -f origin HEAD:refs/tags/latest
+          notes="The x86-64 disk image of master at $GITHUB_SHA, without the userland.
+          Unpack it with \`unzstd tsos-x86_64.hdd.zst\`, then write it to a disk
+          (\`dd if=tsos-x86_64.hdd of=/dev/... bs=4M\`) or boot it in QEMU."
+          if gh release view latest > /dev/null 2>&1; then
+            gh release edit latest --prerelease --notes "$notes"
+          else
+            gh release create latest --prerelease --title "Latest image" --notes "$notes"
+          fi
+          gh release upload latest tsos-x86_64.hdd.zst --clobber
