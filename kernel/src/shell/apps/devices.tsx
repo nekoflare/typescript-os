@@ -267,6 +267,7 @@ function classify(d: Device): ClassId | null {
         ? "disk"
         : null;
   if (d.bus === "nvme") return "disk";
+  if (d.bus === "display") return "monitor";
   const u = d.usb;
   if (u !== null) {
     const i = u.interface;

@@ -32,6 +32,7 @@ import {
 import { create } from "zustand";
 import { ARROW, refreshScreen, screen, setDisplayHooks } from "./fb";
 import type { Cursor } from "./fb";
+import type { Monitor } from "./hw/display/edid";
 import { bootScreen } from "./hw/driver-agent";
 import { askNow, handle, isDriverAgent, tell } from "./hw/link";
 import { clampPointer } from "./input";
@@ -51,6 +52,8 @@ export type DisplayAdapter = {
   modes: Mode[];
   /** The mode it would rather be in (its monitor's, a VM's window's), if it says. */
   preferred?: Mode;
+  /** The monitor on it, as its EDID says, if it does. */
+  monitor?: Monitor;
   /** Puts the device in one: where its pixels are, or null if it didn't take (in a driver's agent, maybe later). */
   set(m: Mode): Framebuffer | null | Promise<Framebuffer | null>;
   /** Screen pixels [x0, x1) x [y0, y1) were written: for a device that has to be told. */
@@ -158,12 +161,30 @@ export function usableScale(
  * The scale a screen this size gets when nothing says otherwise: a
  * portrait one is taken for a phone's (a 1080x2400 one at about 400 dpi,
  * where 100% is a quarter of a monitor's size), scaled to about 360
- * logical pixels across; a landscape one is left at 100% (a monitor's,
- * or a VM's window, whose size says nothing about its dpi).
+ * logical pixels across. A landscape one is a monitor's, or a VM's
+ * window: scaled by its dpi where its monitor says how wide it is (100%
+ * being Windows' 96 dpi; the step of SCALES nearest, that leaves enough
+ * desktop), else left at 100%.
  */
-export function autoScale(width: number, height: number): number {
-  if (width <= 0 || height <= width) return 100;
-  return Math.max(100, Math.min(400, Math.round(width / 360) * 100));
+export function autoScale(
+  width: number,
+  height: number,
+  monitor?: Monitor,
+): number {
+  if (width <= 0) return 100;
+  if (height > width)
+    return Math.max(100, Math.min(400, Math.round(width / 360) * 100));
+  const mm = monitor?.widthMm ?? 0;
+  if (mm <= 0) return 100;
+  const wanted = (((width * 25.4) / mm) * 100) / 96;
+  let best = 100;
+  for (const p of SCALES)
+    if (
+      usableScale({ width, height }, p) &&
+      Math.abs(p - wanted) < Math.abs(best - wanted)
+    )
+      best = p;
+  return best;
 }
 
 /**
@@ -205,6 +226,7 @@ export function registerDisplayAdapter(
       file: a.file,
       modes: a.modes,
       preferred: a.preferred,
+      monitor: a.monitor,
       flush: a.flush !== undefined,
       cursor: a.cursor?.size ?? 0,
       now,
@@ -220,20 +242,22 @@ export function registerDisplayAdapter(
   hook(a);
 }
 
-/** An adapter's modes are these now, and it would rather be in `preferred`: the display follows if it was in the one it preferred before. */
+/** An adapter's modes are these now, it would rather be in `preferred`, and its monitor is `monitor`: the display follows if it was in the one it preferred before. */
 export function displayModesChanged(
   a: DisplayAdapter,
   modes: Mode[],
   preferred: Mode | undefined,
+  monitor: Monitor | undefined,
 ): void {
   if (isDriverAgent()) {
     for (const [id, x] of adapters)
-      if (x === a) tell(0, "display.modes", id, modes, preferred);
+      if (x === a) tell(0, "display.modes", id, modes, preferred, monitor);
     return;
   }
   const before = a.preferred;
   a.modes = modes;
   a.preferred = preferred;
+  a.monitor = monitor;
   const { adapter, mode } = useDisplay.getState();
   if (adapter !== a) return;
   // A new object, for those who follow the store.
@@ -382,6 +406,7 @@ type RemoteAdapter = {
   file: string;
   modes: Mode[];
   preferred: Mode | undefined;
+  monitor: Monitor | undefined;
   /** Whether it's told what was written. */
   flush: boolean;
   /** Its cursor plane's size, 0 without one. */
@@ -425,6 +450,7 @@ handle("display.adapter", (from, id: number, r: RemoteAdapter) => {
     file: r.file,
     modes: r.modes,
     preferred: r.preferred,
+    monitor: r.monitor,
     set: (m) =>
       askNow(from, "display.set", [id, m], SET_MS) as Framebuffer | null,
   };
@@ -448,16 +474,23 @@ handle("display.adapter", (from, id: number, r: RemoteAdapter) => {
 });
 handle(
   "display.modes",
-  (from, id: number, modes: Mode[], preferred: Mode | undefined) => {
+  (
+    from,
+    id: number,
+    modes: Mode[],
+    preferred: Mode | undefined,
+    monitor: Monitor | undefined,
+  ) => {
     const a = useDisplay.getState().adapter;
     const key = `${from}:${id}`;
     if (a !== null && remoteOf.get(a) === key)
-      displayModesChanged(a, modes, preferred);
+      displayModesChanged(a, modes, preferred, monitor);
     else {
       const r = remotes.get(key);
       if (r !== undefined) {
         r.modes = modes;
         r.preferred = preferred;
+        r.monitor = monitor;
       }
     }
   },

@@ -26,7 +26,10 @@
 //
 // Modes are XRGB8888 (B8G8R8X8 in the device's terms) only: the standard
 // sizes and the one the host prefers (GET_DISPLAY_INFO: its window's).
-// When that changes (the window was resized: a display event in the
+// With EDID (VIRTIO_GPU_F_EDID), the monitor the host makes up says its
+// name, size and modes too (GET_EDID, parsed by ./edid.ts): it's put in
+// the tree under the device, and its sizes are offered as well. When
+// that changes (the window was resized: a display event in the
 // configuration), the layer is told, and follows if the display was in the
 // one preferred before. A mode is a new resource on the same backing,
 // which is allocated again only for a bigger one (DMA memory is never
@@ -44,6 +47,7 @@ import {
   registerDisplayAdapter,
 } from "@/display";
 import type { DisplayAdapter, Framebuffer, Mode } from "@/display";
+import { removeDevice } from "@/hw/device";
 import type { Device, Driver, DriverInstance } from "@/hw/device";
 import { dmaPages } from "@/hw/dma";
 import type { DmaBuffer } from "@/hw/dma";
@@ -57,6 +61,8 @@ import { virtioPci, virtioPciIds } from "@/hw/virtio/pci";
 import { Features } from "@/hw/virtio/virtio";
 import type { Transport, Virtqueue, VirtioCause } from "@/hw/virtio/virtio";
 import { sleep } from "@/hw/wait";
+import { addMonitor, monitorName, parseEdid } from "./edid";
+import type { Monitor } from "./edid";
 
 const DEVICE_GPU = 16;
 
@@ -65,6 +71,9 @@ const CONFIG_EVENTS_READ = 0;
 const CONFIG_EVENTS_CLEAR = 4;
 const CONFIG_NUM_SCANOUTS = 8;
 const EVENT_DISPLAY = 1;
+
+// Features (§5.7.3).
+const F_EDID = 1;
 
 // Commands (§5.7.6.7) and responses.
 const GET_DISPLAY_INFO = 0x0100;
@@ -75,10 +84,12 @@ const RESOURCE_FLUSH = 0x0104;
 const TRANSFER_TO_HOST_2D = 0x0105;
 const RESOURCE_ATTACH_BACKING = 0x0106;
 const RESOURCE_DETACH_BACKING = 0x0107;
+const GET_EDID = 0x010a;
 const UPDATE_CURSOR = 0x0300;
 const MOVE_CURSOR = 0x0301;
 const OK_NODATA = 0x1100;
 const OK_DISPLAY_INFO = 0x1101;
+const OK_EDID = 0x1104;
 const ERRORS: Record<number, string> = {
   0x1200: "unspecified error",
   0x1201: "out of memory",
@@ -92,6 +103,8 @@ const ERRORS: Record<number, string> = {
 const HDR = 24;
 /** The display info's: a rectangle, enabled and flags for each of 16 scanouts. */
 const DISPLAY_INFO = HDR + 16 * 24;
+/** GET_EDID's response: its size, padding and up to 1 KiB of EDID. */
+const EDID_RESPONSE = HDR + 8 + 1024;
 // Formats: 0xAARRGGBB / 0x00RRGGBB in little-endian memory.
 const B8G8R8A8 = 1;
 const B8G8R8X8 = 2;
@@ -116,14 +129,25 @@ const DEFAULT: Mode = { width: 1280, height: 800, bpp: 32 };
 const sameSize = (a: Mode, b: Mode): boolean =>
   a.width === b.width && a.height === b.height;
 
-/** The standard sizes and `preferred`, at 32 bits, smallest first. */
-function modeList(preferred: Mode): Mode[] {
+/** The standard sizes, the monitor's (from 640x480 up) and `preferred`, at 32 bits, smallest first. */
+function modeList(preferred: Mode, monitor: Monitor | undefined): Mode[] {
   const modes: Mode[] = STANDARD_SIZES.map(([width, height]) => ({
     width,
     height,
     bpp: 32,
   }));
-  if (!modes.some((m) => sameSize(m, preferred))) modes.push(preferred);
+  const add = (m: Mode): void => {
+    if (!modes.some((x) => sameSize(x, m))) modes.push(m);
+  };
+  for (const z of monitor?.sizes ?? [])
+    if (
+      z.width >= 640 &&
+      z.height >= 480 &&
+      z.width <= 16384 &&
+      z.height <= 16384
+    )
+      add({ width: z.width, height: z.height, bpp: 32 });
+  add(preferred);
   return modes.sort((a, b) => a.width * a.height - b.width * b.height);
 }
 
@@ -172,6 +196,9 @@ class VirtioGpu {
   private uploading = false;
 
   private modes: Mode[] = [];
+  /** The monitor its EDID describes, and its node in the tree. */
+  private monitor: Monitor | undefined;
+  private monitorNode: Device | null = null;
   private preferred: Mode | undefined;
   private mode: Mode = DEFAULT;
   private adapter: DisplayAdapter | null = null;
@@ -185,7 +212,7 @@ class VirtioGpu {
 
   async start(): Promise<void> {
     const t = this.t;
-    t.negotiate(new Features());
+    t.negotiate(new Features([F_EDID]));
     this.scanouts = t.config((c) => c.u32(CONFIG_NUM_SCANOUTS));
     t.interrupts("virtio-gpu", 2, (cause) => this.service(cause));
     this.ctrl = t.queue(CONTROLQ, 64);
@@ -197,14 +224,17 @@ class VirtioGpu {
       this.freeCursorSlots.push(i);
     t.ready();
 
+    this.monitor = await this.edid();
     this.preferred = await this.hostMode();
+    if (this.preferred === undefined && this.monitor?.preferred)
+      this.preferred = { ...this.monitor.preferred, bpp: 32 };
     const boot = bootFramebuffer();
     const first =
       this.preferred ??
       (boot !== null
         ? { width: boot.width, height: boot.height, bpp: 32 }
         : DEFAULT);
-    this.modes = modeList(this.preferred ?? first);
+    this.modes = modeList(this.preferred ?? first, this.monitor);
 
     // The pointer's resource, 64x64 with alpha.
     this.cursorBacking = dmaPages(CURSOR * CURSOR * 4);
@@ -222,6 +252,7 @@ class VirtioGpu {
       file: "hw/display/virtio-gpu.ts",
       modes: this.modes,
       preferred: this.preferred,
+      monitor: this.monitor,
       set: (m) => this.set(m),
       flush: (x0, y0, x1, y1) => this.flush(x0, y0, x1, y1),
       cursor: {
@@ -232,6 +263,7 @@ class VirtioGpu {
     };
     this.adapter = adapter;
     registerDisplayAdapter(adapter, this.mode, fb);
+    this.showMonitor();
     print(
       `virtio-gpu ${this.dev.name}: ${this.status()}${boot !== null ? " (the bootloader's screen taken over)" : ""}`,
     );
@@ -280,7 +312,7 @@ class VirtioGpu {
       throw new Error(this.problem ?? "stopped");
     }
     const type = resp.getUint32(0, true);
-    if (type !== OK_NODATA && type !== OK_DISPLAY_INFO)
+    if (type !== OK_NODATA && type !== OK_DISPLAY_INFO && type !== OK_EDID)
       throw new Error(
         `command 0x${req.type.toString(16)}: ${ERRORS[type] ?? `response 0x${type.toString(16)}`}`,
       );
@@ -298,7 +330,7 @@ class VirtioGpu {
       // A copy: the slot is free for the next command at once.
       const b = this.slots!;
       const at = c.slot * SLOT + RESPONSE;
-      c.done(new DataView(b.u8.slice(at, at + DISPLAY_INFO).buffer));
+      c.done(new DataView(b.u8.slice(at, at + EDID_RESPONSE).buffer));
       this.freeSlots.push(c.slot);
       this.slotWaiters.shift()?.();
     }
@@ -327,22 +359,58 @@ class VirtioGpu {
     return { width: w, height: h, bpp: 32 };
   }
 
+  /** Scanout 0's EDID, parsed; undefined without (no F_EDID, or not one). */
+  private async edid(): Promise<Monitor | undefined> {
+    if (!this.t.accepted.has(F_EDID)) return undefined;
+    const r = await this.command(
+      {
+        type: GET_EDID,
+        bytes: HDR + 8,
+        fill: (v) => v.setUint32(HDR, 0, true), // scanout 0
+      },
+      EDID_RESPONSE,
+    );
+    const size = Math.min(1024, r.getUint32(HDR, true));
+    const bytes = new Uint8Array(r.buffer, r.byteOffset + HDR + 8, size);
+    return parseEdid(bytes) ?? undefined;
+  }
+
+  /** The monitor's node under the device, made again when it changed. */
+  private showMonitor(): void {
+    const m = this.monitor;
+    const node = this.monitorNode;
+    if (node !== null && m !== undefined && node.description === monitorName(m))
+      return;
+    if (node !== null) removeDevice(node);
+    this.monitorNode = m !== undefined ? addMonitor(this.dev, m) : null;
+  }
+
   /** The host's display changed (its window was resized): new modes, which the layer follows if it was in the preferred one. */
   private async displayEvent(): Promise<void> {
     const events = this.t.config((c) => c.u32(CONFIG_EVENTS_READ));
     if ((events & EVENT_DISPLAY) === 0) return;
     this.t.config((c) => c.w32(CONFIG_EVENTS_CLEAR, EVENT_DISPLAY));
     let p: Mode | undefined;
+    let monitor: Monitor | undefined;
     try {
+      monitor = await this.edid();
       p = await this.hostMode();
     } catch {
       return;
     }
+    if (p === undefined && monitor?.preferred)
+      p = { ...monitor.preferred, bpp: 32 };
     if (p === undefined || this.adapter === null) return;
-    if (this.preferred !== undefined && sameSize(p, this.preferred)) return;
+    const same =
+      this.preferred !== undefined &&
+      sameSize(p, this.preferred) &&
+      monitorName(monitor ?? null) === monitorName(this.monitor ?? null);
+    this.monitor = monitor;
+    this.showMonitor();
+    if (same) return;
     this.preferred = p;
-    this.modes = modeList(p);
-    displayModesChanged(this.adapter, this.modes, p);
+    this.modes = modeList(p, monitor);
+    displayModesChanged(this.adapter, this.modes, p, monitor);
   }
 
   /** Puts scanout 0 in mode `m`: a new resource on the backing (a bigger one if it needs it), the old one let go. */
@@ -584,6 +652,8 @@ class VirtioGpu {
     if (this.stopped) return;
     this.stopped = true;
     this.t.reset();
+    if (this.monitorNode !== null) removeDevice(this.monitorNode);
+    this.monitorNode = null;
     for (const c of this.inFlight.values()) c.done(null);
     this.inFlight.clear();
     for (const w of this.slotWaiters) w();
@@ -598,6 +668,7 @@ class VirtioGpu {
     return (
       `${this.mode.width}x${this.mode.height} on scanout 0 of ${this.scanouts}` +
       (p !== undefined ? ` (the host's ${p.width}x${p.height})` : "") +
+      (this.monitor !== undefined ? `, ${monitorName(this.monitor)}` : "") +
       `, hardware cursor, ${this.t.describeInterrupts()}`
     );
   }

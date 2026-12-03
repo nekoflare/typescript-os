@@ -15,7 +15,9 @@
 // 24 and 32; for the indexed ones fb.c's fixed palette goes into the DAC,
 // whose and the attribute controller's I/O ports the device also maps into
 // BAR 2, at 0x400 (port 0x3c0 there). bochs-display has no VGA: 16 and 32
-// bits only (QEMU won't show anything else).
+// bits only (QEMU won't show anything else). The monitor's EDID (QEMU's
+// made-up one, with `edid=on`, the default) is the first 1 KiB of BAR 2:
+// its name and size go with the adapter, and it's put in the tree.
 import { fbPalette, print } from "jsos:intrinsics";
 import {
   STANDARD_SIZES,
@@ -30,6 +32,7 @@ import {
   registerDriver,
 } from "@/hw/device";
 import { pciBar } from "@/hw/pci/pci";
+import { addMonitor, monitorName, parseEdid } from "./edid";
 
 const DISPI = 0x500;
 const INDEX_ID = 0;
@@ -87,6 +90,9 @@ export const bochsDriver: Driver = {
     if (regs === null || !("u16" in regs)) return null;
     const get = (i: number): number => regs.u16(DISPI + i * 2);
     const put = (i: number, v: number): void => regs.w16(DISPI + i * 2, v);
+    const edid = new Uint8Array(128);
+    for (let i = 0; i < edid.length; i++) edid[i] = regs.u8(i);
+    const monitor = parseEdid(edid) ?? undefined;
     const id = get(INDEX_ID);
     if (id < ID_MIN)
       throw new Error(`DISPI version ${id.toString(16)} is too old`);
@@ -195,12 +201,14 @@ export const bochsDriver: Driver = {
     }
     const name = vga ? "Standard VGA (Bochs display)" : "Bochs display";
     registerDisplayAdapter(
-      { name, file: "hw/display/bochs.ts", modes, set },
+      { name, file: "hw/display/bochs.ts", modes, monitor, set },
       now,
       set0,
     );
+    if (monitor !== undefined) addMonitor(dev, monitor);
     const status = () =>
-      `${now.width}x${now.height} at 0x${fb.address.toString(16)}, ${fb.size >> 20} MiB`;
+      `${now.width}x${now.height} at 0x${fb.address.toString(16)}, ${fb.size >> 20} MiB` +
+      (monitor !== undefined ? `, ${monitorName(monitor)}` : "");
     print(
       `bochs-display ${dev.name}: ${status()}${takeover ? " (the bootloader's)" : ""}`,
     );

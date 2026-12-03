@@ -25,9 +25,9 @@ agents: a worker rendered React into shared memory (frame 0,0,200,30)
 agents: a worker's exception reached its creator: Uncaught Error: thrown on purpose
 agents: terminated a worker stuck in a loop
 acpi events: SCI on ISA IRQ 9 (GSI 9), fixed power button, GPEs _E02 _E01
-bochs-display 00:01.0: 1280x800 at 0xfd000000, 16 MiB (the bootloader's)
+bochs-display 00:01.0: 1280x800 at 0xfd000000, 16 MiB, QEMU Monitor (the bootloader's)
 devices: 39 from ACPI, 9 PCI, 0 from the device tree; device tree: none
-devices: /PCI0/00:01.0 (VGA compatible controller: QEMU Standard VGA (Bochs display)): bochs-display, 1280x800 at 0xfd000000, 16 MiB
+devices: /PCI0/00:01.0 (VGA compatible controller: QEMU Standard VGA (Bochs display)): bochs-display, 1280x800 at 0xfd000000, 16 MiB, QEMU Monitor
 devices: /PCI0/00:02.0 (Ethernet controller: Intel 82574L Gigabit Ethernet (e1000e)): e1000, starting
 devices: /PCI0/00:03.0 (USB controller: Red Hat (QEMU) QEMU XHCI host controller): xhci, starting
 devices: /PCI0/00:04.0 (Audio device: Intel 82801I (ICH9) HD Audio): hda, starting
@@ -407,7 +407,7 @@ wm: open Packages
 script: packages pie: true
 script: packages window lists @esbuild/linux-x64, @noble/ciphers, @noble/curves, @noble/hashes, @stacksjs/ts-webp, @types/react, @types/react-reconciler, @typescript/typescript-linux-x64, acpi.js, color-name, color-string, csstype, entities, esbuild, fast-png, fflate, iobuffer, ipaddr.js, jpeg-js, js-chess-engine, micro-rsa-dsa-dh, omggif, parse5, prettier, react, react-reconciler, restructure, scheduler, typescript, zustand
 wm: open System Properties
-script: device manager lists cdrom, disk, display, hdc, keyboard, mouse, network, ports, processor, sound, system, usb
+script: device manager lists cdrom, disk, display, hdc, keyboard, monitor, mouse, network, ports, processor, sound, system, usb
 wm: open modal dialog Computer Properties over System Properties
 script: computer properties: 398x423 at 397,285
 wm: close Computer Properties
@@ -445,9 +445,10 @@ terminal:   FWCF QEMU firmware configuration [QEMU0002]
 terminal:     io 0x510 (12)
 terminal:   00:00.0 Host bridge: Intel 82G33/G31/P35/P31 DRAM controller (Q35 host bridge)
 terminal:   00:01.0 VGA compatible controller: QEMU Standard VGA (Bochs display)
-terminal:     driver: bochs-display (1280x800 at 0xfd000000, 16 MiB)
+terminal:     driver: bochs-display (1280x800 at 0xfd000000, 16 MiB, QEMU Monitor)
 terminal:     mem 0xfd000000 (16 MiB, prefetchable)
 terminal:     mem 0xfebe0000 (4 KiB)
+terminal:     Monitor QEMU Monitor [monitor:RHT1234]
 terminal:   00:02.0 Ethernet controller: Intel 82574L Gigabit Ethernet (e1000e)
 terminal:     driver: e1000 (eth0, link 1000 Mb/s full duplex, MSI)
 terminal:     mem 0xfeb80000 (128 KiB)

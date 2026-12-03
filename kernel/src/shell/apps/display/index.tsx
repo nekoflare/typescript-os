@@ -30,6 +30,7 @@ import {
   useDisplay,
 } from "@/display";
 import type { Mode } from "@/display";
+import { monitorName } from "@/hw/display/edid";
 import { useSystem } from "@/store";
 import type { SaverKind } from "@/store";
 import {
@@ -1168,7 +1169,9 @@ function ChangeDisplayType({
               }}
             />
             <View style={{ flexGrow: 1 }}>
-              <Text style={{ fontSize: FONT }}>Plug and Play Monitor</Text>
+              <Text style={{ fontSize: FONT }}>
+                {monitorName(adapter?.monitor ?? null)}
+              </Text>
             </View>
             <PushButton label="Ch&ange..." disabled />
           </View>

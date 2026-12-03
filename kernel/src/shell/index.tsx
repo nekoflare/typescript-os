@@ -115,6 +115,7 @@ export function desktop(): void {
       autoScale(
         useDisplay.getState().mode.width,
         useDisplay.getState().mode.height,
+        useDisplay.getState().adapter?.monitor,
       ),
     );
     if (!scripted)
