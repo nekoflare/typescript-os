@@ -2,8 +2,8 @@
 // when a device first matches one: drivers that need each other share
 // one. Matched in this order (first come, as device.ts binds), after the
 // buses' (pcihost.ts), which are agent 0's. Those of devices a driver
-// finds (USB's hubs, HID, storage and network adapters, behind xHCI, UHCI
-// and OHCI) are only the agent's (usb.ts).
+// finds (USB's hubs, HID, storage and network adapters, behind xHCI,
+// EHCI, UHCI and OHCI) are only the agent's (usb.ts).
 import { Worker } from "@/globals";
 import { registerAgentDrivers } from "@/hw/agent";
 import { bochsDriver } from "@/hw/display/bochs";
@@ -17,6 +17,7 @@ import { pl061Driver } from "@/hw/gpio/pl061";
 import { keyboardDriver, mouseDriver } from "@/hw/input/ps2";
 import { ahciDriver } from "@/block/ata/ahci";
 import { nvmeDriver } from "@/block/nvme";
+import { ehciDriver } from "@/usb/ehci";
 import { ohciDriver } from "@/usb/ohci";
 import { uhciDriver } from "@/usb/uhci";
 import { xhciDriver } from "@/usb/xhci";
@@ -39,7 +40,7 @@ export function registerDrivers(): void {
         name: "usb",
         driver: true,
       }),
-    [xhciDriver, uhciDriver, ohciDriver],
+    [xhciDriver, ehciDriver, uhciDriver, ohciDriver],
   );
   registerAgentDrivers(
     "e1000",

@@ -8,8 +8,10 @@
 // Agent 0 also routes the agent's interrupts (irq.route, irq.msi) and makes
 // their vectors the agent's, whose own dispatch runs them; mirrors what
 // the agent's drivers add to the tree (an ATA port's disk, USB devices:
-// device.added, .bound, .removed) so the Devices app sees one tree; and
-// keeps the statuses the agent says. What a driver gives the layers above
+// device.added, .bound, .removed) so the Devices app sees one tree;
+// keeps the statuses the agent says; and says what PCI functions it found
+// (pci.functions), for a driver that looks at another function than its
+// own (a chipset's, those of its slot). What a driver gives the layers above
 // it (NICs, PCM outputs, disks, input, the display) comes as calls and news
 // too, which each layer's agent-0 half handles (net/nic.ts, ...).
 //
@@ -41,6 +43,7 @@ import type { Line } from "./irq/irq";
 import { Phys } from "./io";
 import { addDriverAgent, askNow, handle } from "./link";
 import { controllerFor } from "./pci/msi";
+import { pciDevices } from "./pci/pci";
 import type { Bar, Capability, PciFunction } from "./pci/pci";
 import type { Irq, Resource } from "./resource";
 import type { Interface } from "@/usb/descriptors";
@@ -72,6 +75,21 @@ export type PciInfo = {
   /** Whether its host has an MSI controller (agent 0's, which irq.msi allocates from). */
   msi: boolean;
 };
+
+/** A PCI function's IDs and class, as agent 0 found it: for a driver that looks at others than its own (pci.functions: a chipset's, or those of its slot). */
+export type PciIds = Pick<
+  PciFunction,
+  | "segment"
+  | "bus"
+  | "device"
+  | "fn"
+  | "vendorId"
+  | "deviceId"
+  | "revision"
+  | "classCode"
+  | "subclass"
+  | "progIf"
+>;
 
 /** What a device is, for a driver's agent to probe. */
 export type DeviceInfo = {
@@ -320,6 +338,22 @@ handle("irq.msi", (from, path: string, name: string, source: string) => {
   );
   route(from, m.line, before, source);
   return { vector: m.line.vector, address: m.address, data: m.data };
+});
+
+handle("pci.functions", (from): PciIds[] => {
+  if (!agents.has(from)) throw new Error("not a driver's agent");
+  return pciDevices().map((f) => ({
+    segment: f.segment,
+    bus: f.bus,
+    device: f.device,
+    fn: f.fn,
+    vendorId: f.vendorId,
+    deviceId: f.deviceId,
+    revision: f.revision,
+    classCode: f.classCode,
+    subclass: f.subclass,
+    progIf: f.progIf,
+  }));
 });
 
 handle("irq.mask", (from, v: number, masked: boolean) => {

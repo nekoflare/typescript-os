@@ -26,7 +26,9 @@
 // interrupt: they're looked at every 100 ms, and resets, enables and
 // resume signalling are timed here (UHCI leaves them to software). When an
 // EHCI controller hands a port to it (its companion), the device just
-// connects here; nothing here resets a port the core didn't ask for.
+// connects here; nothing here resets a port the core didn't ask for, and
+// its ports go to the core only once its slot's EHCI controller has taken
+// theirs (ehci.ts's ehciFirst).
 //
 // To the USB core (core.ts) it's a HostController (hcd.ts), and each
 // device an HcDevice (UhciDevice): a queue head per endpoint, addressed by
@@ -57,6 +59,7 @@ import { describeVectors, pciVectors } from "@/hw/pci/msi";
 import type { PciVectors } from "@/hw/pci/msi";
 import { sleep, timer } from "@/hw/wait";
 import { usbAddHost, usbDropHost } from "./core";
+import { ehciFirst } from "./ehci";
 import {
   CONTROL_MS,
   MAX_TRANSFER,
@@ -1207,6 +1210,7 @@ export class Uhci implements HostController {
         this.starting = false;
         print(`${this.name}: ${this.describe()}`);
         void this.watch(++this.generation);
+        await ehciFirst(this.dev);
         await usbAddHost(this, this.dev);
         return;
       } catch (e) {

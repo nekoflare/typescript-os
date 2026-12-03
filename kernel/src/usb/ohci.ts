@@ -1,8 +1,9 @@
 // The OHCI USB host controller (PCI class 0c/03/10), after OpenHCI 1.0a:
 // USB 1.1's full and low speed, on its own or as an EHCI controller's
 // companion (EHCI hands it the ports of what isn't high speed: they show
-// up here as a connect). Its registers are in BAR 0; everything else is in
-// memory, where addresses are 32 bits.
+// up here as a connect; its ports go to the core only once its slot's
+// EHCI controller has taken theirs, ehci.ts's ehciFirst). Its registers
+// are in BAR 0; everything else is in memory, where addresses are 32 bits.
 //
 // It walks lists of endpoint descriptors (EDs), each with a queue of
 // transfer descriptors (TDs) behind it: a control list and a bulk list,
@@ -52,6 +53,7 @@ import { describeVectors, pciVectors } from "@/hw/pci/msi";
 import type { PciVectors } from "@/hw/pci/msi";
 import { sleep, timer } from "@/hw/wait";
 import { usbAddHost, usbDropHost } from "./core";
+import { ehciFirst } from "./ehci";
 import {
   CONTROL_MS,
   MAX_TRANSFER,
@@ -1377,6 +1379,7 @@ export class Ohci implements HostController {
         await this.start();
         this.starting = false;
         print(`${this.name}: ${this.describe()}`);
+        await ehciFirst(this.dev);
         await usbAddHost(this, this.dev);
         return;
       } catch (e) {
