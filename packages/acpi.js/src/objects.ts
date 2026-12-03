@@ -138,6 +138,9 @@ export const SPACE_GSB = 9;
 export const SPACE_PCC = 10;
 export const SPACE_TABLE = 0x100; // DataTableRegion (a table, in memory)
 
+/** A PCI device and function, on a bus that's found as the path is followed. */
+export type PciHop = { device: number; fn: number };
+
 export class Region implements Obj {
   readonly type: number = REGION;
   /** PCI_Config regions: the root bridge's segment and bus, worked out on first use. */
@@ -151,7 +154,7 @@ export class Region implements Obj {
   /** It's gone (replaced, or its method returned): it can't be used anymore. */
   detached = false;
   /** PCI_Config regions: the devices from the root bridge down to the region's, worked out on first use. */
-  pciPath: { device: number; fn: number }[] | null = null;
+  pciPath: PciHop[] | null = null;
   constructor(
     readonly space: number,
     readonly offset: U64,

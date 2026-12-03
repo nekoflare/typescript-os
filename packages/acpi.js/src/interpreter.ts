@@ -135,6 +135,11 @@ const LOAD_RETURN = { loadReturn: true };
 /** A name that exists already, or doesn't: while loading, only what it's in is skipped. */
 class NameError extends AmlError {}
 
+/** An exception's message, for logs: an Error's, or whatever else was thrown, as text. */
+export function errorText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
 function fail(msg: string): never {
   throw new AmlError(msg);
 }
@@ -582,7 +587,7 @@ export class Interpreter implements RegionHost {
           } catch (e) {
             if (e === LOAD_RETURN) throw e;
             this.loadErrors++;
-            this.log(`load error in ${scope.path()} at ${start}: ${e instanceof Error ? e.message : e}`);
+            this.log(`load error in ${scope.path()} at ${start}: ${errorText(e)}`);
             // A name that's missing or there already in an If or While skips
             // it (and its Else); anything else, the rest of the scope.
             const op = this.code[start];

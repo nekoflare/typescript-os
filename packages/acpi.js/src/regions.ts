@@ -24,7 +24,7 @@ import {
   UPDATE_ONES,
   UPDATE_PRESERVE,
 } from "./objects.js";
-import type { BufferField, FieldUnit, Node, Region } from "./objects.js";
+import type { BufferField, FieldUnit, Node, PciHop, Region } from "./objects.js";
 import { num } from "./u64.js";
 
 /** What field access needs from the interpreter: the host, and integers from the namespace (_ADR, _BBN, ...). */
@@ -81,7 +81,7 @@ function pciPath(r: Region, rh: RegionHost): void {
   while (device !== null && device.obj.type !== DEVICE) device = device.parent;
   const segment = rh.evalInt(root, "_SEG") ?? 0;
   const bus = rh.evalInt(root, "_BBN") ?? 0;
-  const path: { device: number; fn: number }[] = [];
+  const path: PciHop[] = [];
   if (device !== null) {
     const chain: Node[] = [];
     let n: Node | null = device;
@@ -103,13 +103,17 @@ function pciPath(r: Region, rh: RegionHost): void {
   r.pciPath = path;
 }
 
+// The host's readPciConfig, which regionAccess has checked is there.
+function pciRead(rh: RegionHost): NonNullable<Host["readPciConfig"]> {
+  return rh.host.readPciConfig as NonNullable<Host["readPciConfig"]>;
+}
+
 /** The function a PCI_Config region's access goes to now, or null if there's none. */
 function pciAddress(r: Region, rh: RegionHost): PciAddress | null {
   pciPath(r, rh);
-  const path = r.pciPath as { device: number; fn: number }[];
+  const path = r.pciPath as PciHop[];
   if (path.length === 0) return null;
-  const host = rh.host;
-  const read = host.readPciConfig as (p: PciAddress, offset: number, width: AccessWidth) => number;
+  const read = pciRead(rh);
   const root = r.pci as PciAddress;
   let bus = root.bus;
   for (let i = 0; ; i++) {
@@ -132,7 +136,7 @@ function pciWriteProtected(a: PciAddress, offset: number, rh: RegionHost): boole
   if (offset >= 0x40) return false;
   if (offset < 0x2c) return true;
   if (offset >= 0x30 && offset < 0x3c) return true;
-  const header = (rh.host.readPciConfig as (p: PciAddress, offset: number, width: AccessWidth) => number)(a, 0x0e, 8) & 0xff;
+  const header = pciRead(rh)(a, 0x0e, 8) & 0xff;
   return (header & 0x7f) !== 0;
 }
 

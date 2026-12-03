@@ -6,7 +6,7 @@
 // (_STA says what's present; children of a device that is neither present
 // nor functioning are skipped). And what's asked of it afterwards: a
 // device's _STA, a sleep state's SLP_TYP values, evaluating a name.
-import { AmlError, Interpreter } from "./interpreter.js";
+import { Interpreter, errorText } from "./interpreter.js";
 import { DEVICE, INTEGER, Integer, METHOD, Node, PACKAGE, POWER_RESOURCE, PROCESSOR, Package, REFERENCE, REGION, Ref, Region, SPACE_EC, THERMAL_ZONE, walk } from "./objects.js";
 import type { Obj } from "./objects.js";
 import * as U from "./u64.js";
@@ -19,14 +19,10 @@ export type InitResult = {
   errors: number;
 };
 
-function errorText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
-}
-
 /**
  * Calls `node` (a method, or reads an object) with `args`: what it returns,
  * a reference's object rather than the reference. Null if it failed, which
- * is logged; only AML's errors and Errors are caught.
+ * is logged; only Errors (AmlErrors among them) are caught.
  */
 export function evaluateNode(aml: Interpreter, node: Node, args: Obj[] = []): Obj | null {
   try {
@@ -34,7 +30,7 @@ export function evaluateNode(aml: Interpreter, node: Node, args: Obj[] = []): Ob
     if (v.type === REFERENCE && (v as Ref).node !== null) v = aml.value((v as Ref).node as Node);
     return v;
   } catch (e) {
-    if (!(e instanceof AmlError) && !(e instanceof Error)) throw e;
+    if (!(e instanceof Error)) throw e;
     aml.log(`${node.path()} failed: ${errorText(e)}`);
     return null;
   }
