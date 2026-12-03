@@ -111,9 +111,11 @@ export function initialize(aml: Interpreter): InitResult {
   return r;
 }
 
-// _REG (space, 1) of each region's scope, region by region, a space at a
-// time: the region can be used now. (_REG may change the namespace: the
-// regions are found first.)
+/**
+ * _REG (space, 1) of each region's scope, region by region, a space at a
+ * time: the region can be used now. (_REG may change the namespace: the
+ * regions are found first.)
+ */
 function runRegs(aml: Interpreter): void {
   const regions: Region[] = [];
   walk(aml.root, (n) => {
@@ -134,9 +136,11 @@ function runRegs(aml: Interpreter): void {
   }
 }
 
-// An EC (PNP0C09) without an EmbeddedControl region of its own still gets
-// _REG (EmbeddedControl, 1): firmware that reaches it only through memory
-// expects it.
+/**
+ * An EC (PNP0C09) without an EmbeddedControl region of its own still gets
+ * _REG (EmbeddedControl, 1): firmware that reaches it only through memory
+ * expects it.
+ */
 function runOrphanEcRegs(aml: Interpreter): void {
   const ecs: Node[] = [];
   walk(aml.root, (n) => {

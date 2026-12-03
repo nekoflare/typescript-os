@@ -126,8 +126,10 @@ function nameText(n: Name): string {
   return s + n.segs.join(".");
 }
 
-// Most methods use a few of their locals and arguments: the slots are made
-// when first used.
+/**
+ * Most methods use a few of their locals and arguments: the slots are made
+ * when first used.
+ */
 class Frame {
   private readonly locals: (Slot | null)[] = [
     null,
@@ -421,8 +423,10 @@ export class Interpreter {
     return end;
   }
 
-  // The same few hundred segments come up again and again: each is made
-  // into a string once, found by its four bytes.
+  /**
+   * The same few hundred segments come up again and again: each is made
+   * into a string once, found by its four bytes.
+   */
   private nameSeg(): string {
     const v = this.dword();
     const known = this.segs.get(v);
@@ -672,8 +676,10 @@ export class Interpreter {
       : null;
   }
 
-  // A table as it is in memory now (AML may have changed it, through a
-  // DataTableRegion): read again if its length there isn't what it was.
+  /**
+   * A table as it is in memory now (AML may have changed it, through a
+   * DataTableRegion): read again if its length there isn't what it was.
+   */
   private inMemory(t: Table): Table {
     const read = this.host.readMemory;
     if (t.address === 0 || read === undefined) return t;
@@ -691,9 +697,11 @@ export class Interpreter {
     };
   }
 
-  // Loads Load's table, from a buffer (or a field read as one) or a
-  // SystemMemory region; the host may refuse it, or give another in its
-  // place. Returns whether it loaded.
+  /**
+   * Loads Load's table, from a buffer (or a field read as one) or a
+   * SystemMemory region; the host may refuse it, or give another in its
+   * place. Returns whether it loaded.
+   */
   private loadFrom(src: Obj): boolean {
     let bytes: Uint8Array;
     let address = 0;
@@ -753,8 +761,10 @@ export class Interpreter {
     return true;
   }
 
-  // A scope's body (a table's top level, Scope, Device, ...). While loading,
-  // an error skips the rest of the body it's in, not the whole table.
+  /**
+   * A scope's body (a table's top level, Scope, Device, ...). While loading,
+   * an error skips the rest of the body it's in, not the whole table.
+   */
   private body(scope: Node, end: number): void {
     const saved = this.frame.scope;
     this.frame.scope = scope;
@@ -858,8 +868,10 @@ export class Interpreter {
     }
   }
 
-  // A TermList up to `end`: NEXT, or how control left it (Break, Continue,
-  // Return). `once`: just one term (the load-time loop's step).
+  /**
+   * A TermList up to `end`: NEXT, or how control left it (Break, Continue,
+   * Return). `once`: just one term (the load-time loop's step).
+   */
   private list(end: number, once = false): number {
     while (this.pc < end) {
       const op = this.code[this.pc];
@@ -943,7 +955,7 @@ export class Interpreter {
     return this.toInteger(o, false);
   }
 
-  // One term: a declaration (returns UNINITIALIZED) or an expression.
+  /** One term: a declaration (returns UNINITIALIZED) or an expression. */
   private term(): Obj {
     const start = this.pc;
     const op = this.byte();
@@ -1507,7 +1519,7 @@ export class Interpreter {
     fail(`unknown opcode 5B ${hex2(op)} at ${start}`);
   }
 
-  // A name as a term: a method call (with its arguments), or the object's value.
+  /** A name as a term: a method call (with its arguments), or the object's value. */
   private nameTerm(): Obj {
     const n = this.name();
     const node = this.lookup(this.frame.scope, n);
@@ -1543,8 +1555,10 @@ export class Interpreter {
     return o.type === REFERENCE ? this.deref(o) : this.storable(o);
   }
 
-  // A field's value: an Integer if it fits (and isn't CreateField's, or in an
-  // address space that's read as buffers), a Buffer if not.
+  /**
+   * A field's value: an Integer if it fits (and isn't CreateField's, or in an
+   * address space that's read as buffers), a Buffer if not.
+   */
   private readFieldObj(o: FieldUnit | BufferField): Obj {
     let bytes: Uint8Array;
     let buffer: boolean;
@@ -1604,7 +1618,7 @@ export class Interpreter {
     return new Package(items);
   }
 
-  // Field, IndexField, BankField: a list of field units in a region.
+  /** Field, IndexField, BankField: a list of field units in a region. */
   private fields(op: ExtOp): void {
     const end = this.pkgEnd();
     // While loading, a field list whose region or registers aren't there is skipped.
@@ -1683,7 +1697,7 @@ export class Interpreter {
     this.pc = end;
   }
 
-  // Targets: where a result goes. null is no target.
+  /** Targets: where a result goes. null is no target. */
   private target(): Ref | null {
     const b = this.code[this.pc];
     if (b === Op.NullName) {
@@ -1693,9 +1707,11 @@ export class Interpreter {
     return this.superName();
   }
 
-  // A SuperName: a name (a method's isn't called), a local or argument,
-  // Debug, or something that gives a reference (RefOf, Index, DerefOf, a
-  // method call).
+  /**
+   * A SuperName: a name (a method's isn't called), a local or argument,
+   * Debug, or something that gives a reference (RefOf, Index, DerefOf, a
+   * method call).
+   */
   private superName(): Ref | null {
     const b = this.code[this.pc];
     if (b >= Op.Local0 && b <= Op.Arg6) {
@@ -1759,7 +1775,7 @@ export class Interpreter {
     return o.type === REFERENCE ? this.deref(o) : o;
   }
 
-  // DerefOf: a reference's object, or a string naming one.
+  /** DerefOf: a reference's object, or a string naming one. */
   private derefOf(o: Obj): Obj {
     if (o.type === REFERENCE) return this.deref(o);
     if (o.type === STRING) {
@@ -1911,7 +1927,7 @@ export class Interpreter {
     return res;
   }
 
-  // Compares by the first operand's type: -1, 0, 1.
+  /** Compares by the first operand's type: -1, 0, 1. */
   private cmpObjects(a: Obj, b: Obj): number {
     if (a.type === INTEGER) return U.cmp(a.v, this.int(b));
     if (a.type === STRING) {
@@ -2049,7 +2065,7 @@ export class Interpreter {
     fail(`a ${typeName(o.type)} where a string was wanted`);
   }
 
-  // ToHexString / ToDecimalString, as uACPI writes them.
+  /** ToHexString / ToDecimalString, as uACPI writes them. */
   private explicitString(o: Obj, isHex: boolean): string {
     o = this.derefIfRef(o);
     if (o.type === STRING) return o.s;
@@ -2064,7 +2080,7 @@ export class Interpreter {
     fail(`To${isHex ? "Hex" : "Decimal"}String of a ${typeName(o.type)}`);
   }
 
-  // The bytes an implicit conversion copies: an integer's (its width), a string's characters, a buffer's.
+  /** The bytes an implicit conversion copies: an integer's (its width), a string's characters, a buffer's. */
   private storage(o: Obj): Uint8Array {
     switch (o.type) {
       case INTEGER:
@@ -2083,14 +2099,14 @@ export class Interpreter {
 
   // Stores.
 
-  // Fields read as values; others stay as they are.
+  /** Fields read as values; others stay as they are. */
   private storable(v: Obj): Obj {
     return v.type === FIELD_UNIT || v.type === BUFFER_FIELD
       ? this.readFieldObj(v)
       : v;
   }
 
-  // Store (and the targets of operators): see the top of this file.
+  /** Store (and the targets of operators): see the top of this file. */
   private store(t: Ref | null, v: Obj): void {
     if (t === null) return;
     v = this.storable(v);
@@ -2132,7 +2148,7 @@ export class Interpreter {
     }
   }
 
-  // CopyObject: replaces what's there, unconverted.
+  /** CopyObject: replaces what's there, unconverted. */
   private copyObject(t: Ref | null, v: Obj): void {
     if (t === null) return;
     v = this.storable(v);
@@ -2161,8 +2177,10 @@ export class Interpreter {
     }
   }
 
-  // Puts a copy of `v` at `at` (an Index into a package is shared: it
-  // refers to the slot, not what's in it), unless that makes a cycle.
+  /**
+   * Puts a copy of `v` at `at` (an Index into a package is shared: it
+   * refers to the slot, not what's in it), unless that makes a cycle.
+   */
   private replace(at: PlaceRef, v: Obj): void {
     const n = v.type === REFERENCE && v.kind === REF_ELEMENT ? v : copy(v);
     const old = get(at);
@@ -2189,11 +2207,13 @@ export class Interpreter {
     set(at, n);
   }
 
-  // A store into an object that keeps its type (and size): it takes the
-  // source's bytes. A String or Buffer stored to a field is written a
-  // field-sized chunk at a time, as NT does (a register sees each chunk; in
-  // memory the last one is what stays); an Integer is written at once.
-  // Buffer fields and buffer indices take only the last chunk.
+  /**
+   * A store into an object that keeps its type (and size): it takes the
+   * source's bytes. A String or Buffer stored to a field is written a
+   * field-sized chunk at a time, as NT does (a register sees each chunk; in
+   * memory the last one is what stays); an Integer is written at once.
+   * Buffer fields and buffer indices take only the last chunk.
+   */
   private convertInto(dst: Obj, v: Obj): void {
     const src = this.storage(v);
     switch (dst.type) {
@@ -2342,7 +2362,7 @@ export class Interpreter {
     }
   }
 
-  // A region that's going: _REG (space, 0) while it can still be used, then it can't.
+  /** A region that's going: _REG (space, 0) while it can still be used, then it can't. */
   private disconnect(r: Region): void {
     if (r.detached || r.disconnecting) return;
     if (r.regExecuted) {

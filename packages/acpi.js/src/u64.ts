@@ -15,7 +15,7 @@ export const ZERO = new U64(0, 0);
 export const ONE = new U64(0, 1);
 export const ONES = new U64(0xffffffff, 0xffffffff);
 
-// 0-255, made once: bytes, small constants and counts are most of AML's integers.
+/** 0-255, made once: bytes, small constants and counts are most of AML's integers. */
 const SMALL: U64[] = [ZERO, ONE];
 for (let i = 2; i < 256; i++) SMALL.push(new U64(0, i));
 
@@ -90,7 +90,7 @@ export function shr(a: U64, n: number): U64 {
   return new U64(a.hi >>> n, ((a.lo >>> n) | (a.hi << (32 - n))) >>> 0);
 }
 
-// 16-bit limbs, least significant first.
+/** 16-bit limbs, least significant first. */
 function limbs(a: U64): number[] {
   return [a.lo & 0xffff, a.lo >>> 16, a.hi & 0xffff, a.hi >>> 16];
 }

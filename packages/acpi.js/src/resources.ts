@@ -62,9 +62,11 @@ function uN(b: Uint8Array, o: number, n: number): number {
   return u32(b, o + 4) * TWO_32 + u32(b, o);
 }
 
-// An address space descriptor (Word, DWord, QWord: field width `w`;
-// Extended: 8, after a revision byte and a reserved byte). `d` is where the
-// resource type byte is.
+/**
+ * An address space descriptor (Word, DWord, QWord: field width `w`;
+ * Extended: 8, after a revision byte and a reserved byte). `d` is where the
+ * resource type byte is.
+ */
 function addressSpace(
   b: Uint8Array,
   d: number,
@@ -202,7 +204,7 @@ export function decodeResourceChoices(b: Uint8Array): ResourceChoices {
   return { common, alternatives };
 }
 
-// Decodes a template's descriptors into `sink`, up to its end tag.
+/** Decodes a template's descriptors into `sink`, up to its end tag. */
 function walk(b: Uint8Array, sink: Sink): void {
   let i = 0;
   while (i < b.length) {

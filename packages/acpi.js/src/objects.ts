@@ -241,8 +241,10 @@ export type BankFieldUnit = WithFields<
 >;
 export type FieldUnit = NormalFieldUnit | IndexFieldUnit | BankFieldUnit;
 
-// Every kind of field unit is one class, of one shape (an inline cache sees
-// one); the functions below make each with the fields its kind has.
+/**
+ * Every kind of field unit is one class, of one shape (an inline cache sees
+ * one); the functions below make each with the fields its kind has.
+ */
 class FieldUnitObject {
   readonly type = FIELD_UNIT;
   readonly bitOffset: number;
@@ -365,7 +367,7 @@ export const REF_SLOT = 1; // a local or argument (RefOf(Local0))
 export const REF_ELEMENT = 2; // Index into a package: the element's slot
 export const REF_BYTE = 3; // Index into a buffer
 export const REF_CHAR = 4; // Index into a string
-// Only as targets, never values: a local or argument named directly, Debug.
+/** Only as targets, never values: a local or argument named directly, Debug. */
 export const REF_LOCAL = 5; // stores overwrite it (or go through a reference it holds)
 export const REF_ARG = 6; // stores overwrite it, or the object a reference it holds refers to
 export const REF_DEBUG = 7;
@@ -407,8 +409,10 @@ export type Ref =
   | ArgRef
   | DebugRef;
 
-// Every kind of reference is one class, of one shape (an inline cache sees
-// one); the functions below make each with the fields its kind has.
+/**
+ * Every kind of reference is one class, of one shape (an inline cache sees
+ * one); the functions below make each with the fields its kind has.
+ */
 class RefObject {
   readonly type = REFERENCE;
   constructor(
@@ -479,7 +483,7 @@ export class Slot {
   obj: Obj = UNINITIALIZED;
 }
 
-// What a node without children has: shared, never added to (add() makes the node its own map).
+/** What a node without children has: shared, never added to (add() makes the node its own map). */
 const NO_CHILDREN = new Map<string, Node>();
 
 /** A name in the ACPI namespace. */

@@ -96,7 +96,7 @@ export function spaceSupported(host: Host, space: number): boolean {
 
 const ROOT_BRIDGES = ["PNP0A03", "PNP0A08"];
 
-// Where things are in a PCI function's configuration space, and what's there.
+/** Where things are in a PCI function's configuration space, and what's there. */
 const enum PciConfig {
   HeaderType = 0x0e,
   /** A bridge's (header types 1 and 2). */
@@ -117,11 +117,13 @@ const enum HeaderType {
 /** What a read of a function that isn't there gives. */
 const NO_DEVICE = 0xff;
 
-// Works out, once, where a PCI_Config region's function is, as uACPI (and
-// NT) does: the root bridge above the region gives the segment (_SEG) and
-// bus (_BBN), and the devices from there down to the region's own, for as
-// long as each has an _ADR, give the path. pciAddress() follows the path at
-// each access, as the host may renumber buses.
+/**
+ * Works out, once, where a PCI_Config region's function is, as uACPI (and
+ * NT) does: the root bridge above the region gives the segment (_SEG) and
+ * bus (_BBN), and the devices from there down to the region's own, for as
+ * long as each has an _ADR, give the path. pciAddress() follows the path at
+ * each access, as the host may renumber buses.
+ */
 function findPciPath(r: Region, rh: RegionHost): PciRoute {
   if (r.pci !== null) return r.pci;
   let root: Node | null = r.node.parent;
@@ -161,15 +163,17 @@ function findPciPath(r: Region, rh: RegionHost): PciRoute {
   return r.pci;
 }
 
-// The host's readPciConfig, which regionAccess() has checked is there.
+/** The host's readPciConfig, which regionAccess() has checked is there. */
 function pciRead(rh: RegionHost): NonNullable<Host["readPciConfig"]> {
   return rh.host.readPciConfig as NonNullable<Host["readPciConfig"]>;
 }
 
-// The function a PCI_Config region's access goes to now, or null if
-// there's none. Each bridge on the path leads to its secondary bus, and the
-// path ends early at a device that isn't a bridge; a device that's missing,
-// or a bridge without a secondary bus, means there's no function there.
+/**
+ * The function a PCI_Config region's access goes to now, or null if
+ * there's none. Each bridge on the path leads to its secondary bus, and the
+ * path ends early at a device that isn't a bridge; a device that's missing,
+ * or a bridge without a secondary bus, means there's no function there.
+ */
 function pciAddress(r: Region, rh: RegionHost): PciAddress | null {
   const route = findPciPath(r, rh);
   const path = route.path;
@@ -196,9 +200,11 @@ function pciAddress(r: Region, rh: RegionHost): PciAddress | null {
   }
 }
 
-// What AML can't write in a PCI function's header (NT's rule; only the
-// first byte of an access counts): all of it but the subsystem IDs and the
-// interrupt line and pin, and those too in a bridge's.
+/**
+ * What AML can't write in a PCI function's header (NT's rule; only the
+ * first byte of an access counts): all of it but the subsystem IDs and the
+ * interrupt line and pin, and those too in a bridge's.
+ */
 function pciWriteProtected(
   a: PciAddress,
   offset: number,
@@ -277,8 +283,10 @@ function regionWrite(
   regionAccess(r, off, bytes, value, true, rh);
 }
 
-// regionRead() and regionWrite(), which check and dispatch alike: `value`
-// is a write's (a read's is 0), and what's returned a read's.
+/**
+ * regionRead() and regionWrite(), which check and dispatch alike: `value`
+ * is a write's (a read's is 0), and what's returned a read's.
+ */
 function regionAccess(
   r: Region,
   off: number,
@@ -421,8 +429,10 @@ export function copyBits(
   }
 }
 
-// A unit of `w` bytes at byte `off` of the field's region (or through its
-// index/data or bank registers), as bytes.
+/**
+ * A unit of `w` bytes at byte `off` of the field's region (or through its
+ * index/data or bank registers), as bytes.
+ */
 function readUnit(
   f: FieldUnit,
   off: number,
