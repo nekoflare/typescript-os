@@ -154,3 +154,11 @@ test("DataTableRegion finds a table as LoadTable does: OEM IDs padded with NULs 
   assert.equal(aml.loadErrors, 0, log.join("\n"));
   assert.equal(aml.find("\\DTR0").obj.type, REGION);
 });
+
+test("sleepType of a package holding a reference that isn't to a name is null", () => {
+  // Method (_S3) { Local0 = 5; Return (Package () { RefOf (Local0) }) }
+  const dsdt = table("DSDT", 2, method("_S3_", 0, [0x70, 0x0a, 0x05, 0x60, 0xa4, 0x12, ...pkg([0x01, 0x71, 0x60])]));
+  const aml = new Interpreter(mockHost(false).host);
+  aml.load(dsdt);
+  assert.equal(sleepType(aml, 3), null);
+});

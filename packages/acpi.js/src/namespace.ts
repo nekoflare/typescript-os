@@ -144,8 +144,14 @@ export function sleepType(aml: Interpreter, state: number): [number, number] | n
   const v = evaluate(aml, `\\_S${state}_`);
   if (v === null || v.type !== PACKAGE) return null;
   const items = (v as Package).items;
+  // An element is an Integer, or a name (a reference to it) that holds one.
   const intOf = (o: Obj): number | null => {
-    const x = o.type === REFERENCE ? aml.value((o as Ref).node as Node) : o;
+    let x = o;
+    if (o.type === REFERENCE) {
+      const node = (o as Ref).node;
+      if (node === null) return null;
+      x = aml.value(node);
+    }
     return x.type === INTEGER ? U.num((x as Integer).v) & 0xffffffff : null;
   };
   if (items.length === 0) return null;
