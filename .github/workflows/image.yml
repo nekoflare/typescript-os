@@ -17,7 +17,7 @@ jobs:
   x86_64:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # The runner's Clang (18) is new enough: the kernel needs 16.
       - name: Install the build's tools
@@ -26,14 +26,14 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             clang lld llvm gdisk mtools e2fsprogs uuid-runtime
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: kernel/package-lock.json
 
       - name: Cache jsosc
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -46,7 +46,7 @@ jobs:
       # image it downloads) only when there's no package of the recipes'
       # version: kernel/tools/limine.sh.
       - name: Cache Limine
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ports/build-x86_64/host-pkgs
           key: limine-${{ hashFiles('ports/recipes/limine/recipe', 'ports/host-recipes/limine/recipe', 'ports/jinx', 'ports/Jinxfile') }}
@@ -60,12 +60,19 @@ jobs:
         working-directory: kernel
         run: npm ci
 
+      # Into a file, not the job's log: node makes the pipe that is the log
+      # non-blocking, which all of make's jobs share, and the others' writes
+      # then fail when the runner falls behind reading it.
       - name: Make the image
-        run: make -j"$(nproc)"
+        run: make -j"$(nproc)" > make.log 2>&1
+
+      - name: Show what make printed
+        if: always()
+        run: cat make.log
 
       # The image is sparse and mostly zeros, which the artifact's zip
       # compresses to little.
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: tsos-x86_64-${{ github.sha }}
           path: tsos-x86_64.hdd
