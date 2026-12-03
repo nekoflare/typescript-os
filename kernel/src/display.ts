@@ -10,15 +10,28 @@
 // draws to it (fb.c's mode) is agent 0's, set here. Drivers run in agents
 // of their own (hw/agent.ts): there, an adapter registered is registered
 // in agent 0, whose modes are set by calls to the driver's agent.
+//
+// An adapter whose device doesn't see writes to its framebuffer (virtio-
+// gpu's, whose framebuffer is RAM the host copies from when told) is told
+// what fb.c wrote (flush), as news. One that draws the pointer itself (a
+// cursor plane) is given it here, in screen pixels: the image (enlarged
+// by the UI scale) and where it is; fb.c draws it instead when the image
+// is too big for the plane or inverts what's under it. An adapter's modes
+// may change (a VM's window was resized): when the display was in the one
+// it preferred, it follows to the new one.
 import {
   fbAddress,
+  fbHardwareCursor,
+  fbHeight,
   fbScale,
   fbScreenHeight,
   fbScreenWidth,
   fbSetMode,
+  fbWidth,
 } from "jsos:intrinsics";
 import { create } from "zustand";
-import { refreshScreen, screen } from "./fb";
+import { ARROW, refreshScreen, screen, setDisplayHooks } from "./fb";
+import type { Cursor } from "./fb";
 import { bootScreen } from "./hw/driver-agent";
 import { askNow, handle, isDriverAgent, tell } from "./hw/link";
 import { clampPointer } from "./input";
@@ -32,23 +45,66 @@ export type Framebuffer = { address: number; pitch: number };
 export type DisplayAdapter = {
   /** What Windows would call it ("Standard VGA (Bochs display)"). */
   name: string;
+  /** Its driver's source, for Display Properties ("hw/display/bochs.ts"). */
+  file: string;
   /** The modes it can set, smallest first. */
   modes: Mode[];
-  /** Puts the device in one: where its pixels are, or null if it didn't take. */
-  set(m: Mode): Framebuffer | null;
+  /** The mode it would rather be in (its monitor's, a VM's window's), if it says. */
+  preferred?: Mode;
+  /** Puts the device in one: where its pixels are, or null if it didn't take (in a driver's agent, maybe later). */
+  set(m: Mode): Framebuffer | null | Promise<Framebuffer | null>;
+  /** Screen pixels [x0, x1) x [y0, y1) were written: for a device that has to be told. */
+  flush?(x0: number, y0: number, x1: number, y1: number): void;
+  /** A pointer it draws itself. */
+  cursor?: HardwareCursor;
 };
 
-/** The screen the bootloader left (where a display adapter takes over), or null. */
+/** A pointer a display adapter draws (a cursor plane), in screen pixels. */
+export type HardwareCursor = {
+  /** The biggest image it takes, pixels a side. */
+  size: number;
+  /** The pointer looks like this: w x h straight-alpha 0xAARRGGBB pixels, the hot spot at (hx, hy). */
+  image(
+    pixels: Uint32Array,
+    w: number,
+    h: number,
+    hx: number,
+    hy: number,
+  ): void;
+  /** The hot spot is at (x, y), shown; with no arguments, hidden. */
+  move(x?: number, y?: number): void;
+};
+
+/** The screen the bootloader left (where a display adapter takes over), or null; in a driver's agent, also whose memory it's in (a PCI function's path; null: RAM's). */
 export function bootFramebuffer(): {
   address: number;
   width: number;
   height: number;
+  owner?: string | null;
 } | null {
   if (isDriverAgent()) return bootScreen();
   return screen() !== null
     ? { address: fbAddress(), width: fbScreenWidth(), height: fbScreenHeight() }
     : null;
 }
+
+/** The desktop areas display adapters offer (Windows 95's steps, and a few wide ones), where they fit. */
+export const STANDARD_SIZES: [number, number][] = [
+  [640, 480],
+  [800, 600],
+  [1024, 768],
+  [1152, 864],
+  [1280, 720],
+  [1280, 800],
+  [1280, 960],
+  [1280, 1024],
+  [1440, 900],
+  [1600, 900],
+  [1600, 1200],
+  [1680, 1050],
+  [1920, 1080],
+  [1920, 1200],
+];
 
 export type DisplayState = {
   /** The screen's size and depth now. */
@@ -123,6 +179,8 @@ export function setDisplayScale(percent: number): void {
   refreshScreen();
   clampPointer();
   useDisplay.setState({ scale: now, size: logical() });
+  // The pointer's image is enlarged by the scale.
+  if (current()?.cursor !== undefined) giveCursor();
 }
 
 /** There's a screen now, where there was none when this started: a driver without modes attached it. */
@@ -142,7 +200,16 @@ export function registerDisplayAdapter(
 ): void {
   if (isDriverAgent()) {
     adapters.set(++lastRemote, a);
-    tell(0, "display.adapter", lastRemote, a.name, a.modes, now, fb);
+    tell(0, "display.adapter", lastRemote, {
+      name: a.name,
+      file: a.file,
+      modes: a.modes,
+      preferred: a.preferred,
+      flush: a.flush !== undefined,
+      cursor: a.cursor?.size ?? 0,
+      now,
+      fb,
+    } satisfies RemoteAdapter);
     return;
   }
   if (fb !== null && !show(now, fb))
@@ -150,6 +217,148 @@ export function registerDisplayAdapter(
       `fb.c won't take ${now.width}x${now.height} at ${now.bpp} bits`,
     );
   useDisplay.setState({ adapter: a, mode: now, size: logical() });
+  hook(a);
+}
+
+/** An adapter's modes are these now, and it would rather be in `preferred`: the display follows if it was in the one it preferred before. */
+export function displayModesChanged(
+  a: DisplayAdapter,
+  modes: Mode[],
+  preferred: Mode | undefined,
+): void {
+  if (isDriverAgent()) {
+    for (const [id, x] of adapters)
+      if (x === a) tell(0, "display.modes", id, modes, preferred);
+    return;
+  }
+  const before = a.preferred;
+  a.modes = modes;
+  a.preferred = preferred;
+  const { adapter, mode } = useDisplay.getState();
+  if (adapter !== a) return;
+  // A new object, for those who follow the store.
+  const now = { ...a };
+  const key = remoteOf.get(a);
+  if (key !== undefined) {
+    remoteOf.set(now, key);
+    remotes.set(key, now);
+  }
+  useDisplay.setState({ adapter: now });
+  if (
+    preferred !== undefined &&
+    before !== undefined &&
+    sameMode(mode, before) &&
+    !sameMode(mode, preferred)
+  )
+    setDisplayMode(preferred);
+}
+
+// ---------------------------------------------------------------- telling the adapter
+
+/** What the adapter drawing the pointer was last given: whether it draws it, and where it is (screen pixels). */
+let hwCursor = false;
+let cursorNow: Cursor | undefined;
+let pointerNow: { x: number; y: number } | undefined;
+
+/** Has fb.ts tell `a` what it wants to be told. */
+function hook(a: DisplayAdapter): void {
+  if (hwCursor) {
+    hwCursor = false;
+    fbHardwareCursor(false);
+  }
+  if (a.flush === undefined && a.cursor === undefined) {
+    setDisplayHooks({});
+    return;
+  }
+  setDisplayHooks({
+    flush: a.flush?.bind(a),
+    cursor: (c) => {
+      cursorNow = c;
+      giveCursor();
+    },
+    pointer: (x, y) => {
+      pointerNow = x === undefined ? undefined : { x: x, y: y! };
+      if (hwCursor) movePointer();
+    },
+  });
+}
+
+const current = (): DisplayAdapter | null => useDisplay.getState().adapter;
+
+/** The pointer's image to the adapter, if it can draw it (else fb.c does). */
+function giveCursor(): void {
+  const hw = current()?.cursor;
+  const img =
+    hw !== undefined ? scaledCursor(cursorNow ?? ARROW, hw.size) : null;
+  if (img === null) {
+    if (hwCursor) {
+      hw?.move();
+      hwCursor = false;
+      fbHardwareCursor(false);
+    }
+    return;
+  }
+  hw!.image(img.pixels, img.width, img.height, img.hotX, img.hotY);
+  if (!hwCursor) {
+    hwCursor = true;
+    fbHardwareCursor(true);
+  }
+  movePointer();
+}
+
+function movePointer(): void {
+  const hw = current()?.cursor;
+  if (hw === undefined) return;
+  if (pointerNow === undefined) hw.move();
+  else {
+    // As fb.c maps a logical column to the screen's (col_at).
+    const sx = Math.floor((pointerNow.x * fbScreenWidth()) / fbWidth());
+    const sy = Math.floor((pointerNow.y * fbScreenHeight()) / fbHeight());
+    hw.move(sx, sy);
+  }
+}
+
+/**
+ * Cursor `c` in screen pixels (enlarged by the UI scale, nearest pixel),
+ * straight alpha; null if it won't fit in `size` pixels a side or has
+ * pixels that invert (a plane only blends).
+ */
+function scaledCursor(c: Cursor, size: number): Cursor | null {
+  const k = fbScale() / 100;
+  const w = Math.max(1, Math.round(c.width * k));
+  const h = Math.max(1, Math.round(c.height * k));
+  if (w > size || h > size) return null;
+  const out = new Uint32Array(w * h);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const sx = Math.min(c.width - 1, Math.floor(x / k));
+      const sy = Math.min(c.height - 1, Math.floor(y / k));
+      const p = c.pixels[sy * c.width + sx] >>> 0;
+      const a = p >>> 24;
+      if (a === 0) {
+        if ((p & 0xffffff) !== 0) return null; // INVERT, or the like
+        continue;
+      }
+      if (a === 255) {
+        out[y * w + x] = p;
+        continue;
+      }
+      const un = (v: number): number =>
+        Math.min(255, Math.round((v * 255) / a));
+      out[y * w + x] =
+        ((a << 24) |
+          (un((p >>> 16) & 0xff) << 16) |
+          (un((p >>> 8) & 0xff) << 8) |
+          un(p & 0xff)) >>>
+        0;
+    }
+  return {
+    pixels: out,
+    width: w,
+    height: h,
+    hotX: Math.min(w - 1, Math.floor(c.hotX * k)),
+    hotY: Math.min(h - 1, Math.floor(c.hotY * k)),
+  };
 }
 
 /** Draws to `fb`, in mode `m`, from now on. */
@@ -162,34 +371,95 @@ function show(m: Mode, fb: Framebuffer): boolean {
 let lastRemote = 0;
 /** In a driver's agent: its adapters, by their numbers. */
 const adapters = new Map<number, DisplayAdapter>();
+/** In agent 0: the adapters of drivers' agents, by agent and number, and which each is. */
+const remotes = new Map<string, DisplayAdapter>();
+const remoteOf = new WeakMap<DisplayAdapter, string>();
 const SET_MS = 2000;
+
+/** An adapter as a driver's agent describes it to agent 0. */
+type RemoteAdapter = {
+  name: string;
+  file: string;
+  modes: Mode[];
+  preferred: Mode | undefined;
+  /** Whether it's told what was written. */
+  flush: boolean;
+  /** Its cursor plane's size, 0 without one. */
+  cursor: number;
+  now: Mode;
+  fb: Framebuffer | null;
+};
 
 handle("display.set", (_from, id: number, m: Mode) => {
   const a = adapters.get(id);
   if (a === undefined) throw new Error(`no display adapter ${id} here`);
   return a.set(m);
 });
-
+handle("display.flush", (_from, id: number, r: number[]) => {
+  adapters.get(id)?.flush?.(r[0], r[1], r[2], r[3]);
+});
 handle(
-  "display.adapter",
+  "display.cursor",
   (
-    from,
+    _from,
     id: number,
-    name: string,
-    modes: Mode[],
-    now: Mode,
-    fb: Framebuffer | null,
+    px: Uint32Array,
+    w: number,
+    h: number,
+    hx: number,
+    hy: number,
   ) => {
-    registerDisplayAdapter(
-      {
-        name,
-        modes,
-        set: (m) =>
-          askNow(from, "display.set", [id, m], SET_MS) as Framebuffer | null,
-      },
-      now,
-      fb,
-    );
+    adapters.get(id)?.cursor?.image(px, w, h, hx, hy);
+  },
+);
+handle("display.move", (_from, id: number, x?: number, y?: number) => {
+  const c = adapters.get(id)?.cursor;
+  if (c === undefined) return;
+  if (x === undefined) c.move();
+  else c.move(x, y);
+});
+
+handle("display.adapter", (from, id: number, r: RemoteAdapter) => {
+  const a: DisplayAdapter = {
+    name: r.name,
+    file: r.file,
+    modes: r.modes,
+    preferred: r.preferred,
+    set: (m) =>
+      askNow(from, "display.set", [id, m], SET_MS) as Framebuffer | null,
+  };
+  if (r.flush)
+    a.flush = (x0, y0, x1, y1) =>
+      void tell(from, "display.flush", id, [x0, y0, x1, y1]);
+  if (r.cursor > 0)
+    a.cursor = {
+      size: r.cursor,
+      image: (px, w, h, hx, hy) =>
+        void tell(from, "display.cursor", id, px, w, h, hx, hy),
+      move: (x, y) =>
+        void (x === undefined
+          ? tell(from, "display.move", id)
+          : tell(from, "display.move", id, x, y)),
+    };
+  const key = `${from}:${id}`;
+  remotes.set(key, a);
+  remoteOf.set(a, key);
+  registerDisplayAdapter(a, r.now, r.fb);
+});
+handle(
+  "display.modes",
+  (from, id: number, modes: Mode[], preferred: Mode | undefined) => {
+    const a = useDisplay.getState().adapter;
+    const key = `${from}:${id}`;
+    if (a !== null && remoteOf.get(a) === key)
+      displayModesChanged(a, modes, preferred);
+    else {
+      const r = remotes.get(key);
+      if (r !== undefined) {
+        r.modes = modes;
+        r.preferred = preferred;
+      }
+    }
   },
 );
 
@@ -208,12 +478,15 @@ export function setDisplayMode(m: Mode): boolean {
   if (sameMode(m, mode)) return true;
   let fb: Framebuffer | null = null;
   try {
-    fb = adapter.set(m);
+    const r = adapter.set(m);
+    // (Only a driver's agent's own may answer later: agent 0's call waits.)
+    if (!(r instanceof Promise)) fb = r;
   } catch {
     // (Its agent didn't answer.)
   }
   if (fb === null || !show(m, fb)) return false;
   clampPointer();
   useDisplay.setState({ mode: { ...m }, size: logical() });
+  if (hwCursor) giveCursor();
   return true;
 }

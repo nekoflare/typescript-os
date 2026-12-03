@@ -76,6 +76,8 @@ const INTRINSICS: &[(&str, usize)] = &[
     ("fbCursorImage", 5),
     ("fbBackBuffer", 0),
     ("fbDirty", 0),
+    ("fbFlushed", 0),
+    ("fbHardwareCursor", 1),
     ("fbIconFile", 1),
     // kernel/platform/wad.c
     ("doomWad", 0),

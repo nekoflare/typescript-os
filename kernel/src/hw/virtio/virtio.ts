@@ -157,6 +157,8 @@ export interface ConfigSpace {
   u8(off: number): number;
   u16(off: number): number;
   u32(off: number): number;
+  /** Writes a field the device's kind lets drivers write (virtio-gpu's events_clear). */
+  w32(off: number, v: number): void;
 }
 
 // Descriptor flags (§2.7.5).

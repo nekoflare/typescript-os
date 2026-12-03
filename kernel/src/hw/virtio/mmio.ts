@@ -170,6 +170,7 @@ export class VirtioMmio extends TransportBase implements Transport {
       u8: (off) => r.u8(CONFIG + off),
       u16: (off) => r.u16(CONFIG + off),
       u32: (off) => r.u32(CONFIG + off) >>> 0,
+      w32: (off, v) => r.w32(CONFIG + off, v),
     };
     if (this.legacy) {
       // No generation counter: read until two reads agree.

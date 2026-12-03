@@ -3,8 +3,8 @@
 // react-fb dispatches (KeyboardEvent-like keys with modifiers, repeated
 // while held; the one pointer, with its cursor drawn), and the Host that
 // runs the event loop in real time.
-import { fbCursor, irqWait, timeNow } from "jsos:intrinsics";
-import { screen } from "./fb";
+import { irqWait, timeNow } from "jsos:intrinsics";
+import { pointerAt, screen } from "./fb";
 import type { Host } from "./globals";
 import {
   inputPending,
@@ -240,8 +240,8 @@ export function lastInput(): number {
 const pointer = { x: 0, y: 0, buttons: 0 };
 
 function drawPointer(): void {
-  if (useSystem.getState().pointerVisible) fbCursor(pointer.x, pointer.y);
-  else fbCursor();
+  if (useSystem.getState().pointerVisible) pointerAt(pointer.x, pointer.y);
+  else pointerAt();
 }
 
 /** Keeps the pointer on a screen whose size changed (a new display mode: ./display). */

@@ -6,6 +6,7 @@
 import { Worker } from "@/globals";
 import { registerAgentDrivers } from "@/hw/agent";
 import { bochsDriver } from "@/hw/display/bochs";
+import { virtioGpuDriver } from "@/hw/display/virtio-gpu";
 import { e1000Driver } from "@/hw/net/e1000";
 import { fwCfgDriver } from "@/hw/fwcfg";
 import { gpioKeysDriver } from "@/hw/gpio/gpio";
@@ -72,6 +73,15 @@ export function registerDrivers(): void {
         driver: true,
       }),
     [bochsDriver],
+  );
+  registerAgentDrivers(
+    "virtio-gpu",
+    () =>
+      new Worker(new URL("./virtio-gpu.ts", import.meta.url), {
+        name: "virtio-gpu",
+        driver: true,
+      }),
+    [virtioGpuDriver],
   );
   registerAgentDrivers(
     "gpio",

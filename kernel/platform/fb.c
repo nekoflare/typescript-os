@@ -10,7 +10,10 @@
 // records what it drew on the back buffer in the dirty rectangle (fbDirty),
 // and fbPresent copies that to the screen. What is left here is the display
 // itself: presenting, the mouse pointer and the panic screen (whose text is
-// glyphs rendered at build time, drawn when JS can't).
+// glyphs rendered at build time, drawn when JS can't). What it wrote to the
+// screen it records too (fbFlushed), for a display that doesn't see writes
+// to its framebuffer and has to be told (virtio-gpu); and a display that
+// draws the pointer itself (fbHardwareCursor) has it drawn there, not here.
 // Pixels are 0xAARRGGBB with premultiplied alpha: colors given to the
 // primitives are opaque, and blending one at coverage a over a pixel is
 // p * (1 - a) + c * a in all four channels, which is source-over whatever
@@ -67,6 +70,22 @@ static int32_t dirty[4];
 #define dirty_x1 dirty[2]
 #define dirty_y1 dirty[3]
 
+// What was written to the screen since fb.ts last took it, in screen
+// pixels, [x0, x1) x [y0, y1); empty when x0 >= x1 (fbFlushed).
+static int32_t flushed[4];
+
+static void wrote(int x0, int y0, int x1, int y1) {
+  if (x0 >= x1 || y0 >= y1) return;
+  if (flushed[0] >= flushed[2]) {
+    flushed[0] = x0, flushed[1] = y0, flushed[2] = x1, flushed[3] = y1;
+    return;
+  }
+  if (x0 < flushed[0]) flushed[0] = x0;
+  if (y0 < flushed[1]) flushed[1] = y0;
+  if (x1 > flushed[2]) flushed[2] = x1;
+  if (y1 > flushed[3]) flushed[3] = y1;
+}
+
 #define OPAQUE 0xFF000000u
 
 static void build_cursor(void);
@@ -74,6 +93,7 @@ static void build_cursor(void);
 static int cursor_built;
 static int pointer_x, pointer_y, cursor_x, cursor_y, hot_x, hot_y;
 static int cursor_shown;
+static int hw_cursor;  // the display draws the pointer (fbHardwareCursor): not drawn here
 
 // A screen format: `bpp` bits a pixel (32, 24, 16 or 15; little-endian),
 // each channel `size` bits (at most 8) at `shift`; or 8 or 4, indexed.
@@ -313,6 +333,11 @@ jsval jsos_intrinsic_fbBackBuffer(void) {
 // over this file's own: fb.ts reads and writes it in place.
 jsval jsos_intrinsic_fbDirty(void) { return jsos_typed_array_external(JSOS_TA_INT32, dirty, 4); }
 
+// fbFlushed(): what was written to the screen since it was last emptied,
+// [x0, y0, x1, y1] in screen pixels, as an Int32Array over this file's own:
+// fb.ts reads it and empties it (x0 >= x1).
+jsval jsos_intrinsic_fbFlushed(void) { return jsos_typed_array_external(JSOS_TA_INT32, flushed, 4); }
+
 // For the panic screen, when JS can't draw: straight onto the back buffer,
 // clipped to it.
 static void panic_fill(int x, int y, int w, int h, uint32_t color) {
@@ -445,6 +470,7 @@ static void present_rect(int x0, int y0, int x1, int y1) {
   if (x0 >= x1 || y0 >= y1) return;
   int sx0 = col_at[x0], sx1 = col_at[x1];
   size_t bytes = (size_t)(sx1 - sx0) * bytes_pp;
+  wrote(sx0, row_at[y0], sx1, row_at[y1]);
   for (int row = y0; row < y1; row++) {
     if (native && scale_pct == 100) {
       memcpy(screen + (size_t)row * pitch + (size_t)x0 * 4, back + (size_t)row * width + x0, bytes);
@@ -515,7 +541,7 @@ static void build_cursor(void) {
 }
 
 static int cursor_overlaps(int x0, int y0, int x1, int y1) {
-  return cursor_shown && cursor_x < x1 && cursor_x + cursor_w > x0 && cursor_y < y1 && cursor_y + cursor_h > y0;
+  return cursor_shown && !hw_cursor && cursor_x < x1 && cursor_x + cursor_w > x0 && cursor_y < y1 && cursor_y + cursor_h > y0;
 }
 
 // Channels of c (premultiplied) scaled by k/255.
@@ -532,7 +558,10 @@ static uint32_t *surface_pixels(jsval px, int w, int h) {
 }
 
 static void draw_cursor(void) {
-  if (!cursor_shown) return;
+  if (!cursor_shown || hw_cursor) return;
+  wrote(col_at[cursor_x < 0 ? 0 : cursor_x > width ? width : cursor_x], row_at[cursor_y < 0 ? 0 : cursor_y > height ? height : cursor_y],
+        col_at[cursor_x + cursor_w > width ? width : cursor_x + cursor_w < 0 ? 0 : cursor_x + cursor_w],
+        row_at[cursor_y + cursor_h > height ? height : cursor_y + cursor_h < 0 ? 0 : cursor_y + cursor_h]);
   for (int r = 0; r < cursor_h; r++) {
     int y = cursor_y + r;
     if (y < 0 || y >= height) continue;
@@ -552,7 +581,7 @@ static void draw_cursor(void) {
 static void place_cursor(int shown, int x, int y, int force) {
   int cx = x - hot_x, cy = y - hot_y;
   if (!force && shown == cursor_shown && cx == cursor_x && cy == cursor_y) return;
-  if (cursor_shown) present_rect(cursor_x, cursor_y, cursor_x + cursor_w, cursor_y + cursor_h);
+  if (cursor_shown && !hw_cursor) present_rect(cursor_x, cursor_y, cursor_x + cursor_w, cursor_y + cursor_h);
   cursor_shown = shown, pointer_x = x, pointer_y = y, cursor_x = cx, cursor_y = cy;
   draw_cursor();
 }
@@ -570,7 +599,7 @@ jsval jsos_intrinsic_fbCursor(jsval vx, jsval vy) {
 jsval jsos_intrinsic_fbCursorImage(jsval vpx, jsval vw, jsval vh, jsval vhx, jsval vhy) {
   if (!screen) return JS_UNDEFINED;
   int shown = cursor_shown;
-  if (shown) present_rect(cursor_x, cursor_y, cursor_x + cursor_w, cursor_y + cursor_h);
+  if (shown && !hw_cursor) present_rect(cursor_x, cursor_y, cursor_x + cursor_w, cursor_y + cursor_h);
   cursor_shown = 0;
   if (vpx == JS_UNDEFINED) {
     use_arrow();
@@ -582,6 +611,26 @@ jsval jsos_intrinsic_fbCursorImage(jsval vpx, jsval vw, jsval vh, jsval vhx, jsv
     cursor_w = w, cursor_h = h, hot_x = to_coord(vhx), hot_y = to_coord(vhy);
   }
   place_cursor(shown, pointer_x, pointer_y, 1);
+  return JS_UNDEFINED;
+}
+
+// fbHardwareCursor(on): whether the display draws the pointer itself (one
+// that has a cursor plane: virtio-gpu, told by fb.ts) and it isn't drawn
+// here; the pointer's position and image are still kept. Taken off the
+// screen, or put back on it.
+jsval jsos_intrinsic_fbHardwareCursor(jsval von) {
+  int on = jsos_truthy(von);
+  if (!screen || on == hw_cursor) {
+    hw_cursor = on;
+    return JS_UNDEFINED;
+  }
+  if (on && cursor_shown) {
+    hw_cursor = 1;
+    present_rect(cursor_x, cursor_y, cursor_x + cursor_w, cursor_y + cursor_h);
+  } else {
+    hw_cursor = on;
+    draw_cursor();
+  }
   return JS_UNDEFINED;
 }
 

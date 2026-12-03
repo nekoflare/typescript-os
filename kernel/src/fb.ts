@@ -11,8 +11,10 @@
 // and numbers as parameters, and inline their color math rather than call).
 import {
   fbBackBuffer,
+  fbCursor,
   fbCursorImage,
   fbDirty,
+  fbFlushed,
   fbHeight,
   fbIconFile,
   fbPresent,
@@ -91,6 +93,7 @@ export function currentScreen(): Screen {
 export function present(): void {
   if (offscreen === null) {
     fbPresent();
+    flush();
     return;
   }
   if (dirty[0] < dirty[2] && dirty[1] < dirty[3])
@@ -201,6 +204,53 @@ export function refreshScreen(): void {
   fbScreen.height = fbHeight();
   fbScreen.pixels = fbBackBuffer() ?? new Uint32Array(0);
   if (current === fbScreen) setScreen(fbScreen);
+}
+
+// ---------------------------------------------------------------- the display's hooks
+
+/**
+ * What the display is told, when it wants to be (./display, for a display
+ * adapter that doesn't see writes to its framebuffer or draws the pointer
+ * itself: virtio-gpu's): screen pixels fb.c wrote, and the pointer.
+ */
+export type DisplayHooks = {
+  /** Screen pixels [x0, x1) x [y0, y1) were written. */
+  flush?(x0: number, y0: number, x1: number, y1: number): void;
+  /** The pointer looks like this now (undefined: the arrow). */
+  cursor?(c: Cursor | undefined): void;
+  /** The pointer's hot spot is at logical (x, y), or it's hidden (undefined). */
+  pointer?(x: number | undefined, y: number | undefined): void;
+};
+let hooks: DisplayHooks = {};
+const flushed = fbFlushed();
+/** The framebuffer's pointer: where (undefined: hidden) and what it looks like. */
+let pointerX: number | undefined;
+let pointerY: number | undefined;
+let fbCursorNow: Cursor | undefined;
+
+/** Tells `h` from now on (and at once, what the pointer is). */
+export function setDisplayHooks(h: DisplayHooks): void {
+  hooks = h;
+  flushed[0] = flushed[2] = 0;
+  h.cursor?.(fbCursorNow);
+  h.pointer?.(pointerX, pointerY);
+}
+
+/** Tells the display what fb.c wrote to the screen, if it wants to know. */
+function flush(): void {
+  if (flushed[0] >= flushed[2]) return;
+  hooks.flush?.(flushed[0], flushed[1], flushed[2], flushed[3]);
+  flushed[0] = flushed[2] = 0;
+}
+
+/** The framebuffer's pointer has its hot spot at (x, y), on top of everything; with no arguments, it's hidden. */
+export function pointerAt(x?: number, y?: number): void {
+  pointerX = x;
+  pointerY = x === undefined ? undefined : y;
+  if (x === undefined) fbCursor();
+  else fbCursor(x, y);
+  hooks.pointer?.(pointerX, pointerY);
+  flush();
 }
 
 /** Drew in [x0, x1) x [y0, y1) of the target: on the back buffer, that waits to be presented. */
@@ -1206,6 +1256,41 @@ export function bitmap(
 /** A mouse pointer: an image (at most 32 x 32) and the pixel in it that points. */
 export type Cursor = Surface & { hotX: number; hotY: number };
 
+/** The arrow, the pointer when no cursor is set: fb.c's (Windows 9x's: X black, o white), for a display that draws the pointer itself. */
+export const ARROW: Cursor = ((): Cursor => {
+  const rows = [
+    "X          ",
+    "XX         ",
+    "XoX        ",
+    "XooX       ",
+    "XoooX      ",
+    "XooooX     ",
+    "XoooooX    ",
+    "XooooooX   ",
+    "XoooooooX  ",
+    "XooooooooX ",
+    "XoooooXXXXX",
+    "XooXooX    ",
+    "XoX XooX   ",
+    "XX  XooX   ",
+    "X    XooX  ",
+    "     XooX  ",
+    "      XooX ",
+    "      XooX ",
+    "       XX  ",
+  ];
+  const width = rows[0].length;
+  const pixels = new Uint32Array(width * rows.length);
+  // (Not bitmap(): its white would be INVERT.)
+  for (let y = 0; y < rows.length; y++)
+    for (let x = 0; x < width; x++) {
+      const ch = rows[y][x];
+      pixels[y * width + x] =
+        ch === "X" ? 0xff000000 : ch === "o" ? 0xffffffff : 0;
+    }
+  return { pixels, width, height: rows.length, hotX: 0, hotY: 0 };
+})();
+
 /** Makes the mouse pointer this cursor (undefined: the arrow). */
 export function setCursor(c: Cursor | undefined): void {
   if (c === current.cursor) return;
@@ -1215,8 +1300,11 @@ export function setCursor(c: Cursor | undefined): void {
     return;
   }
   if (WIDTH === 0) return;
+  fbCursorNow = c;
   if (c === undefined) fbCursorImage();
   else fbCursorImage(c.pixels, c.width, c.height, c.hotX, c.hotY);
+  hooks.cursor?.(c);
+  flush();
 }
 
 // ---------------------------------------------------------------- checking repaints

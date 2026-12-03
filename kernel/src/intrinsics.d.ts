@@ -24,6 +24,10 @@ declare module "jsos:intrinsics" {
   export function fbBackBuffer(): Uint32Array | undefined;
   /** What waits to be presented, [x0, y0, x1, y1] (empty when x0 >= x1), shared with C: fb.ts grows it as it draws on the back buffer. */
   export function fbDirty(): Int32Array;
+  /** What was written to the screen since it was last emptied, [x0, y0, x1, y1] in screen pixels (empty when x0 >= x1), shared with C: fb.ts reads it, for a display that has to be told (virtio-gpu), and empties it. */
+  export function fbFlushed(): Int32Array;
+  /** Whether the display draws the pointer itself (a cursor plane): fb.c then doesn't, though it keeps where it is and what it looks like. */
+  export function fbHardwareCursor(on: boolean): void;
   /** Icon file `id` (fb.c's ICON_FILES) as a view of its bytes in .rodata (never write it), or undefined. */
   export function fbIconFile(id: number): Uint8Array | undefined;
   /** Doom's shareware IWAD (kernel/platform/wad.c), a view of its bytes in .rodata (never write it). */

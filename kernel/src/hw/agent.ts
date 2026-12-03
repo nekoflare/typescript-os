@@ -23,7 +23,13 @@ import {
 } from "jsos:intrinsics";
 import type { Worker } from "@/globals";
 import { screen } from "@/fb";
-import { Device, deviceAt, registerDriver, removeDevice } from "./device";
+import {
+  Device,
+  deviceAt,
+  eachDevice,
+  registerDriver,
+  removeDevice,
+} from "./device";
 import type { Bus, Driver, DriverInstance, Match } from "./device";
 import {
   interruptStats,
@@ -80,8 +86,13 @@ export type DeviceInfo = {
   pci: PciInfo | null;
   /** Whether interrupts are running (else drivers poll). */
   interrupts: boolean;
-  /** The screen the bootloader left, if any (a display adapter takes it over). */
-  screen: { address: number; width: number; height: number } | null;
+  /** The screen the bootloader left, if any (a display adapter takes it over), and the device whose memory it's in (its path; null: RAM's). */
+  screen: {
+    address: number;
+    width: number;
+    height: number;
+    owner: string | null;
+  } | null;
 };
 
 /** A USB device's or interface's node, as Devices shows it. */
@@ -185,9 +196,26 @@ function describe(dev: Device): DeviceInfo {
             address: fbAddress(),
             width: fbScreenWidth(),
             height: fbScreenHeight(),
+            owner: screenOwner(fbAddress()),
           }
         : null,
   };
+}
+
+/** The PCI function one of whose memory BARs has `address` in it, by its path: null if none (RAM). */
+function screenOwner(address: number): string | null {
+  let owner: string | null = null;
+  eachDevice((d) => {
+    if (owner !== null || d.pci === null) return;
+    for (const b of d.pci.bars)
+      if (
+        b.kind === "memory" &&
+        address >= b.address &&
+        address < b.address + b.size
+      )
+        owner = d.path();
+  });
+  return owner;
 }
 
 /** A driver's instance in another agent: what it said its status was, and how to let it go. */

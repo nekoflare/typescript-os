@@ -17,7 +17,11 @@
 // BAR 2, at 0x400 (port 0x3c0 there). bochs-display has no VGA: 16 and 32
 // bits only (QEMU won't show anything else).
 import { fbPalette, print } from "jsos:intrinsics";
-import { bootFramebuffer, registerDisplayAdapter } from "@/display";
+import {
+  STANDARD_SIZES,
+  bootFramebuffer,
+  registerDisplayAdapter,
+} from "@/display";
 import type { Framebuffer, Mode } from "@/display";
 import {
   type Device,
@@ -45,23 +49,7 @@ const ID_MIN = 0xb0c0;
 const WIDTH = 1280; // limine.conf's
 const HEIGHT = 800;
 
-/** The desktop areas offered (Windows 95's steps, and a few wide ones), where they fit. */
-const SIZES: [number, number][] = [
-  [640, 480],
-  [800, 600],
-  [1024, 768],
-  [1152, 864],
-  [1280, 720],
-  [1280, 800],
-  [1280, 960],
-  [1280, 1024],
-  [1440, 900],
-  [1600, 900],
-  [1600, 1200],
-  [1680, 1050],
-  [1920, 1080],
-  [1920, 1200],
-];
+const SIZES = STANDARD_SIZES;
 /** The depths, in bits a pixel: the std VGA's, and bochs-display's. */
 const VGA_DEPTHS = [4, 8, 15, 16, 24, 32];
 const DISPLAY_DEPTHS = [16, 32];
@@ -206,7 +194,11 @@ export const bochsDriver: Driver = {
       );
     }
     const name = vga ? "Standard VGA (Bochs display)" : "Bochs display";
-    registerDisplayAdapter({ name, modes, set }, now, set0);
+    registerDisplayAdapter(
+      { name, file: "hw/display/bochs.ts", modes, set },
+      now,
+      set0,
+    );
     const status = () =>
       `${now.width}x${now.height} at 0x${fb.address.toString(16)}, ${fb.size >> 20} MiB`;
     print(

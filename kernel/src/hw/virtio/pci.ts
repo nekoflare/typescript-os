@@ -279,6 +279,7 @@ class ModernPci extends PciTransport {
       u8: (off) => d.u8(off),
       u16: (off) => d.u16(off),
       u32: (off) => d.u32(off) >>> 0,
+      w32: (off, v) => d.w32(off, v),
     };
     for (;;) {
       const before = this.common.u8(CONFIG_GENERATION);
@@ -353,6 +354,7 @@ class LegacyPci extends PciTransport {
       u8: (off) => io.in8(base + off),
       u16: (off) => io.in16(base + off),
       u32: (off) => io.in32(base + off) >>> 0,
+      w32: (off, v) => io.out32(base + off, v),
     };
     let v = read(space);
     for (let i = 0; i < 10; i++) {
