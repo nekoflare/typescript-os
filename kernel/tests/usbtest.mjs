@@ -13,7 +13,8 @@
 // HID and storage drivers, the device tree and the block layer are the
 // kernel's own, bundled by esbuild with jsos:intrinsics, hw/wait, hw/link,
 // hw/input/inputdev and hw/acpi/events replaced by what's here. Time runs ten times
-// as fast as it says.
+// as fast as it says. The OHCI driver (usb/ohci.ts) runs at the end against
+// a simulated OHCI controller, which walks the driver's lists in memory.
 //
 //   node tests/usbtest.mjs [-v]     (from kernel/; -v prints what the kernel prints)
 import esbuild from "esbuild";
@@ -5166,6 +5167,1239 @@ const keyEvents = () =>
   );
   u.stop();
   sim.close();
+}
+
+// --- OHCI (usb/ohci.ts) against a simulated controller: its registers and
+// root hub, and the lists it walks each frame in the DMA memory the driver
+// gave it (EDs, general TDs a packet at a time, ITDs a frame at a time, the
+// done queue). The kernel's USB code is bundled again for it, with DMA
+// memory the simulation can find by address and an interrupt it can call:
+// a world of its own (its own bus 1). A loopback device answers packet by
+// packet (and NAKs), so short packets, toggles, stalls and calls off are
+// as a controller sees them; hubs and HID devices are the models above.
+{
+  const ohciShims = {
+    name: "ohci-shims",
+    setup(b) {
+      b.onResolve({ filter: /(^|\/)(dma|msi)$/ }, (a) => {
+        const m = /\/src\/hw\/(?:\w+\/)*(dma|msi)$/.exec(
+          a.path.startsWith("@/")
+            ? path.resolve("src", a.path.slice(2))
+            : path.resolve(a.resolveDir, a.path),
+        );
+        return m ? { path: m[1], namespace: "ohci-shim" } : undefined;
+      });
+      const contents = {
+        dma: `
+          let next = 0x40000000;
+          export class DmaBuffer {
+            constructor(u8, phys) { this.u8 = u8; this.u32 = new Uint32Array(u8.buffer, u8.byteOffset, u8.length >>> 2); this.phys = phys; }
+            get size() { return this.u8.length; }
+            slice(off, n) { return new DmaBuffer(new Uint8Array(this.u8.buffer, this.u8.byteOffset + off, n), this.phys + off); }
+            r32(o) { return this.u32[o >>> 2]; } w32(o, v) { this.u32[o >>> 2] = v; }
+            r64(o) { return this.u32[(o >>> 2) + 1] * 4294967296 + this.u32[o >>> 2]; }
+            w64(o, v) { this.u32[o >>> 2] = v % 4294967296; this.u32[(o >>> 2) + 1] = Math.floor(v / 4294967296); }
+            clear() { this.u8.fill(0); }
+          }
+          export const dmaPages = (bytes) => {
+            const n = Math.ceil(bytes / 4096) * 4096;
+            const u8 = new Uint8Array(n);
+            for (let o = 0; o < n; o += 4096) globalThis.__usbtest.dma.set(next + o, { u8, off: o });
+            const b = new DmaBuffer(u8, next);
+            next += n;
+            return b;
+          };
+          export const dmaChunk = (bytes) => dmaPages(bytes);
+          export const dmaBarrier = () => {};`,
+        msi: `
+          export const pciVectors = (dev, name, handler) => { globalThis.__usbtest.ohciIrq = handler; return { kind: "intx", lines: [] }; };
+          export const describeVectors = () => "INTx";`,
+      };
+      b.onLoad({ filter: /.*/, namespace: "ohci-shim" }, (a) => ({
+        contents: contents[a.path],
+        loader: "js",
+      }));
+    },
+  };
+  T.dma = new Map();
+  const out2 = path.join(os.tmpdir(), `jsos-usbtest-ohci-${process.pid}.mjs`);
+  await esbuild.build({
+    stdin: {
+      contents: `
+        export { Ohci } from "./src/usb/ohci";
+        export { usbDevices } from "./src/usb/core";
+        export { hubDriver } from "./src/usb/hub";
+        export { hidDriver } from "./src/usb/hid";
+        export { Device, root, addDevice, registerDriver, bindDrivers } from "./src/hw/device";`,
+      resolveDir: process.cwd(),
+      loader: "ts",
+    },
+    bundle: true,
+    format: "esm",
+    platform: "node",
+    define: { __JSOS_ARCH__: '"x86_64"' },
+    outfile: out2,
+    plugins: [ohciShims, shims],
+    logLevel: "error",
+  });
+  const o = await import(out2);
+  fs.unlinkSync(out2);
+
+  // Physical memory, as the controller reaches it.
+  const at = (phys) => {
+    const e = T.dma.get(phys - (phys % 4096));
+    if (e === undefined)
+      throw new Error(`no DMA memory at ${phys.toString(16)}`);
+    return [e.u8, e.off + (phys % 4096)];
+  };
+  const rd32 = (p) => {
+    const [u, i] = at(p);
+    return (u[i] | (u[i + 1] << 8) | (u[i + 2] << 16) | (u[i + 3] << 24)) >>> 0;
+  };
+  const wr32 = (p, v) => {
+    const [u, i] = at(p);
+    u[i] = v & 0xff;
+    u[i + 1] = (v >>> 8) & 0xff;
+    u[i + 2] = (v >>> 16) & 0xff;
+    u[i + 3] = (v >>> 24) & 0xff;
+  };
+  const rd16 = (p) => (rd32(p - (p % 4)) >>> ((p % 4) * 8)) & 0xffff;
+  const wr16 = (p, v) => {
+    const [u, i] = at(p);
+    u[i] = v & 0xff;
+    u[i + 1] = (v >>> 8) & 0xff;
+  };
+  const rdBytes = (p, n) => {
+    const [u, i] = at(p);
+    return u.slice(i, i + n);
+  };
+  const wrBytes = (p, d) => {
+    const [u, i] = at(p);
+    u.set(d, i);
+  };
+  const ptr = (v) => (v & ~0xf) >>> 0;
+  const kNow = () => performance.now() * SPEED;
+
+  // HcControl, HcCommandStatus, interrupts, HcRhDescriptorA.
+  const PLE = 1 << 2,
+    IE = 1 << 3,
+    CLE = 1 << 4,
+    BLE = 1 << 5,
+    IR = 1 << 8;
+  const CLF = 2,
+    BLF = 4;
+  const WDH = 2,
+    UE = 16,
+    FNO = 32,
+    RHSC = 64,
+    OC = 1 << 30,
+    MIE = 0x80000000;
+  const PSM = 1 << 8,
+    NPS = 1 << 9;
+
+  class FakeOhci {
+    constructor(n, opts = {}) {
+      this.n = n;
+      this.ports = [];
+      for (let p = 0; p <= n; p++)
+        this.ports.push({
+          model: null,
+          pps: false,
+          pes: false,
+          pss: false,
+          prs: false,
+          change: 0,
+          suspends: 0,
+        });
+      this.control = opts.smm ? IR : 0;
+      this.cmd = 0;
+      this.status = 0;
+      this.enable = 0;
+      this.hcca = 0;
+      this.ctrlHead = this.ctrlCur = this.bulkHead = this.bulkCur = 0;
+      this.fmInterval = 11999;
+      this.periodicStart = 0;
+      this.descA = PSM | (1 << 11) | (1 << 24) | n;
+      this.rhStatus = 0;
+      this.frame0 = null;
+      this.next = 0;
+      this.doneHead = 0;
+      this.ctl = new Map();
+      this.async = new Map();
+      this.violations = [];
+      this.handedOff = false;
+      this.resets = 0;
+      this.hcrAt = null;
+      this.irqPending = false;
+      this.timer = setInterval(() => this.tick(), 1);
+    }
+    get nps() {
+      return (this.descA & NPS) !== 0;
+    }
+    get operational() {
+      return ((this.control >>> 6) & 3) === 2 && this.frame0 !== null;
+    }
+    frame() {
+      return this.frame0 === null ? 0 : Math.floor(kNow()) - this.frame0;
+    }
+    u32(off) {
+      switch (off) {
+        case 0x00:
+          return 0x10;
+        case 0x04:
+          return this.control >>> 0;
+        case 0x08:
+          return this.cmd;
+        case 0x0c:
+          return this.status >>> 0;
+        case 0x10:
+        case 0x14:
+          return this.enable >>> 0;
+        case 0x18:
+          return this.hcca;
+        case 0x20:
+          return this.ctrlHead;
+        case 0x24:
+          return this.ctrlCur;
+        case 0x28:
+          return this.bulkHead;
+        case 0x2c:
+          return this.bulkCur;
+        case 0x34:
+          return this.fmInterval >>> 0;
+        case 0x3c:
+          return this.frame() & 0xffff;
+        case 0x40:
+          return this.periodicStart;
+        case 0x48:
+          return this.descA >>> 0;
+        case 0x50:
+          return this.rhStatus;
+      }
+      if (off >= 0x54 && off < 0x54 + 4 * this.n)
+        return this.portRead((off - 0x54) / 4 + 1);
+      return 0;
+    }
+    w32(off, v) {
+      v >>>= 0;
+      switch (off) {
+        case 0x04:
+          return this.setControl(v);
+        case 0x08:
+          if (v & 1) this.hcReset();
+          this.cmd |= v & (CLF | BLF);
+          if (v & 8 && this.control & IR && this.enable & OC) {
+            this.handedOff = true;
+            setTimeout(() => (this.control &= ~IR), 5 / SPEED);
+          }
+          return;
+        case 0x0c:
+          this.status = (this.status & ~v) >>> 0;
+          return;
+        case 0x10:
+          this.enable = (this.enable | v) >>> 0;
+          this.raise();
+          return;
+        case 0x14:
+          this.enable = (this.enable & ~v) >>> 0;
+          return;
+        case 0x18:
+          this.hcca = v;
+          return;
+        case 0x20:
+          this.ctrlHead = v;
+          return;
+        case 0x24:
+          if (this.operational && this.control & CLE)
+            this.violations.push(
+              "HcControlCurrentED written with the control list on",
+            );
+          this.ctrlCur = v;
+          return;
+        case 0x28:
+          this.bulkHead = v;
+          return;
+        case 0x2c:
+          if (this.operational && this.control & BLE)
+            this.violations.push(
+              "HcBulkCurrentED written with the bulk list on",
+            );
+          this.bulkCur = v;
+          return;
+        case 0x34:
+          this.fmInterval = v;
+          return;
+        case 0x40:
+          this.periodicStart = v;
+          return;
+        case 0x48:
+          this.descA = ((this.descA & 0xff) | (v & ~0xff)) >>> 0;
+          return;
+        case 0x50:
+          if (v & (1 << 16))
+            for (let p = 1; p <= this.n; p++) this.power(p, true);
+          if (v & 1) for (let p = 1; p <= this.n; p++) this.power(p, false);
+          if (v & (1 << 17)) this.rhStatus &= ~(1 << 17);
+          return;
+      }
+      if (off >= 0x54 && off < 0x54 + 4 * this.n)
+        this.portWrite((off - 0x54) / 4 + 1, v);
+    }
+    hcReset() {
+      this.resets++;
+      this.control = (this.control & IR) | (3 << 6);
+      this.enable = this.status = this.hcca = this.cmd = 0;
+      this.ctrlHead = this.ctrlCur = this.bulkHead = this.bulkCur = 0;
+      this.fmInterval = 11999;
+      this.frame0 = null;
+      this.hcrAt = kNow();
+    }
+    setControl(v) {
+      const was = (this.control >>> 6) & 3;
+      const now = (v >>> 6) & 3;
+      this.control = v;
+      if (now === 2 && was !== 2) {
+        if (this.hcrAt !== null && kNow() - this.hcrAt > 2)
+          this.violations.push(
+            `operational ${(kNow() - this.hcrAt).toFixed(1)} ms after its reset`,
+          );
+        this.hcrAt = null;
+        this.frame0 = Math.floor(kNow());
+        this.next = 0;
+        this.doneHead = 0;
+        this.ctl.clear();
+        this.async.clear();
+      } else if (now !== 2) this.frame0 = null;
+      if (now === 0 && was !== 0)
+        for (const port of this.ports) {
+          port.pes = port.pss = false;
+          if (!this.nps) port.pps = false;
+        }
+    }
+    connected(p) {
+      const port = this.ports[p];
+      return port.model !== null && (port.pps || this.nps);
+    }
+    portRead(p) {
+      const port = this.ports[p];
+      const ccs = this.connected(p);
+      return (
+        ((ccs ? 1 : 0) |
+          (port.pes ? 2 : 0) |
+          (port.pss ? 4 : 0) |
+          (port.prs ? 16 : 0) |
+          (port.pps || this.nps ? 0x100 : 0) |
+          (ccs && port.model.speed === "low" ? 0x200 : 0) |
+          (port.change << 16)) >>>
+        0
+      );
+    }
+    portWrite(p, v) {
+      const port = this.ports[p];
+      port.change &= ~((v >>> 16) & 0x1f);
+      if (v & 1) port.pes = false;
+      if (v & 2) {
+        if (this.connected(p)) port.pes = true;
+        else this.portChange(p, 1);
+      }
+      if (v & 4) {
+        if (!this.connected(p)) this.portChange(p, 1);
+        else {
+          port.pss = true;
+          port.suspends++;
+          port.model.suspended = true;
+        }
+      }
+      if (v & 8 && port.pss)
+        setTimeout(() => {
+          port.pss = false;
+          if (port.model) port.model.suspended = false;
+          this.portChange(p, 4);
+        }, 20 / SPEED);
+      if (v & 16) {
+        if (!this.connected(p)) this.portChange(p, 1);
+        else {
+          port.prs = true;
+          setTimeout(() => {
+            port.prs = false;
+            if (!this.connected(p)) return;
+            port.pes = true;
+            port.pss = false;
+            port.model.reset();
+            port.model.suspended = false;
+            this.portChange(p, 16);
+          }, 10 / SPEED);
+        }
+      }
+      if (v & 0x100 && this.descA & PSM) this.power(p, true);
+      if (v & 0x200 && this.descA & PSM) this.power(p, false);
+    }
+    power(p, on) {
+      const port = this.ports[p];
+      if (port.pps === on) return;
+      port.pps = on;
+      if (!on) port.pes = port.pss = false;
+      if (port.model) this.portChange(p, 1);
+    }
+    portChange(p, bits) {
+      this.ports[p].change |= bits;
+      this.status |= RHSC;
+      this.raise();
+    }
+    plug(p, m) {
+      this.ports[p].model = m;
+      m.address = undefined;
+      if (this.connected(p)) this.portChange(p, 1);
+    }
+    unplug(p) {
+      const port = this.ports[p];
+      const was = port.pes;
+      port.model = null;
+      port.pes = port.pss = false;
+      this.portChange(p, 1 | (was ? 2 : 0));
+    }
+    /** The device on port p signals resume itself (remote wakeup). */
+    wake(p) {
+      const port = this.ports[p];
+      if (!port.pss) return;
+      port.pss = false;
+      port.model.suspended = false;
+      this.portChange(p, 4);
+    }
+    raise() {
+      if (
+        this.irqPending ||
+        (this.status & this.enable & 0x7fffffff) === 0 ||
+        !(this.enable & MIE)
+      )
+        return;
+      this.irqPending = true;
+      setTimeout(() => {
+        this.irqPending = false;
+        T.ohciIrq?.();
+        this.raise();
+      }, 0);
+    }
+    tick() {
+      if (!this.operational) return;
+      const now = this.frame();
+      try {
+        while (this.next <= now) this.doFrame(this.next++);
+      } catch (e) {
+        // (Memory that isn't there, as a controller would find it: an unrecoverable error, and it stops.)
+        this.violations.push(e.message);
+        this.control &= ~(3 << 6);
+        this.frame0 = null;
+        this.status |= UE;
+        this.raise();
+      }
+    }
+    doFrame(f) {
+      if (this.hcca === 0) return;
+      this.f = f;
+      wr32(this.hcca + 0x80, f & 0xffff);
+      if (f > 0 && (f & 0x7fff) === 0) this.status |= FNO;
+      if (this.control & PLE) {
+        let ed = rd32(this.hcca + (f % 32) * 4);
+        for (let g = 0; ed !== 0 && g < 200; g++) {
+          this.serviceEd(ed, f, true);
+          ed = ptr(rd32(ed + 12));
+        }
+      }
+      for (const [enable, filled, head] of [
+        [CLE, CLF, this.ctrlHead],
+        [BLE, BLF, this.bulkHead],
+      ]) {
+        if (!(this.control & enable) || !(this.cmd & filled)) continue;
+        this.cmd &= ~filled;
+        let found = false;
+        let ed = head;
+        for (let g = 0; ed !== 0 && g < 200; g++) {
+          if (this.serviceEd(ed, f, false)) found = true;
+          ed = ptr(rd32(ed + 12));
+        }
+        if (found) this.cmd |= filled;
+      }
+      if (this.doneHead !== 0 && !(this.status & WDH)) {
+        wr32(this.hcca + 0x84, this.doneHead);
+        this.doneHead = 0;
+        this.status |= WDH;
+      }
+      this.raise();
+    }
+    serviceEd(ed, f, periodic) {
+      const c = rd32(ed);
+      const head = rd32(ed + 8);
+      if (c & (1 << 14) || head & 1) {
+        this.ctl.delete(ed);
+        return false;
+      }
+      if (ptr(head) === ptr(rd32(ed + 4))) return false;
+      if (c & (1 << 15)) {
+        if (this.control & IE) this.serviceItds(ed, f);
+        return true;
+      }
+      for (let i = 0; i < (periodic ? 1 : 16); i++)
+        if (!this.serviceTd(ed)) break;
+      return true;
+    }
+    /** Every device that answers, through the hubs. */
+    modelAt(fa) {
+      let found = null;
+      const walk = (m) => {
+        if (m.suspended) return;
+        if (m.address === fa) found ??= m;
+        if (m instanceof HubModel)
+          for (const port of m.ports)
+            if (port.child && port.status & 2 && !(port.status & 4))
+              walk(port.child);
+      };
+      for (const port of this.ports.slice(1))
+        if (port.model && port.pes && !port.pss) walk(port.model);
+      return found;
+    }
+    retire(ed, td, cc) {
+      const flags = rd32(td);
+      wr32(td, ((flags & 0x03ffffff) | (cc << 28)) >>> 0);
+      const next = ptr(rd32(td + 8));
+      wr32(td + 8, this.doneHead);
+      this.doneHead = td;
+      const head = rd32(ed + 8);
+      const carry = flags & (2 << 24) ? (flags >>> 24) & 1 : (head >>> 1) & 1;
+      wr32(ed + 8, (next | (carry << 1) | (cc !== 0 ? 1 : 0)) >>> 0);
+    }
+    /** One transaction of the TD at the head of a general ED: whether another may follow at once. */
+    serviceTd(ed) {
+      const head = rd32(ed + 8);
+      const td = ptr(head);
+      if (head & 1 || td === ptr(rd32(ed + 4))) return false;
+      const c = rd32(ed);
+      const d = (c >>> 11) & 3;
+      const flags = rd32(td);
+      const dp = d === 1 ? 1 : d === 2 ? 2 : (flags >>> 19) & 3;
+      if (dp === 0) return this.controlTransfer(ed, td);
+      if (d === 0) {
+        // A control transfer's status stage, after its data stage ended short.
+        wr32(td + 4, 0);
+        this.retire(ed, td, 0);
+        return true;
+      }
+      const model = this.modelAt(c & 0x7f);
+      if (model === null) {
+        this.retire(ed, td, 5);
+        return false;
+      }
+      if (model.speed === "low" && !(c & (1 << 13)))
+        this.violations.push("a low speed device's ED without its S bit");
+      const mps = (c >>> 16) & 0x7ff;
+      const cbp = rd32(td + 4);
+      const left = cbp === 0 ? 0 : rd32(td + 12) - cbp + 1;
+      const tog = flags & (2 << 24) ? (flags >>> 24) & 1 : (head >>> 1) & 1;
+      const ep = ((c >>> 7) & 0xf) | (dp === 2 ? 0x80 : 0);
+      let r;
+      let n = Math.min(mps, left);
+      if (dp === 2)
+        r = model.packetIn
+          ? model.packetIn(ep, n, tog, this.f)
+          : this.asyncIn(ed, model, ep, left);
+      else
+        r = model.packetOut
+          ? model.packetOut(
+              ep,
+              n === 0 ? new Uint8Array(0) : rdBytes(cbp, n),
+              tog,
+            )
+          : "ack";
+      if (r === "nak") return false;
+      if (r === "stall") {
+        this.retire(ed, td, 4);
+        return false;
+      }
+      if (dp === 2) {
+        if (r.length > n) {
+          if (n > 0) wrBytes(cbp, r.subarray(0, n));
+          this.retire(ed, td, 8);
+          return false;
+        }
+        n = r.length;
+        if (n > 0) wrBytes(cbp, r);
+      }
+      wr32(td, ((flags & ~(3 << 24)) | ((2 | (tog ^ 1)) << 24)) >>> 0);
+      if (left - n === 0) {
+        wr32(td + 4, 0);
+        this.retire(ed, td, 0);
+        return true;
+      }
+      wr32(td + 4, cbp + n);
+      if (dp === 2 && n < mps) {
+        this.retire(ed, td, flags & (1 << 18) ? 0 : 9);
+        return false;
+      }
+      return true;
+    }
+    /** An interrupt IN endpoint of a model that answers whole transfers (hubs, HID): what comes is the next packet, whichever TD is there for it. */
+    asyncIn(ed, model, ep, len) {
+      let a = this.async.get(ed);
+      if (a === undefined) {
+        a = { data: null, error: null };
+        this.async.set(ed, a);
+        model.transfer(ep, len).then(
+          (d) => (a.data = d),
+          (e) => (a.error = e),
+        );
+        return "nak";
+      }
+      if (a.data === null && a.error === null) return "nak";
+      this.async.delete(ed);
+      return a.error !== null ? "stall" : a.data;
+    }
+    /** A control transfer: its setup, data and status TDs, handed to the device whole, then retired as they'd have gone. */
+    controlTransfer(ed, first) {
+      const job = this.ctl.get(ed);
+      if (job === undefined || job.first !== first) {
+        const sb = rdBytes(rd32(first + 4), 8);
+        const setup = {
+          requestType: sb[0],
+          request: sb[1],
+          value: sb[2] | (sb[3] << 8),
+          index: sb[4] | (sb[5] << 8),
+          length: sb[6] | (sb[7] << 8),
+        };
+        const statusDp = setup.requestType & 0x80 && setup.length > 0 ? 1 : 2;
+        const tail = ptr(rd32(ed + 4));
+        const tds = [first];
+        for (
+          let p = ptr(rd32(first + 8)), g = 0;
+          p !== tail && g < 40;
+          p = ptr(rd32(p + 8)), g++
+        ) {
+          tds.push(p);
+          if (((rd32(p) >>> 19) & 3) === statusDp) break;
+        }
+        if (tds.length < 2)
+          this.violations.push("a setup TD without a status stage");
+        const data = [];
+        for (const t of tds.slice(1, -1)) {
+          const cbp = rd32(t + 4);
+          if (cbp !== 0 && ((rd32(t) >>> 19) & 3) === 1)
+            data.push(...rdBytes(cbp, rd32(t + 12) - cbp + 1));
+        }
+        const j = { first, tds, result: null, error: null, done: false };
+        this.ctl.set(ed, j);
+        const model = this.modelAt(rd32(ed) & 0x7f);
+        if (model === null) {
+          j.error = { status: "transaction" };
+          j.done = true;
+        } else if (setup.request === 5 && setup.requestType === 0) {
+          model.address = setup.value;
+          j.result = new Uint8Array(0);
+          j.done = true;
+        } else
+          model.control(setup, Uint8Array.from(data)).then(
+            (r) => ((j.result = r ?? new Uint8Array(0)), (j.done = true)),
+            (e) => ((j.error = e), (j.done = true)),
+          );
+        return false;
+      }
+      if (!job.done) return false;
+      this.ctl.delete(ed);
+      const [setupTd, ...rest] = job.tds;
+      const status = rest.pop();
+      this.retire(ed, setupTd, 0);
+      if (job.error !== null) {
+        this.retire(
+          ed,
+          rest[0] ?? status,
+          job.error.status === "stall" ? 4 : 5,
+        );
+        return false;
+      }
+      const r = job.result;
+      let off = 0;
+      for (const t of rest) {
+        const flags = rd32(t);
+        const cbp = rd32(t + 4);
+        const len = cbp === 0 ? 0 : rd32(t + 12) - cbp + 1;
+        if (((flags >>> 19) & 3) !== 2) {
+          wr32(t + 4, 0);
+          this.retire(ed, t, 0);
+          continue;
+        }
+        const n = Math.max(0, Math.min(len, r.length - off));
+        if (n > 0) wrBytes(cbp, r.subarray(off, off + n));
+        off += n;
+        wr32(t + 4, n === len ? 0 : cbp + n);
+        const cc = n === len || flags & (1 << 18) ? 0 : 9;
+        this.retire(ed, t, cc);
+        if (cc !== 0) return false;
+      }
+      if (status !== undefined) {
+        wr32(status + 4, 0);
+        this.retire(ed, status, 0);
+      }
+      return true;
+    }
+    /** The ITD at the head of an isochronous ED, in frame f: its packet for the frame, or retired if its time went by. */
+    serviceItds(ed, f) {
+      for (let g = 0; g < 8; g++) {
+        const head = rd32(ed + 8);
+        const itd = ptr(head);
+        if (itd === ptr(rd32(ed + 4))) return;
+        const flags = rd32(itd);
+        const fc = (flags >>> 24) & 7;
+        const r = (((f & 0xffff) - (flags & 0xffff)) << 16) >> 16;
+        if (r < 0) return;
+        if (r > fc) {
+          this.retireItd(ed, itd, 8);
+          continue;
+        }
+        const bp0 = rd32(itd + 4) & ~0xfff;
+        const word = (i) => rd16(itd + 16 + 2 * i);
+        const o = word(r);
+        if (o >>> 13 !== 7 || o & 0x1000)
+          this.violations.push(`ITD offset ${o.toString(16)}`);
+        const start = bp0 + (o & 0xfff);
+        let end;
+        if (r < fc) {
+          const e = (word(r + 1) & 0x1fff) - 1;
+          if (e < 0 || e & 0x1000)
+            this.violations.push("an ITD packet ending before its page");
+          end = bp0 + e;
+        } else end = rd32(itd + 12);
+        const size = end - start + 1;
+        if (
+          size < 0 ||
+          size > 1023 ||
+          (size > 0 && end >>> 12 !== start >>> 12) ||
+          (size === 0 && start % 4096 === 0)
+        )
+          this.violations.push(
+            `an ITD packet of ${size} bytes at ${start.toString(16)}`,
+          );
+        const c = rd32(ed);
+        const model = this.modelAt(c & 0x7f);
+        const ep = (c >>> 7) & 0xf;
+        let psw = 5 << 12;
+        if (model !== null && ((c >>> 11) & 3) === 2) {
+          const d = model.isoIn(ep | 0x80, size, f);
+          const n = Math.min(d.length, size);
+          wrBytes(start, d.subarray(0, n));
+          psw = ((d.length > size ? 8 : n < size ? 9 : 0) << 12) | n;
+        } else if (model !== null) {
+          model.isoOut(ep, rdBytes(start, Math.max(0, size)), f);
+          psw = 0;
+        }
+        wr16(itd + 16 + 2 * r, psw);
+        if (r === fc) this.retireItd(ed, itd, 0);
+        return;
+      }
+    }
+    retireItd(ed, itd, cc) {
+      wr32(itd, ((rd32(itd) & 0x0fffffff) | (cc << 28)) >>> 0);
+      const next = ptr(rd32(itd + 8));
+      wr32(itd + 8, this.doneHead);
+      this.doneHead = itd;
+      wr32(ed + 8, (next | (rd32(ed + 8) & 2)) >>> 0);
+    }
+  }
+
+  /** A full speed loopback device: bulk OUT 2 into a FIFO of packets that bulk IN 1 gives back, interrupt IN 3, isochronous IN 4 and OUT 5; it checks the toggles. */
+  class LoopModel extends Model {
+    constructor(o = {}) {
+      super({
+        speed: "full",
+        product: "Loop",
+        vid: 0x1234,
+        pid: 0x4c50,
+        ...o,
+        config: {
+          interfaces: [
+            {
+              number: 0,
+              cls: 0xff,
+              endpoints: [
+                { addr: 0x81, type: 2, mps: 64 },
+                { addr: 0x02, type: 2, mps: 64 },
+                { addr: 0x83, type: 3, mps: 8, interval: 8 },
+                { addr: 0x84, type: 1, mps: 1000, interval: 1 },
+                { addr: 0x05, type: 1, mps: 1000, interval: 1 },
+              ],
+            },
+          ],
+        },
+      });
+      this.fifo = [];
+      this.intr = [];
+      this.intrPolls = [];
+      this.toggles = new Map();
+      this.mismatches = 0;
+      this.stalls = new Set();
+      this.isoIns = [];
+      this.isoOuts = [];
+      this.isoShort = 0;
+      this.vendor = new Uint8Array(0);
+    }
+    reset() {
+      super.reset();
+      this.address = 0;
+    }
+    async control(s, data) {
+      if (s.request === 1 && (s.requestType & 0x1f) === 2 && s.value === 0) {
+        this.toggles.set(s.index, 0);
+        this.stalls.delete(s.index);
+      }
+      if (s.request === 9) this.toggles.clear();
+      return super.control(s, data);
+    }
+    async classRequest(s, data) {
+      if ((s.requestType & 0x60) !== 0x40) throw stall();
+      if (s.request === 1) {
+        this.vendor = Uint8Array.from(data);
+        return new Uint8Array(0);
+      }
+      if (s.request === 2) return this.vendor.slice(0, s.length);
+      throw stall();
+    }
+    sync(ep, tog) {
+      const t = this.toggles.get(ep) ?? 0;
+      if (t !== tog) this.mismatches++;
+      this.toggles.set(ep, t ^ 1);
+    }
+    /** Bytes for IN 1, as packets of up to 64. */
+    push(b) {
+      for (let i = 0; i < b.length; i += 64) this.fifo.push(b.slice(i, i + 64));
+    }
+    packetIn(ep, max, tog, frame) {
+      if (this.stalls.has(ep)) return "stall";
+      if (ep === 0x83) this.intrPolls.push(frame);
+      const q = ep === 0x83 ? this.intr : this.fifo;
+      if (q.length === 0) return "nak";
+      this.sync(ep, tog);
+      return q.shift();
+    }
+    packetOut(ep, d, tog) {
+      if (this.stalls.has(ep)) return "stall";
+      this.sync(ep, tog);
+      this.fifo.push(d);
+      return "ack";
+    }
+    isoIn(ep, max, frame) {
+      this.isoIns.push(frame);
+      return new Uint8Array(Math.min(this.isoShort || max, max)).fill(
+        frame & 0xff,
+      );
+    }
+    isoOut(ep, d, frame) {
+      this.isoOuts.push({ frame, data: d });
+    }
+  }
+  /** A model of the harness's whose port resets put it back at address 0. */
+  const onBus = (m) => {
+    const reset = m.reset.bind(m);
+    m.reset = () => {
+      reset();
+      m.address = 0;
+    };
+    return m;
+  };
+  const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+  const joined = (parts) => Uint8Array.from(parts.flatMap((p) => [...p]));
+  const fails = (p) =>
+    p.then(
+      () => "ok",
+      (e) => e.status ?? String(e),
+    );
+  /** Until device `name` is there (if one's given), then nothing's said for 600 ms. */
+  async function quiet(name) {
+    if (name !== undefined) await until(() => ohciDevice(name) !== null, 5000);
+    for (let i = 0, still = 0; still < 3 && i < 60; i++) {
+      const said = T.log.length;
+      await sleep(200);
+      still = T.log.length === said ? still + 1 : 0;
+    }
+  }
+  const ohciDevice = (name) =>
+    o.usbDevices().find((d) => d.name === name) ?? null;
+
+  const from = T.log.length;
+  const said = (re) => T.log.slice(from).some((l) => re.test(l));
+  for (const d of [o.hubDriver, o.hidDriver]) o.registerDriver(d);
+  o.bindDrivers();
+  const sim = new FakeOhci(3, { smm: true });
+  const node = o.addDevice(o.root, new o.Device("pci", "00:04.0", "fake OHCI"));
+  node.memBar = () => sim;
+  node.pciEnable = () => {};
+  node.pci = { vendorId: 0x106b, deviceId: 0x003f };
+  const ohci = new o.Ohci(node);
+  await ohci.bringUp();
+  check(
+    "OHCI: SMM is asked to let go (an ownership change), and does",
+    sim.handedOff && (sim.control & IR) === 0,
+  );
+  check(
+    "OHCI: reset and made operational, with the frame interval, the periodic start and its ports powered",
+    sim.resets === 1 &&
+      sim.operational &&
+      (sim.fmInterval & 0x3fff) === 11999 &&
+      ((sim.fmInterval >>> 16) & 0x7fff) ===
+        Math.floor(((11999 - 210) * 6) / 7) &&
+      sim.periodicStart === 10799 &&
+      sim.ports.slice(1).every((p) => p.pps),
+    sim.fmInterval.toString(16),
+  );
+  check(
+    "OHCI: what it says of itself",
+    said(/^ohci 00:04\.0: OHCI 1\.0, 3 ports, powered per port, INTx$/),
+  );
+
+  // Enumeration, bulk, short packets, queues.
+  const loop = new LoopModel();
+  sim.plug(1, loop);
+  await quiet("1-1");
+  const d = ohciDevice("1-1");
+  check(
+    "OHCI: a full speed device on a root port, enumerated (address 1, configured)",
+    d !== null &&
+      d.speed === "full" &&
+      d.address === 1 &&
+      loop.address === 1 &&
+      loop.config === 1,
+    d?.describe(),
+  );
+  const data = Uint8Array.from({ length: 10000 }, (_, i) => (i * 7 + 3) & 0xff);
+  await d.transfer(0x02, data);
+  check(
+    "OHCI: bulk OUT of 10000 bytes in three TDs: 157 packets, in order, toggles kept",
+    loop.fifo.length === 157 &&
+      same(joined(loop.fifo), data) &&
+      loop.mismatches === 0,
+    `${loop.fifo.length} packets, ${loop.mismatches} toggle mismatches`,
+  );
+  const back = await d.transfer(0x81, 10000);
+  check(
+    "OHCI: bulk IN of them, the last TD's short packet rounding",
+    same(back, data) && loop.fifo.length === 0 && loop.mismatches === 0,
+    `${back.length} bytes`,
+  );
+  loop.push(Uint8Array.from({ length: 100 }, (_, i) => i));
+  loop.push(Uint8Array.from({ length: 64 }, () => 0xaa));
+  const [short, after] = await Promise.all([
+    d.transfer(0x81, 8192),
+    d.transfer(0x81, 64),
+  ]);
+  check(
+    "OHCI: a short packet in a TD that doesn't round ends its transfer (the rest passed over), and the next one queued goes on",
+    short.length === 100 &&
+      short[99] === 99 &&
+      after.length === 64 &&
+      after[0] === 0xaa &&
+      loop.mismatches === 0,
+    `${short.length}, ${after.length}`,
+  );
+  loop.push(Uint8Array.of(1, 2, 3));
+  const notOk = await fails(d.transfer(0x81, 64, { shortNotOk: true }));
+  loop.push(Uint8Array.of(4, 5));
+  const then = await d.transfer(0x81, 64);
+  check(
+    "OHCI: shortNotOk fails a short transfer, and the endpoint isn't halted by it",
+    notOk === "short" && same(then, [4, 5]),
+    notOk,
+  );
+  await Promise.all(
+    [1, 2, 3, 4, 5].map((n) => d.transfer(0x02, Uint8Array.of(n, n))),
+  );
+  check(
+    "OHCI: five transfers queued at once go in order",
+    loop.fifo.map((p) => p[0]).join() === "1,2,3,4,5",
+    loop.fifo.map((p) => p[0]).join(),
+  );
+  loop.fifo.length = 0;
+  await d.transfer(0x02, new Uint8Array(128), { zeroPacket: true });
+  check(
+    "OHCI: a whole number of packets, then a zero-length one",
+    loop.fifo.length === 3 && loop.fifo[2].length === 0,
+    loop.fifo.map((p) => p.length).join(),
+  );
+  loop.fifo.length = 0;
+
+  // Stalls, calling off, timeouts.
+  loop.stalls.add(0x81);
+  const s1 = fails(d.transfer(0x81, 64));
+  const s2 = d.transfer(0x81, 64).then(
+    () => "ok",
+    (e) => `${e.status}: ${e.message}`,
+  );
+  const [r1, r2] = await Promise.all([s1, s2]);
+  const r3 = await fails(d.transfer(0x81, 64));
+  check(
+    "OHCI: a stall halts the endpoint: it fails, what was queued after it fails too, and so does what comes until it's cleared",
+    r1 === "stall" && r2 === "stall: stall, before it" && r3 === "stall",
+    `${r1}; ${r2}; ${r3}`,
+  );
+  await d.clearHalt(0x81);
+  loop.push(Uint8Array.of(9));
+  const cleared = await d.transfer(0x81, 64);
+  check(
+    "OHCI: cleared, it goes on from DATA0",
+    same(cleared, [9]) && loop.mismatches === 0,
+    `${loop.mismatches} toggle mismatches`,
+  );
+  const pending = fails(d.transfer(0x81, 64));
+  await sleep(30);
+  await d.cancel(0x81);
+  const cancelled = await pending;
+  loop.push(Uint8Array.of(7, 7));
+  const afterCancel = await d.transfer(0x81, 64);
+  check(
+    "OHCI: a transfer called off (its ED skipped, its TDs taken off) fails, and the endpoint goes on",
+    cancelled === "cancelled" &&
+      same(afterCancel, [7, 7]) &&
+      loop.mismatches === 0,
+    cancelled,
+  );
+  loop.push(new Uint8Array(192));
+  const partial = fails(d.transfer(0x81, 8192));
+  await until(() => loop.fifo.length === 0, 1000);
+  await sleep(20);
+  await d.cancel(0x81);
+  const partialWhy = await partial;
+  loop.push(Uint8Array.of(1));
+  await d.transfer(0x81, 64);
+  check(
+    "OHCI: one called off part way through a TD: the toggle it had reached is kept",
+    partialWhy === "cancelled" && loop.mismatches === 0,
+    `${partialWhy}, ${loop.mismatches} toggle mismatches`,
+  );
+  const late = await fails(d.transfer(0x81, 64, { ms: 50 }));
+  loop.push(Uint8Array.of(2));
+  const afterLate = await d.transfer(0x81, 64);
+  check(
+    "OHCI: a timeout, then the endpoint goes on",
+    late === "timeout" && same(afterLate, [2]),
+    late,
+  );
+
+  // The interrupt tree, control transfers.
+  loop.intrPolls.length = 0;
+  const intr = d.transfer(0x83, 8);
+  await sleep(120);
+  loop.intr.push(Uint8Array.of(5, 6));
+  const report = await intr;
+  const gaps = loop.intrPolls.slice(1).map((f, i) => f - loop.intrPolls[i]);
+  check(
+    "OHCI: an interrupt endpoint (bInterval 8) is polled every 8 frames, from the HCCA's tree",
+    same(report, [5, 6]) && gaps.length >= 5 && gaps.every((g) => g === 8),
+    gaps.join(),
+  );
+  const cfg = await d.getDescriptor(2, 0, 5000);
+  check(
+    "OHCI: a control transfer that comes short in its first data TD goes on to its status stage",
+    same(cfg, loop.configs[0]),
+    `${cfg.length} bytes`,
+  );
+  const bad = await fails(d.getDescriptor(0x42, 0, 10));
+  const good = await d.getDescriptor(1, 0, 18);
+  check(
+    "OHCI: a stalled control transfer fails, and the default pipe goes on",
+    bad === "stall" && good.length === 18,
+    bad,
+  );
+  await d.controlOut(0x40, 1, 0, 0, Uint8Array.of(1, 2, 3, 4, 5));
+  const echo = await d.controlIn(0x40, 2, 0, 0, 64);
+  check(
+    "OHCI: control OUT with a data stage, and IN",
+    same(echo, [1, 2, 3, 4, 5]),
+  );
+
+  // Isochronous transfers.
+  const now = d.frameNumber();
+  const isoIn = await d.isochronous(0x84, Array(20).fill(1000));
+  check(
+    "OHCI: isochronous IN, 20 packets of 1000 bytes in ITDs of up to 8 frames (none across a page): a packet a frame, in order",
+    isoIn.packets.length === 20 &&
+      isoIn.startFrame > now &&
+      isoIn.packets.every(
+        (p, k) =>
+          p.status === "ok" &&
+          p.data.length === 1000 &&
+          p.data.every((b) => b === ((isoIn.startFrame + k) & 0xff)),
+      ),
+    `${isoIn.startFrame} from ${now}: ${isoIn.packets.map((p) => p.status).join()}`,
+  );
+  const outs = Array.from({ length: 12 }, (_, k) =>
+    Uint8Array.from({ length: 999 }, (_, i) => (k * 3 + i) & 0xff),
+  );
+  loop.isoOuts.length = 0;
+  const isoOut = await d.isochronous(0x05, outs);
+  check(
+    "OHCI: isochronous OUT, 12 packets, each in its frame",
+    loop.isoOuts.length === 12 &&
+      loop.isoOuts.every(
+        (x, k) => x.frame === isoOut.startFrame + k && same(x.data, outs[k]),
+      ) &&
+      isoOut.packets.every((p) => p.status === "ok"),
+    loop.isoOuts.map((x) => `${x.frame}:${x.data.length}`).join(),
+  );
+  const [a1, a2] = await Promise.all([
+    d.isochronous(0x84, [100, 100, 100]),
+    d.isochronous(0x84, [100, 100]),
+  ]);
+  check(
+    "OHCI: isochronous transfers as soon as possible go back to back",
+    a2.startFrame === a1.startFrame + 3,
+    `${a1.startFrame}, ${a2.startFrame}`,
+  );
+  loop.isoShort = 40;
+  const shortIso = await d.isochronous(0x84, [100, 0, 100]);
+  loop.isoShort = 0;
+  check(
+    "OHCI: short isochronous packets, and a zero-length one",
+    shortIso.packets.map((p) => `${p.status}:${p.data.length}`).join() ===
+      "ok:40,ok:0,ok:40",
+    shortIso.packets.map((p) => `${p.status}:${p.data.length}`).join(),
+  );
+  const missed = await fails(
+    d.isochronous(0x84, [10], { startFrame: d.frameNumber() - 5 }),
+  );
+  check(
+    "OHCI: an isochronous transfer for a frame gone by isn't queued",
+    missed === "missed",
+    missed,
+  );
+
+  // Endpoints dropped and added again.
+  const dropped = fails(d.transfer(0x81, 64));
+  await sleep(20);
+  await d.chooseConfiguration(0);
+  await d.chooseConfiguration(1);
+  const droppedWhy = await dropped;
+  loop.push(Uint8Array.of(3, 3, 3));
+  const readded = await d.transfer(0x81, 64);
+  check(
+    "OHCI: a configuration's endpoints dropped (what was in flight fails) and added again",
+    droppedWhy === "cancelled" &&
+      same(readded, [3, 3, 3]) &&
+      loop.mismatches === 0,
+    droppedWhy,
+  );
+
+  // A full speed hub, a low speed keyboard behind it, the HID driver.
+  const hub = onBus(
+    new HubModel({
+      speed: "full",
+      ports: 2,
+      product: "FS Hub",
+      selfPowered: true,
+    }),
+  );
+  const kbd = onBus(
+    new HidModel({
+      speed: "low",
+      product: "LS Keyboard",
+      boot: 1,
+      report: bootKeyboard(),
+    }),
+  );
+  hub.plug(1, kbd);
+  sim.plug(2, hub);
+  await quiet("1-2.1");
+  const kd = ohciDevice("1-2.1");
+  check(
+    "OHCI: a full speed hub, and a low speed keyboard behind it, enumerated and bound",
+    (ohciDevice("1-2")?.downstream ?? null) !== null &&
+      kd?.speed === "low" &&
+      kd.node?.children.some((c) => c.driver !== null) === true,
+    kd?.describe(),
+  );
+  T.input.length = 0;
+  kbd.send(0, 0, 4, 0, 0, 0, 0, 0);
+  kbd.send(0, 0, 0, 0, 0, 0, 0, 0);
+  await until(() => keyEvents().length >= 2, 2000);
+  check(
+    "OHCI: its keys come through",
+    keyEvents().join(" ") === "KeyA+ KeyA-",
+    keyEvents().join(" "),
+  );
+
+  // Suspend, resume, remote wakeup.
+  await until(() => sim.ports[1].pss, 6000);
+  check(
+    "OHCI: an idle device's port is suspended",
+    sim.ports[1].pss && sim.ports[1].suspends > 0,
+  );
+  loop.push(Uint8Array.of(8));
+  const woken = await d.transfer(0x81, 64);
+  check(
+    "OHCI: and resumed when it's used",
+    same(woken, [8]) && !sim.ports[1].pss,
+  );
+  await until(() => sim.ports[1].pss, 6000);
+  const asleep = T.log.length;
+  sim.wake(1);
+  const woke = () => T.log.slice(asleep).some((l) => l === "usb 1-1: woke up");
+  await until(woke, 1000);
+  check("OHCI: a device that wakes itself up", woke() && !d.suspended);
+
+  // Unplugged with a transfer in flight; plugged in again.
+  const inFlight = fails(d.transfer(0x81, 64));
+  await sleep(20);
+  sim.unplug(1);
+  const goneWhy = await inFlight;
+  await until(() => ohciDevice("1-1") === null, 2000);
+  // (Gone, or not answering: its port went first.)
+  check(
+    "OHCI: unplugged, what's in flight fails",
+    (goneWhy === "gone" || goneWhy === "transaction") &&
+      ohciDevice("1-1") === null,
+    goneWhy,
+  );
+  const loop2 = new LoopModel({ product: "Loop 2" });
+  sim.plug(1, loop2);
+  await quiet("1-1");
+  const d2 = ohciDevice("1-1");
+  loop2.push(Uint8Array.of(6));
+  const again = d2 === null ? new Uint8Array(0) : await d2.transfer(0x81, 64);
+  check(
+    "OHCI: plugged in again, it gets its address back",
+    d2 !== null &&
+      d2.product === "Loop 2" &&
+      d2.address === 1 &&
+      same(again, [6]),
+    d2?.describe(),
+  );
+
+  // An unrecoverable error: started again, and what's on it enumerated anew.
+  sim.status |= UE;
+  sim.raise();
+  await until(
+    () => said(/^ohci 00:04\.0: unrecoverable error: starting it again$/),
+    2000,
+  );
+  await until(
+    () => ohciDevice("1-1") !== d2 && ohciDevice("1-1") !== null,
+    5000,
+  );
+  await quiet("1-2.1");
+  const d3 = ohciDevice("1-1");
+  loop2.push(Uint8Array.of(4));
+  const restarted =
+    d3 === null ? new Uint8Array(0) : await d3.transfer(0x81, 64);
+  check(
+    "OHCI: an unrecoverable error: it's reset and started again, its devices enumerated anew",
+    sim.resets === 2 &&
+      d3 !== null &&
+      d3 !== d2 &&
+      same(restarted, [4]) &&
+      ohciDevice("1-2.1") !== null,
+    `${sim.resets} resets`,
+  );
+  check(
+    "OHCI: nothing done the controller couldn't take",
+    sim.violations.length === 0,
+    sim.violations.slice(0, 5).join("; "),
+  );
+  ohci.stop();
+  clearInterval(sim.timer);
 }
 
 console.log(`${checks - failures} of ${checks} checks passed`);
