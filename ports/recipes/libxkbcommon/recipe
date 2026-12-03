@@ -1,11 +1,11 @@
 #! /bin/sh
 
 version=1.13.2
-revision=2
+revision=3
 git_url="https://github.com/xkbcommon/libxkbcommon.git"
 commit=d1442aaa6b635551182e83c3b55037f4c118c962
 hostdeps="gcc pkg-config"
-deps="core-libs xkeyboard-config"
+deps="core-libs libxml2 xkeyboard-config"
 
 configure() {
     meson_configure \
@@ -13,7 +13,7 @@ configure() {
         -Dxkb-config-versioned-extensions-path="$prefix"/share/xkeyboard-config-2.d \
         -Dxkb-config-unversioned-extensions-path="$prefix"/share/xkeyboard-config.d \
         -Denable-x11=false \
-        -Denable-xkbregistry=false \
+        -Denable-xkbregistry=true \
         -Denable-tools=false \
         -Denable-wayland=false
 }

@@ -71,6 +71,15 @@ int main(int argc, char **argv) {
   wait_for(child);
   show("fault", waited.si_code == CLD_DUMPED ? waited.si_status : -1);
 
+  // A thread of another process's (its first, whose number is the process's), as kill allows.
+  child = fork();
+  if (child == 0)
+    for (;;) sys(yield);
+  show("not its thread", sys(thread_kill, child, getpid(), SIGTERM) == -ESRCH);
+  show("its thread", sys(thread_kill, child, child, SIGTERM));
+  wait_for(child);
+  show("killed", waited.si_code == CLD_KILLED ? waited.si_status : -1);
+
   child = fork();
   if (child == 0) {
     char *args[] = {"process", "new program", 0}, *env[] = {0};

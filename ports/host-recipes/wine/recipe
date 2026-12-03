@@ -1,0 +1,29 @@
+#! /bin/sh
+
+# Wine's tools (winebuild, widl, wrc, sfnt2fon and the rest), which its build
+# for the system runs (--with-wine-tools): only those are built here.
+from_source=wine
+revision=1
+imagedeps="build-essential flex bison libfreetype-dev pkg-config"
+
+configure() {
+        CFLAGS="$HOST_CFLAGS" \
+        CXXFLAGS="$HOST_CXXFLAGS" \
+        LDFLAGS="$HOST_LDFLAGS" \
+    "${source_dir}"/configure \
+        --prefix="${prefix}" \
+        --enable-win64 \
+        --without-mingw \
+        --without-x \
+        --without-wayland \
+        --disable-tests
+}
+
+build() {
+    make -j${parallelism} __tooldeps__
+}
+
+package() {
+    # (What's built stays in the build, where the system's build uses it.)
+    :
+}

@@ -1,0 +1,68 @@
+#! /bin/sh
+
+version=11.23
+revision=1
+tarball_url="https://dl.winehq.org/wine/source/11.x/wine-${version}.tar.xz"
+tarball_blake2b="1f54ea33041bc5ecd661543c5a6784a3b46a565d2d9879d7dd829c8931b7238d2aa6c2fbe316893382450926869dc3954bb5a84712766b641280fef7491e289c"
+imagedeps="build-essential flex bison mingw-w64 libfreetype6"
+hostdeps="gcc pkg-config wayland wine"
+deps="core-libs fontconfig freetype2 libglvnd libxkbcommon mesa oss wayland"
+
+prepare() {
+    autotools_recursive_regen
+}
+
+# Windows' programs, 64-bit and 32-bit ones (WoW64: 32-bit code in a 64-bit
+# process), their code built by MinGW; windows are Wayland's, sound is OSS's,
+# OpenGL is EGL's.
+configure() {
+    # (Windows' code without its debugging information, which would more than
+    # double what's installed: what's ELF is stripped as any port's.)
+    CROSSCFLAGS="-O2" \
+    autotools_configure \
+        --enable-archs=i386,x86_64 \
+        --with-wine-tools="${build_dir}/host-builds/wine" \
+        --with-mingw \
+        --disable-win16 \
+        --with-wayland \
+        --with-oss \
+        --with-freetype \
+        --with-fontconfig \
+        --with-opengl \
+        --without-x \
+        --without-alsa \
+        --without-capi \
+        --without-coreaudio \
+        --without-cups \
+        --without-dbus \
+        --without-ffmpeg \
+        --without-gettext \
+        --without-gnutls \
+        --without-gphoto \
+        --without-gssapi \
+        --without-gstreamer \
+        --without-inotify \
+        --without-krb5 \
+        --without-netapi \
+        --without-opencl \
+        --without-pcap \
+        --without-pcsclite \
+        --without-pulse \
+        --without-sane \
+        --without-sdl \
+        --without-udev \
+        --without-unwind \
+        --without-usb \
+        --without-v4l2 \
+        --without-vulkan
+}
+
+build() {
+    make -j${parallelism}
+}
+
+package() {
+    DESTDIR="${dest_dir}" make install
+
+    post_package_strip
+}

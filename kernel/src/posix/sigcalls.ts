@@ -75,8 +75,9 @@ export function signalCalls(k: Kernel): void {
       const n = k.threads.get(int(c, 1));
       const sig = int(c, 2);
       check(sig);
-      if (n === undefined || n.proc !== t.proc || t.proc.pid !== int(c, 0))
-        fail(E.ESRCH);
+      if (n === undefined || n.proc.pid !== int(c, 0)) fail(E.ESRCH);
+      // (Another process's, too, as kill allows: Wine's server suspends threads so.)
+      if (!may(t.proc, n.proc, sig)) fail(E.EPERM);
       if (sig !== 0) n.proc.signalThread(n, from(t, sig, SI.SI_TKILL));
       return 0;
     },

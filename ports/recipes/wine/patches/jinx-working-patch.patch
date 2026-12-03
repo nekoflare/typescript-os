@@ -1,0 +1,811 @@
+diff --git wine-clean/configure wine-workdir/configure
+index 2e2be05..18d8ac5 100755
+--- wine-clean/configure
++++ wine-workdir/configure
+@@ -16993,7 +16993,11 @@ This is an error since --with-wayland was requested." "$LINENO" 5 ;;
+ esac
+ enable_winewayland_drv=${enable_winewayland_drv:-no}
+ fi
+-if test "$ac_cv_header_linux_input_h" = "no"
++case $host_os in
++  tsos*) wayland_input_h=yes ;;
++  *) wayland_input_h=$ac_cv_header_linux_input_h ;;
++esac
++if test "$wayland_input_h" = "no"
+ then :
+   case "x$with_wayland" in
+   x)   as_fn_append wine_notices "|linux/input.h not found, the Wayland driver won't be supported." ;;
+diff --git wine-clean/configure.ac wine-workdir/configure.ac
+index 6f05453..c48f62c 100644
+--- wine-clean/configure.ac
++++ wine-workdir/configure.ac
+@@ -1486,7 +1486,12 @@ WINE_NOTICE_WITH(wayland, [test -z "$XKBCOMMON_LIBS"],
+ WINE_NOTICE_WITH(wayland, [test -z "$XKBREGISTRY_LIBS"],
+                  [libxkbregistry ${notice_platform}development files not found, the Wayland driver won't be supported.],
+                  [enable_winewayland_drv])
+-WINE_NOTICE_WITH(wayland, [test "$ac_cv_header_linux_input_h" = "no"],
++dnl (TypeScriptOS has the codes of keys and buttons in the driver: tsos_input.h.)
++case $host_os in
++  tsos*) wayland_input_h=yes ;;
++  *) wayland_input_h=$ac_cv_header_linux_input_h ;;
++esac
++WINE_NOTICE_WITH(wayland, [test "$wayland_input_h" = "no"],
+                  [linux/input.h not found, the Wayland driver won't be supported.],
+                  [enable_winewayland_drv])
+ 
+diff --git wine-clean/dlls/nsiproxy.sys/ndis.c wine-workdir/dlls/nsiproxy.sys/ndis.c
+index 5dde172..c32f86e 100644
+--- wine-clean/dlls/nsiproxy.sys/ndis.c
++++ wine-workdir/dlls/nsiproxy.sys/ndis.c
+@@ -125,7 +125,42 @@ static struct if_entry *find_entry_from_luid( const NET_LUID *luid )
+     return NULL;
+ }
+ 
+-#if defined (SIOCGIFHWADDR) && defined (HAVE_STRUCT_IFREQ_IFR_HWADDR)
++#ifdef __tsos__
++#include <tsos/system.h>
++
++/* What the system says of the interface called name; FALSE if it has none so called. */
++static BOOL tsos_interface( const char *name, struct tsos_interface *iface )
++{
++    struct tsos_interface all[32];
++    int i, count = tsos_get_interfaces( all, ARRAY_SIZE(all) );
++
++    for (i = 0; i < count && i < ARRAY_SIZE(all); i++)
++    {
++        if (strcmp( all[i].name, name )) continue;
++        *iface = all[i];
++        return TRUE;
++    }
++    return FALSE;
++}
++
++static NTSTATUS if_get_physical( const char *name, UINT *type, IF_PHYSICAL_ADDRESS *phys_addr )
++{
++    struct tsos_interface iface;
++
++    *type = MIB_IF_TYPE_OTHER;
++    memset( phys_addr, 0, sizeof(*phys_addr) );
++    if (!tsos_interface( name, &iface )) return STATUS_DEVICE_DATA_ERROR;
++    if (iface.flags & IFF_LOOPBACK) *type = MIB_IF_TYPE_LOOPBACK;
++    else
++    {
++        *type = MIB_IF_TYPE_ETHERNET;
++        phys_addr->Length = 6;
++        memcpy( phys_addr->Address, iface.mac, 6 );
++    }
++    return STATUS_SUCCESS;
++}
++
++#elif defined (SIOCGIFHWADDR) && defined (HAVE_STRUCT_IFREQ_IFR_HWADDR)
+ static NTSTATUS if_get_physical( const char *name, UINT *type, IF_PHYSICAL_ADDRESS *phys_addr )
+ {
+     int fd, size, i;
+@@ -336,6 +371,28 @@ static void if_counted_string_init( IF_COUNTED_STRING *str, const WCHAR *value )
+     memset( (char *)str->String + str->Length, 0, sizeof(str->String) - str->Length );
+ }
+ 
++#ifdef __tsos__
++static void ifinfo_fill_dynamic( struct if_entry *entry, struct nsi_ndis_ifinfo_dynamic *data )
++{
++    struct tsos_interface iface;
++
++    memset( data, 0, sizeof(*data) );
++    if (!tsos_interface( entry->if_unix_name, &iface ))
++    {
++        data->oper_status = IfOperStatusUnknown;
++        return;
++    }
++    data->oper_status = iface.flags & IFF_UP ? IfOperStatusUp : IfOperStatusDown;
++    data->media_conn_state = MediaConnectStateConnected;
++    data->mtu = iface.mtu;
++    data->in_octets = iface.rx_bytes;
++    data->in_ucast_pkts = iface.rx_packets;
++    data->out_octets = iface.tx_bytes;
++    data->out_ucast_pkts = iface.tx_packets;
++    /* Some applications check for link speed >= 1000000 */
++    data->rcv_speed = data->xmit_speed = 1000000;
++}
++#else
+ static void ifinfo_fill_dynamic( struct if_entry *entry, struct nsi_ndis_ifinfo_dynamic *data )
+ {
+     int fd, name_len = strlen( entry->if_unix_name );
+@@ -456,6 +513,7 @@ static void ifinfo_fill_dynamic( struct if_entry *entry, struct nsi_ndis_ifinfo_
+     }
+ #endif
+ }
++#endif /* __tsos__ */
+ 
+ static void ifinfo_fill_entry( struct if_entry *entry, NET_LUID *key, struct nsi_ndis_ifinfo_rw *rw,
+                                struct nsi_ndis_ifinfo_dynamic *dyn, struct nsi_ndis_ifinfo_static *stat )
+diff --git wine-clean/dlls/ntdll/unix/server.c wine-workdir/dlls/ntdll/unix/server.c
+index 1215677..9a2a696 100644
+--- wine-clean/dlls/ntdll/unix/server.c
++++ wine-workdir/dlls/ntdll/unix/server.c
+@@ -1540,6 +1540,8 @@ static int get_unix_tid(void)
+     ret = lwpid;
+ #elif defined(__DragonFly__)
+     ret = lwp_gettid();
++#elif defined(__tsos__)
++    ret = gettid();
+ #endif
+     return ret;
+ }
+diff --git wine-clean/dlls/ntdll/unix/signal_x86_64.c wine-workdir/dlls/ntdll/unix/signal_x86_64.c
+index adfab3b..8ea048b 100644
+--- wine-clean/dlls/ntdll/unix/signal_x86_64.c
++++ wine-workdir/dlls/ntdll/unix/signal_x86_64.c
+@@ -235,6 +235,40 @@ __ASM_GLOBAL_FUNC( modify_ldt,
+ #define FPU_sig(context)     ((void *)((context)->uc_mcontext.mc_fpstate))
+ #define XState_sig(context)  NULL
+ 
++#elif defined(__tsos__)
++
++#include <machine/segments.h>
++
++#define RAX_sig(context)     ((context)->uc_mcontext.__gregs[0])
++#define RCX_sig(context)     ((context)->uc_mcontext.__gregs[1])
++#define RDX_sig(context)     ((context)->uc_mcontext.__gregs[2])
++#define RBX_sig(context)     ((context)->uc_mcontext.__gregs[3])
++#define RSP_sig(context)     ((context)->uc_mcontext.__gregs[4])
++#define RBP_sig(context)     ((context)->uc_mcontext.__gregs[5])
++#define RSI_sig(context)     ((context)->uc_mcontext.__gregs[6])
++#define RDI_sig(context)     ((context)->uc_mcontext.__gregs[7])
++#define R8_sig(context)      ((context)->uc_mcontext.__gregs[8])
++#define R9_sig(context)      ((context)->uc_mcontext.__gregs[9])
++#define R10_sig(context)     ((context)->uc_mcontext.__gregs[10])
++#define R11_sig(context)     ((context)->uc_mcontext.__gregs[11])
++#define R12_sig(context)     ((context)->uc_mcontext.__gregs[12])
++#define R13_sig(context)     ((context)->uc_mcontext.__gregs[13])
++#define R14_sig(context)     ((context)->uc_mcontext.__gregs[14])
++#define R15_sig(context)     ((context)->uc_mcontext.__gregs[15])
++#define RIP_sig(context)     ((context)->uc_mcontext.__pc)
++#define EFL_sig(context)     ((context)->uc_mcontext.__flags)
++#define CS_sig(context)      ((context)->uc_mcontext.__cs)
++#define SS_sig(context)      ((context)->uc_mcontext.__ss)
++#define DS_sig(context)      ((context)->uc_mcontext.__ds)
++#define ES_sig(context)      ((context)->uc_mcontext.__es)
++#define FS_sig(context)      ((context)->uc_mcontext.__fs)
++#define GS_sig(context)      ((context)->uc_mcontext.__gs)
++#define TRAP_sig(context)    ((context)->uc_mcontext.__trapno)
++#define ERROR_sig(context)   ((context)->uc_mcontext.__err)
++/* An XSAVE area in its standard format: its header follows the legacy area.  */
++#define FPU_sig(context)     ((void *)((context)->uc_mcontext.__fpregs))
++#define XState_sig(fpu)      ((XSAVE_AREA_HEADER *)((XMM_SAVE_AREA32 *)(fpu) + 1))
++
+ #elif defined(__NetBSD__)
+ 
+ #define RAX_sig(context)    ((context)->uc_mcontext.__gregs[_REG_RAX])
+@@ -1635,7 +1669,7 @@ __ASM_GLOBAL_FUNC( call_user_mode_callback,
+                    "1:\tmovq %rdi,%rsp\n\t"    /* user_rsp */
+                    "movq 0x98(%r14),%rbp\n\t"  /* prev_frame->rbp */
+                    "ldmxcsr 0xd8(%r14)\n\t"    /* prev_frame->xsave.MxCsr */
+-#if defined(__linux__) || defined(__FreeBSD__)
++#if defined(__linux__) || defined(__FreeBSD__) || defined(__tsos__)
+                    "movb $1,0x340(%r13)\n\t"   /* amd64_thread_data()->syscall_dispatch */
+                    "movw 0x338(%r13),%ax\n"    /* amd64_thread_data()->fs */
+                    "testw %ax,%ax\n\t"
+@@ -2197,7 +2231,7 @@ static inline BOOL check_invalid_gsbase( struct thread_data *data, ucontext_t *u
+         __asm__("rdgsbase %0" : "=r" (cur_gsbase));
+     else
+         arch_prctl( ARCH_GET_GS, &cur_gsbase );
+-#elif defined(__FreeBSD__) || defined(__FreeBSD_kernel__)
++#elif defined(__FreeBSD__) || defined(__FreeBSD_kernel__) || defined(__tsos__)
+     amd64_get_gsbase( (void**)&cur_gsbase );
+ #elif defined(__NetBSD__)
+     sysarch( X86_64_GET_GSBASE, &cur_gsbase );
+@@ -2258,7 +2292,7 @@ static inline BOOL check_invalid_gsbase( struct thread_data *data, ucontext_t *u
+ 
+ #ifdef __linux__
+     arch_prctl( ARCH_SET_GS, data->teb );
+-#elif defined(__FreeBSD__) || defined(__FreeBSD_kernel__)
++#elif defined(__FreeBSD__) || defined(__FreeBSD_kernel__) || defined(__tsos__)
+     amd64_set_gsbase( data->teb );
+ #elif defined(__NetBSD__)
+     sysarch( X86_64_SET_GSBASE, &data->teb );
+@@ -2654,7 +2688,7 @@ void ldt_set_entry( WORD sel, LDT_ENTRY entry )
+     if ((ret = modify_ldt( &ldt_info ))) ERR( "modify_ldt failed %d\n", ret );
+ #elif defined(__APPLE__)
+     if (i386_set_ldt(sel >> 3, (union ldt_entry *)&entry, 1) < 0) perror("i386_set_ldt");
+-#elif defined(__FreeBSD__)
++#elif defined(__FreeBSD__) || defined(__tsos__)
+     struct i386_ldt_args p;
+     p.start = sel >> 3;
+     p.descs = (struct user_segment_descriptor *)&entry;
+@@ -2806,7 +2840,7 @@ void signal_init_process( TEB *teb )
+         fs32_sel = alloc_fs_sel( -1, wow_teb );
+ #elif defined(__APPLE__)
+         cs32_sel = ldt_alloc_entry( ldt_make_cs32_entry() );
+-#elif defined(__FreeBSD__)
++#elif defined(__FreeBSD__) || defined(__tsos__)
+         cs32_sel = GSEL(GUCODE32_SEL, SEL_UPL);
+ #endif
+     }
+@@ -2889,7 +2923,7 @@ void init_syscall_frame( LPTHREAD_START_ROUTINE entry, void *arg, TEB *teb )
+     if (syscall_dispatch_enabled && prctl( PR_SET_SYSCALL_USER_DISPATCH, PR_SYS_DISPATCH_ON,
+                                            libc_addr, libc_size, &thread_data->syscall_dispatch ) < 0)
+         WARN_(seh)( "could not enable syscall user dispatch\n" );
+-#elif defined (__FreeBSD__) || defined (__FreeBSD_kernel__)
++#elif defined (__FreeBSD__) || defined (__FreeBSD_kernel__) || defined(__tsos__)
+     amd64_set_gsbase( teb );
+     amd64_get_fsbase( &thread_data->pthread_teb );
+ #elif defined(__NetBSD__)
+@@ -3129,6 +3163,30 @@ __ASM_GLOBAL_FUNC( __wine_syscall_dispatcher,
+                    "popq %r8\n\t"
+                    "leaq -0x98(%rbp),%rcx\n"
+                    "2:\n\t"
++#elif defined(__tsos__)
++                   "movq 0x320(%r13),%rsi\n\t"     /* amd64_thread_data()->pthread_teb */
++                   "testq %rsi,%rsi\n\t"
++                   "jz 2f\n\t"
++                   "cmpb $0,0x7ffe028a\n\t"        /* user_shared_data->ProcessorFeatures[PF_RDWRFSGSBASE_AVAILABLE] */
++                   "jz 1f\n\t"
++                   "wrfsbase %rsi\n\t"
++                   "jmp 2f\n"
++                   "1:\n\t"
++                   "pushq %r8\n\t"
++                   "pushq %r9\n\t"
++                   "pushq %r10\n\t"
++                   "pushq %r11\n\t"
++                   "movq %rsi,%rdi\n\t"
++                   "movl $27,%eax\n\t"             /* TSOS_CALL_thread_pointer, by sysenter */
++                   "movq %rsp,%r10\n\t"
++                   "leaq 3f(%rip),%r11\n\t"
++                   "sysenter\n"
++                   "3:\tpopq %r11\n\t"
++                   "popq %r10\n\t"
++                   "popq %r9\n\t"
++                   "popq %r8\n\t"
++                   "leaq -0x98(%rbp),%rcx\n"
++                   "2:\n\t"
+ #elif defined __APPLE__
+                    "movq 0x320(%r13),%rdi\n\t"     /* amd64_thread_data()->pthread_teb */
+                    "xorl %esi,%esi\n\t"
+@@ -3175,7 +3233,7 @@ __ASM_GLOBAL_FUNC( __wine_syscall_dispatcher,
+                    __ASM_CFI(".cfi_remember_state\n\t")
+                    __ASM_CFI_CFA_IS_AT2(rcx, 0xa8, 0x01) /* frame->syscall_cfa */
+                    "leaq 0x70(%rcx),%rsp\n\t"      /* %rsp > frame means no longer inside syscall */
+-#if defined(__linux__) || defined(__FreeBSD__)
++#if defined(__linux__) || defined(__FreeBSD__) || defined(__tsos__)
+                    "movb $1,0x340(%r13)\n\t"       /* amd64_thread_data()->syscall_dispatch */
+                    "movw 0x338(%r13),%dx\n"        /* amd64_thread_data()->fs */
+                    "testw %dx,%dx\n\t"
+@@ -3445,6 +3503,31 @@ __ASM_GLOBAL_FUNC( __wine_unix_call_dispatcher,
+                    "popq %r9\n\t"
+                    "popq %r8\n\t"
+                    "2:\n\t"
++#elif defined(__tsos__)
++                   "movq 0x320(%r13),%rsi\n\t"     /* amd64_thread_data()->pthread_teb */
++                   "testq %rsi,%rsi\n\t"
++                   "jz 2f\n\t"
++                   "cmpb $0,0x7ffe028a\n\t"        /* user_shared_data->ProcessorFeatures[PF_RDWRFSGSBASE_AVAILABLE] */
++                   "jz 1f\n\t"
++                   "wrfsbase %rsi\n\t"
++                   "jmp 2f\n"
++                   "1:\n\t"
++                   "pushq %rdx\n\t"
++                   "pushq %r8\n\t"
++                   "pushq %r9\n\t"
++                   "pushq %r10\n\t"
++                   "pushq %r11\n\t"
++                   "movq %rsi,%rdi\n\t"
++                   "movl $27,%eax\n\t"             /* TSOS_CALL_thread_pointer, by sysenter */
++                   "movq %rsp,%r10\n\t"
++                   "leaq 3f(%rip),%r11\n\t"
++                   "sysenter\n"
++                   "3:\tpopq %r11\n\t"
++                   "popq %r10\n\t"
++                   "popq %r9\n\t"
++                   "popq %r8\n\t"
++                   "popq %rdx\n\t"
++                   "2:\n\t"
+ #elif defined __APPLE__
+                    "movq 0x320(%r13),%rdi\n\t"     /* amd64_thread_data()->pthread_teb */
+                    "xorl %esi,%esi\n\t"
+@@ -3471,7 +3554,7 @@ __ASM_GLOBAL_FUNC( __wine_unix_call_dispatcher,
+                    /* switch to user stack */
+                    "movq 0x88(%rcx),%rsp\n\t"
+                    __ASM_CFI(".cfi_restore_state\n\t")
+-#if defined(__linux__) || defined(__FreeBSD__)
++#if defined(__linux__) || defined(__FreeBSD__) || defined(__tsos__)
+                    "movb $1,0x340(%r13)\n\t"       /* amd64_thread_data()->syscall_dispatch */
+                    "movw 0x338(%r13),%dx\n"        /* amd64_thread_data()->fs */
+                    "testw %dx,%dx\n\t"
+diff --git wine-clean/dlls/ntdll/unix/socket.c wine-workdir/dlls/ntdll/unix/socket.c
+index 37810f9..28d5087 100644
+--- wine-clean/dlls/ntdll/unix/socket.c
++++ wine-workdir/dlls/ntdll/unix/socket.c
+@@ -2284,11 +2284,13 @@ NTSTATUS sock_ioctl( HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void *apc
+             return do_setsockopt( handle, io, IPPROTO_IP, IP_MULTICAST_TTL, in_buffer, in_size );
+         }
+ 
++#ifdef IP_OPTIONS
+         case IOCTL_AFD_WINE_GET_IP_OPTIONS:
+             return do_getsockopt( handle, io, IPPROTO_IP, IP_OPTIONS, out_buffer, out_size );
+ 
+         case IOCTL_AFD_WINE_SET_IP_OPTIONS:
+             return do_setsockopt( handle, io, IPPROTO_IP, IP_OPTIONS, in_buffer, in_size );
++#endif
+ 
+ #ifdef IP_PKTINFO
+         case IOCTL_AFD_WINE_GET_IP_PKTINFO:
+diff --git wine-clean/dlls/ntdll/unix/virtual.c wine-workdir/dlls/ntdll/unix/virtual.c
+index b2df50a..4fd3da2 100644
+--- wine-clean/dlls/ntdll/unix/virtual.c
++++ wine-workdir/dlls/ntdll/unix/virtual.c
+@@ -591,6 +591,9 @@ static void *anon_mmap_tryfixed( void *start, size_t size, int prot, int flags )
+ #if defined(__FreeBSD__) || defined(__FreeBSD_kernel__)
+     ptr = mmap( start, size, prot, MAP_FIXED | MAP_EXCL | MAP_PRIVATE | MAP_ANON | flags, -1, 0 );
+     if (ptr == MAP_FAILED && errno == EINVAL) errno = EEXIST;
++#elif defined(__tsos__)
++    /* (Where it's asked for, if that's free: what's checked below.) */
++    ptr = mmap( start, size, prot, MAP_PRIVATE | MAP_ANON | flags, -1, 0 );
+ #elif defined(__APPLE__)
+     mach_vm_address_t result = (mach_vm_address_t)start;
+     kern_return_t ret = mach_vm_map( mach_task_self(), &result, size, 0, VM_FLAGS_FIXED,
+diff --git wine-clean/dlls/wineoss.drv/oss.c wine-workdir/dlls/wineoss.drv/oss.c
+index 91c2e37..1b6d4ab 100644
+--- wine-clean/dlls/wineoss.drv/oss.c
++++ wine-workdir/dlls/wineoss.drv/oss.c
+@@ -126,6 +126,16 @@ static struct oss_stream *handle_get_stream(stream_handle h)
+     return (struct oss_stream *)(UINT_PTR)h;
+ }
+ 
++#ifdef __tsos__
++/* There's no mixer device: what it would tell (SNDCTL_SYSINFO,
++   SNDCTL_AUDIOINFO), /dev/dsp does, opened to play.  */
++#define OSS_INFO_DEV "/dev/dsp"
++#define OSS_INFO_FLAGS O_WRONLY
++#else
++#define OSS_INFO_DEV "/dev/mixer"
++#define OSS_INFO_FLAGS O_RDONLY
++#endif
++
+ static NTSTATUS oss_test_connect(void *args)
+ {
+     struct test_connect_params *params = args;
+@@ -137,7 +147,7 @@ static NTSTATUS oss_test_connect(void *args)
+      * for validity as best as possible, without rejecting valid OSS
+      * implementations. */
+ 
+-    mixer_fd = open("/dev/mixer", O_RDONLY, 0);
++    mixer_fd = open(OSS_INFO_DEV, OSS_INFO_FLAGS, 0);
+     if(mixer_fd < 0){
+         TRACE("Priority_Unavailable: open failed\n");
+         params->priority = Priority_Unavailable;
+@@ -241,7 +251,7 @@ static NTSTATUS oss_get_endpoint_ids(void *args)
+     struct endpoint *endpoint;
+     int mixer_fd;
+ 
+-    mixer_fd = open("/dev/mixer", O_RDONLY, 0);
++    mixer_fd = open(OSS_INFO_DEV, OSS_INFO_FLAGS, 0);
+     if(mixer_fd < 0){
+         ERR("OSS /dev/mixer doesn't seem to exist\n");
+         params->result = AUDCLNT_E_SERVICE_NOT_RUNNING;
+diff --git wine-clean/dlls/winewayland.drv/Makefile.in wine-workdir/dlls/winewayland.drv/Makefile.in
+index 411d045..afe7902 100644
+--- wine-clean/dlls/winewayland.drv/Makefile.in
++++ wine-workdir/dlls/winewayland.drv/Makefile.in
+@@ -31,6 +31,7 @@ SOURCES = \
+ 	window.c \
+ 	window_surface.c \
+ 	wlr-data-control-unstable-v1.xml \
++	xdg-decoration-unstable-v1.xml \
+ 	xdg-output-unstable-v1.xml \
+ 	xdg-shell.xml \
+ 	xdg-toplevel-icon-v1.xml
+diff --git wine-workdir/dlls/winewayland.drv/tsos_input.h wine-workdir/dlls/winewayland.drv/tsos_input.h
+new file mode 100644
+index 0000000..9a386ea
+--- /dev/null
++++ wine-workdir/dlls/winewayland.drv/tsos_input.h
+@@ -0,0 +1,82 @@
++/*
++ * The codes of keys and buttons the Wayland protocol has (wl_keyboard.key,
++ * wl_pointer.button), which are what <linux/input.h> names elsewhere.
++ */
++
++#ifndef __WINE_TSOS_INPUT_H
++#define __WINE_TSOS_INPUT_H
++
++#define BTN_BACK             0x116
++#define BTN_EXTRA            0x114
++#define BTN_FORWARD          0x115
++#define BTN_LEFT             0x110
++#define BTN_MIDDLE           0x112
++#define BTN_RIGHT            0x111
++#define BTN_SIDE             0x113
++#define KEY_102ND            86
++#define KEY_BACK             158
++#define KEY_BOOKMARKS        156
++#define KEY_CANCEL           223
++#define KEY_COMPOSE          127
++#define KEY_COMPUTER         157
++#define KEY_DELETE           111
++#define KEY_DOWN             108
++#define KEY_END              107
++#define KEY_EXIT             174
++#define KEY_F11              87
++#define KEY_F12              88
++#define KEY_F13              183
++#define KEY_F14              184
++#define KEY_F15              185
++#define KEY_F16              186
++#define KEY_F17              187
++#define KEY_F18              188
++#define KEY_F19              189
++#define KEY_F20              190
++#define KEY_F21              191
++#define KEY_F22              192
++#define KEY_F23              193
++#define KEY_F24              194
++#define KEY_FIND             136
++#define KEY_FORWARD          159
++#define KEY_HELP             138
++#define KEY_HOME             102
++#define KEY_HOMEPAGE         172
++#define KEY_INSERT           110
++#define KEY_KPDOT            83
++#define KEY_KPENTER          96
++#define KEY_KPPLUSMINUS      118
++#define KEY_KPSLASH          98
++#define KEY_LEFT             105
++#define KEY_LEFTMETA         125
++#define KEY_LINEFEED         101
++#define KEY_MAIL             155
++#define KEY_MEDIA            226
++#define KEY_MENU             139
++#define KEY_MUTE             113
++#define KEY_NEXTSONG         163
++#define KEY_OPEN             134
++#define KEY_PAGEDOWN         109
++#define KEY_PAGEUP           104
++#define KEY_PAUSE            119
++#define KEY_PLAYPAUSE        164
++#define KEY_POWER            116
++#define KEY_PREVIOUSSONG     165
++#define KEY_PRINT            210
++#define KEY_PROG1            148
++#define KEY_PROG2            149
++#define KEY_REFRESH          173
++#define KEY_RIGHT            106
++#define KEY_RIGHTALT         100
++#define KEY_RIGHTCTRL        97
++#define KEY_RIGHTMETA        126
++#define KEY_SCALE            120
++#define KEY_SLEEP            142
++#define KEY_STOP             128
++#define KEY_STOPCD           166
++#define KEY_SYSRQ            99
++#define KEY_UP               103
++#define KEY_VOLUMEDOWN       114
++#define KEY_VOLUMEUP         115
++
++#endif /* __WINE_TSOS_INPUT_H */
+diff --git wine-clean/dlls/winewayland.drv/wayland.c wine-workdir/dlls/winewayland.drv/wayland.c
+index 118ee2d..9310a16 100644
+--- wine-clean/dlls/winewayland.drv/wayland.c
++++ wine-workdir/dlls/winewayland.drv/wayland.c
+@@ -189,6 +189,11 @@ static void registry_handle_global(void *data, struct wl_registry *registry,
+         process_wayland.wl_data_device_manager =
+             wl_registry_bind(registry, id, &wl_data_device_manager_interface, 2);
+     }
++    else if (strcmp(interface, "zxdg_decoration_manager_v1") == 0)
++    {
++        process_wayland.zxdg_decoration_manager_v1 =
++            wl_registry_bind(registry, id, &zxdg_decoration_manager_v1_interface, 1);
++    }
+     else if (strcmp(interface, "xdg_toplevel_icon_manager_v1") == 0)
+     {
+         process_wayland.xdg_toplevel_icon_manager_v1 =
+diff --git wine-clean/dlls/winewayland.drv/wayland_keyboard.c wine-workdir/dlls/winewayland.drv/wayland_keyboard.c
+index 5154e03..c30f831 100644
+--- wine-clean/dlls/winewayland.drv/wayland_keyboard.c
++++ wine-workdir/dlls/winewayland.drv/wayland_keyboard.c
+@@ -26,7 +26,11 @@
+ #include "config.h"
+ #include <stdlib.h>
+ 
++#ifdef __tsos__
++#include "tsos_input.h"
++#else
+ #include <linux/input.h>
++#endif
+ #undef SW_MAX /* Also defined in winuser.rh */
+ #include <sys/mman.h>
+ #include <unistd.h>
+diff --git wine-clean/dlls/winewayland.drv/wayland_pointer.c wine-workdir/dlls/winewayland.drv/wayland_pointer.c
+index 0c190a9..abd3bde 100644
+--- wine-clean/dlls/winewayland.drv/wayland_pointer.c
++++ wine-workdir/dlls/winewayland.drv/wayland_pointer.c
+@@ -24,7 +24,11 @@
+ 
+ #include "config.h"
+ 
++#ifdef __tsos__
++#include "tsos_input.h"
++#else
+ #include <linux/input.h>
++#endif
+ #undef SW_MAX /* Also defined in winuser.rh */
+ #include <math.h>
+ #include <stdlib.h>
+diff --git wine-clean/dlls/winewayland.drv/wayland_surface.c wine-workdir/dlls/winewayland.drv/wayland_surface.c
+index 9b6bcb5..4170d61 100644
+--- wine-clean/dlls/winewayland.drv/wayland_surface.c
++++ wine-workdir/dlls/winewayland.drv/wayland_surface.c
+@@ -438,6 +438,18 @@ void wayland_surface_make_toplevel(struct wayland_surface *surface)
+     if (process_name)
+         xdg_toplevel_set_app_id(surface->xdg_toplevel, process_name);
+ 
++    /* Windows draw their own frames (the non-client area): the compositor
++     * isn't to add its own around them. */
++    if (process_wayland.zxdg_decoration_manager_v1)
++    {
++        surface->zxdg_toplevel_decoration_v1 =
++            zxdg_decoration_manager_v1_get_toplevel_decoration(
++                process_wayland.zxdg_decoration_manager_v1, surface->xdg_toplevel);
++        if (surface->zxdg_toplevel_decoration_v1)
++            zxdg_toplevel_decoration_v1_set_mode(surface->zxdg_toplevel_decoration_v1,
++                                                 ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE);
++    }
++
+     if (!NtUserInternalGetWindowText(surface->hwnd, text, ARRAY_SIZE(text)))
+         text[0] = 0;
+     wayland_surface_set_title(surface, text);
+@@ -533,6 +545,12 @@ void wayland_surface_clear_role(struct wayland_surface *surface)
+             surface->xdg_toplevel_icon = NULL;
+         }
+ 
++        if (surface->zxdg_toplevel_decoration_v1)
++        {
++            zxdg_toplevel_decoration_v1_destroy(surface->zxdg_toplevel_decoration_v1);
++            surface->zxdg_toplevel_decoration_v1 = NULL;
++        }
++
+         if (surface->xdg_toplevel)
+         {
+             xdg_toplevel_destroy(surface->xdg_toplevel);
+diff --git wine-clean/dlls/winewayland.drv/waylanddrv.h wine-workdir/dlls/winewayland.drv/waylanddrv.h
+index 1cb525b..03fff82 100644
+--- wine-clean/dlls/winewayland.drv/waylanddrv.h
++++ wine-workdir/dlls/winewayland.drv/waylanddrv.h
+@@ -38,6 +38,7 @@
+ #include "xdg-shell-client-protocol.h"
+ #include "wlr-data-control-unstable-v1-client-protocol.h"
+ #include "xdg-toplevel-icon-v1-client-protocol.h"
++#include "xdg-decoration-unstable-v1-client-protocol.h"
+ #include "pointer-warp-v1-client-protocol.h"
+ #include "alpha-modifier-v1-client-protocol.h"
+ #include "fractional-scale-v1-client-protocol.h"
+@@ -183,6 +184,7 @@ struct wayland
+     struct zwlr_data_control_manager_v1 *zwlr_data_control_manager_v1;
+     struct wl_data_device_manager *wl_data_device_manager;
+     struct xdg_toplevel_icon_manager_v1 *xdg_toplevel_icon_manager_v1;
++    struct zxdg_decoration_manager_v1 *zxdg_decoration_manager_v1;
+     struct wp_cursor_shape_manager_v1 *wp_cursor_shape_manager_v1;
+     struct wp_pointer_warp_v1 *wp_pointer_warp_v1;
+     struct wp_alpha_modifier_v1 *wp_alpha_modifier_v1;
+@@ -294,6 +296,7 @@ struct wayland_surface
+             struct xdg_surface *xdg_surface;
+             struct xdg_toplevel *xdg_toplevel;
+             struct xdg_toplevel_icon_v1 *xdg_toplevel_icon;
++            struct zxdg_toplevel_decoration_v1 *zxdg_toplevel_decoration_v1;
+         };
+         struct
+         {
+diff --git wine-workdir/dlls/winewayland.drv/xdg-decoration-unstable-v1.xml wine-workdir/dlls/winewayland.drv/xdg-decoration-unstable-v1.xml
+new file mode 100644
+index 0000000..023589a
+--- /dev/null
++++ wine-workdir/dlls/winewayland.drv/xdg-decoration-unstable-v1.xml
+@@ -0,0 +1,176 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<protocol name="xdg_decoration_unstable_v1">
++  <copyright>
++    Copyright © 2018 Simon Ser
++
++    Permission is hereby granted, free of charge, to any person obtaining a
++    copy of this software and associated documentation files (the "Software"),
++    to deal in the Software without restriction, including without limitation
++    the rights to use, copy, modify, merge, publish, distribute, sublicense,
++    and/or sell copies of the Software, and to permit persons to whom the
++    Software is furnished to do so, subject to the following conditions:
++
++    The above copyright notice and this permission notice (including the next
++    paragraph) shall be included in all copies or substantial portions of the
++    Software.
++
++    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
++    THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
++    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
++    DEALINGS IN THE SOFTWARE.
++  </copyright>
++
++  <interface name="zxdg_decoration_manager_v1" version="2">
++    <description summary="window decoration manager">
++      This interface allows a compositor to announce support for server-side
++      decorations.
++
++      A window decoration is a set of window controls as deemed appropriate by
++      the party managing them, such as user interface components used to move,
++      resize and change a window's state.
++
++      A client can use this protocol to request being decorated by a supporting
++      compositor.
++
++      If compositor and client do not negotiate the use of a server-side
++      decoration using this protocol, clients continue to self-decorate as they
++      see fit.
++
++      Warning! The protocol described in this file is experimental and
++      backward incompatible changes may be made. Backward compatible changes
++      may be added together with the corresponding interface version bump.
++      Backward incompatible changes are done by bumping the version number in
++      the protocol and interface names and resetting the interface version.
++      Once the protocol is to be declared stable, the 'z' prefix and the
++      version number in the protocol and interface names are removed and the
++      interface version number is reset.
++    </description>
++
++    <request name="destroy" type="destructor">
++      <description summary="destroy the decoration manager object">
++        Destroy the decoration manager. This doesn't destroy objects created
++        with the manager.
++      </description>
++    </request>
++
++    <request name="get_toplevel_decoration">
++      <description summary="create a new toplevel decoration object">
++        Create a new decoration object associated with the given toplevel.
++
++        For objects of version 1, creating an xdg_toplevel_decoration from an
++        xdg_toplevel which has a buffer attached or committed is a client
++        error, and any attempts by a client to attach or manipulate a buffer
++        prior to the first xdg_toplevel_decoration.configure event must also be
++        treated as errors.
++
++        For objects of version 2 or newer, creating an xdg_toplevel_decoration
++        from an xdg_toplevel which has a buffer attached or committed is
++        allowed. The initial decoration mode of the surface if a buffer is
++        already attached depends on whether a xdg_toplevel_decoration object
++        has been associated with the surface or not prior to this request.
++
++        If an xdg_toplevel_decoration was associated with the surface, then
++        destroyed without a surface commit, the previous decoration mode is
++        retained.
++
++        If no xdg_toplevel_decoration was associated with the surface prior to
++        this request, or if a surface commit has been performed after a previous
++        xdg_toplevel_decoration object associated with the surface was
++        destroyed, the decoration mode is assumed to be client-side.
++      </description>
++      <arg name="id" type="new_id" interface="zxdg_toplevel_decoration_v1"/>
++      <arg name="toplevel" type="object" interface="xdg_toplevel"/>
++    </request>
++  </interface>
++
++  <interface name="zxdg_toplevel_decoration_v1" version="2">
++    <description summary="decoration object for a toplevel surface">
++      The decoration object allows the compositor to toggle server-side window
++      decorations for a toplevel surface. The client can request to switch to
++      another mode.
++
++      The xdg_toplevel_decoration object must be destroyed before its
++      xdg_toplevel.
++    </description>
++
++    <enum name="error">
++      <entry name="unconfigured_buffer" value="0"
++        summary="xdg_toplevel has a buffer attached before configure"/>
++      <entry name="already_constructed" value="1"
++        summary="xdg_toplevel already has a decoration object"/>
++      <entry name="orphaned" value="2"
++        summary="xdg_toplevel destroyed before the decoration object"/>
++      <entry name="invalid_mode" value="3" summary="invalid mode"/>
++    </enum>
++
++    <request name="destroy" type="destructor">
++      <description summary="destroy the decoration object">
++        Switch back to a mode without any server-side decorations at the next
++        commit, unless a new xdg_toplevel_decoration is created for the surface
++        first.
++      </description>
++    </request>
++
++    <enum name="mode">
++      <description summary="window decoration modes">
++        These values describe window decoration modes.
++      </description>
++      <entry name="client_side" value="1"
++        summary="no server-side window decoration"/>
++      <entry name="server_side" value="2"
++        summary="server-side window decoration"/>
++    </enum>
++
++    <request name="set_mode">
++      <description summary="set the decoration mode">
++        Set the toplevel surface decoration mode. This informs the compositor
++        that the client prefers the provided decoration mode.
++
++        After requesting a decoration mode, the compositor will respond by
++        emitting an xdg_surface.configure event. The client should then update
++        its content, drawing it without decorations if the received mode is
++        server-side decorations. The client must also acknowledge the configure
++        when committing the new content (see xdg_surface.ack_configure).
++
++        The compositor can decide not to use the client's mode and enforce a
++        different mode instead.
++
++        Clients whose decoration mode depend on the xdg_toplevel state may send
++        a set_mode request in response to an xdg_surface.configure event and wait
++        for the next xdg_surface.configure event to prevent unwanted state.
++        Such clients are responsible for preventing configure loops and must
++        make sure not to send multiple successive set_mode requests with the
++        same decoration mode.
++
++        If an invalid mode is supplied by the client, the invalid_mode protocol
++        error is raised by the compositor.
++      </description>
++      <arg name="mode" type="uint" enum="mode" summary="the decoration mode"/>
++    </request>
++
++    <request name="unset_mode">
++      <description summary="unset the decoration mode">
++        Unset the toplevel surface decoration mode. This informs the compositor
++        that the client doesn't prefer a particular decoration mode.
++
++        This request has the same semantics as set_mode.
++      </description>
++    </request>
++
++    <event name="configure">
++      <description summary="notify a decoration mode change">
++        The configure event configures the effective decoration mode. The
++        configured state should not be applied immediately. Clients must send an
++        ack_configure in response to this event. See xdg_surface.configure and
++        xdg_surface.ack_configure for details.
++
++        A configure event can be sent at any time. The specified mode must be
++        obeyed by the client.
++      </description>
++      <arg name="mode" type="uint" enum="mode" summary="the decoration mode"/>
++    </event>
++  </interface>
++</protocol>
+diff --git wine-clean/server/ptrace.c wine-workdir/server/ptrace.c
+index 2e6d93b..2bd6402 100644
+--- wine-clean/server/ptrace.c
++++ wine-workdir/server/ptrace.c
+@@ -226,6 +226,8 @@ static inline int tkill( int tgid, int pid, int sig )
+     return ret;
+ #elif (defined(__FreeBSD__) || defined (__FreeBSD_kernel__)) && defined(HAVE_THR_KILL2)
+     return thr_kill2( tgid, pid, sig );
++#elif defined(__tsos__)
++    return tgkill( tgid, pid, sig );
+ #else
+     errno = ENOSYS;
+     return -1;
+diff --git wine-clean/server/sock.c wine-workdir/server/sock.c
+index 55a8dea..e79eb9b 100644
+--- wine-clean/server/sock.c
++++ wine-workdir/server/sock.c
+@@ -4333,6 +4333,7 @@ static MIB_TCP_STATE get_tcp_socket_state( int fd )
+     #define tcp_info tcp_connection_info
+ #endif
+ 
++#ifdef TCP_INFO
+     struct tcp_info info;
+     socklen_t info_len = sizeof(info);
+     if (getsockopt( fd, IPPROTO_TCP, TCP_INFO, &info, &info_len ) == 0)
+@@ -4340,6 +4341,7 @@ static MIB_TCP_STATE get_tcp_socket_state( int fd )
+ 
+     if (debug_level)
+         fprintf( stderr, "getsockopt TCP_INFO failed: %s\n", strerror( errno ) );
++#endif
+ 
+     return MIB_TCP_STATE_ESTAB;
+ }

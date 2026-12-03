@@ -136,7 +136,8 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 - The kernel is a package too, `tsos-kernel`, of the ELF `kernel/GNUmakefile` builds and installs (not built by Jinx), which puts it on `/boot`. `base` has it, Limine and XBPS.
 - The userland is optional, built on its own, and what the image's root is made of. The same packages give the same archive, byte for byte. `README.md` says how to build it.
 - The image has every package built, as the repository the system installs from (`/usr/share/tsos/repository`): there's no other yet. XBPS knows the image's packages, and its first boot does what they do when they're installed (`xbps-reconfigure -a`, by `tsos-first-boot`, which the kernel runs as root until it's done).
-- The default image has GCC.
+- The default image has GCC, and Wine.
+- Windows' programs run under Wine, a port: 64-bit ones, and 32-bit ones as 32-bit code in 64-bit processes (its WoW64). What's Windows' of it is built by MinGW, without debugging information. Its windows are Wayland's toplevels, which draw their own frames; its sound is OSS's, where `/dev/dsp` tells what OSS 4's mixer device would.
 
 ## Wayland
 

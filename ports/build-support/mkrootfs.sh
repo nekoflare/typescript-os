@@ -7,7 +7,7 @@
 
 set -e
 
-: "${PKGS_TO_INSTALL=bc cmatrix dosfstools e2fsprogs fastfetch gcc git gptfdisk gtk3 lua m4 make mtools nyancat os-test oss python qemu taisei tree vim weston xorriso}"
+: "${PKGS_TO_INSTALL=bc cmatrix dosfstools e2fsprogs fastfetch gcc git gptfdisk gtk3 lua m4 make mtools nyancat os-test oss python qemu taisei tree vim weston wine xorriso}"
 : "${IMAGE=rootfs.tar}"
 
 script_dir="$(dirname "$0")"

@@ -176,9 +176,9 @@ override IMAGE_NAME := tsos-$(ARCH)$(if $(ROOTFS),-$(basename $(notdir $(ROOTFS)
 override T := test-$(ARCH)
 
 # User controllable size of the HDD image, in MiB: the boot partition's
-# BOOT_SIZE, and the root partition the rest (3 GiB with the userland,
+# BOOT_SIZE, and the root partition the rest (4.5 GiB with the userland,
 # 256 MiB without), but for the first and last.
-HDD_SIZE := $(if $(ROOTFS),3330,514)
+HDD_SIZE := $(if $(ROOTFS),4800,514)
 
 # Internal HDD geometry that should not be changed by the user. Older mtools
 # require one; 64 heads of 32 sectors make a cylinder exactly 1 MiB in size.

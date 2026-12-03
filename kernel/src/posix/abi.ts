@@ -76,7 +76,7 @@ export const CALL = {
 
   // Signals.
   kill: 52, // (pid, signal)
-  thread_kill: 53, // (pid, thread, signal): the process is the caller's
+  thread_kill: 53, // (pid, thread, signal): of another process too, as kill allows; the BSDs' thr_kill2
   sigqueue: 54, // (pid, signal, value, si_code)
   sigaction: 55, // (signal, const struct sigaction *, struct sigaction *)
   sigmask: 56, // (how, set) -> the old one; how 0 changes nothing
