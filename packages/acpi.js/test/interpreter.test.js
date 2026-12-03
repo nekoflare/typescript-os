@@ -2,7 +2,22 @@
 // that records what's done to the hardware.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BUFFER, INTEGER, Interpreter, PACKAGE, REGION, decodeResources, describe, deviceStatus, evaluate, hardwareId, initialize, integer, sleepType, u64ToNumber } from "../dist/index.js";
+import {
+  BUFFER,
+  INTEGER,
+  Interpreter,
+  PACKAGE,
+  REGION,
+  decodeResources,
+  describe,
+  deviceStatus,
+  evaluate,
+  hardwareId,
+  initialize,
+  integer,
+  sleepType,
+  u64ToNumber,
+} from "../dist/index.js";
 
 const ascii = (s) => [...s].map((c) => c.charCodeAt(0));
 // A package: its PkgLength (one or two bytes) counts itself.
@@ -12,7 +27,10 @@ function pkg(body) {
   const m = body.length + 2;
   return [0x40 | (m & 0x0f), m >> 4, ...body];
 }
-const method = (name, args, body) => [0x14, ...pkg([...ascii(name), args, ...body])];
+const method = (name, args, body) => [
+  0x14,
+  ...pkg([...ascii(name), args, ...body]),
+];
 const name = (n, value) => [0x08, ...ascii(n), ...value];
 
 function table(signature, revision, body) {
@@ -26,34 +44,84 @@ function table(signature, revision, body) {
   let sum = 0;
   for (const x of b) sum += x;
   b[9] = (256 - (sum & 0xff)) & 0xff;
-  return { signature, oemId: "JSOS  ", oemTableId: "TEST    ", address: 0, bytes: b };
+  return {
+    signature,
+    oemId: "JSOS  ",
+    oemTableId: "TEST    ",
+    address: 0,
+    bytes: b,
+  };
 }
+
+// OperationRegion (name, space, offset, length): the offset and length as
+// their encodings (a BytePrefix and a byte, a WordPrefix and a word, ...).
+const opRegion = (n, space, offset, length) => [
+  ...[0x5b, 0x80],
+  ...ascii(n),
+  space,
+  ...offset,
+  ...length,
+];
+// Field (region, flags) { name, bits; ... }, each field's bits under 0x40.
+const field = (region, flags, fields) => [
+  ...[0x5b, 0x81],
+  ...pkg([
+    ...ascii(region),
+    flags,
+    ...fields.flatMap(([n, bits]) => [...ascii(n), bits]),
+  ]),
+];
+const device = (n, body) => [0x5b, 0x82, ...pkg([...ascii(n), ...body])];
+const scope = (path, body) => [0x10, ...pkg([...path, ...body])];
+const SYSTEM_MEMORY = 0x00;
+const SYSTEM_IO = 0x01;
+const BYTE_ACC = 0x01;
+const DWORD_ACC = 0x03;
 
 const DSDT = table("DSDT", 2, [
   ...name("_S5_", [0x12, ...pkg([0x02, 0x0a, 0x05, 0x0a, 0x07])]),
   ...name("INIT", [0x00]),
   // Method (FOO, 1) { Return (Arg0 + 1) }
   ...method("FOO_", 1, [0xa4, 0x72, 0x68, 0x01, 0x00]),
-  // OperationRegion (REG0, SystemMemory, 0x1000, 4); Field (REG0, DWordAcc, NoLock, Preserve) { FLD0, 32 }
-  0x5b, 0x80, ...ascii("REG0"), 0x00, 0x0b, 0x00, 0x10, 0x0a, 0x04,
-  0x5b, 0x81, ...pkg([...ascii("REG0"), 0x03, ...ascii("FLD0"), 0x20]),
+  // OperationRegion (REG0, SystemMemory, 0x1000, 4)
+  // Field (REG0, DWordAcc, NoLock, Preserve) { FLD0, 32 }
+  ...opRegion("REG0", SYSTEM_MEMORY, [0x0b, 0x00, 0x10], [0x0a, 0x04]),
+  ...field("REG0", DWORD_ACC, [["FLD0", 32]]),
   ...method("RDF_", 0, [0xa4, ...ascii("FLD0")]),
   ...method("WRF_", 1, [0x70, 0x68, ...ascii("FLD0")]),
-  // OperationRegion (PRT0, SystemIO, 0x80, 1); Field (PRT0, ByteAcc, NoLock, Preserve) { P80, 8 }
-  0x5b, 0x80, ...ascii("PRT0"), 0x01, 0x0a, 0x80, 0x0a, 0x01,
-  0x5b, 0x81, ...pkg([...ascii("PRT0"), 0x01, ...ascii("P80_"), 0x08]),
+  // OperationRegion (PRT0, SystemIO, 0x80, 1)
+  // Field (PRT0, ByteAcc, NoLock, Preserve) { P80, 8 }
+  ...opRegion("PRT0", SYSTEM_IO, [0x0a, 0x80], [0x0a, 0x01]),
+  ...field("PRT0", BYTE_ACC, [["P80_", 8]]),
   ...method("POST", 1, [0x70, 0x68, ...ascii("P80_")]),
-  // Scope (\_SB) { Device (DEV0) { Name (_HID, EisaId ("PNP0A03")); Name (_CRS, ResourceTemplate () { IO (Decode16, 0x60, 0x60, 1, 1) }); Method (_INI) { INIT = 1 } }
-  0x10, ...pkg([0x5c, ...ascii("_SB_"),
-  0x5b, 0x82, ...pkg([
-    ...ascii("DEV0"),
-    ...name("_HID", [0x0c, 0x41, 0xd0, 0x0a, 0x03]),
-    ...name("_CRS", [0x11, ...pkg([0x0a, 0x0a, 0x47, 0x01, 0x60, 0x00, 0x60, 0x00, 0x01, 0x01, 0x79, 0x00])]),
-    ...method("_INI", 0, [0x70, 0x01, ...ascii("INIT")]),
-  ]),
-  // Device (DEV1) { Name (_STA, 0); Method (_INI) { INIT = 2 } }: not present, so not initialised.
-  0x5b, 0x82, ...pkg([...ascii("DEV1"), ...name("_STA", [0x00]), ...method("_INI", 0, [0x70, 0x0a, 0x02, ...ascii("INIT")])]),
-  ]),
+  ...scope(
+    [0x5c, ...ascii("_SB_")],
+    [
+      // Device (DEV0) {
+      //   Name (_HID, EisaId ("PNP0A03"))
+      //   Name (_CRS, ResourceTemplate () { IO (Decode16, 0x60, 0x60, 1, 1) })
+      //   Method (_INI) { INIT = 1 }
+      // }
+      ...device("DEV0", [
+        ...name("_HID", [0x0c, 0x41, 0xd0, 0x0a, 0x03]),
+        ...name("_CRS", [
+          0x11,
+          ...pkg([
+            ...[0x0a, 0x0a],
+            ...[0x47, 0x01, 0x60, 0x00, 0x60, 0x00, 0x01, 0x01],
+            ...[0x79, 0x00],
+          ]),
+        ]),
+        ...method("_INI", 0, [0x70, 0x01, ...ascii("INIT")]),
+      ]),
+      // Device (DEV1) { Name (_STA, 0); Method (_INI) { INIT = 2 } }: not
+      // present, so not initialised.
+      ...device("DEV1", [
+        ...name("_STA", [0x00]),
+        ...method("_INI", 0, [0x70, 0x0a, 0x02, ...ascii("INIT")]),
+      ]),
+    ],
+  ),
 ]);
 
 function mockHost(withIo) {
@@ -136,7 +204,9 @@ test("hardware IDs and resources", () => {
   assert.equal(hardwareId(evaluate(aml, "\\_SB.DEV0._HID")), "PNP0A03");
   const crs = evaluate(aml, "\\_SB.DEV0._CRS");
   assert.equal(crs.type, BUFFER);
-  assert.deepEqual(decodeResources(crs.data), [{ kind: "io", base: 0x60, size: 1, window: false }]);
+  assert.deepEqual(decodeResources(crs.data), [
+    { kind: "io", base: 0x60, size: 1, window: false },
+  ]);
   assert.equal(evaluate(aml, "\\_S5").type, PACKAGE);
   assert.equal(describe(evaluate(aml, "\\_S5")), "Package [0x5, 0x7]");
 });
@@ -146,7 +216,19 @@ test("DataTableRegion finds a table as LoadTable does: OEM IDs padded with NULs 
   ssdt.oemId = "ABC\0\0\0";
   ssdt.address = 0x5000;
   // DataTableRegion (DTR0, "SSDT", "ABC", "")
-  const dsdt = table("DSDT", 2, [0x5b, 0x88, ...ascii("DTR0"), 0x0d, ...ascii("SSDT"), 0x00, 0x0d, ...ascii("ABC"), 0x00, 0x0d, 0x00]);
+  const dsdt = table("DSDT", 2, [
+    0x5b,
+    0x88,
+    ...ascii("DTR0"),
+    0x0d,
+    ...ascii("SSDT"),
+    0x00,
+    0x0d,
+    ...ascii("ABC"),
+    0x00,
+    0x0d,
+    0x00,
+  ]);
   const { host, log } = mockHost(false);
   const aml = new Interpreter(host);
   aml.load(ssdt);
@@ -157,7 +239,19 @@ test("DataTableRegion finds a table as LoadTable does: OEM IDs padded with NULs 
 
 test("sleepType of a package holding a reference that isn't to a name is null", () => {
   // Method (_S3) { Local0 = 5; Return (Package () { RefOf (Local0) }) }
-  const dsdt = table("DSDT", 2, method("_S3_", 0, [0x70, 0x0a, 0x05, 0x60, 0xa4, 0x12, ...pkg([0x01, 0x71, 0x60])]));
+  const dsdt = table(
+    "DSDT",
+    2,
+    method("_S3_", 0, [
+      0x70,
+      0x0a,
+      0x05,
+      0x60,
+      0xa4,
+      0x12,
+      ...pkg([0x01, 0x71, 0x60]),
+    ]),
+  );
   const aml = new Interpreter(mockHost(false).host);
   aml.load(dsdt);
   assert.equal(sleepType(aml, 3), null);

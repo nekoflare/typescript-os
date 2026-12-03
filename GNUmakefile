@@ -24,7 +24,8 @@
 #                    the host's tests (kernel/tests/GNUmakefile's test-fs,
 #                    test-usb, test-pwr, test-font and test-flex) and check
 #                    that the sources are as Prettier formats them
-#   make format      format the sources with Prettier (kernel/.prettierrc.json)
+#   make format      format the sources with Prettier (kernel/'s, and
+#                    packages/acpi.js/'s, each with its .prettierrc.json)
 #   make cases       boot each tests/cases/*.js's kernel: test-$(ARCH)/cases/
 #                    NAME.serial gets its serial output, NAME.status QEMU's exit
 #                    status (compiler/tests/all/boot.rs compares them with the
@@ -480,8 +481,10 @@ test-session: $(TEST_DISKS) $(QEMU_TEST_FW_FILES)
 # The sources as Prettier formats them (make format to make them so).
 test-format:
 	cd kernel && node_modules/.bin/prettier --check . --log-level warn
+	cd packages/acpi.js && ../../kernel/node_modules/.bin/prettier --check . --log-level warn
 format:
 	cd kernel && node_modules/.bin/prettier --write . --log-level warn
+	cd packages/acpi.js && ../../kernel/node_modules/.bin/prettier --write . --log-level warn
 # The host's tests of the kernel's code (kernel/tests/GNUmakefile), their
 # output in $(T).
 .PHONY: $(KERNEL_TEST_GOALS)

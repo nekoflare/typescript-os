@@ -8,10 +8,33 @@
 //   const crs = evaluate(aml, "\\_SB.PCI0._CRS");
 //   if (crs?.type === BUFFER) decodeResources((crs as Buffer).data);
 
-export type { AccessWidth, Host, PciAddress, RegionHandler, Table } from "./host.js";
-export { AmlError, Interpreter, copy, describe, hardwareId } from "./interpreter.js";
+export type {
+  AccessWidth,
+  Host,
+  PciAddress,
+  RegionHandler,
+  Table,
+} from "./host.js";
+export {
+  AmlError,
+  Interpreter,
+  copy,
+  describe,
+  hardwareId,
+} from "./interpreter.js";
 export type { NotifyHandler } from "./interpreter.js";
-export { STA_ENABLED, STA_FUNCTIONING, STA_PRESENT, STA_SHOWN, deviceStatus, evaluate, evaluateNode, initialize, integer, sleepType } from "./namespace.js";
+export {
+  STA_ENABLED,
+  STA_FUNCTIONING,
+  STA_PRESENT,
+  STA_SHOWN,
+  deviceStatus,
+  evaluate,
+  evaluateNode,
+  initialize,
+  integer,
+  sleepType,
+} from "./namespace.js";
 export type { InitResult } from "./namespace.js";
 export {
   ACCESS_ANY,

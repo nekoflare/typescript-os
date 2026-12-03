@@ -17,12 +17,16 @@ function rand() {
 }
 const EDGES = [0, 1, 0x7fffffff, 0x80000000, 0xffffffff, 0x1fffff, 0x200000];
 const half = () => (rand() % 3 === 0 ? EDGES[rand() % EDGES.length] : rand());
-const pairs = Array.from({ length: 20000 }, () => [new U.U64(half(), half()), new U.U64(half(), half())]);
+const pairs = Array.from({ length: 20000 }, () => [
+  new U.U64(half(), half()),
+  new U.U64(half(), half()),
+]);
 
 function each(name, check) {
   for (const [a, b] of pairs) {
     const [got, want] = check(a, b, big(a), big(b));
-    if (got !== want) assert.fail(`${name}(${big(a)}, ${big(b)}): ${got}, not ${want}`);
+    if (got !== want)
+      assert.fail(`${name}(${big(a)}, ${big(b)}): ${got}, not ${want}`);
   }
 }
 
@@ -33,8 +37,14 @@ test("add, sub, mul wrap modulo 2^64", () => {
 });
 
 test("divmod", () => {
-  each("div", (a, b, A, B) => [B === 0n ? 0n : big(U.divmod(a, b)[0]), B === 0n ? 0n : A / B]);
-  each("mod", (a, b, A, B) => [B === 0n ? 0n : big(U.divmod(a, b)[1]), B === 0n ? 0n : A % B]);
+  each("div", (a, b, A, B) => [
+    B === 0n ? 0n : big(U.divmod(a, b)[0]),
+    B === 0n ? 0n : A / B,
+  ]);
+  each("mod", (a, b, A, B) => [
+    B === 0n ? 0n : big(U.divmod(a, b)[1]),
+    B === 0n ? 0n : A % B,
+  ]);
 });
 
 test("shifts, bitwise operations, comparisons", () => {
@@ -55,7 +65,10 @@ test("shifts, bitwise operations, comparisons", () => {
 
 test("conversions", () => {
   each("decimal", (a, b, A) => [U.decimal(a), A.toString()]);
-  each("hexDigits", (a, b, A) => [U.hexDigits(a), A.toString(16).toUpperCase()]);
+  each("hexDigits", (a, b, A) => [
+    U.hexDigits(a),
+    A.toString(16).toUpperCase(),
+  ]);
   each("bytes", (a, b, A) => [big(U.fromBytes(U.toBytes(a, 8), 0, 8)), A]);
   assert.equal(big(U.u64(-1)), M);
   assert.equal(big(U.u64(2 ** 53 - 1)), 2n ** 53n - 1n);

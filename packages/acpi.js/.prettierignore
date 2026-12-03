@@ -1,0 +1,4 @@
+dist/
+node_modules/
+# Made by scripts/uacpi-cases.mjs, as it writes it.
+test/uacpi/

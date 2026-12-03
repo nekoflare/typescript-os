@@ -7,7 +7,24 @@
 // nor functioning are skipped). And what's asked of it afterwards: a
 // device's _STA, a sleep state's SLP_TYP values, evaluating a name.
 import { Interpreter, errorText } from "./interpreter.js";
-import { DEVICE, INTEGER, Integer, METHOD, Node, PACKAGE, POWER_RESOURCE, PROCESSOR, Package, REFERENCE, REGION, Ref, Region, SPACE_EC, THERMAL_ZONE, walk } from "./objects.js";
+import {
+  DEVICE,
+  INTEGER,
+  Integer,
+  METHOD,
+  Node,
+  PACKAGE,
+  POWER_RESOURCE,
+  PROCESSOR,
+  Package,
+  REFERENCE,
+  REGION,
+  Ref,
+  Region,
+  SPACE_EC,
+  THERMAL_ZONE,
+  walk,
+} from "./objects.js";
 import type { Obj } from "./objects.js";
 import * as U from "./u64.js";
 
@@ -24,10 +41,15 @@ export type InitResult = {
  * a reference's object rather than the reference. Null if it failed, which
  * is logged; only Errors (AmlErrors among them) are caught.
  */
-export function evaluateNode(aml: Interpreter, node: Node, args: Obj[] = []): Obj | null {
+export function evaluateNode(
+  aml: Interpreter,
+  node: Node,
+  args: Obj[] = [],
+): Obj | null {
   try {
     let v = aml.call(node, args);
-    if (v.type === REFERENCE && (v as Ref).node !== null) v = aml.value((v as Ref).node as Node);
+    if (v.type === REFERENCE && (v as Ref).node !== null)
+      v = aml.value((v as Ref).node as Node);
     return v;
   } catch (e) {
     if (!(e instanceof Error)) throw e;
@@ -37,7 +59,12 @@ export function evaluateNode(aml: Interpreter, node: Node, args: Obj[] = []): Ob
 }
 
 /** Evaluates `path` ("\\_S5", "_STA", "^FOO", from `scope`) as evaluateNode() does; null if it isn't there either. */
-export function evaluate(aml: Interpreter, path: string, args: Obj[] = [], scope: Node = aml.root): Obj | null {
+export function evaluate(
+  aml: Interpreter,
+  path: string,
+  args: Obj[] = [],
+  scope: Node = aml.root,
+): Obj | null {
   const n = aml.find(path, scope);
   return n === null ? null : evaluateNode(aml, n, args);
 }
@@ -75,7 +102,8 @@ export function initialize(aml: Interpreter): InitResult {
         continue;
       }
       const ini = c.child("_INI");
-      if (ini !== undefined && ini.obj.type === METHOD && run(ini, [])) r.initialized++;
+      if (ini !== undefined && ini.obj.type === METHOD && run(ini, []))
+        r.initialized++;
       visit(c);
     }
   };
@@ -92,13 +120,18 @@ export function initialize(aml: Interpreter): InitResult {
 function runRegs(aml: Interpreter): void {
   const regions: Region[] = [];
   walk(aml.root, (n) => {
-    if (n.obj.type === REGION && aml.needsReg((n.obj as Region).space)) regions.push(n.obj as Region);
+    if (n.obj.type === REGION && aml.needsReg((n.obj as Region).space))
+      regions.push(n.obj as Region);
     return true;
   });
-  const spaces = Array.from(new Set(regions.map((r) => r.space))).sort((a, b) => a - b);
-  if (aml.needsReg(SPACE_EC) && spaces.indexOf(SPACE_EC) < 0) spaces.push(SPACE_EC);
+  const spaces = Array.from(new Set(regions.map((r) => r.space))).sort(
+    (a, b) => a - b,
+  );
+  if (aml.needsReg(SPACE_EC) && spaces.indexOf(SPACE_EC) < 0)
+    spaces.push(SPACE_EC);
   for (const space of spaces) {
-    for (const r of regions) if (r.space === space && r.node.obj === r) aml.connect(r);
+    for (const r of regions)
+      if (r.space === space && r.node.obj === r) aml.connect(r);
     if (space === SPACE_EC) runOrphanEcRegs(aml);
   }
 }
@@ -115,16 +148,23 @@ function runOrphanEcRegs(aml: Interpreter): void {
   for (const ec of ecs) {
     let own = false;
     ec.children.forEach((c) => {
-      if (c.obj.type === REGION && (c.obj as Region).space === SPACE_EC) own = true;
+      if (c.obj.type === REGION && (c.obj as Region).space === SPACE_EC)
+        own = true;
     });
     const reg = ec.child("_REG");
-    if (!own && reg !== undefined && reg.obj.type === METHOD) aml.runReg(reg, SPACE_EC, 1);
+    if (!own && reg !== undefined && reg.obj.type === METHOD)
+      aml.runReg(reg, SPACE_EC, 1);
   }
 }
 
 function isScope(n: Node): boolean {
   const t = n.obj.type;
-  return t === DEVICE || t === PROCESSOR || t === THERMAL_ZONE || t === POWER_RESOURCE;
+  return (
+    t === DEVICE ||
+    t === PROCESSOR ||
+    t === THERMAL_ZONE ||
+    t === POWER_RESOURCE
+  );
 }
 
 // _STA's bits.
@@ -141,11 +181,16 @@ export function deviceStatus(aml: Interpreter, n: Node): number {
   const sta = n.child("_STA");
   if (sta === undefined) return STA_DEFAULT;
   const v = evaluateNode(aml, sta);
-  return v !== null && v.type === INTEGER ? U.num((v as Integer).v) : STA_DEFAULT;
+  return v !== null && v.type === INTEGER
+    ? U.num((v as Integer).v)
+    : STA_DEFAULT;
 }
 
 /** \_Sx's SLP_TYPa and SLP_TYPb (uACPI's get_slp_type_for_state), or null if the state isn't supported. */
-export function sleepType(aml: Interpreter, state: number): [number, number] | null {
+export function sleepType(
+  aml: Interpreter,
+  state: number,
+): [number, number] | null {
   const v = evaluate(aml, `\\_S${state}_`);
   if (v === null || v.type !== PACKAGE) return null;
   const items = (v as Package).items;

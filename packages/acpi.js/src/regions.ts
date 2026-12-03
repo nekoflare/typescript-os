@@ -25,7 +25,13 @@ import {
   UPDATE_ONES,
   UPDATE_PRESERVE,
 } from "./objects.js";
-import type { BufferField, FieldUnit, Node, PciHop, Region } from "./objects.js";
+import type {
+  BufferField,
+  FieldUnit,
+  Node,
+  PciHop,
+  Region,
+} from "./objects.js";
 import { num } from "./u64.js";
 
 /** What field access needs from the interpreter: the host, and integers from the namespace (_ADR, _BBN, ...). */
@@ -39,18 +45,37 @@ export type RegionHost = {
   osiXp(): boolean;
 };
 
-const SPACE_NAMES = ["SystemMemory", "SystemIO", "PCI_Config", "EmbeddedControl", "SMBus", "SystemCMOS", "PciBarTarget", "IPMI", "GeneralPurposeIO", "GenericSerialBus", "PCC", "PlatformRtMechanism"];
+const SPACE_NAMES = [
+  "SystemMemory",
+  "SystemIO",
+  "PCI_Config",
+  "EmbeddedControl",
+  "SMBus",
+  "SystemCMOS",
+  "PciBarTarget",
+  "IPMI",
+  "GeneralPurposeIO",
+  "GenericSerialBus",
+  "PCC",
+  "PlatformRtMechanism",
+];
 
 /** An address space's name: "SystemMemory", "EmbeddedControl", ... */
 export function spaceName(space: number): string {
   if (space === SPACE_TABLE) return "DataTable";
   if (space === SPACE_FFIXEDHW) return "FFixedHW";
-  return SPACE_NAMES[space] ?? (space >= 0x80 ? "OEM " + space : "space " + space);
+  return (
+    SPACE_NAMES[space] ?? (space >= 0x80 ? "OEM " + space : "space " + space)
+  );
 }
 
 /** Whether `host` can reach `space` (and _REG may say so). */
 export function spaceSupported(host: Host, space: number): boolean {
-  if (host.regionHandlers !== undefined && host.regionHandlers[space] !== undefined) return true;
+  if (
+    host.regionHandlers !== undefined &&
+    host.regionHandlers[space] !== undefined
+  )
+    return true;
   switch (space) {
     case SPACE_MEMORY:
       return host.readMemory !== undefined && host.writeMemory !== undefined;
@@ -60,7 +85,9 @@ export function spaceSupported(host: Host, space: number): boolean {
     case SPACE_CMOS:
       return host.readIo !== undefined && host.writeIo !== undefined;
     case SPACE_PCI:
-      return host.readPciConfig !== undefined && host.writePciConfig !== undefined;
+      return (
+        host.readPciConfig !== undefined && host.writePciConfig !== undefined
+      );
   }
   return false;
 }
@@ -98,7 +125,12 @@ const NO_DEVICE = 0xff;
 function pciPath(r: Region, rh: RegionHost): void {
   if (r.pci !== null) return;
   let root: Node | null = r.node.parent;
-  while (root !== null && root.parent !== null && !rh.isDevice(root, ROOT_BRIDGES)) root = root.parent;
+  while (
+    root !== null &&
+    root.parent !== null &&
+    !rh.isDevice(root, ROOT_BRIDGES)
+  )
+    root = root.parent;
   if (root === null || root.parent === null) root = r.node;
   let device: Node | null = r.node;
   while (device !== null && device.obj.type !== DEVICE) device = device.parent;
@@ -120,7 +152,8 @@ function pciPath(r: Region, rh: RegionHost): void {
   }
   if (path.length === 0) {
     const adr = rh.evalInt(root, "_ADR");
-    if (adr !== null) path.push({ device: (adr / 65536) & 0xff, fn: adr & 0xff });
+    if (adr !== null)
+      path.push({ device: (adr / 65536) & 0xff, fn: adr & 0xff });
   }
   r.pci = { segment: segment & 0xffff, bus: bus & 0xff, device: 0, fn: 0 };
   r.pciPath = path;
@@ -140,12 +173,18 @@ function pciAddress(r: Region, rh: RegionHost): PciAddress | null {
   const root = r.pci as PciAddress;
   let bus = root.bus;
   for (let i = 0; ; i++) {
-    const a = { segment: root.segment, bus, device: path[i].device, fn: path[i].fn };
+    const a = {
+      segment: root.segment,
+      bus,
+      device: path[i].device,
+      fn: path[i].fn,
+    };
     if (i + 1 === path.length) return a;
     const header = read(a, PciConfig.HeaderType, 8) & 0xff;
     if (header === NO_DEVICE) return null;
     const type = header & HEADER_TYPE_MASK;
-    if (type !== HeaderType.PciBridge && type !== HeaderType.CardBusBridge) return a;
+    if (type !== HeaderType.PciBridge && type !== HeaderType.CardBusBridge)
+      return a;
     const secondary = read(a, PciConfig.SecondaryBus, 8) & 0xff;
     if (secondary === 0) return null;
     bus = secondary;
@@ -155,10 +194,15 @@ function pciAddress(r: Region, rh: RegionHost): PciAddress | null {
 // What AML can't write in a PCI function's header (NT's rule; only the
 // first byte of an access counts): all of it but the subsystem IDs and the
 // interrupt line and pin, and those too in a bridge's.
-function pciWriteProtected(a: PciAddress, offset: number, rh: RegionHost): boolean {
+function pciWriteProtected(
+  a: PciAddress,
+  offset: number,
+  rh: RegionHost,
+): boolean {
   if (offset >= PciConfig.DeviceSpecific) return false;
   if (offset < PciConfig.SubsystemIds) return true;
-  if (offset >= PciConfig.ExpansionRom && offset < PciConfig.InterruptLine) return true;
+  if (offset >= PciConfig.ExpansionRom && offset < PciConfig.InterruptLine)
+    return true;
   const header = pciRead(rh)(a, PciConfig.HeaderType, 8) & 0xff;
   return (header & HEADER_TYPE_MASK) !== HeaderType.Endpoint;
 }
@@ -190,8 +234,10 @@ const IO_XP: [number, number][] = [
 ];
 
 function ioProtected(port: number, rh: RegionHost): boolean {
-  for (const [first, last] of IO_ALWAYS) if (port >= first && port <= last) return true;
-  for (const [first, last] of IO_XP) if (port >= first && port <= last) return rh.osiXp();
+  for (const [first, last] of IO_ALWAYS)
+    if (port >= first && port <= last) return true;
+  for (const [first, last] of IO_XP)
+    if (port >= first && port <= last) return rh.osiXp();
   return false;
 }
 
@@ -203,12 +249,25 @@ function noHandler(r: Region): never {
 }
 
 // One access of 1, 2 or 4 bytes at `off` into the region.
-function regionAccess(r: Region, off: number, bytes: number, value: number, write: boolean, rh: RegionHost): number {
+function regionAccess(
+  r: Region,
+  off: number,
+  bytes: number,
+  value: number,
+  write: boolean,
+  rh: RegionHost,
+): number {
   if (r.detached) throw new Error(`${r.node.path()} is gone`);
-  if (off + bytes > r.length) throw new Error(`access at ${off} (${bytes} bytes) is past the end of ${r.node.path()} (${r.length} bytes)`);
+  if (off + bytes > r.length)
+    throw new Error(
+      `access at ${off} (${bytes} bytes) is past the end of ${r.node.path()} (${r.length} bytes)`,
+    );
   const width = (bytes * 8) as AccessWidth;
   const host = rh.host;
-  const handler = host.regionHandlers !== undefined ? host.regionHandlers[r.space] : undefined;
+  const handler =
+    host.regionHandlers !== undefined
+      ? host.regionHandlers[r.space]
+      : undefined;
   if (handler !== undefined) {
     if (write) {
       handler.write(r, num(r.offset) + off, width, value);
@@ -222,7 +281,8 @@ function regionAccess(r: Region, off: number, bytes: number, value: number, writ
       const base = num(r.offset);
       if (host.readMemory === undefined) noHandler(r);
       if (!r.mapped) {
-        if (host.mapMemory !== undefined) host.mapMemory(base, r.length, r.space === SPACE_MEMORY);
+        if (host.mapMemory !== undefined)
+          host.mapMemory(base, r.length, r.space === SPACE_MEMORY);
         r.mapped = true;
       }
       if (write) {
@@ -243,15 +303,21 @@ function regionAccess(r: Region, off: number, bytes: number, value: number, writ
       return host.readIo(port, width);
     }
     case SPACE_PCI: {
-      if (host.readPciConfig === undefined || host.writePciConfig === undefined) noHandler(r);
+      if (host.readPciConfig === undefined || host.writePciConfig === undefined)
+        noHandler(r);
       const p = pciAddress(r, rh);
       const at = num(r.offset) + off;
       if (write) {
-        if (p !== null && !pciWriteProtected(p, at, rh)) host.writePciConfig(p, at, width, value);
+        if (p !== null && !pciWriteProtected(p, at, rh))
+          host.writePciConfig(p, at, width, value);
         return 0;
       }
       // No function there: all ones, as the bus reads it.
-      return p === null ? (bytes === 4 ? 0xffffffff : (1 << (bytes * 8)) - 1) : host.readPciConfig(p, at, width);
+      return p === null
+        ? bytes === 4
+          ? 0xffffffff
+          : (1 << (bytes * 8)) - 1
+        : host.readPciConfig(p, at, width);
     }
     case SPACE_CMOS: {
       if (host.readIo === undefined || host.writeIo === undefined) noHandler(r);
@@ -290,7 +356,13 @@ function widthOf(f: FieldUnit): number {
   return 4;
 }
 
-export function copyBits(src: Uint8Array, srcBit: number, dst: Uint8Array, dstBit: number, n: number): void {
+export function copyBits(
+  src: Uint8Array,
+  srcBit: number,
+  dst: Uint8Array,
+  dstBit: number,
+  n: number,
+): void {
   // Whole bytes when both sides are byte-aligned.
   while (n >= 8 && (srcBit & 7) === 0 && (dstBit & 7) === 0) {
     dst[dstBit >>> 3] = src[srcBit >>> 3] ?? 0;
@@ -309,7 +381,12 @@ export function copyBits(src: Uint8Array, srcBit: number, dst: Uint8Array, dstBi
 
 // A unit of `w` bytes at byte `off` of the field's region (or through its
 // index/data or bank registers), as bytes.
-function readUnit(f: FieldUnit, off: number, w: number, host: RegionHost): Uint8Array {
+function readUnit(
+  f: FieldUnit,
+  off: number,
+  w: number,
+  host: RegionHost,
+): Uint8Array {
   const out = new Uint8Array(w);
   if (f.kind === FIELD_INDEX) {
     writeField(f.index as FieldUnit, intBytes(off), host);
@@ -317,7 +394,8 @@ function readUnit(f: FieldUnit, off: number, w: number, host: RegionHost): Uint8
     for (let i = 0; i < w; i++) out[i] = v[i] ?? 0;
     return out;
   }
-  if (f.kind === FIELD_BANK) writeField(f.bank as FieldUnit, f.bankValueBytes as Uint8Array, host);
+  if (f.kind === FIELD_BANK)
+    writeField(f.bank as FieldUnit, f.bankValueBytes as Uint8Array, host);
   const r = f.region as Region;
   for (let i = 0; i < w; i += 4) {
     const n = w - i < 4 ? w - i : 4;
@@ -327,13 +405,19 @@ function readUnit(f: FieldUnit, off: number, w: number, host: RegionHost): Uint8
   return out;
 }
 
-function writeUnit(f: FieldUnit, off: number, unit: Uint8Array, host: RegionHost): void {
+function writeUnit(
+  f: FieldUnit,
+  off: number,
+  unit: Uint8Array,
+  host: RegionHost,
+): void {
   if (f.kind === FIELD_INDEX) {
     writeField(f.index as FieldUnit, intBytes(off), host);
     writeField(f.data as FieldUnit, unit, host);
     return;
   }
-  if (f.kind === FIELD_BANK) writeField(f.bank as FieldUnit, f.bankValueBytes as Uint8Array, host);
+  if (f.kind === FIELD_BANK)
+    writeField(f.bank as FieldUnit, f.bankValueBytes as Uint8Array, host);
   const r = f.region as Region;
   for (let i = 0; i < unit.length; i += 4) {
     const n = unit.length - i < 4 ? unit.length - i : 4;
@@ -365,7 +449,11 @@ export function readField(f: FieldUnit, host: RegionHost): Uint8Array {
 }
 
 /** Writes `value`'s low bitLength bits (missing ones are 0) into the field. */
-export function writeField(f: FieldUnit, value: Uint8Array, host: RegionHost): void {
+export function writeField(
+  f: FieldUnit,
+  value: Uint8Array,
+  host: RegionHost,
+): void {
   const w = widthOf(f);
   let off = Math.floor(f.bitOffset / (w * 8)) * w;
   for (let done = 0; done < f.bitLength; off += w) {
@@ -386,7 +474,13 @@ export function writeField(f: FieldUnit, value: Uint8Array, host: RegionHost): v
 
 export function readBufferField(f: BufferField): Uint8Array {
   const out = new Uint8Array((f.bitLength + 7) >>> 3);
-  copyBits(f.buffer.data, f.bitOffset, out, 0, Math.min(f.bitLength, Math.max(0, f.buffer.data.length * 8 - f.bitOffset)));
+  copyBits(
+    f.buffer.data,
+    f.bitOffset,
+    out,
+    0,
+    Math.min(f.bitLength, Math.max(0, f.buffer.data.length * 8 - f.bitOffset)),
+  );
   return out;
 }
 

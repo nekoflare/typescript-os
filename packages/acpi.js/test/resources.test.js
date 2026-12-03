@@ -9,7 +9,8 @@ const ascii = (s) => [...s].map((c) => c.charCodeAt(0));
 
 function le(n, bytes) {
   const out = [];
-  for (let i = 0; i < bytes; i++) out.push(Number((BigInt(n) >> BigInt(8 * i)) & 0xffn));
+  for (let i = 0; i < bytes; i++)
+    out.push(Number((BigInt(n) >> BigInt(8 * i)) & 0xffn));
   return out;
 }
 
@@ -20,19 +21,52 @@ const large = (tag, body) => [tag, ...le(body.length, 2), ...body];
 // type, general flags, type-specific flags, then granularity, minimum,
 // maximum, translation and length. Extended has a revision and a reserved
 // byte before them, and a type-specific attribute after.
-function addressSpace(tag, w, { type, consumer, specific = 0, min, length, translation = 0, source = [] }) {
+function addressSpace(
+  tag,
+  w,
+  { type, consumer, specific = 0, min, length, translation = 0, source = [] },
+) {
   const head = [type, consumer ? 1 : 0, specific];
-  const fields = [...le(0, w), ...le(min, w), ...le(min + length - 1, w), ...le(translation, w), ...le(length, w)];
+  const fields = [
+    ...le(0, w),
+    ...le(min, w),
+    ...le(min + length - 1, w),
+    ...le(translation, w),
+    ...le(length, w),
+  ];
   if (tag === 0x8b) return large(tag, [...head, 1, 0, ...fields, ...le(0, 8)]);
   return large(tag, [...head, ...fields, ...source]);
 }
 
-const decode = (...descriptors) => decodeResources(new Uint8Array([...descriptors.flat(), ...END]));
+const decode = (...descriptors) =>
+  decodeResources(new Uint8Array([...descriptors.flat(), ...END]));
 
 test("IRQ, with and without flags", () => {
-  assert.deepEqual(decode([0x22, 0x02, 0x00]), [{ kind: "irq", irq: { type: "isa", irq: 1, trigger: "edge", polarity: "high", shared: false } }]);
+  assert.deepEqual(decode([0x22, 0x02, 0x00]), [
+    {
+      kind: "irq",
+      irq: {
+        type: "isa",
+        irq: 1,
+        trigger: "edge",
+        polarity: "high",
+        shared: false,
+      },
+    },
+  ]);
   // Level, active low, shared: flags 0x18.
-  assert.deepEqual(decode([0x23, 0x00, 0x04, 0x18]), [{ kind: "irq", irq: { type: "isa", irq: 10, trigger: "level", polarity: "low", shared: true } }]);
+  assert.deepEqual(decode([0x23, 0x00, 0x04, 0x18]), [
+    {
+      kind: "irq",
+      irq: {
+        type: "isa",
+        irq: 10,
+        trigger: "level",
+        polarity: "low",
+        shared: true,
+      },
+    },
+  ]);
 });
 
 test("DMA and fixed DMA", () => {
@@ -41,57 +75,196 @@ test("DMA and fixed DMA", () => {
     { kind: "dma", channel: 4 },
   ]);
   // Request line 0x20, channel 3, 32-bit.
-  assert.deepEqual(decode([0x55, ...le(0x20, 2), ...le(3, 2), 2]), [{ kind: "dma", channel: 3 }]);
+  assert.deepEqual(decode([0x55, ...le(0x20, 2), ...le(3, 2), 2]), [
+    { kind: "dma", channel: 3 },
+  ]);
 });
 
 test("I/O and fixed I/O", () => {
-  assert.deepEqual(decode([0x47, 0x01, ...le(0x3f8, 2), ...le(0x3f8, 2), 1, 8]), [{ kind: "io", base: 0x3f8, size: 8, window: false }]);
-  assert.deepEqual(decode([0x4b, ...le(0x60, 2), 1]), [{ kind: "io", base: 0x60, size: 1, window: false }]);
+  assert.deepEqual(
+    decode([0x47, 0x01, ...le(0x3f8, 2), ...le(0x3f8, 2), 1, 8]),
+    [{ kind: "io", base: 0x3f8, size: 8, window: false }],
+  );
+  assert.deepEqual(decode([0x4b, ...le(0x60, 2), 1]), [
+    { kind: "io", base: 0x60, size: 1, window: false },
+  ]);
 });
 
 test("24-bit, 32-bit and fixed memory", () => {
-  const mem = (base, size) => ({ kind: "mem", base, size, prefetchable: false, window: false });
-  assert.deepEqual(decode(large(0x81, [1, ...le(0xd0, 2), ...le(0xd0, 2), ...le(1, 2), ...le(0x10, 2)])), [mem(0xd000, 0x1000)]);
-  assert.deepEqual(decode(large(0x85, [1, ...le(0xfed00000, 4), ...le(0xfed00000, 4), ...le(1, 4), ...le(0x400, 4)])), [mem(0xfed00000, 0x400)]);
-  assert.deepEqual(decode(large(0x86, [1, ...le(0xfee00000, 4), ...le(0x1000, 4)])), [mem(0xfee00000, 0x1000)]);
+  const mem = (base, size) => ({
+    kind: "mem",
+    base,
+    size,
+    prefetchable: false,
+    window: false,
+  });
+  assert.deepEqual(
+    decode(
+      large(0x81, [
+        1,
+        ...le(0xd0, 2),
+        ...le(0xd0, 2),
+        ...le(1, 2),
+        ...le(0x10, 2),
+      ]),
+    ),
+    [mem(0xd000, 0x1000)],
+  );
+  assert.deepEqual(
+    decode(
+      large(0x85, [
+        1,
+        ...le(0xfed00000, 4),
+        ...le(0xfed00000, 4),
+        ...le(1, 4),
+        ...le(0x400, 4),
+      ]),
+    ),
+    [mem(0xfed00000, 0x400)],
+  );
+  assert.deepEqual(
+    decode(large(0x86, [1, ...le(0xfee00000, 4), ...le(0x1000, 4)])),
+    [mem(0xfee00000, 0x1000)],
+  );
 });
 
 test("Word, DWord, QWord and Extended address spaces", () => {
   // A bridge's bus numbers, its I/O window, a device's prefetchable memory (MEM_ 3: bits 1-2).
-  assert.deepEqual(decode(addressSpace(0x88, 2, { type: 2, consumer: false, min: 0, length: 0x100 })), [{ kind: "bus", base: 0, size: 0x100 }]);
-  assert.deepEqual(decode(addressSpace(0x87, 4, { type: 1, consumer: false, min: 0xd00, length: 0xf300 })), [{ kind: "io", base: 0xd00, size: 0xf300, window: true }]);
-  assert.deepEqual(decode(addressSpace(0x8a, 8, { type: 0, consumer: true, specific: 6, min: 0x80_0000_0000, length: 0x1000_0000, translation: 0x1000 })), [
-    { kind: "mem", base: 0x80_0000_1000, size: 0x1000_0000, prefetchable: true, window: false },
-  ]);
-  assert.deepEqual(decode(addressSpace(0x8b, 8, { type: 0, consumer: true, min: 0x1000_0000, length: 0x1000 })), [
-    { kind: "mem", base: 0x1000_0000, size: 0x1000, prefetchable: false, window: false },
-  ]);
+  assert.deepEqual(
+    decode(
+      addressSpace(0x88, 2, {
+        type: 2,
+        consumer: false,
+        min: 0,
+        length: 0x100,
+      }),
+    ),
+    [{ kind: "bus", base: 0, size: 0x100 }],
+  );
+  assert.deepEqual(
+    decode(
+      addressSpace(0x87, 4, {
+        type: 1,
+        consumer: false,
+        min: 0xd00,
+        length: 0xf300,
+      }),
+    ),
+    [{ kind: "io", base: 0xd00, size: 0xf300, window: true }],
+  );
+  assert.deepEqual(
+    decode(
+      addressSpace(0x8a, 8, {
+        type: 0,
+        consumer: true,
+        specific: 6,
+        min: 0x80_0000_0000,
+        length: 0x1000_0000,
+        translation: 0x1000,
+      }),
+    ),
+    [
+      {
+        kind: "mem",
+        base: 0x80_0000_1000,
+        size: 0x1000_0000,
+        prefetchable: true,
+        window: false,
+      },
+    ],
+  );
+  assert.deepEqual(
+    decode(
+      addressSpace(0x8b, 8, {
+        type: 0,
+        consumer: true,
+        min: 0x1000_0000,
+        length: 0x1000,
+      }),
+    ),
+    [
+      {
+        kind: "mem",
+        base: 0x1000_0000,
+        size: 0x1000,
+        prefetchable: false,
+        window: false,
+      },
+    ],
+  );
 });
 
 test("Extended Interrupt", () => {
   // Consumer, edge, active low, shared; two GSIs.
   assert.deepEqual(decode(large(0x89, [0x0f, 2, ...le(40, 4), ...le(41, 4)])), [
-    { kind: "irq", irq: { type: "gsi", gsi: 40, trigger: "edge", polarity: "low", shared: true } },
-    { kind: "irq", irq: { type: "gsi", gsi: 41, trigger: "edge", polarity: "low", shared: true } },
+    {
+      kind: "irq",
+      irq: {
+        type: "gsi",
+        gsi: 40,
+        trigger: "edge",
+        polarity: "low",
+        shared: true,
+      },
+    },
+    {
+      kind: "irq",
+      irq: {
+        type: "gsi",
+        gsi: 41,
+        trigger: "edge",
+        polarity: "low",
+        shared: true,
+      },
+    },
   ]);
 });
 
 test("empty ranges and unknown descriptors are left out", () => {
-  assert.deepEqual(decode([0x47, 0x01, ...le(0x80, 2), ...le(0x80, 2), 1, 0], large(0x84, [0x01, 0x02])), []);
+  assert.deepEqual(
+    decode(
+      [0x47, 0x01, ...le(0x80, 2), ...le(0x80, 2), 1, 0],
+      large(0x84, [0x01, 0x02]),
+    ),
+    [],
+  );
 });
 
 test("a descriptor past the end of the template throws", () => {
-  assert.throws(() => decodeResources(new Uint8Array([0x47, 0x01, 0x60])), /runs past the end/);
-  assert.throws(() => decodeResources(new Uint8Array([0x86, 0x09, 0x00, 0x01])), /runs past the end/);
+  assert.throws(
+    () => decodeResources(new Uint8Array([0x47, 0x01, 0x60])),
+    /runs past the end/,
+  );
+  assert.throws(
+    () => decodeResources(new Uint8Array([0x86, 0x09, 0x00, 0x01])),
+    /runs past the end/,
+  );
 });
 
 test("a descriptor too short for its type throws", () => {
   // An I/O descriptor of 3 bytes (7 is its size), a DWord address space of 4 (23).
-  assert.throws(() => decode([0x43, 0x01, 0x60, 0x00]), /type 0x8 has 3 bytes, too few/);
-  assert.throws(() => decode(large(0x87, [1, 0, 0, 0])), /type 0x7 has 4 bytes, too few/);
+  assert.throws(
+    () => decode([0x43, 0x01, 0x60, 0x00]),
+    /type 0x8 has 3 bytes, too few/,
+  );
+  assert.throws(
+    () => decode(large(0x87, [1, 0, 0, 0])),
+    /type 0x7 has 4 bytes, too few/,
+  );
   // Longer than the shortest is fine: an IRQ without flags, an address space with a resource source.
   assert.equal(decode([0x22, 0x01, 0x00]).length, 1);
-  assert.equal(decode(addressSpace(0x88, 2, { type: 2, consumer: false, min: 0, length: 1, source: [0, ...ascii("^PCI0"), 0] })).length, 1);
+  assert.equal(
+    decode(
+      addressSpace(0x88, 2, {
+        type: 2,
+        consumer: false,
+        min: 0,
+        length: 1,
+        source: [0, ...ascii("^PCI0"), 0],
+      }),
+    ).length,
+    1,
+  );
 });
 
 test("dependent functions' resources come out in one list", () => {

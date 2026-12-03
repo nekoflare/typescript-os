@@ -7,7 +7,15 @@
 //
 //   node scripts/uacpi-cases.mjs
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,12 +27,20 @@ const out = join(here, "..", "test", "uacpi");
 const work = mkdtempSync(join(tmpdir(), "uacpi-"));
 try {
   const repo = join(work, "uACPI");
-  execFileSync("git", ["clone", "--quiet", "https://github.com/uACPI/uACPI.git", repo], { stdio: "inherit" });
-  execFileSync("git", ["-C", repo, "checkout", "--quiet", COMMIT], { stdio: "inherit" });
+  execFileSync(
+    "git",
+    ["clone", "--quiet", "https://github.com/uACPI/uACPI.git", repo],
+    { stdio: "inherit" },
+  );
+  execFileSync("git", ["-C", repo, "checkout", "--quiet", COMMIT], {
+    stdio: "inherit",
+  });
   const tests = join(repo, "tests");
   const build = join(work, "build");
   mkdirSync(build);
-  for (const f of readdirSync(join(tests, "test-cases"))) if (f.endsWith(".asl")) copyFileSync(join(tests, "test-cases", f), join(build, f));
+  for (const f of readdirSync(join(tests, "test-cases")))
+    if (f.endsWith(".asl"))
+      copyFileSync(join(tests, "test-cases", f), join(build, f));
   // uACPI's own Python, from its directory (it's what's being run): the
   // generated cases, then everything compiled.
   const script = `
@@ -39,7 +55,10 @@ for f in sorted(os.listdir(build)):
     if f.endswith(".asl") and not f.endswith("-answers.asl"):
         ASLSource.compile(os.path.join(build, f), "iasl", build)
 `;
-  execFileSync("python3", ["-I", "-c", script], { cwd: build, stdio: ["ignore", "ignore", "inherit"] });
+  execFileSync("python3", ["-I", "-c", script], {
+    cwd: build,
+    stdio: ["ignore", "ignore", "inherit"],
+  });
 
   rmSync(join(out, "cases"), { recursive: true, force: true });
   mkdirSync(join(out, "cases"), { recursive: true });
@@ -48,13 +67,19 @@ for f in sorted(os.listdir(build)):
     if (!f.endsWith(".asl") || f.endsWith("-answers.asl")) continue;
     const [first, second] = readFileSync(join(build, f), "utf8").split("\n");
     const name = first.slice(first.indexOf(":") + 1).trim();
-    const [type, value] = second.slice(second.indexOf(":") + 1).split("=>").map((s) => s.trim());
+    const [type, value] = second
+      .slice(second.indexOf(":") + 1)
+      .split("=>")
+      .map((s) => s.trim());
     if (type === "str" && value.startsWith("check-")) continue;
     const aml = f.replace(/\.asl$/, ".aml");
     copyFileSync(join(build, aml), join(out, "cases", aml));
     cases.push({ file: aml, name, type, value });
   }
-  writeFileSync(join(out, "cases.json"), JSON.stringify({ commit: COMMIT, cases }, null, 2) + "\n");
+  writeFileSync(
+    join(out, "cases.json"),
+    JSON.stringify({ commit: COMMIT, cases }, null, 2) + "\n",
+  );
   copyFileSync(join(repo, "LICENSE"), join(out, "LICENSE"));
   console.log(`${cases.length} cases in ${out}`);
 } finally {

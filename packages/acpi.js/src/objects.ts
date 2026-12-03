@@ -43,7 +43,9 @@ const TYPE_NAMES = [
 ];
 
 export function typeName(type: number): string {
-  return type === REFERENCE ? "Reference" : (TYPE_NAMES[type] ?? "type " + type);
+  return type === REFERENCE
+    ? "Reference"
+    : (TYPE_NAMES[type] ?? "type " + type);
 }
 
 /**
@@ -280,13 +282,19 @@ export class Node {
   }
 
   remove(): void {
-    if (this.parent !== null && this.parent.children.get(this.name) === this) this.parent.children.delete(this.name);
+    if (this.parent !== null && this.parent.children.get(this.name) === this)
+      this.parent.children.delete(this.name);
   }
 }
 
 /** Visits `node` and everything under it, parents before children; `visit` returning false skips a node's children. */
-export function walk(node: Node, visit: (n: Node, depth: number) => boolean, depth = 0): void {
+export function walk(
+  node: Node,
+  visit: (n: Node, depth: number) => boolean,
+  depth = 0,
+): void {
   if (!visit(node, depth)) return;
   // forEach, not for...of: no iterator results to allocate, no handler to set up per node.
-  if (node.children.size !== 0) node.children.forEach((c) => walk(c, visit, depth + 1));
+  if (node.children.size !== 0)
+    node.children.forEach((c) => walk(c, visit, depth + 1));
 }

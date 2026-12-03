@@ -9,7 +9,12 @@ import type { U64 } from "./u64.js";
 export type AccessWidth = 8 | 16 | 32;
 
 /** A PCI function: a PCI_Config region's, from the _ADR, _BBN and _SEG above it. */
-export type PciAddress = { segment: number; bus: number; device: number; fn: number };
+export type PciAddress = {
+  segment: number;
+  bus: number;
+  device: number;
+  fn: number;
+};
 
 /** A table, as load() takes it and findTable() gives it. */
 export type Table = {
@@ -27,7 +32,12 @@ export type Table = {
 export interface RegionHandler {
   /** `width` bits at `offset` into `region`, little-endian. */
   read(region: Region, offset: number, width: AccessWidth): number;
-  write(region: Region, offset: number, width: AccessWidth, value: number): void;
+  write(
+    region: Region,
+    offset: number,
+    width: AccessWidth,
+    value: number,
+  ): void;
 }
 
 export interface Host {
@@ -54,8 +64,17 @@ export interface Host {
   writeIo?(port: number, width: AccessWidth, value: number): void;
 
   /** PCI_Config: `offset` into the function's configuration space. */
-  readPciConfig?(address: PciAddress, offset: number, width: AccessWidth): number;
-  writePciConfig?(address: PciAddress, offset: number, width: AccessWidth, value: number): void;
+  readPciConfig?(
+    address: PciAddress,
+    offset: number,
+    width: AccessWidth,
+  ): number;
+  writePciConfig?(
+    address: PciAddress,
+    offset: number,
+    width: AccessWidth,
+    value: number,
+  ): void;
 
   /** Any other address space, by its number (EmbeddedControl is 3). Also overrides the ones above. */
   regionHandlers?: { [space: number]: RegionHandler };
@@ -65,7 +84,11 @@ export interface Host {
    * LoadTable and DataTableRegion; null if there's none. Without it,
    * LoadTable loads nothing and only tables already loaded are found.
    */
-  findTable?(signature: string, oemId: string, oemTableId: string): Table | null;
+  findTable?(
+    signature: string,
+    oemId: string,
+    oemTableId: string,
+  ): Table | null;
 
   /**
    * A table AML loads with Load (from a buffer or a region): what's to be

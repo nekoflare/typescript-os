@@ -25,7 +25,7 @@ export function u64(n: number): U64 {
   if (n < 256 && (n | 0) === n) return SMALL[n];
   if (n < TWO_32) return new U64(0, n >>> 0);
   const hi = Math.floor(n / TWO_32);
-  return new U64(hi % TWO_32 >>> 0, (n - hi * TWO_32) >>> 0);
+  return new U64((hi % TWO_32) >>> 0, (n - hi * TWO_32) >>> 0);
 }
 
 /** As a number: exact below 2^53. */
@@ -96,7 +96,8 @@ function limbs(a: U64): number[] {
 }
 
 export function mul(a: U64, b: U64): U64 {
-  if (a.hi === 0 && b.hi === 0 && a.lo < 0x200000 && b.lo < 0x200000) return u64(a.lo * b.lo);
+  if (a.hi === 0 && b.hi === 0 && a.lo < 0x200000 && b.lo < 0x200000)
+    return u64(a.lo * b.lo);
   const x = limbs(a);
   const y = limbs(b);
   const r = [0, 0, 0, 0];
@@ -127,7 +128,10 @@ export function divmod(a: U64, b: U64): [U64, U64] {
     if (bitSet) r = new U64(r.hi, (r.lo | 1) >>> 0);
     if (cmp(r, b) >= 0) {
       r = sub(r, b);
-      q = i >= 32 ? new U64((q.hi | (1 << (i - 32))) >>> 0, q.lo) : new U64(q.hi, (q.lo | (1 << i)) >>> 0);
+      q =
+        i >= 32
+          ? new U64((q.hi | (1 << (i - 32))) >>> 0, q.lo)
+          : new U64(q.hi, (q.lo | (1 << i)) >>> 0);
     }
   }
   return [q, r];
@@ -157,7 +161,9 @@ export function decimal(a: U64): string {
 /** The low `n` bytes, little-endian. */
 export function toBytes(a: U64, n: number): Uint8Array {
   const out = new Uint8Array(n);
-  for (let i = 0; i < n && i < 8; i++) out[i] = i < 4 ? (a.lo >>> (8 * i)) & 0xff : (a.hi >>> (8 * (i - 4))) & 0xff;
+  for (let i = 0; i < n && i < 8; i++)
+    out[i] =
+      i < 4 ? (a.lo >>> (8 * i)) & 0xff : (a.hi >>> (8 * (i - 4))) & 0xff;
   return out;
 }
 

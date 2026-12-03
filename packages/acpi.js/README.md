@@ -24,7 +24,14 @@ its call.
 ## Use
 
 ```ts
-import { Interpreter, initialize, evaluate, sleepType, decodeResources, BUFFER } from "acpi.js";
+import {
+  Interpreter,
+  initialize,
+  evaluate,
+  sleepType,
+  decodeResources,
+  BUFFER,
+} from "acpi.js";
 import type { Buffer, Host } from "acpi.js";
 
 const host: Host = {
@@ -36,8 +43,10 @@ const host: Host = {
   readIo: (port, width) => myInPort(port, width), // x86 only: leave out elsewhere
   writeIo: (port, width, value) => myOutPort(port, width, value),
   readPciConfig: (pci, offset, width) => myPciRead(pci, offset, width),
-  writePciConfig: (pci, offset, width, value) => myPciWrite(pci, offset, width, value),
-  findTable: (signature, oemId, oemTableId) => myFindTable(signature, oemId, oemTableId),
+  writePciConfig: (pci, offset, width, value) =>
+    myPciWrite(pci, offset, width, value),
+  findTable: (signature, oemId, oemTableId) =>
+    myFindTable(signature, oemId, oemTableId),
 };
 
 const aml = new Interpreter(host);
@@ -47,7 +56,8 @@ initialize(aml); // { initialized, errors }
 
 const [slpTypA, slpTypB] = sleepType(aml, 5) ?? [0, 0];
 const crs = evaluate(aml, "\\_SB.PCI0._CRS");
-if (crs !== null && crs.type === BUFFER) console.log(decodeResources((crs as Buffer).data));
+if (crs !== null && crs.type === BUFFER)
+  console.log(decodeResources((crs as Buffer).data));
 ```
 
 ## The host
@@ -57,19 +67,19 @@ without a handler: reading or writing a field in it fails (an `Error` the
 method that did it fails with), and `_REG` isn't run for it. Where there are
 no I/O ports (anything but x86), leave out `readIo` and `writeIo`.
 
-| Member | For |
-| --- | --- |
-| `now()` | milliseconds, monotonic: `Sleep`, `Stall`, `Timer`, the 30 s timeout of `While` loops |
-| `log(message)` | load errors, methods that fail in `initialize`, `Notify` without a handler, `Debug` |
-| `sleep(ms)`, `stall(us)` | `Sleep` and `Stall`; without them `now()` is spun on |
-| `mapMemory`, `readMemory`, `writeMemory` | `SystemMemory` and `DataTableRegion`; `mapMemory` is called once per region before it's used |
-| `readIo`, `writeIo` | `SystemIO`, and `SystemCMOS` through ports 0x70/0x71 |
-| `readPciConfig`, `writePciConfig` | `PCI_Config`; the function is worked out from `_ADR`, `_BBN` and `_SEG` |
-| `regionHandlers` | any other address space by number (`EmbeddedControl` is `SPACE_EC`, 3), or your own handler for one of the above |
-| `findTable` | `LoadTable` and `DataTableRegion`, for tables not loaded already |
-| `installTable(table)` | a table `Load` loads: it, another in its place, or null to refuse it |
+| Member                                       | For                                                                                                                                    |
+| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `now()`                                      | milliseconds, monotonic: `Sleep`, `Stall`, `Timer`, the 30 s timeout of `While` loops                                                  |
+| `log(message)`                               | load errors, methods that fail in `initialize`, `Notify` without a handler, `Debug`                                                    |
+| `sleep(ms)`, `stall(us)`                     | `Sleep` and `Stall`; without them `now()` is spun on                                                                                   |
+| `mapMemory`, `readMemory`, `writeMemory`     | `SystemMemory` and `DataTableRegion`; `mapMemory` is called once per region before it's used                                           |
+| `readIo`, `writeIo`                          | `SystemIO`, and `SystemCMOS` through ports 0x70/0x71                                                                                   |
+| `readPciConfig`, `writePciConfig`            | `PCI_Config`; the function is worked out from `_ADR`, `_BBN` and `_SEG`                                                                |
+| `regionHandlers`                             | any other address space by number (`EmbeddedControl` is `SPACE_EC`, 3), or your own handler for one of the above                       |
+| `findTable`                                  | `LoadTable` and `DataTableRegion`, for tables not loaded already                                                                       |
+| `installTable(table)`                        | a table `Load` loads: it, another in its place, or null to refuse it                                                                   |
 | `acquireGlobalLock()`, `releaseGlobalLock()` | the firmware's global lock (the FACS handshake), when AML first acquires `\_GL` (or uses a field that says `Lock`) and when it lets go |
-| `fatal(type, code, arg)` | `Fatal`; without it, it's logged (AML carries on either way) |
+| `fatal(type, code, arg)`                     | `Fatal`; without it, it's logged (AML carries on either way)                                                                           |
 
 Accesses are 8, 16 or 32 bits wide, little-endian; wider fields are split.
 As NT does, AML can't reach some I/O ports (the PICs, the ELCR, PCI's

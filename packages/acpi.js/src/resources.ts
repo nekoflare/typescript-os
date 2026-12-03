@@ -14,8 +14,20 @@ export type Polarity = "high" | "low";
  * move it to another GSI), or a global system interrupt (Extended Interrupt).
  */
 export type Irq =
-  | { type: "isa"; irq: number; trigger: Trigger; polarity: Polarity; shared: boolean }
-  | { type: "gsi"; gsi: number; trigger: Trigger; polarity: Polarity; shared: boolean };
+  | {
+      type: "isa";
+      irq: number;
+      trigger: Trigger;
+      polarity: Polarity;
+      shared: boolean;
+    }
+  | {
+      type: "gsi";
+      gsi: number;
+      trigger: Trigger;
+      polarity: Polarity;
+      shared: boolean;
+    };
 
 /**
  * One resource. Addresses and sizes are numbers (exact below 2^53). A
@@ -23,7 +35,13 @@ export type Irq =
  * not registers of its own.
  */
 export type Resource =
-  | { kind: "mem"; base: number; size: number; prefetchable: boolean; window: boolean }
+  | {
+      kind: "mem";
+      base: number;
+      size: number;
+      prefetchable: boolean;
+      window: boolean;
+    }
   | { kind: "io"; base: number; size: number; window: boolean }
   | { kind: "bus"; base: number; size: number }
   | { kind: "irq"; irq: Irq }
@@ -47,7 +65,13 @@ function uN(b: Uint8Array, o: number, n: number): number {
 // An address space descriptor (Word, DWord, QWord: field width `w`;
 // Extended: 8, after a revision byte and a reserved byte). `d` is where the
 // resource type byte is.
-function addressSpace(b: Uint8Array, d: number, w: number, extended: boolean, out: Resource[]): void {
+function addressSpace(
+  b: Uint8Array,
+  d: number,
+  w: number,
+  extended: boolean,
+  out: Resource[],
+): void {
   const type = b[d];
   const general = b[d + 1];
   const specific = b[d + 2];
@@ -62,7 +86,13 @@ function addressSpace(b: Uint8Array, d: number, w: number, extended: boolean, ou
   // memory and I/O ranges it's what we have.
   const window = (general & 1) === 0;
   if (type === 0) {
-    out.push({ kind: "mem", base: min + translation, size: length, prefetchable: ((specific >>> 1) & 3) === 3, window });
+    out.push({
+      kind: "mem",
+      base: min + translation,
+      size: length,
+      prefetchable: ((specific >>> 1) & 3) === 3,
+      window,
+    });
   } else if (type === 1) {
     out.push({ kind: "io", base: min + translation, size: length, window });
   } else if (type === 2) {
@@ -92,7 +122,9 @@ const LARGE_MIN = new Map([
 ]);
 
 function tooShort(kind: string, type: number, len: number): never {
-  throw new Error(`resource template: a ${kind} descriptor of type 0x${type.toString(16)} has ${len} bytes, too few`);
+  throw new Error(
+    `resource template: a ${kind} descriptor of type 0x${type.toString(16)} has ${len} bytes, too few`,
+  );
 }
 
 /**
@@ -109,7 +141,8 @@ export function decodeResources(b: Uint8Array): Resource[] {
       const type = (tag >>> 3) & 0x0f;
       const len = tag & 7;
       const d = i + 1;
-      if (d + len > b.length) throw new Error("resource template: a descriptor runs past the end");
+      if (d + len > b.length)
+        throw new Error("resource template: a descriptor runs past the end");
       if (len < (SMALL_MIN.get(type) ?? 0)) tooShort("small", type, len);
       switch (type) {
         case 0x04: {
@@ -121,24 +154,43 @@ export function decodeResources(b: Uint8Array): Resource[] {
             if ((mask & (1 << n)) === 0) continue;
             out.push({
               kind: "irq",
-              irq: { type: "isa", irq: n, trigger: flags & 1 ? "edge" : "level", polarity: flags & 8 ? "low" : "high", shared: (flags & 0x10) !== 0 },
+              irq: {
+                type: "isa",
+                irq: n,
+                trigger: flags & 1 ? "edge" : "level",
+                polarity: flags & 8 ? "low" : "high",
+                shared: (flags & 0x10) !== 0,
+              },
             });
           }
           break;
         }
         case 0x05:
-          for (let n = 0; n < 8; n++) if (b[d] & (1 << n)) out.push({ kind: "dma", channel: n });
+          for (let n = 0; n < 8; n++)
+            if (b[d] & (1 << n)) out.push({ kind: "dma", channel: n });
           break;
         case 0x08: {
           // I/O: decode, min, max, alignment, length. A _CRS has min = max.
           const length = b[d + 6];
-          if (length) out.push({ kind: "io", base: u16(b, d + 1), size: length, window: false });
+          if (length)
+            out.push({
+              kind: "io",
+              base: u16(b, d + 1),
+              size: length,
+              window: false,
+            });
           break;
         }
         case 0x09: {
           // Fixed I/O: a 10-bit address and a length.
           const length = b[d + 2];
-          if (length) out.push({ kind: "io", base: u16(b, d) & 0x3ff, size: length, window: false });
+          if (length)
+            out.push({
+              kind: "io",
+              base: u16(b, d) & 0x3ff,
+              size: length,
+              window: false,
+            });
           break;
         }
         case 0x0a:
@@ -153,29 +205,52 @@ export function decodeResources(b: Uint8Array): Resource[] {
       continue;
     }
     // Large: type in bits 0-6, then a 16-bit length.
-    if (i + 3 > b.length) throw new Error("resource template: a descriptor runs past the end");
+    if (i + 3 > b.length)
+      throw new Error("resource template: a descriptor runs past the end");
     const type = tag & 0x7f;
     const len = u16(b, i + 1);
     const d = i + 3;
-    if (d + len > b.length) throw new Error("resource template: a descriptor runs past the end");
+    if (d + len > b.length)
+      throw new Error("resource template: a descriptor runs past the end");
     if (len < (LARGE_MIN.get(type) ?? 0)) tooShort("large", type, len);
     switch (type) {
       case 0x01: {
         // 24-bit memory: info, min, max, alignment, length, in 256-byte units.
         const length = u16(b, d + 7) * 256;
-        if (length) out.push({ kind: "mem", base: u16(b, d + 1) * 256, size: length, prefetchable: false, window: false });
+        if (length)
+          out.push({
+            kind: "mem",
+            base: u16(b, d + 1) * 256,
+            size: length,
+            prefetchable: false,
+            window: false,
+          });
         break;
       }
       case 0x05: {
         // 32-bit memory: info, min, max, alignment, length.
         const length = u32(b, d + 13);
-        if (length) out.push({ kind: "mem", base: u32(b, d + 1), size: length, prefetchable: false, window: false });
+        if (length)
+          out.push({
+            kind: "mem",
+            base: u32(b, d + 1),
+            size: length,
+            prefetchable: false,
+            window: false,
+          });
         break;
       }
       case 0x06: {
         // 32-bit fixed memory: info, base, length.
         const length = u32(b, d + 5);
-        if (length) out.push({ kind: "mem", base: u32(b, d + 1), size: length, prefetchable: false, window: false });
+        if (length)
+          out.push({
+            kind: "mem",
+            base: u32(b, d + 1),
+            size: length,
+            prefetchable: false,
+            window: false,
+          });
         break;
       }
       case 0x07:
@@ -197,7 +272,13 @@ export function decodeResources(b: Uint8Array): Resource[] {
         for (let n = 0; n < count && d + 2 + n * 4 + 4 <= d + len; n++) {
           out.push({
             kind: "irq",
-            irq: { type: "gsi", gsi: u32(b, d + 2 + n * 4), trigger: flags & 2 ? "edge" : "level", polarity: flags & 4 ? "low" : "high", shared: (flags & 8) !== 0 },
+            irq: {
+              type: "gsi",
+              gsi: u32(b, d + 2 + n * 4),
+              trigger: flags & 2 ? "edge" : "level",
+              polarity: flags & 4 ? "low" : "high",
+              shared: (flags & 8) !== 0,
+            },
           });
         }
         break;
