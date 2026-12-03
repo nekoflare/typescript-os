@@ -445,6 +445,24 @@ export function retryBinding(): void {
   for (const dev of [...held]) tryBind(dev);
 }
 
+/**
+ * A driver takes `dev` besides the device it was probed with, without
+ * probing it (a CDC function's data interface, whose control interface it
+ * has): false if another driver has it. unbind() lets go of it again.
+ */
+export function claim(
+  dev: Device,
+  driver: Driver,
+  instance: DriverInstance,
+): boolean {
+  if (dev.driver !== null) return dev.driver === driver;
+  dev.driver = driver;
+  dev.instance = instance;
+  dev.problem = null;
+  watcher?.bound(dev);
+  return true;
+}
+
 /** Unbinds `dev`'s driver (remove(), then its interrupts are freed). */
 export function unbind(dev: Device): void {
   const inst = dev.instance;

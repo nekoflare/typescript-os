@@ -125,6 +125,9 @@ const entry = `
   export { ProducerRing } from "./src/usb/xhci";
   export { quirksOf } from "./src/usb/quirks";
   export { parseString, parseConfiguration } from "./src/usb/descriptors";
+  export { cdcNetDriver, parseNtb, parseMac } from "./src/usb/cdcnet";
+  export { rndisDriver, parsePackets } from "./src/usb/rndis";
+  export { allNics, formatMac } from "./src/net/nic";
 `;
 const out = path.join(os.tmpdir(), `jsos-usbtest-${process.pid}.mjs`);
 await esbuild.build({
@@ -2944,6 +2947,681 @@ const keyEvents = () =>
   check(
     "a high speed bulk endpoint's packets are 512 bytes",
     hsBulk.interfaces[0].endpoints[0].maxPacket === 512,
+  );
+}
+
+// --- Network adapters: CDC ECM, CDC NCM, RNDIS, and one known by its IDs.
+{
+  k.registerDriver(k.cdcNetDriver);
+  k.registerDriver(k.rndisDriver);
+  const CS = 0x24;
+  const le32 = (v) => [v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, v >>> 24];
+  const u32 = (b, o) =>
+    (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
+  const u16 = (b, o) => b[o] | (b[o + 1] << 8);
+  /** A frame of `n` bytes to us, filled with `fill`. */
+  const frame = (n, fill) => {
+    const f = new Uint8Array(n).fill(fill);
+    f.set([2, 0xaa, 0xbb, 0xcc, 0xdd, 0xee]);
+    return f;
+  };
+  const notifyEp = { addr: 0x81, type: 3, mps: 8, interval: 4 };
+  const bulkEps = [
+    { addr: 0x82, type: 2, mps: 512 },
+    { addr: 0x03, type: 2, mps: 512 },
+  ];
+
+  /** A network function: notifications, transfers in as they're given, transfers out kept. */
+  class NetModel extends Model {
+    constructor(o) {
+      super(o);
+      this.notifications = new Queue();
+      this.incoming = new Queue();
+      this.sent = [];
+      this.reads = 0;
+      this.outDelay = 0;
+      this.filter = null;
+      this.classRequests = [];
+    }
+    async transfer(ep, data, opts) {
+      if (ep === 0x81) return (await this.notifications.take()).slice(0, data);
+      if (ep === 0x82) {
+        this.reads++;
+        const d = await this.incoming.take();
+        this.reads--;
+        return d.slice(0, data);
+      }
+      if (ep === 0x03) {
+        this.sent.push({ data: data.slice(), opts });
+        if (this.outDelay) await sleep(this.outDelay);
+        return new Uint8Array(0);
+      }
+      throw stall();
+    }
+  }
+
+  /** CDC ECM, or NCM: a union of interfaces 0 and 1, an Ethernet descriptor whose address is string 4. */
+  class CdcModel extends NetModel {
+    constructor(o = {}) {
+      const ncm = o.ncm === true;
+      super({
+        ...o,
+        cls: 2,
+        config: {
+          interfaces: [
+            {
+              number: 0,
+              cls: 2,
+              sub: ncm ? 0x0d : 0x06,
+              extra: [
+                [5, CS, 0x00, 0x10, 0x01],
+                [5, CS, 0x06, 0, 1],
+                [13, CS, 0x0f, 4, 0, 0, 0, 0, le16(1514), 0, 0, 0],
+                ...(ncm ? [[6, CS, 0x1a, 0x00, 0x01, 0x09]] : []),
+              ],
+              endpoints: [notifyEp],
+            },
+            { number: 1, alt: 0, cls: 0x0a, proto: ncm ? 1 : 0, endpoints: [] },
+            {
+              number: 1,
+              alt: 1,
+              cls: 0x0a,
+              proto: ncm ? 1 : 0,
+              endpoints: bulkEps,
+            },
+          ],
+        },
+      });
+      this.strings[4] = o.mac ?? "02AABBCCDDEE";
+    }
+    async classRequest(s, data) {
+      this.classRequests.push({ request: s.request, value: s.value, data });
+      if (s.request === 0x43) {
+        this.filter = s.value;
+        return new Uint8Array(0);
+      }
+      if (!this.o.ncm) throw stall();
+      // NTB-16 and NTB-32; 32 KiB in; 8 KiB out, payloads at 0 modulo 8, tables at 4.
+      if (s.request === 0x80)
+        return bytes(
+          le16(28),
+          le16(3),
+          le32(32768),
+          le16(4),
+          le16(0),
+          le16(4),
+          le16(0),
+          le32(8192),
+          le16(8),
+          le16(0),
+          le16(4),
+          le16(0),
+        ).slice(0, s.length);
+      if (s.request === 0x84 || s.request === 0x86) return new Uint8Array(0);
+      if (s.request === 0x87) return bytes(le16(1514));
+      throw stall();
+    }
+  }
+
+  // ECM.
+  const ecm = new CdcModel({
+    product: "ECM Adapter",
+    vid: 0x0525,
+    pid: 0xa4a1,
+  });
+  hc.plug(3, ecm);
+  await settled();
+  const ctl = node("1-3:1.0");
+  check(
+    "an ECM adapter's control interface is bound",
+    ctl?.driver?.name === "cdc-net",
+    ctl?.problem ?? T.log.slice(-4).join(" | "),
+  );
+  check(
+    "and its data interface taken",
+    node("1-3:1.1")?.driver?.name === "cdc-net",
+  );
+  check(
+    "the data interface put in its setting with the bulk endpoints",
+    ecm.alts.get(1) === 1,
+  );
+  check("its packet filter: frames to it, and broadcasts", ecm.filter === 0x0c);
+  const nic = k.allNics().find((n) => n.device === ctl);
+  check(
+    "a NIC, with iMACAddress's address",
+    nic !== undefined && k.formatMac(nic.mac) === "02:aa:bb:cc:dd:ee",
+  );
+  check(
+    "transfers queued in, several at once",
+    await until(() => ecm.reads === 8),
+    `${ecm.reads}`,
+  );
+  ecm.notifications.push(bytes(0xa1, 0, le16(1), le16(0), le16(0)));
+  ecm.notifications.push(bytes(0xa1, 0x2a, le16(0), le16(0), le16(8)));
+  ecm.notifications.push(bytes(le32(100e6), le32(100e6)));
+  check(
+    "NETWORK_CONNECTION brings the link up; CONNECTION_SPEED_CHANGE, in two transfers, says its speed",
+    await until(() => nic?.link && nic.speed === "100 Mb/s"),
+    `${nic?.link} ${nic?.speed}`,
+  );
+  const got = [];
+  if (nic) nic.onFrame = (f) => got.push(f);
+  ecm.incoming.push(frame(60, 1));
+  ecm.incoming.push(frame(1514, 2));
+  ecm.incoming.push(new Uint8Array(10));
+  ecm.incoming.push(new Uint8Array(0));
+  ecm.incoming.push(frame(1600, 3));
+  await until(() => got.length >= 2 && nic.stats.rxDropped >= 2);
+  check(
+    "frames come in whole; a runt and one past wMaxSegmentSize are dropped",
+    got.length === 2 &&
+      got[0].length === 60 &&
+      got[1].length === 1514 &&
+      got[1][100] === 2 &&
+      nic.stats.rxDropped === 2,
+    `${got.map((f) => f.length)} dropped ${nic?.stats.rxDropped}`,
+  );
+  nic?.send(frame(100, 3));
+  nic?.send(frame(512, 4));
+  await until(() => ecm.sent.length >= 2);
+  check(
+    "frames go out a transfer each, ended by a short or zero-length packet",
+    ecm.sent.length === 2 &&
+      ecm.sent[0].data.length === 100 &&
+      ecm.sent[1].data.length === 512 &&
+      ecm.sent[1].data[200] === 4 &&
+      ecm.sent.every((x) => x.opts.zeroPacket === true),
+  );
+  ecm.notifications.push(bytes(0xa1, 0, le16(0), le16(0), le16(0)));
+  check(
+    "NETWORK_CONNECTION takes the link down",
+    await until(() => nic?.link === false),
+  );
+  check(
+    "its status",
+    /^eth\d+, CDC ECM, link down$/.test(ctl?.instance?.status() ?? ""),
+    ctl?.instance?.status(),
+  );
+  hc.unplug(3);
+  await settled();
+  check(
+    "unplugged, its NIC goes",
+    nic !== undefined && !k.allNics().includes(nic),
+  );
+
+  // NCM.
+  const ncm = new CdcModel({
+    ncm: true,
+    product: "NCM Adapter",
+    mac: "021122334455",
+  });
+  hc.plug(3, ncm);
+  await settled();
+  const nctl = node("1-3:1.0");
+  const req = (r) => ncm.classRequests.find((x) => x.request === r);
+  check(
+    "an NCM adapter is bound",
+    nctl?.driver?.name === "cdc-net" && ncm.alts.get(1) === 1,
+    nctl?.problem ?? T.log.slice(-4).join(" | "),
+  );
+  const at = (r, cls) =>
+    ncm.requests.findIndex(
+      (x) => x.request === r && ((x.requestType & 0x60) !== 0) === cls,
+    );
+  check(
+    "told NTB-16, NTBs of 16 KiB in, asked its biggest datagram, all before its data setting",
+    req(0x84)?.value === 0 &&
+      req(0x86) !== undefined &&
+      u32(req(0x86).data, 0) === 16384 &&
+      req(0x87) !== undefined &&
+      at(0x87, true) < at(11, false),
+  );
+  check("its packet filter (it has one)", ncm.filter === 0x0c);
+  const nnic = k.allNics().find((n) => n.device === nctl);
+  check(
+    "it says nothing of its link: up after a second",
+    await until(() => nnic?.link === true, 3000),
+  );
+  const ngot = [];
+  if (nnic) nnic.onFrame = (f) => ngot.push(f);
+  // An NTB-16 of three frames, and an entry past its end.
+  {
+    const fr = [frame(60, 5), frame(1000, 6), frame(1514, 7)];
+    let at = 12;
+    const pos = [];
+    for (const f of fr) {
+      pos.push(at);
+      at += f.length + 2;
+    }
+    const ndp = Math.ceil(at / 4) * 4;
+    const entries = [
+      ...pos.map((p, i) => [p, fr[i].length]),
+      [ndp - 2, 100],
+      [0, 0],
+    ];
+    const len = ndp + 8 + entries.length * 4;
+    const b = new Uint8Array(len);
+    b.set([
+      ...le32(0x484d434e),
+      ...le16(12),
+      ...le16(0),
+      ...le16(len),
+      ...le16(ndp),
+    ]);
+    fr.forEach((f, i) => b.set(f, pos[i]));
+    b.set(
+      [...le32(0x304d434e), ...le16(8 + entries.length * 4), ...le16(0)],
+      ndp,
+    );
+    entries.forEach(([p, l], i) =>
+      b.set([...le16(p), ...le16(l)], ndp + 8 + i * 4),
+    );
+    ncm.incoming.push(b);
+  }
+  // An NTB-32 of two.
+  {
+    const b = new Uint8Array(400);
+    b.set([
+      ...le32(0x686d636e),
+      ...le16(16),
+      ...le16(1),
+      ...le32(400),
+      ...le32(300),
+    ]);
+    b.set(frame(80, 8), 16);
+    b.set(frame(64, 9), 100);
+    b.set(
+      [...le32(0x306d636e), ...le16(48), ...le16(0), ...le32(0), ...le32(0)],
+      300,
+    );
+    b.set([...le32(16), ...le32(80), ...le32(100), ...le32(64)], 316);
+    ncm.incoming.push(b);
+  }
+  // Garbage.
+  ncm.incoming.push(bytes(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14));
+  await until(() => ngot.length >= 5);
+  check(
+    "an NTB-16's three frames come in, the entry past its end left out; an NTB-32's two",
+    ngot.length === 5 &&
+      ngot.map((f) => f.length).join() === "60,1000,1514,80,64" &&
+      ngot[2][1000] === 7 &&
+      ngot[4][63] === 9,
+    ngot.map((f) => f.length).join(),
+  );
+  // Out: transfers take a while, so the frames queued meanwhile go together.
+  ncm.outDelay = 50;
+  const out = [];
+  for (let i = 0; i < 10; i++) {
+    const f = frame(100 + i * 50, 0x10 + i);
+    out.push(f);
+    nnic?.send(f);
+  }
+  await until(() => {
+    let n = 0;
+    for (const x of ncm.sent) n += u16(x.data, u16(x.data, 10) + 4) / 4 - 3;
+    return n >= 10;
+  });
+  let ok = true;
+  let why = "";
+  let most = 0;
+  const back = [];
+  const seqs = [];
+  for (const { data: b, opts } of ncm.sent) {
+    if (
+      u32(b, 0) !== 0x484d434e ||
+      u16(b, 8) !== b.length ||
+      !opts.zeroPacket
+    ) {
+      ok = false;
+      why = "not an NTB-16";
+      break;
+    }
+    seqs.push(u16(b, 6));
+    const ndp = u16(b, 10);
+    if (ndp % 4 !== 0 || u32(b, ndp) !== 0x304d434e) {
+      ok = false;
+      why = "its table";
+      break;
+    }
+    let n = 0;
+    for (let e = ndp + 8; ; e += 4) {
+      const idx = u16(b, e);
+      const len = u16(b, e + 2);
+      if (idx === 0) break;
+      if ((idx + 14) % 8 !== 0) {
+        ok = false;
+        why = `a payload at ${idx + 14}`;
+      }
+      back.push(b.slice(idx, idx + len));
+      n++;
+    }
+    most = Math.max(most, n);
+  }
+  check(
+    "frames go out in NTB-16s, payloads aligned as it asked, those that waited together",
+    ok &&
+      back.length === 10 &&
+      back.every(
+        (f, i) => f.length === out[i].length && f[60] === out[i][60],
+      ) &&
+      most > 1 &&
+      seqs.every((q, i) => q === i),
+    why || `${back.length} frames, at most ${most} an NTB, sequence ${seqs}`,
+  );
+  check(
+    "its status",
+    /^eth\d+, CDC NCM, link up, NTB-16$/.test(nctl?.instance?.status() ?? ""),
+    nctl?.instance?.status(),
+  );
+  hc.unplug(3);
+  await settled();
+
+  // An NTB's datagrams can't add up to more than it holds; its tables can't loop.
+  {
+    const b = new Uint8Array(1200);
+    b.set([
+      ...le32(0x484d434e),
+      ...le16(12),
+      ...le16(0),
+      ...le16(1200),
+      ...le16(1000),
+    ]);
+    b.set([...le32(0x304d434e), ...le16(200), ...le16(1000)], 1000);
+    for (let e = 1008; e + 4 <= 1200; e += 4)
+      b.set([...le16(12), ...le16(900)], e);
+    const frames = k.parseNtb(b, 1514);
+    check(
+      "an NTB whose entries all point at the same datagram, its table chained to itself: one frame",
+      frames.length === 1 && frames[0].length === 900,
+      `${frames.length}`,
+    );
+  }
+  check(
+    "iMACAddress: 12 hex digits of a station's address",
+    k.parseMac("0123456789ab") === null &&
+      k.formatMac(k.parseMac("0223456789AB") ?? new Uint8Array(6)) ===
+        "02:23:45:67:89:ab" &&
+      k.parseMac("000000000000") === null &&
+      k.parseMac("02234567") === null,
+  );
+
+  // A Prolific PL2501: one vendor-specific interface, no union, no address.
+  const pl = new NetModel({
+    product: "PL2501",
+    vid: 0x067b,
+    pid: 0x2501,
+    config: {
+      interfaces: [{ number: 0, cls: 0xff, endpoints: [notifyEp, ...bulkEps] }],
+    },
+  });
+  pl.classRequest = async (s) => {
+    if (s.request !== 0x43) throw stall();
+    pl.filter = s.value;
+    return new Uint8Array(0);
+  };
+  hc.plug(3, pl);
+  await settled();
+  const pctl = node("1-3:1.0");
+  check(
+    "an adapter its quirks say has its control and data in one interface is ECM",
+    pctl?.driver?.name === "cdc-net",
+    pctl?.problem ?? T.log.slice(-4).join(" | "),
+  );
+  const pnic = k.allNics().find((n) => n.device === pctl);
+  check(
+    "with an address made up (locally administered), and a promiscuous filter",
+    pl.filter === 0x0d &&
+      pnic !== undefined &&
+      (pnic.mac[0] & 3) === 2 &&
+      /promiscuous/.test(pctl?.instance?.status() ?? "") &&
+      logged(/cdc-net 1-3:1\.0: no usable MAC address; .* made up/),
+    pctl?.instance?.status(),
+  );
+  hc.unplug(3);
+  await settled();
+
+  // RNDIS.
+  class RndisModel extends NetModel {
+    constructor(o = {}) {
+      super({
+        ...o,
+        cls: 2,
+        config: {
+          interfaces: [
+            {
+              number: 0,
+              cls: 2,
+              sub: 2,
+              proto: 0xff,
+              extra: [
+                [5, CS, 0x00, 0x10, 0x01],
+                [5, CS, 0x01, 0, 1],
+                [4, CS, 0x02, 0],
+                [5, CS, 0x06, 0, 1],
+              ],
+              endpoints: [notifyEp],
+            },
+            { number: 1, cls: 0x0a, endpoints: bulkEps },
+          ],
+        },
+      });
+      this.responses = [];
+      this.messages = [];
+      this.keepaliveStatus = 0;
+      this.oids = {
+        0x01010101: bytes(2, 0x11, 0x22, 0x33, 0x44, 0x55),
+        0x00010106: bytes(le32(1500)),
+        0x00010114: bytes(le32(0)),
+        0x00010107: bytes(le32(1000000)),
+      };
+    }
+    /** A message for the host, which a notification says is there. */
+    respond(m) {
+      this.responses.push(m);
+      this.notifications.push(bytes(1, 0, 0, 0, 0, 0, 0, 0));
+    }
+    async classRequest(s, data) {
+      if (s.request === 0) {
+        this.command(data);
+        return new Uint8Array(0);
+      }
+      if (s.request === 1)
+        return (this.responses.shift() ?? bytes(0)).slice(0, s.length);
+      throw stall();
+    }
+    command(d) {
+      const type = u32(d, 0);
+      const id = u32(d, 8);
+      this.messages.push({ type, id, data: d.slice() });
+      const reply = (len, fields = []) => {
+        const b = new Uint8Array(len);
+        b.set([...le32((type | 0x80000000) >>> 0), ...le32(len), ...le32(id)]);
+        for (const [at, v] of fields) b.set(v, at);
+        this.respond(b);
+      };
+      if (type === 2)
+        reply(52, [
+          [16, le32(1)],
+          [32, le32(3)],
+          [36, le32(4096)],
+          [40, le32(2)],
+        ]);
+      else if (type === 4) {
+        const a = this.oids[u32(d, 12)];
+        if (a === undefined) reply(24, [[12, le32(0xc00000bb)]]);
+        else
+          reply(24 + a.length, [
+            [16, le32(a.length)],
+            [20, le32(16)],
+            [24, a],
+          ]);
+      } else if (type === 5) {
+        if (u32(d, 12) === 0x0001010e) this.filter = u32(d, 28);
+        reply(16);
+      } else if (type === 8) reply(16, [[12, le32(this.keepaliveStatus)]]);
+      else if (type === 6) {
+        const b = new Uint8Array(16);
+        b.set([...le32(0x80000006), ...le32(16), ...le32(0), ...le32(1)]);
+        this.respond(b);
+      }
+    }
+  }
+  const packet = (f) => {
+    const b = new Uint8Array(44 + f.length);
+    b.set([...le32(1), ...le32(b.length), ...le32(36), ...le32(f.length)]);
+    b.set(f, 44);
+    return b;
+  };
+  const rn = new RndisModel({
+    product: "RNDIS Adapter",
+    vid: 0x0525,
+    pid: 0xa4a2,
+  });
+  hc.plug(3, rn);
+  await settled();
+  const rctl = node("1-3:1.0");
+  check(
+    "an RNDIS adapter is bound, and its data interface taken",
+    rctl?.driver?.name === "rndis" && node("1-3:1.1")?.driver?.name === "rndis",
+    rctl?.problem ?? T.log.slice(-4).join(" | "),
+  );
+  const init = rn.messages[0];
+  check(
+    "INITIALIZE first: version 1.0, transfers of up to 16 KiB from it",
+    init?.type === 2 &&
+      init.id !== 0 &&
+      u32(init.data, 12) === 1 &&
+      u32(init.data, 16) === 0 &&
+      u32(init.data, 20) === 16384,
+  );
+  check("its packet filter: directed and broadcast", rn.filter === 0x09);
+  const rnic = k.allNics().find((n) => n.device === rctl);
+  check(
+    "a NIC with its permanent address, the link up at its speed",
+    rnic !== undefined &&
+      k.formatMac(rnic.mac) === "02:11:22:33:44:55" &&
+      rnic.link &&
+      rnic.speed === "100 Mb/s" &&
+      rnic.mtu === 1500,
+    `${rnic && k.formatMac(rnic.mac)} ${rnic?.link} ${rnic?.speed} ${rnic?.mtu}`,
+  );
+  const rgot = [];
+  if (rnic) rnic.onFrame = (f) => rgot.push(f);
+  {
+    const a = packet(frame(60, 0x21));
+    const b = packet(frame(1514, 0x22));
+    const bad = packet(frame(100, 0x23));
+    bad.set(le32(4000), 4);
+    const t = new Uint8Array(a.length + b.length + bad.length);
+    t.set(a);
+    t.set(b, a.length);
+    t.set(bad, a.length + b.length);
+    rn.incoming.push(t);
+  }
+  await until(() => rgot.length >= 2);
+  check(
+    "PACKET messages back to back: their frames come in; a malformed one ends the transfer",
+    rgot.length === 2 &&
+      rgot[0].length === 60 &&
+      rgot[1].length === 1514 &&
+      rgot[1][1000] === 0x22 &&
+      /1 malformed transfer$/.test(rctl?.instance?.status() ?? ""),
+    `${rgot.map((f) => f.length)} ${rctl?.instance?.status()}`,
+  );
+  rn.outDelay = 50;
+  const rout = [];
+  for (let i = 0; i < 12; i++) {
+    const f = frame(61 + i, 0x30 + i);
+    rout.push(f);
+    rnic?.send(f);
+  }
+  const unpack = () => {
+    const frames = [];
+    let worst = "";
+    let most = 0;
+    for (const { data: b } of rn.sent) {
+      let n = 0;
+      for (let off = 0; off < b.length;) {
+        if (off % 4 !== 0) worst = `a message at ${off}`;
+        if (u32(b, off) !== 1 || u32(b, off + 8) !== 36) worst = "a bad header";
+        frames.push(b.slice(off + 44, off + 44 + u32(b, off + 12)));
+        off += u32(b, off + 4) || b.length;
+        n++;
+      }
+      most = Math.max(most, n);
+    }
+    return { frames, worst, most };
+  };
+  await until(() => unpack().frames.length >= 12);
+  const u = unpack();
+  check(
+    "frames go out in PACKET messages, those that waited three to a transfer (as many as it takes), aligned",
+    u.frames.length === 12 &&
+      u.worst === "" &&
+      u.most === 3 &&
+      u.frames.every((f, i) => f.length === 61 + i && f[60] === 0x30 + i),
+    u.worst || `${u.frames.length} frames, at most ${u.most} a transfer`,
+  );
+  const indicate = (status) => {
+    const b = new Uint8Array(20);
+    b.set([...le32(7), ...le32(20), ...le32(status), ...le32(0), ...le32(0)]);
+    rn.respond(b);
+  };
+  indicate(0x4001000c);
+  check(
+    "INDICATE_STATUS: the medium disconnected, and the link goes down",
+    await until(() => rnic?.link === false),
+  );
+  indicate(0x4001000b);
+  check("connected again, it comes up", await until(() => rnic?.link === true));
+  {
+    const b = new Uint8Array(12);
+    b.set([...le32(8), ...le32(12), ...le32(77)]);
+    rn.respond(b);
+  }
+  check(
+    "the device's KEEPALIVE is answered",
+    await until(() =>
+      rn.messages.some(
+        (m) => m.type === 0x80000008 && m.id === 77 && u32(m.data, 12) === 0,
+      ),
+    ),
+  );
+  rn.keepaliveStatus = 0xc0000001;
+  check(
+    "quiet for 5 s, it's sent a KEEPALIVE",
+    await until(() => rn.messages.some((m) => m.type === 8), 9000),
+  );
+  check(
+    "which failing, it's reset, and its packet filter set again (it said it lost it)",
+    await until(() => {
+      const r = rn.messages.findIndex((m) => m.type === 6);
+      return (
+        r >= 0 &&
+        rn.messages
+          .slice(r)
+          .some((m) => m.type === 5 && u32(m.data, 12) === 0x0001010e)
+      );
+    }),
+    rn.messages.map((m) => m.type.toString(16)).join(),
+  );
+  rn.keepaliveStatus = 0;
+  hc.unplug(3);
+  await settled();
+  check(
+    "unplugged, its NIC goes, and it's not sent a HALT",
+    rnic !== undefined &&
+      !k.allNics().includes(rnic) &&
+      !rn.messages.some((m) => m.type === 3),
+  );
+  check(
+    "PACKET messages: one whose data runs past it is malformed",
+    (() => {
+      const p = packet(frame(100, 1));
+      p.set(le32(200), 12);
+      const r = k.parsePackets(p, 2046);
+      return r.malformed && r.frames.length === 0;
+    })(),
   );
 }
 

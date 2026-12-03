@@ -773,7 +773,10 @@ export function startNet(): void {
       ifaces.push(i);
       nic.onFrame = (f, verified) => input(i, f, verified);
       nic.onLink = (up) => {
-        netLog(i.name, up ? `link up, ${nic.speed}` : "link down");
+        netLog(
+          i.name,
+          up ? `link up${nic.speed ? `, ${nic.speed}` : ""}` : "link down",
+        );
         if (!up) i.arp.clear();
         for (const w of ifaceWatchers) w.link?.(i, up);
       };
