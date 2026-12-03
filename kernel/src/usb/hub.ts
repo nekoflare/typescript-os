@@ -21,8 +21,16 @@
 // differently: a link state instead of suspend, power one bit up, a warm
 // reset (BH_PORT_RESET) for a link that's stuck. QEMU has only a full speed
 // hub (usb-hub); tests/usbtest.mjs has high speed and SuperSpeed ones.
-import { print } from "jsos:intrinsics";
+//
+// A high speed hub's transaction translators are cleared as the core asks
+// (a low or full speed device's transfer failed: CLEAR_TT_BUFFER), one
+// request at a time, a second one for the same TT before the first went
+// out resetting it whole (RESET_TT). A bus-powered hub can't be on a
+// bus-powered hub's port (there isn't the current for it). Parts are
+// derived from FreeBSD's (BSD-2-Clause: ./NOTICES.md).
+import { print, timeNow } from "jsos:intrinsics";
 import type { Driver, DriverInstance } from "@/hw/device";
+import { hex } from "@/hw/io";
 import { sleep } from "@/hw/wait";
 import {
   RECIPIENT_DEVICE,
@@ -43,6 +51,8 @@ const RECIPIENT_OTHER = 3; // a hub's port
 const DESC_HUB = 0x29;
 const DESC_SS_HUB = 0x2a;
 const REQ_SET_HUB_DEPTH = 12;
+const REQ_CLEAR_TT_BUFFER = 8;
+const REQ_RESET_TT = 9;
 /** The hub class's protocol for a high speed hub with a TT per port, in its device descriptor and alternate setting. */
 const PROTOCOL_MULTI_TT = 2;
 
@@ -64,6 +74,7 @@ const LINK_U0 = 0;
 const LINK_U3 = 3;
 const LINK_DISABLED = 4;
 const LINK_INACTIVE = 6;
+const LINK_POLLING = 7;
 const LINK_COMPLIANCE = 10;
 const LINK_RESUME = 15;
 // wPortChange bit n is cleared with feature CHANGE_FEATURES[n]: C_PORT_CONNECTION,
@@ -92,6 +103,14 @@ const INDICATOR_AMBER = 1;
 
 /** How long a port reset may take before it's given up on (ms). */
 const RESET_TIMEOUT = 500;
+/** USB 3.2 Table 7-12: tPollingLFPSTimeout, 360 ms, which 7.5 lets run 50% over: how long a link may train. */
+const POLLING_MAX = 540;
+/** USB 2.0 Connect Timing ECN Table 7-14: TSVLD_CON_PWD, how long a device may take to connect once its port has power, and TDCNN. */
+const CONNECT_MAX = 1000 + 2;
+/** A margin after bPwrOn2PwrGood, for hubs that say too little (ms). */
+const EXTRA_POWER_UP = 20;
+/** Pause after the status change endpoint fails, before it's read again. */
+const STATUS_RETRY = 100;
 
 class UsbHub implements HubPorts {
   ports = 0;
@@ -100,7 +119,15 @@ class UsbHub implements HubPorts {
   readonly superSpeed: boolean;
   private characteristics = 0;
   private powerGood = 100;
-  private selfPowered = false;
+  selfPowered = false;
+  /** A TT per port (else one for the hub). */
+  private multiTT = false;
+  /** Port -> what's to be sent to its TT, in the order they asked. */
+  private readonly ttWaiting = new Map<
+    number,
+    { reset: boolean; value: number }
+  >();
+  private ttBusy = false;
   /** How many connect changes each port had, and how many the core was told of (PortState.changed). */
   private connectChanges: number[] = [];
   private connectSeen: number[] = [];
@@ -139,28 +166,40 @@ class UsbHub implements HubPorts {
       0,
       this.superSpeed ? 12 : 71,
     );
-    if (d.length < 7)
+    if (d.length < 7 || d[0] < 7)
       throw new Error(`its hub descriptor is ${d.length} bytes`);
-    this.ports = d[2];
+    if (d[1] !== (this.superSpeed ? DESC_SS_HUB : DESC_HUB))
+      throw new Error(`its hub descriptor's type is ${hex(d[1], 2)}`);
+    // (More ports than a bus has addresses for is nonsense.)
+    if (!this.superSpeed && d[2] > 127)
+      throw new Error(`it says it has ${d[2]} ports`);
+    this.ports = this.superSpeed ? Math.min(d[2], 15) : d[2];
+    if (this.ports === 0) throw new Error("it says it has no ports");
     for (let p = 0; p <= this.ports; p++) {
       this.connectChanges.push(0);
       this.connectSeen.push(0);
     }
     this.characteristics = d[3] | (d[4] << 8);
-    this.powerGood = Math.max(d[5] * 2, 100); // ms
-    // Self-powered: its GET_STATUS says (else its configuration).
-    try {
-      const st = await usb.controlIn(
-        TYPE_STANDARD | RECIPIENT_DEVICE,
-        REQ_GET_STATUS,
-        0,
-        0,
-        2,
-      );
-      this.selfPowered = (st[0] & 1) !== 0;
-    } catch {
-      this.selfPowered = ((usb.configuration?.attributes ?? 0) & 0x40) !== 0;
-    }
+    // USB 2.0 11.23.2.1: bPwrOn2PwrGood, and a margin.
+    this.powerGood = d[5] * 2 + EXTRA_POWER_UP; // ms
+    // Self-powered: its GET_STATUS says (else its configuration); one whose quirk says it isn't, isn't.
+    if (usb.quirks.has("buspowered")) this.selfPowered = false;
+    else
+      try {
+        const st = await usb.controlIn(
+          TYPE_STANDARD | RECIPIENT_DEVICE,
+          REQ_GET_STATUS,
+          0,
+          0,
+          2,
+        );
+        this.selfPowered = (st[0] & 1) !== 0;
+      } catch {
+        this.selfPowered = ((usb.configuration?.attributes ?? 0) & 0x40) !== 0;
+      }
+    // A bus-powered hub has 100 mA a port; another bus-powered hub needs more than that.
+    if (!this.selfPowered && usb.hub.ports.selfPowered === false)
+      throw new Error("a bus-powered hub can't be on a bus-powered hub");
     // A SuperSpeed hub learns its depth (tier - 1): which nibble of the route string is its.
     if (this.superSpeed)
       await usb.controlOut(
@@ -195,14 +234,22 @@ class UsbHub implements HubPorts {
     );
     if (ep === undefined) throw new Error("no status change endpoint");
     this.endpoint = ep.address;
+    this.multiTT = multiTT;
+    // The TT think time is a high speed hub's (its transaction translator's).
     await usb.setHub({
       ports: this.ports,
       multiTT,
-      thinkTime: (this.characteristics >> 5) & 3,
+      thinkTime: usb.speed === "high" ? (this.characteristics >> 5) & 3 : 0,
     });
     for (let p = 1; p <= this.ports; p++)
-      await this.portFeature(REQ_SET_FEATURE, FEATURE_PORT_POWER, p);
+      await this.portFeature(REQ_SET_FEATURE, FEATURE_PORT_POWER, p).catch(
+        (e: unknown) =>
+          print(
+            `hub ${usb.name}: powering port ${p}: ${e instanceof Error ? e.message : String(e)}`,
+          ),
+      );
     await sleep(this.powerGood);
+    const powered = timeNow();
     print(`hub ${usb.name}: ${this.describe()}`);
     const handle = usbAddHub(usb, this);
     this.handle = handle;
@@ -213,6 +260,13 @@ class UsbHub implements HubPorts {
         );
     });
     await handle.scanned;
+    // What may still connect once its port has power (and the status change endpoint says so) is waited for, then looked for again.
+    const rest =
+      powered + CONNECT_MAX + Math.ceil(2 ** ep.periodLog2 / 8) - timeNow();
+    if (rest > 0 && !this.stopped) {
+      await sleep(rest);
+      if (!this.stopped) await handle.rescan();
+    }
   }
 
   private portFeature(
@@ -324,6 +378,18 @@ class UsbHub implements HubPorts {
   async resetPort(port: number): Promise<UsbSpeed | null> {
     let [st] = await this.status(port);
     if ((st & PORT_CONNECTION) === 0) return null;
+    // A SuperSpeed link still training (Polling) is given the time it may take.
+    for (
+      let waited = 0;
+      this.superSpeed &&
+      this.linkState(st) === LINK_POLLING &&
+      waited < POLLING_MAX;
+      waited += 25
+    ) {
+      await sleep(25);
+      [st] = await this.status(port);
+      if ((st & PORT_CONNECTION) === 0) return null;
+    }
     // A SuperSpeed link that's stuck gets a warm reset; one that doesn't come up after a hot reset, too.
     const stuck = (s: number): boolean =>
       this.superSpeed &&
@@ -443,10 +509,62 @@ class UsbHub implements HubPorts {
     );
   }
 
-  /** The status change endpoint: which ports changed, as they do. */
+  /**
+   * Queues a request for port `port`'s transaction translator; a second
+   * one before the first went out resets the whole TT instead.
+   */
+  private queueTT(port: number, reset: boolean, value: number): void {
+    if (this.stopped || port < 1 || port > this.ports) return;
+    this.ttWaiting.set(
+      port,
+      this.ttWaiting.has(port) ? { reset: true, value: 0 } : { reset, value },
+    );
+    void this.nextTT();
+  }
+
+  /** Sends the TT requests waiting, one at a time (a hub with one TT wants 1 for it in wIndex). */
+  private async nextTT(): Promise<void> {
+    if (this.ttBusy) return;
+    this.ttBusy = true;
+    try {
+      // (What's asked meanwhile is sent too: a Map's iteration takes it in.)
+      for (const [p, w] of this.ttWaiting) {
+        this.ttWaiting.delete(p);
+        if (this.stopped) break;
+        await this.usb
+          .controlOut(
+            TYPE_CLASS | RECIPIENT_OTHER,
+            w.reset ? REQ_RESET_TT : REQ_CLEAR_TT_BUFFER,
+            w.value,
+            this.multiTT ? p : 1,
+          )
+          .catch((e: unknown) => {
+            if (!this.stopped)
+              print(
+                `hub ${this.usb.name}: port ${p}: ${w.reset ? "RESET_TT" : "CLEAR_TT_BUFFER"}: ${e instanceof Error ? e.message : String(e)}`,
+              );
+          });
+      }
+    } finally {
+      this.ttBusy = false;
+    }
+  }
+
+  clearTT(port: number, value: number): void {
+    this.queueTT(port, false, value);
+  }
+
+  resetTT(port: number): void {
+    this.queueTT(port, true, 0);
+  }
+
+  /** The status change endpoint: which ports changed, as they do (read again after a pause whatever goes wrong). */
   private async watch(): Promise<void> {
     const length = Math.max(1, Math.ceil((this.ports + 1) / 8));
-    for await (const bitmap of this.usb.interruptIn(this.endpoint, length)) {
+    for await (const bitmap of this.usb.interruptIn(this.endpoint, length, {
+      errors: Infinity,
+      pause: STATUS_RETRY,
+    })) {
       if (this.stopped) break;
       if (bitmap[0] & 1) await this.hubChange();
       for (let p = 1; p <= this.ports; p++) {

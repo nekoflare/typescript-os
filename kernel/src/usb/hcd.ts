@@ -1,9 +1,9 @@
 // What the USB core (core.ts) needs from a host controller driver, and
-// nothing more: xhci.ts implements it, and an EHCI, OHCI or UHCI driver
-// would too. The core enumerates devices and talks to them through these;
-// it never sees a controller's rings, queue heads, contexts or DMA
-// memory. Data crosses as plain bytes: the controller copies them to and
-// from memory its device can reach.
+// nothing more: xhci.ts, ehci.ts, ohci.ts and uhci.ts implement it. The
+// core enumerates devices and talks to them through these; it never sees a
+// controller's rings, queue heads, contexts or DMA memory. Data crosses as
+// plain bytes: the controller copies them to and from memory its device
+// can reach.
 //
 // Where controllers differ the interface leaves the step to them:
 // - addressing: xHCI's Address Device command sends SET_ADDRESS itself and
@@ -22,8 +22,16 @@
 //   driver's for a hub's; HostController.suspendPort and resumePort.
 // - streams (USB 3 bulk endpoints, for UAS): HcDevice.setStreams, then
 //   transfers say which stream they're on.
+// - transfers: any number may be queued on an endpoint (a stream), and
+//   they complete in order; isochronous ones are packets in frames that
+//   HostController.frameNumber counts.
 
-export type UsbSpeed = "low" | "full" | "high" | "super" | "super+";
+/** SuperSpeedPlus: Gen 2 (10 Gb/s), "super++" Gen 2x2 (20 Gb/s). */
+export type UsbSpeed = "low" | "full" | "high" | "super" | "super+" | "super++";
+
+/** Whether a speed is SuperSpeed's (USB 3). */
+export const isSuperSpeed = (s: UsbSpeed | null): boolean =>
+  s === "super" || s === "super+" || s === "super++";
 
 /**
  * How a device is reached: its root port (from 1), then the port of each
@@ -86,10 +94,20 @@ export type EndpointInfo = {
   extraTransactions: number;
   /** bInterval as the descriptor says it (its meaning depends on the speed and type). */
   interval: number;
-  /** SuperSpeed: bMaxBurst from the endpoint companion (0 otherwise). */
+  /** SuperSpeed: bMaxBurst from the endpoint companion, at most 15 (0 otherwise). */
   maxBurst: number;
-  /** SuperSpeed bulk: the streams it has, as the companion's exponent (2^n; 0: none). */
+  /** SuperSpeed bulk: the streams it has, as the companion's exponent (2^n, at most 2^16; 0: none). */
   maxStreams: number;
+  /** SuperSpeed isochronous: bursts per service interval (the companion's Mult + 1); high speed periodic: transactions per microframe (extraTransactions + 1); 1 otherwise. */
+  mult: number;
+  /** Periodic endpoints: the most it moves in a service interval (the companion's, else what packets, bursts and Mult come to); 0 otherwise. */
+  bytesPerInterval: number;
+  /**
+   * The service interval as 2^periodLog2 x 125 us (interrupt and
+   * isochronous endpoints, whatever the speed); for high speed bulk and
+   * control endpoints, the NAK rate bInterval says (xHCI's), else 0.
+   */
+  periodLog2: number;
 };
 
 /** How a bulk or interrupt transfer goes. */
@@ -98,7 +116,25 @@ export type TransferOptions = {
   ms?: number;
   /** The stream it's on (from 1), on an endpoint with streams. */
   stream?: number;
+  /** A short packet fails it ("short") instead of ending it. */
+  shortNotOk?: boolean;
+  /** OUT: a transfer that's a whole number of packets ends with a zero-length one. */
+  zeroPacket?: boolean;
 };
+
+/** How an isochronous transfer goes. */
+export type IsoOptions = {
+  /** The frame its first packet goes in, as frameNumber counts (default: as soon as possible, after what's queued). */
+  startFrame?: number;
+  /** Called off ("timeout") after this many milliseconds. */
+  ms?: number;
+};
+
+/** An isochronous packet's outcome: "ok", or why not; IN: the bytes that came. */
+export type IsoPacket = { status: UsbStatus | "ok"; data: Uint8Array };
+
+/** An isochronous transfer's outcome: the frame it started in, and a packet each. */
+export type IsoResult = { startFrame: number; packets: IsoPacket[] };
 
 /** Why a transfer failed, whatever the controller. */
 export type UsbStatus =
@@ -109,6 +145,14 @@ export type UsbStatus =
   | "timeout"
   | "cancelled"
   | "gone"
+  /** A short packet, where shortNotOk said it mustn't be. */
+  | "short"
+  /** The controller had no bandwidth for a periodic endpoint. */
+  | "bandwidth"
+  /** An isochronous interval went by unserviced. */
+  | "missed"
+  /** The device sent more than there was room for (or the controller fell behind). */
+  | "overrun"
   | "error";
 
 /** The most a bulk or interrupt transfer may move. */
@@ -146,6 +190,8 @@ export interface HostController {
   portPower(port: number): number;
   /** The core's: called when a root port's state changes (a connect, a disconnect). */
   onPortChange: ((port: number) => void) | null;
+  /** The frame (1 ms) it's in, counted on in 32 bits: what isochronous transfers are scheduled by. */
+  frameNumber(): number;
   /**
    * A device that was just reset, answering at the default address, its
    * default control pipe usable with `maxPacket0`-byte packets.
@@ -191,13 +237,26 @@ export interface HcDevice {
    * A bulk or interrupt transfer on a configured endpoint: IN reads up to
    * `data` bytes (a number) and gives what came, OUT writes `data` (bytes).
    * At most MAX_TRANSFER. Throws a UsbError; after a stall the endpoint is
-   * halted until resetEndpoint. One at a time per endpoint (per stream).
+   * halted until resetEndpoint, and what was queued after fails too. Any
+   * number may be queued on an endpoint (a stream): they complete in order.
    */
   transfer(
     endpoint: number,
     data: number | Uint8Array,
     options?: TransferOptions,
   ): Promise<Uint8Array>;
+  /**
+   * An isochronous transfer on a configured endpoint: a packet each
+   * service interval, each up to the endpoint's bytesPerInterval: IN
+   * reads up to so many bytes a packet (numbers), OUT writes the packets
+   * (bytes). Packets fail on their own (the result says); the transfer
+   * only throws if it couldn't be queued or was called off.
+   */
+  isochronous(
+    endpoint: number,
+    packets: number[] | Uint8Array[],
+    options?: IsoOptions,
+  ): Promise<IsoResult>;
   /** Calls off what's in flight on the endpoint (and stream, if it's given): it fails with "cancelled". */
   cancel(endpoint: number, stream?: number): Promise<void>;
   /** The controller's side of clearing an endpoint, halted or not: its toggle or sequence starts anew (the core sends CLEAR_FEATURE(ENDPOINT_HALT) too). */

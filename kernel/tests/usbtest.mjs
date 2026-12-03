@@ -123,6 +123,8 @@ const entry = `
   export { allDisks, findDisk } from "./src/block/disk";
   export { parseReportDescriptor } from "./src/usb/hidreport";
   export { ProducerRing } from "./src/usb/xhci";
+  export { quirksOf } from "./src/usb/quirks";
+  export { parseString, parseConfiguration } from "./src/usb/descriptors";
 `;
 const out = path.join(os.tmpdir(), `jsos-usbtest-${process.pid}.mjs`);
 await esbuild.build({
@@ -1004,20 +1006,34 @@ class Slot {
     this.model.address = ++this.hc.addresses;
     return this.model.address;
   }
+  /** Fails what's in flight (on `key`, or everywhere). */
+  failAll(e, key) {
+    for (const [kk, set] of [...this.inFlight])
+      if (key === undefined || kk === key) for (const f of [...set]) f(e);
+  }
   async resetDevice() {
-    for (const f of this.inFlight.values())
-      f(new k.UsbError("cancelled", "reset"));
+    this.failAll(new k.UsbError("cancelled", "reset"));
     this.endpoints = [];
   }
   async setMaxPacket0() {}
+  /** `p`, in flight on `key` (any number at once), until it settles, fails, or is called off. */
   guard(key, p, ms) {
     return new Promise((resolve, reject) => {
-      const fail = (e) => {
-        this.inFlight.delete(key);
-        reject(e);
-      };
-      this.inFlight.set(key, fail);
+      let set = this.inFlight.get(key);
+      if (!set) this.inFlight.set(key, (set = new Set()));
       let h = null;
+      const end = () => {
+        if (h) clearTimeout(h);
+        if (!set.has(fail)) return false;
+        set.delete(fail);
+        if (set.size === 0 && this.inFlight.get(key) === set)
+          this.inFlight.delete(key);
+        return true;
+      };
+      const fail = (e) => {
+        if (end()) reject(e);
+      };
+      set.add(fail);
       if (ms !== undefined)
         h = setTimeout(
           () => fail(new k.UsbError("timeout", "the transfer timed out")),
@@ -1025,16 +1041,10 @@ class Slot {
         );
       p.then(
         (v) => {
-          if (h) clearTimeout(h);
-          if (this.inFlight.get(key) !== fail) return;
-          this.inFlight.delete(key);
-          resolve(v);
+          if (end()) resolve(v);
         },
         (e) => {
-          if (h) clearTimeout(h);
-          if (this.inFlight.get(key) !== fail) return;
-          this.inFlight.delete(key);
-          reject(e);
+          if (end()) reject(e);
         },
       );
     });
@@ -1059,19 +1069,30 @@ class Slot {
     if (!this.endpoints.includes(ep))
       throw new k.UsbError("error", `endpoint ${ep} isn't configured`);
     const key = ep + (opts.stream ?? 0) * 256;
-    if (this.inFlight.has(key))
-      throw new Error(`two transfers at once on endpoint ${ep}`);
+    this.transfers = (this.transfers ?? 0) + 1;
     return this.guard(key, this.model.transfer(ep, data, opts), opts.ms);
   }
-  async cancel(ep, stream = 0) {
-    const f = this.inFlight.get(ep + stream * 256);
-    if (f) f(new k.UsbError("cancelled", "called off"));
+  async isochronous(ep, packets, opts = {}) {
+    this.check();
+    if (!this.endpoints.includes(ep) || !this.model.isochronous)
+      throw new k.UsbError("error", `endpoint ${ep} isn't isochronous`);
+    return this.guard(
+      ep,
+      this.model.isochronous(ep, packets, opts, this.hc.frameNumber()),
+      opts.ms,
+    );
+  }
+  async cancel(ep, stream) {
+    const e = new k.UsbError("cancelled", "called off");
+    if (stream !== undefined) this.failAll(e, ep + stream * 256);
+    else
+      for (const key of [...this.inFlight.keys()])
+        if (key % 256 === ep) this.failAll(e, key);
   }
   async resetEndpoint() {}
   async release() {
     this.released = true;
-    for (const f of this.inFlight.values())
-      f(new k.UsbError("gone", "released"));
+    this.failAll(new k.UsbError("gone", "released"));
     this.hc.released++;
   }
 }
@@ -1153,6 +1174,9 @@ class FakeHc {
   }
   portPower(p) {
     return this.root[p].protocol === 3 ? 900 : 500;
+  }
+  frameNumber() {
+    return Math.floor(performance.now() * SPEED) % 4294967296;
   }
   async newDevice(route, speed) {
     let m = this.root[route.rootPort].model;
@@ -1237,8 +1261,10 @@ const hc = new FakeHc(8);
 await k.usbAddHost(hc, hcNode);
 
 async function settled() {
-  // What's queued on the bus, and drivers' starts.
-  for (let i = 0; i < 3; i++) {
+  // What's queued on the bus, and drivers' starts: until nothing's been
+  // said for 600 ms (a port's debounce is 300 ms of silence).
+  for (let i = 0, quiet = 0; quiet < 3 && i < 50; i++) {
+    const said = T.log.length;
     await sleep(200);
     await Promise.all(
       k
@@ -1246,6 +1272,7 @@ async function settled() {
         .map((d) => d.instance?.ready)
         .filter((r) => r),
     );
+    quiet = T.log.length === said ? quiet + 1 : 0;
   }
 }
 
@@ -2124,6 +2151,212 @@ const keyEvents = () =>
   hc.unplug(8);
   await settled();
   check("its disk goes with it", disk?.gone === true);
+}
+
+// --- Quirks: the tables, the boot options, what they do to a device.
+{
+  const table = {
+    "1234:0001": ["a"],
+    "1234:0001:0150": ["b"],
+    "1234:*": ["c"],
+  };
+  const of = (v, p, r) =>
+    [...k.quirksOf(table, ["a", "b", "c", "d"], "test.quirks", v, p, r)]
+      .sort()
+      .join("");
+  check(
+    "quirks by vendor and product, and the vendor's",
+    of(0x1234, 1, 0x100) === "ac" && of(0x1234, 2, 0x100) === "c",
+  );
+  check("and by its bcdDevice too", of(0x1234, 1, 0x150) === "abc");
+  check("none for another vendor", of(0x4321, 1, 0x150) === "");
+  T.options["test.quirks"] = "4321:0001:d+nonsense,4321:*:a";
+  check(
+    "the boot option adds known ones",
+    of(0x4321, 1) === "ad" && of(0x4321, 2) === "a",
+  );
+  delete T.options["test.quirks"];
+
+  // A device whose strings mustn't be asked for.
+  const mute = new VendorModel({ product: "Mute", vid: 0x046d, pid: 0xc032 });
+  hc.plug(7, mute);
+  await settled();
+  check(
+    "a device with the nostrings quirk: no string descriptor asked for",
+    device("1-7") !== null &&
+      device("1-7").product === "" &&
+      !mute.requests.some((r) => r.request === 6 && r.value >> 8 === 3),
+  );
+  hc.unplug(7);
+  await settled();
+
+  // One that's put in its second configuration.
+  const iface = (cls) => ({
+    interfaces: [
+      {
+        number: 0,
+        alt: 0,
+        cls,
+        endpoints: [{ addr: 0x81, type: 2, mps: 512 }],
+      },
+    ],
+  });
+  const second = new VendorModel({
+    product: "Second",
+    vid: 0x0bda,
+    pid: 0x8196,
+    configs: [iface(2), iface(0xff)],
+  });
+  hc.plug(7, second);
+  await settled();
+  check(
+    "one with the secondconfig quirk is in its second configuration",
+    second.config === 2,
+    String(second.config),
+  );
+  hc.unplug(7);
+  await settled();
+  T.options["usb.quirks"] = "1234:5678:secondconfig";
+  const plain = new VendorModel({
+    product: "Plain",
+    configs: [iface(2), iface(0xff)],
+  });
+  hc.plug(7, plain);
+  await settled();
+  check(
+    "so is one the usb.quirks= boot option says it of",
+    plain.config === 2,
+    String(plain.config),
+  );
+  delete T.options["usb.quirks"];
+  hc.unplug(7);
+  await settled();
+}
+
+// --- A full speed device behind a high speed hub whose transfers fail: the hub's TT is cleared.
+{
+  class Lossy extends VendorModel {
+    async transfer() {
+      throw new k.UsbError("transaction", "USB transaction error");
+    }
+  }
+  const hs = new HubModel({
+    speed: "high",
+    ports: 4,
+    multiTT: true,
+    selfPowered: true,
+    product: "TT Hub",
+  });
+  const lossy = new Lossy({ product: "Lossy", speed: "full" });
+  hc.plug(7, hs);
+  await settled();
+  hs.plug(2, lossy);
+  await settled();
+  const d = device("1-7.2");
+  const before = hs.requests.length;
+  const e = await d?.transfer(0x81, 64).catch((x) => x);
+  await until(() => hs.requests.slice(before).some((r) => r.request === 8));
+  const clear = hs.requests.slice(before).find((r) => r.request === 8);
+  check(
+    "a lost bulk transfer fails as it did",
+    e instanceof k.UsbError && e.status === "transaction",
+  );
+  check(
+    "and its TT buffer is cleared: CLEAR_TT_BUFFER for its endpoint, on its port",
+    clear !== undefined &&
+      clear.requestType === 0x23 &&
+      clear.index === 2 &&
+      clear.value === (1 | (d.address << 4) | (2 << 11) | (1 << 15)),
+    JSON.stringify(clear),
+  );
+  hc.unplug(7);
+  await settled();
+}
+
+// --- Strings and configurations, as they're parsed.
+{
+  const str = (...units) => bytes(2 + units.length * 2, 3, units.map(le16));
+  check(
+    "a string with a surrogate pair",
+    k.parseString(str(0x41, 0xd83d, 0xde00, 0x42)) === "A\u{1f600}B",
+  );
+  check(
+    "a lone surrogate is U+FFFD",
+    k.parseString(str(0x41, 0xd800, 0x42)) === "A\ufffdB",
+  );
+  check(
+    "it ends at a NUL; control characters are ?, trailing spaces go",
+    k.parseString(str(0x41, 0x07, 0x42, 0x20, 0x20, 0, 0x43)) === "A?B",
+  );
+  check(
+    "byte-swapped units, for swapunicode",
+    k.parseString(str(0x4100, 0x4200), true) === "AB",
+  );
+  check(
+    "what isn't a string descriptor is null",
+    k.parseString(bytes(4, 2, 0, 0)) === null,
+  );
+
+  const c = k.parseConfiguration(
+    configuration(
+      {
+        interfaces: [
+          {
+            number: 0,
+            cls: 1,
+            extra: [[8, 0x0b, 0, 2, 1, 0, 0, 0]],
+            endpoints: [
+              { addr: 0x81, type: 3, mps: 8, interval: 10 },
+              { addr: 0x81, type: 3, mps: 8, interval: 10 },
+              { addr: 0x00, type: 0, mps: 8 },
+            ],
+          },
+          {
+            number: 1,
+            cls: 1,
+            endpoints: [{ addr: 0x02, type: 1, mps: 1023, interval: 1 }],
+          },
+        ],
+      },
+      1,
+    ),
+    "full",
+  );
+  const eps = c.interfaces[0].endpoints;
+  check(
+    "an interface association",
+    c.associations.length === 1 &&
+      c.associations[0].first === 0 &&
+      c.associations[0].count === 2,
+  );
+  check(
+    "endpoint 0 and a repeated endpoint dropped",
+    eps.length === 1 && eps[0].address === 0x81,
+  );
+  check(
+    "a full speed interrupt endpoint's interval: 10 frames, as 8 (2^6 x 125 us)",
+    eps[0].periodLog2 === 6 && eps[0].bytesPerInterval === 8,
+  );
+  check(
+    "a full speed isochronous one's: 1 frame",
+    c.interfaces[1].endpoints[0].periodLog2 === 3 &&
+      c.interfaces[1].endpoints[0].maxPacket === 1023,
+  );
+  const hsBulk = k.parseConfiguration(
+    configuration(
+      {
+        interfaces: [
+          { number: 0, cls: 8, endpoints: [{ addr: 0x01, type: 2, mps: 100 }] },
+        ],
+      },
+      1,
+    ),
+    "high",
+  );
+  check(
+    "a high speed bulk endpoint's packets are 512 bytes",
+    hsBulk.interfaces[0].endpoints[0].maxPacket === 512,
+  );
 }
 
 console.log(`${checks - failures} of ${checks} checks passed`);
