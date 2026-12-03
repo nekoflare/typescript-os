@@ -144,6 +144,8 @@ function fail(msg: string): never {
   throw new AmlError(msg);
 }
 
+// What a NameString starts with: \ (the root), ^ (the parent), a
+// DualNamePrefix (.) or MultiNamePrefix (/), or a NameSeg's lead (_, A-Z).
 function isNameLead(b: number): boolean {
   return b === 0x5c || b === 0x5e || b === 0x2e || b === 0x2f || b === 0x5f || (b >= 0x41 && b <= 0x5a);
 }
@@ -329,21 +331,21 @@ export class Interpreter implements RegionHost {
     const c = this.code;
     let root = false;
     let up = 0;
-    if (c[this.pc] === 0x5c) {
+    if (c[this.pc] === 0x5c /* \ */) {
       root = true;
       this.pc++;
     } else
-      while (c[this.pc] === 0x5e) {
+      while (c[this.pc] === 0x5e /* ^ */) {
         up++;
         this.pc++;
       }
     const b = this.byte();
     let segs: string[];
-    if (b === 0x00) segs = [];
-    else if (b === 0x2e) {
+    if (b === 0x00 /* NullName */) segs = [];
+    else if (b === 0x2e /* DualNamePrefix */) {
       const first = this.nameSeg();
       segs = [first, this.nameSeg()];
-    } else if (b === 0x2f) {
+    } else if (b === 0x2f /* MultiNamePrefix */) {
       const count = this.byte();
       segs = [];
       for (let i = 0; i < count; i++) segs.push(this.nameSeg());
@@ -591,10 +593,10 @@ export class Interpreter implements RegionHost {
             // A name that's missing or there already in an If or While skips
             // it (and its Else); anything else, the rest of the scope.
             const op = this.code[start];
-            if (e instanceof NameError && (op === 0xa0 || op === 0xa2)) {
+            if (e instanceof NameError && (op === 0xa0 /* If */ || op === 0xa2 /* While */)) {
               this.pc = start + 1;
               this.pc = this.pkgEnd();
-              if (op === 0xa0 && this.pc < end && this.code[this.pc] === 0xa1) {
+              if (op === 0xa0 && this.pc < end && this.code[this.pc] === 0xa1 /* Else */) {
                 this.pc++;
                 this.pc = this.pkgEnd();
               }
@@ -661,6 +663,7 @@ export class Interpreter implements RegionHost {
   private list(end: number, once = false): number {
     while (this.pc < end) {
       const op = this.code[this.pc];
+      // If, Else, While, Break, Continue, Return: what term() doesn't count.
       if (op === 0xa0 || op === 0xa1 || op === 0xa2 || op === 0xa5 || op === 0x9f || op === 0xa4) this.ops++;
       switch (op) {
         case 0xa0: {
@@ -671,7 +674,7 @@ export class Interpreter implements RegionHost {
           let s = NEXT;
           if (taken) s = this.list(thenEnd);
           this.pc = thenEnd;
-          if (this.pc < end && this.code[this.pc] === 0xa1) {
+          if (this.pc < end && this.code[this.pc] === 0xa1 /* Else */) {
             this.pc++;
             const elseEnd = this.pkgEnd();
             if (!taken && s === NEXT) s = this.list(elseEnd);
@@ -680,13 +683,13 @@ export class Interpreter implements RegionHost {
           if (s !== NEXT) return s;
           break;
         }
-        case 0xa1: {
+        case 0xa1: { // Else
           // An Else without its If: skipped.
           this.pc++;
           this.pc = this.pkgEnd();
           break;
         }
-        case 0xa2: {
+        case 0xa2: { // While
           this.pc++;
           const loopEnd = this.pkgEnd();
           const predicate = this.pc;
@@ -702,19 +705,19 @@ export class Interpreter implements RegionHost {
           this.pc = loopEnd;
           break;
         }
-        case 0xa5:
+        case 0xa5: // Break
           this.pc++;
           return BREAK;
-        case 0x9f:
+        case 0x9f: // Continue
           this.pc++;
           return CONTINUE;
-        case 0xa4: {
+        case 0xa4: { // Return
           this.pc++;
           this.frame.ret = this.storable(this.term());
           return RETURN;
         }
-        case 0xa3:
-        case 0xcc:
+        case 0xa3: // Noop
+        case 0xcc: // BreakPoint
           this.pc++;
           break;
         default:
@@ -738,25 +741,25 @@ export class Interpreter implements RegionHost {
       this.pc--;
       return this.nameTerm();
     }
-    if (op >= 0x60 && op <= 0x6e) return this.frame.value(op - 0x60);
+    if (op >= 0x60 && op <= 0x6e) return this.frame.value(op - 0x60); // Local0-7, Arg0-6
     switch (op) {
-      case 0x00:
+      case 0x00: // Zero
         return this.integer(U.ZERO);
-      case 0x01:
+      case 0x01: // One
         return this.integer(U.ONE);
-      case 0xff:
+      case 0xff: // Ones
         return this.integer(this.ones());
-      case 0x0a:
+      case 0x0a: // BytePrefix
         return this.integer(U.u64(this.byte()));
-      case 0x0b:
+      case 0x0b: // WordPrefix
         return this.integer(U.u64(this.word()));
-      case 0x0c:
+      case 0x0c: // DWordPrefix
         return this.integer(U.u64(this.dword()));
-      case 0x0e: {
+      case 0x0e: { // QWordPrefix
         const lo = this.dword();
         return this.integer(new U64(this.dword(), lo));
       }
-      case 0x0d: {
+      case 0x0d: { // StringPrefix
         let s = "";
         for (let b = this.byte(); b !== 0; b = this.byte()) s += String.fromCharCode(b);
         return new Str(s);
@@ -769,13 +772,13 @@ export class Interpreter implements RegionHost {
         if (node !== null) this.declare(dst, node.obj);
         return UNINITIALIZED;
       }
-      case 0x08: {
+      case 0x08: { // Name
         const n = this.name();
         const v = this.term();
         this.declare(n, v);
         return UNINITIALIZED;
       }
-      case 0x10: {
+      case 0x10: { // Scope
         const end = this.pkgEnd();
         const n = this.name();
         const node = this.lookup(this.frame.scope, n);
@@ -788,12 +791,12 @@ export class Interpreter implements RegionHost {
         this.body(node, end);
         return UNINITIALIZED;
       }
-      case 0x11:
+      case 0x11: // Buffer
         return this.buffer();
-      case 0x12:
-      case 0x13:
+      case 0x12: // Package
+      case 0x13: // VarPackage
         return this.pkg(op === 0x13);
-      case 0x14: {
+      case 0x14: { // Method
         const end = this.pkgEnd();
         const n = this.name();
         const flags = this.byte();
@@ -811,38 +814,38 @@ export class Interpreter implements RegionHost {
         this.pc += 2;
         return UNINITIALIZED;
       }
-      case 0x5b:
+      case 0x5b: // ExtOpPrefix
         return this.extended(start);
-      case 0x70: {
+      case 0x70: { // Store
         const v = this.term();
         this.store(this.target(), v);
         return v;
       }
-      case 0x71:
+      case 0x71: // RefOf
         return refOf(this.superName());
-      case 0x72:
-      case 0x74:
-      case 0x77:
-      case 0x79:
-      case 0x7a:
-      case 0x7b:
-      case 0x7c:
-      case 0x7d:
-      case 0x7e:
-      case 0x7f:
-      case 0x85:
+      case 0x72: // Add
+      case 0x74: // Subtract
+      case 0x77: // Multiply
+      case 0x79: // ShiftLeft
+      case 0x7a: // ShiftRight
+      case 0x7b: // And
+      case 0x7c: // NAnd
+      case 0x7d: // Or
+      case 0x7e: // NOr
+      case 0x7f: // XOr
+      case 0x85: // Mod
         return this.binary(op);
-      case 0x73:
+      case 0x73: // Concatenate
         return this.concat();
-      case 0x75:
-      case 0x76: {
+      case 0x75: // Increment
+      case 0x76: { // Decrement
         const t = this.superName();
         const v = this.int(this.read(t));
         const r = this.integer(op === 0x75 ? U.add(v, U.ONE) : U.sub(v, U.ONE));
         this.store(t, r);
         return r;
       }
-      case 0x78: {
+      case 0x78: { // Divide
         const a = this.int(this.term());
         const b = this.int(this.term());
         const remT = this.target();
@@ -854,13 +857,13 @@ export class Interpreter implements RegionHost {
         this.store(quoT, quo);
         return quo;
       }
-      case 0x80: {
+      case 0x80: { // Not
         const r = this.integer(U.not(this.int(this.term())));
         this.store(this.target(), r);
         return r;
       }
-      case 0x81:
-      case 0x82: {
+      case 0x81: // FindSetLeftBit
+      case 0x82: { // FindSetRightBit
         const v = this.int(this.term());
         let r = 0;
         if (op === 0x81) {
@@ -870,11 +873,12 @@ export class Interpreter implements RegionHost {
         this.store(this.target(), res);
         return res;
       }
-      case 0x83:
+      case 0x83: // DerefOf
         return this.derefOf(this.term());
-      case 0x84: {
+      case 0x84: { // ConcatenateResTemplate
         const a = this.toBuffer(this.term());
         const b = this.toBuffer(this.term());
+        // Each template's end tag (0x79 and its checksum) goes; the result gets one of its own.
         const strip = (x: Uint8Array) => (x.length >= 2 && x[x.length - 2] === 0x79 ? x.length - 2 : x.length);
         const la = strip(a);
         const lb = strip(b);
@@ -886,7 +890,7 @@ export class Interpreter implements RegionHost {
         this.store(this.target(), r);
         return r;
       }
-      case 0x86: {
+      case 0x86: { // Notify
         const t = this.superName();
         const v = this.int(this.term());
         const node = t !== null && isPlace(t) ? unwind(t).node : null;
@@ -894,7 +898,7 @@ export class Interpreter implements RegionHost {
         this.notify(node, U.num(v));
         return UNINITIALIZED;
       }
-      case 0x87: {
+      case 0x87: { // SizeOf
         const o = this.read(this.superName());
         let n = 0;
         if (o.type === STRING) n = (o as Str).s.length;
@@ -903,15 +907,15 @@ export class Interpreter implements RegionHost {
         else fail(`SizeOf a ${typeName(o.type)}`);
         return this.integer(U.u64(n));
       }
-      case 0x88:
+      case 0x88: // Index
         return this.index();
-      case 0x89:
+      case 0x89: // Match
         return this.match();
-      case 0x8a:
-      case 0x8b:
-      case 0x8c:
-      case 0x8d:
-      case 0x8f: {
+      case 0x8a: // CreateDWordField
+      case 0x8b: // CreateWordField
+      case 0x8c: // CreateByteField
+      case 0x8d: // CreateBitField
+      case 0x8f: { // CreateQWordField
         const buf = this.term();
         const at = U.num(this.int(this.term()));
         const n = this.name();
@@ -932,13 +936,14 @@ export class Interpreter implements RegionHost {
         }
         return this.integer(U.u64(type));
       }
-      case 0x90:
-      case 0x91: {
+      case 0x90: // LAnd
+      case 0x91: { // LOr
         const a = !U.isZero(this.int(this.term()));
         const b = !U.isZero(this.int(this.term()));
         return this.bool(op === 0x90 ? a && b : a || b);
       }
-      case 0x92: {
+      case 0x92: { // LNot
+        // LNotEqual, LLessEqual, LGreaterEqual are LNot before LEqual, LGreater, LLess.
         const next = this.code[this.pc];
         if (next === 0x93 || next === 0x94 || next === 0x95) {
           this.pc++;
@@ -946,27 +951,27 @@ export class Interpreter implements RegionHost {
         }
         return this.bool(U.isZero(this.int(this.term())));
       }
-      case 0x93:
-      case 0x94:
-      case 0x95:
+      case 0x93: // LEqual
+      case 0x94: // LGreater
+      case 0x95: // LLess
         return this.bool(this.compare(op));
-      case 0x96: {
+      case 0x96: { // ToBuffer
         const r = new Buffer(this.toBuffer(this.term()).slice());
         this.store(this.target(), r);
         return r;
       }
-      case 0x97:
-      case 0x98: {
+      case 0x97: // ToDecimalString
+      case 0x98: { // ToHexString
         const r = new Str(this.explicitString(this.term(), op === 0x98));
         this.store(this.target(), r);
         return r;
       }
-      case 0x99: {
+      case 0x99: { // ToInteger
         const r = this.integer(this.toInteger(this.term(), true));
         this.store(this.target(), r);
         return r;
       }
-      case 0x9c: {
+      case 0x9c: { // ToString
         const src = this.toBuffer(this.term());
         const lim = this.int(this.term());
         let n = src.length;
@@ -983,7 +988,7 @@ export class Interpreter implements RegionHost {
         this.copyObject(this.target(), v);
         return v;
       }
-      case 0x9e:
+      case 0x9e: // Mid
         return this.mid();
     }
     this.pc = start;
@@ -993,12 +998,12 @@ export class Interpreter implements RegionHost {
   private extended(start: number): Obj {
     const op = this.byte();
     switch (op) {
-      case 0x01: {
+      case 0x01: { // Mutex
         const n = this.name();
         this.declare(n, new Mutex(this.byte() & 0x0f));
         return UNINITIALIZED;
       }
-      case 0x02:
+      case 0x02: // Event
         this.declare(this.name(), new Event());
         return UNINITIALIZED;
       case 0x12: {
@@ -1020,7 +1025,7 @@ export class Interpreter implements RegionHost {
         this.store(target, ref);
         return this.bool(true);
       }
-      case 0x13: {
+      case 0x13: { // CreateField
         const buf = this.term();
         const bit = U.num(this.int(this.term()));
         const bits = U.num(this.int(this.term()));
@@ -1072,21 +1077,21 @@ export class Interpreter implements RegionHost {
         this.superName();
         this.log("Unload of a table refused");
         return UNINITIALIZED;
-      case 0x21: {
+      case 0x21: { // Stall
         const us = U.num(this.int(this.term()));
         if (this.host.stall !== undefined) this.host.stall(us);
         else this.spin(us / 1000);
         this.busyMs -= us / 1000;
         return UNINITIALIZED;
       }
-      case 0x22: {
+      case 0x22: { // Sleep
         const ms = U.num(this.int(this.term()));
         if (this.host.sleep !== undefined) this.host.sleep(ms);
         else this.spin(ms);
         this.busyMs -= ms;
         return UNINITIALIZED;
       }
-      case 0x23: {
+      case 0x23: { // Acquire
         const t = this.superName();
         this.word();
         const m = this.read(t);
@@ -1094,20 +1099,20 @@ export class Interpreter implements RegionHost {
         this.acquire(m as Mutex);
         return this.bool(false);
       }
-      case 0x27: {
+      case 0x27: { // Release
         const m = this.read(this.superName());
         if (m.type !== MUTEX) fail(`Release of a ${typeName(m.type)}`);
         this.release(m as Mutex);
         return UNINITIALIZED;
       }
-      case 0x24:
-      case 0x26: {
+      case 0x24: // Signal
+      case 0x26: { // Reset
         const e = this.read(this.superName());
         if (e.type !== EVENT) fail(`Signal/Reset of a ${typeName(e.type)}`);
         (e as Event).count = op === 0x24 ? (e as Event).count + 1 : 0;
         return UNINITIALIZED;
       }
-      case 0x25: {
+      case 0x25: { // Wait
         const e = this.read(this.superName());
         this.term();
         if (e.type !== EVENT) fail(`Wait on a ${typeName(e.type)}`);
@@ -1118,8 +1123,8 @@ export class Interpreter implements RegionHost {
         }
         return this.bool(true); // timed out: nothing else can signal it
       }
-      case 0x28:
-      case 0x29: {
+      case 0x28: // FromBCD
+      case 0x29: { // ToBCD
         const v = this.int(this.term());
         let r = U.ZERO;
         if (op === 0x28) {
@@ -1141,11 +1146,11 @@ export class Interpreter implements RegionHost {
         this.store(this.target(), res);
         return res;
       }
-      case 0x30:
+      case 0x30: // Revision
         return this.integer(U.u64(1));
-      case 0x31:
+      case 0x31: // Debug
         return DEBUG_OBJECT;
-      case 0x32: {
+      case 0x32: { // Fatal
         const type = this.byte();
         const code = this.dword();
         const arg = this.int(this.term());
@@ -1154,9 +1159,9 @@ export class Interpreter implements RegionHost {
         else this.log(`Fatal (${hex(type)}, ${hex(code)}, 0x${U.hexDigits(arg)})`);
         return UNINITIALIZED;
       }
-      case 0x33:
+      case 0x33: // Timer
         return this.integer(U.u64(Math.floor(this.host.now() * 10000)));
-      case 0x80: {
+      case 0x80: { // OperationRegion
         const n = this.name();
         const space = this.byte();
         const offset = this.int(this.term());
@@ -1181,20 +1186,20 @@ export class Interpreter implements RegionHost {
         if (node !== null) node.obj = new Region(SPACE_TABLE, U.u64(found.address), found.bytes.length, node);
         return UNINITIALIZED;
       }
-      case 0x81:
-      case 0x86:
-      case 0x87:
+      case 0x81: // Field
+      case 0x86: // IndexField
+      case 0x87: // BankField
         this.fields(op);
         return UNINITIALIZED;
-      case 0x82:
-      case 0x85: {
+      case 0x82: // Device
+      case 0x85: { // ThermalZone
         const end = this.pkgEnd();
         const node = this.declare(this.name(), new Scoped(op === 0x82 ? DEVICE : THERMAL_ZONE));
         if (node !== null) this.body(node, end);
         this.pc = end;
         return UNINITIALIZED;
       }
-      case 0x83: {
+      case 0x83: { // Processor
         const end = this.pkgEnd();
         const n = this.name();
         const s = new Scoped(PROCESSOR);
@@ -1204,7 +1209,7 @@ export class Interpreter implements RegionHost {
         this.pc = end;
         return UNINITIALIZED;
       }
-      case 0x84: {
+      case 0x84: { // PowerResource
         const end = this.pkgEnd();
         const n = this.name();
         const s = new Scoped(POWER_RESOURCE);
@@ -1322,13 +1327,13 @@ export class Interpreter implements RegionHost {
       if (node === null) this.pc = end;
       return node === null ? null : node.obj;
     };
-    if (op === 0x81 || op === 0x87) {
+    if (op === 0x81 /* Field */ || op === 0x87 /* BankField */) {
       const r = find();
       if (r === null) return;
       if (r.type !== REGION) fail(`a Field in a ${typeName(r.type)}`);
       region = r as Region;
     }
-    if (op === 0x86) {
+    if (op === 0x86 /* IndexField */) {
       kind = FIELD_INDEX;
       const i = find();
       if (i === null) return;
@@ -1338,7 +1343,7 @@ export class Interpreter implements RegionHost {
       index = i as FieldUnit;
       data = d as FieldUnit;
     }
-    if (op === 0x87) {
+    if (op === 0x87 /* BankField */) {
       kind = FIELD_BANK;
       const b = find();
       if (b === null) return;
@@ -1351,14 +1356,17 @@ export class Interpreter implements RegionHost {
     while (this.pc < end) {
       const b = this.code[this.pc];
       if (b === 0x00) {
+        // ReservedField: bits skipped.
         this.pc++;
         bit += this.pkgLength();
       } else if (b === 0x01) {
+        // AccessField (type, attribute): the access width from here on.
         this.pc++;
         const type = this.byte();
         this.byte();
         flags = (flags & 0xf0) | (type & 0x0f);
       } else if (b === 0x03) {
+        // ExtendedAccessField (type, attribute, length): the same, for us.
         this.pc++;
         const type = this.byte();
         this.byte();
@@ -1367,7 +1375,7 @@ export class Interpreter implements RegionHost {
       } else if (b === 0x02) {
         // Connection (resource or name): GPIO/serial bus connections, which nothing here handles.
         this.pc++;
-        if (this.code[this.pc] === 0x11) this.buffer();
+        if (this.code[this.pc] === 0x11 /* Buffer */) this.buffer();
         else this.name();
       } else {
         const seg = this.nameSeg();
@@ -1389,7 +1397,7 @@ export class Interpreter implements RegionHost {
   // Targets: where a result goes. null is no target.
   private target(): Ref | null {
     const b = this.code[this.pc];
-    if (b === 0x00) {
+    if (b === 0x00 /* NullName */) {
       this.pc++;
       return null;
     }
@@ -1402,17 +1410,18 @@ export class Interpreter implements RegionHost {
   private superName(): Ref | null {
     const b = this.code[this.pc];
     if (b >= 0x60 && b <= 0x6e) {
+      // Local0-7 (0x60-0x67), Arg0-6 (0x68-0x6e).
       this.pc++;
       const r = new Ref(b <= 0x67 ? REF_LOCAL : REF_ARG);
       r.slot = b <= 0x67 ? this.frame.local(b - 0x60) : this.frame.arg(b - 0x68);
       r.index = b <= 0x67 ? b - 0x60 : b - 0x68;
       return r;
     }
-    if (b === 0x5b && this.code[this.pc + 1] === 0x31) {
+    if (b === 0x5b && this.code[this.pc + 1] === 0x31 /* Debug */) {
       this.pc += 2;
       return new Ref(REF_DEBUG);
     }
-    if (b === 0x00) {
+    if (b === 0x00 /* NullName */) {
       this.pc++;
       return null;
     }
@@ -1562,34 +1571,34 @@ export class Interpreter implements RegionHost {
     const b = this.int(this.term());
     let r: U64;
     switch (op) {
-      case 0x72:
+      case 0x72: // Add
         r = U.add(a, b);
         break;
-      case 0x74:
+      case 0x74: // Subtract
         r = U.sub(a, b);
         break;
-      case 0x77:
+      case 0x77: // Multiply
         r = U.mul(a, b);
         break;
-      case 0x79:
+      case 0x79: // ShiftLeft
         r = U.shl(a, U.num(b) > 64 ? 64 : U.num(b));
         break;
-      case 0x7a:
+      case 0x7a: // ShiftRight
         r = U.shr(a, U.num(b) > 64 ? 64 : U.num(b));
         break;
-      case 0x7b:
+      case 0x7b: // And
         r = U.and(a, b);
         break;
-      case 0x7c:
+      case 0x7c: // NAnd
         r = U.not(U.and(a, b));
         break;
-      case 0x7d:
+      case 0x7d: // Or
         r = U.or(a, b);
         break;
-      case 0x7e:
+      case 0x7e: // NOr
         r = U.not(U.or(a, b));
         break;
-      case 0x7f:
+      case 0x7f: // XOr
         r = U.xor(a, b);
         break;
       default:
@@ -1622,7 +1631,7 @@ export class Interpreter implements RegionHost {
     const a = this.derefIfRef(this.term());
     const b = this.derefIfRef(this.term());
     const c = this.cmpObjects(a, b);
-    return op === 0x93 ? c === 0 : op === 0x94 ? c > 0 : c < 0;
+    return op === 0x93 /* LEqual */ ? c === 0 : op === 0x94 /* LGreater */ ? c > 0 : c < 0;
   }
 
   private concat(): Obj {
