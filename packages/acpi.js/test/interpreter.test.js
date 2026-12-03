@@ -2,7 +2,7 @@
 // that records what's done to the hardware.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BUFFER, INTEGER, Interpreter, PACKAGE, decodeResources, describe, deviceStatus, evaluate, hardwareId, initialize, integer, sleepType, u64ToNumber } from "../dist/index.js";
+import { BUFFER, INTEGER, Interpreter, PACKAGE, REGION, decodeResources, describe, deviceStatus, evaluate, hardwareId, initialize, integer, sleepType, u64ToNumber } from "../dist/index.js";
 
 const ascii = (s) => [...s].map((c) => c.charCodeAt(0));
 // A package: its PkgLength (one or two bytes) counts itself.
@@ -139,4 +139,18 @@ test("hardware IDs and resources", () => {
   assert.deepEqual(decodeResources(crs.data), [{ kind: "io", base: 0x60, size: 1, window: false }]);
   assert.equal(evaluate(aml, "\\_S5").type, PACKAGE);
   assert.equal(describe(evaluate(aml, "\\_S5")), "Package [0x5, 0x7]");
+});
+
+test("DataTableRegion finds a table as LoadTable does: OEM IDs padded with NULs match", () => {
+  const ssdt = table("SSDT", 2, []);
+  ssdt.oemId = "ABC\0\0\0";
+  ssdt.address = 0x5000;
+  // DataTableRegion (DTR0, "SSDT", "ABC", "")
+  const dsdt = table("DSDT", 2, [0x5b, 0x88, ...ascii("DTR0"), 0x0d, ...ascii("SSDT"), 0x00, 0x0d, ...ascii("ABC"), 0x00, 0x0d, 0x00]);
+  const { host, log } = mockHost(false);
+  const aml = new Interpreter(host);
+  aml.load(ssdt);
+  aml.load(dsdt);
+  assert.equal(aml.loadErrors, 0, log.join("\n"));
+  assert.equal(aml.find("\\DTR0").obj.type, REGION);
 });

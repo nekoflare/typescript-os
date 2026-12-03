@@ -1170,9 +1170,8 @@ export class Interpreter implements RegionHost {
         const sig = this.stringOf(this.term());
         const oem = this.stringOf(this.term());
         const oemTable = this.stringOf(this.term());
-        const t = this.tables.find((x) => x.signature === sig && (oem === "" || x.oemId === oem) && (oemTable === "" || x.oemTableId === oemTable));
-        const found = t ?? (this.host.findTable !== undefined ? this.host.findTable(sig, oem, oemTable) : null);
-        if (found === null || found === undefined) fail(`DataTableRegion: no ${sig} table`);
+        const found = this.findTable(sig, oem, oemTable);
+        if (found === null) fail(`DataTableRegion: no ${sig} table`);
         const node = this.declare(n, UNINITIALIZED);
         if (node !== null) node.obj = new Region(SPACE_TABLE, U.u64(found.address), found.bytes.length, node);
         return UNINITIALIZED;
