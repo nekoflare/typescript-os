@@ -108,8 +108,10 @@ reads are all ones. Handlers in `regionHandlers` replace all of that.
   (references resolved), or null if it isn't there or failed (logged).
 - `deviceStatus(aml, node)`: `_STA`, 0xF without one.
 - `sleepType(aml, state)`: `\_Sx`'s `[SLP_TYPa, SLP_TYPb]`, or null.
-- `decodeResources(bytes)`: a resource template (`_CRS`, `_PRS`) as `Resource`s:
-  memory and I/O ranges, bus numbers, IRQs and GSIs, DMA channels.
+- `decodeResources(bytes)`: a resource template (`_CRS`) as `Resource`s:
+  memory and I/O ranges, bus numbers, IRQs and GSIs, DMA channels. It
+  throws on a malformed one. A `_PRS`'s alternatives (dependent functions)
+  aren't told apart: their resources come out in one list.
 - `hardwareId(obj)`: a `_HID`/`_CID` as text (EISA IDs decoded: `"PNP0A03"`).
 - `describe(obj)`: an object for logs.
 - Objects (`Integer`, `Str`, `Buffer`, `Package`, `Ref`, `Method`, `Region`, ...)

@@ -93,3 +93,12 @@ test("a descriptor too short for its type throws", () => {
   assert.equal(decode([0x22, 0x01, 0x00]).length, 1);
   assert.equal(decode(addressSpace(0x88, 2, { type: 2, consumer: false, min: 0, length: 1, source: [0, ...ascii("^PCI0"), 0] })).length, 1);
 });
+
+test("dependent functions' resources come out in one list", () => {
+  // StartDependentFn (with a priority byte), an I/O port; StartDependentFnNoPri, another; EndDependentFn.
+  const io = (base) => [0x47, 0x01, ...le(base, 2), ...le(base, 2), 1, 8];
+  assert.deepEqual(decode([0x31, 0x00], io(0x3f8), [0x30], io(0x2f8), [0x38]), [
+    { kind: "io", base: 0x3f8, size: 8, window: false },
+    { kind: "io", base: 0x2f8, size: 8, window: false },
+  ]);
+});

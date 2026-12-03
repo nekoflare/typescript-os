@@ -1,9 +1,10 @@
 // ACPI resource templates (ACPI 6.5, 6.4): the buffers _CRS returns, decoded
-// into Resources. Small descriptors (IRQ, DMA, I/O, fixed
-// I/O, fixed DMA) and large ones (24- and 32-bit memory, fixed memory,
-// Word/DWord/QWord/Extended address spaces, Extended Interrupt). Generic
-// registers, GPIO and serial bus connections, vendor data and _PRS's
-// dependent-function groups are skipped.
+// into Resources. Small descriptors (IRQ, DMA, I/O, fixed I/O, fixed DMA)
+// and large ones (24- and 32-bit memory, fixed memory, Word/DWord/QWord/
+// Extended address spaces, Extended Interrupt). Generic registers, GPIO and
+// serial bus connections and vendor data are skipped. So are the start and
+// end of dependent functions (_PRS's alternatives), but not what's in them:
+// every alternative's resources come out in one list, one after another.
 
 export type Trigger = "edge" | "level";
 export type Polarity = "high" | "low";
