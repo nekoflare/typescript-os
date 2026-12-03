@@ -1,7 +1,7 @@
 # What's mounted as the system starts, besides the root (which root= on the
 # kernel's command line names): the boot partition, with Limine and the kernel,
-# on /boot. This is the image's, whose FAT volume ID is 5453-4F53 (FATID=,
-# whether the image is a GPT or an MBR). An installed system has its own.
+# on /boot, by its FAT volume's ID, which is new each time a disk image is
+# made (the image's line is added then) or the system installed (the
+# installer writes its own).
 #
 # what                where   type    options         dump    pass
-FATID=5453-4F53       /boot   vfat    defaults        0       2

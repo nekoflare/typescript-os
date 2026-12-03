@@ -198,9 +198,8 @@ override ROOT_OFFSET := $(shell echo $$(( $(ROOT_START) * 512 )))
 
 # The image's IDs are new each time it's made: the disk's and the
 # partitions' (GPT), the disk's signature (MBR), the root's UUID (which the
-# image's limine.conf is given) and hash seed; all but the boot partition's
-# volume ID, which the userland's /etc/fstab names /boot by (FATID=5453-4F53).
-override FAT_ID := 54534f53
+# image's limine.conf is given) and hash seed, and the boot partition's
+# volume ID (which the userland's /etc/fstab is given).
 
 # Toolchain for building the 'limine' executable for the host: none, as it's
 # the ports' (below).
@@ -251,12 +250,14 @@ $(CASES:%=kernel/bin-$(ARCH)/cases/%): kernel ;
 # $(call make_hdd,IMAGE,KERNEL,MIB,ROOT,ROOTFS): a disk image of so many MiB
 # with the kernel, and, if ROOT isn't empty, a root partition with what's in
 # an archive, if one is given (else empty: the kernel makes what every system
-# has), whose UUID, new each time, its limine.conf names the root by. On
-# x86-64, Limine's BIOS side, which `bios-install` puts between the MBR and
-# the first partition, and a signature for the MBR (sgdisk leaves it 0).
+# has), whose UUID, new each time, its limine.conf names the root by. The
+# archive's /etc/fstab gets the boot partition's line, by the FAT volume's
+# ID, new each time too. On x86-64, Limine's BIOS side, which `bios-install`
+# puts between the MBR and the first partition, and a signature for the MBR
+# (sgdisk leaves it 0).
 define make_hdd
 	mkdir -p "$(dir $(1))"
-	rm -f $(1) $(1).limine.conf
+	rm -f $(1) $(1).limine.conf $(1).fat-id $(1).fstab
 	dd if=/dev/null bs=1024k seek=$(3) of=$(1)
 	PATH=$$PATH:/usr/sbin:/sbin sgdisk $(1) \
 		-n 1:$(HDD_PART_START):$(if $(4),$$(( $(ROOT_START) - 1 )),$$(( ($(3) - 1) * $(HDD_CYLINDER_SECTORS) - 1 ))) -t 1:ef00 \
@@ -265,8 +266,9 @@ define make_hdd
 	$(if $(filter x86_64,$(ARCH)),head -c 4 /dev/urandom | dd of=$(1) bs=1 seek=440 conv=notrunc status=none)
 	$(if $(filter x86_64,$(ARCH)),./limine-binary/limine bios-install $(1))
 	sed 's/^\([ \t]*cmdline:.*root=\)[^ ]*/\1UUID=$(if $(4),'"$$(uuidgen)"')/' limine.conf > $(1).limine.conf
+	od -An -N4 -tx4 /dev/urandom | tr -d ' \n' | tr a-f A-F > $(1).fat-id
 	mformat -i $(1)@@$(HDD_PART_OFFSET) -T $(if $(4),$(BOOT_SECTORS),$$(( ($(3) - 2) * $(HDD_CYLINDER_SECTORS) ))) \
-		-h $(HDD_HEADS) -s $(HDD_SECTORS_PER_TRACK) -F -H $(HDD_PART_START) -v TSOS_BOOT -N $(FAT_ID) ::
+		-h $(HDD_HEADS) -s $(HDD_SECTORS_PER_TRACK) -F -H $(HDD_PART_START) -v TSOS_BOOT -N $$(cat $(1).fat-id) ::
 	mmd -i $(1)@@$(HDD_PART_OFFSET) ::/EFI ::/EFI/BOOT ::/limine
 	mcopy -i $(1)@@$(HDD_PART_OFFSET) $(2) ::/jsos
 	mcopy -i $(1)@@$(HDD_PART_OFFSET) $(1).limine.conf ::/limine/limine.conf
@@ -276,7 +278,12 @@ define make_hdd
 		-U $$(sed -n 's/^[ \t]*cmdline:.*root=UUID=\([^ ]*\).*/\1/p' $(1).limine.conf) \
 		-E offset=$(ROOT_OFFSET)$(comma)root_owner=0:0 \
 		$(if $(5),-d $(5)) $(1) $$(( $(3) - 2 - $(BOOT_SIZE) ))M)
-	rm -f $(1).limine.conf
+	$(if $(4),$(if $(5),{ tar -xOf $(5) ./etc/fstab && \
+		printf 'FATID=%s-%s       /boot   vfat    defaults        0       2\n' $$(cut -c1-4 $(1).fat-id) $$(cut -c5-8 $(1).fat-id); } > $(1).fstab))
+	$(if $(4),$(if $(5),printf '%s\n' 'rm /etc/fstab' 'write $(1).fstab /etc/fstab' 'sif /etc/fstab uid 0' 'sif /etc/fstab gid 0' \
+		'sif /etc/fstab mode 0100644' | debugfs -w -f - '$(1)?offset=$(ROOT_OFFSET)' > /dev/null))
+	$(if $(4),$(if $(5),debugfs -R 'cat /etc/fstab' '$(1)?offset=$(ROOT_OFFSET)' 2> /dev/null | cmp -s - $(1).fstab))
+	rm -f $(1).limine.conf $(1).fat-id $(1).fstab
 endef
 
 # The root= an image's limine.conf names, as $(call image_root,IMAGE) in a
