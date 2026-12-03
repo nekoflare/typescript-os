@@ -28,6 +28,22 @@ declare module "jsos:intrinsics" {
   export function fbFlushed(): Int32Array;
   /** Whether the display draws the pointer itself (a cursor plane): fb.c then doesn't, though it keeps where it is and what it looks like. */
   export function fbHardwareCursor(on: boolean): void;
+  /**
+   * When the kernel panics (after it drew the panic screen), chain `head` of
+   * a split virtqueue (`size` entries, its available ring at physical
+   * `avail`) is made available and the device notified: `value` written to
+   * `notify` (`how`: 0 a 16-bit memory write, 1 32-bit, 2 a 16-bit I/O
+   * port). For a display that has to be told (virtio-gpu); at most 4.
+   * With no arguments, none any more. False if there's no room.
+   */
+  export function fbPanicKick(
+    avail?: number,
+    size?: number,
+    head?: number,
+    notify?: number,
+    how?: number,
+    value?: number,
+  ): boolean;
   /** Icon file `id` (fb.c's ICON_FILES) as a view of its bytes in .rodata (never write it), or undefined. */
   export function fbIconFile(id: number): Uint8Array | undefined;
   /** Doom's shareware IWAD (kernel/platform/wad.c), a view of its bytes in .rodata (never write it). */

@@ -91,6 +91,8 @@ export interface Transport {
   describeInterrupts(): string;
   /** Queue `index`, of at most `maxSize` entries (fewer if the device has fewer; a legacy device's own size, whatever it is), allocated and enabled. */
   queue(index: number, maxSize?: number): Virtqueue;
+  /** How queue `index` is notified, for C to (fbPanicKick): a 16- or 32-bit write of `value` to memory at physical `address`, or a 16-bit one to I/O port `address`. */
+  notifyTarget(index: number): Notifier;
   /** DRIVER_OK: the device is live. */
   ready(): void;
   /** Resets it: it stops using every queue. */
@@ -151,6 +153,9 @@ export abstract class TransportBase {
     }
   }
 }
+
+/** Where a queue's notification is written: `how` 0 a 16-bit memory write, 1 a 32-bit one, 2 a 16-bit I/O port write (fbPanicKick's). */
+export type Notifier = { address: number; how: 0 | 1 | 2; value: number };
 
 /** A device's configuration space: offsets into its kind's layout. */
 export interface ConfigSpace {
@@ -233,6 +238,35 @@ export class Virtqueue {
   /** Asks the device not to interrupt when it uses this queue's buffers (a transmit queue reclaimed as it's written), or to again. */
   quiet(on: boolean): void {
     this.w16(this.avail, 0, on ? AVAIL_NO_INTERRUPT : 0);
+  }
+
+  /**
+   * Writes `chunks` into descriptors kept aside for good: a chain that's
+   * never in the available ring here (C publishes it: fbPanicKick). Its
+   * head; throws if there aren't the descriptors.
+   */
+  keepAside(chunks: Chunk[]): number {
+    const n = chunks.length;
+    if (n === 0 || n > this.freeCount)
+      throw new Error(`queue ${this.index} has no ${n} descriptors to keep`);
+    const head = this.freeHead;
+    let d = head;
+    for (let i = 0; i < n; i++) {
+      const c = chunks[i];
+      const off = d * 16;
+      const next = this.r16(this.desc, off + 14);
+      this.desc.w64(off, c.phys);
+      this.desc.w32(off + 8, c.length);
+      this.w16(
+        this.desc,
+        off + 12,
+        (c.write ? DESC_WRITE : 0) | (i < n - 1 ? DESC_NEXT : 0),
+      );
+      if (i < n - 1) d = next;
+      else this.freeHead = next;
+    }
+    this.freeCount -= n;
+    return head;
   }
 
   /** Puts `chunks` (readable ones first) in a chain for the device: its head, by which used() returns it; null if there aren't the descriptors. */

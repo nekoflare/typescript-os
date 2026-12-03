@@ -31,7 +31,7 @@ import { describeVectors, pciVectors } from "@/hw/pci/msi";
 import type { PciVectors } from "@/hw/pci/msi";
 import { pciBar } from "@/hw/pci/pci";
 import { STATUS_DRIVER_OK, TransportBase, Virtqueue } from "./virtio";
-import type { ConfigSpace, Transport, VirtioCause } from "./virtio";
+import type { ConfigSpace, Notifier, Transport, VirtioCause } from "./virtio";
 
 const CAP_VENDOR = 0x09;
 const CFG_COMMON = 1;
@@ -147,6 +147,7 @@ abstract class PciTransport extends TransportBase implements Transport {
   /** Sets the configuration change vector: whether the device took it. */
   protected abstract configVector(v: number): boolean;
   abstract queue(index: number, maxSize?: number): Virtqueue;
+  abstract notifyTarget(index: number): Notifier;
   abstract config<T>(read: (c: ConfigSpace) => T): T;
 
   interrupts(
@@ -272,6 +273,17 @@ class ModernPci extends PciTransport {
     return q;
   }
 
+  notifyTarget(index: number): Notifier {
+    const c = this.common;
+    c.w16(QUEUE_SELECT, index);
+    return {
+      address:
+        this.notifyRegs.base + c.u16(QUEUE_NOTIFY_OFF) * this.notifyMultiplier,
+      how: 0,
+      value: index,
+    };
+  }
+
   config<T>(read: (c: ConfigSpace) => T): T {
     const d = this.device;
     if (d === null) throw new Error("it has no device configuration");
@@ -344,6 +356,10 @@ class LegacyPci extends PciTransport {
       throw new Error(`queue ${index} is beyond what the device reaches`);
     io.out32(L_QUEUE_PFN, pfn);
     return q;
+  }
+
+  notifyTarget(index: number): Notifier {
+    return { address: this.io.base + L_QUEUE_NOTIFY, how: 2, value: index };
   }
 
   /** No generation counter here: read until two reads agree. */

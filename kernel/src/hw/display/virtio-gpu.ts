@@ -35,11 +35,17 @@
 // which is allocated again only for a bigger one (DMA memory is never
 // freed).
 //
+// The panic screen is drawn when no TypeScript runs, so the driver keeps
+// commands ready for it, in descriptors kept aside (a transfer and a
+// flush of the whole screen, and the pointer hidden), which fb.c makes
+// available and notifies the device of when it panics (fbPanicKick).
+//
 // The bootloader's framebuffer is taken over when it's this device's (a
-// virtio-vga's VGA side) or RAM (edk2's GOP over this device, which nobody
-// flushes after boot); when it's another adapter's, that one is the
-// display, and this one is left alone.
-import { print } from "jsos:intrinsics";
+// virtio-vga's VGA side, which BIOSes use) or RAM (ramfb's); when it's
+// another adapter's, that one is the display, and this one is left alone.
+// (edk2's GOP over virtio-gpu-pci only blits: a UEFI boot has no
+// framebuffer, and the screen is this driver's from the start.)
+import { fbPanicKick, print } from "jsos:intrinsics";
 import {
   STANDARD_SIZES,
   bootFramebuffer,
@@ -168,6 +174,8 @@ class VirtioGpu {
     { slot: number; done: (resp: DataView | null) => void }
   >();
   private cursorSlots: DmaBuffer | null = null;
+  /** The panic's commands: a transfer, a flush (their responses after each) and the pointer hidden. */
+  private panic: DmaBuffer | null = null;
   private cursorInFlight = new Map<number, number>();
   private freeCursorSlots: number[] = [];
 
@@ -217,6 +225,7 @@ class VirtioGpu {
     t.interrupts("virtio-gpu", 2, (cause) => this.service(cause));
     this.ctrl = t.queue(CONTROLQ, 64);
     this.cursorq = t.queue(CURSORQ, 16);
+    this.keepPanic();
     this.slots = dmaPages(SLOTS * SLOT);
     for (let i = SLOTS - 1; i >= 0; i--) this.freeSlots.push(i);
     this.cursorSlots = dmaPages(this.cursorq.size * CURSOR_CMD);
@@ -436,6 +445,7 @@ class VirtioGpu {
       },
     });
     this.screen = { id, width: m.width, height: m.height };
+    this.panicScreen();
     this.mode = { ...m };
     this.damage[0] = this.damage[2] = 0;
     if (old !== null) {
@@ -451,6 +461,51 @@ class VirtioGpu {
       });
     }
     return { address: backing.phys, pitch: m.width * 4 };
+  }
+
+  // ---------------------------------------------------------------- the panic screen
+
+  /** The panic's chains, kept aside in both queues, for fb.c (fbPanicKick). */
+  private keepPanic(): void {
+    const ctrl = this.ctrl!;
+    const cur = this.cursorq!;
+    const b = (this.panic = dmaPages(4096));
+    const at = (off: number, length: number, write = false) => ({
+      phys: b.phys + off,
+      length,
+      write,
+    });
+    const transfer = ctrl.keepAside([at(0, HDR + 32), at(256, HDR, true)]);
+    const flush = ctrl.keepAside([at(512, HDR + 24), at(768, HDR, true)]);
+    const hide = cur.keepAside([at(1024, CURSOR_CMD)]);
+    // The pointer hidden: UPDATE_CURSOR with no resource.
+    const v = new DataView(b.u8.buffer, b.u8.byteOffset, 4096);
+    v.setUint32(1024, UPDATE_CURSOR, true);
+    fbPanicKick();
+    for (const [q, head] of [
+      [ctrl, transfer],
+      [ctrl, flush],
+      [cur, hide],
+    ] as const) {
+      const n = this.t.notifyTarget(q.index);
+      if (!fbPanicKick(q.avail.phys, q.size, head, n.address, n.how, n.value))
+        print(`virtio-gpu ${this.dev.name}: the panic screen won't be shown`);
+    }
+  }
+
+  /** The panic's transfer and flush: the whole of the screen's resource now. */
+  private panicScreen(): void {
+    const s = this.screen;
+    const b = this.panic;
+    if (s === null || b === null) return;
+    const v = new DataView(b.u8.buffer, b.u8.byteOffset, 1024);
+    v.setUint32(0, TRANSFER_TO_HOST_2D, true);
+    rect(v, HDR, 0, 0, s.width, s.height);
+    setU64(v, HDR + 16, 0);
+    v.setUint32(HDR + 24, s.id, true);
+    v.setUint32(512, RESOURCE_FLUSH, true);
+    rect(v, 512 + HDR, 0, 0, s.width, s.height);
+    v.setUint32(512 + HDR + 16, s.id, true);
   }
 
   // ---------------------------------------------------------------- flushing
@@ -651,6 +706,7 @@ class VirtioGpu {
   stop(): void {
     if (this.stopped) return;
     this.stopped = true;
+    if (this.panic !== null) fbPanicKick();
     this.t.reset();
     if (this.monitorNode !== null) removeDevice(this.monitorNode);
     this.monitorNode = null;

@@ -79,6 +79,7 @@ const INTRINSICS: &[(&str, usize)] = &[
     ("fbDirty", 0),
     ("fbFlushed", 0),
     ("fbHardwareCursor", 1),
+    ("fbPanicKick", 6),
     ("fbIconFile", 1),
     // kernel/platform/wad.c
     ("doomWad", 0),

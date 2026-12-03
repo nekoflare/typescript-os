@@ -33,6 +33,7 @@
 #include "fb.h"
 #include "arch.h"
 #include "bootinfo.h"
+#include "cpu.h"
 #include "hw.h"
 
 
@@ -656,6 +657,65 @@ jsval jsos_intrinsic_fbPresent(void) {
 
 // ---------------------------------------------------------------- panic
 
+// A display that has to be told what was drawn (virtio-gpu) isn't told of
+// the panic screen by its driver, which can't run now: the driver keeps
+// chains of commands ready in descriptors of its virtqueues that it keeps
+// aside (copy the whole screen to the host, show it, hide the pointer),
+// and says where (fbPanicKick); here they're put in their queues'
+// available rings and the device notified, as the driver would.
+#define PANIC_KICKS 4
+static struct {
+  uint64_t avail, notify;
+  uint32_t size, head, value;
+  int how;  // 0: a 16-bit write to memory at notify, 1: 32-bit, 2: a 16-bit I/O port write
+} kicks[PANIC_KICKS];
+static int kick_count;
+
+#ifdef __x86_64__
+jsval jsos_intrinsic_portWrite(jsval vport, jsval vwidth, jsval vvalue);
+#endif
+
+// fbPanicKick(avail, size, head, notify, how, value): when it panics, chain
+// `head` is put in the available ring at physical `avail` of a split
+// virtqueue of `size` entries, and the device notified: `value` written to
+// `notify` (how: 0 a 16-bit write to memory, 1 32-bit, 2 a 16-bit I/O
+// port); at most PANIC_KICKS, in order. fbPanicKick(): none any more.
+jsval jsos_intrinsic_fbPanicKick(jsval vavail, jsval vsize, jsval vhead, jsval vnotify, jsval vhow, jsval vvalue) {
+  if (vavail == JS_UNDEFINED) {
+    kick_count = 0;
+    return JS_TRUE;
+  }
+  uint32_t size = jsos_to_uint32(vsize), head = jsos_to_uint32(vhead);
+  int how = (int)jsos_to_uint32(vhow);
+  if (kick_count == PANIC_KICKS || !size || (size & (size - 1)) || head >= size || how > 2) return JS_FALSE;
+  kicks[kick_count].avail = jsos_to_phys(vavail);
+  kicks[kick_count].size = size;
+  kicks[kick_count].head = head;
+  kicks[kick_count].notify = jsos_to_phys(vnotify);
+  kicks[kick_count].how = how;
+  kicks[kick_count].value = jsos_to_uint32(vvalue);
+  kick_count++;
+  return JS_TRUE;
+}
+
+static void panic_kicks(void) {
+  for (int i = 0; i < kick_count; i++) {
+    // flags, idx, ring[size]
+    volatile uint16_t *avail = (volatile uint16_t *)(kicks[i].avail + jsos_boot.hhdm);
+    uint16_t idx = avail[1];
+    avail[2 + idx % kicks[i].size] = (uint16_t)kicks[i].head;
+    jsos_memory_barrier();
+    avail[1] = (uint16_t)(idx + 1);
+    jsos_memory_barrier();
+    uint64_t at = kicks[i].notify + jsos_boot.hhdm;
+    if (kicks[i].how == 0) *(volatile uint16_t *)at = (uint16_t)kicks[i].value;
+    else if (kicks[i].how == 1) *(volatile uint32_t *)at = kicks[i].value;
+#ifdef __x86_64__
+    else jsos_intrinsic_portWrite(js_from_double((double)kicks[i].notify), js_from_double(16), js_from_double(kicks[i].value));
+#endif
+  }
+}
+
 // The glyphs (build/panicfont.c); weak: a test case's kernel has none, and
 // its panic screen no text.
 __attribute__((weak)) extern const jsos_panic_font jsos_panic_fonts[JSOS_PANIC_FONTS];
@@ -709,6 +769,7 @@ void jsos_fb_panic(const char *title, const char *details) {
   y += 16;
   panic_text(x, y, "The machine is halted.", 22, 0x9399b2, 16, 0);
   present_rect(0, 0, width, height);
+  panic_kicks();
 }
 
 // ---------------------------------------------------------------- icons

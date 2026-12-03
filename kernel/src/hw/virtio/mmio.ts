@@ -18,7 +18,7 @@ import { Phys } from "@/hw/io";
 import type { Line } from "@/hw/irq/irq";
 import { describeIrq } from "@/hw/resource";
 import { STATUS_DRIVER_OK, TransportBase, Virtqueue } from "./virtio";
-import type { ConfigSpace, Transport, VirtioCause } from "./virtio";
+import type { ConfigSpace, Notifier, Transport, VirtioCause } from "./virtio";
 
 const MAGIC = 0x000;
 const VERSION = 0x004;
@@ -162,6 +162,10 @@ export class VirtioMmio extends TransportBase implements Transport {
 
   ready(): void {
     this.addStatus(STATUS_DRIVER_OK);
+  }
+
+  notifyTarget(index: number): Notifier {
+    return { address: this.regs.base + QUEUE_NOTIFY, how: 1, value: index };
   }
 
   config<T>(read: (c: ConfigSpace) => T): T {
