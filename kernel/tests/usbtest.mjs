@@ -1,9 +1,12 @@
 // The USB core and class drivers on the host, against devices simulated
 // here: what QEMU can't be (high speed and SuperSpeed hubs, a TT per port,
 // over-currents, devices that fail to enumerate or draw too much, pens,
-// touchscreens and touchpads, media keys, USB floppy drives on CBI) and
-// what it won't do wrong (Bulk-Only devices that stall, lose their phase,
-// stop answering). The host controller (xHCI's place) is a fake one that
+// touchscreens and touchpads, media keys, USB floppy drives on CBI, the
+// storage devices quirks are for, CDs of a device's driver) and what it
+// won't do wrong (Bulk-Only devices that stall, lose their phase, stop
+// answering, say more came than did; units that don't answer or have to
+// be started; UAS commands that hang, or fail with their data still to
+// come). The host controller (xHCI's place) is a fake one that
 // hands transfers to the simulated devices; the core (usb/core.ts), the hub,
 // HID and storage drivers, the device tree and the block layer are the
 // kernel's own, bundled by esbuild with jsos:intrinsics, hw/wait, hw/link,
@@ -124,6 +127,7 @@ const entry = `
   export { parseReportDescriptor } from "./src/usb/hidreport";
   export { ProducerRing } from "./src/usb/xhci";
   export { quirksOf } from "./src/usb/quirks";
+  export { STORAGE_QUIRKS, STORAGE_QUIRK_NAMES } from "./src/usb/storagequirks";
   export { parseString, parseConfiguration } from "./src/usb/descriptors";
   export { cdcNetDriver, parseNtb, parseMac } from "./src/usb/cdcnet";
   export { rndisDriver, parsePackets } from "./src/usb/rndis";
@@ -375,9 +379,16 @@ class Queue {
     if (w) w(x);
     else this.items.push(x);
   }
+  /** The next item; its promise's abandon() takes the wait back (a transfer called off). */
   take() {
     if (this.items.length) return Promise.resolve(this.items.shift());
-    return new Promise((r) => this.waiters.push(r));
+    let w;
+    const p = new Promise((r) => this.waiters.push((w = r)));
+    p.abandon = () => {
+      const i = this.waiters.indexOf(w);
+      if (i >= 0) this.waiters.splice(i, 1);
+    };
+    return p;
   }
 }
 
@@ -705,6 +716,7 @@ class FloppyModel extends Model {
     this.sense = [6, 0x28, 0]; // a medium changed, at first
     this.command = null;
     this.commands = [];
+    this.faults = [];
   }
   setSense(key, asc, ascq = 0) {
     this.sense = [key, asc, ascq];
@@ -714,6 +726,15 @@ class FloppyModel extends Model {
     if (data.length !== 12) throw stall();
     const c = Uint8Array.from(data);
     this.commands.push(c[0]);
+    // A read that fails: a medium error.
+    if (c[0] === 0x28 && this.faults[0] === "medium") {
+      this.faults.shift();
+      this.setSense(3, 0x11);
+      this.status = [0x11, 0];
+      this.data = null;
+      this.out = null;
+      return new Uint8Array(0);
+    }
     const lba = (c[2] << 24) | (c[3] << 16) | (c[4] << 8) | c[5];
     const count = (c[7] << 8) | c[8];
     this.status = [0, 0];
@@ -752,6 +773,8 @@ class FloppyModel extends Model {
         this.setSense(0, 0);
         break;
       case 0x12:
+        // (Its status is the ASC and ASCQ it has, which INQUIRY leaves alone: a medium changed, at first.)
+        this.status = [this.sense[1], this.sense[2]];
         this.data = bytes(
           0,
           0x80,
@@ -813,7 +836,10 @@ class FloppyModel extends Model {
   }
 }
 
-// A stick on Bulk-Only, with faults to inject.
+// A stick on Bulk-Only, with faults to inject: what the CSW says
+// ("stall-data", "phase", "bad-csw", "hang", "short": half the data and a
+// residue of 0, { check: [key, asc, ascq] }: a failed command), units that
+// don't answer (deadLuns), and the like of the quirks' devices.
 class StickModel extends Model {
   constructor(o = {}) {
     super({
@@ -824,8 +850,8 @@ class StickModel extends Model {
             number: 0,
             alt: 0,
             cls: 8,
-            sub: 6,
-            proto: 0x50,
+            sub: o.sub ?? 6,
+            proto: o.proto ?? 0x50,
             endpoints: [
               { addr: 0x81, type: 2, mps: 512 },
               { addr: 0x02, type: 2, mps: 512 },
@@ -843,6 +869,12 @@ class StickModel extends Model {
     this.halted = new Set();
     this.inFlight = null;
     this.commands = [];
+    /** Every command block, as it came, and the LUN of its CBW. */
+    this.cdbs = [];
+    /** What REQUEST SENSE says next: [key, asc, ascq], or null. */
+    this.sense = null;
+    this.started = !o.needsStart;
+    this.becoming = o.becoming ?? 0;
   }
   reset() {
     super.reset();
@@ -852,7 +884,10 @@ class StickModel extends Model {
     this.out = null;
   }
   async classRequest(s) {
-    if (s.request === 0xfe) return bytes(0);
+    if (s.request === 0xfe) {
+      if (this.o.maxLun === null) throw stall();
+      return bytes(this.o.maxLun ?? 0);
+    }
     if (s.request === 0xff) {
       if (this.o.deafToResets) throw stall();
       this.resets++;
@@ -872,79 +907,101 @@ class StickModel extends Model {
     const v = new DataView(b.buffer, b.byteOffset);
     const tag = v.getUint32(4, true);
     const length = v.getUint32(8, true);
+    const lun = b[13];
     const c = b.subarray(15, 15 + b[14]);
     const lba = (c[2] << 24) | (c[3] << 16) | (c[4] << 8) | c[5];
     const count = (c[7] << 8) | c[8];
+    const dead = (this.o.deadLuns ?? []).includes(lun);
     this.data = null;
     this.out = null;
     let status = 0;
-    const fault = this.faults.shift() ?? null;
+    const fault = c[0] === 0x03 ? null : (this.faults.shift() ?? null);
     this.commands.push(c[0]);
-    switch (c[0]) {
-      case 0x00:
-      case 0x1b:
-      case 0x1e:
-      case 0x35:
-        break;
-      case 0x03:
-        this.data = bytes(
-          0x70,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          10,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-        );
-        break;
-      case 0x12:
-        this.data = bytes(
-          0,
-          0x80,
-          6,
-          2,
-          31,
-          0,
-          0,
-          0,
-          [..."JSOS    TEST STICK      0001"].map((x) => x.charCodeAt(0)),
-        );
-        break;
-      case 0x25:
-        this.data = bytes(
-          ((this.blocks - 1) >>> 24) & 0xff,
-          ((this.blocks - 1) >> 16) & 0xff,
-          ((this.blocks - 1) >> 8) & 0xff,
-          (this.blocks - 1) & 0xff,
-          0,
-          0,
-          2,
-          0,
-        );
-        break;
-      case 0x1a:
-        this.data = bytes(3, 0, 0, 0);
-        break;
-      case 0x28:
-        this.data = this.media.slice(lba * 512, (lba + count) * 512);
-        break;
-      case 0x2a:
-        this.out = { lba, length: count * 512 };
-        break;
-      default:
-        status = 1;
+    this.cdbs.push({ lun, cdb: Uint8Array.from(c) });
+    const check = (key, asc, ascq = 0) => {
+      this.sense = [key, asc, ascq];
+      status = 1;
+    };
+    if (dead && c[0] !== 0x03) status = 1;
+    else if (!this.started && (c[0] === 0x00 || c[0] === 0x28)) check(2, 4, 2);
+    else if (this.becoming > 0 && c[0] === 0x00) {
+      this.becoming--;
+      check(2, 4, 1);
+    } else
+      switch (c[0]) {
+        case 0x1b:
+          if (c[4] & 1) this.started = true;
+          break;
+        case 0x00:
+        case 0x1e:
+        case 0x35:
+          break;
+        case 0x03: {
+          // (A unit that doesn't answer has sense data that isn't.)
+          const s = this.sense ?? [0, 0, 0];
+          const d = new Uint8Array(18);
+          if (!dead) {
+            d[0] = 0x70;
+            d[2] = s[0];
+            d[7] = 10;
+            d[12] = s[1];
+            d[13] = s[2];
+          }
+          this.data = d;
+          if (!this.o.stickyUa || s[0] !== 6) this.sense = null;
+          break;
+        }
+        case 0x12:
+          if (this.o.stickyUa && this.sense && this.sense[0] === 6) {
+            status = 1;
+            break;
+          }
+          this.data = bytes(
+            this.o.type ?? 0,
+            0x80,
+            6,
+            2,
+            31,
+            0,
+            0,
+            0,
+            [..."JSOS    TEST STICK      0001"].map((x) => x.charCodeAt(0)),
+          );
+          break;
+        case 0x25: {
+          const last = this.o.capacityCount ? this.blocks : this.blocks - 1;
+          this.data = bytes(
+            (last >>> 24) & 0xff,
+            (last >> 16) & 0xff,
+            (last >> 8) & 0xff,
+            last & 0xff,
+            0,
+            0,
+            2,
+            0,
+          );
+          break;
+        }
+        case 0x1a:
+          this.data = bytes(3, 0, 0, 0);
+          break;
+        case 0x28:
+          this.data = this.media.slice(lba * 512, (lba + count) * 512);
+          break;
+        case 0x2a:
+          this.out = { lba, length: count * 512 };
+          break;
+        default:
+          check(5, 0x20);
+      }
+    // A check condition injected: the data goes as it would if it's only NO SENSE or RECOVERED ERROR.
+    if (fault !== null && fault.check) {
+      check(...fault.check);
+      if (fault.check[0] > 1) this.data = this.out = null;
     }
+    // A failed command's data that won't come (or go): its pipe stalls (BOT 6.7.2, 6.7.3).
+    if (status === 1 && length > 0 && this.data === null && this.out === null)
+      this.halted.add(b[12] & 0x80 ? 0x81 : 0x02);
     this.csw = { tag, length, done: 0, status, fault };
     if (fault === "stall-data" && (this.data || this.out))
       this.halted.add(this.data ? 0x81 : 0x02);
@@ -964,8 +1021,13 @@ class StickModel extends Model {
       return new Uint8Array(0);
     }
     if (ep === 0x81 && this.data !== null) {
-      const d = this.data.slice(0, data);
-      csw.done = d.length;
+      const short = csw.fault === "short";
+      const d = this.data.slice(
+        0,
+        short ? Math.min(data, this.data.length) >> 1 : data,
+      );
+      // (A short one says it all came.)
+      csw.done = short ? csw.length : d.length;
       this.data = null;
       return d;
     }
@@ -973,13 +1035,207 @@ class StickModel extends Model {
       this.csw = null;
       const b = new Uint8Array(13);
       const v = new DataView(b.buffer);
-      v.setUint32(0, 0x53425355, true);
+      v.setUint32(0, this.o.cswSignature ?? 0x53425355, true);
       v.setUint32(4, csw.fault === "bad-csw" ? csw.tag + 1 : csw.tag, true);
       v.setUint32(8, csw.length - csw.done, true);
       b[12] = csw.fault === "phase" ? 2 : csw.status;
       return b;
     }
     throw stall();
+  }
+}
+
+// A UAS disk, Bulk-Only in its alternate setting 0: at high speed its
+// status pipe says when a command's data can go (Read and Write Ready
+// IUs); at SuperSpeed a command's data and status are on its tag's
+// stream. Faults: "hang" (a command never answered), "check" (a read that
+// fails, its data never coming). Task management is recorded, and
+// answered with abortCode (ABORT TASK) and resetCode (LOGICAL UNIT RESET).
+class UasModel extends Model {
+  constructor(o = {}) {
+    const ss = o.speed === "super";
+    const mps = ss ? 1024 : 512;
+    const pipe = (addr, id) => ({
+      addr,
+      type: 2,
+      mps,
+      companion: ss,
+      streams: ss ? 5 : 0,
+      extra: [[4, 0x24, id, 0]],
+    });
+    super({
+      ...o,
+      config: {
+        interfaces: [
+          {
+            number: 0,
+            alt: 0,
+            cls: 8,
+            sub: 6,
+            proto: 0x50,
+            endpoints: [
+              { addr: 0x85, type: 2, mps, companion: ss },
+              { addr: 0x06, type: 2, mps, companion: ss },
+            ],
+          },
+          {
+            number: 0,
+            alt: 1,
+            cls: 8,
+            sub: 6,
+            proto: 0x62,
+            endpoints: [
+              pipe(0x01, 1),
+              pipe(0x82, 2),
+              pipe(0x83, 3),
+              pipe(0x04, 4),
+            ],
+          },
+        ],
+        maxPower: 200,
+      },
+    });
+    this.blocks = 4096;
+    this.media = new Uint8Array(this.blocks * 512);
+    for (let i = 0; i < this.media.length; i++) this.media[i] = (i * 3) & 0xff;
+    this.faults = [];
+    /** Task management functions, as they came: { fn, target, lun }. */
+    this.tasks = [];
+    this.commands = [];
+    this.resets = 0;
+    this.queues();
+  }
+  queues() {
+    // By stream (0: none): status IUs, data to send, writes waited for.
+    this.status = new Map();
+    this.dataIn = new Map();
+    this.dataOut = new Map();
+  }
+  reset() {
+    super.reset();
+    this.resets++;
+    this.queues();
+  }
+  queue(map, s) {
+    if (!map.has(s)) map.set(s, new Queue());
+    return map.get(s);
+  }
+  senseIu(tag, status, sense = []) {
+    const iu = new Uint8Array(16 + sense.length);
+    iu[0] = 0x03;
+    iu[2] = tag >> 8;
+    iu[3] = tag;
+    iu[6] = status;
+    iu[14] = sense.length >> 8;
+    iu[15] = sense.length;
+    iu.set(sense, 16);
+    return iu;
+  }
+  /** A command IU or a task management IU. */
+  iu(b) {
+    const tag = (b[2] << 8) | b[3];
+    const ss = this.speed === "super";
+    const s = ss ? tag : 0;
+    const status = this.queue(this.status, s);
+    if (b[0] === 0x05) {
+      const fn = b[4];
+      this.tasks.push({ fn, target: (b[6] << 8) | b[7], lun: b[9] });
+      const code =
+        fn === 0x01 ? (this.o.abortCode ?? 0) : (this.o.resetCode ?? 0);
+      status.push(bytes(0x04, 0, tag >> 8, tag & 0xff, 0, 0, 0, code));
+      return;
+    }
+    const c = b.subarray(16);
+    this.commands.push(c[0]);
+    const lba = (c[2] << 24) | (c[3] << 16) | (c[4] << 8) | c[5];
+    const count = (c[7] << 8) | c[8];
+    const fault = this.faults.shift() ?? null;
+    if (fault === "hang") return;
+    const good = this.senseIu(tag, 0);
+    const send = (data) => {
+      if (!ss) status.push(bytes(0x06, 0, tag >> 8, tag & 0xff));
+      this.queue(this.dataIn, s).push({ data, after: good, status });
+    };
+    if (fault === "check") {
+      const sense = new Uint8Array(18);
+      sense[0] = 0x70;
+      sense[2] = 3;
+      sense[7] = 10;
+      sense[12] = 0x11;
+      status.push(this.senseIu(tag, 2, sense));
+      return;
+    }
+    switch (c[0]) {
+      case 0x12:
+        if (c[1] & 1) {
+          const sense = new Uint8Array(18);
+          sense[0] = 0x70;
+          sense[2] = 5;
+          sense[7] = 10;
+          sense[12] = 0x24;
+          status.push(this.senseIu(tag, 2, sense));
+        } else
+          send(
+            bytes(
+              0,
+              0,
+              6,
+              2,
+              31,
+              0,
+              0,
+              0,
+              [..."JSOS    UAS DISK        0001"].map((x) => x.charCodeAt(0)),
+            ),
+          );
+        break;
+      case 0x25: {
+        const last = this.blocks - 1;
+        send(bytes(0, 0, (last >> 8) & 0xff, last & 0xff, 0, 0, 2, 0));
+        break;
+      }
+      case 0x1a:
+        send(bytes(3, 0, 0, 0));
+        break;
+      case 0xa0:
+        send(bytes(0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0));
+        break;
+      case 0x28:
+        send(this.media.slice(lba * 512, (lba + count) * 512));
+        break;
+      case 0x2a:
+        if (!ss) status.push(bytes(0x07, 0, tag >> 8, tag & 0xff));
+        this.queue(this.dataOut, s).push({ lba, after: good, status });
+        break;
+      default:
+        status.push(good);
+    }
+  }
+  /** What a wait for `p` comes to, `then`; still one a transfer can call off. */
+  waiting(p, then) {
+    const q = p.then(then);
+    q.abandon = p.abandon;
+    return q;
+  }
+  transfer(ep, data, opts = {}) {
+    const s = opts.stream ?? 0;
+    if (ep === 0x01) {
+      this.iu(data);
+      return Promise.resolve(new Uint8Array(0));
+    }
+    if (ep === 0x82) return this.queue(this.status, s).take();
+    if (ep === 0x83)
+      return this.waiting(this.queue(this.dataIn, s).take(), (d) => {
+        d.status.push(d.after);
+        return d.data.slice(0, data);
+      });
+    if (ep === 0x04)
+      return this.waiting(this.queue(this.dataOut, s).take(), (w) => {
+        this.media.set(data, w.lba * 512);
+        w.status.push(w.after);
+        return new Uint8Array(0);
+      });
+    return Promise.reject(stall());
   }
 }
 
@@ -1053,7 +1309,10 @@ class Slot {
         return true;
       };
       const fail = (e) => {
-        if (end()) reject(e);
+        if (!end()) return;
+        // (A model's wait for what it hasn't got yet is taken back.)
+        p.abandon?.();
+        reject(e);
       };
       set.add(fail);
       if (ms !== undefined)
@@ -2636,8 +2895,12 @@ const keyEvents = () =>
       .join(", "),
   );
   check(
-    "UFI's MODE SENSE(10), as (6) isn't there",
-    floppy.commands.includes(0x5a),
+    "UFI's INQUIRY passes whatever ASC its status says (a medium changed)",
+    disk !== undefined && floppy.commands[0] === 0x12,
+  );
+  check(
+    "UFI's MODE SENSE(10), as (6) isn't there (and isn't sent)",
+    floppy.commands.includes(0x5a) && !floppy.commands.includes(0x1a),
   );
   if (disk) {
     const b = new Uint8Array(1024);
@@ -2654,12 +2917,20 @@ const keyEvents = () =>
       floppy.media[100 * 512] === 0x5a &&
         floppy.media[100 * 512 + 511] === 0x5a,
     );
-    // A command the drive refuses: its status says the ASC, REQUEST SENSE the key.
-    floppy.media.fill(1, 0, 512);
+    // A command the drive fails: its status says the ASC, REQUEST SENSE the key.
+    floppy.faults.push("medium");
+    let fault = null;
+    await disk.read(20, 1, new Uint8Array(512)).catch((e) => (fault = e.fault));
+    check(
+      "a read the drive fails: its status the ASC, REQUEST SENSE the key (a medium error)",
+      fault === "media" &&
+        floppy.commands.slice(-2).join() === [0x28, 0x03].join(),
+      String(fault),
+    );
     await disk.flush();
     check(
-      "SYNCHRONIZE CACHE refused (ILLEGAL REQUEST) is taken as no cache",
-      floppy.commands.includes(0x35),
+      "UFI has no SYNCHRONIZE CACHE: it isn't sent",
+      !floppy.commands.includes(0x35),
     );
     check("ejectable", disk.ejectable);
     await disk.eject();
@@ -2742,6 +3013,400 @@ const keyEvents = () =>
   hc.unplug(8);
   await settled();
   check("its disk goes with it", disk?.gone === true);
+}
+
+// --- Storage: what devices get wrong (with quirks and without), units that fail or have to be started, a CD to leave, subclasses, unplugging, UAS.
+{
+  const disksOn = (port) =>
+    k
+      .allDisks()
+      .filter(
+        (d) => d.device?.path().includes(`1-${port}:`) && d.parent === null,
+      );
+  const plug = async (port, model) => {
+    hc.plug(port, model);
+    await settled();
+    return disksOn(port);
+  };
+  const unplug = async (port) => {
+    hc.unplug(port);
+    await settled();
+  };
+  const quirked = async (quirks, o) => {
+    T.options["usbstorage.quirks"] = `1234:5678:${quirks}`;
+    const s = new StickModel({ product: "Quirky", ...o });
+    const disks = await plug(8, s);
+    delete T.options["usbstorage.quirks"];
+    return { s, disk: disks[0] };
+  };
+  const sq = (v, p, r) =>
+    [
+      ...k.quirksOf(
+        k.STORAGE_QUIRKS,
+        k.STORAGE_QUIRK_NAMES,
+        "usbstorage.quirks",
+        v,
+        p,
+        r,
+      ),
+    ]
+      .sort()
+      .join();
+  check(
+    "storage quirks by a range of releases (Y-E Data's FlashBuster-U: CB before 0.80)",
+    sq(0x057b, 0, 0x0050) === "cb,notur,stickyua,ufi" &&
+      sq(0x057b, 0, 0x0080) === "cbi,notur,stickyua,ufi" &&
+      sq(0x057b, 0, 0x0100) === "cbi,stickyua,ufi",
+    `${sq(0x057b, 0, 0x0050)} | ${sq(0x057b, 0, 0x0080)} | ${sq(0x057b, 0, 0x0100)}`,
+  );
+  check(
+    "and by a release (Sony's cameras of 5.00 pad RBC's commands to 12 bytes)",
+    sq(0x054c, 0x0010, 0x0500) === "cb,pad12,rbc" &&
+      sq(0x054c, 0x0010, 0x0400) === "cb,rbc",
+  );
+
+  // GET MAX LUN's 0xff isn't 16 units.
+  {
+    const s = new StickModel({ product: "LUN FF", maxLun: 0xff });
+    const disks = await plug(8, s);
+    check(
+      "GET MAX LUN answering 0xff: one unit",
+      disks.length === 1 && s.cdbs.every((c) => c.lun === 0),
+      `${disks.length} disks`,
+    );
+    await unplug(8);
+  }
+  // Two units, the first of which doesn't answer.
+  {
+    const s = new StickModel({ product: "Two", maxLun: 1, deadLuns: [0] });
+    const disks = await plug(8, s);
+    check(
+      "two units, one that doesn't answer: the other's disk is there",
+      disks.length === 1 &&
+        s.cdbs.some((c) => c.lun === 1 && c.cdb[0] === 0x25) &&
+        logged(/usb-storage 1-8:1\.0: unit 0: /),
+      `${disks.length} disks`,
+    );
+    await unplug(8);
+  }
+  // Data that doesn't all come, under a CSW that says it did; NO SENSE and RECOVERED ERROR.
+  {
+    const s = new StickModel({ product: "Liar" });
+    const [disk] = await plug(8, s);
+    s.media.fill(7, 0, 4096);
+    s.faults.push("short");
+    let fault = null;
+    await disk.read(0, 8, new Uint8Array(4096)).catch((e) => (fault = e.fault));
+    check(
+      "half the data under a CSW that says it all came: the bytes that came count (the read fails)",
+      fault === "io",
+      String(fault),
+    );
+    const b = new Uint8Array(512);
+    let ok = true;
+    s.faults.push({ check: [1, 0x17, 1] });
+    await disk.read(1, 1, b).catch(() => (ok = false));
+    s.faults.push({ check: [0, 0, 0] });
+    await disk.read(2, 1, b).catch(() => (ok = false));
+    check(
+      "a failed CSW whose sense is RECOVERED ERROR, or NO SENSE, went through",
+      ok && b[0] === 7,
+    );
+    s.faults.push({ check: [0x0b, 0x47, 0] });
+    await disk.read(3, 1, b).catch(() => (ok = false));
+    check("an ABORTED COMMAND is tried again", ok && b[0] === 7);
+    // Unplugged while a read is under way: the read fails as gone.
+    s.faults.push("hang");
+    const r = disk.read(4, 1, b).then(
+      () => null,
+      (e) => e.fault,
+    );
+    await sleep(100);
+    hc.unplug(8);
+    check("unplugged under a read: it fails as gone", (await r) === "gone");
+    await settled();
+  }
+  // A disk that has to be started, and one that takes its time to be ready.
+  {
+    const s = new StickModel({ product: "Spun Down", needsStart: true });
+    const [disk] = await plug(8, s);
+    const start = s.cdbs.findIndex((c) => c.cdb[0] === 0x1b && c.cdb[4] & 1);
+    check(
+      "NOT READY, 04h/02h: START STOP UNIT, then its disk",
+      disk !== undefined &&
+        start >= 0 &&
+        s.cdbs.findIndex((c) => c.cdb[0] === 0x25) > start,
+    );
+    await unplug(8);
+    const t = new StickModel({ product: "Slow", becoming: 5 });
+    const [slow] = await plug(8, t);
+    check(
+      "NOT READY, 04h/01h: asked again until it's ready",
+      slow !== undefined &&
+        t.commands.filter((c) => c === 0x00).length >= 6 &&
+        !t.commands.includes(0x1b),
+    );
+    await unplug(8);
+  }
+  // Quirks: commands that aren't sent, or are answered here.
+  {
+    let { s, disk } = await quirked("notur+nostartstop+nosynccache");
+    await disk?.flush();
+    await disk?.stop();
+    check(
+      "notur, nostartstop, nosynccache: no TEST UNIT READY, START STOP UNIT or SYNCHRONIZE CACHE sent",
+      disk !== undefined &&
+        ![0x00, 0x1b, 0x35].some((c) => s.commands.includes(c)),
+      s.commands.map((c) => c.toString(16)).join(" "),
+    );
+    await unplug(8);
+    ({ s, disk } = await quirked("notur"));
+    check(
+      "notur alone: START STOP UNIT in its place",
+      disk !== undefined &&
+        !s.commands.includes(0x00) &&
+        s.cdbs.some((c) => c.cdb[0] === 0x1b && c.cdb[4] & 1),
+    );
+    await unplug(8);
+    ({ s, disk } = await quirked("noinquiry"));
+    check(
+      "noinquiry: none sent, and it's a removable disk by its product string",
+      disk !== undefined &&
+        !s.commands.includes(0x12) &&
+        disk.removable &&
+        disk.model.includes("Quirky"),
+      disk?.model,
+    );
+    await unplug(8);
+    ({ s, disk } = await quirked("capacityoffbyone", { capacityCount: true }));
+    check(
+      "capacityoffbyone: READ CAPACITY's block count taken for one",
+      disk?.sectors === 2048,
+      String(disk?.sectors),
+    );
+    await unplug(8);
+    ({ s, disk } = await quirked("cswsignature", { cswSignature: 0x55425355 }));
+    check(
+      "cswsignature: Olympus's CSW signature taken",
+      disk !== undefined && s.resets === 0,
+    );
+    await unplug(8);
+    ({ s, disk } = await quirked("nogetmaxlun+shuttle", { maxLun: 1 }));
+    check(
+      "shuttle: its vendor request first; nogetmaxlun: one unit, not asked",
+      disk !== undefined &&
+        s.requests.some((r) => r.requestType === 0xc0 && r.request === 1) &&
+        !s.requests.some((r) => r.request === 0xfe && r.requestType === 0xa1) &&
+        s.cdbs.every((c) => c.lun === 0),
+    );
+    await unplug(8);
+    T.options["usbstorage.quirks"] = "1234:5678:stickyua";
+    s = new StickModel({ product: "Sticky", stickyUa: true });
+    s.sense = [6, 0x29, 0];
+    [disk] = await plug(8, s);
+    delete T.options["usbstorage.quirks"];
+    check(
+      "stickyua: the unit attention REQUEST SENSE doesn't clear passes INQUIRY",
+      disk !== undefined,
+    );
+    await unplug(8);
+    s = new StickModel({ product: "Sticky", stickyUa: true });
+    s.sense = [6, 0x29, 0];
+    [disk] = await plug(8, s);
+    check("and without it, INQUIRY fails", disk === undefined);
+    await unplug(8);
+    ({ s, disk } = await quirked("ignore"));
+    check(
+      "ignore: not bound",
+      disk === undefined && node("1-8:1.0")?.driver === null,
+    );
+    await unplug(8);
+  }
+  // Subclasses: ATAPI's and UFI's 12-byte blocks (UFI's LUN in them), RBC's, QIC-157's; what isn't storage isn't driven.
+  {
+    let s = new StickModel({ product: "ATAPI", sub: 2 });
+    let disks = await plug(8, s);
+    check(
+      "ATAPI on Bulk-Only: 12-byte command blocks, and no MODE SENSE(6)",
+      disks.length === 1 &&
+        s.cdbs.every((c) => c.cdb.length === 12) &&
+        !s.commands.includes(0x1a),
+    );
+    await unplug(8);
+    s = new StickModel({ product: "UFI", sub: 4, maxLun: 1 });
+    disks = await plug(8, s);
+    check(
+      "UFI on Bulk-Only: its LUN in the command blocks, REQUEST SENSE's too",
+      disks.length === 2 &&
+        s.cdbs.every((c) => c.cdb.length === 12 && c.cdb[1] >> 5 === c.lun) &&
+        s.cdbs.some((c) => c.lun === 1 && c.cdb[0] === 0x03),
+    );
+    await unplug(8);
+    s = new StickModel({ product: "RBC", sub: 1 });
+    disks = await plug(8, s);
+    check(
+      "RBC: driven, its commands as long as they are",
+      disks.length === 1 && s.cdbs.some((c) => c.cdb.length === 6),
+    );
+    await unplug(8);
+    s = new StickModel({ product: "QIC", sub: 3 });
+    disks = await plug(8, s);
+    check(
+      "QIC-157: as ATAPI",
+      disks.length === 1 && s.cdbs.every((c) => c.cdb.length === 12),
+    );
+    await unplug(8);
+    s = new StickModel({ product: "IEEE 1667", sub: 8 });
+    disks = await plug(8, s);
+    check(
+      "a subclass it doesn't know: not driven",
+      disks.length === 0 && s.cdbs.length === 0,
+    );
+    await unplug(8);
+  }
+  // A CD of its driver: in a first configuration of two, and one known to be ejected.
+  {
+    const storage = {
+      interfaces: [
+        {
+          number: 0,
+          alt: 0,
+          cls: 8,
+          sub: 6,
+          proto: 0x50,
+          endpoints: [
+            { addr: 0x81, type: 2, mps: 512 },
+            { addr: 0x02, type: 2, mps: 512 },
+          ],
+        },
+      ],
+    };
+    const modem = {
+      interfaces: [
+        {
+          number: 0,
+          alt: 0,
+          cls: 0xff,
+          endpoints: [{ addr: 0x83, type: 2, mps: 512 }],
+        },
+      ],
+    };
+    let s = new StickModel({
+      product: "Modem",
+      type: 5,
+      configs: [storage, modem],
+    });
+    let disks = await plug(8, s);
+    check(
+      "a CD in its first configuration of two: put in its second",
+      disks.length === 0 &&
+        s.config === 2 &&
+        logged(/a CD in its first configuration: configuration 2 instead/),
+      String(s.config),
+    );
+    await unplug(8);
+    s = new StickModel({ product: "WLAN", vid: 0x0bda, pid: 0x1a2b, type: 5 });
+    disks = await plug(8, s);
+    check(
+      "a CD of its driver known to be ejected (Realtek's): TEST UNIT READY, START STOP UNIT with LoEj, unconfigured",
+      disks.length === 0 &&
+        s.config === 0 &&
+        s.cdbs.some((c) => c.cdb[0] === 0x1b && c.cdb[4] === 2) &&
+        device("1-8")?.unconfigured === "ejected its driver's CD",
+      `${s.config} ${device("1-8")?.unconfigured}`,
+    );
+    await unplug(8);
+  }
+  // UAS at SuperSpeed (streams), then at high speed (Read and Write Ready IUs).
+  {
+    const u = new UasModel({ product: "UAS", speed: "super" });
+    const [disk] = await plug(6, u);
+    check(
+      "a UAS disk at SuperSpeed: its streams, one for task management",
+      disk !== undefined &&
+        disk.sectors === 4096 &&
+        disk.describe().includes("UAS (32 streams)"),
+      disk?.describe(),
+    );
+    if (disk) {
+      const b = new Uint8Array(1024);
+      await disk.read(8, 2, b);
+      const w = new Uint8Array(512).fill(0xa5);
+      await disk.write(100, 1, w);
+      check(
+        "read and written through UAS",
+        b[0] === ((8 * 512 * 3) & 0xff) && u.media[100 * 512 + 7] === 0xa5,
+      );
+      // A check condition while the read's data waits: what's left of it is called off at once.
+      u.faults.push("check");
+      const resets = u.resets;
+      const t0 = performance.now();
+      let fault = null;
+      await disk.read(9, 1, b).catch((e) => (fault = e.fault));
+      const ms = (performance.now() - t0) * SPEED;
+      check(
+        "a check condition on a read: it fails as its sense says, without waiting for its data",
+        fault === "media" &&
+          ms < 5000 &&
+          u.tasks.length === 0 &&
+          u.resets === resets,
+        `${fault}, ${Math.round(ms)} ms`,
+      );
+      // A command that's never answered: aborted, not the device reset; then it reads.
+      u.faults.push("hang");
+      let ok = true;
+      await disk.read(10, 1, b).catch(() => (ok = false));
+      check(
+        "a command that times out: ABORT TASK with its tag, no reset, then it's done again",
+        ok &&
+          u.tasks.length === 1 &&
+          u.tasks[0].fn === 1 &&
+          u.tasks[0].target >= 1 &&
+          u.tasks[0].target <= 32 &&
+          u.resets === resets &&
+          b[0] === ((10 * 512 * 3) & 0xff),
+        JSON.stringify(u.tasks),
+      );
+      u.o.abortCode = 5;
+      u.faults.push("hang");
+      await disk.read(11, 1, b).catch(() => (ok = false));
+      check(
+        "ABORT TASK failed: LOGICAL UNIT RESET, still no reset",
+        ok &&
+          u.tasks.map((x) => x.fn).join() === "1,1,8" &&
+          u.resets === resets,
+        JSON.stringify(u.tasks),
+      );
+      u.o.resetCode = 5;
+      u.faults.push("hang");
+      await disk.read(12, 1, b).catch(() => (ok = false));
+      check(
+        "and that failed too: the device is reset, and it goes on",
+        ok &&
+          u.tasks.map((x) => x.fn).join() === "1,1,8,1,8" &&
+          u.resets === resets + 1 &&
+          b[0] === ((12 * 512 * 3) & 0xff),
+        JSON.stringify(u.tasks),
+      );
+    }
+    await unplug(6);
+    const h = new UasModel({ product: "UAS HS" });
+    const [hs] = await plug(7, h);
+    if (hs) {
+      const b = new Uint8Array(1024);
+      await hs.read(8, 2, b);
+      await hs.write(200, 1, new Uint8Array(512).fill(0x3c));
+    }
+    check(
+      "a UAS disk at high speed: Read and Write Ready IUs, 256 KiB a command",
+      hs !== undefined &&
+        hs.describe().endsWith("UAS") &&
+        hs.maxSectors === 512 &&
+        h.media[200 * 512] === 0x3c,
+      `${hs?.describe()} ${hs?.maxSectors}`,
+    );
+    await unplug(7);
+  }
 }
 
 // --- Quirks: the tables, the boot options, what they do to a device.

@@ -9,8 +9,9 @@ const hex4 = (v: number): string => v.toString(16).padStart(4, "0");
 
 /**
  * What `table` says of a device: its quirks by "vvvv:pppp", by
- * "vvvv:pppp:rrrr" (bcdDevice rrrr only) and by "vvvv:*" (every product
- * of the vendor's), and what boot option `option` adds, of those `known`
+ * "vvvv:pppp:rrrr" (bcdDevice rrrr only), by "vvvv:pppp:rrrr-ssss"
+ * (bcdDevice rrrr to ssss) and by "vvvv:*" (every product of the
+ * vendor's), and what boot option `option` adds, of those `known`
  * ("046d:c52b:nostrings+buspowered,0bda:*:secondconfig").
  */
 export function quirksOf<Q extends string>(
@@ -27,8 +28,20 @@ export function quirksOf<Q extends string>(
     ...(table[`${v}:${p}`] ?? []),
     ...(table[`${v}:*`] ?? []),
   ]);
-  if (release !== undefined)
+  if (release !== undefined) {
     for (const q of table[`${v}:${p}:${hex4(release)}`] ?? []) out.add(q);
+    const ranged = `${v}:${p}:`;
+    for (const key in table) {
+      if (!key.startsWith(ranged)) continue;
+      const r = /^([0-9a-f]{4})-([0-9a-f]{4})$/.exec(key.slice(ranged.length));
+      if (
+        r !== null &&
+        release >= parseInt(r[1], 16) &&
+        release <= parseInt(r[2], 16)
+      )
+        for (const q of table[key]) out.add(q);
+    }
+  }
   for (const entry of (bootOption(option) ?? "").toLowerCase().split(",")) {
     const [ev, ep, names] = entry.split(":");
     if (names === undefined || ev !== v || (ep !== p && ep !== "*")) continue;

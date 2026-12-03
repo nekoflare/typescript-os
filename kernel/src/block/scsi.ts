@@ -2,7 +2,8 @@
 // layer over a transport (USB's Bulk-Only, UAS and CBI ones, usb/storage.ts),
 // after SPC and SBC. A transport moves commands (one at a time, or as many as
 // its depth), with their data, and says how they ended (a SenseError: why the
-// device refused one); this layer knows what to send.
+// device refused one; a BusyError: it's busy; a GoneError: it's unplugged);
+// this layer knows what to send.
 //
 // INQUIRY says what's there; TEST UNIT READY and READ CAPACITY whether there's
 // a medium, and how big. With one it's a Disk (block/disk.ts): sda, sdb, ...,
@@ -10,6 +11,13 @@
 // after every two seconds; one that changed takes the disk away, and what's in
 // now makes another. A medium is ejected (PREVENT ALLOW MEDIUM REMOVAL, then
 // START STOP UNIT), and a disk spun down before the power goes.
+//
+// A unit that's busy, or not ready yet (NOT READY, but for a medium that
+// isn't there), is asked again every 100 ms, for up to 20 s; one that says
+// it has to be started (NOT READY, 04h/02h: a disk that spun down) is sent
+// START STOP UNIT first. A unit attention, an aborted command or one that
+// couldn't be carried is tried again a few times; the rest fail, a request
+// to a unit that's gone as "gone".
 import type { Device } from "@/hw/device";
 import { sleep } from "@/hw/wait";
 import { BlockError, addDisk, diskLog, formatSize, removeDisk } from "./disk";
@@ -74,6 +82,22 @@ export class SenseError extends Error {
   }
 }
 
+/** A command that ended in status BUSY or TASK SET FULL: it's sent again a little later. */
+export class BusyError extends Error {
+  constructor(message = "it's busy") {
+    super(message);
+    this.name = "BusyError";
+  }
+}
+
+/** What a transport throws once its device is gone (unplugged): nothing is tried again, and requests fail as "gone". */
+export class GoneError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "GoneError";
+  }
+}
+
 // Commands.
 const TEST_UNIT_READY = 0x00;
 export const REQUEST_SENSE = 0x03;
@@ -93,12 +117,17 @@ const SERVICE_ACTION_IN_16 = 0x9e;
 const READ_CAPACITY_16 = 0x10;
 
 export const SENSE_BYTES = 18;
+export const SENSE_NO_SENSE = 0;
+export const SENSE_RECOVERED_ERROR = 1;
 const SENSE_NOT_READY = 2;
 const SENSE_MEDIUM_ERROR = 3;
-const SENSE_ILLEGAL_REQUEST = 5;
-const SENSE_UNIT_ATTENTION = 6;
+export const SENSE_ILLEGAL_REQUEST = 5;
+export const SENSE_UNIT_ATTENTION = 6;
 const SENSE_DATA_PROTECT = 7;
-const ASC_BECOMING_READY = 0x04;
+const SENSE_ABORTED_COMMAND = 0x0b;
+/** NOT READY's: on its way to being ready (ASCQ 01h), or to be started (02h, START STOP UNIT). */
+const ASC_NOT_READY = 0x04;
+const ASCQ_START_REQUIRED = 0x02;
 const ASC_MEDIUM_CHANGED = 0x28;
 const ASC_NO_MEDIUM = 0x3a;
 
@@ -107,8 +136,11 @@ const TYPE_DISK = 0x00;
 const TYPE_CD = 0x05;
 const TYPE_OPTICAL = 0x07;
 const TYPE_RBC = 0x0e;
+const TYPE_NONE = 0x1f;
 
 const COMMAND_MS = 30000;
+/** START STOP UNIT may take a disk's spinning up. */
+const START_MS = 60000;
 const RETRIES = 3;
 /** How often it's looked whether there's another medium (ms). */
 const POLL_MS = 2000;
@@ -132,13 +164,36 @@ function put32(b: Uint8Array, at: number, v: number): void {
   b[at + 3] = v;
 }
 
-/** REQUEST SENSE's answer, as an error. */
-export function senseError(b: Uint8Array): SenseError {
-  // (Descriptor format, 72h and 73h, has them elsewhere.)
-  return (b[0] & 0x7f) >= 0x72
-    ? new SenseError(b[1] & 0xf, b[2], b[3])
-    : new SenseError(b[2] & 0xf, b[12], b[13]);
+/**
+ * Sense data (REQUEST SENSE's answer, or what came with a check
+ * condition), as an error: fixed format (70h, 71h) or descriptor format
+ * (72h, 73h), the ASC and ASCQ 0 where it's too short to have them; null
+ * if it isn't sense data at all.
+ */
+export function senseOf(b: Uint8Array): SenseError | null {
+  const code = b.length > 0 ? b[0] & 0x7f : 0;
+  if ((code === 0x72 || code === 0x73) && b.length >= 2)
+    return new SenseError(b[1] & 0xf, b[2] ?? 0, b[3] ?? 0);
+  if ((code === 0x70 || code === 0x71) && b.length >= 3)
+    return b.length >= 14
+      ? new SenseError(b[2] & 0xf, b[12], b[13])
+      : new SenseError(b[2] & 0xf, 0, 0);
+  return null;
 }
+
+/** Whether a unit says it has to be started (a disk that spun down). */
+const needsStart = (e: unknown): boolean =>
+  e instanceof SenseError &&
+  e.key === SENSE_NOT_READY &&
+  e.asc === ASC_NOT_READY &&
+  e.ascq === ASCQ_START_REQUIRED;
+
+/** Whether a command is worth waiting for: the unit's busy, or on its way to being ready (or has to be started). */
+const notReady = (e: unknown): boolean =>
+  e instanceof BusyError ||
+  (e instanceof SenseError &&
+    e.key === SENSE_NOT_READY &&
+    e.asc !== ASC_NO_MEDIUM);
 
 /** A logical unit: a disk or a drive, with or without a medium. */
 export class ScsiDrive {
@@ -164,8 +219,12 @@ export class ScsiDrive {
       : `${this.disk.name}, ${formatSize(this.disk.size)}`;
   }
 
-  /** Asks what it is, and adds its Disk, as a child of `node`, if there's a medium. */
-  async start(node: Device): Promise<void> {
+  /**
+   * Asks what it is, and adds its Disk, as a child of `node`, if there's a
+   * medium: whether there's a unit there at all (INQUIRY's peripheral
+   * qualifier 3, or type 1Fh: none).
+   */
+  async start(node: Device): Promise<boolean> {
     this.node = node;
     const b = new Uint8Array(36);
     const c = new Uint8Array(6);
@@ -173,6 +232,11 @@ export class ScsiDrive {
     c[4] = b.length;
     await this.retried(() => this.t.command(c, "in", b, COMMAND_MS));
     this.type = b[0] & 0x1f;
+    if (b[0] >>> 5 === 3 || this.type === TYPE_NONE) {
+      this.state = "no unit";
+      this.node = null;
+      return false;
+    }
     // (Qualifier 0: there's something there.)
     if (
       b[0] >>> 5 !== 0 ||
@@ -182,7 +246,7 @@ export class ScsiDrive {
         this.type !== TYPE_RBC)
     ) {
       this.state = `a SCSI device of type ${this.type}`;
-      return;
+      return true;
     }
     this.removable = (b[1] & 0x80) !== 0;
     this.model =
@@ -190,6 +254,7 @@ export class ScsiDrive {
     if (this.t.vpd) this.serial = (await this.unitSerial()) || this.serial;
     await this.look();
     if (this.removable) void this.poll();
+    return true;
   }
 
   /** The Unit Serial Number VPD page's, if it has one. */
@@ -216,15 +281,35 @@ export class ScsiDrive {
     this.disk = null;
   }
 
-  /** Runs `op`, again where the device only had something to say first, or it couldn't be carried. */
+  /**
+   * Runs `op`, again where that may help: a few times where the device only
+   * had something to say first (a unit attention, but a medium changed),
+   * aborted it, or it couldn't be carried; every 100 ms, for up to
+   * READY_MS, while it's busy or not ready yet, once started if it says it
+   * has to be.
+   */
   private async retried<T>(op: () => Promise<T>): Promise<T> {
-    for (let attempt = 0; ; attempt++) {
+    let started = false;
+    for (let attempt = 0, waited = 0; ;) {
       try {
         return await op();
       } catch (e) {
-        if (attempt === RETRIES || this.node === null) throw e;
+        if (e instanceof GoneError || this.node === null) throw e;
+        if (notReady(e)) {
+          if (waited >= READY_MS) throw e;
+          if (needsStart(e) && !started) {
+            started = true;
+            await this.startUnit();
+          } else {
+            await sleep(100);
+            waited += 100;
+          }
+          continue;
+        }
+        if (++attempt > RETRIES) throw e;
         if (
           e instanceof SenseError &&
+          e.key !== SENSE_ABORTED_COMMAND &&
           (e.key !== SENSE_UNIT_ATTENTION || e.asc === ASC_MEDIUM_CHANGED)
         )
           throw e;
@@ -232,8 +317,23 @@ export class ScsiDrive {
     }
   }
 
-  /** Whether there's a medium, once it's ready. */
+  /** START STOP UNIT with Start, for a unit that says it has to be started: what it comes to shows in what's asked next. */
+  private async startUnit(): Promise<void> {
+    try {
+      await this.t.command(
+        Uint8Array.of(START_STOP_UNIT, 0, 0, 0, 0x01, 0),
+        "none",
+        null,
+        START_MS,
+      );
+    } catch (e) {
+      if (e instanceof GoneError) throw e;
+    }
+  }
+
+  /** Whether there's a medium, once it's ready (or started). */
   private async ready(): Promise<boolean> {
+    let started = false;
     for (let waited = 0; ; waited += 100) {
       try {
         await this.t.command(
@@ -244,12 +344,24 @@ export class ScsiDrive {
         );
         return true;
       } catch (e) {
-        if (!(e instanceof SenseError)) throw e;
-        if (e.key === SENSE_NOT_READY && e.asc === ASC_NO_MEDIUM) return false;
+        if (!(e instanceof SenseError || e instanceof BusyError)) throw e;
+        if (e instanceof SenseError) {
+          if (e.key === SENSE_NOT_READY && e.asc === ASC_NO_MEDIUM)
+            return false;
+          // (One that has no TEST UNIT READY may still answer READ CAPACITY.)
+          if (e.key === SENSE_ILLEGAL_REQUEST) return true;
+        }
         if (waited >= READY_MS) throw e;
-        if (e.key === SENSE_NOT_READY && e.asc === ASC_BECOMING_READY)
-          await sleep(100);
-        else if (e.key !== SENSE_UNIT_ATTENTION) throw e;
+        if (needsStart(e) && !started) {
+          started = true;
+          await this.startUnit();
+        } else if (notReady(e)) await sleep(100);
+        else if (
+          e instanceof SenseError &&
+          e.key !== SENSE_UNIT_ATTENTION &&
+          e.key !== SENSE_ABORTED_COMMAND
+        )
+          throw e;
       }
     }
   }
@@ -307,9 +419,15 @@ export class ScsiDrive {
       c16[0] = SERVICE_ACTION_IN_16;
       c16[1] = READ_CAPACITY_16;
       put32(c16, 10, big.length);
-      await this.retried(() => this.t.command(c16, "in", big, COMMAND_MS));
-      last = be32(big, 0) * 4294967296 + be32(big, 4);
-      size = be32(big, 8);
+      try {
+        await this.retried(() => this.t.command(c16, "in", big, COMMAND_MS));
+        last = be32(big, 0) * 4294967296 + be32(big, 4);
+        size = be32(big, 8);
+      } catch (e) {
+        // (Without it, the first 2^32 blocks are what can be reached.)
+        if (!(e instanceof SenseError && e.key === SENSE_ILLEGAL_REQUEST))
+          throw e;
+      }
     }
     // (Some drives say 2352, or 0, of audio discs: data is read in 2048s.)
     if (this.type === TYPE_CD && size !== 512 && size !== 4096) size = 2048;
@@ -359,10 +477,14 @@ export class ScsiDrive {
     } catch (e) {
       // (A device that can't be kept from having it out needn't be let.)
       if (!(e instanceof SenseError && e.key === SENSE_ILLEGAL_REQUEST))
-        throw e;
+        throw this.failure(e, -1);
     }
     const c = Uint8Array.of(START_STOP_UNIT, 0, 0, 0, 0x02, 0); // LoEj, not Start
-    await this.retried(() => this.t.command(c, "none", null, COMMAND_MS));
+    try {
+      await this.retried(() => this.t.command(c, "none", null, COMMAND_MS));
+    } catch (e) {
+      throw this.failure(e, -1);
+    }
     this.drop();
   }
 
@@ -378,7 +500,7 @@ export class ScsiDrive {
     } catch (e) {
       // (It has no motor to stop.)
       if (!(e instanceof SenseError && e.key === SENSE_ILLEGAL_REQUEST))
-        throw e;
+        throw this.failure(e, -1);
     }
   }
 
@@ -402,7 +524,8 @@ export class ScsiDrive {
     count: number,
     buf: Uint8Array,
   ): Promise<void> {
-    const big = lba + count > 0xffffffff;
+    // (READ(10) reaches the block before 2^32.)
+    const big = lba + count > 4294967296;
     const c = new Uint8Array(big ? 16 : 10);
     c[0] = writing ? (big ? WRITE_16 : WRITE_10) : big ? READ_16 : READ_10;
     if (big) {
@@ -415,7 +538,6 @@ export class ScsiDrive {
       c[8] = count;
     }
     const data = buf.subarray(0, count * this.sectorSize);
-    const name = this.disk?.name ?? "scsi";
     try {
       const done = await this.retried(() =>
         this.t.command(c, writing ? "out" : "in", data, COMMAND_MS),
@@ -423,25 +545,16 @@ export class ScsiDrive {
       if (done < data.length)
         throw new Error(`only ${done} of ${data.length} bytes came`);
     } catch (e) {
-      if (!(e instanceof SenseError))
-        throw new BlockError(name, "io", lba, message(e));
       const changed =
-        e.key === SENSE_UNIT_ATTENTION ||
-        (e.key === SENSE_NOT_READY && e.asc === ASC_NO_MEDIUM);
+        e instanceof SenseError &&
+        (e.key === SENSE_UNIT_ATTENTION ||
+          (e.key === SENSE_NOT_READY && e.asc === ASC_NO_MEDIUM));
       if (changed && this.removable) {
+        const name = this.disk?.name ?? "scsi";
         this.drop();
         throw new BlockError(name, "gone", lba, "the medium was changed");
       }
-      throw new BlockError(
-        name,
-        e.key === SENSE_MEDIUM_ERROR
-          ? "media"
-          : e.key === SENSE_DATA_PROTECT
-            ? "readonly"
-            : "io",
-        lba,
-        e.message,
-      );
+      throw this.failure(e, lba);
     }
   }
 
@@ -455,8 +568,26 @@ export class ScsiDrive {
       // (It has no such command, and so no cache to speak of.)
       if (e instanceof SenseError && e.key === SENSE_ILLEGAL_REQUEST)
         this.cached = false;
-      else
-        throw new BlockError(this.disk?.name ?? "scsi", "io", -1, message(e));
+      else throw this.failure(e, -1);
     }
+  }
+
+  /** A command that failed, as the disk's BlockError: as its sense key says, or "gone" where the unit is. */
+  private failure(e: unknown, lba: number): BlockError {
+    const name = this.disk?.name ?? "scsi";
+    if (e instanceof GoneError)
+      return new BlockError(name, "gone", lba, e.message);
+    if (!(e instanceof SenseError))
+      return new BlockError(name, "io", lba, message(e));
+    return new BlockError(
+      name,
+      e.key === SENSE_MEDIUM_ERROR
+        ? "media"
+        : e.key === SENSE_DATA_PROTECT
+          ? "readonly"
+          : "io",
+      lba,
+      e.message,
+    );
   }
 }
