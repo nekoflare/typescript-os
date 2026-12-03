@@ -4,7 +4,7 @@ from_source=limine
 revision=1
 imagedeps="nasm build-essential mtools llvm lld clang"
 
-# What the kernel's images are made with (kernel/Makefile), whatever
+# What the kernel's images are made with (the top-level GNUmakefile), whatever
 # architecture they are for: so every port of Limine's, which LLVM builds
 # without a cross toolchain.
 configure() {

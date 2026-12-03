@@ -6,9 +6,9 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <memory.h>
-#include "../../runtime/src/jsstring.h"
-#include "../../runtime/src/object.h"
-#include "../../runtime/src/value.h"
+#include "../runtime/src/jsstring.h"
+#include "../runtime/src/object.h"
+#include "../runtime/src/value.h"
 #include "arch.h"
 #include "bootinfo.h"
 #include "fdt.h"

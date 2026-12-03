@@ -1,4 +1,4 @@
-// Shapes and inline caches (runtime/src/object.c): one `o.name` site sees
+// Shapes and inline caches (kernel/runtime/src/object.c): one `o.name` site sees
 // objects of many shapes, and caches must not outlive what they assumed.
 import { print } from "jsos:intrinsics";
 const p = (...a) => print(a.map(String).join(" "));

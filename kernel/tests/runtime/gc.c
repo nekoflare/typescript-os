@@ -2,7 +2,7 @@
 // so host.c's main calls jsos_gc_init and then this jsos_main.
 #include <stdio.h>
 #include <stdlib.h>
-#include "../src/gc.h"
+#include "../../runtime/src/gc.h"
 
 static int failures;
 #define CHECK(cond)                                                     \

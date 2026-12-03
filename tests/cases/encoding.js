@@ -1,4 +1,4 @@
-// TextEncoder and TextDecoder (runtime/src/encoding.c).
+// TextEncoder and TextDecoder (kernel/runtime/src/encoding.c).
 import { print as line } from "jsos:intrinsics";
 
 const print = (...xs) => line(xs.map(String).join(" "));

@@ -4,9 +4,9 @@
 // third interrupt) enabled for the scheduler.
 #include <stddef.h>
 #include <stdint.h>
-#include "../../../runtime/src/object.h"
-#include "../../../runtime/src/platform.h"
-#include "../../../runtime/src/value.h"
+#include "../../runtime/src/object.h"
+#include "../../runtime/src/platform.h"
+#include "../../runtime/src/value.h"
 #include "../fdt.h"
 #include "../irq.h"
 #include "aarch64.h"

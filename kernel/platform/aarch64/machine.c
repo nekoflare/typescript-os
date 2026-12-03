@@ -3,7 +3,7 @@
 // fw_cfg.c.
 #include <stddef.h>
 #include <stdint.h>
-#include "../../../runtime/src/platform.h"
+#include "../../runtime/src/platform.h"
 #include "../arch.h"
 #include "../fdt.h"
 

@@ -77,13 +77,15 @@ def fetch(paths):
 def build():
     subprocess.run(["cargo", "build", "-q", "--manifest-path", os.path.join(REPO, "compiler", "Cargo.toml")], check=True)
     objs = []
-    src = os.path.join(REPO, "runtime", "src")
+    src = os.path.join(REPO, "kernel", "runtime", "src")
     os.makedirs(RUNTIME, exist_ok=True)
-    for f in sorted(os.listdir(src)):
-        if f.endswith(".c") and f != "host_nolibc.c":
-            o = os.path.join(RUNTIME, f[:-2] + ".o")
-            objs.append(o)
-            subprocess.run(["clang", "-O1", "-g", "-march=x86-64", "-c", os.path.join(src, f), "-o", o], check=True)
+    # The runtime, and its platform layer on the host (with libc).
+    files = [os.path.join(src, f) for f in sorted(os.listdir(src)) if f.endswith(".c")]
+    files.append(os.path.join(REPO, "kernel", "runtime", "host", "host.c"))
+    for c in files:
+        o = os.path.join(RUNTIME, os.path.basename(c)[:-2] + ".o")
+        objs.append(o)
+        subprocess.run(["clang", "-O1", "-g", "-march=x86-64", "-c", c, "-o", o], check=True)
     if os.path.exists(LIB):
         os.remove(LIB)
     subprocess.run(["ar", "rcs", LIB, *objs], check=True)

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Makes hot.txt, the functions jsosc inlines its fast paths in throughout
 # (jsosc --hot; elsewhere only in loops), from the sampling profile `make
-# perf` leaves in build/profile.txt: each JavaScript function the profile
+# perf` leaves in test-x86_64/profile.txt: each JavaScript function the profile
 # has at least MIN samples in (on its own, inlined into another, or in a
 # fast path it called), as debug information names it and the base name of
 # its file, `NAME|FILE`.

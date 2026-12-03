@@ -1,17 +1,17 @@
-// Host (Linux userspace) platform layer: entry point, intrinsics, traps.
-// The kernel will provide its own version of this file.
+// Host (Linux userspace) platform layer, for the compiler's tests: entry
+// point, intrinsics, traps. The kernel's is platform/.
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/random.h>
 #include <time.h>
-#include "exception.h"
-#include "gc.h"
-#include "jsstring.h"
-#include "platform.h"
-#include "tls.h"
-#include "value.h"
+#include "../src/exception.h"
+#include "../src/gc.h"
+#include "../src/jsstring.h"
+#include "../src/platform.h"
+#include "../src/tls.h"
+#include "../src/value.h"
 
 void jsos_main(void);
 

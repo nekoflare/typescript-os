@@ -1,5 +1,5 @@
 // Property keys are interned and objects with many properties get a hash
-// index (runtime/src/object.c): lookups by literal and computed keys, keys
+// index (kernel/runtime/src/object.c): lookups by literal and computed keys, keys
 // built at run time, deletes (which reindex), insertion order, symbols, and
 // keys that outlive collections or die in them.
 import { print, gc } from "jsos:intrinsics";

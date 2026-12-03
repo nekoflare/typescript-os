@@ -1,5 +1,5 @@
-// src/font in node, for the tools that use it on the host (panicfont.mjs,
-// fonttest.mjs): bundled by esbuild, its jsos:intrinsics a fontFile that
+// src/font in node, for what uses it on the host (panicfont.mjs,
+// tests/fonttest.mjs): bundled by esbuild, its jsos:intrinsics a fontFile that
 // reads fonts/ in platform/fonts.h's order (from kernel/).
 import esbuild from "esbuild";
 import fs from "fs";

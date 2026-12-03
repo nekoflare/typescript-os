@@ -1,4 +1,4 @@
-// crypto.getRandomValues and randomUUID (runtime/src/random.c).
+// crypto.getRandomValues and randomUUID (kernel/runtime/src/random.c).
 import { print } from "jsos:intrinsics";
 
 const a = new Uint8Array(64);

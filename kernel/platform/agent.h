@@ -6,8 +6,8 @@
 
 #include <stddef.h>
 #include <stdint.h>
-#include "../../runtime/src/tls.h"
-#include "../../runtime/src/value.h"
+#include "../runtime/src/tls.h"
+#include "../runtime/src/value.h"
 #include "cpu.h"
 
 // Vectors the scheduler owns: the LAPIC timer (src/hw/irq/x86_64/apic.ts programs it

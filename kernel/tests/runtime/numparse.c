@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "../src/number.h"
+#include "../../runtime/src/number.h"
 
 #define NAN_BITS 0x7ff8000000000000ull
 #define Z10 "0000000000"

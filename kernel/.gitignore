@@ -7,5 +7,7 @@
 /limine-protocol
 /bin-*
 /obj-*
+/tests/bin-*
+/tests/obj-*
 # Segoe UI, copied from a Windows installation (GNUmakefile): not ours to commit.
 /fonts/windows/

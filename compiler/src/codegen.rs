@@ -1,6 +1,6 @@
 //! Lowers the oxc AST to textual LLVM IR.
 //!
-//! Every JS value is an `i64` (NaN-boxed, see runtime/src/value.h). Operators
+//! Every JS value is an `i64` (NaN-boxed, see kernel/runtime/src/value.h). Operators
 //! are calls to inline helpers (fastpath.rs) that compute on numbers in place
 //! and call the runtime for anything else.
 //!
@@ -156,16 +156,16 @@ const INTRINSICS: &[(&str, usize)] = &[
     ("sharedAdopt", 1),
     ("profileStart", 1),
     ("profileDump", 0),
-    // runtime/src/promise.c: the job queue, for event loops
+    // kernel/runtime/src/promise.c: the job queue, for event loops
     ("runMicrotasks", 0),
     ("takeUnhandledRejections", 0),
 ];
 
-/// `jsos_fn_desc` in runtime/src/object.h: call, construct, name, source, length, flags.
+/// `jsos_fn_desc` in kernel/runtime/src/object.h: call, construct, name, source, length, flags.
 const FN_DESC_TYPE: &str = "{ ptr, ptr, ptr, ptr, i32, i32 }";
 /// The section of the inline caches: together in the TLS block, so that the
 /// collector can scan only those written since its last collection
-/// (runtime/src/gc.c; kernel/linker-scripts/sections.lds puts them first).
+/// (kernel/runtime/src/gc.c; kernel/linker-scripts/sections.lds puts them first).
 const IC_SECTION: &str = ".tdata.jsos_ics";
 /// `JSOS_FN_CONSTRUCTOR`: `new` makes an object and calls the function with it.
 const FN_CONSTRUCTOR: u32 = 1;
@@ -178,7 +178,7 @@ const FN_DERIVED: u32 = 4;
 const FN_ASYNC: u32 = 8;
 /// `JSOS_FN_GENERATOR`: a generator function (its prototype, and a `prototype` of its own).
 const FN_GENERATOR: u32 = 16;
-/// How a generator is resumed (runtime/src/generator.c).
+/// How a generator is resumed (kernel/runtime/src/generator.c).
 const RESUME_THROW: u32 = 1;
 const RESUME_RETURN: u32 = 2;
 /// What a step of yield* came to (jsos_yield_star_step).
@@ -237,14 +237,14 @@ const RUNTIME_DECLS: &[&str] = &[
     "declare i64 @jsos_call_spread(i64, i64, i64, ptr)",
     "declare i64 @jsos_construct_spread(i64, i64, ptr)",
     "declare i32 @jsos_setjmp(ptr) returns_twice",
-    // Async functions (runtime/src/async.c) as LLVM switched-resume coroutines.
+    // Async functions (kernel/runtime/src/async.c) as LLVM switched-resume coroutines.
     "declare ptr @jsos_coro_alloc(i64)",
     "declare i64 @jsos_async_start(ptr)",
     "declare void @jsos_async_resolve(ptr, i64)",
     "declare void @jsos_async_reject(ptr, i64)",
     "declare void @jsos_await(ptr, i64)",
     "declare i64 @jsos_await_result(ptr)",
-    // Generators (runtime/src/generator.c), on the same coroutines.
+    // Generators (kernel/runtime/src/generator.c), on the same coroutines.
     "declare i64 @jsos_generator_start(ptr, i64)",
     "declare void @jsos_yield(ptr, i64)",
     "declare i64 @jsos_resume_mode(ptr)",
@@ -253,7 +253,7 @@ const RUNTIME_DECLS: &[&str] = &[
     "declare void @jsos_generator_throw(ptr, i64) noreturn",
     "declare i64 @jsos_yield_star_iterator(i64)",
     "declare i64 @jsos_iterator_next_method(i64)",
-    // Async generators and async iteration (runtime/src/asyncgen.c).
+    // Async generators and async iteration (kernel/runtime/src/asyncgen.c).
     "declare i64 @jsos_async_generator_start(ptr, i64)",
     "declare i32 @jsos_async_generator_yield(ptr, i64)",
     "declare void @jsos_async_generator_complete(ptr, i64)",
@@ -333,7 +333,7 @@ const RUNTIME_DECLS: &[&str] = &[
     "declare i64 @jsos_private_in(i64, i64, i64)",
 ];
 
-/// Built-in globals, read from `@jsos_global_<name>` (runtime/src/builtins.c)
+/// Built-in globals, read from `@jsos_global_<name>` (kernel/runtime/src/builtins.c)
 /// when the name isn't bound.
 const BUILTIN_GLOBALS: &[&str] = &[
     "Object", "Function", "Array", "String", "Number", "Boolean", "Map",
@@ -817,7 +817,7 @@ fn cell_slot(fb: &mut FunctionBuilder, v: &str, i: usize) -> String {
     let s = fb.value(&format!("shl i64 {v}, 16"));
     let a = fb.value(&format!("ashr i64 {s}, 16"));
     let p = fb.value(&format!("inttoptr i64 {a} to ptr"));
-    // The cell header is 8 bytes (runtime/src/gc.h).
+    // The cell header is 8 bytes (kernel/runtime/src/gc.h).
     fb.value(&format!("getelementptr i8, ptr {p}, i64 {}", 8 + 8 * i))
 }
 
@@ -887,7 +887,7 @@ fn write_binding(fb: &mut FunctionBuilder, b: &Binding, v: &str) {
         let bx = fb.value(&format!("load {vol}i64, ptr {}", b.ptr));
         let slot = cell_slot(fb, &bx, 0);
         fb.emit(&format!("store i64 {v}, ptr {slot}"));
-        // The box may be old (runtime/src/gc.h, the write barrier).
+        // The box may be old (kernel/runtime/src/gc.h, the write barrier).
         let cell = fb.value(&format!("getelementptr i8, ptr {slot}, i64 -8"));
         fb.emit(&format!("call void @jsos.wb(ptr {cell}, i64 {v})"));
     } else {
@@ -1474,7 +1474,7 @@ impl<'s> Compiler<'s> {
     // - `jsinit.ID`: evaluates it, once: the modules it imports first, in
     //   order, then its body (`jsbody.ID`);
     // - `jsmod.ID`, in the `jsos_modules` section: its literals and
-    //   `jsinst.ID`, for jsos_modules_start (runtime/src/global.c), which
+    //   `jsinst.ID`, for jsos_modules_start (kernel/runtime/src/global.c), which
     //   the entry's `jsos_main` calls before evaluating the entry.
 
     /// The exported names of each local binding: `export { a, b as c }` and
@@ -1570,7 +1570,7 @@ impl<'s> Compiler<'s> {
         }
         let ptr = format!("@\"jsv.{name}\"");
         // Per agent, like all of a program's state: thread-local, in the
-        // block the GC scans (runtime/src/gc.c).
+        // block the GC scans (kernel/runtime/src/gc.c).
         self.module.add_global(format!("{ptr} = internal thread_local(localexec) global i64 {}, align 8", c(value)));
         ptr
     }
@@ -2173,7 +2173,7 @@ impl<'s> Compiler<'s> {
 
     // ---------------------------------------------------------------- exceptions
     //
-    // A try block registers a handler (runtime/src/exception.c): a record
+    // A try block registers a handler (kernel/runtime/src/exception.c): a record
     // in the frame, pushed on the runtime's handler stack, that jsos_setjmp
     // fills with the registers to resume with. A throw pops the innermost
     // handler and jumps back into its jsos_setjmp, which returns nonzero;
@@ -2211,7 +2211,7 @@ impl<'s> Compiler<'s> {
         (h, landing_l)
     }
 
-    /// `&h->prev`: `jsos_handler` (runtime/src/exception.h) is the saved
+    /// `&h->prev`: `jsos_handler` (kernel/runtime/src/exception.h) is the saved
     /// registers, then `prev`.
     fn handler_prev(&mut self, cx: &mut FnCtx, h: &str) -> String {
         cx.fb.value(&format!("getelementptr i8, ptr {h}, i64 {}", self.arch.handler_regs() * 8))
@@ -2292,7 +2292,7 @@ impl<'s> Compiler<'s> {
     // An async function is an LLVM switched-resume coroutine (`llvm.coro.*`):
     // CoroSplit turns it into a ramp, which runs from the call to the first
     // await and returns the promise, and a resume function, which
-    // runtime/src/async.c calls when an awaited promise settles. Whatever
+    // kernel/runtime/src/async.c calls when an awaited promise settles. Whatever
     // lives across an await (values, and allocas: variables, try handler
     // records) LLVM keeps in the coroutine's frame, a GC cell the runtime
     // allocates and scans conservatively.
@@ -2309,7 +2309,7 @@ impl<'s> Compiler<'s> {
     //
     // Both: awaits as async functions do; yields as generators do, but each
     // request (next/return/throw) comes with a promise and waits in a queue
-    // (runtime/src/asyncgen.c). `yield v` awaits v, settles the oldest
+    // (kernel/runtime/src/asyncgen.c). `yield v` awaits v, settles the oldest
     // request, and suspends only if no other is waiting. Resumed with
     // return, it awaits the value first; `return x` awaits x.
 
@@ -2498,7 +2498,7 @@ impl<'s> Compiler<'s> {
     // A generator function is a coroutine too. Its parameters run when it's
     // called (a throw there is the call's), then it makes the generator
     // object and suspends; the ramp returns the object. next/return/throw
-    // (runtime/src/generator.c) resume it, into the body, which has its own
+    // (kernel/runtime/src/generator.c) resume it, into the body, which has its own
     // handler (a throw out of the body marks the generator done and goes on
     // out of next()). A yield suspends, and on resuming reads how: with
     // throw, it throws there; with return, it returns from there, through
@@ -4384,7 +4384,7 @@ impl<'s> Compiler<'s> {
     }
 
     /// Where a function starts: below the agent's stack limit, a RangeError
-    /// (runtime/src/exception.h, jsos_stack_overflow) instead of running
+    /// (kernel/runtime/src/exception.h, jsos_stack_overflow) instead of running
     /// off the end of the stack. A coroutine checks in its ramp only: its
     /// resumptions come through the runtime, from frames that checked.
     fn stack_check(&mut self, cx: &mut FnCtx) {
@@ -4500,7 +4500,7 @@ impl<'s> Compiler<'s> {
     }
 
     /// The object and key of `o.x` / `o[k]`, evaluated in that order.
-    /// A new inline cache (runtime/src/object.c, "inline caches"): per agent
+    /// A new inline cache (kernel/runtime/src/object.c, "inline caches"): per agent
     /// (thread-local), in the block the GC scans, so the shapes and
     /// prototype it holds stay alive. In IC_SECTION, with the others.
     /// Shapes start as undefined, which no object's OBJ_SHAPE ever is.
@@ -5101,7 +5101,7 @@ impl<'s> Compiler<'s> {
             "NaN" => Ok(c(number_bits(f64::NAN))),
             "Infinity" => Ok(c(number_bits(f64::INFINITY))),
             name if BUILTIN_GLOBALS.contains(&name) => Ok(cx.fb.value(&format!("load i64, ptr @jsos_global_{name}"))),
-            // A property of the global object (runtime/src/global.c), or a
+            // A property of the global object (kernel/runtime/src/global.c), or a
             // ReferenceError when this code runs.
             name => {
                 let _ = span;

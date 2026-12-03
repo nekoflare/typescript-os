@@ -11,16 +11,19 @@
 //! `--module-id` (its path without `.js`; `main.js` is the `--entry`), they
 //! are linked together, and stdout must match `NAME/expected`.
 //!
-//! Each `runtime/tests/*.c` is a C program (defining `jsos_main`) linked with
-//! the runtime; it must exit successfully.
+//! Each `kernel/tests/runtime/*.c` is a C program (defining `jsos_main`)
+//! linked with the runtime; it must exit successfully.
 //!
 //! `JSOS_CFLAGS` in the environment adds flags for the runtime:
 //! `-DJSOS_GC_STRESS -DJSOS_GC_VERIFY` runs everything with collections every
 //! few allocations, each minor one checking the write barrier first.
 //!
+//! The runtime is every `kernel/runtime/src/*.c`, and its platform layer on
+//! the host, `kernel/runtime/host/host.c`, with libc.
+//!
 //! The cases also run on aarch64, riscv64 and loongarch64, under qemu-user
 //! (skipped, with a note, without `qemu-aarch64`/`qemu-riscv64`/`qemu-loongarch64`): jsosc's `--arch`,
-//! the runtime built for that Linux, without libc (runtime/src/host_nolibc.c
+//! the runtime built for that Linux, without libc (`kernel/runtime/host/host_nolibc.c`
 //! instead of host.c), linked statically by ld.lld.
 
 use std::path::{Path, PathBuf};
@@ -31,8 +34,6 @@ use std::sync::{Mutex, OnceLock};
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
 }
-
-const RUNTIME: &[&str] = &["ops.c", "jsstring.c", "object.c", "function.c", "builtins.c", "map.c", "exception.c", "symbol.c", "math.c", "regexp.c", "iterator.c", "number.c", "numparse.c", "jsmath.c", "global.c", "typedarray.c", "json.c", "promise.c", "async.c", "generator.c", "asyncgen.c", "gc.c", "tls.c", "bigint.c", "date.c", "random.c", "encoding.c"];
 
 const CFLAGS: &[&str] = &["-O2", "-Wall", "-Wno-override-module"];
 
@@ -68,8 +69,12 @@ impl Target {
         f
     }
 
-    fn host(self) -> &'static str {
-        if self.native { "host.c" } else { "host_nolibc.c" }
+    /// The runtime's C files, and its platform layer for this target.
+    fn runtime(self) -> Vec<PathBuf> {
+        let host = if self.native { "host.c" } else { "host_nolibc.c" };
+        let mut files = files_with_ext("kernel/runtime/src", "c");
+        files.push(repo_root().join("kernel/runtime/host").join(host));
+        files
     }
 
     fn qemu(self) -> String {
@@ -111,24 +116,22 @@ fn runtime_objects(t: Target) -> Result<&'static [PathBuf], String> {
     };
     OBJECTS[slot]
         .get_or_init(|| {
-            let src = repo_root().join("runtime/src");
             let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("runtime-objects-{}", t.arch));
             std::fs::create_dir_all(&dir).unwrap();
             let flags = t.cflags();
-            let host = t.host();
+            let sources = t.runtime();
             let results: Vec<Result<PathBuf, String>> = std::thread::scope(|s| {
-                let handles: Vec<_> = RUNTIME
+                let handles: Vec<_> = sources
                     .iter()
-                    .chain([&host])
-                    .map(|f| {
-                        let (c, o) = (src.join(f), dir.join(f).with_extension("o"));
+                    .map(|c| {
+                        let o = dir.join(c.file_name().unwrap()).with_extension("o");
                         let flags = &flags;
                         s.spawn(move || {
-                            let out = Command::new("clang").args(flags).arg("-c").arg(&c).arg("-o").arg(&o).output().unwrap();
+                            let out = Command::new("clang").args(flags).arg("-c").arg(c).arg("-o").arg(&o).output().unwrap();
                             if out.status.success() {
                                 Ok(o)
                             } else {
-                                Err(format!("clang failed on {f}:\n{}", String::from_utf8_lossy(&out.stderr)))
+                                Err(format!("clang failed on {}:\n{}", c.display(), String::from_utf8_lossy(&out.stderr)))
                             }
                         })
                     })
@@ -396,5 +399,5 @@ fn errors() {
 fn runtime() {
     let out_dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("runtime");
     std::fs::create_dir_all(&out_dir).unwrap();
-    run_all(&files_with_ext("runtime/tests", "c"), |c| run_c_test(c, &out_dir));
+    run_all(&files_with_ext("kernel/tests/runtime", "c"), |c| run_c_test(c, &out_dir));
 }

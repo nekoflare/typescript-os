@@ -1,6 +1,6 @@
 // Cuts the kernel into its modules, for jsosc to compile one at a time:
 //   node tools/modules.mjs OUT_DIR ARCH PACKAGES_JSON JS_DIR
-// JS_DIR is what tsc made of src/ (GNUmakefile: obj-ARCH/js). esbuild
+// JS_DIR is what tsc made of src/ (GNUmakefile: obj-js). esbuild
 // bundles JS_DIR/main.js with every module it reaches as an entry
 // point too, and code splitting: so each module's code lands in a chunk of
 // its own (an import cycle's modules share one), with esbuild still doing

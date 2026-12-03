@@ -1,4 +1,4 @@
-// Kernel platform layer (replaces runtime/src/host.c), whatever the
+// Kernel platform layer (the host's is runtime/host/host.c), whatever the
 // architecture: memory for the GC heap, traps, print, and kmain, which the
 // architecture's entry (platform/ARCH/) calls on kernel_stack. What the
 // bootloader said is bootinfo.h's jsos_boot. The architecture's own part is
@@ -8,12 +8,12 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <memory.h>
-#include "../../runtime/src/exception.h"
-#include "../../runtime/src/gc.h"
-#include "../../runtime/src/jsstring.h"
-#include "../../runtime/src/platform.h"
-#include "../../runtime/src/tls.h"
-#include "../../runtime/src/value.h"
+#include "../runtime/src/exception.h"
+#include "../runtime/src/gc.h"
+#include "../runtime/src/jsstring.h"
+#include "../runtime/src/platform.h"
+#include "../runtime/src/tls.h"
+#include "../runtime/src/value.h"
 #include "agent.h"
 #include "arch.h"
 #include "bootinfo.h"

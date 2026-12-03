@@ -4,7 +4,7 @@
 // weak one there. Without it (a test case's kernel) there are no fonts, and
 // no text is drawn.
 #include <stdint.h>
-#include "../../runtime/src/object.h"
+#include "../runtime/src/object.h"
 
 #define FACES 40
 

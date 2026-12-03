@@ -4,9 +4,9 @@
 // against an independent rasterizer: the outline's nonzero winding sampled
 // at 64 x 64 points a pixel, overlapping contours included.
 //
-//   node tools/fonttest.mjs [-v]     (from kernel/)
+//   node tests/fonttest.mjs [-v]     (from kernel/)
 import fs from "fs";
-import { loadFontModules } from "./fontmodules.mjs";
+import { loadFontModules } from "../tools/fontmodules.mjs";
 
 const verbose = process.argv.includes("-v");
 const f = await loadFontModules();
@@ -28,7 +28,7 @@ const fnv = (a) => {
 };
 
 const lines = fs
-  .readFileSync("tools/fonttest.txt", "utf8")
+  .readFileSync("tests/fonttest.txt", "utf8")
   .split("\n")
   .filter((l) => l && !l.startsWith("#"));
 const info = new Float64Array(5);

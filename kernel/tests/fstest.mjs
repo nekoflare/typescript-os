@@ -5,7 +5,7 @@
 // volume is unmounted, fsck.fat -n or e2fsck -fn checks the image, and it's mounted
 // again to see that everything lasted. And trees that mke2fs put on an ext2 are read.
 //
-//   node tools/fstest.mjs [SEED] [OPS] [WHICH]     (from kernel/; needs dosfstools, mtools and e2fsprogs)
+//   node tests/fstest.mjs [SEED] [OPS] [WHICH]     (from kernel/; needs dosfstools, mtools and e2fsprogs)
 //
 // WHICH is a part of an image's name. FSTEST_KIB is how much memory there is for files.
 //

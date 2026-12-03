@@ -10,7 +10,7 @@
 // hw/input/inputdev and hw/acpi/events replaced by what's here. Time runs ten times
 // as fast as it says.
 //
-//   node tools/usbtest.mjs [-v]     (from kernel/; -v prints what the kernel prints)
+//   node tests/usbtest.mjs [-v]     (from kernel/; -v prints what the kernel prints)
 import esbuild from "esbuild";
 import fs from "fs";
 import os from "os";

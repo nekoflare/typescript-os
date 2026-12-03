@@ -5,9 +5,9 @@
 // HWI1. Its registers are IOCSRs, which take an instruction: so it's C, as
 // the GIC is aarch64's. Vectors are TypeScript's (jsos_irq_pending, irqTake).
 #include <stdint.h>
-#include "../../../runtime/src/object.h"
-#include "../../../runtime/src/platform.h"
-#include "../../../runtime/src/value.h"
+#include "../../runtime/src/object.h"
+#include "../../runtime/src/platform.h"
+#include "../../runtime/src/value.h"
 #include "../fdt.h"
 #include "../irq.h"
 #include "loongarch64.h"

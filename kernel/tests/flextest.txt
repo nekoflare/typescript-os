@@ -1,6 +1,6 @@
 # Layout scripts, and what Yoga 3.2.2 made of them, built to compute in
 # float32 as its source says (clang -O2 -ffp-contract=off: no multiply and
-# add fused), for tools/flextest.mjs, which says what the lines mean. Made
+# add fused), for tests/flextest.mjs, which says what the lines mean. Made
 # by laying out random trees with Yoga and the engine alike: the fuzzing's
 # cases, smaller, with some picked for the branches they reach.
 case 77:0

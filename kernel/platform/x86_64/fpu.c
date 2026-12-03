@@ -7,7 +7,7 @@
 // in the same area's first 512 bytes, its header saying what XSAVE's would.
 #include <stdint.h>
 #include <memory.h>
-#include "../../../runtime/src/platform.h"
+#include "../../runtime/src/platform.h"
 #include "fpu.h"
 
 uint64_t jsos_x86_xcr0;

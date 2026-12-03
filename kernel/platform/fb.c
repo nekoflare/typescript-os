@@ -26,10 +26,10 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <memory.h>
-#include "../../runtime/src/jsstring.h"
-#include "../../runtime/src/object.h"
-#include "../../runtime/src/platform.h"
-#include "../../runtime/src/value.h"
+#include "../runtime/src/jsstring.h"
+#include "../runtime/src/object.h"
+#include "../runtime/src/platform.h"
+#include "../runtime/src/value.h"
 #include "fb.h"
 #include "arch.h"
 #include "bootinfo.h"
@@ -716,7 +716,7 @@ static void panic_kicks(void) {
   }
 }
 
-// The glyphs (build/panicfont.c); weak: a test case's kernel has none, and
+// The glyphs (obj-ARCH/panicfont.c); weak: a test case's kernel has none, and
 // its panic screen no text.
 __attribute__((weak)) extern const jsos_panic_font jsos_panic_fonts[JSOS_PANIC_FONTS];
 

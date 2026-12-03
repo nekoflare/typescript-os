@@ -518,7 +518,7 @@ fn strip_parens<'e, 'a>(mut e: &'e Expression<'a>) -> &'e Expression<'a> {
     e
 }
 
-/// Box a double, canonicalising NaN (runtime/src/value.h).
+/// Box a double, canonicalising NaN (kernel/runtime/src/value.h).
 pub(super) fn box_double(fb: &mut FunctionBuilder, d: &str) -> String {
     let bits = fb.value(&format!("bitcast double {d} to i64"));
     let nan = fb.value(&format!("fcmp uno double {d}, 0.0"));
@@ -555,7 +555,7 @@ const UINT8_CLAMPED: u64 = 2;
 const KIND_COPIES: &[u64] = &[1, 3, 4, 5, 6, FLOAT32, FLOAT64];
 const FLOAT32: u64 = 7;
 const FLOAT64: u64 = 8;
-/// Byte offsets in an object cell (runtime/src/object.h).
+/// Byte offsets in an object cell (kernel/runtime/src/object.h).
 const OBJ_LENGTH: u64 = 8 + 8 * 5;
 const TA_DATA: u64 = 8 + 8 * 7;
 const TA_KIND: u64 = 8 + 8 * 8;

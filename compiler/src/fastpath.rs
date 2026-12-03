@@ -2,7 +2,7 @@
 //!
 //! Each operator the code generator emits as `call i64 @jsos.<op>(...)` is
 //! defined here as an `internal` function: when its operands are numbers
-//! (raw doubles, see runtime/src/value.h) it computes the result in place,
+//! (raw doubles, see kernel/runtime/src/value.h) it computes the result in place,
 //! else it calls the runtime's generic `@jsos_<op>`. Inside loops each call
 //! is inlined (`alwaysinline` on the call); elsewhere it's a call (`noinline`)
 //! of the module's one copy (ir.rs, FunctionBuilder::emit). LLVM drops the
@@ -96,10 +96,10 @@ pub fn helpers() -> Vec<String> {
 //
 // After a store of `v` into the heap cell at `c` (a box, an object's
 // properties, an array's elements): when v is a cell and c is old and not
-// remembered yet (runtime/src/gc.h, JSOS_CELL_OLD), the collector has to
+// remembered yet (kernel/runtime/src/gc.h, JSOS_CELL_OLD), the collector has to
 // hear of it (jsos_gc_remember), or a minor collection would miss v.
 
-/// runtime/src/gc.h: JSOS_CELL_OLD.
+/// kernel/runtime/src/gc.h: JSOS_CELL_OLD.
 const CELL_OLD: u16 = 32;
 
 pub fn write_barrier() -> String {
@@ -275,10 +275,10 @@ fn not() -> String {
 // and written in place when k is an integer index below the length (and, for
 // arrays, inside the element storage and not a hole; for typed array writes,
 // v a number), else the runtime's jsos_get_keyed/jsos_set_keyed. Offsets follow
-// runtime/src/gc.h (an 8-byte cell header) and object.h (the slots).
+// kernel/runtime/src/gc.h (an 8-byte cell header) and object.h (the slots).
 
 const CELL_OBJECT: u16 = 5;
-/// runtime/src/gc.h: JSOS_CELL_NOT_EXTENSIBLE | JSOS_CELL_FROZEN_ELEMS.
+/// kernel/runtime/src/gc.h: JSOS_CELL_NOT_EXTENSIBLE | JSOS_CELL_FROZEN_ELEMS.
 const CELL_LOCKED: u16 = 4 | 16;
 const CLASS_ARRAY: u64 = 1;
 const CLASS_TYPEDARRAY: u64 = 13;
@@ -461,7 +461,7 @@ fn conversions() -> String {
 }
 
 
-// `o.name` and `o.name = v` through an inline cache (runtime/src/object.c,
+// `o.name` and `o.name = v` through an inline cache (kernel/runtime/src/object.c,
 // "inline caches"): when o is an object whose shape is the cache's first
 // word, the property is its own data property (writable, for stores) in the
 // slot of the second, read or written in place; anything else is the

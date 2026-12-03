@@ -5,12 +5,12 @@
 // numbers.
 #include <stddef.h>
 #include <stdint.h>
-#include "exception.h"
-#include "gc.h"
-#include "jsstring.h"
-#include "platform.h"
-#include "tls.h"
-#include "value.h"
+#include "../src/exception.h"
+#include "../src/gc.h"
+#include "../src/jsstring.h"
+#include "../src/platform.h"
+#include "../src/tls.h"
+#include "../src/value.h"
 
 enum { SYS_write = 64, SYS_exit_group = 94, SYS_clock_gettime = 113, SYS_munmap = 215, SYS_mmap = 222, SYS_getrandom = 278 };
 

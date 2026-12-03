@@ -1,5 +1,5 @@
-// What the runtime needs from its platform layer (host.c on Linux, the kernel
-// later).
+// What the runtime needs from its platform layer: the kernel's (platform/),
+// or on a host, for the compiler's tests, runtime/host/'s.
 #ifndef JSOS_PLATFORM_H
 #define JSOS_PLATFORM_H
 

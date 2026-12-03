@@ -2,13 +2,13 @@
 
 The userland: GNU and other POSIX programs, cross-compiled for
 `x86_64-tsos-gnu` and `aarch64-tsos-gnu` (what they can expect of the kernel is
-in `ABI.md`). It is built with [Jinx](https://github.com/Mintsuki/Jinx), and the
-recipes are [Gloire](https://codeberg.org/Ironclad/Gloire)'s, whose layout and
-conventions this tree follows: `Jinxfile`, `recipes/` (the target's packages),
+in `ABI.md`). It is built with [Jinx](https://github.com/Mintsuki/Jinx), as a
+Jinx tree is laid out: `Jinxfile`, `recipes/` (the target's packages),
 `host-recipes/` (the cross toolchain), patches next to the recipe they belong
-to, `build-support/`. What differs: the C library is glibc as it was released,
-with our own system dependent part (`recipes/glibc/patches`); and there is no
-package manager on the system yet, so the packages' install hooks don't run.
+to, `build-support/`. The C library is glibc as it was released, with our own
+system dependent part (`recipes/glibc/patches`). The packages are XBPS's: the
+image has every one built, as the repository the system installs from, and
+the install hooks of those in it run at its first boot (`tsos-first-boot`).
 
 ## Building
 

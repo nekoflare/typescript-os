@@ -19,16 +19,18 @@
 #   make test-image  boot it to its end without a display (semihosting exit;
 #                    loongarch64: power off)
 #   make test        boot the kernel headless through the scripted session
-#                    and compare its serial output with kernel/test.expected,
-#                    check what it wrote, run the host's tests (below) and
-#                    check that the sources are as Prettier formats them
+#                    and compare its serial output with
+#                    kernel/tests/session.expected, check what it wrote, run
+#                    the host's tests (kernel/tests/GNUmakefile's test-fs,
+#                    test-usb, test-pwr, test-font and test-flex) and check
+#                    that the sources are as Prettier formats them
 #   make format      format the sources with Prettier (kernel/.prettierrc.json)
 #   make cases       boot each tests/cases/*.js's kernel: test-$(ARCH)/cases/
 #                    NAME.serial gets its serial output, NAME.status QEMU's exit
 #                    status (compiler/tests/all/boot.rs compares them with the
 #                    host's)
-#   make posix       boot tests/posix's kernel, which runs programs, and what
-#                    they print in test-$(ARCH)/posix/serial
+#   make posix       boot kernel/tests/posix's kernel, which runs programs,
+#                    and what they print in test-$(ARCH)/posix/serial
 #   make posix-amd   the same on an x86-64 CPU that has no sysenter
 #                    (test-$(ARCH)/posix/serial-amd)
 #   make perf        the scripted session without the repaint checks, and
@@ -43,6 +45,7 @@
 #                    the host, against a simulated SoC
 #   make flextest    flexbox layout on the host, against what Yoga made of the
 #                    same trees (CASE=name: that one, shown)
+#                    (kernel/tests/GNUmakefile has these four, and says more)
 #
 # QEMU runs with QEMU_MACHINE, QEMU_CPU and QEMU_DEVICES, then QEMUFLAGS,
 # the user's, and a boot medium. DISKS=usb has the disks on USB.
@@ -51,9 +54,8 @@
 # (gptfdisk, mtools, e2fsprogs 1.47.1 or later, with libarchive,
 # util-linux), mkfs.fat, fsck.fat and e2fsck (make test: dosfstools,
 # e2fsprogs), curl, and qemu-system-x86_64 with KVM (qemu-system-ARCH
-# elsewhere). Limine is
-# the ports' (host:limine), which Jinx builds the first time: what Jinx needs,
-# too (ports/README.md).
+# elsewhere). Limine is the ports' (host:limine), which Jinx builds the first
+# time: what Jinx needs, too (ports/README.md).
 
 # Nuke built-in rules.
 .SUFFIXES:
@@ -230,9 +232,9 @@ kernel/.deps-obtained:
 # The kernels the goals need, made by one make in kernel/, as two at once
 # would race.
 override GOALS := $(or $(MAKECMDGOALS),all)
-override HOST_GOALS := clean distclean format test-format test-fs test-usb test-pwr test-font test-flex \
-    usbtest fstest pwrtest flextest serve-media serve-ftp start-ircserver tap untap profile-view edk2-ovmf-bins \
-    limine-binary/limine kernel/.deps-obtained
+override KERNEL_TEST_GOALS := test-fs test-usb test-pwr test-font test-flex usbtest fstest pwrtest flextest
+override HOST_GOALS := clean distclean format test-format $(KERNEL_TEST_GOALS) serve-media serve-ftp start-ircserver tap \
+    untap profile-view edk2-ovmf-bins limine-binary/limine kernel/.deps-obtained
 override KERNEL_GOALS := \
     $(if $(filter-out cases posix posix-amd $(HOST_GOALS),$(GOALS)),all) \
     $(if $(filter cases,$(GOALS)),cases) \
@@ -244,8 +246,8 @@ kernel: kernel/.deps-obtained
 	$(MAKE) -C kernel $(KERNEL_GOALS)
 
 override CASES := $(patsubst tests/cases/%.js,%,$(wildcard tests/cases/*.js))
-kernel/bin-$(ARCH)/jsos kernel/bin-$(ARCH)/Image kernel/bin-$(ARCH)/posix/jsos kernel/bin-$(ARCH)/posix/Image \
-$(CASES:%=kernel/bin-$(ARCH)/cases/%): kernel ;
+kernel/bin-$(ARCH)/jsos kernel/bin-$(ARCH)/Image kernel/tests/bin-$(ARCH)/posix/jsos kernel/tests/bin-$(ARCH)/posix/Image \
+$(CASES:%=kernel/tests/bin-$(ARCH)/cases/%): kernel ;
 
 # $(call make_hdd,IMAGE,KERNEL,MIB,ROOT,ROOTFS): a disk image of so many MiB
 # with the kernel, and, if ROOT isn't empty, a root partition with what's in
@@ -457,9 +459,9 @@ override QEMU_TEST = qemu-system-$(ARCH) $(QEMUFLAGS) -m 1G $(QEMU_TEST_DEVICES)
 # filesystem drivers, the power graph, text and flexbox layout, then the
 # USB core's. test.passed says it all passed, for cargo test, whose one
 # make does other things besides (compiler/tests/all/main.rs).
-.PHONY: test test-session test-format format test-fs test-usb test-pwr test-font test-flex
+.PHONY: test test-session test-format format
 test: test-format test-session test-fs test-pwr test-font test-flex
-	@# After the session: kernel/tools/usbtest.mjs runs on real time (ten
+	@# After the session: kernel/tests/usbtest.mjs runs on real time (ten
 	@# times fast), which the busiest part of cargo test, at the start, can
 	@# make miss (TODO.md).
 	$(MAKE) --no-print-directory test-usb
@@ -467,7 +469,7 @@ test: test-format test-session test-fs test-pwr test-font test-flex
 test-session: $(TEST_DISKS) $(QEMU_TEST_FW_FILES)
 	timeout 120 $(QEMU_TEST) -display none -serial file:$(T)/serial.txt; \
 		status=$$?; [ $$status -eq 1 ] || { echo "QEMU exited with $$status"; cat $(T)/serial.txt; exit 1; }
-	diff -u kernel/test.expected $(T)/serial.txt
+	diff -u kernel/tests/session.expected $(T)/serial.txt
 	@# What the session wrote: clean filesystems, both, and what's on the FAT one read back by mtools.
 	e2fsck -fn "$(T)/test.hdd?offset=$(ROOT_OFFSET)" > $(T)/fsck.txt 2>&1 || { cat $(T)/fsck.txt; exit 1; }
 	debugfs -R "cat /home/user/note.txt" "$(T)/test.hdd?offset=$(ROOT_OFFSET)" 2>/dev/null | grep -qx "kept on the root"
@@ -480,48 +482,11 @@ test-format:
 	cd kernel && node_modules/.bin/prettier --check . --log-level warn
 format:
 	cd kernel && node_modules/.bin/prettier --write . --log-level warn
-# The filesystem drivers on the host, briefly (make fstest for more).
-test-fs:
-	mkdir -p $(T)
-	cd kernel && node tools/fstest.mjs 1 500 > ../$(T)/fstest.txt || { cat ../$(T)/fstest.txt; exit 1; }
-# The USB core and class drivers on the host, against simulated devices.
-test-usb:
-	mkdir -p $(T)
-	cd kernel && node tools/usbtest.mjs > ../$(T)/usbtest.txt || { cat ../$(T)/usbtest.txt; exit 1; }
-# The power graph's planner on the host, against a simulated SoC.
-test-pwr:
-	mkdir -p $(T)
-	cd kernel && node tools/pwrtest.mjs 1 2000 > ../$(T)/pwrtest.txt || { cat ../$(T)/pwrtest.txt; exit 1; }
-# Text (kernel/src/font) on the host: metrics, shaping and glyphs against
-# recorded ones.
-test-font:
-	mkdir -p $(T)
-	cd kernel && node tools/fonttest.mjs > ../$(T)/fonttest.txt || { cat ../$(T)/fonttest.txt; exit 1; }
-# Flexbox layout on the host, against what Yoga made of the same trees.
-test-flex:
-	mkdir -p $(T)
-	cd kernel && node tools/flextest.mjs > ../$(T)/flextest.txt || { cat ../$(T)/flextest.txt; exit 1; }
-
-# The USB core, hubs, HID and storage on the host, against simulated devices
-# (hubs of every speed, digitizers, floppies on CBI, sticks that misbehave):
-# V=1 prints all.
-.PHONY: usbtest fstest pwrtest flextest
-usbtest:
-	cd kernel && node tools/usbtest.mjs $(if $(V),-v)
-# The filesystem drivers on the host: random operations against a model on
-# FAT12, 16 and 32 and ext2 images, fsck.fat or e2fsck after each (SEED=n
-# OPS=n; needs mtools too).
-fstest:
-	cd kernel && node tools/fstest.mjs $(or $(SEED),1) $(or $(OPS),1500)
-# The power graph's planner (clocks, rails, domains, resets) on the host,
-# against a simulated SoC that checks every step (SEED=n ROUNDS=n).
-pwrtest:
-	cd kernel && node tools/pwrtest.mjs $(or $(SEED),1) $(or $(ROUNDS),2000)
-# Flexbox layout (kernel/src/flexbox/) on the host: recorded trees
-# (kernel/tools/flextest.txt) laid out to the bit as Yoga laid them out
-# (CASE=name: that one, all it prints).
-flextest:
-	cd kernel && node tools/flextest.mjs $(CASE)
+# The host's tests of the kernel's code (kernel/tests/GNUmakefile), their
+# output in $(T).
+.PHONY: $(KERNEL_TEST_GOALS)
+$(KERNEL_TEST_GOALS):
+	$(MAKE) -C kernel $@ RESULTS=$(CURDIR)/$(T)
 
 # The scripted session without the repaint checks, and where its time went.
 # kernel/hot.txt from a make perf session's profile (kernel/tools/hot.py):
@@ -535,15 +500,15 @@ perf: $(TEST_DISKS) $(QEMU_TEST_FW_FILES)
 hot: perf
 	python3 kernel/tools/hot.py $(T)/profile.txt kernel/bin-$(ARCH)/jsos > kernel/hot.txt
 
-# Test cases: each a kernel of its own (kernel/GNUmakefile), booted from an
-# image of its own. A timeout writes no status, so it is retried.
+# Test cases: each a kernel of its own (kernel/tests/GNUmakefile), booted
+# from an image of its own. A timeout writes no status, so it is retried.
 .PHONY: cases
 cases: $(CASES:%=$(T)/cases/%.status)
 
 # Keep the cases' images, which their statuses are made from.
 .SECONDARY: $(CASES:%=$(T)/cases/%.hdd)
 
-$(T)/cases/%.hdd: kernel/bin-$(ARCH)/cases/% limine.conf limine-binary/limine
+$(T)/cases/%.hdd: kernel/tests/bin-$(ARCH)/cases/% limine.conf limine-binary/limine
 	$(call make_hdd,$@,$<,50,,)
 
 $(T)/cases/%.status: $(T)/cases/%.hdd $(QEMU_TEST_FW_FILES)
@@ -551,16 +516,16 @@ $(T)/cases/%.status: $(T)/cases/%.hdd $(QEMU_TEST_FW_FILES)
 		$(call qemu_disk,0,$<) -display none -serial file:$(T)/cases/$*.serial; \
 		status=$$?; [ $$status -ne 124 ] || { echo "$*: QEMU timed out"; exit 1; }; echo $$status > $@
 
-# tests/posix's kernel (kernel/GNUmakefile), which runs its programs: on
-# x86-64 from an image, of which each run is a snapshot; elsewhere its Image,
-# by QEMU's own loader, which ends QEMU by semihosting.
+# kernel/tests/posix's kernel (kernel/tests/GNUmakefile), which runs its
+# programs: on x86-64 from an image, of which each run is a snapshot;
+# elsewhere its Image, by QEMU's own loader, which ends QEMU by semihosting.
 ifeq ($(ARCH),x86_64)
-$(T)/posix/posix.hdd: kernel/bin-$(ARCH)/posix/jsos limine.conf limine-binary/limine
+$(T)/posix/posix.hdd: kernel/tests/bin-$(ARCH)/posix/jsos limine.conf limine-binary/limine
 	$(call make_hdd,$@,$<,50,,)
 override POSIX_MEDIUM := $(T)/posix/posix.hdd
 override POSIX_BOOT = $(QEMU_TEST_DEVICES) $(QEMU_DISKS) $(call qemu_disk,0,$(POSIX_MEDIUM)) -snapshot
 else
-override POSIX_MEDIUM := kernel/bin-$(ARCH)/posix/Image
+override POSIX_MEDIUM := kernel/tests/bin-$(ARCH)/posix/Image
 override POSIX_BOOT = -kernel $(POSIX_MEDIUM) -semihosting -fw_cfg name=opt/jsos/exit,string=semihosting
 endif
 # $(call run_posix,SERIAL,FLAGS)
@@ -594,7 +559,7 @@ run-image: kernel/bin-$(ARCH)/Image $(IMAGE_NAME).hdd
 # to its end: virt has no isa-debug-exit, so the kernel ends QEMU by
 # semihosting (opt/jsos/exit), with status 1 when jsos_main returns, as on
 # x86-64. No expected log of its own yet (the hardware lines differ from
-# test.expected's): it prints what it said. TCG takes about 90 s
+# session.expected's): it prints what it said. TCG takes about 90 s
 # (loongarch64's, longer). loongarch64's has neither: the kernel powers the
 # machine off (the device tree's syscon-poweroff), and QEMU exits with 0, a
 # trap's too.
@@ -621,7 +586,8 @@ MEDIA_PORT := 8642
 serve-media:
 	python3 -m http.server -d media $(MEDIA_PORT)
 
-# Serves ftp/ over FTP, as anonymous (any password), on port 21 (so sudo).
+# Serves kernel/tests/ftp/ over FTP, as anonymous (any password), on port 21
+# (so sudo).
 # What's served is a copy, in ftp-root/, with 256 KiB of random bytes besides
 # (pub/random.bin): what's put there stays from one run to the next. The
 # client's transfers are active (PORT): the server connects to the guest,
@@ -631,7 +597,7 @@ serve-media:
 override FTP_ROOT := ftp-root
 serve-ftp:
 	mkdir -p $(FTP_ROOT)/incoming
-	cp -r ftp/. $(FTP_ROOT)/
+	cp -r kernel/tests/ftp/. $(FTP_ROOT)/
 	head -c 262144 /dev/urandom > $(FTP_ROOT)/pub/random.bin
 	sudo python3 -m pyftpdlib -p 21 -w -d $(FTP_ROOT)
 

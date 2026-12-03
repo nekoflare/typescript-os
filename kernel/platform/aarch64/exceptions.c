@@ -10,7 +10,7 @@
 // compiled TypeScript, whose FP/SIMD registers the entry doesn't save.
 #include <stddef.h>
 #include <stdint.h>
-#include "../../../runtime/src/platform.h"
+#include "../../runtime/src/platform.h"
 #include "../agent.h"
 #include "../arch.h"
 #include "../fb.h"
@@ -123,7 +123,7 @@ _Noreturn static void fault(jsos_frame *f, uint64_t kind) {
   regs[r] = 0;
   jsos_serial_puts(regs);
   jsos_serial_puts("\n");
-  // Where it was called from (symbolize with llvm-addr2line -f -e build/aarch64/jsos-image.elf).
+  // Where it was called from (symbolize with llvm-addr2line -f -e bin-aarch64/jsos, or jsos-image).
   uint64_t calls[24];
   int nc = walk_stack(f->x[29], calls, 24);
   char bt[REPORT];

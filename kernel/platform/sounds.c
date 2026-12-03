@@ -2,7 +2,7 @@
 // src/aud/sounds.ts to read as WAV files and play. The order is
 // src/aud/sounds.ts's SOUND_FILES.
 #include <stdint.h>
-#include "../../runtime/src/object.h"
+#include "../runtime/src/object.h"
 
 #define SOUND_FILES(X) X(ding) X(chord) X(chimes) X(notify) X(tada) X(recycle) X(startup)
 

@@ -3,9 +3,9 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <memory.h>
-#include "../../../runtime/src/jsstring.h"
-#include "../../../runtime/src/object.h"
-#include "../../../runtime/src/platform.h"
+#include "../../runtime/src/jsstring.h"
+#include "../../runtime/src/object.h"
+#include "../../runtime/src/platform.h"
 #include "../arch.h"
 #include "../bootinfo.h"
 #include "../cpu.h"

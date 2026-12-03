@@ -1,6 +1,6 @@
 // System calls (ports/ABI.md), and printing, for programs without a libc.
 #include <stdint.h>
-#include "../../ports/abi/tsos/abi.h"
+#include "../../../ports/abi/tsos/abi.h"
 
 typedef long i64;
 typedef unsigned long u64;

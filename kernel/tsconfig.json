@@ -11,7 +11,7 @@
     "removeComments": true,
     "sourceMap": true,
     "rootDir": "src",
-    "outDir": "obj-x86_64/js",
+    "outDir": "obj-js",
     "paths": { "@/*": ["./src/*"] }
   },
   "include": ["src"]

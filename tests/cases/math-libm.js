@@ -1,5 +1,5 @@
 import { print } from "jsos:intrinsics";
-// The transcendental Math functions (musl's, runtime/src/jsmath.c), through
+// The transcendental Math functions (musl's, kernel/runtime/src/jsmath.c), through
 // the native functions and compiled inline (numeric::MATH_LIBM). Where node
 // differs it's by 1 ULP, and these are the correctly rounded ones (mpmath),
 // but for tanh(-0.7), 1 ULP off as V8's is (the other way).

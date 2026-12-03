@@ -1,7 +1,7 @@
 // Doom's shareware IWAD (wads/doom1.wad, v1.9, id Software's: free to
 // redistribute unmodified), in .rodata for the Doom app (src/doom).
 #include <stdint.h>
-#include "../../runtime/src/object.h"
+#include "../runtime/src/object.h"
 
 __asm__(".section .rodata.doom_wad,\"a\"\n"
         ".balign 16\n"

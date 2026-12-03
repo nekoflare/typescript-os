@@ -10,7 +10,7 @@
 // program stops is still its own.
 #include <stdint.h>
 #include <memory.h>
-#include "../../../runtime/src/platform.h"
+#include "../../runtime/src/platform.h"
 #include "../agent.h"
 #include "../arch.h"
 #include "../bootinfo.h"

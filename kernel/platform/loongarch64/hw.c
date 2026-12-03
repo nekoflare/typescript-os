@@ -3,7 +3,7 @@
 // weakly-ordered uncached), the C drivers' MMIO, the interrupt controller's
 // setup, and the exit.
 #include <stdint.h>
-#include "../../../runtime/src/platform.h"
+#include "../../runtime/src/platform.h"
 #include "../arch.h"
 #include "../bootinfo.h"
 #include "../cpu.h"

@@ -1,7 +1,8 @@
 Welcome to the TypeScriptOS test FTP site.
 
-This is what `make serve-ftp` (in kernel/) serves to the guest, which is on
-tap0 (make tap, then make run NET=tap). From the Terminal:
+This is what the repository's `make serve-ftp` serves to the guest: a copy
+of kernel/tests/ftp/. The guest is on tap0 (make tap, then make run
+NET=tap). From the Terminal:
 
     ftp 10.0.3.1
 

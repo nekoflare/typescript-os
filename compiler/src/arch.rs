@@ -28,7 +28,7 @@ impl Arch {
         Arch::ALL.into_iter().find(|a| a.name() == name)
     }
 
-    /// Words of `jsos_handler` (runtime/src/exception.h) before `prev`: the
+    /// Words of `jsos_handler` (kernel/runtime/src/exception.h) before `prev`: the
     /// registers jsos_setjmp saves (the callee-saved ones, the stack
     /// pointer and where to resume). `prev` follows them.
     pub fn handler_regs(self) -> usize {

@@ -2,7 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "../src/jsstring.h"
+#include "../../runtime/src/jsstring.h"
 
 static int failures;
 #define CHECK(cond)                                                     \

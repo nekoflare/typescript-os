@@ -13,9 +13,9 @@
 
 #include <stddef.h>
 #include <stdint.h>
-#include "../../../runtime/src/gc.h"
-#include "../../../runtime/src/platform.h"
-#include "../../../runtime/src/value.h"
+#include "../../runtime/src/gc.h"
+#include "../../runtime/src/platform.h"
+#include "../../runtime/src/value.h"
 #include "../agent.h"
 #include "../arch.h"
 #include "../cpu.h"
@@ -278,7 +278,7 @@ void jsos_profile_start(uint64_t period) {
 }
 
 // The dump is megabytes of text: when QEMU has a debug console on port
-// 0xE9 (make perf: -debugcon file:build/profile.txt) it goes there in big
+// 0xE9 (make perf: -debugcon file:test-x86_64/profile.txt) it goes there in big
 // pieces with rep outsb, which KVM hands QEMU a page at a time; on serial
 // every byte is a VM exit (a 15 MB dump took minutes).
 static char dump_buf[65536 + 1];

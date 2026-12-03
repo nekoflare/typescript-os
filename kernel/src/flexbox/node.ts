@@ -8,7 +8,7 @@
 // Yoga computes in float, and so does this: what Yoga keeps in a float is
 // kept rounded to one (Math.fround, or a Float32Array), and so is the result
 // of every operation on floats, so that layouts come out bit for bit as
-// Yoga's (tools/flextest.mjs checks them against fixtures Yoga made).
+// Yoga's (tests/flextest.mjs checks them against fixtures Yoga made).
 
 /** A style property, as setNodeStyle numbers them. Edges and gutters are added to the base. */
 export const enum Prop {

@@ -1,12 +1,12 @@
-# Compiles and links the kernels: the kernel (bin-$(ARCH)/jsos), a kernel of
-# each test case of ../tests/cases (bin-$(ARCH)/cases/NAME), and the POSIX
-# test kernel of ../tests/posix (bin-$(ARCH)/posix/). The top-level
-# GNUmakefile makes the disk images Limine boots them from, and boots them.
+# Compiles and links the kernel (bin-$(ARCH)/jsos), and through
+# tests/GNUmakefile the test kernels, made of its runtime and platform layer,
+# and the host's tests of its code. The top-level GNUmakefile makes the disk
+# images Limine boots the kernels from, and boots them.
 #
 # The kernel: TypeScript --tsc--> JS --esbuild--> the kernel's modules and the
 # npm packages they import, a JS file each --jsosc--> LLVM IR each --Clang,
-# ThinLTO--> one object, linked with the C (the runtime, ../runtime/src, and
-# the platform layer, platform/) into an ELF Limine boots.
+# ThinLTO--> one object, linked with the C (the runtime, runtime/src, and the
+# platform layer, platform/) into an ELF Limine boots.
 #
 #   make           the kernel, bin-$(ARCH)/jsos (its debug information in
 #                  bin-$(ARCH)/jsos.debug, which it names)
@@ -14,9 +14,15 @@
 #                  Linux boot protocol (a bootloader, or QEMU's -kernel, loads
 #                  it and jumps to its start)
 #   make cases     a kernel of each ../tests/cases/*.js, which imports only
-#                  jsos:intrinsics (no tsc or esbuild)
-#   make posix     ../tests/posix's kernel, with its programs in it:
-#                  bin-x86_64/posix/jsos, elsewhere bin-$(ARCH)/posix/Image
+#                  jsos:intrinsics (no tsc or esbuild):
+#                  tests/bin-$(ARCH)/cases/NAME
+#   make posix     tests/posix's kernel, with its programs in it:
+#                  tests/bin-x86_64/posix/jsos, elsewhere
+#                  tests/bin-$(ARCH)/posix/Image
+#   make tests     both
+#   make test-fs, test-usb, test-pwr, test-font, test-flex, fstest, usbtest,
+#                pwrtest, flextest
+#                  the host's tests (tests/GNUmakefile says what they are)
 #   make install   the kernel as $(DESTDIR)$(PREFIX)/share/jsos/jsos-$(ARCH)
 #
 # riscv64 doesn't build yet (the platform layer's #errors say what it needs).
@@ -109,13 +115,18 @@ JSOSC_DEBUG := -g
 # the files are empty and src/font draws DejaVu Sans instead.
 WINFONTS := /mnt/c/Windows/Fonts
 
-# The goals other than cleaning and uninstalling, which need neither the
-# dependencies nor a toolchain.
-override BUILD_GOALS := $(filter-out clean distclean uninstall,$(or $(value MAKECMDGOALS),all))
+# tests/GNUmakefile's goals, made through it (below): the test kernels, made
+# of what's made here, and the host's tests, which need nothing of it.
+override TEST_KERNEL_GOALS := cases posix
+override TEST_HOST_GOALS := test-fs test-usb test-pwr test-font test-flex fstest usbtest pwrtest flextest
+
+# The goals other than cleaning, uninstalling and the host's tests, which
+# need neither the dependencies nor a toolchain.
+override BUILD_GOALS := $(filter-out clean distclean uninstall $(TEST_HOST_GOALS),$(or $(value MAKECMDGOALS),all))
 
 # The goals that need the kernel proper, and so its modules (below), which
 # are made before anything else whenever they're needed.
-override KERNEL_GOALS := $(filter-out cases posix,$(BUILD_GOALS))
+override KERNEL_GOALS := $(filter-out tests $(TEST_KERNEL_GOALS),$(BUILD_GOALS))
 
 # The commands the build runs on what it links besides the compiler: the
 # check of the code that runs with the MMU off (tools/check-mmu-off.sh) is
@@ -204,8 +215,7 @@ override LDFLAGS += \
 # for the architecture, which the toolchain helper checks for, with those of
 # the flags that pick it. THINLTO_ARCH gives ThinLTO's code generation, which
 # sees none of the compiler's flags, the CPU and the code model (jsosc's
-# functions carry noredzone and the frame pointer themselves), and
-# POSIX_CFLAGS is what tests/posix's programs are built for.
+# functions carry noredzone and the frame pointer themselves).
 ifeq ($(ARCH),x86_64)
     # The kernel is linked in the top 2 GiB (Limine's higher half): the
     # kernel code model. No red zone: interrupts land on the kernel's stack.
@@ -221,7 +231,6 @@ ifeq ($(ARCH),x86_64)
     override TCH_TARGET_MACRO := __x86_64__
     override TCH_TARGET_FLAGS := -m64
     override THINLTO_ARCH := -mllvm -mcpu=x86-64 -mllvm -code-model=kernel
-    override POSIX_CFLAGS := -march=x86-64
 endif
 ifeq ($(ARCH),aarch64)
     # The small code model is PC-relative (±4 GiB), so it works in the higher
@@ -235,7 +244,6 @@ ifeq ($(ARCH),aarch64)
         -Wl,-m,aarch64elf
     override TCH_TARGET_MACRO := __aarch64__
     override THINLTO_ARCH := -mllvm -mcpu=generic
-    override POSIX_CFLAGS := -march=armv8-a
 endif
 ifeq ($(ARCH),riscv64)
     # Compilers reject this instruction set with control flow protection on.
@@ -333,53 +341,44 @@ override THINLTO_FLAGS := \
     --thinlto-cache-dir=obj-$(ARCH)/thinlto-cache \
     --thinlto-cache-policy=cache_size_bytes=1g:prune_interval=0s
 
-# The runtime, which every kernel has.
-override RUNTIME := ops jsstring object function builtins map exception symbol math regexp iterator number numparse jsmath global \
-    typedarray json promise async generator asyncgen gc tls bigint date random encoding
-override CFILES := $(patsubst %,../runtime/src/%.c,$(RUNTIME))
+# Use "find" to glob all *.c and *.S files of the runtime (runtime/src; its
+# platform layer on a host OS, runtime/host, is the compiler tests'), of the
+# platform layer (platform/, except the platform/ARCH/ directories, as those
+# are added in the next step) and of the compiler's runtime, which the
+# compiler may emit calls to.
+override SRCFILES := $(shell find -L runtime/src platform freestanding-lgrt/src -type f ! -path 'platform/*/*' 2>/dev/null | LC_ALL=C sort)
+# Add the architecture's own part of the platform layer (arch.h, cpu.h): on
+# aarch64 its exceptions, MMU and the devices the platform's C drives itself
+# (the GIC, the RTC), found in the device tree, as the console's UART and
+# fw_cfg are (PLATFORM_FDT, generic C); loongarch64's the same, with the
+# EIOINTC instead of the GIC.
+override SRCFILES += $(shell find -L platform/$(ARCH) -type f 2>/dev/null | LC_ALL=C sort)
 
-# The platform layer: what any architecture builds, and platform/ARCH/'s own
-# part (arch.h, cpu.h): on aarch64 its exceptions, MMU and the devices the
-# platform's C drives itself (the GIC, the RTC), found in the device tree, as
-# the console's UART and fw_cfg are (PLATFORM_FDT, generic C); loongarch64's
-# the same, with the EIOINTC instead of the GIC. ENTRY is aarch64's and
-# loongarch64's entries, which the kernel for Limine shares (EL2's setup and
-# page tables; the boot area) with the Image, whose header IMAGE is.
-override PLATFORM := boot bootinfo limine_boot fdt fdt_memmap libc fb font machine hw user agent workers wad images sounds
-override PLATFORM_FDT := serial uart_8250 uart_pl011 fw_cfg
-override ASFILES :=
-override ENTRY :=
-ifeq ($(ARCH),x86_64)
-    override PLATFORM += $(addprefix x86_64/,boot fpu irq hw machine user)
-    override ASFILES := platform/x86_64/user_entry.S
-endif
-ifeq ($(ARCH),aarch64)
-    override PLATFORM += $(PLATFORM_FDT) $(addprefix aarch64/,exceptions hw machine mmu limine user gic gicv2 gicv3 rtc)
-    override ASFILES := $(addprefix platform/aarch64/,vectors.S user_entry.S)
-    override ENTRY := platform/aarch64/entry.S platform/aarch64/linux_boot.c platform/aarch64/qcom_fb.c
-endif
-ifeq ($(ARCH),loongarch64)
-    override PLATFORM += $(PLATFORM_FDT) $(addprefix loongarch64/,exceptions hw machine mmu limine user eiointc)
-    override ASFILES := platform/loongarch64/vectors.S
-    override ENTRY := platform/loongarch64/entry.S platform/loongarch64/linux_boot.c
-endif
-override CFILES += $(patsubst %,platform/%.c,$(PLATFORM))
-override IMAGE := platform/$(ARCH)/image.S
+# Of those, some aren't in every kernel, or come first in it: the fonts
+# (FONTDATA), which test kernels don't draw; the C of the devices a device
+# tree has (PLATFORM_FDT), aarch64's and loongarch64's only; ENTRY,
+# aarch64's and loongarch64's entries, which the kernel for Limine shares
+# (EL2's setup and page tables; the boot area) with the Image, first in
+# every link; and IMAGE, the Image's header. The rest (BASE) is in every
+# kernel.
+override FONTDATA := platform/fontdata.c
+override PLATFORM_FDT := $(addprefix platform/,fw_cfg.c serial.c uart_8250.c uart_pl011.c)
+override ENTRY := $(filter $(addprefix platform/$(ARCH)/,entry.S linux_boot.c qcom_fb.c),$(SRCFILES))
+override IMAGE := $(filter platform/$(ARCH)/image.S,$(SRCFILES))
+override BASE := $(filter-out $(FONTDATA) $(ENTRY) $(IMAGE) $(if $(filter aarch64 loongarch64,$(ARCH)),,$(PLATFORM_FDT)),$(SRCFILES))
 
-# The compiler's runtime, which the compiler may emit calls to.
-override CFILES += freestanding-lgrt/src/freestanding-lgrt.c
-
-# Object files, named after their sources, the runtime's by its path from
-# the repository's root, as the rest are from here.
-override obj = $(addprefix obj-$(ARCH)/,$(patsubst ../%,%,$(addsuffix .o,$(1))))
-override RUNTIME_OBJ := $(call obj,$(CFILES) $(ASFILES))
+# Object files, named after their sources: what every kernel has (the
+# runtime and the platform layer), ENTRY's, and the Image's header and
+# ENTRY's.
+override obj = $(addprefix obj-$(ARCH)/,$(addsuffix .o,$(1)))
+override BASE_OBJ := $(call obj,$(filter %.c %.S,$(BASE)))
 override ENTRY_OBJ := $(call obj,$(ENTRY))
 override IMAGE_OBJ := $(call obj,$(IMAGE)) $(ENTRY_OBJ)
 
-# The kernel proper: the runtime, the fonts' data (platform/fontdata.c) and
-# the panic screen's glyphs (panicfont.c, below), which test cases' kernels
-# don't draw, and the compiled TypeScript.
-override OBJ := $(RUNTIME_OBJ) $(call obj,platform/fontdata.c) obj-$(ARCH)/panicfont.c.o obj-$(ARCH)/main.o
+# The kernel proper: what every kernel has, the fonts and the panic screen's
+# glyphs (panicfont.c, below), which test kernels don't draw, and the
+# compiled TypeScript.
+override OBJ := $(BASE_OBJ) $(call obj,$(FONTDATA)) obj-$(ARCH)/panicfont.c.o obj-$(ARCH)/main.o
 override HEADER_DEPS := $(patsubst %.o,%.d,$(filter %.c.o %.S.o,$(OBJ) $(IMAGE_OBJ)))
 
 # The linker scripts: ARCH.lds for Limine, image.lds for the Image, which lay
@@ -387,15 +386,15 @@ override HEADER_DEPS := $(patsubst %.o,%.d,$(filter %.c.o %.S.o,$(OBJ) $(IMAGE_O
 # share their boot area (boot-area.lds).
 override LDS := $(addprefix linker-scripts/,$(ARCH).lds image.lds sections.lds boot-area.lds)
 
-# The test cases.
-override CASES := $(patsubst ../tests/cases/%.js,%,$(wildcard ../tests/cases/*.js))
-
 # Default target. This must come first, before header dependencies.
 .PHONY: all
 all: bin-$(ARCH)/$(OUTPUT)
 
-# Include header dependencies.
+# Include header dependencies, for the goals that build (the host's tests
+# may run beside a make here that's writing them).
+ifneq ($(BUILD_GOALS),)
 -include $(HEADER_DEPS)
+endif
 
 # Each kind of file depends on records of the variables it is built with,
 # named after them, which the toolchain helper remakes when they change.
@@ -419,8 +418,9 @@ override PACKAGES_BUILT := ../packages/acpi.js/dist/index.js
 
 # What tsc makes of src/. From scratch: a deleted source's old .js would
 # otherwise stay and still be bundled (apps/minesweeper.js shadowed
-# apps/minesweeper/index.js).
-override JS := obj-$(ARCH)/js
+# apps/minesweeper/index.js). The same for every architecture (__JSOS_ARCH__
+# is esbuild's to define), so the functions' names, which hot.txt lists, are.
+override JS := obj-js
 $(JS)/main.js: $(shell find src -name '*.ts' -o -name '*.tsx') tsconfig.json $(PACKAGES_BUILT)
 	rm -rf $(JS)
 	node_modules/.bin/tsc -p . --outDir $(JS)
@@ -537,11 +537,6 @@ obj-$(ARCH)/platform/x86_64/irq.c.o obj-$(ARCH)/platform/x86_64/user.c.o obj-$(A
 obj-$(ARCH)/platform/aarch64/user.c.o obj-$(ARCH)/platform/agent.c.o: override CFLAGS += -mgeneral-regs-only
 endif
 
-# Compilation rules for the runtime's *.c files.
-obj-$(ARCH)/runtime/%.c.o: ../runtime/%.c GNUmakefile obj-$(ARCH)/CC obj-$(ARCH)/CFLAGS obj-$(ARCH)/CPPFLAGS
-	mkdir -p "$(dir $@)"
-	$(CC) $(CFLAGS) $(CPPFLAGS) -c $< -o $@
-
 # Compilation rules for *.c files.
 obj-$(ARCH)/%.c.o: %.c GNUmakefile obj-$(ARCH)/CC obj-$(ARCH)/CFLAGS obj-$(ARCH)/CPPFLAGS
 	mkdir -p "$(dir $@)"
@@ -617,68 +612,31 @@ bin-$(ARCH)/Image: bin-$(ARCH)/$(OUTPUT)-image GNUmakefile obj-$(ARCH)/OBJCOPY
 	$(OBJCOPY) -O binary $< $@
 endif
 
-# Test cases: each is a whole program importing only jsos:intrinsics, so it
-# skips tsc and esbuild.
-.PHONY: cases
-cases: $(CASES:%=bin-$(ARCH)/cases/%)
-
-obj-$(ARCH)/cases/%.ll: ../tests/cases/%.js $(JSOSC) GNUmakefile
-	mkdir -p "$(dir $@)"
-	$(JSOSC) --arch $(ARCH) $< -o $@
-
-obj-$(ARCH)/cases/%.ll.o: obj-$(ARCH)/cases/%.ll GNUmakefile obj-$(ARCH)/CC obj-$(ARCH)/CFLAGS
-	$(CC) $(CFLAGS) -Wno-override-module -c -x ir $< -o $@
-
-$(CASES:%=bin-$(ARCH)/cases/%): bin-$(ARCH)/cases/%: obj-$(ARCH)/cases/%.ll.o $(RUNTIME_OBJ) $(ENTRY_OBJ) $(LINK_DEPS)
-	$(call link,$(ARCH).lds,$(ENTRY_OBJ) $(RUNTIME_OBJ) $<)
-
-# tests/posix: its programs, for programs' half of the CPU, and main.ts,
-# which has them in it.
-override POSIX_PROGRAMS := $(patsubst ../tests/posix/programs/%.c,%,$(wildcard ../tests/posix/programs/*.c))
-obj-$(ARCH)/posix/%.bin: ../tests/posix/programs/%.c ../tests/posix/sys.h $(wildcard ../ports/abi/tsos/*.h ../ports/abi/sys/*.h) GNUmakefile obj-$(ARCH)/CC
-	mkdir -p "$(dir $@)"
-	$(CC) $(POSIX_CFLAGS) -O2 -ffreestanding -fno-stack-protector -fno-pic -nostdlib -static -fuse-ld=lld \
-		-Wall -Wno-unused-function -o $@ $<
-
-obj-$(ARCH)/posix/programs.ts: $(POSIX_PROGRAMS:%=obj-$(ARCH)/posix/%.bin)
-	{ $(foreach p,$(POSIX_PROGRAMS),echo 'import $(p) from "./$(p).bin";';) echo 'export const programs: Record<string, Uint8Array> = { $(POSIX_PROGRAMS:%=%,) };'; } > $@
-
-obj-$(ARCH)/posix/main.js: obj-$(ARCH)/posix/programs.ts $(wildcard ../tests/posix/*.ts) $(shell find src -name '*.ts') package-lock.json
-	node_modules/.bin/esbuild ../tests/posix/main.ts --bundle --format=esm --platform=neutral --external:jsos:intrinsics --target=es2022 \
-		--loader:.bin=binary --alias:programs=./obj-$(ARCH)/posix/programs.ts --define:__JSOS_ARCH__='"$(ARCH)"' \
-		--main-fields=module,main --log-level=warning --outfile=$@
-
-obj-$(ARCH)/posix/main.ll: obj-$(ARCH)/posix/main.js $(JSOSC) GNUmakefile
-	$(JSOSC) --arch $(ARCH) $< -o $@
-
-obj-$(ARCH)/posix/main.ll.o: obj-$(ARCH)/posix/main.ll GNUmakefile obj-$(ARCH)/CC obj-$(ARCH)/CFLAGS
-	$(CC) $(CFLAGS) -Wno-override-module -c -x ir $< -o $@
-
-# On x86-64 a kernel for Limine; elsewhere an Image, which QEMU boots itself.
-.PHONY: posix
-ifeq ($(ARCH),x86_64)
-posix: bin-$(ARCH)/posix/$(OUTPUT)
-
-bin-$(ARCH)/posix/$(OUTPUT): obj-$(ARCH)/posix/main.ll.o $(RUNTIME_OBJ) $(ENTRY_OBJ) $(LINK_DEPS)
-	$(call link,$(ARCH).lds,$(ENTRY_OBJ) $(RUNTIME_OBJ) $<)
-else
-posix: bin-$(ARCH)/posix/Image
-
-bin-$(ARCH)/posix/$(OUTPUT)-image: obj-$(ARCH)/posix/main.ll.o $(RUNTIME_OBJ) $(IMAGE_OBJ) $(LINK_DEPS)
-	$(call link,image.lds,$(IMAGE_OBJ) $(RUNTIME_OBJ) $<)
-
-bin-$(ARCH)/posix/Image: bin-$(ARCH)/posix/$(OUTPUT)-image GNUmakefile obj-$(ARCH)/OBJCOPY
-	$(OBJCOPY) -O binary $< $@
-endif
+# tests/GNUmakefile's goals, made by one make there, as two at once would
+# race; `make tests` is the test kernels. They're given what they're made
+# of, by their paths from there: the toolchain and its flags, jsosc, and the
+# objects made here (what every kernel has, ENTRY's, which comes first, and
+# the Image's header with it). The host's tests need none of it.
+override TEST_GOALS := $(or $(filter $(TEST_KERNEL_GOALS) $(TEST_HOST_GOALS),$(MAKECMDGOALS)),$(TEST_KERNEL_GOALS))
+override TEST_KERNELS := $(filter $(TEST_KERNEL_GOALS),$(TEST_GOALS))
+.PHONY: tests $(TEST_KERNEL_GOALS) $(TEST_HOST_GOALS)
+$(TEST_KERNEL_GOALS) $(TEST_HOST_GOALS): tests
+	@:
+tests: $(if $(TEST_KERNELS),$(JSOSC) $(ENTRY_OBJ) $(BASE_OBJ) $(if $(filter posix,$(TEST_KERNELS)),$(IMAGE_OBJ)) $(LINK_DEPS))
+	$(MAKE) -C tests $(TEST_GOALS) ARCH=$(ARCH) $(if $(TEST_KERNELS),CC='$(CC)' CFLAGS='$(CFLAGS)' LDFLAGS='$(LDFLAGS)' \
+		OBJCOPY='$(OBJCOPY)' JSOSC='$(abspath $(JSOSC))' BASE_OBJ='$(addprefix ../,$(BASE_OBJ))' \
+		ENTRY_OBJ='$(addprefix ../,$(ENTRY_OBJ))' IMAGE_OBJ='$(addprefix ../,$(IMAGE_OBJ))')
 
 # Remove object files and the final executables.
 .PHONY: clean
 clean:
+	$(MAKE) -C tests clean
 	rm -rf bin-$(ARCH) obj-$(ARCH)
 
 # Remove everything built and generated including downloaded dependencies.
 .PHONY: distclean
 distclean:
+	$(MAKE) -C tests distclean
 	rm -rf bin-* obj-* .deps-obtained .cache compile_commands.json freestanding-c-hdrs freestanding-lgrt gmake-toolchain-helper limine-protocol \
 		../packages/acpi.js/dist
 

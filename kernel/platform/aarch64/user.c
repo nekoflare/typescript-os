@@ -8,7 +8,7 @@
 //
 // Built with -mgeneral-regs-only, as what stops a program comes by way of it.
 #include <stdint.h>
-#include "../../../runtime/src/platform.h"
+#include "../../runtime/src/platform.h"
 #include "../agent.h"
 #include "../arch.h"
 #include "../bootinfo.h"

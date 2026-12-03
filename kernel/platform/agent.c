@@ -32,11 +32,11 @@
 // with the interrupted agent's FP/SIMD registers live until they're saved.
 #include <memory.h>
 #include "agent.h"
-#include "../../runtime/src/builtins.h"
-#include "../../runtime/src/exception.h"
-#include "../../runtime/src/gc.h"
-#include "../../runtime/src/jsstring.h"
-#include "../../runtime/src/platform.h"
+#include "../runtime/src/builtins.h"
+#include "../runtime/src/exception.h"
+#include "../runtime/src/gc.h"
+#include "../runtime/src/jsstring.h"
+#include "../runtime/src/platform.h"
 #include "arch.h"
 #include "bootinfo.h"
 #include "cpu.h"

@@ -3,7 +3,7 @@
 #define JSOS_HW_H
 
 #include <stdint.h>
-#include "../../runtime/src/value.h"
+#include "../runtime/src/value.h"
 
 // Before anything maps physical memory: the direct map's offset (jsos_boot.hhdm).
 void jsos_hw_init(uint64_t hhdm_offset);

@@ -8,7 +8,7 @@
 // be so at the end. Some cases whose plans (or refusals) are printed, then
 // random wants from several users.
 //
-//   node tools/pwrtest.mjs [SEED] [ROUNDS]     (from kernel/)
+//   node tests/pwrtest.mjs [SEED] [ROUNDS]     (from kernel/)
 import esbuild from "esbuild";
 import fs from "fs";
 import os from "os";

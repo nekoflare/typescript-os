@@ -1,4 +1,4 @@
-//! `jsos_handler` is laid out twice: by runtime/src/exception.h, per
+//! `jsos_handler` is laid out twice: by kernel/runtime/src/exception.h, per
 //! architecture, and by jsosc for each `--arch` (src/arch.rs). For each
 //! architecture, the size clang gives the struct must be the size of the
 //! handler jsosc allocates for a `try`, and `prev` must be its last word.
@@ -16,7 +16,7 @@ fn scratch(name: &str) -> std::path::PathBuf {
 
 /// sizeof(jsos_handler) / 8 and offsetof(prev) / 8 for `arch`, from clang.
 fn c_layout(arch: &str) -> (usize, usize) {
-    let runtime = Path::new(env!("CARGO_MANIFEST_DIR")).join("../runtime/src");
+    let runtime = Path::new(env!("CARGO_MANIFEST_DIR")).join("../kernel/runtime/src");
     let src = scratch(&format!("{arch}.c"));
     std::fs::write(
         &src,

@@ -1,7 +1,7 @@
-//! The POSIX kernel (kernel/src/posix) and programs: `tests/posix/main.ts` is
-//! a kernel of its own (`make posix`) that runs
-//! `tests/posix/programs/*.c` (by clang, without a libc) in user mode, and
-//! what they print must match `tests/posix/expected`. In QEMU: x86-64 with
+//! The POSIX kernel (kernel/src/posix) and programs: `kernel/tests/posix/main.ts`
+//! is a kernel of its own (`make posix`) that runs
+//! `kernel/tests/posix/programs/*.c` (by clang, without a libc) in user mode,
+//! and what they print must match `kernel/tests/posix/expected`. In QEMU: x86-64 with
 //! KVM, x86-64 as an AMD CPU (emulated), where a program's `sysenter` is an
 //! invalid instruction the kernel takes for a call, and aarch64 (emulated).
 //!
@@ -23,7 +23,7 @@ fn run(cmd: &mut Command) {
 fn check(serial: &Path, log: &str) {
     let Ok(printed) = std::fs::read_to_string(serial) else { panic!("no {} (make said:\n{log})", serial.display()) };
     let printed = printed.replace('\r', "");
-    let expected = std::fs::read_to_string(repo_root().join("tests/posix/expected")).unwrap_or_default();
+    let expected = std::fs::read_to_string(repo_root().join("kernel/tests/posix/expected")).unwrap_or_default();
     assert!(printed == expected, "{} has:\n{printed}--- expected:\n{expected}", serial.display());
 }
 

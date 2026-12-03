@@ -3,7 +3,7 @@
 // desktop, then apps' artwork (images/ie/: Internet Explorer 5.5's own
 // bitmaps). The order is src/image.ts's IMAGE_FILES, then ART_FILES.
 #include <stdint.h>
-#include "../../runtime/src/object.h"
+#include "../runtime/src/object.h"
 
 #define IMAGE_FILES(X)                                                                                 \
   X(czapek, "czapek.png") X(qwinci, "qwinci.jpg") X(catflare, "catflare.gif") X(mintsuki, "mintsuki.webp") \

@@ -2,7 +2,7 @@
 // its programs are x86-64's and aarch64's (DESIGN.md), so the CPU says it
 // can't run them, and nothing asks for the rest.
 #include <stdint.h>
-#include "../../../runtime/src/platform.h"
+#include "../../runtime/src/platform.h"
 #include "../user.h"
 
 uint32_t jsos_arch_user_init(void) { return 0; }

@@ -1,7 +1,7 @@
 // Writes runtime/src/casemap.h, the runtime's Unicode case mapping tables,
 // from node's own toLowerCase and toUpperCase (V8's, which is right: node is
 // the oracle), code point by code point, and its \p{Cased} and
-// \p{Case_Ignorable} for the final sigma. Run from the repository's root:
+// \p{Case_Ignorable} for the final sigma. Run from kernel/:
 //   node runtime/tools/casemap.mjs
 import { writeFileSync } from "node:fs";
 
@@ -16,7 +16,11 @@ function ranges(simple) {
     // A run a code point apart, or two apart (upper and lower case alternating) where those between map nowhere.
     const run = (stride) => {
       let n = 1;
-      while (simple.get(lo + n * stride) === lo + n * stride + delta && (stride === 1 || !simple.has(lo + n * stride - 1))) n++;
+      while (
+        simple.get(lo + n * stride) === lo + n * stride + delta &&
+        (stride === 1 || !simple.has(lo + n * stride - 1))
+      )
+        n++;
       return n;
     };
     const one = run(1);
@@ -24,7 +28,9 @@ function ranges(simple) {
     const [len, stride] = two > one ? [two, 2] : [one, 1];
     out.push({ lo, len, stride, delta });
     // The next one not in this run (runs of stride 2 skip nothing that maps).
-    const covered = new Set(Array.from({ length: len }, (_, k) => lo + k * stride));
+    const covered = new Set(
+      Array.from({ length: len }, (_, k) => lo + k * stride),
+    );
     while (i < cps.length && covered.has(cps[i])) i++;
   }
   return out;
@@ -41,8 +47,11 @@ function table(map) {
     const cps = [...m];
     if (cps.length === 1) simple.set(c, m.codePointAt(0));
     else {
-      const units = [...m].flatMap((p) => [...Array(p.length).keys()].map((k) => p.charCodeAt(k)));
-      if (units.length > 3) throw new Error(`U+${c.toString(16)} maps to ${units.length} units`);
+      const units = [...m].flatMap((p) =>
+        [...Array(p.length).keys()].map((k) => p.charCodeAt(k)),
+      );
+      if (units.length > 3)
+        throw new Error(`U+${c.toString(16)} maps to ${units.length} units`);
       special.push({ c, units });
     }
   }
@@ -67,9 +76,19 @@ const cased = property(/^\p{Cased}$/u);
 const ignorable = property(/^\p{Case_Ignorable}$/u);
 
 const hex = (n) => "0x" + n.toString(16).toUpperCase();
-const rangeRows = (t) => t.ranges.map((r) => `  {${hex(r.lo)}, ${r.len}, ${r.stride}, ${r.delta}},`).join("\n");
-const specialRows = (t) => t.special.map((s) => `  {${hex(s.c)}, ${s.units.length}, {${s.units.map(hex).join(", ")}}},`).join("\n");
-const propRows = (p) => p.map(([a, b]) => `  {${hex(a)}, ${hex(b)}},`).join("\n");
+const rangeRows = (t) =>
+  t.ranges
+    .map((r) => `  {${hex(r.lo)}, ${r.len}, ${r.stride}, ${r.delta}},`)
+    .join("\n");
+const specialRows = (t) =>
+  t.special
+    .map(
+      (s) =>
+        `  {${hex(s.c)}, ${s.units.length}, {${s.units.map(hex).join(", ")}}},`,
+    )
+    .join("\n");
+const propRows = (p) =>
+  p.map(([a, b]) => `  {${hex(a)}, ${hex(b)}},`).join("\n");
 
 writeFileSync(
   "runtime/src/casemap.h",
@@ -116,4 +135,6 @@ ${propRows(ignorable)}
 };
 `,
 );
-console.log(`lower: ${lower.ranges.length} runs, ${lower.special.length} specials; upper: ${upper.ranges.length} runs, ${upper.special.length} specials; cased ${cased.length}, case-ignorable ${ignorable.length} runs`);
+console.log(
+  `lower: ${lower.ranges.length} runs, ${lower.special.length} specials; upper: ${upper.ranges.length} runs, ${upper.special.length} specials; cased ${cased.length}, case-ignorable ${ignorable.length} runs`,
+);

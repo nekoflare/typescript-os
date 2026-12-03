@@ -6,7 +6,7 @@
 // loongarch64 (unaligned is fine there too: UAL, on cached memory).
 #include <stddef.h>
 #include <memory.h>
-#include "../../runtime/src/platform.h"
+#include "../runtime/src/platform.h"
 #include "agent.h"
 #include "libc.h"
 

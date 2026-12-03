@@ -20,7 +20,7 @@
 // one on the USB 3 port, each with its own ports, whose status is laid out
 // differently: a link state instead of suspend, power one bit up, a warm
 // reset (BH_PORT_RESET) for a link that's stuck. QEMU has only a full speed
-// hub (usb-hub); tools/usbtest.mjs has high speed and SuperSpeed ones.
+// hub (usb-hub); tests/usbtest.mjs has high speed and SuperSpeed ones.
 import { print } from "jsos:intrinsics";
 import type { Driver, DriverInstance } from "@/hw/device";
 import { sleep } from "@/hw/wait";

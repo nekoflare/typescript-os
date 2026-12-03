@@ -16,7 +16,7 @@ in one place, with the structures: `kernel/src/posix/abi.ts`, which the kernel
 uses as it is. `node tools/abi.mjs` in `kernel/` makes `ports/abi/` from it: the
 headers glibc is built with and installs (`bits/`, `sys/`, `tsos/`, and
 `arch-syscall.h`, with the calls' numbers), and `tsos/abi.h`, nearly everything
-at once for programs without a libc (`tests/posix/`). Changing anything there
+at once for programs without a libc (`kernel/tests/posix/`). Changing anything there
 needs glibc rebuilt and, if it's a constant or a structure, everything else
 (`jinx revbump glibc`).
 

@@ -48,7 +48,7 @@ impl ModuleBuilder {
         name
     }
 
-    /// Intern a JS string constant: a static string cell (runtime/src/jsstring.c)
+    /// Intern a JS string constant: a static string cell (kernel/runtime/src/jsstring.c)
     /// holding these UTF-16 code units. Returns its global name. Writable:
     /// the runtime may flag it as the interned string for its contents.
     ///
@@ -81,7 +81,7 @@ impl ModuleBuilder {
         name
     }
 
-    /// A BigInt constant: a static cell (runtime/src/bigint.h) of this
+    /// A BigInt constant: a static cell (kernel/runtime/src/bigint.h) of this
     /// magnitude (32-bit limbs, least significant first, no zero on top).
     /// BigInts are compared by value, so each module may have its own.
     pub fn js_bigint(&mut self, limbs: &[u32]) -> String {

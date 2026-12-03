@@ -1,5 +1,5 @@
 // Flexbox layout (src/flexbox/) on the host, against what Yoga made of the
-// same trees: tools/flextest.txt has random scripts of what ../layout.ts
+// same trees: flextest.txt has random scripts of what src/layout.ts
 // does (new nodes, styles, children inserted and removed, text dirtied,
 // nodes freed, layouts at a size), with what Yoga 3.2.2 printed after each
 // layout, built to compute in float32 as its source says (no multiply and
@@ -7,7 +7,7 @@
 // each node's flags and layout. The engine has to print the same, to the
 // bit.
 //
-//   node tools/flextest.mjs [CASE]     (from kernel/; CASE: just that one, all it prints shown)
+//   node tests/flextest.mjs [CASE]     (from kernel/; CASE: just that one, all it prints shown)
 //
 // The fixture's lines are operations on nodes numbered by the script, with
 // what Yoga printed after a C or R as "> " lines:

@@ -3,10 +3,10 @@
 // that is TypeScript: the page tables, what comes of calls and faults, and
 // whose turn it is.
 #include <stdint.h>
-#include "../../runtime/src/jsstring.h"
-#include "../../runtime/src/object.h"
-#include "../../runtime/src/platform.h"
-#include "../../runtime/src/value.h"
+#include "../runtime/src/jsstring.h"
+#include "../runtime/src/object.h"
+#include "../runtime/src/platform.h"
+#include "../runtime/src/value.h"
 #include "agent.h"
 #include "arch.h"
 #include "bootinfo.h"

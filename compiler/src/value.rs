@@ -1,4 +1,4 @@
-//! NaN-boxed value constants. Keep in sync with runtime/src/value.h.
+//! NaN-boxed value constants. Keep in sync with kernel/runtime/src/value.h.
 
 pub const TAG_SPECIAL: u64 = 0xFFF9 << 48;
 
@@ -21,10 +21,10 @@ pub fn imm(bits: u64) -> String {
     (bits as i64).to_string()
 }
 
-/// Cell header (runtime/src/gc.h): `{ u16 kind, u16 flags, u32 count }`.
+/// Cell header (kernel/runtime/src/gc.h): `{ u16 kind, u16 flags, u32 count }`.
 pub const CELL_STR8: u16 = 3;
 pub const CELL_STR16: u16 = 4;
-/// A BigInt (runtime/src/bigint.h): `{ u32 neg, u32 len, [len x u32] limbs }`.
+/// A BigInt (kernel/runtime/src/bigint.h): `{ u32 neg, u32 len, [len x u32] limbs }`.
 pub const CELL_BIGINT: u16 = 8;
 /// A cell in the program image rather than the GC heap.
 pub const CELL_STATIC: u16 = 1;

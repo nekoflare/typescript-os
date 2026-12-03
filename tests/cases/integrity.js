@@ -1,5 +1,5 @@
 // Object.preventExtensions/seal/freeze and their tests, Object.hasOwn,
-// Number.isSafeInteger, DataView's BigInt methods (runtime/src/object.c,
+// Number.isSafeInteger, DataView's BigInt methods (kernel/runtime/src/object.c,
 // builtins.c, typedarray.c).
 import { print as line } from "jsos:intrinsics";
 

@@ -10,10 +10,10 @@
 // 64-bit registers are read and written as 32-bit halves (no BigInt yet).
 #include <stddef.h>
 #include <stdint.h>
-#include "../../runtime/src/jsstring.h"
-#include "../../runtime/src/object.h"
-#include "../../runtime/src/platform.h"
-#include "../../runtime/src/value.h"
+#include "../runtime/src/jsstring.h"
+#include "../runtime/src/object.h"
+#include "../runtime/src/platform.h"
+#include "../runtime/src/value.h"
 #include "agent.h"
 #include "arch.h"
 #include "bootinfo.h"

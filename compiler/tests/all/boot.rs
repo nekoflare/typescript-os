@@ -2,7 +2,7 @@
 //! [`kernel_run`], with the top-level GNUmakefile):
 //!
 //! - `kernel_boots`: the kernel proper (`make test`), whose serial output
-//!   must match `kernel/test.expected`;
+//!   must match `kernel/tests/session.expected`;
 //! - `cases_in_kernel`: every `tests/cases/*.js` built as a kernel of its own
 //!   (`make cases`), whose serial output must be what the host run of the
 //!   case prints (`<name>.expected`), followed by `jsos trap: MESSAGE` for a

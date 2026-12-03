@@ -1,7 +1,7 @@
 // Devices: a disk (257 sectors of 512 bytes), memory's, a pseudo-terminal's master, and
 // sound; and filesystems mounted, on the disk and elsewhere. (It's started by root.)
 #include "../sys.h"
-#include "../../../ports/abi/sys/ioccom.h"
+#include "../../../../ports/abi/sys/ioccom.h"
 
 #define SECTOR 512
 #define SIZE (257 * SECTOR)

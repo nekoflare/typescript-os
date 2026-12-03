@@ -51,7 +51,7 @@ pub struct Names<'f> {
     pub call: &'f dyn Fn(&IdentifierReference) -> Option<usize>,
 }
 
-/// The typed array constructors, by `jsos_ta_kind` (runtime/src/object.h).
+/// The typed array constructors, by `jsos_ta_kind` (kernel/runtime/src/object.h).
 pub const TA_NAMES: &[&str] = &[
     "Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array",
     "Float32Array", "Float64Array",

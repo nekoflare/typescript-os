@@ -2,9 +2,10 @@
 """Live kernel profiler for JSOS in QEMU (make run-profile).
 
 Runs QEMU (the command after "--"), samples its threads with perf events (the
-kernel interface behind `perf kvm`), attributes guest samples to jsos.elf
-symbols, and serves a web app with the results while the VM runs. Where
-jsos.elf has debug information (jsosc -g), symbols are shown by the names
+kernel interface behind `perf kvm`), attributes guest samples to the kernel's
+symbols (--elf: kernel/bin-ARCH/jsos), and serves a web app with the results
+while the VM runs. Where it has debug information (jsosc -g; jsos.debug beside
+it, which it names), symbols are shown by the names
 and places it gives them (Mixer.fill, src/aud/mixer.ts:339), and hot
 instructions by the source lines they came from.
 
@@ -18,8 +19,8 @@ Two perf events are recorded on the QEMU process:
             kernel) and device emulation (QEMU user code).
 Halted vCPUs produce no samples; that time is idle.
 
-  kprof.py --elf jsos.elf [--port N] [--period N] -- qemu ...
-  kprof.py --load profile.json.gz [--elf jsos.elf] [--port N]
+  kprof.py --elf jsos [--port N] [--period N] -- qemu ...
+  kprof.py --load profile.json.gz [--elf jsos] [--port N]
 """
 
 import argparse
@@ -44,7 +45,7 @@ COARSE = 50                     # fine buckets per coarse (1 s) rollup
 # Symbol-table ids of the pseudo symbols; real symbols follow them.
 PSEUDO = [
     ("[guest user]", "user"),
-    ("[guest kernel: outside jsos.elf]", "kernel"),
+    ("[guest kernel: outside the ELF]", "kernel"),
     ("[guest kernel: low address (firmware/boot)]", "kernel"),
     ("[guest, NMI skid]", "skid"),
     ("[host: KVM exits]", "host"),
@@ -700,7 +701,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             hits.sort(reverse=True)
             return {"sym": sym, "addresses": [[f"{ip:#x}", n] for n, ip in hits[:40]]}
         if not p.syms.elf or not os.path.exists(p.syms.elf):
-            return {"error": "jsos.elf not available"}
+            return {"error": "the kernel's ELF is not available"}
         start, end = info["addr"], info["addr"] + info["size"]
         lines = self.annotate_cache.get(sym)
         if lines is None:

@@ -1,5 +1,5 @@
-# kernel/src/font's fixtures (tools/fonttest.mjs). What kb_text_shape and
-# stb_truetype (platform/font.c) made of text, and the glyphs of
+# kernel/src/font's fixtures (tests/fonttest.mjs). What kb_text_shape and
+# stb_truetype (once platform/font.c's) made of text, and the glyphs of
 # src/font/raster.ts:
 #   info FONT SIZE -> face drawn baseline line-height pixel
 #   case SIZE RTL FONT:TEXT... -> rtl width   (TEXT in hex UTF-16 code units; RTL -1: from the text)

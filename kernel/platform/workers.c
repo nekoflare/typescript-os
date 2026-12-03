@@ -1,9 +1,9 @@
 // Agents, for TypeScript (src/globals.ts: Worker, postMessage, the event
 // loop): spawning, ending, messages, waiting. The scheduling is agent.c's.
 #include <memory.h>
-#include "../../runtime/src/builtins.h"
-#include "../../runtime/src/jsstring.h"
-#include "../../runtime/src/object.h"
+#include "../runtime/src/builtins.h"
+#include "../runtime/src/jsstring.h"
+#include "../runtime/src/object.h"
 #include "agent.h"
 #include "libc.h"
 #include "machine.h"

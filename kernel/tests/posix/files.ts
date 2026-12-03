@@ -3,21 +3,28 @@
 // where something isn't there yet, and calls made again after that, have to add up to
 // the same as if everything were.
 import { print } from "jsos:intrinsics";
-import { digest, parse, verify } from "../../kernel/src/shacrypt";
-import { BlockCache, BlockFile, VnodeCache } from "../../kernel/src/fs/block";
-import type { Extent } from "../../kernel/src/fs/block";
-import { startFiles } from "../../kernel/src/fs/boot";
-import { diskNumber } from "../../kernel/src/fs/devices";
-import { registerDriver } from "../../kernel/src/fs/driver";
-import type { BlockDevice } from "../../kernel/src/fs/driver";
-import { codeOf, fail } from "../../kernel/src/fs/errors";
-import type { Frames } from "../../kernel/src/fs/frames";
-import { join, toBytes, toText } from "../../kernel/src/fs/names";
-import { OPEN_CREATE, OPEN_TRUNCATE, unpack } from "../../kernel/src/fs/protocol";
-import { perform } from "../../kernel/src/fs/server";
-import type { Client, FileServer } from "../../kernel/src/fs/server";
-import { Directory, FileSystem, ROOT, S_IFDIR, S_IFREG, Wait } from "../../kernel/src/fs/vnode";
-import type { Credentials, Entry, New, Vnode } from "../../kernel/src/fs/vnode";
+import { digest, parse, verify } from "../../src/shacrypt";
+import { BlockCache, BlockFile, VnodeCache } from "../../src/fs/block";
+import type { Extent } from "../../src/fs/block";
+import { startFiles } from "../../src/fs/boot";
+import { diskNumber } from "../../src/fs/devices";
+import { registerDriver } from "../../src/fs/driver";
+import type { BlockDevice } from "../../src/fs/driver";
+import { codeOf, fail } from "../../src/fs/errors";
+import type { Frames } from "../../src/fs/frames";
+import { join, toBytes, toText } from "../../src/fs/names";
+import { OPEN_CREATE, OPEN_TRUNCATE, unpack } from "../../src/fs/protocol";
+import { perform } from "../../src/fs/server";
+import type { Client, FileServer } from "../../src/fs/server";
+import {
+  Directory,
+  FileSystem,
+  ROOT,
+  S_IFDIR,
+  S_IFREG,
+  Wait,
+} from "../../src/fs/vnode";
+import type { Credentials, Entry, New, Vnode } from "../../src/fs/vnode";
 
 // ------------------------------------------------------------ a disk, and a filesystem on it
 //
@@ -63,7 +70,13 @@ class SlotFile extends BlockFile {
     readonly index: number,
   ) {
     const e = slot.entry(index);
-    super(slot, slot.cache.device, S_IFREG | e.getUint32(16, true), e.getUint32(20, true), e.getUint32(20, true));
+    super(
+      slot,
+      slot.cache.device,
+      S_IFREG | e.getUint32(16, true),
+      e.getUint32(20, true),
+      e.getUint32(20, true),
+    );
   }
   override get ino(): number {
     return this.index + 2;
@@ -74,7 +87,11 @@ class SlotFile extends BlockFile {
   protected extents(pos: number, length: number): Extent[] {
     // (In pieces, as if they were somewhere else each.)
     const out: Extent[] = [];
-    for (let i = 0; i < length; i += 3 * BLOCK) out.push({ at: (1 + this.index * FILE_BLOCKS) * BLOCK + pos + i, length: Math.min(3 * BLOCK, length - i) });
+    for (let i = 0; i < length; i += 3 * BLOCK)
+      out.push({
+        at: (1 + this.index * FILE_BLOCKS) * BLOCK + pos + i,
+        length: Math.min(3 * BLOCK, length - i),
+      });
     return out;
   }
   protected allocate(_first: number, _count: number, size: number): void {
@@ -107,7 +124,11 @@ class SlotRoot extends Directory {
     const out: { name: string; index: number }[] = [];
     for (let i = 0; i < BLOCK / ENTRY; i++) {
       const e = b.subarray(i * ENTRY, (i + 1) * ENTRY);
-      if (e[28] !== 0) out.push({ name: String.fromCharCode(...e.subarray(0, 16)).replace(/\0+$/, ""), index: i });
+      if (e[28] !== 0)
+        out.push({
+          name: String.fromCharCode(...e.subarray(0, 16)).replace(/\0+$/, ""),
+          index: i,
+        });
     }
     return out;
   }
@@ -119,7 +140,10 @@ class SlotRoot extends Directory {
     return e === undefined ? undefined : this.vnode(e.index);
   }
   list(): Entry[] {
-    return this.entries().map((e) => ({ name: e.name, node: this.vnode(e.index) }));
+    return this.entries().map((e) => ({
+      name: e.name,
+      node: this.vnode(e.index),
+    }));
   }
   isEmpty(): boolean {
     return this.entries().length === 0;
@@ -151,7 +175,13 @@ class SlotRoot extends Directory {
     this.put((node as SlotFile).index, "");
     node.nlink--;
   }
-  move(_name: string, node: Vnode, _to: Directory, toName: string, old: Vnode | undefined): void {
+  move(
+    _name: string,
+    node: Vnode,
+    _to: Directory,
+    toName: string,
+    old: Vnode | undefined,
+  ): void {
     if (toName.length > 16) fail("ENAMETOOLONG");
     if (old !== undefined) this.unlink(toName, old);
     this.put((node as SlotFile).index, toName);
@@ -178,16 +208,26 @@ class SlotFs extends FileSystem {
     await this.cache.write();
   }
 }
-registerDriver({ name: "slotfs", mount: (device, _options, frames) => new SlotFs(device ?? fail("ENODEV"), frames) });
+registerDriver({
+  name: "slotfs",
+  mount: (device, _options, frames) =>
+    new SlotFs(device ?? fail("ENODEV"), frames),
+});
 
 // ------------------------------------------------------------ the test
 
 const USER: Credentials = { uid: 1000, gid: 1000, groups: [] };
-const bytes = (s: string): Uint8Array => Uint8Array.from(s, (c) => c.charCodeAt(0));
+const bytes = (s: string): Uint8Array =>
+  Uint8Array.from(s, (c) => c.charCodeAt(0));
 const text = (b: Uint8Array): string => String.fromCharCode(...b);
 
 /** A call, made again as often as it has to wait. */
-async function call(s: FileServer, c: Client, name: string, ...args: unknown[]): Promise<any> {
+async function call(
+  s: FileServer,
+  c: Client,
+  name: string,
+  ...args: unknown[]
+): Promise<any> {
   for (let tries = 0; ; tries++) {
     try {
       return await perform(s, c, name, args);
@@ -200,12 +240,33 @@ async function call(s: FileServer, c: Client, name: string, ...args: unknown[]):
 
 export async function filesTest(memory: Uint8Array): Promise<void> {
   const disk = new Disk();
-  const part: BlockDevice = { blockSize: BLOCK, blocks: 8, readOnly: true, read: (block, count) => disk.read(block, count), write: (block, data) => disk.write(block, data), flush: () => disk.flush() };
-  const s = await startFiles({ memory: () => memory, root: null, clock: () => 1000, device: (source) => (source === "disk0" ? disk : source === "disk0p1" ? part : null) });
+  const part: BlockDevice = {
+    blockSize: BLOCK,
+    blocks: 8,
+    readOnly: true,
+    read: (block, count) => disk.read(block, count),
+    write: (block, data) => disk.write(block, data),
+    flush: () => disk.flush(),
+  };
+  const s = await startFiles({
+    memory: () => memory,
+    root: null,
+    clock: () => 1000,
+    device: (source) =>
+      source === "disk0" ? disk : source === "disk0p1" ? part : null,
+  });
   const heard: string[] = [];
-  const c = s.connect(null, (n) => void heard.push(n.type === "watch" ? `watch ${n.key}` : `${n.type}`));
+  const c = s.connect(
+    null,
+    (n) => void heard.push(n.type === "watch" ? `watch ${n.key}` : `${n.type}`),
+  );
   const user = s.connect(USER, () => {});
-  const at = (name: string, path: string, who: Credentials, ...rest: unknown[]): Promise<any> => call(s, c, name, 0, 0, path, who, ...rest);
+  const at = (
+    name: string,
+    path: string,
+    who: Credentials,
+    ...rest: unknown[]
+  ): Promise<any> => call(s, c, name, 0, 0, path, who, ...rest);
   const error = async (p: Promise<unknown>): Promise<string> => {
     try {
       await p;
@@ -214,30 +275,57 @@ export async function filesTest(memory: Uint8Array): Promise<void> {
       return codeOf(e);
     }
   };
-  const load = async (path: string, who = ROOT): Promise<string> => text((await at("load", path, who, 0, 1 << 16)).data);
-  const names = async (path: string): Promise<string> => (await at("entries", path, ROOT)).names.sort().join(" ");
+  const load = async (path: string, who = ROOT): Promise<string> =>
+    text((await at("load", path, who, 0, 1 << 16)).data);
+  const names = async (path: string): Promise<string> =>
+    (await at("entries", path, ROOT)).names.sort().join(" ");
   print("--- files");
 
   // What's mounted.
-  print((await call(s, c, "mounted")).map((m: any) => `${m.path} ${m.type}`).join(", "));
+  print(
+    (await call(s, c, "mounted"))
+      .map((m: any) => `${m.path} ${m.type}`)
+      .join(", "),
+  );
   await at("mkdir", "/mnt", ROOT, 0o755);
-  print(`mount: ${await error(at("mount", "/mnt", USER, "slotfs", "disk0", {}))}, ${await error(at("mount", "/mnt", ROOT, "slotfs", "disk1", {}))}, ${await error(at("mount", "/mnt", ROOT, "nofs", "disk0", {}))}, ${await error(at("mount", "/mnt", ROOT, "slotfs", "disk0", {}))}`);
+  print(
+    `mount: ${await error(at("mount", "/mnt", USER, "slotfs", "disk0", {}))}, ${await error(at("mount", "/mnt", ROOT, "slotfs", "disk1", {}))}, ${await error(at("mount", "/mnt", ROOT, "nofs", "disk0", {}))}, ${await error(at("mount", "/mnt", ROOT, "slotfs", "disk0", {}))}`,
+  );
 
   // Files on the disk: written in pieces, read back, once in memory and once from the disk.
   const long = Array.from({ length: 700 }, (_, i) => `line ${i}`).join("\n");
-  for (let i = 0; i < long.length; i += 999) await at("save", "/mnt/long", ROOT, i, bytes(long.slice(i, i + 999)), OPEN_CREATE, 0o644);
+  for (let i = 0; i < long.length; i += 999)
+    await at(
+      "save",
+      "/mnt/long",
+      ROOT,
+      i,
+      bytes(long.slice(i, i + 999)),
+      OPEN_CREATE,
+      0o644,
+    );
   await at("save", "/mnt/note", ROOT, -1, bytes("one "), OPEN_CREATE, 0o600);
   await at("save", "/mnt/note", ROOT, -1, bytes("two"), 0, 0);
-  print(`${await names("/mnt")}: ${(await load("/mnt/long")) === long}, ${await load("/mnt/note")}`);
+  print(
+    `${await names("/mnt")}: ${(await load("/mnt/long")) === long}, ${await load("/mnt/note")}`,
+  );
   await call(s, c, "sync");
   print(`written: ${disk.writes > 0}, ${text(disk.data).includes("line 699")}`);
-  print(`too big: ${await error(at("save", "/mnt/long", ROOT, 8190, bytes("12345"), 0, 0))}, at ${unpack(await at("stat", "/mnt/long", ROOT, true)).size}`);
-  print(`busy: ${await error(at("open", "/mnt/note", ROOT, 1, 0))}, ${await error(at("umount", "/mnt", ROOT))}`);
+  print(
+    `too big: ${await error(at("save", "/mnt/long", ROOT, 8190, bytes("12345"), 0, 0))}, at ${unpack(await at("stat", "/mnt/long", ROOT, true)).size}`,
+  );
+  print(
+    `busy: ${await error(at("open", "/mnt/note", ROOT, 1, 0))}, ${await error(at("umount", "/mnt", ROOT))}`,
+  );
   const held = unpack(await at("stat", "/mnt/note", ROOT, true)).id;
   await call(s, c, "release", held, 1);
-  print(`umount: ${await error(at("umount", "/mnt", USER))}, ${await error(at("umount", "/mnt", ROOT))}, ${await names("/mnt")}.`);
+  print(
+    `umount: ${await error(at("umount", "/mnt", USER))}, ${await error(at("umount", "/mnt", ROOT))}, ${await names("/mnt")}.`,
+  );
   await at("mount", "/mnt", ROOT, "slotfs", "disk0", { ro: "" });
-  print(`read-only: ${(await load("/mnt/long")) === long}, ${await load("/mnt/note")}, ${await error(at("save", "/mnt/note", ROOT, 0, bytes("x"), 0, 0))}, ${await error(at("unlink", "/mnt/note", ROOT, false))}`);
+  print(
+    `read-only: ${(await load("/mnt/long")) === long}, ${await load("/mnt/note")}, ${await error(at("save", "/mnt/note", ROOT, 0, bytes("x"), 0, 0))}, ${await error(at("unlink", "/mnt/note", ROOT, false))}`,
+  );
   await at("umount", "/mnt", ROOT);
   await at("mount", "/mnt", ROOT, "slotfs", "disk0", {});
   disk.broken = true;
@@ -263,25 +351,51 @@ export async function filesTest(memory: Uint8Array): Promise<void> {
     s.frames.bytes(frames[0])[1] = 78; // N
     await call(s, c, "unmap", o.id);
     await call(s, c, "sync");
-    print(`unmapped: ${text(disk.data).includes("ONe two")}, ${s.frames.dirty}`);
+    print(
+      `unmapped: ${text(disk.data).includes("ONe two")}, ${s.frames.dirty}`,
+    );
     await call(s, c, "release", o.id, 1);
     const before = s.frames.available;
     const held = await call(s, c, "lend", 1 << 20, true);
-    print(`lent: ${held.length === before}, ${s.frames.available}; read and written all the same: ${await error(at("save", "/mnt/note", ROOT, 0, bytes("one"), 0, 0))}, ${await error(load("/mnt/note"))}`);
+    print(
+      `lent: ${held.length === before}, ${s.frames.available}; read and written all the same: ${await error(at("save", "/mnt/note", ROOT, 0, bytes("one"), 0, 0))}, ${await error(load("/mnt/note"))}`,
+    );
     await call(s, c, "give", held);
-    print(`given back: ${await load("/mnt/note")}, ${s.frames.available === before}`);
+    print(
+      `given back: ${await load("/mnt/note")}, ${s.frames.available === before}`,
+    );
   }
 
   // Names: renamed over, taken away, linked; across filesystems.
   await at("rename", "/mnt/note", ROOT, 0, "/mnt/long");
-  print(`renamed: ${await names("/mnt")}: ${await load("/mnt/long")}; ${await error(at("rename", "/mnt/long", ROOT, 0, "/tmp/long"))}, ${await error(at("link", "/mnt/long", ROOT, 0, "/mnt/again", false))}`);
-  print(`mounted on: ${await error(at("unlink", "/mnt", ROOT, true))}, ${await error(at("rename", "/mnt", ROOT, 0, "/mount"))}; ${await at("realpath", "/mnt/../mnt/./long", ROOT)}`);
+  print(
+    `renamed: ${await names("/mnt")}: ${await load("/mnt/long")}; ${await error(at("rename", "/mnt/long", ROOT, 0, "/tmp/long"))}, ${await error(at("link", "/mnt/long", ROOT, 0, "/mnt/again", false))}`,
+  );
+  print(
+    `mounted on: ${await error(at("unlink", "/mnt", ROOT, true))}, ${await error(at("rename", "/mnt", ROOT, 0, "/mount"))}; ${await at("realpath", "/mnt/../mnt/./long", ROOT)}`,
+  );
 
   // Whom it lets do what, and that a client that isn't trusted can't say it's somebody else.
   await at("save", "/tmp/secret", ROOT, 0, bytes("root's"), OPEN_CREATE, 0o600);
-  print(`permissions: ${await error(load("/tmp/secret", USER))}, ${await error(call(s, user, "load", 0, 0, "/tmp/secret", ROOT, 0, 10))}, ${await error(at("unlink", "/tmp/secret", USER, false))}, ${await error(call(s, user, "open", 0, 0, "/", ROOT, 1, 0))}`);
-  await call(s, user, "save", 0, 0, "/tmp/mine", ROOT, 0, bytes("user's"), OPEN_CREATE | OPEN_TRUNCATE, 0o640);
-  print(`whose: ${unpack(await at("stat", "/tmp/mine", ROOT, true)).uid}, ${await error(call(s, user, "chown", 0, 0, "/tmp/mine", ROOT, true, 0, -1))}, ${await error(call(s, user, "mount", 0, 0, "/tmp", ROOT, "tmpfs", "none", {}))}`);
+  print(
+    `permissions: ${await error(load("/tmp/secret", USER))}, ${await error(call(s, user, "load", 0, 0, "/tmp/secret", ROOT, 0, 10))}, ${await error(at("unlink", "/tmp/secret", USER, false))}, ${await error(call(s, user, "open", 0, 0, "/", ROOT, 1, 0))}`,
+  );
+  await call(
+    s,
+    user,
+    "save",
+    0,
+    0,
+    "/tmp/mine",
+    ROOT,
+    0,
+    bytes("user's"),
+    OPEN_CREATE | OPEN_TRUNCATE,
+    0o640,
+  );
+  print(
+    `whose: ${unpack(await at("stat", "/tmp/mine", ROOT, true)).uid}, ${await error(call(s, user, "chown", 0, 0, "/tmp/mine", ROOT, true, 0, -1))}, ${await error(call(s, user, "mount", 0, 0, "/tmp", ROOT, "tmpfs", "none", {}))}`,
+  );
 
   // Watching, and what has lost its last name while it's held.
   heard.length = 0;
@@ -295,7 +409,9 @@ export async function filesTest(memory: Uint8Array): Promise<void> {
   const o = unpack((await at("open", "/tmp/other", ROOT, 3, 0)).stat);
   const { frames } = await call(s, c, "pages", o.id, 0, 8, true);
   await call(s, user, "stat", 0, 0, "/tmp/other", ROOT, true);
-  print(`mapped: ${frames.length}, ${String.fromCharCode(s.frames.bytes(frames[0])[0])}; unlinked: ${(await at("unlink", "/tmp/other", ROOT, false)) === o.id}`);
+  print(
+    `mapped: ${frames.length}, ${String.fromCharCode(s.frames.bytes(frames[0])[0])}; unlinked: ${(await at("unlink", "/tmp/other", ROOT, false)) === o.id}`,
+  );
   await call(s, c, "release", o.id, 1);
   print(`its frame: ${s.frames.available === free}`);
   await call(s, c, "unmap", o.id);
@@ -303,7 +419,16 @@ export async function filesTest(memory: Uint8Array): Promise<void> {
 
   // The disk itself, as /dev has it, and a partition of it.
   {
-    const about = { sectorSize: BLOCK, readOnly: false, partId: "", partScheme: "", parted: false, description: "", removable: false, disk: "disk0" };
+    const about = {
+      sectorSize: BLOCK,
+      readOnly: false,
+      partId: "",
+      partScheme: "",
+      parted: false,
+      description: "",
+      removable: false,
+      disk: "disk0",
+    };
     const whole = { ...about, name: "disk0", sectors: disk.blocks };
     const part = { ...about, name: "disk0p1", sectors: 8, readOnly: true };
     const rewritten: string[] = [];
@@ -311,43 +436,70 @@ export async function filesTest(memory: Uint8Array): Promise<void> {
     disk.onWrite = () => s.devfs!.written("disk0", "disk0");
     s.setDisks([whole, part]);
     const dev = await names("/dev");
-    const open = async (path: string, flags: number): Promise<number> => unpack((await at("open", path, ROOT, flags, 0)).stat).id;
-    const close = async (id: number): Promise<void> => void (await call(s, c, "release", id, 1));
-    print(`disks: ${dev.includes("disk0 ")}, ${dev.includes("disk0p1")}; mounted: ${await error(open("/dev/disk0", 2))}, ${await error(open("/dev/disk0p1", 2))}`);
+    const open = async (path: string, flags: number): Promise<number> =>
+      unpack((await at("open", path, ROOT, flags, 0)).stat).id;
+    const close = async (id: number): Promise<void> =>
+      void (await call(s, c, "release", id, 1));
+    print(
+      `disks: ${dev.includes("disk0 ")}, ${dev.includes("disk0p1")}; mounted: ${await error(open("/dev/disk0", 2))}, ${await error(open("/dev/disk0p1", 2))}`,
+    );
     // (The first two names in the directory.)
-    const named = (b: Uint8Array): string => text(b.filter((_, i) => i % ENTRY < 6)).replaceAll("\0", ".");
-    const raw = async (): Promise<string> => named((await at("load", "/dev/disk0", ROOT, 0, 2 * ENTRY)).data);
+    const named = (b: Uint8Array): string =>
+      text(b.filter((_, i) => i % ENTRY < 6)).replaceAll("\0", ".");
+    const raw = async (): Promise<string> =>
+      named((await at("load", "/dev/disk0", ROOT, 0, 2 * ENTRY)).data);
     const before = await raw();
     await at("rename", "/mnt/long", ROOT, 0, "/mnt/LONG");
     await call(s, c, "sync");
     print(`written where it's mounted: ${before}, ${await raw()}`);
     await at("umount", "/mnt", ROOT);
     const id = await open("/dev/disk0", 3);
-    print(`written: ${await error(at("mount", "/mnt", ROOT, "slotfs", "disk0", {}))}, ${await error(at("mount", "/mnt", ROOT, "slotfs", "disk0p1", {}))}; ${rewritten.length}`);
+    print(
+      `written: ${await error(at("mount", "/mnt", ROOT, "slotfs", "disk0", {}))}, ${await error(at("mount", "/mnt", ROOT, "slotfs", "disk0p1", {}))}; ${rewritten.length}`,
+    );
     await close(id);
     // (Nobody waits for it but who mounts it.)
     await at("save", "/dev/disk0", ROOT, 1, bytes("xx"), 0, 0);
-    print(`mounted then: ${await error(at("mount", "/mnt", ROOT, "slotfs", "disk0", {}))}, ${await names("/mnt")}; ${rewritten.length > 0}, ${named(disk.data.subarray(0, 2 * ENTRY))}`);
+    print(
+      `mounted then: ${await error(at("mount", "/mnt", ROOT, "slotfs", "disk0", {}))}, ${await names("/mnt")}; ${rewritten.length > 0}, ${named(disk.data.subarray(0, 2 * ENTRY))}`,
+    );
     await at("umount", "/mnt", ROOT);
-    print(`its end: ${await error(at("save", "/dev/disk0", ROOT, disk.blocks * BLOCK, bytes("x"), 0, 0))}, ${await error(at("truncate", "/dev/disk0", ROOT, 0))}`);
+    print(
+      `its end: ${await error(at("save", "/dev/disk0", ROOT, disk.blocks * BLOCK, bytes("x"), 0, 0))}, ${await error(at("truncate", "/dev/disk0", ROOT, 0))}`,
+    );
     disk.broken = true;
     await error(at("save", "/dev/disk0", ROOT, 0, bytes("Lo"), 0, 0));
     print(`broken: ${await error(call(s, c, "sync"))}`);
     disk.broken = false;
     const held = await open("/dev/disk0", 1);
     s.setDisks([part]);
-    print(`gone: ${await error(load("/dev/disk0"))}, ${await error(call(s, c, "read", held, 0, 10))}, ${(await names("/dev")).includes("disk0 ")}`);
+    print(
+      `gone: ${await error(load("/dev/disk0"))}, ${await error(call(s, c, "read", held, 0, 10))}, ${(await names("/dev")).includes("disk0 ")}`,
+    );
     await close(held);
     s.setDisks([whole, part]);
     print(`back: ${await raw()}`);
-    print(`memory: ${(await at("load", "/dev/zero", ROOT, 0, 5)).data.join("")}, ${(await at("load", "/dev/null", ROOT, 0, 5)).data.length}, ${await error(at("save", "/dev/full", ROOT, 0, bytes("x"), 0, 0))}, ${await error(at("save", "/dev/null", ROOT, 0, bytes("x"), 0, 0))}`);
+    print(
+      `memory: ${(await at("load", "/dev/zero", ROOT, 0, 5)).data.join("")}, ${(await at("load", "/dev/null", ROOT, 0, 5)).data.length}, ${await error(at("save", "/dev/full", ROOT, 0, bytes("x"), 0, 0))}, ${await error(at("save", "/dev/null", ROOT, 0, bytes("x"), 0, 0))}`,
+    );
   }
 
-  print(`names: ${toText(toBytes("naïve ☃ 😀")) === "naïve ☃ 😀"}, ${toBytes(toText("a\xff\xc3(")) === "a\xff\xc3("}, ${join("/a/b", "../c//./d")}`);
+  print(
+    `names: ${toText(toBytes("naïve ☃ 😀")) === "naïve ☃ 😀"}, ${toBytes(toText("a\xff\xc3(")) === "a\xff\xc3("}, ${join("/a/b", "../c//./d")}`,
+  );
 
   // Passwords, as `openssl passwd` has them.
-  const kept = ["$6$abcdefgh$bp46WUxDu2cphMRE0PvVJlqas2imuSq186YS793XKfmqn9XUEL17HECskUTZInaNigNndLLYc7A6yWBmFEFn3/", "$5$saltstring$5B8vYYiY.CVt1RlTTf8KbXBH3hsxY/GNooZaBBGWEc5"];
-  print(`passwords: ${await verify("hello", kept[0])}, ${await verify("hello ", kept[0])}, ${await verify("Hello world!", kept[1])}`);
-  print(`${await digest("we have a short salt string but not a short password", { wide: true, rounds: 1400, salt: "short" })}`);
-  print(`${JSON.stringify(parse("$6$rounds=10$roundstoolow$x"))}, ${parse("$1$salt$x")}, ${parse("")}`);
+  const kept = [
+    "$6$abcdefgh$bp46WUxDu2cphMRE0PvVJlqas2imuSq186YS793XKfmqn9XUEL17HECskUTZInaNigNndLLYc7A6yWBmFEFn3/",
+    "$5$saltstring$5B8vYYiY.CVt1RlTTf8KbXBH3hsxY/GNooZaBBGWEc5",
+  ];
+  print(
+    `passwords: ${await verify("hello", kept[0])}, ${await verify("hello ", kept[0])}, ${await verify("Hello world!", kept[1])}`,
+  );
+  print(
+    `${await digest("we have a short salt string but not a short password", { wide: true, rounds: 1400, salt: "short" })}`,
+  );
+  print(
+    `${JSON.stringify(parse("$6$rounds=10$roundstoolow$x"))}, ${parse("$1$salt$x")}, ${parse("")}`,
+  );
 }

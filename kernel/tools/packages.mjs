@@ -1,5 +1,5 @@
 // Lists the npm packages in the kernel, for the Packages app and `npm ls`:
-//   node tools/packages.mjs build/meta.json > build/packages.json
+//   node tools/packages.mjs obj-x86_64/meta.json > obj-x86_64/packages.json
 // "bundled" are the packages esbuild put in the kernel (from its metafile:
 // which files went in and how many bytes each left in the output); "build"
 // are the ones the build itself uses (devDependencies, from package-lock.json).
