@@ -1,0 +1,292 @@
+// CDC ACM, the Abstract Control Model (CDC PSTN 1.2): modems, and boards
+// and gadgets that speak USB themselves and show as a serial port. Its
+// function is two interfaces: the communications interface (class 02h,
+// subclass 02h), with an interrupt endpoint for notifications, which takes
+// the class requests; and the data interface (class 0Ah), with a bulk
+// endpoint each way, which the driver takes along with the first. Which one
+// that is, the communications interface's functional descriptors say: the
+// Call Management one's bDataInterface, else the Union one's first
+// subordinate (CDC 1.2 5.2.3.2, PSTN 1.2 5.3.1); without them, an
+// interface next to it (or itself, if it has the bulk endpoints). The data
+// interface's endpoints may be in an alternate setting of it.
+//
+// The requests are SET_LINE_CODING (PSTN 1.2 6.3.10),
+// SET_CONTROL_LINE_STATE (6.3.12) and SEND_BREAK (6.3.13, if its ACM
+// descriptor says it has it), and SET_COMM_FEATURE, to say the data is
+// multiplexed where call management goes over the data interface (6.3.1).
+// SerialState notifications (6.5.4) say what changes on the lines. The line
+// matters only to a device that drives a real one: a stall of the line or
+// the modem lines' request is taken as one that doesn't care. CTS is always
+// on: its flow control is the bus's.
+//
+// Some devices are known by their IDs (ACM_QUIRKS, and the acm.quirks= boot
+// option: "1004:6000:cmoverdata,..."), and some vendors' interfaces are
+// ACM's too. How the data interface is found, the quirks and the vendors'
+// interfaces are derived from FreeBSD's (BSD-2-Clause: ./NOTICES.md).
+import { print } from "jsos:intrinsics";
+import { claim } from "@/hw/device";
+import type { Driver, DriverInstance, Match } from "@/hw/device";
+import type { LineSettings } from "@/serial";
+import type { UsbDevice } from "./core";
+import type { Interface } from "./descriptors";
+import { UsbError, XFER_INTERRUPT } from "./hcd";
+import { quirksOf } from "./quirks";
+import {
+  BREAK_ON,
+  CLASS_INTERFACE_OUT,
+  SEND_BREAK,
+  SET_CONTROL_LINE_STATE,
+  SET_LINE_CODING,
+  UsbSerial,
+  controlLines,
+  endpointOf,
+  hasBulkPair,
+  lineCoding,
+  uartState,
+  type Chip,
+  type LineReport,
+} from "./usbserial";
+
+/** What's off about a CDC ACM device. */
+export type AcmQuirk =
+  /** It multiplexes call management over the data interface as it is: it isn't told to. */
+  | "cmoverdata"
+  /** Its Call Management descriptor names the wrong data interface: it's ignored. */
+  | "nocm";
+
+export const ACM_QUIRK_NAMES: readonly AcmQuirk[] = ["cmoverdata", "nocm"];
+
+export const ACM_QUIRKS: Readonly<Record<string, readonly AcmQuirk[]>> = {
+  "0870:0001:0100": ["cmoverdata"], // Metricom Ricochet GS
+  "0474:0701:0000": ["cmoverdata"], // Sanyo SCP-4900
+  "22b8:2822:0001": ["cmoverdata"], // Motorola T720c
+  "0734:4905:0100": ["cmoverdata"], // Eicon Diva 852
+  "0681:0034:0000": ["cmoverdata"], // Siemens ES75
+  "1004:6000": ["cmoverdata"], // Qualcomm CDMA MSM
+  "05c6:3196": ["cmoverdata"], // Qualcomm CDMA MSM
+  "106c:3711": ["cmoverdata"], // Curitel UM150
+  "106c:3714": ["cmoverdata"], // Curitel UM175
+  "1fe7:0100": ["cmoverdata"], // Vertex VW110L
+  "13ad:f019": ["nocm"], // Baltech smart card reader
+};
+
+const CLASS_CDC = 0x02;
+const SUBCLASS_ACM = 0x02;
+const CLASS_CDC_DATA = 0x0a;
+const CLASS_VENDOR = 0xff;
+// Functional descriptors (CDC 1.2 5.2.3): CS_INTERFACE, by subtype.
+const CS_INTERFACE = 0x24;
+const CALL_MANAGEMENT = 0x01;
+const ABSTRACT_CONTROL = 0x02;
+const UNION = 0x06;
+/** bmCapabilities: Call Management's, ACM's. */
+const CM_HANDLES = 0x01;
+const CM_OVER_DATA = 0x02;
+const ACM_COMM_FEATURE = 0x01;
+const ACM_BREAK = 0x04;
+// Requests and notifications (PSTN 1.2 6.3, 6.5).
+const SET_COMM_FEATURE = 0x02;
+const ABSTRACT_STATE = 0x01;
+const DATA_MULTIPLEXED = 0x0002;
+const SERIAL_STATE = 0x20;
+
+/** What it matches: ACM with no protocol or AT commands' (CDC 1.2 Table 5), some vendors' own interfaces, some devices whatever they say. */
+const MATCHES: Match[] = [
+  ...[0, 1, 2, 3, 4, 5, 6].map((protocol) => ({
+    usb: { class: CLASS_CDC, subclass: SUBCLASS_ACM, protocol },
+  })),
+  ...[
+    [0x02, 0x01],
+    [0x02, 0x02],
+    [0x02, 0x10],
+    [0x02, 0x12],
+    [0x02, 0x61],
+    [0x02, 0x62],
+    [0x0f, 0xff],
+  ].map(([subclass, protocol]) => ({
+    usb: { vendor: 0x12d1, class: CLASS_VENDOR, subclass, protocol }, // Huawei
+  })),
+  { usb: { vendor: 0x0482, product: 0x0203 } }, // Kyocera AH-K3001V
+  { usb: { vendor: 0x1199, product: 0x0218 } }, // Sierra MC5720
+  { usb: { vendor: 0x106c, product: 0x3701 } }, // Curitel PC5740
+  { usb: { vendor: 0x0416, product: 0x5011 } }, // Winbond's CDC
+];
+
+/** The interface's first functional descriptor of `subtype`, if it's at least `length` bytes. */
+function functional(
+  i: Interface,
+  subtype: number,
+  length: number,
+): Uint8Array | null {
+  const d = i.extra.find(
+    (x) => x.length >= 3 && x[1] === CS_INTERFACE && x[2] === subtype,
+  );
+  return d !== undefined && d.length >= length ? d : null;
+}
+
+/** The number of the data interface of communications interface `control`, or null. */
+function dataInterface(
+  usb: UsbDevice,
+  control: Interface,
+  quirks: Set<AcmQuirk>,
+): number | null {
+  const cm = quirks.has("nocm")
+    ? null
+    : functional(control, CALL_MANAGEMENT, 5);
+  if (cm !== null) return cm[4];
+  const union = functional(control, UNION, 5);
+  if (union !== null) return union[4];
+  if (hasBulkPair(control)) return control.number;
+  // The one after it, unless only the one before it is a CDC data interface.
+  const current = usb.interfaces();
+  const at = current.findIndex((i) => i.number === control.number);
+  const before = current[at - 1];
+  const after = current[at + 1];
+  const isData = (i: Interface | undefined): boolean =>
+    i !== undefined && i.class === CLASS_CDC_DATA && i.subclass === 0;
+  if (after !== undefined && (isData(after) || !isData(before)))
+    return after.number;
+  return before?.number ?? null;
+}
+
+class Acm implements Chip {
+  readonly name = "CDC ACM";
+
+  constructor(
+    private readonly usb: UsbDevice,
+    /** The communications interface, which the requests go to. */
+    private readonly control: number,
+    /** Call Management's and ACM's capabilities. */
+    private readonly cmCaps: number,
+    private readonly acmCaps: number,
+    private readonly quirks: Set<AcmQuirk>,
+    /** The data interface's setting to put it in, if it isn't in it. */
+    private readonly setting: Interface | null,
+  ) {}
+
+  private request(request: number, value: number, data?: Uint8Array) {
+    return this.usb.controlOut(
+      CLASS_INTERFACE_OUT,
+      request,
+      value,
+      this.control,
+      data,
+    );
+  }
+
+  async start(): Promise<void> {
+    if (this.setting !== null)
+      await this.usb.setInterface(this.setting.number, this.setting.alternate);
+    if (
+      !this.quirks.has("cmoverdata") &&
+      (this.cmCaps & CM_OVER_DATA) !== 0 &&
+      (this.acmCaps & ACM_COMM_FEATURE) !== 0
+    )
+      await this.request(
+        SET_COMM_FEATURE,
+        ABSTRACT_STATE,
+        Uint8Array.of(DATA_MULTIPLEXED & 0xff, DATA_MULTIPLEXED >> 8),
+      ).catch((e: unknown) => {
+        if (!(e instanceof UsbError) || e.status === "gone") throw e;
+      });
+  }
+
+  /** A request a device that drives no real line may refuse (a stall). */
+  private async lenient(request: number, value: number, data?: Uint8Array) {
+    try {
+      await this.request(request, value, data);
+    } catch (e) {
+      if (!(e instanceof UsbError) || e.status !== "stall") throw e;
+    }
+  }
+
+  async setLine(line: LineSettings): Promise<void> {
+    await this.lenient(SET_LINE_CODING, 0, lineCoding(line.rate, line));
+  }
+
+  async setModem(dtr: boolean, rts: boolean): Promise<void> {
+    await this.lenient(SET_CONTROL_LINE_STATE, controlLines(dtr, rts));
+  }
+
+  async setBreak(on: boolean): Promise<void> {
+    if ((this.acmCaps & ACM_BREAK) === 0)
+      throw new Error("it can't send a break");
+    await this.request(SEND_BREAK, on ? BREAK_ON : 0);
+  }
+
+  /** A notification: its 8-byte header, then for SerialState its UART state. */
+  notified(bytes: Uint8Array): LineReport | null {
+    if (bytes.length < 10 || bytes[1] !== SERIAL_STATE) return null;
+    return uartState(bytes[8], true);
+  }
+}
+
+const message = (e: unknown): string =>
+  e instanceof Error ? e.message : String(e);
+
+export const acmDriver: Driver = {
+  name: "cdc-acm",
+  matches: MATCHES,
+  probe(dev): DriverInstance | null {
+    const link = dev.usb;
+    if (link === null || link.interface === null) return null;
+    const { device: usb, interface: iface } = link;
+    const d = usb.descriptor;
+    if (d === null || iface.class === CLASS_CDC_DATA) return null;
+    const quirks = quirksOf(
+      ACM_QUIRKS,
+      ACM_QUIRK_NAMES,
+      "acm.quirks",
+      d.vendor,
+      d.product,
+      d.release,
+    );
+    const n = dataInterface(usb, iface, quirks);
+    if (n === null) return null;
+    // Its setting now, or the first with the endpoints.
+    const current = usb.interfaces().find((i) => i.number === n);
+    const data =
+      current !== undefined && hasBulkPair(current)
+        ? current
+        : usb.configuration?.interfaces.find(
+            (i) => i.number === n && hasBulkPair(i),
+          );
+    if (data === undefined) return null;
+    if (n !== iface.number) {
+      const node = usb.interfaceNode(n);
+      if (
+        node === null ||
+        !claim(node, acmDriver, { status: () => `${dev.name}'s data` })
+      )
+        return null;
+    }
+    // (Without a Call Management descriptor, call management is over the data interface.)
+    const cm = functional(iface, CALL_MANAGEMENT, 5);
+    const acm = functional(iface, ABSTRACT_CONTROL, 4);
+    const serial = new UsbSerial(
+      usb,
+      dev,
+      data,
+      new Acm(
+        usb,
+        iface.number,
+        cm === null ? CM_HANDLES | CM_OVER_DATA : cm[3],
+        acm === null ? 0 : acm[3],
+        quirks,
+        data === current ? null : data,
+      ),
+      "ttyACM",
+      endpointOf(iface, XFER_INTERRUPT, 0x80),
+    );
+    const ready = serial.start().catch((e: unknown) => {
+      serial.problem = `failed: ${message(e)}`;
+      dev.problem = `cdc-acm: ${message(e)}`;
+      print(`cdc-acm ${dev.name}: ${dev.problem}`);
+    });
+    return {
+      status: () => serial.status(),
+      remove: () => serial.stop(),
+      ready,
+    };
+  },
+};

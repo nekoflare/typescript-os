@@ -2,8 +2,8 @@
 // when a device first matches one: drivers that need each other share
 // one. Matched in this order (first come, as device.ts binds), after the
 // buses' (pcihost.ts), which are agent 0's. Those of devices a driver
-// finds (USB's hubs, HID, storage and network adapters, behind xHCI,
-// EHCI, UHCI and OHCI) are only the agent's (usb.ts).
+// finds (USB's hubs, HID, storage, network adapters and serial ports,
+// behind xHCI, EHCI, UHCI and OHCI) are only the agent's (usb.ts).
 import { Worker } from "@/globals";
 import { registerAgentDrivers } from "@/hw/agent";
 import { bochsDriver } from "@/hw/display/bochs";

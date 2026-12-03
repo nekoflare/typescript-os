@@ -836,11 +836,33 @@ export const TTY = {
   TIOCOUTQ: ior("t", 115, 4),
   TIOCSPGRP: iow("t", 118, 4),
   TIOCGPGRP: ior("t", 119, 4),
+  TIOCMGET: ior("t", 106, 4),
+  TIOCMBIC: iow("t", 107, 4),
+  TIOCMBIS: iow("t", 108, 4),
+  TIOCMSET: iow("t", 109, 4),
+  TIOCCDTR: io("t", 120),
+  TIOCSDTR: io("t", 121),
+  TIOCCBRK: io("t", 122),
+  TIOCSBRK: io("t", 123),
   FIOCLEX: io("f", 1),
   FIONCLEX: io("f", 2),
   FIONBIO: iow("f", 126, 4),
   FIONREAD: ior("f", 127, 4),
   SIOCATMARK: ior("s", 7, 4),
+} as const;
+/** A terminal's modem lines, as TIOCMGET and TIOCMSET have them (the BSDs'): what goes out (DTR, RTS) and what comes in. */
+export const TIOCM = {
+  TIOCM_LE: 0x001,
+  TIOCM_DTR: 0x002,
+  TIOCM_RTS: 0x004,
+  TIOCM_ST: 0x008,
+  TIOCM_SR: 0x010,
+  TIOCM_CTS: 0x020,
+  TIOCM_CAR: 0x040,
+  TIOCM_CD: 0x040,
+  TIOCM_RNG: 0x080,
+  TIOCM_RI: 0x080,
+  TIOCM_DSR: 0x100,
 } as const;
 /** Of disks (FreeBSD's <sys/disk.h>): the size of a sector, how many bytes there are, and what it keeps in a cache written. */
 export const DISK = {

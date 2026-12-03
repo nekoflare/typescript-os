@@ -455,7 +455,7 @@ ${defines(abi.TC)}`,
 );
 files.set(
   "bits/ioctls.h",
-  `/* Made by kernel/tools/abi.mjs from kernel/src/posix/abi.ts. */\n#ifndef _SYS_IOCTL_H\n# error "Never use <bits/ioctls.h> directly; include <sys/ioctl.h> instead."\n#endif\n\n#include <sys/ioccom.h>\n\n/* Of terminals and files. */\n${defines(abi.TTY, (n) => `0x${n.toString(16)}UL`)}\n#define TIOCINQ FIONREAD\n`,
+  `/* Made by kernel/tools/abi.mjs from kernel/src/posix/abi.ts. */\n#ifndef _SYS_IOCTL_H\n# error "Never use <bits/ioctls.h> directly; include <sys/ioctl.h> instead."\n#endif\n\n#include <sys/ioccom.h>\n\n/* Of terminals and files. */\n${defines(abi.TTY, (n) => `0x${n.toString(16)}UL`)}\n#define TIOCINQ FIONREAD\n\n/* A terminal's modem lines (TIOCMGET, TIOCMSET, TIOCMBIS and TIOCMBIC). */\n${defines(abi.TIOCM, octal)}\n`,
 );
 
 // What devices are asked, and mounting: as the BSDs have them.
@@ -657,7 +657,7 @@ union sigval {
 
 #include "calls.h"
 
-${[abi.ERRNO, abi.OPEN, abi.FD, abi.FCNTL, abi.LOCK, abi.AT, abi.ACCESS, abi.SEEK, abi.PROT, abi.MAP, abi.MS, abi.POLL, abi.SIGNAL, abi.SA, abi.SIG_HOW, abi.SS, abi.SI, abi.SI_CODES, abi.SIGEV, abi.WAIT, abi.ID_TYPE, abi.PRIO, abi.RLIMIT, abi.RUSAGE, abi.CLOCK, { TIMER_ABSTIME: abi.TIMER_ABSTIME }, abi.SOCKET, abi.SOCK_FLAGS, abi.MSG, { SOL_SOCKET: abi.SOL_SOCKET }, abi.SO, abi.IPPROTO, abi.IP, abi.TCP, { NCCS: abi.NCCS }, abi.CC, abi.IFLAG, abi.OFLAG, abi.CFLAG, abi.LFLAG, abi.TC, abi.MNT, abi.SYSARCH, abi.GDT_SEL].map((o) => defines(o)).join("\n\n")}
+${[abi.ERRNO, abi.OPEN, abi.FD, abi.FCNTL, abi.LOCK, abi.AT, abi.ACCESS, abi.SEEK, abi.PROT, abi.MAP, abi.MS, abi.POLL, abi.SIGNAL, abi.SA, abi.SIG_HOW, abi.SS, abi.SI, abi.SI_CODES, abi.SIGEV, abi.WAIT, abi.ID_TYPE, abi.PRIO, abi.RLIMIT, abi.RUSAGE, abi.CLOCK, { TIMER_ABSTIME: abi.TIMER_ABSTIME }, abi.SOCKET, abi.SOCK_FLAGS, abi.MSG, { SOL_SOCKET: abi.SOL_SOCKET }, abi.SO, abi.IPPROTO, abi.IP, abi.TCP, { NCCS: abi.NCCS }, abi.CC, abi.IFLAG, abi.OFLAG, abi.CFLAG, abi.LFLAG, abi.TC, abi.TIOCM, abi.MNT, abi.SYSARCH, abi.GDT_SEL].map((o) => defines(o)).join("\n\n")}
 
 ${[abi.IOC, abi.TTY, abi.DISK].map((o) => defines(o, (n) => `0x${n.toString(16)}UL`)).join("\n\n")}
 

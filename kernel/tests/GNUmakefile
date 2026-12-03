@@ -20,9 +20,10 @@
 #   make test-flex  flextest
 #                   each with its output in RESULTS/NAME.txt, shown if it
 #                   fails: the top level's make test runs them
-#   make usbtest    the USB core, hubs, HID and storage on the host, against
-#                   simulated devices (hubs of every speed, digitizers,
-#                   floppies on CBI, sticks that misbehave): V=1 prints all
+#   make usbtest    the USB core, hubs, HID, storage and serial ports on the
+#                   host, against simulated devices (hubs of every speed,
+#                   digitizers, floppies on CBI, sticks that misbehave,
+#                   serial converters and modems): V=1 prints all
 #   make fstest     the filesystem drivers on the host: random operations
 #                   against a model on FAT12, 16 and 32 and ext2 images,
 #                   fsck.fat or e2fsck after each (SEED=n OPS=n; needs

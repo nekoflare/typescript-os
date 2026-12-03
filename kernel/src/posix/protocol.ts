@@ -1,4 +1,5 @@
 // What the desktop's agent and the POSIX agent say to each other.
+import type { LineEvent, LineSettings, ModemStatus } from "@/serial";
 import type { FromWayland, ToWayland } from "@/wayland/messages";
 
 /** Whom programs run as. */
@@ -53,7 +54,8 @@ export type ToPosix =
     }
   | ToWayland
   | FromNet
-  | FromSound;
+  | FromSound
+  | FromSerial;
 
 export type FromPosix =
   | { type: "output"; id: number; data: Uint8Array }
@@ -66,7 +68,8 @@ export type FromPosix =
   | { type: "hostname"; name: string }
   | FromWayland
   | ToNet
-  | ToSound;
+  | ToSound
+  | ToSerial;
 
 // The network stack is the desktop's agent's (netservice.ts); the POSIX kernel
 // (network.ts) opens connections and ports there. Connections have numbers,
@@ -188,6 +191,48 @@ export type FromSound =
   | { type: "sound-drained"; id: number }
   /** There's nothing it could be heard on any more. */
   | { type: "sound-gone"; id: number };
+
+// Serial ports are the desktop's agent's, too (serialservice.ts): a terminal of the POSIX
+// kernel's (serial.ts) opens one by its name, with a number of its own for each time it's
+// opened. What comes is sent no faster than it's taken (as the port allows: src/serial.ts),
+// and the POSIX kernel writes no more than it's been told is gone, and SERIAL_UNSENT.
+
+/** What the POSIX kernel has written to a port that isn't gone yet, at most (bytes): as much as one of the port's writes may be. */
+export const SERIAL_UNSENT = 16384;
+
+export type ToSerial =
+  | {
+      type: "serial-open";
+      id: number;
+      name: string;
+      line: LineSettings;
+      dtr: boolean;
+      rts: boolean;
+    }
+  | { type: "serial-line"; id: number; line: LineSettings }
+  | { type: "serial-modem"; id: number; dtr: boolean; rts: boolean }
+  | { type: "serial-break"; id: number; on: boolean }
+  | { type: "serial-write"; id: number; data: Uint8Array }
+  /** So many bytes of what came were taken: more may come. */
+  | { type: "serial-taken"; id: number; bytes: number }
+  /** It's over once what was written is gone (or a while has gone by), its modem lines dropped first if it's to hang up. */
+  | { type: "serial-close"; id: number; hangUp: boolean };
+export type FromSerial =
+  | { type: "serial-ports"; names: string[] }
+  /** The modem lines that come in, as they are now, and what happened on the line. */
+  | {
+      type: "serial-status";
+      id: number;
+      status: ModemStatus;
+      events: LineEvent[];
+    }
+  | { type: "serial-data"; id: number; data: Uint8Array }
+  /** So many bytes of what was written are gone: more may be written. */
+  | { type: "serial-written"; id: number; bytes: number }
+  /** The line as it's set, where that isn't what was asked. */
+  | { type: "serial-line"; id: number; line: LineSettings }
+  /** It's gone, or couldn't be opened. */
+  | { type: "serial-gone"; id: number };
 
 /** A network interface; addresses are numbers (0: none). */
 export type NetIface = {

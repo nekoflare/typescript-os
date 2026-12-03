@@ -1,6 +1,7 @@
 // Terminals: the line discipline (termios, canonical input, echo, signals,
 // job control) and pseudo-terminals, whose master ends are files
 // (posix_openpt's) or the desktop's terminal windows (Kernel.openTerminal).
+// Serial ports are terminals too, whose master end is the port (serial.ts).
 import { CC, CFLAG, IFLAG, LFLAG, NCCS, OFLAG, TC, TERMIOS } from "./abi";
 import {
   EAGAIN,
@@ -33,7 +34,19 @@ import {
 } from "./vfs";
 import type { Inode } from "./vfs";
 
-const { ISTRIP, INLCR, IGNCR, ICRNL, IXON, IXANY, IMAXBEL, IUTF8 } = IFLAG;
+const {
+  IGNBRK,
+  BRKINT,
+  PARMRK,
+  ISTRIP,
+  INLCR,
+  IGNCR,
+  ICRNL,
+  IXON,
+  IXANY,
+  IMAXBEL,
+  IUTF8,
+} = IFLAG;
 const { OPOST, ONLCR, OCRNL, ONOCR, ONLRET } = OFLAG;
 const {
   ISIG,
@@ -145,6 +158,8 @@ export class Tty {
   /** The desktop's end, told when there's output. */
   onOutput: (() => void) | null = null;
   onClosed: (() => void) | null = null;
+  /** The node it's opened by, where that isn't one of /dev/pts (a serial port's: serial.ts). */
+  node: Inode | null = null;
 
   constructor(
     readonly kernel: Kernel,
@@ -161,6 +176,28 @@ export class Tty {
     if (this.foreground === 0) return;
     for (const p of this.kernel.group(this.foreground))
       p.signal({ signo: sig, code: 0 });
+  }
+
+  /** Input was taken (read, or flushed): there's room for more. */
+  protected roomMade(): void {
+    this.masterWrite.wake();
+  }
+
+  /**
+   * A break came (POSIX 11.2.2): ignored (IGNBRK); or an interrupt
+   * (BRKINT: input and output flushed, and SIGINT for the foreground); or
+   * read as a NUL (as FFh 00h 00h with PARMRK).
+   */
+  inputBreak(): void {
+    const { iflag } = this.termios;
+    if (iflag & IGNBRK) return;
+    if (iflag & BRKINT) {
+      this.flushInput();
+      this.flushOutput();
+      this.signal(SIG.INT);
+      return;
+    }
+    this.input(iflag & PARMRK ? Uint8Array.of(0xff, 0, 0) : Uint8Array.of(0));
   }
 
   /** How many bytes of input there's room for. (Lines count too: an end of file has no bytes.) */
@@ -347,7 +384,7 @@ export class Tty {
     this.ready.clear();
     this.lines = [];
     this.edit = [];
-    this.masterWrite.wake();
+    this.roomMade();
   }
   flushOutput(): void {
     this.output.clear();
@@ -455,7 +492,7 @@ export class Tty {
       this.ready.take(out.subarray(0, n));
       if (n === this.lines[0]) this.lines.shift();
       else this.lines[0] -= n;
-      this.masterWrite.wake();
+      this.roomMade();
       return n;
     }
     const min = cc[VMIN];
@@ -477,7 +514,7 @@ export class Tty {
       } else t.block([this.canRead]);
     }
     const n = this.ready.take(out);
-    this.masterWrite.wake();
+    this.roomMade();
     return n;
   }
 
@@ -569,6 +606,15 @@ export class Tty {
   drain(t: Thread): void {
     if (this.output.length > 0 && !this.hungUp) t.block([this.canWrite]);
   }
+  /** Its modem lines (TIOCM_*): a pseudo-terminal has none. */
+  modemLines(): number {
+    return fail(ENOTTY);
+  }
+  setModemLines(_lines: number): void {
+    fail(ENOTTY);
+  }
+  /** Starts sending a break, or stops: a pseudo-terminal has no line to send one on. */
+  sendBreak(_on: boolean): void {}
   setForeground(t: Thread, pgid: number): void {
     const p = t.proc;
     if (p.session.tty !== this || this.session !== p.session) fail(ENOTTY);
@@ -843,7 +889,7 @@ export function openControlling(
   ptys: Ptys,
 ): OpenFile {
   const tty = t?.proc.session.tty;
-  const node = tty ? ptys.node(tty) : undefined;
+  const node = tty ? (ptys.node(tty) ?? tty.node ?? undefined) : undefined;
   return tty && node !== undefined
     ? new SlaveOpen(node, flags, tty)
     : fail(ENXIO);

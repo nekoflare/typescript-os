@@ -188,6 +188,18 @@ smaller than `AT_MINSIGSTKSZ` (ENOMEM). An invalid instruction is SIGILL with IL
   converted. What's written and not played yet is half a second at the most. There
   are no mixer devices: volumes are Volume Control's, which shows each program that
   plays by its name.
+- the serial ports there are, as they come and go: `ttyACM0`, `ttyACM1` and so on for
+  CDC ACM's (modems, boards that speak USB themselves), `ttyUSB0` and so on for USB
+  converters' (FTDI, Prolific, WCH, Silicon Labs). They're terminals: termios sets the
+  line (the speed is `c_ospeed`; CSIZE, PARENB, PARODD, CSTOPB, CRTSCTS), and what the
+  port can't do is put back as it is (CRTSCTS where it has no RTS/CTS flow control). They
+  open at 9600 baud, 8N1, CLOCAL and HUPCL, DTR and RTS up; B0 drops DTR and RTS, and so
+  does the last close (HUPCL), once what was written is gone. `<sys/ioctl.h>` has the
+  BSDs' `TIOCMGET`, `TIOCMSET`, `TIOCMBIS` and `TIOCMBIC` (`TIOCM_DTR`, `TIOCM_RTS`,
+  `TIOCM_CTS`, `TIOCM_DSR`, `TIOCM_CAR`, `TIOCM_RNG`), `TIOCSDTR` and `TIOCCDTR`,
+  `TIOCSBRK` and `TIOCCBRK`; on a pseudo-terminal the modem lines' are ENOTTY, and a
+  break does nothing. A break that comes is as IGNBRK and BRKINT say. A port that's
+  unplugged hangs its terminal up.
 
 Sockets are AF_UNIX (streams, datagrams, sequenced packets) and AF_INET (TCP and
 UDP: no IPv6, raw sockets or multicast). 127.0.0.0/8 and the machine's own

@@ -41,7 +41,8 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 - The scheduler's timer on x86-64 is the local APIC's, one-shot (no TSC deadlines).
 - TypeScript never runs inside an interrupt, as the runtime isn't reentrant: the C entry records which it was, and handlers run from the event loop of the agent whose driver has the vector.
 - There is one tree of devices, whatever described them (ACPI, a device tree, PCI, USB), and no platform bus. Drivers match ACPI IDs, compatible strings, PCI or USB IDs and classes.
-- Each kind of device has a layer (`nic.ts`, `pcm.ts`, `disk.ts`, `hcd.ts`, `display.ts`) whose drivers know nothing of what's above it. In a driver's agent the layer passes what its drivers give it on to agent 0, by messages; memory both sides use as it changes (a sound ring) is shared.
+- Each kind of device has a layer (`nic.ts`, `pcm.ts`, `disk.ts`, `hcd.ts`, `display.ts`, `serial.ts`) whose drivers know nothing of what's above it. In a driver's agent the layer passes what its drivers give it on to agent 0, by messages; memory both sides use as it changes (a sound ring) is shared.
+- Serial ports are such a layer (`serial.ts`), whatever drives them (CDC ACM, USB converters): a port has its line (rate, data bits, parity, stop bits, RTS/CTS flow control), its modem lines (DTR and RTS out, CTS, DSR, DCD and RI in) and breaks, and data both ways. Whoever has it open is given no more than it has taken; what isn't read stays in the hardware.
 - Drivers use no BigInt: 64-bit registers are read as halves; addresses, sizes and block numbers are doubles, exact below 2^53.
 
 ## Clocks, rails and power
@@ -121,6 +122,7 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 - Numbers and structures are our own, the same on both architectures but for what registers there are. What's usual is followed as far as programs would otherwise break, or need patching, though POSIX allows it (the values of `SEEK_SET` and the like), and no further. All of it is in `kernel/src/posix/abi.ts`, which `ports/abi/` is made from (`node tools/abi.mjs`). `ports/ABI.md` describes them.
 - The POSIX kernel runs in an agent of its own, and needs of the machine only `Host`, so that it runs alone too, in a kernel with nothing else in it (`kernel/tests/posix/`). Files are the filesystem's, IP sockets the network stack's. What takes a disk is waited for by the thread it's for, and nobody else. Process 1 is the kernel's own.
 - Programs play sound through OSS 4's `/dev/dsp`, a device for each output. There are no mixer devices: mixing and volumes are the desktop's, where each program is a session.
+- Serial ports are terminals: `/dev/ttyACMn` for CDC ACM's, `/dev/ttyUSBn` for converters'. termios sets their line; their modem lines and breaks are the BSDs' ioctls (`TIOCMGET` and the like, `TIOCSBRK` and `TIOCCBRK`).
 - What comes from programs is checked before anything counts on it, everything they can make us keep is limited, and a part of it is kept for root (an eighth; a sixteenth of memory). A call the kernel fails at ends the process, not the kernel.
 - Where a program's things are is another place each time one starts. Writing to a file takes its set-ID bits; set-ID programs get `AT_SECURE`, and `/dev/null` for standard descriptors that aren't open.
 - For now: no mitigations against Spectre and its like.

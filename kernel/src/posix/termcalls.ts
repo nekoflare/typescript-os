@@ -1,5 +1,5 @@
 // System calls on terminals.
-import { TC, TERMIOS, TTY, WINSIZE } from "./abi";
+import { TC, TERMIOS, TIOCM, TTY, WINSIZE } from "./abi";
 import { fdFlags, fileOf, install, int, newFd, ulong } from "./calls";
 import { EINVAL, ENOTTY, ERANGE, fail } from "./errno";
 import type { Kernel, Thread } from "./process";
@@ -68,6 +68,33 @@ export function terminalControl(
       tty(t, fd);
       leave(t);
       return true;
+    case TTY.TIOCMGET:
+      d.setInt32(0, tty(t, fd).modemLines(), true);
+      return true;
+    case TTY.TIOCMSET:
+      tty(t, fd).setModemLines(d.getInt32(0, true));
+      return true;
+    case TTY.TIOCMBIS:
+    case TTY.TIOCMBIC:
+    case TTY.TIOCSDTR:
+    case TTY.TIOCCDTR: {
+      const x = tty(t, fd);
+      const lines =
+        request === TTY.TIOCSDTR || request === TTY.TIOCCDTR
+          ? TIOCM.TIOCM_DTR
+          : d.getInt32(0, true);
+      const was = x.modemLines();
+      x.setModemLines(
+        request === TTY.TIOCMBIS || request === TTY.TIOCSDTR
+          ? was | lines
+          : was & ~lines,
+      );
+      return true;
+    }
+    case TTY.TIOCSBRK:
+    case TTY.TIOCCBRK:
+      tty(t, fd).sendBreak(request === TTY.TIOCSBRK);
+      return true;
   }
   return false;
 }
@@ -135,7 +162,8 @@ export function terminalCalls(k: Kernel, ptys: Ptys): void {
     ttyname: (t, c) => {
       const f = fileOf(t, int(c, 0));
       const x = tty(t, int(c, 0));
-      if (isMaster(f) || ptys.node(x) === undefined) fail(ENOTTY);
+      if (isMaster(f) || (ptys.node(x) === undefined && x.node === null))
+        fail(ENOTTY);
       return putName(t, x.path, ulong(c, 1), ulong(c, 2));
     },
     posix_openpt: (t, c) => {

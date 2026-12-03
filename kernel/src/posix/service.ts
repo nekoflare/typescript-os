@@ -1,11 +1,20 @@
 // The desktop's side of the POSIX agent (agent.ts): terminals for the
-// windows that show them, and the network (netservice.ts).
+// windows that show them, the network (netservice.ts), sound
+// (soundservice.ts) and serial ports (serialservice.ts).
 import { print } from "jsos:intrinsics";
 import { attach, detach, filesAgent } from "@/fs/client";
 import { startFilesystem } from "@/fs/service";
 import { Worker } from "@/globals";
 import { NetService } from "./netservice";
-import type { FromPosix, ToNet, ToPosix, ToSound, User } from "./protocol";
+import type {
+  FromPosix,
+  ToNet,
+  ToPosix,
+  ToSerial,
+  ToSound,
+  User,
+} from "./protocol";
+import { SerialService } from "./serialservice";
 import { SoundService } from "./soundservice";
 import type { FromWayland, ToWayland } from "@/wayland/messages";
 
@@ -84,6 +93,7 @@ export function whenHostname(f: (name: string) => void): void {
 }
 const isWayland = (m: FromPosix): m is FromWayland => m.type.startsWith("wl-");
 const isSound = (m: FromPosix): m is ToSound => m.type.startsWith("sound-");
+const isSerial = (m: FromPosix): m is ToSerial => m.type.startsWith("serial-");
 
 function start(): void {
   if (worker !== null) return;
@@ -92,6 +102,7 @@ function start(): void {
   waiting = [];
   let net: NetService | null = null;
   let sound: SoundService | null = null;
+  let serial: SerialService | null = null;
   w.onmessage = (e: MessageEvent<FromPosix>) => {
     const m = e.data;
     if (m.type === "log") print(`posix: ${m.line}`);
@@ -102,6 +113,7 @@ function start(): void {
     else if (m.type === "exit") sessions.get(m.id)?.onExit(m.message);
     else if (isWayland(m)) wayland?.(m);
     else if (isSound(m)) sound?.receive(m);
+    else if (isSerial(m)) serial?.receive(m);
     else net?.receive(m as ToNet);
   };
   w.onerror = (e) => {
@@ -113,6 +125,7 @@ function start(): void {
     if (worker === w) worker = null;
     net?.stop();
     sound?.stop();
+    serial?.stop();
     const lost = [...sessions.values()];
     sessions.clear();
     for (const s of lost) s.onExit(`the POSIX kernel failed: ${e.message}`);
@@ -129,6 +142,7 @@ function start(): void {
     } satisfies ToPosix);
     net = new NetService((m) => w.postMessage(m));
     sound = new SoundService((m) => w.postMessage(m));
+    serial = new SerialService((m) => w.postMessage(m));
     if (desktop !== null) w.postMessage(desktop);
     if (keymap !== null) w.postMessage(keymap);
     if (loggedOn !== null) w.postMessage(loggedOn);

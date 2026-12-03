@@ -39,7 +39,8 @@ import { WaitQueue, keepReserve, stringOf } from "./vfs";
 import type { OpenFile } from "./vfs";
 import type { Inet } from "./inet";
 import type { Sound } from "./oss";
-import type { ToNet, ToSound } from "./protocol";
+import type { Serial } from "./serial";
+import type { ToNet, ToSerial, ToSound } from "./protocol";
 import type { Tty } from "./tty";
 
 /** What block() throws. */
@@ -528,6 +529,8 @@ export type Host = {
   network?: ((m: ToNet) => void) | undefined;
   /** Plays sound (what's said of it goes to Kernel.sound); without it there's none. */
   sound?: ((m: ToSound) => void) | undefined;
+  /** Asks something of serial ports (what's said of them goes to Kernel.serial); without it there are none. */
+  serial?: ((m: ToSerial) => void) | undefined;
   /** What the kernel's own objects take, and the most they should, in bytes; and what makes garbage go. */
   heap?: { used(): number; limit: number; collect(): void } | undefined;
   /** Runs a thread until something stops it, or that time comes (the clock's). */
@@ -626,6 +629,7 @@ export class Kernel {
   /** AF_INET's sockets, and what's known of the network. */
   inet!: Inet;
   sound!: Sound;
+  serial!: Serial;
   newQueue(): WaitQueue {
     return new WaitQueue();
   }

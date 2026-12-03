@@ -2,7 +2,8 @@
 // here: what QEMU can't be (high speed and SuperSpeed hubs, a TT per port,
 // over-currents, devices that fail to enumerate or draw too much, pens,
 // touchscreens and touchpads, media keys, USB floppy drives on CBI, the
-// storage devices quirks are for, CDs of a device's driver) and what it
+// storage devices quirks are for, CDs of a device's driver, serial
+// converters of every kind and CDC ACM's) and what it
 // won't do wrong (Bulk-Only devices that stall, lose their phase, stop
 // answering, say more came than did; units that don't answer or have to
 // be started; UAS commands that hang, or fail with their data still to
@@ -10,8 +11,8 @@
 // hands transfers to the simulated devices; a UHCI controller is simulated
 // besides, at its registers and its schedule in memory, for uhci.ts to
 // drive the same devices a packet at a time. The core (usb/core.ts), the hub,
-// HID and storage drivers, the device tree and the block layer are the
-// kernel's own, bundled by esbuild with jsos:intrinsics, hw/wait, hw/link,
+// HID, storage and serial drivers, the device tree, the block layer and the
+// serial layer are the kernel's own, bundled by esbuild with jsos:intrinsics, hw/wait, hw/link,
 // hw/input/inputdev and hw/acpi/events replaced by what's here. Time runs ten times
 // as fast as it says. The OHCI driver (usb/ohci.ts) runs at the end against
 // a simulated OHCI controller, which walks the driver's lists in memory.
@@ -138,6 +139,12 @@ const entry = `
   export { quirksOf } from "./src/usb/quirks";
   export { STORAGE_QUIRKS, STORAGE_QUIRK_NAMES } from "./src/usb/storagequirks";
   export { parseString, parseConfiguration } from "./src/usb/descriptors";
+  export { ftdiDriver, ftdiDivisor } from "./src/usb/ftdi";
+  export { pl2303Driver, pl2303Rate } from "./src/usb/pl2303";
+  export { ch34xDriver, ch34xRate } from "./src/usb/ch34x";
+  export { cp210xDriver } from "./src/usb/cp210x";
+  export { acmDriver } from "./src/usb/acm";
+  export { allSerialPorts, findSerial, SERIAL_WINDOW } from "./src/serial";
   export { cdcNetDriver, parseNtb, parseMac } from "./src/usb/cdcnet";
   export { rndisDriver, parsePackets } from "./src/usb/rndis";
   export { allNics, formatMac } from "./src/net/nic";
@@ -7442,6 +7449,667 @@ const keyEvents = () =>
     declined === null && waited,
   );
   T.pciFunctions = null;
+}
+
+// ---------------------------------------------------------------- serial ports
+
+/** A serial converter or modem: what it's asked (its vendor and class requests answered as `answer` says, refused where `refuse` does), what's written to it, and what it says (rx: on its bulk IN endpoint, status: on its interrupt one). */
+class SerialModel extends Model {
+  constructor(o) {
+    super(o);
+    this.rx = new Queue();
+    this.status = new Queue();
+    this.written = [];
+    this.reads = [];
+  }
+  async classRequest(s) {
+    if (this.o.refuse?.(s)) throw stall();
+    if (s.requestType & 0x80)
+      return (this.o.answer?.(s) ?? new Uint8Array(s.length)).slice(
+        0,
+        s.length,
+      );
+    return new Uint8Array(0);
+  }
+  async transfer(ep, data) {
+    if ((ep & 0x80) === 0) {
+      this.written.push(...data);
+      return data;
+    }
+    if (ep === this.o.intr) return this.status.take();
+    this.reads.push(data);
+    return this.rx.take();
+  }
+  /** Its vendor and class requests from the `from`th request on, as [bmRequestType, bRequest, wValue, wIndex] (and the data, if there was any). */
+  asked(from = 0) {
+    return this.requests
+      .slice(from)
+      .filter((r) => (r.requestType & 0x60) !== 0)
+      .map((r) =>
+        r.data?.length
+          ? [r.requestType, r.request, r.value, r.index, [...r.data]]
+          : [r.requestType, r.request, r.value, r.index],
+      );
+  }
+}
+const json = (x) => JSON.stringify(x);
+const ascii = (s) => [...s].map((c) => c.charCodeAt(0));
+const bulkPair = (i, o, mps) => [
+  { addr: i, type: 2, mps },
+  { addr: o, type: 2, mps },
+];
+/** Who has a port open: what came, the lines as last said, what happened. */
+function opener() {
+  const got = { bytes: [], status: null, events: [] };
+  got.consumer = {
+    data: (b) => void got.bytes.push(...b),
+    status: (s, e) => {
+      got.status = s;
+      got.events.push(...e);
+    },
+  };
+  return got;
+}
+const LINE_8N1 = (rate) => ({
+  rate,
+  dataBits: 8,
+  parity: "none",
+  stopBits: 1,
+  rtscts: false,
+});
+
+for (const d of [
+  k.ftdiDriver,
+  k.pl2303Driver,
+  k.ch34xDriver,
+  k.cp210xDriver,
+  k.acmDriver,
+])
+  k.registerDriver(d);
+
+// --- FTDI's divisors, against AN_120's (3, 4.3, 4.4).
+{
+  const an120 = [
+    [300, 0x2710],
+    [600, 0x1388],
+    [1200, 0x09c4],
+    [2400, 0x04e2],
+    [4800, 0x0271],
+    [9600, 0x4138],
+    [19200, 0x809c],
+    [38400, 0xc04e],
+    [57600, 0xc034], // 52.125, closer than the INF table's 52
+    [115200, 0x001a],
+    [230400, 0x000d],
+    [460800, 0x4006],
+    [921600, 0x8003],
+    [490000, 0xc006], // 6.125
+    [197000, 0x800f], // 15.25
+    [3000000, 0],
+    [2000000, 1],
+  ];
+  const wrong = an120.filter(([r, v]) => k.ftdiDivisor("FT232R", r) !== v);
+  check(
+    "FTDI's divisors are the closest (AN_120 3): its table's and examples' (490000, 197000), 3 and 2 MBaud as 0 and 1",
+    wrong.length === 0,
+    json(wrong.map(([r]) => [r, k.ftdiDivisor("FT232R", r)?.toString(16)])),
+  );
+  check(
+    "a hi-speed chip's fast rates divide 12 MHz (bit 17): 1200, 3 MBaud, 12 and 8 MBaud",
+    k.ftdiDivisor("FT2232H", 1200) === (0x2710 | 0x20000) &&
+      k.ftdiDivisor("FT2232H", 3000000) === (4 | 0x20000) &&
+      k.ftdiDivisor("FT2232H", 12000000) === 0x20000 &&
+      k.ftdiDivisor("FT2232H", 8000000) === (1 | 0x20000),
+  );
+  check(
+    "a rate no divisor comes within 3% of is refused (2.5 MBaud, 4 MBaud on an FT232R)",
+    k.ftdiDivisor("FT232R", 2500000) === null &&
+      k.ftdiDivisor("FT232R", 4000000) === null,
+  );
+  check(
+    "an FT232A has only 0, 1/8, 1/4 and 1/2: 3 MHz / 6.375 is 6.25 or 6.5 on it",
+    [0x8006, 0x4006].includes(k.ftdiDivisor("FT232A", 470588)),
+    k.ftdiDivisor("FT232A", 470588)?.toString(16),
+  );
+}
+
+// --- An FT232R: its requests, its packets' status, its data both ways, and what it may keep.
+{
+  const ftdi = new SerialModel({
+    vid: 0x0403,
+    pid: 0x6001,
+    release: 0x0600,
+    speed: "full",
+    product: "FT232R USB UART",
+    config: {
+      interfaces: [
+        {
+          number: 0,
+          cls: 0xff,
+          sub: 0xff,
+          proto: 0xff,
+          endpoints: bulkPair(0x81, 0x02, 64),
+        },
+      ],
+    },
+  });
+  hc.plug(3, ftdi);
+  await settled();
+  const port = k.findSerial("ttyUSB0");
+  check(
+    "an FT232R is a serial port, ttyUSB0",
+    port !== null &&
+      port.kind === "ttyUSB" &&
+      /FTDI FT232R/.test(port.describe()),
+    port?.describe() ?? T.log.slice(-4).join(" | "),
+  );
+  check(
+    "its latency timer set (16 ms) as it starts",
+    json(ftdi.asked()) === json([[0x40, 9, 16, 0]]),
+    json(ftdi.asked()),
+  );
+  const got = opener();
+  let at = ftdi.requests.length;
+  await port.open(LINE_8N1(115200), true, true, got.consumer);
+  check(
+    "opened: a reset, 115200 baud (26), 8N1, no flow control, DTR and RTS up",
+    json(ftdi.asked(at)) ===
+      json([
+        [0x40, 0, 0, 0],
+        [0x40, 3, 0x1a, 0],
+        [0x40, 4, 0x0008, 0],
+        [0x40, 2, 0, 0],
+        [0x40, 1, 0x0303, 0],
+      ]),
+    json(ftdi.asked(at)),
+  );
+  await until(() => ftdi.reads.length > 0);
+  check(
+    "reads ask for what 16 ms at the rate fills: 3 packets at 115200",
+    ftdi.reads[0] === 192,
+    json(ftdi.reads),
+  );
+  ftdi.rx.push(bytes(0x31, 0x60, ascii("hello")));
+  ftdi.rx.push(bytes(0x31, 0x10));
+  await until(() => got.events.includes("break"));
+  check(
+    "what comes loses its status bytes",
+    String.fromCharCode(...got.bytes) === "hello",
+    json(got.bytes),
+  );
+  check(
+    "which say the lines (CTS and DSR) and a break",
+    got.status?.cts === true &&
+      got.status?.dsr === true &&
+      got.status?.dcd === false &&
+      got.events.includes("break"),
+    json(got),
+  );
+  at = ftdi.requests.length;
+  const set = await port.setLine({
+    rate: 9600,
+    dataBits: 7,
+    parity: "even",
+    stopBits: 2,
+    rtscts: true,
+  });
+  await port.setModem(false, true);
+  await port.setBreak(true);
+  check(
+    "9600 baud 7E2 with RTS/CTS, DTR down, a break: their requests",
+    json(ftdi.asked(at)) ===
+      json([
+        [0x40, 3, 0x4138, 0],
+        [0x40, 4, 0x1207, 0],
+        [0x40, 2, 0, 0x0100],
+        [0x40, 1, 0x0302, 0],
+        [0x40, 4, 0x5207, 0],
+      ]) && set.rtscts === true,
+    json(ftdi.asked(at)),
+  );
+  const refused = await port.setLine({ ...LINE_8N1(9600), dataBits: 5 }).then(
+    () => null,
+    (e) => e,
+  );
+  check(
+    "5 data bits, which it hasn't, are refused, and the line stays as it was",
+    refused instanceof RangeError && port.line.dataBits === 7,
+    String(refused),
+  );
+  await port.setBreak(false);
+  await port.write(bytes(ascii("AT\r")));
+  check(
+    "what's written goes out",
+    String.fromCharCode(...ftdi.written) === "AT\r",
+  );
+  // What nobody takes stays in the chip, once the window is full: then it's read again as it's taken.
+  got.bytes.length = 0;
+  port.taken(5);
+  const packet = bytes(0x31, 0x60, new Array(62).fill(0x55));
+  for (let i = 0; i < 300; i++) ftdi.rx.push(packet);
+  await settled();
+  check(
+    "what isn't taken is at most the window; the rest isn't read",
+    got.bytes.length <= k.SERIAL_WINDOW &&
+      got.bytes.length > k.SERIAL_WINDOW - 200 &&
+      ftdi.rx.items.length > 0,
+    `${got.bytes.length} given, ${ftdi.rx.items.length} packets left`,
+  );
+  port.taken(got.bytes.length);
+  port.taken(k.SERIAL_WINDOW);
+  await until(() => ftdi.rx.items.length === 0);
+  check("as it's taken, the rest is read", ftdi.rx.items.length === 0);
+  await port.close();
+  const reads = ftdi.reads.length;
+  const given = got.bytes.length;
+  ftdi.rx.push(packet);
+  await settled();
+  check(
+    "closed, it reads no more",
+    ftdi.reads.length === reads && got.bytes.length === given,
+  );
+  hc.unplug(3);
+  await settled();
+  check("unplugged, its port is gone", k.allSerialPorts().length === 0);
+}
+
+// --- A two-port hi-speed chip whose first port is JTAG (a TI XDS100v2's): its second port's requests name it.
+{
+  const dual = new SerialModel({
+    vid: 0x0403,
+    pid: 0x6010,
+    release: 0x0700,
+    product: "XDS100V2 debug probe",
+    config: {
+      interfaces: [
+        { number: 0, cls: 0xff, endpoints: bulkPair(0x81, 0x02, 512) },
+        { number: 1, cls: 0xff, endpoints: bulkPair(0x83, 0x04, 512) },
+      ],
+    },
+  });
+  hc.plug(3, dual);
+  await settled();
+  const ports = k.allSerialPorts();
+  check(
+    "an XDS100's JTAG port is left alone, its second is a serial port",
+    ports.length === 1 &&
+      node("1-3:1.0")?.driver === null &&
+      node("1-3:1.1")?.driver?.name === "ftdi",
+    json(ports.map((p) => p.name)),
+  );
+  const at = dual.requests.length;
+  await ports[0]?.open(LINE_8N1(3000000), true, false, opener().consumer);
+  check(
+    "port B (wIndex 2): 3 MBaud of the 12 MHz clock, its top bits in wIndex's high byte",
+    json(dual.asked(at)) ===
+      json([
+        [0x40, 0, 0, 2],
+        [0x40, 3, 0x0004, 0x0202],
+        [0x40, 4, 0x0008, 2],
+        [0x40, 2, 0, 2],
+        [0x40, 1, 0x0301, 2],
+      ]),
+    json(dual.asked(at)),
+  );
+  hc.unplug(3);
+  await settled();
+}
+
+// --- PL2303s: an HX, and a G that looks like one.
+{
+  const pl = new SerialModel({
+    vid: 0x067b,
+    pid: 0x2303,
+    release: 0x0300,
+    speed: "full",
+    intr: 0x81,
+    config: {
+      interfaces: [
+        {
+          number: 0,
+          cls: 0xff,
+          endpoints: [
+            { addr: 0x81, type: 3, mps: 10, interval: 1 },
+            ...bulkPair(0x83, 0x02, 64),
+          ],
+        },
+      ],
+    },
+  });
+  hc.plug(3, pl);
+  await settled();
+  const port = k.findSerial("ttyUSB0");
+  check(
+    "a PL2303HX: asked the register a G refuses, then set up",
+    /PL2303HX/.test(port?.describe() ?? "") &&
+      json(pl.asked().slice(0, 2)) ===
+        json([
+          [0xc0, 1, 0x8080, 0],
+          [0xc0, 1, 0x8484, 0],
+        ]) &&
+      json(pl.asked().at(-1)) === json([0x40, 1, 2, 0x44]) &&
+      pl.asked().length === 12,
+    json(pl.asked()),
+  );
+  const got = opener();
+  let at = pl.requests.length;
+  await port.open(LINE_8N1(115200), true, true, got.consumer);
+  check(
+    "opened: its pipes reset, 115200 8N1 as CDC's line coding, no flow control, DTR and RTS",
+    json(pl.asked(at)) ===
+      json([
+        [0x40, 1, 8, 0],
+        [0x40, 1, 9, 0],
+        [0x21, 0x20, 0, 0, [0x00, 0xc2, 0x01, 0x00, 0, 0, 8]],
+        [0x40, 1, 0, 0],
+        [0x21, 0x22, 3, 0],
+      ]),
+    json(pl.asked(at)),
+  );
+  at = pl.requests.length;
+  await port.setLine({ ...LINE_8N1(12345), parity: "odd", rtscts: true });
+  await port.setBreak(true);
+  check(
+    "12345 baud, which has no name, as a mantissa (485) and an exponent (3); RTS/CTS; a break",
+    json(pl.asked(at)) ===
+      json([
+        [0x21, 0x20, 0, 0, [0xe5, 0x07, 0x00, 0x80, 0, 1, 8]],
+        [0x40, 1, 0, 0x61],
+        [0x21, 0x23, 0xffff, 0],
+      ]) && k.pl2303Rate("PL2303", 12345) === null,
+    json(pl.asked(at)),
+  );
+  pl.status.push(bytes(0xa1, 0x20, 0, 0, 0, 0, 2, 0, 0x83, 0));
+  await until(() => got.status !== null);
+  pl.status.push(bytes(0xa1, 0x20, 0, 0, 0, 0, 2, 0, 0x87, 0));
+  await until(() => got.events.length > 0);
+  check(
+    "its interrupt endpoint says the lines (DCD, DSR, CTS) and a break",
+    got.status?.dcd &&
+      got.status?.dsr &&
+      got.status?.cts &&
+      !got.status?.ri &&
+      json(got.events) === json(["break"]),
+    json(got),
+  );
+  hc.unplug(3);
+  await settled();
+
+  const g = new SerialModel({
+    vid: 0x067b,
+    pid: 0x23a3,
+    release: 0x0100,
+    speed: "full",
+    intr: 0x81,
+    refuse: (s) => s.request === 1 && s.value === 0x8080,
+    config: pl.o.config,
+  });
+  hc.plug(3, g);
+  await settled();
+  const gport = k.findSerial("ttyUSB0");
+  at = g.requests.length;
+  await gport?.open(
+    { ...LINE_8N1(9600), rtscts: true },
+    false,
+    false,
+    opener().consumer,
+  );
+  check(
+    "a G refuses the HX's register: no setup; its pipes reset and its flow control with its own requests",
+    /PL2303G/.test(gport?.describe() ?? "") &&
+      g.asked().length - g.asked(at).length === 1 &&
+      json(g.asked(at)) ===
+        json([
+          [0x40, 0x80, 7, 3],
+          [0x21, 0x20, 0, 0, [0x80, 0x25, 0, 0, 0, 0, 8]],
+          [0x40, 0x80, 0x0a, 0xfa],
+          [0x21, 0x22, 0, 0],
+        ]),
+    json(g.asked()),
+  );
+  hc.unplug(3);
+  await settled();
+}
+
+// --- A CH340: its version, its setup, the rate's prescaler and divisor, its lines active low.
+{
+  const ch = new SerialModel({
+    vid: 0x1a86,
+    pid: 0x7523,
+    release: 0x0254,
+    speed: "full",
+    intr: 0x81,
+    answer: (s) =>
+      s.request === 0x5f
+        ? bytes(0x31, 0)
+        : s.request === 0x95
+          ? bytes(0x51, 0xc3)
+          : null,
+    config: {
+      interfaces: [
+        {
+          number: 0,
+          cls: 0xff,
+          sub: 1,
+          proto: 2,
+          endpoints: [
+            ...bulkPair(0x82, 0x02, 32),
+            { addr: 0x81, type: 3, mps: 8, interval: 1 },
+          ],
+        },
+      ],
+    },
+  });
+  hc.plug(3, ch);
+  await settled();
+  const port = k.findSerial("ttyUSB0");
+  check(
+    "a CH340: its version asked, a reset, its prescaler and padding registers",
+    /WCH CH341/.test(port?.describe() ?? "") &&
+      json(ch.asked()) ===
+        json([
+          [0xc0, 0x5f, 0, 0],
+          [0x40, 0xa1, 0, 0],
+          [0x40, 0x9a, 0x1312, 0xd982],
+          [0x40, 0x9a, 0x0f2c, 0x0007],
+        ]),
+    json(ch.asked()),
+  );
+  const got = opener();
+  let at = ch.requests.length;
+  await port.open(LINE_8N1(115200), true, true, got.consumer);
+  const set = await port.setLine({ ...LINE_8N1(921600), rtscts: true });
+  check(
+    "115200 8N1 by the reset (6 MHz / 52), 921600 as 12 MHz / 13; DTR and RTS active low; no RTS/CTS",
+    json(ch.asked(at)) ===
+      json([
+        [0x40, 0xa1, 0xc39c, 0xcc83],
+        [0x40, 0xa4, 0x9f, 0],
+        [0x40, 0xa1, 0xc39c, 0xf387],
+      ]) &&
+      set.rtscts === false &&
+      port.line.rtscts === false &&
+      k.ch34xRate("CH341", 45) === null,
+    json(ch.asked(at)),
+  );
+  at = ch.requests.length;
+  await port.setBreak(true);
+  check(
+    "a break: its break and line control registers read, their bits cleared",
+    json(ch.asked(at)) ===
+      json([
+        [0xc0, 0x95, 0x1805, 0],
+        [0x40, 0x9a, 0x1805, 0x8350],
+      ]),
+    json(ch.asked(at)),
+  );
+  ch.status.push(bytes(0, 0, 0xfc, 0));
+  await until(() => got.status !== null);
+  check(
+    "its status, active low: CTS and DSR",
+    got.status?.cts && got.status?.dsr && !got.status?.dcd && !got.status?.ri,
+    json(got.status),
+  );
+  hc.unplug(3);
+  await settled();
+}
+
+// --- A CP2102: enabled as it's opened, its line and flow control, its lines asked for.
+{
+  const cp = new SerialModel({
+    vid: 0x10c4,
+    pid: 0xea60,
+    release: 0x0100,
+    speed: "full",
+    answer: (s) => (s.request === 0x08 ? bytes(0xb0) : null),
+    refuse: (s) => s.request === 0x03 && s.value >> 8 === 5,
+    config: {
+      interfaces: [
+        { number: 0, cls: 0xff, endpoints: bulkPair(0x81, 0x01, 64) },
+      ],
+    },
+  });
+  hc.plug(3, cp);
+  await settled();
+  const port = k.findSerial("ttyUSB0");
+  const got = opener();
+  let at = cp.requests.length;
+  await port.open(LINE_8N1(115200), true, true, got.consumer);
+  const flow = (h, r) => [
+    ...[h, 0, 0, 0],
+    ...[r, 0, 0, 0],
+    ...new Array(8).fill(0),
+  ];
+  const polled = (r) => r[1] === 0x08;
+  check(
+    "opened: enabled, 115200, 8N1, its flow control, DTR and RTS",
+    json(cp.asked(at).filter((r) => !polled(r))) ===
+      json([
+        [0x41, 0, 1, 0],
+        [0x41, 0x1e, 0, 0, [0x00, 0xc2, 0x01, 0x00]],
+        [0x41, 3, 0x0800, 0],
+        [0x41, 0x13, 0, 0, flow(0, 0)],
+        [0x41, 7, 0x0303, 0],
+      ]),
+    json(cp.asked(at)),
+  );
+  await until(() => got.status !== null);
+  check(
+    "its lines, asked for (GET_MDMSTS): DCD, DSR and CTS",
+    got.status?.dcd && got.status?.dsr && got.status?.cts && !got.status?.ri,
+    json(got.status),
+  );
+  at = cp.requests.length;
+  await port.setLine({
+    ...LINE_8N1(9600),
+    parity: "mark",
+    stopBits: 2,
+    rtscts: true,
+  });
+  await port.setModem(true, false);
+  const refused = await port.setLine({ ...LINE_8N1(9600), dataBits: 5 }).then(
+    () => null,
+    (e) => e,
+  );
+  const asked = cp.asked(at).filter((r) => !polled(r));
+  check(
+    "9600 8M2 with RTS/CTS: CTS's handshake and RTS flow control; then only DTR is the host's; 5 data bits stalled, and refused",
+    json(asked.slice(0, 5)) ===
+      json([
+        [0x41, 0x1e, 0, 0, [0x80, 0x25, 0, 0]],
+        [0x41, 3, 0x0832, 0],
+        [0x41, 0x13, 0, 0, flow(0x09, 0x80)],
+        [0x41, 7, 0x0101, 0],
+        [0x41, 0x1e, 0, 0, [0x80, 0x25, 0, 0]],
+      ]) && refused instanceof RangeError,
+    json(asked),
+  );
+  at = cp.requests.length;
+  await port.close();
+  check(
+    "closed: disabled",
+    cp.asked(at).some((r) => json(r) === json([0x41, 0, 0, 0])),
+    json(cp.asked(at)),
+  );
+  hc.unplug(3);
+  await settled();
+}
+
+// --- CDC ACM: two interfaces, the data one's endpoints in its alternate setting 1.
+{
+  const acm = new SerialModel({
+    vid: 0x2341,
+    pid: 0x0043,
+    cls: 2,
+    speed: "full",
+    intr: 0x83,
+    config: {
+      interfaces: [
+        {
+          number: 0,
+          cls: 2,
+          sub: 2,
+          proto: 1,
+          extra: [
+            [5, 0x24, 0x00, 0x10, 0x01], // header
+            [5, 0x24, 0x01, 0x03, 1], // call management: over the data interface, 1
+            [4, 0x24, 0x02, 0x06], // ACM: line coding, breaks
+            [5, 0x24, 0x06, 0, 1], // union
+          ],
+          endpoints: [{ addr: 0x83, type: 3, mps: 8, interval: 255 }],
+        },
+        { number: 1, alt: 0, cls: 0x0a, endpoints: [] },
+        { number: 1, alt: 1, cls: 0x0a, endpoints: bulkPair(0x81, 0x02, 64) },
+      ],
+    },
+  });
+  hc.plug(3, acm);
+  await settled();
+  const port = k.findSerial("ttyACM0");
+  check(
+    "a CDC ACM device is ttyACM0, its data interface taken with it, in its setting 1",
+    port !== null &&
+      node("1-3:1.0")?.driver?.name === "cdc-acm" &&
+      node("1-3:1.1")?.driver?.name === "cdc-acm" &&
+      acm.alts.get(1) === 1,
+    T.log.slice(-4).join(" | "),
+  );
+  check(
+    "no SET_COMM_FEATURE, as its ACM descriptor has none",
+    acm.asked().every((r) => r[1] !== 0x02),
+    json(acm.asked()),
+  );
+  const got = opener();
+  let at = acm.requests.length;
+  await port.open(LINE_8N1(9600), true, false, got.consumer);
+  await port.setBreak(true);
+  check(
+    "opened: SET_LINE_CODING (9600 8N1), SET_CONTROL_LINE_STATE (DTR); SEND_BREAK",
+    json(acm.asked(at)) ===
+      json([
+        [0x21, 0x20, 0, 0, [0x80, 0x25, 0, 0, 0, 0, 8]],
+        [0x21, 0x22, 1, 0],
+        [0x21, 0x23, 0xffff, 0],
+      ]),
+    json(acm.asked(at)),
+  );
+  acm.status.push(bytes(0xa1, 0x20, 0, 0, 0, 0, 2, 0, 0x03, 0));
+  acm.rx.push(bytes(ascii("OK\r\n")));
+  await until(() => got.status !== null && got.bytes.length === 4);
+  check(
+    "SerialState says DCD and DSR (CTS is always on); its data as it is",
+    got.status?.dcd &&
+      got.status?.dsr &&
+      got.status?.cts &&
+      String.fromCharCode(...got.bytes) === "OK\r\n",
+    json(got),
+  );
+  hc.unplug(3);
+  await settled();
+  check(
+    "unplugged, both interfaces' nodes and the port are gone",
+    k.allSerialPorts().length === 0 && node("1-3:1.1") === null,
+  );
 }
 
 console.log(`${checks - failures} of ${checks} checks passed`);

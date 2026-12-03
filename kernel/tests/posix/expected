@@ -173,6 +173,32 @@ ENGINEINFO: 0
 A speaker
 no such engine: -6
 killed: 9
+a serial port: 0
+one that isn't there: -6
+tcgetattr: 0
+speed: 9600
+HUPCL and CLOCAL: 1
+raw, 115200: 0
+TIOCMGET: 0
+lines: 166
+TIOCMBIC: 0
+without DTR: 24
+TIOCSDTR: 0
+with it: 166
+written: 4
+drained: 0
+read: 4
+ping
+TIOCSBRK: 0
+TIOCCBRK: 0
+read: 1
+a NUL: 1
+12 MBaud: 0
+put back: 115200
+ttyname: 0
+/dev/ttyUSB0
+a terminal's lines: -25
+a terminal's break: 0
 speaker: stream on 0: 48000 Hz, 2 channels, devices's
 speaker: volume 50%
 speaker: closed: 5026 frames, sum 10052
@@ -184,6 +210,14 @@ speaker: stream on 0: 8000 Hz, 1 channels, devices's
 speaker: closed: 0 frames, sum 0, and what wasn't heard
 speaker: stream on 0: 8000 Hz, 1 channels, devices's
 speaker: closed: 800 frames, sum 51200
+modem: opened ttyUSB0: 9600 8N1, DTR on, RTS on
+modem: line: 115200 8N1
+modem: DTR off, RTS on
+modem: DTR on, RTS on
+modem: break on
+modem: break off
+modem: refused 12000000
+modem: closed, hung up
 ended with 0
 --- process
 waited: 0

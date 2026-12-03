@@ -11,8 +11,9 @@ import { Inet } from "./inet";
 import { Kernel } from "./process";
 import type { Host, Process } from "./process";
 import { Sound } from "./oss";
+import { Serial } from "./serial";
 import { SIG } from "./signals";
-import type { FromNet, FromSound } from "./protocol";
+import type { FromNet, FromSerial, FromSound } from "./protocol";
 import { fileCalls } from "./files";
 import { memoryCalls } from "./memcalls";
 import { processCalls } from "./proccalls";
@@ -47,6 +48,7 @@ export class Posix {
     k.init.name = "init";
     k.init.actions[SIG.CHLD].handler = 1;
     k.sound = new Sound(k, host.sound);
+    k.serial = new Serial(k, host.serial);
     this.ptys = new Ptys(k);
     k.openDevice = devices(k, this.ptys);
     processCalls(k);
@@ -132,6 +134,10 @@ export class Posix {
   /** So does who plays sound. */
   sound(m: FromSound): void {
     this.kernel.sound.receive(m);
+  }
+  /** So do serial ports. */
+  serial(m: FromSerial): void {
+    this.kernel.serial.receive(m);
   }
 
   /** A session of the desktop's is over: what was started in it is to end, and soon has to. */

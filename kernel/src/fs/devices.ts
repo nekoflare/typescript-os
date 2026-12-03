@@ -9,12 +9,27 @@ export const major = (rdev: number): number => (rdev >>> 8) & 0xfff;
 export const minor = (rdev: number): number =>
   (rdev & 0xff) | ((rdev >>> 12) & ~0xff);
 
-/** Memory's, the terminals', disks' (block devices), sound's, and pseudo-terminals' (a minor number for each). */
+/** Memory's, the terminals', disks' (block devices), sound's, pseudo-terminals' (a minor number for each), and serial ports' (CDC ACM's, converters'). */
 export const MEMORY = 1;
 export const TERMINAL = 2;
 export const DISK = 3;
 export const SOUND = 4;
 export const PTS = 136;
+export const SERIAL_ACM = 166;
+export const SERIAL_USB = 188;
+
+/** A serial port's number, by its name ("ttyUSB0"), or null if that isn't one's. */
+export function serialNumber(name: string): number | null {
+  const m = /^tty(USB|ACM)(\d{1,3})$/.exec(name);
+  if (m === null) return null;
+  return device(m[1] === "USB" ? SERIAL_USB : SERIAL_ACM, Number(m[2]));
+}
+/** The name of the serial port of a number, or null if it isn't one's. */
+export function serialName(rdev: number): string | null {
+  const m = major(rdev);
+  if (m !== SERIAL_USB && m !== SERIAL_ACM) return null;
+  return `tty${m === SERIAL_USB ? "USB" : "ACM"}${minor(rdev)}`;
+}
 
 export const NULL = device(MEMORY, 1);
 export const ZERO = device(MEMORY, 2);

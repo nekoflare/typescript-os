@@ -1,5 +1,6 @@
-// Devices: a disk (257 sectors of 512 bytes), memory's, a pseudo-terminal's master, and
-// sound; and filesystems mounted, on the disk and elsewhere. (It's started by root.)
+// Devices: a disk (257 sectors of 512 bytes), memory's, a pseudo-terminal's master,
+// sound and a serial port; and filesystems mounted, on the disk and elsewhere. (It's
+// started by root.)
 #include "../sys.h"
 #include "../../../../ports/abi/sys/ioccom.h"
 
@@ -273,10 +274,68 @@ static void sound(void) {
   show("killed", waited.si_status);
 }
 
+/** A while, for what the port says to come (30 ms). */
+static void pause_(void) { sys(poll, 0, 0, 30000000, 0); }
+
+static void serial(void) {
+  i64 fd = open_("/dev/ttyUSB0", O_RDWR | O_NOCTTY);
+  show("a serial port", fd < 0 ? fd : 0);
+  try_open("one that isn't there", "/dev/ttyUSB1", O_RDWR | O_NOCTTY);
+  struct termios t;
+  show("tcgetattr", sys(tcgetattr, fd, &t));
+  show("speed", t.c_ospeed);
+  show("HUPCL and CLOCAL", (t.c_cflag & (HUPCL | CLOCAL)) == (HUPCL | CLOCAL));
+  t.c_iflag = t.c_oflag = t.c_lflag = 0;
+  t.c_cflag = CS8 | CREAD | CLOCAL | HUPCL;
+  t.c_cc[VMIN] = 1;
+  t.c_cc[VTIME] = 0;
+  t.c_ispeed = t.c_ospeed = 115200;
+  show("raw, 115200", sys(tcsetattr, fd, TCSANOW, &t));
+  pause_();
+  int lines = 0, dtr = TIOCM_DTR;
+  show("TIOCMGET", sys(ioctl, fd, TIOCMGET, &lines));
+  showx("lines", lines);
+  show("TIOCMBIC", sys(ioctl, fd, TIOCMBIC, &dtr));
+  pause_();
+  sys(ioctl, fd, TIOCMGET, &lines);
+  showx("without DTR", lines);
+  show("TIOCSDTR", sys(ioctl, fd, TIOCSDTR, 0));
+  pause_();
+  sys(ioctl, fd, TIOCMGET, &lines);
+  showx("with it", lines);
+  // (A loopback plug: what's written comes back.)
+  show("written", sys(write, fd, "ping", 4));
+  show("drained", sys(tcdrain, fd));
+  memset(b, 0, 16);
+  show("read", sys(read, fd, b, 16));
+  put((char *)b);
+  put("\n");
+  // A break comes back too: with neither IGNBRK nor BRKINT, it's read as a NUL.
+  show("TIOCSBRK", sys(ioctl, fd, TIOCSBRK, 0));
+  show("TIOCCBRK", sys(ioctl, fd, TIOCCBRK, 0));
+  b[0] = 7;
+  show("read", sys(read, fd, b, 16));
+  show("a NUL", b[0] == 0);
+  // A speed it can't do is put back.
+  t.c_ispeed = t.c_ospeed = 12000000;
+  show("12 MBaud", sys(tcsetattr, fd, TCSANOW, &t));
+  pause_();
+  sys(tcgetattr, fd, &t);
+  show("put back", t.c_ospeed);
+  show("ttyname", sys(ttyname, fd, b, 100));
+  put((char *)b);
+  put("\n");
+  // A pseudo-terminal has no modem lines, and no line for a break.
+  show("a terminal's lines", sys(ioctl, 1, TIOCMGET, &lines));
+  show("a terminal's break", sys(ioctl, 1, TIOCSBRK, 0));
+  sys(close, fd);
+}
+
 int main(int argc, char **argv) {
   disk();
   memory();
   mounts();
   sound();
+  serial();
   return 0;
 }

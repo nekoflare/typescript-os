@@ -1,12 +1,15 @@
 // What this agent has that programs open by a name in /dev: sound's outputs, as dsp0, dsp1
-// and so on, dsp being the first. (Disks are devfs's own: fs/devfs.ts.)
+// and so on, dsp being the first; and serial ports, as ttyUSB0, ttyACM0 and so on, by
+// their names (serial.ts), as they come and go. (Disks are devfs's own: fs/devfs.ts.)
 import { print } from "jsos:intrinsics";
 import { allMixers } from "./aud/mixer";
 import { onPcm } from "./aud/pcm";
 import { Files, FsError } from "./fs/client";
-import { SOUND, device } from "./fs/devices";
+import { SOUND, device, serialNumber } from "./fs/devices";
 import { ROOT, S_IFCHR } from "./fs/vnode";
 import { setTimeout } from "./globals";
+import { onSerial } from "./serial";
+import type { SerialPort } from "./serial";
 
 const system = new Files(ROOT);
 /** How many of them are there. */
@@ -40,8 +43,22 @@ async function update(): Promise<void> {
     if (outputs === 1) await make("dsp", (p) => system.unlink(p));
   }
 }
+/** Runs `f` after what's to be done before it. */
+function then(f: () => Promise<void>): void {
+  working = working.then(f, f);
+}
 function changed(): void {
-  working = working.then(update, update);
+  then(update);
+}
+/** A serial port's node, made when it comes (there) or taken away when it goes. */
+function serialNode(port: SerialPort, there: boolean): void {
+  const rdev = serialNumber(port.name);
+  if (rdev === null) return;
+  then(() =>
+    make(port.name, (p) =>
+      there ? system.mknod(p, S_IFCHR | 0o666, rdev) : system.unlink(p),
+    ),
+  );
 }
 
 /** (Once there's a filesystem.) Settles when what's there at first has its nodes. */
@@ -49,5 +66,9 @@ export function startDeviceNodes(): Promise<void> {
   // (Mixers come and go with their outputs.)
   onPcm(changed, () => void setTimeout(changed, 0));
   changed();
+  onSerial(
+    (p) => serialNode(p, true),
+    (p) => serialNode(p, false),
+  );
   return working;
 }
