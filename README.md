@@ -16,6 +16,7 @@ to native code through LLVM IR.
 - `tests/test262.py` — runs test262 (or the directories given) through jsosc; what's known to fail is in `tests/test262.known`
 - `ports/` — the userland: GNU programs for `x86_64-tsos-gnu` and `aarch64-tsos-gnu`, built with Jinx (`ports/README.md`; `ports/ABI.md` is the interface to the kernel)
 - `tests/errors/` — programs jsosc must reject (first line: `// error LINE:COL: MESSAGE`)
+- `.github/workflows/image.yml` — every push's x86-64 image, without the userland (`tsos-x86_64.hdd`), as the run's artifact on GitHub
 - `DESIGN.md` — what's decided about how the system is made; nothing deviates from it
 - `TODO.md` — everything missing, known bugs and open decisions
 

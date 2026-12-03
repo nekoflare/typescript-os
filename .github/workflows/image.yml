@@ -1,0 +1,72 @@
+# The x86-64 disk image without the userland (tsos-x86_64.hdd), made on every
+# push and kept as the run's artifact: the userland takes hours and more disk
+# than a hosted runner has.
+
+name: Image
+
+on:
+  push:
+  workflow_dispatch:
+
+# A newer push to the same branch makes the image of an older one moot.
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  x86_64:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      # The runner's Clang (18) is new enough: the kernel needs 16.
+      - name: Install the build's tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang lld llvm gdisk mtools e2fsprogs uuid-runtime
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: kernel/package-lock.json
+
+      - name: Cache jsosc
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            compiler/target
+          key: jsosc-${{ hashFiles('compiler/Cargo.lock') }}-${{ hashFiles('compiler/src/**') }}
+          restore-keys: jsosc-${{ hashFiles('compiler/Cargo.lock') }}-
+
+      # Limine is the ports' host package, which Jinx builds (in a Debian
+      # image it downloads) only when there's no package of the recipes'
+      # version: kernel/tools/limine.sh.
+      - name: Cache Limine
+        uses: actions/cache@v4
+        with:
+          path: ports/build-x86_64/host-pkgs
+          key: limine-${{ hashFiles('ports/recipes/limine/recipe', 'ports/host-recipes/limine/recipe', 'ports/jinx', 'ports/Jinxfile') }}
+
+      # Jinx builds in user namespaces, which Ubuntu's AppArmor keeps from
+      # unprivileged users.
+      - name: Allow user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Install the kernel's npm packages
+        working-directory: kernel
+        run: npm ci
+
+      - name: Make the image
+        run: make -j"$(nproc)"
+
+      # The image is sparse and mostly zeros, which the artifact's zip
+      # compresses to little.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tsos-x86_64-${{ github.sha }}
+          path: tsos-x86_64.hdd
+          if-no-files-found: error
