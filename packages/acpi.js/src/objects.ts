@@ -50,46 +50,58 @@ export function typeName(type: number): string {
 
 /**
  * Anything AML can hold: in the namespace, a local, an argument, a package
- * element. The classes below don't extend a base class: in some engines
- * (jsosc's, for one) constructing a derived class is several times slower,
- * and the interpreter makes a lot of them.
+ * element. Its `type` tells which class it is, so a test of it narrows:
+ * after `o.type === INTEGER`, `o` is an Integer. The classes don't extend
+ * a base class: in some engines (jsosc's, for one) constructing a derived
+ * class is several times slower, and the interpreter makes a lot of them.
  */
-export interface Obj {
-  readonly type: number;
-}
+export type Obj =
+  | Special
+  | Integer
+  | Str
+  | Buffer
+  | Package
+  | Method
+  | Mutex
+  | Event
+  | Region
+  | FieldUnit
+  | BufferField
+  | Scoped
+  | Ref;
 
 /** Objects with nothing but a type: Debug, Uninitialized. */
-class Special implements Obj {
-  constructor(readonly type: number) {}
+export class Special {
+  constructor(readonly type: typeof DEBUG | typeof UNINIT) {}
 }
 
-export class Integer implements Obj {
-  readonly type: number = INTEGER;
+export class Integer {
+  readonly type = INTEGER;
   constructor(public v: U64) {}
 }
 
-export class Str implements Obj {
-  readonly type: number = STRING;
+export class Str {
+  readonly type = STRING;
   /** A name in a package (kept as its path, resolved when used, as NT does), relative to `scope`. */
   scope: Node | null = null;
   constructor(public s: string) {}
 }
 
-export class Buffer implements Obj {
-  readonly type: number = BUFFER;
+export class Buffer {
+  readonly type = BUFFER;
   constructor(public data: Uint8Array) {}
 }
 
-export class Package implements Obj {
-  readonly type: number = PACKAGE;
+export class Package {
+  readonly type = PACKAGE;
   constructor(public items: Obj[]) {}
 }
 
 /** What a native method (\_OSI, ...) is: it gets the arguments, returns the result. */
 export type NativeMethod = (args: Obj[]) => Obj;
 
-export class Method implements Obj {
-  readonly type: number = METHOD;
+export class Method {
+  readonly type = METHOD;
   /** Bytecode, [start, end) of `code`, for AML methods. */
   code: Uint8Array | null = null;
   start = 0;
@@ -108,15 +120,15 @@ export class Method implements Obj {
   ) {}
 }
 
-export class Mutex implements Obj {
-  readonly type: number = MUTEX;
+export class Mutex {
+  readonly type = MUTEX;
   /** How many times it's held (one thread: only the depth matters). */
   depth = 0;
   constructor(readonly syncLevel: number) {}
 }
 
-export class Event implements Obj {
-  readonly type: number = EVENT;
+export class Event {
+  readonly type = EVENT;
   count = 0;
 }
 
@@ -139,8 +151,8 @@ export const SPACE_TABLE = 0x100; // DataTableRegion (a table, in memory)
 /** A PCI device and function, on a bus that's found as the path is followed. */
 export type PciHop = { device: number; fn: number };
 
-export class Region implements Obj {
-  readonly type: number = REGION;
+export class Region {
+  readonly type = REGION;
   /** PCI_Config regions: the root bridge's segment and bus, worked out on first use. */
   pci: PciAddress | null = null;
   /** SystemMemory, DataTableRegion: the host's mapMemory has been called for it. */
@@ -176,8 +188,8 @@ export const FIELD_NORMAL = 0;
 export const FIELD_INDEX = 1;
 export const FIELD_BANK = 2;
 
-export class FieldUnit implements Obj {
-  readonly type: number = FIELD_UNIT;
+export class FieldUnit {
+  readonly type = FIELD_UNIT;
   region: Region | null = null;
   /** IndexField: the index and data registers. */
   index: FieldUnit | null = null;
@@ -198,8 +210,8 @@ export class FieldUnit implements Obj {
   ) {}
 }
 
-export class BufferField implements Obj {
-  readonly type: number = BUFFER_FIELD;
+export class BufferField {
+  readonly type = BUFFER_FIELD;
   constructor(
     readonly buffer: Buffer,
     readonly bitOffset: number,
@@ -210,10 +222,16 @@ export class BufferField implements Obj {
 }
 
 /** Devices, processors, power resources, thermal zones: scopes with a type. */
-export class Scoped implements Obj {
+export class Scoped {
   /** Processor: ID, PBLK address and length. PowerResource: system level, resource order. */
   info: number[] = [];
-  constructor(readonly type: number) {}
+  constructor(
+    readonly type:
+      | typeof DEVICE
+      | typeof PROCESSOR
+      | typeof THERMAL_ZONE
+      | typeof POWER_RESOURCE,
+  ) {}
 }
 
 // References to a place that holds an object (a name, a local or argument, a
@@ -230,8 +248,8 @@ export const REF_ARG = 6; // stores overwrite it, or the object a reference it h
 export const REF_DEBUG = 7;
 
 /** An object reference: RefOf, Index, CondRefOf's result. */
-export class Ref implements Obj {
-  readonly type: number = REFERENCE;
+export class Ref {
+  readonly type = REFERENCE;
   node: Node | null = null;
   slot: Slot | null = null;
   pkg: Package | null = null;

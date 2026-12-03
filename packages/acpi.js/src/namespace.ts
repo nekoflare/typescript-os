@@ -47,10 +47,8 @@ export function evaluateNode(
   args: Obj[] = [],
 ): Obj | null {
   try {
-    let v = aml.call(node, args);
-    if (v.type === REFERENCE && (v as Ref).node !== null)
-      v = aml.value((v as Ref).node as Node);
-    return v;
+    const v = aml.call(node, args);
+    return v.type === REFERENCE && v.node !== null ? aml.value(v.node) : v;
   } catch (e) {
     if (!(e instanceof Error)) throw e;
     aml.log(`${node.path()} failed: ${errorText(e)}`);
@@ -120,8 +118,7 @@ export function initialize(aml: Interpreter): InitResult {
 function runRegs(aml: Interpreter): void {
   const regions: Region[] = [];
   walk(aml.root, (n) => {
-    if (n.obj.type === REGION && aml.needsReg((n.obj as Region).space))
-      regions.push(n.obj as Region);
+    if (n.obj.type === REGION && aml.needsReg(n.obj.space)) regions.push(n.obj);
     return true;
   });
   const spaces = Array.from(new Set(regions.map((r) => r.space))).sort(
@@ -148,8 +145,7 @@ function runOrphanEcRegs(aml: Interpreter): void {
   for (const ec of ecs) {
     let own = false;
     ec.children.forEach((c) => {
-      if (c.obj.type === REGION && (c.obj as Region).space === SPACE_EC)
-        own = true;
+      if (c.obj.type === REGION && c.obj.space === SPACE_EC) own = true;
     });
     const reg = ec.child("_REG");
     if (!own && reg !== undefined && reg.obj.type === METHOD)
@@ -181,9 +177,7 @@ export function deviceStatus(aml: Interpreter, n: Node): number {
   const sta = n.child("_STA");
   if (sta === undefined) return STA_DEFAULT;
   const v = evaluateNode(aml, sta);
-  return v !== null && v.type === INTEGER
-    ? U.num((v as Integer).v)
-    : STA_DEFAULT;
+  return v !== null && v.type === INTEGER ? U.num(v.v) : STA_DEFAULT;
 }
 
 /** \_Sx's SLP_TYPa and SLP_TYPb (uACPI's get_slp_type_for_state), or null if the state isn't supported. */
@@ -193,16 +187,16 @@ export function sleepType(
 ): [number, number] | null {
   const v = evaluate(aml, `\\_S${state}_`);
   if (v === null || v.type !== PACKAGE) return null;
-  const items = (v as Package).items;
+  const items = v.items;
   // An element is an Integer, or a name (a reference to it) that holds one.
   const intOf = (o: Obj): number | null => {
     let x = o;
     if (o.type === REFERENCE) {
-      const node = (o as Ref).node;
+      const node = o.node;
       if (node === null) return null;
       x = aml.value(node);
     }
-    return x.type === INTEGER ? U.num((x as Integer).v) & 0xffffffff : null;
+    return x.type === INTEGER ? U.num(x.v) & 0xffffffff : null;
   };
   if (items.length === 0) return null;
   const a = intOf(items[0]);

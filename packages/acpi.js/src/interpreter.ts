@@ -278,7 +278,7 @@ export class Interpreter implements RegionHost {
     this.osi.set("Extended Address Space Descriptor", { yes: true, weight: 0 });
     this.native(this.root, "_OSI", 1, (args) => {
       const s = args.length ? args[0] : UNINITIALIZED;
-      const i = s.type === STRING ? this.osi.get((s as Str).s) : undefined;
+      const i = s.type === STRING ? this.osi.get(s.s) : undefined;
       if (i !== undefined && i.weight > this.osiNewest)
         this.osiNewest = i.weight;
       return this.integer(i !== undefined && i.yes ? this.ones() : U.ZERO);
@@ -494,7 +494,7 @@ export class Interpreter implements RegionHost {
       throw new NameError(`${parent.child(seg)!.path()} already exists`);
     const node = parent.add(seg);
     node.obj = obj;
-    if (obj.type === METHOD) (obj as Method).node = node;
+    if (obj.type === METHOD) obj.node = node;
     const f = this.frame;
     if (f.method !== null) {
       node.temporary = true;
@@ -646,7 +646,7 @@ export class Interpreter implements RegionHost {
     let bytes: Uint8Array;
     let address = 0;
     if (src.type === REGION) {
-      const r = src as Region;
+      const r = src;
       if (r.space !== SPACE_MEMORY) fail("Load: the region isn't SystemMemory");
       if (r.length < 36)
         fail(`Load: the region is too small (${r.length} bytes)`);
@@ -665,7 +665,7 @@ export class Interpreter implements RegionHost {
       bytes = new Uint8Array(length);
       for (let i = 0; i < length; i++) bytes[i] = at(i);
     } else if (src.type === BUFFER) {
-      const data = (src as Buffer).data;
+      const data = src.data;
       if (data.length < 36)
         fail(`Load: the buffer is too small (${data.length} bytes)`);
       const length =
@@ -750,7 +750,7 @@ export class Interpreter implements RegionHost {
   call(node: Node, args: Obj[]): Obj {
     const o = node.obj;
     if (o.type !== METHOD) return this.value(node);
-    const m = o as Method;
+    const m = o;
     if (m.native !== null) return m.native(args);
     if (m.code === null) fail(`${node.path()} has no body`);
     if (m.active >= MAX_CALL_DEPTH || this.depth >= MAX_CALL_DEPTH)
@@ -782,7 +782,7 @@ export class Interpreter implements RegionHost {
       if (created !== null) {
         for (let i = created.length - 1; i >= 0; i--) {
           const o = created[i].obj;
-          if (o.type === REGION) this.disconnect(o as Region);
+          if (o.type === REGION) this.disconnect(o);
           created[i].remove();
         }
       }
@@ -1054,9 +1054,9 @@ export class Interpreter implements RegionHost {
       case Op.SizeOf: {
         const o = this.read(this.superName());
         let n = 0;
-        if (o.type === STRING) n = (o as Str).s.length;
-        else if (o.type === BUFFER) n = (o as Buffer).data.length;
-        else if (o.type === PACKAGE) n = (o as Package).items.length;
+        if (o.type === STRING) n = o.s.length;
+        else if (o.type === BUFFER) n = o.data.length;
+        else if (o.type === PACKAGE) n = o.items.length;
         else fail(`SizeOf a ${typeName(o.type)}`);
         return this.integer(U.u64(n));
       }
@@ -1085,11 +1085,11 @@ export class Interpreter implements RegionHost {
                   ? 1
                   : 64;
         const bit = op === Op.CreateBitField ? at : at * 8;
-        if (bit + bits > (buf as Buffer).data.length * 8)
+        if (bit + bits > buf.data.length * 8)
           fail(
-            `Create*Field (${bit}, ${bits}) past the end of a buffer of ${(buf as Buffer).data.length}`,
+            `Create*Field (${bit}, ${bits}) past the end of a buffer of ${buf.data.length}`,
           );
-        this.declare(n, new BufferField(buf as Buffer, bit, bits));
+        this.declare(n, new BufferField(buf, bit, bits));
         return UNINITIALIZED;
       }
       case Op.ObjectType: {
@@ -1201,11 +1201,11 @@ export class Interpreter implements RegionHost {
         const bits = U.num(this.int(this.term()));
         const n = this.name();
         if (buf.type !== BUFFER) fail(`CreateField on a ${typeName(buf.type)}`);
-        if (bit + bits > (buf as Buffer).data.length * 8)
+        if (bit + bits > buf.data.length * 8)
           fail(
-            `CreateField (${bit}, ${bits}) past the end of a buffer of ${(buf as Buffer).data.length}`,
+            `CreateField (${bit}, ${bits}) past the end of a buffer of ${buf.data.length}`,
           );
-        this.declare(n, new BufferField(buf as Buffer, bit, bits, true));
+        this.declare(n, new BufferField(buf, bit, bits, true));
         return UNINITIALIZED;
       }
       case ExtOp.LoadTable: {
@@ -1272,27 +1272,27 @@ export class Interpreter implements RegionHost {
         this.word();
         const m = this.read(t);
         if (m.type !== MUTEX) fail(`Acquire of a ${typeName(m.type)}`);
-        this.acquire(m as Mutex);
+        this.acquire(m);
         return this.bool(false);
       }
       case ExtOp.Release: {
         const m = this.read(this.superName());
         if (m.type !== MUTEX) fail(`Release of a ${typeName(m.type)}`);
-        this.release(m as Mutex);
+        this.release(m);
         return UNINITIALIZED;
       }
       case ExtOp.Signal:
       case ExtOp.Reset: {
         const e = this.read(this.superName());
         if (e.type !== EVENT) fail(`Signal/Reset of a ${typeName(e.type)}`);
-        (e as Event).count = op === ExtOp.Signal ? (e as Event).count + 1 : 0;
+        e.count = op === ExtOp.Signal ? e.count + 1 : 0;
         return UNINITIALIZED;
       }
       case ExtOp.Wait: {
         const e = this.read(this.superName());
         this.term();
         if (e.type !== EVENT) fail(`Wait on a ${typeName(e.type)}`);
-        const ev = e as Event;
+        const ev = e;
         if (ev.count > 0) {
           ev.count--;
           return this.bool(false);
@@ -1419,7 +1419,7 @@ export class Interpreter implements RegionHost {
     if (node === null)
       fail(`${nameText(n)} doesn't exist (from ${this.frame.scope.path()})`);
     if (node.obj.type === METHOD) {
-      const m = node.obj as Method;
+      const m = node.obj;
       const args: Obj[] = [];
       for (let i = 0; i < m.argCount; i++) args.push(argument(this.term()));
       let r: Obj;
@@ -1449,11 +1449,11 @@ export class Interpreter implements RegionHost {
 
   // A field's value: an Integer if it fits (and isn't CreateField's, or in an
   // address space that's read as buffers), a Buffer if not.
-  private readFieldObj(o: Obj): Obj {
+  private readFieldObj(o: FieldUnit | BufferField): Obj {
     let bytes: Uint8Array;
     let buffer: boolean;
     if (o.type === FIELD_UNIT) {
-      const f = o as FieldUnit;
+      const f = o;
       if (f.lock) this.acquire(this.globalLock);
       try {
         bytes = readField(f, this);
@@ -1464,7 +1464,7 @@ export class Interpreter implements RegionHost {
         f.bitLength > this.intBytes() * 8 ||
         (f.region !== null && bufferSpace(f.region.space));
     } else {
-      const f = o as BufferField;
+      const f = o;
       bytes = readBufferField(f);
       buffer = f.bitLength > this.intBytes() * 8 || f.forceBuffer;
     }
@@ -1527,7 +1527,7 @@ export class Interpreter implements RegionHost {
       const r = find();
       if (r === null) return;
       if (r.type !== REGION) fail(`a Field in a ${typeName(r.type)}`);
-      region = r as Region;
+      region = r;
     }
     if (op === ExtOp.IndexField) {
       kind = FIELD_INDEX;
@@ -1537,8 +1537,8 @@ export class Interpreter implements RegionHost {
       if (d === null) return;
       if (i.type !== FIELD_UNIT || d.type !== FIELD_UNIT)
         fail("IndexField registers must be fields");
-      index = i as FieldUnit;
-      data = d as FieldUnit;
+      index = i;
+      data = d;
     }
     if (op === ExtOp.BankField) {
       kind = FIELD_BANK;
@@ -1546,7 +1546,7 @@ export class Interpreter implements RegionHost {
       if (b === null) return;
       if (b.type !== FIELD_UNIT)
         fail("BankField's bank register must be a field");
-      bank = b as FieldUnit;
+      bank = b;
       bankValue = this.term();
     }
     let flags = this.byte();
@@ -1641,20 +1641,20 @@ export class Interpreter implements RegionHost {
       const o = this.term();
       if (o.type === STRING) {
         const r = new Ref(REF_NAMED);
-        r.node = this.find((o as Str).s, this.frame.scope);
-        if (r.node === null) fail(`DerefOf("${(o as Str).s}"): no such object`);
+        r.node = this.find(o.s, this.frame.scope);
+        if (r.node === null) fail(`DerefOf("${o.s}"): no such object`);
         return r;
       }
       if (o.type !== REFERENCE) fail(`DerefOf a ${typeName(o.type)}`);
-      if (!isPlace(o as Ref)) return o as Ref;
-      const at = unwind(o as Ref);
+      if (!isPlace(o)) return o;
+      const at = unwind(o);
       const v = get(at);
-      return v.type === REFERENCE ? (v as Ref) : at;
+      return v.type === REFERENCE ? v : at;
     }
     const v = this.term();
     if (v.type === DEBUG) return new Ref(REF_DEBUG);
     if (v.type !== REFERENCE) fail(`a target that is a ${typeName(v.type)}`);
-    return v as Ref;
+    return v;
   }
 
   /**
@@ -1664,11 +1664,11 @@ export class Interpreter implements RegionHost {
    */
   private deref(o: Obj): Obj {
     if (o.type !== REFERENCE) return o;
-    let r = o as Ref;
+    let r = o;
     if (isPlace(r)) {
       const v = get(unwind(r));
       if (v.type !== REFERENCE) return this.storable(v);
-      r = v as Ref;
+      r = v;
     }
     if (r.kind === REF_BYTE)
       return this.integer(U.u64((r.buf as Buffer).data[r.index]));
@@ -1685,8 +1685,8 @@ export class Interpreter implements RegionHost {
   private derefOf(o: Obj): Obj {
     if (o.type === REFERENCE) return this.deref(o);
     if (o.type === STRING) {
-      const node = this.find((o as Str).s, this.frame.scope);
-      if (node === null) fail(`DerefOf("${(o as Str).s}"): no such object`);
+      const node = this.find(o.s, this.frame.scope);
+      if (node === null) fail(`DerefOf("${o.s}"): no such object`);
       return this.value(node);
     }
     fail(`DerefOf a ${typeName(o.type)}`);
@@ -1706,24 +1706,20 @@ export class Interpreter implements RegionHost {
     const t = this.target();
     let r: Ref;
     if (src.type === PACKAGE) {
-      if (i >= (src as Package).items.length)
-        fail(
-          `Index ${i} past the end of a package of ${(src as Package).items.length}`,
-        );
+      if (i >= src.items.length)
+        fail(`Index ${i} past the end of a package of ${src.items.length}`);
       r = new Ref(REF_ELEMENT);
-      r.pkg = src as Package;
+      r.pkg = src;
     } else if (src.type === BUFFER) {
-      if (i >= (src as Buffer).data.length)
-        fail(
-          `Index ${i} past the end of a buffer of ${(src as Buffer).data.length}`,
-        );
+      if (i >= src.data.length)
+        fail(`Index ${i} past the end of a buffer of ${src.data.length}`);
       r = new Ref(REF_BYTE);
-      r.buf = src as Buffer;
+      r.buf = src;
     } else if (src.type === STRING) {
-      if (i >= (src as Str).s.length)
-        fail(`Index ${i} past the end of a string of ${(src as Str).s.length}`);
+      if (i >= src.s.length)
+        fail(`Index ${i} past the end of a string of ${src.s.length}`);
       r = new Ref(REF_CHAR);
-      r.str = src as Str;
+      r.str = src;
     } else fail(`Index into a ${typeName(src.type)}`);
     r.index = i;
     this.store(t, r);
@@ -1757,7 +1753,7 @@ export class Interpreter implements RegionHost {
       }
       return false;
     };
-    const items = (p as Package).items;
+    const items = p.items;
     for (let i = start; i < items.length; i++) {
       const item = this.derefIfRef(items[i]);
       if (test(op1, item, v1) && test(op2, item, v2))
@@ -1772,7 +1768,7 @@ export class Interpreter implements RegionHost {
     const len = U.num(this.int(this.term()));
     let r: Obj;
     if (src.type === STRING) {
-      const s = (src as Str).s;
+      const s = src.s;
       r = new Str(at >= s.length ? "" : s.slice(at, at + len));
     } else {
       const b = this.toBuffer(src);
@@ -1832,14 +1828,14 @@ export class Interpreter implements RegionHost {
 
   // Compares by the first operand's type: -1, 0, 1.
   private cmpObjects(a: Obj, b: Obj): number {
-    if (a.type === INTEGER) return U.cmp((a as Integer).v, this.int(b));
+    if (a.type === INTEGER) return U.cmp(a.v, this.int(b));
     if (a.type === STRING) {
-      const x = (a as Str).s;
+      const x = a.s;
       const y = this.stringOf(b);
       return x === y ? 0 : x < y ? -1 : 1;
     }
     if (a.type === BUFFER) {
-      const x = (a as Buffer).data;
+      const x = a.data;
       const y = this.toBuffer(b);
       for (let i = 0; i < x.length && i < y.length; i++)
         if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1;
@@ -1865,21 +1861,17 @@ export class Interpreter implements RegionHost {
     if (a.type === INTEGER) {
       const w = this.intBytes();
       const out = new Uint8Array(2 * w);
-      out.set(U.toBytes((a as Integer).v, w), 0);
+      out.set(U.toBytes(a.v, w), 0);
       const bv =
         b.type === STRING
-          ? parseInteger((b as Str).s)
+          ? parseInteger(b.s)
           : b.type === BUFFER
-            ? U.fromBytes(
-                (b as Buffer).data,
-                0,
-                Math.min(w, (b as Buffer).data.length),
-              )
+            ? U.fromBytes(b.data, 0, Math.min(w, b.data.length))
             : this.int(b);
       out.set(U.toBytes(bv, w), w);
       r = new Buffer(out);
     } else if (a.type === BUFFER) {
-      const x = (a as Buffer).data;
+      const x = a.data;
       const y = this.toBuffer(b);
       const out = new Uint8Array(x.length + y.length);
       out.set(x, 0);
@@ -1887,9 +1879,8 @@ export class Interpreter implements RegionHost {
       r = new Buffer(out);
     } else {
       const text = (o: Obj) => {
-        if (o.type === STRING) return (o as Str).s;
-        if (o.type === INTEGER)
-          return U.hexDigits((o as Integer).v).toLowerCase();
+        if (o.type === STRING) return o.s;
+        if (o.type === INTEGER) return U.hexDigits(o.v).toLowerCase();
         if (o.type === BUFFER) return this.explicitString(o, true);
         return `[${typeName(o.type)} Object]`;
       };
@@ -1905,16 +1896,16 @@ export class Interpreter implements RegionHost {
   toInteger(o: Obj, explicit: boolean): U64 {
     switch (o.type) {
       case INTEGER:
-        return (o as Integer).v;
+        return o.v;
       case BUFFER: {
-        const d = (o as Buffer).data;
+        const d = o.data;
         return this.trunc(
           U.fromBytes(d, 0, Math.min(d.length, this.intBytes())),
         );
       }
       case STRING: {
-        if (explicit) return this.trunc(parseInteger((o as Str).s));
-        let s = (o as Str).s.trim();
+        if (explicit) return this.trunc(parseInteger(o.s));
+        let s = o.s.trim();
         if (s.startsWith("0x") || s.startsWith("0X")) s = s.slice(2);
         let v = U.ZERO;
         for (let i = 0; i < s.length; i++) {
@@ -1936,11 +1927,11 @@ export class Interpreter implements RegionHost {
   private toBuffer(o: Obj): Uint8Array {
     switch (o.type) {
       case BUFFER:
-        return (o as Buffer).data;
+        return o.data;
       case INTEGER:
-        return U.toBytes((o as Integer).v, this.intBytes());
+        return U.toBytes(o.v, this.intBytes());
       case STRING: {
-        const s = (o as Str).s;
+        const s = o.s;
         const b = new Uint8Array(s.length + 1);
         for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i) & 0xff;
         return b;
@@ -1955,15 +1946,15 @@ export class Interpreter implements RegionHost {
   stringOf(o: Obj): string {
     switch (o.type) {
       case STRING:
-        return (o as Str).s;
+        return o.s;
       case INTEGER: {
-        let s = U.hexDigits((o as Integer).v);
+        let s = U.hexDigits(o.v);
         while (s.length < this.intBytes() * 2) s = "0" + s;
         return s;
       }
       case BUFFER: {
         const parts: string[] = [];
-        for (const b of (o as Buffer).data) parts.push(hex2(b));
+        for (const b of o.data) parts.push(hex2(b));
         return parts.join(" ");
       }
       case REFERENCE:
@@ -1975,15 +1966,12 @@ export class Interpreter implements RegionHost {
   // ToHexString / ToDecimalString, as uACPI writes them.
   private explicitString(o: Obj, isHex: boolean): string {
     o = this.derefIfRef(o);
-    if (o.type === STRING) return (o as Str).s;
+    if (o.type === STRING) return o.s;
     if (o.type === INTEGER)
-      return isHex
-        ? "0x" + U.hexDigits((o as Integer).v)
-        : U.decimal((o as Integer).v);
+      return isHex ? "0x" + U.hexDigits(o.v) : U.decimal(o.v);
     if (o.type === BUFFER) {
       const parts: string[] = [];
-      for (const b of (o as Buffer).data)
-        parts.push(isHex ? "0x" + hex2(b) : b.toString());
+      for (const b of o.data) parts.push(isHex ? "0x" + hex2(b) : b.toString());
       return parts.join(",");
     }
     fail(`To${isHex ? "Hex" : "Decimal"}String of a ${typeName(o.type)}`);
@@ -1993,15 +1981,15 @@ export class Interpreter implements RegionHost {
   private storage(o: Obj): Uint8Array {
     switch (o.type) {
       case INTEGER:
-        return U.toBytes((o as Integer).v, this.intBytes());
+        return U.toBytes(o.v, this.intBytes());
       case STRING: {
-        const s = (o as Str).s;
+        const s = o.s;
         const b = new Uint8Array(s.length);
         for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i) & 0xff;
         return b;
       }
       case BUFFER:
-        return (o as Buffer).data;
+        return o.data;
     }
     fail(`a ${typeName(o.type)} can't be stored into something with a type`);
   }
@@ -2038,7 +2026,7 @@ export class Interpreter implements RegionHost {
         // A local or element holding a reference stores through it; an
         // argument, overwrites what it refers to (but not a Device, ...).
         overwrite = t.kind === REF_ARG;
-        at = unwind(cur as Ref);
+        at = unwind(cur);
         const d = get(at);
         if (overwrite && namespaceOnly(d.type))
           fail(`can't overwrite a ${typeName(d.type)} through an argument`);
@@ -2070,12 +2058,11 @@ export class Interpreter implements RegionHost {
     if (t.kind === REF_ARG) {
       // An argument holding a reference: what it refers to.
       const cur = get(t);
-      if (isPlaceRef(cur)) at = unwind(cur as Ref);
+      if (isPlaceRef(cur)) at = unwind(cur);
     } else if (t.kind === REF_NAMED) {
       // A name holding a reference is an alias, unless it's of a package element.
       const cur = get(t);
-      if (!(cur.type === REFERENCE && (cur as Ref).kind === REF_ELEMENT))
-        at = unwind(t);
+      if (!(cur.type === REFERENCE && cur.kind === REF_ELEMENT)) at = unwind(t);
     }
     const dst = get(at);
     if (writtenInPlace(dst)) this.convertInto(dst, v);
@@ -2085,11 +2072,10 @@ export class Interpreter implements RegionHost {
   // Puts a copy of `v` at `at` (an Index into a package is shared: it
   // refers to the slot, not what's in it), unless that makes a cycle.
   private replace(at: Ref, v: Obj): void {
-    const n =
-      v.type === REFERENCE && (v as Ref).kind === REF_ELEMENT ? v : copy(v);
+    const n = v.type === REFERENCE && v.kind === REF_ELEMENT ? v : copy(v);
     const old = get(at);
     // A region that's replaced is disconnected first (its _REG may do anything, this too).
-    if (old.type === REGION) this.disconnect(old as Region);
+    if (old.type === REGION) this.disconnect(old);
     if (n.type === REFERENCE || n.type === PACKAGE) {
       const seen = new Set<Obj>();
       const todo: Obj[] = [n];
@@ -2097,15 +2083,14 @@ export class Interpreter implements RegionHost {
         const o = todo.pop() as Obj;
         if (seen.has(o)) continue;
         seen.add(o);
-        if (o.type === REFERENCE && isPlace(o as Ref)) {
-          if (samePlace(o as Ref, at))
-            fail("the store would make a reference cycle");
-          todo.push(get(o as Ref));
+        if (o.type === REFERENCE && isPlace(o)) {
+          if (samePlace(o, at)) fail("the store would make a reference cycle");
+          todo.push(get(o));
         } else if (o.type === PACKAGE) {
           // The package that holds the element stored to.
           if (at.kind === REF_ELEMENT && at.pkg === o)
             fail("the store would make a reference cycle");
-          for (const x of (o as Package).items) todo.push(x);
+          for (const x of o.items) todo.push(x);
         }
       }
     }
@@ -2120,12 +2105,12 @@ export class Interpreter implements RegionHost {
     const src = this.storage(v);
     switch (dst.type) {
       case INTEGER:
-        (dst as Integer).v = this.trunc(
+        dst.v = this.trunc(
           U.fromBytes(src, 0, Math.min(src.length, this.intBytes())),
         );
         return;
       case STRING: {
-        const d = dst as Str;
+        const d = dst;
         let s = "";
         for (let i = 0; i < d.s.length; i++)
           s += String.fromCharCode(i < src.length ? src[i] : 0);
@@ -2133,13 +2118,13 @@ export class Interpreter implements RegionHost {
         return;
       }
       case BUFFER: {
-        const data = (dst as Buffer).data;
+        const data = dst.data;
         for (let i = 0; i < data.length; i++)
           data[i] = i < src.length ? src[i] : 0;
         return;
       }
       case BUFFER_FIELD: {
-        const f = dst as BufferField;
+        const f = dst;
         const chunk = (f.bitLength + 7) >>> 3;
         if (chunk === 0 || src.length === 0) return;
         const from =
@@ -2148,7 +2133,7 @@ export class Interpreter implements RegionHost {
         return;
       }
       case FIELD_UNIT: {
-        const f = dst as FieldUnit;
+        const f = dst;
         if (f.bitLength === 0) return;
         if (f.lock) this.acquire(this.globalLock);
         try {
@@ -2164,7 +2149,7 @@ export class Interpreter implements RegionHost {
         return;
       }
       case REFERENCE: {
-        const r = dst as Ref;
+        const r = dst;
         if (src.length === 0) return;
         const b = v.type === INTEGER ? src[0] : src[src.length - 1];
         if (r.kind === REF_BYTE) {
@@ -2270,7 +2255,7 @@ export class Interpreter implements RegionHost {
     if (n === undefined) return null;
     const v = this.derefIfRef(this.call(n, []));
     if (v.type !== INTEGER) return null;
-    return U.num((v as Integer).v);
+    return U.num(v.v);
   }
 
   isDevice(node: Node, ids: string[]): boolean {
@@ -2283,7 +2268,7 @@ export class Interpreter implements RegionHost {
       } catch (_e) {
         continue;
       }
-      const list = v.type === PACKAGE ? (v as Package).items : [v];
+      const list = v.type === PACKAGE ? v.items : [v];
       for (const x of list) if (ids.indexOf(hardwareId(x)) >= 0) return true;
     }
     return false;
@@ -2296,10 +2281,10 @@ function hex(v: number): string {
 
 /** A _HID/_CID value as text: strings as they are, EISA IDs ("PNP0A03") decoded. */
 export function hardwareId(o: Obj): string {
-  if (o.type === STRING) return (o as Str).s;
+  if (o.type === STRING) return o.s;
   if (o.type !== INTEGER) return "";
   // The ID's bytes are stored big-endian in the low 32 bits: 3 letters of 5 bits, 4 hex digits.
-  const v = (o as Integer).v.lo;
+  const v = o.v.lo;
   const b =
     ((v & 0xff) << 24) |
     (((v >>> 8) & 0xff) << 16) |
@@ -2342,8 +2327,8 @@ function isPlace(r: Ref): boolean {
   );
 }
 
-function isPlaceRef(o: Obj): boolean {
-  return o.type === REFERENCE && isPlace(o as Ref);
+function isPlaceRef(o: Obj): o is Ref {
+  return o.type === REFERENCE && isPlace(o);
 }
 
 function get(r: Ref): Obj {
@@ -2371,7 +2356,7 @@ function unwind(r: Ref): Ref {
   for (let i = 0; i < MAX_REFERENCE_CHAIN; i++) {
     const v = get(r);
     if (!isPlaceRef(v)) return r;
-    r = v as Ref;
+    r = v;
   }
   fail("a reference that refers to itself");
 }
@@ -2395,14 +2380,13 @@ function writtenInPlace(o: Obj): boolean {
   return (
     o.type === FIELD_UNIT ||
     o.type === BUFFER_FIELD ||
-    (o.type === REFERENCE &&
-      ((o as Ref).kind === REF_BYTE || (o as Ref).kind === REF_CHAR))
+    (o.type === REFERENCE && (o.kind === REF_BYTE || o.kind === REF_CHAR))
   );
 }
 
 /** An argument as a method gets it: Integers copied, the rest shared (NT's shallow copy). */
 function argument(o: Obj): Obj {
-  return o.type === INTEGER ? new Integer((o as Integer).v) : o;
+  return o.type === INTEGER ? new Integer(o.v) : o;
 }
 
 /** Address spaces whose fields are read as Buffers. */
@@ -2469,16 +2453,16 @@ function parseInteger(s: string): U64 {
 export function copy(o: Obj): Obj {
   switch (o.type) {
     case INTEGER:
-      return new Integer((o as Integer).v);
+      return new Integer(o.v);
     case STRING: {
-      const s = new Str((o as Str).s);
-      s.scope = (o as Str).scope;
+      const s = new Str(o.s);
+      s.scope = o.scope;
       return s;
     }
     case BUFFER:
-      return new Buffer((o as Buffer).data.slice());
+      return new Buffer(o.data.slice());
     case PACKAGE:
-      return new Package((o as Package).items.map((x) => copy(x)));
+      return new Package(o.items.map((x) => copy(x)));
   }
   return o;
 }
@@ -2489,36 +2473,34 @@ export function describe(o: Obj, depth = 0): string {
     case UNINIT:
       return "Uninitialized";
     case INTEGER:
-      return "0x" + U.hexDigits((o as Integer).v);
+      return "0x" + U.hexDigits(o.v);
     case STRING:
-      return (o as Str).scope !== null
-        ? (o as Str).s
-        : JSON.stringify((o as Str).s);
+      return o.scope !== null ? o.s : JSON.stringify(o.s);
     case BUFFER: {
-      const d = (o as Buffer).data;
+      const d = o.data;
       const parts: string[] = [];
       for (let i = 0; i < d.length && i < 32; i++) parts.push(hex2(d[i]));
       return `Buffer {${parts.join(" ")}${d.length > 32 ? ` ... (${d.length} bytes)` : ""}}`;
     }
     case PACKAGE: {
-      const items = (o as Package).items;
+      const items = o.items;
       if (depth > 2) return `Package (${items.length})`;
       const shown = items.slice(0, 16).map((x) => describe(x, depth + 1));
       return `Package [${shown.join(", ")}${items.length > 16 ? `, ... (${items.length})` : ""}]`;
     }
     case REFERENCE: {
-      const r = o as Ref;
+      const r = o;
       if (r.kind === REF_NAMED) return (r.node as Node).path();
       return `Reference (${r.kind === REF_ELEMENT ? "element " : r.kind === REF_BYTE ? "byte " : ""}${r.index})`;
     }
     case METHOD:
-      return `Method (${(o as Method).argCount} arguments)`;
+      return `Method (${o.argCount} arguments)`;
     case REGION: {
-      const r = o as Region;
+      const r = o;
       return `OperationRegion (space ${r.space}, 0x${U.hexDigits(r.offset)}, ${r.length})`;
     }
     case FIELD_UNIT:
-      return `FieldUnit (bit ${(o as FieldUnit).bitOffset}, ${(o as FieldUnit).bitLength} bits)`;
+      return `FieldUnit (bit ${o.bitOffset}, ${o.bitLength} bits)`;
   }
   return typeName(o.type);
 }
