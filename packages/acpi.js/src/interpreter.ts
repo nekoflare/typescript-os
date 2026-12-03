@@ -1668,17 +1668,12 @@ export class Interpreter implements RegionHost {
       case STRING: {
         if (explicit) return this.trunc(parseInteger((o as Str).s));
         let s = (o as Str).s.trim();
-        const base = 16;
         if (s.startsWith("0x") || s.startsWith("0X")) s = s.slice(2);
         let v = U.ZERO;
         for (let i = 0; i < s.length; i++) {
-          const c = s.charCodeAt(i);
-          let d = -1;
-          if (c >= 48 && c <= 57) d = c - 48;
-          else if (base === 16 && c >= 65 && c <= 70) d = c - 55;
-          else if (base === 16 && c >= 97 && c <= 102) d = c - 87;
+          const d = hexDigit(s.charCodeAt(i));
           if (d < 0) break;
-          v = U.add(U.mul(v, U.u64(base)), U.u64(d));
+          v = U.or(U.shl(v, 4), U.u64(d));
         }
         return this.trunc(v);
       }
@@ -2097,6 +2092,14 @@ function bufferSpace(space: number): boolean {
   return space === SPACE_SMBUS || space === SPACE_IPMI || space === SPACE_GSB || space === 11 || space === 0x7f;
 }
 
+/** A character code's value as a hex digit (either case), or -1. */
+function hexDigit(c: number): number {
+  if (c >= 0x30 && c <= 0x39) return c - 0x30;
+  if (c >= 0x41 && c <= 0x46) return c - 0x41 + 10;
+  if (c >= 0x61 && c <= 0x66) return c - 0x61 + 10;
+  return -1;
+}
+
 /**
  * ToInteger's reading of a string (uACPI's, after NT): spaces, a sign, then
  * decimal, octal after a 0, hex after 0x, up to the first character that
@@ -2122,11 +2125,7 @@ function parseInteger(s: string): U64 {
   let v = U.ZERO;
   const b = U.u64(base);
   for (; i < s.length; i++) {
-    const c = s.charCodeAt(i);
-    let d = -1;
-    if (c >= 48 && c <= 57) d = c - 48;
-    else if (c >= 65 && c <= 70) d = c - 55;
-    else if (c >= 97 && c <= 102) d = c - 87;
+    const d = hexDigit(s.charCodeAt(i));
     if (d < 0 || d >= base) break;
     const next = U.add(U.mul(v, b), U.u64(d));
     if (!U.eq(U.divmod(next, b)[0], v)) {
@@ -2154,12 +2153,6 @@ export function copy(o: Obj): Obj {
       return new Package((o as Package).items.map((x) => copy(x)));
   }
   return o;
-}
-
-function bufferText(b: Uint8Array): string {
-  let s = "";
-  for (let i = 0; i < b.length && b[i] !== 0; i++) s += String.fromCharCode(b[i]);
-  return s;
 }
 
 /** An object, for logs: `0x1F`, `"text"`, `Buffer {01 02}`, `Package [...]`. */
