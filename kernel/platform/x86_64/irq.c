@@ -22,6 +22,7 @@
 #include "../fb.h"
 #include "../irq.h"
 #include "../report.h"
+#include "fpu.h"
 #include "io.h"
 #include "user.h"
 #include "x86.h"
@@ -457,6 +458,11 @@ __attribute__((used)) uint64_t jsos_interrupt(frame *f) {
     // A program that's stepped through made a call: the kernel isn't.
     f->rflags &= ~0x100ull;
     return (uint64_t)f;
+  } else if (f->vector == 13 && (f->rip == (uint64_t)jsos_user_xrstor || f->rip == (uint64_t)jsos_user_fxrstor)) {
+    // A program's FPU and vector state that can't be loaded (what fpu.c can't
+    // tell beforehand, as AMX's TILECFG): the program never ran, and hears of it.
+    f->rip = (uint64_t)jsos_user_fp_fault;
+    return (uint64_t)f;
   } else if (f->vector < 32) {
     exception(f);
   }
@@ -521,6 +527,7 @@ static void tss_init(void) {
 }
 
 void jsos_arch_init(void) {
+  jsos_x86_fpu_init();
   uint16_t cs;
   __asm__ volatile("mov %%cs, %0" : "=r"(cs));
   for (int v = 0; v < 256; v++) {

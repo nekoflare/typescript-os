@@ -177,7 +177,7 @@ static void tls_init(void **lo, void **hi) {
 }
 
 // The architecture's entry calls this on kernel_stack, with the CPU set up
-// for compiled code (x86-64: SSE and AVX; aarch64: FP/SIMD, the MMU).
+// for compiled code (x86-64: SSE; aarch64: FP/SIMD, the MMU).
 // `boot_info` fills jsos_boot (Limine's: limine_boot.c), or is 0 if the
 // entry did already (the Linux boot protocol's).
 // It runs before the console: aarch64's is the device tree's.

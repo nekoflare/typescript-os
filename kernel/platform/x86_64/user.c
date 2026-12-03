@@ -14,6 +14,7 @@
 #include "../arch.h"
 #include "../bootinfo.h"
 #include "../cpu.h"
+#include "fpu.h"
 #include "io.h"
 #include "user.h"
 
@@ -41,7 +42,7 @@ static inline uint64_t rdmsr(uint32_t msr) {
   return (uint64_t)hi << 32 | lo;
 }
 
-int jsos_arch_user_init(void) {
+uint32_t jsos_arch_user_init(void) {
   uint16_t cs, ss;
   __asm__ volatile("mov %%cs, %0; mov %%ss, %1" : "=r"(cs), "=r"(ss));
   if (cs != JSOS_KERNEL_CS || !jsos_tss_rsp0) return 0;
@@ -76,10 +77,12 @@ int jsos_arch_user_init(void) {
     if (r[1] & 1u << 20) cr4 |= 1ull << 21;  // SMAP
     if (r[2] & 1u << 2) cr4 |= 1ull << 11;   // UMIP
     cr4 &= ~(1ull << 16);                    // FSGSBASE: the thread pointer is a call's to set
-    __asm__ volatile("mov %0, %%cr4; clac" ::"r"(cr4) : "memory");
+    __asm__ volatile("mov %0, %%cr4" ::"r"(cr4) : "memory");
+    // (AC clear: nothing of programs' is to be reached. clac is SMAP's, and invalid without it.)
+    if (r[1] & 1u << 20) __asm__ volatile("clac" ::: "memory");
   }
   jsos_irq_restore(flags);
-  return 1;
+  return JSOS_USER_FP + jsos_x86_user_fp_bytes;
 }
 
 void jsos_arch_user_root(uint64_t *table) {
@@ -112,15 +115,31 @@ void jsos_arch_user_run(struct jsos_user *u, uint64_t root) {
   if (root != (read_cr3() & PTE_ADDR)) write_cr3(root);
   uintptr_t tp = jsos_agent_thread_pointer();
   wrmsr(IA32_FS_BASE, canonical(u->tp) ? u->tp : 0);
+  jsos_x86_fp_sanitize(u->fp);
   jsos_user_enter(u);
   jsos_set_thread_pointer(tp);
-  static const uint32_t mxcsr = 0x1F80;
-  __asm__ volatile(
-      "xsave64 %0\n"
-      "fninit\n"
-      "vzeroupper\n"
-      "ldmxcsr %1\n"
-      : "+m"(u->fp)
-      : "m"(mxcsr), "a"(7), "d"(0)
-      : "memory");
+  uint64_t xcr0 = jsos_x86_xcr0;
+  uint32_t lo = (uint32_t)xcr0, hi = (uint32_t)(xcr0 >> 32);
+  if (jsos_user_fp_failed) {
+    // What its area said couldn't be loaded (a #GP, which it hears of): its
+    // registers are as a program's start, and nothing of it is in the CPU's.
+    jsos_user_fp_failed = 0;
+    __builtin_memcpy(u->fp, jsos_x86_fp_initial, JSOS_X86_FP_MIN);
+    u->reason = JSOS_USER_EXCEPTION;
+    u->code = 13;
+    u->error = 0;
+  } else if (xcr0) {
+    __asm__ volatile("xsave64 (%0)" ::"r"(u->fp), "a"(lo), "d"(hi) : "memory");
+  } else {
+    __asm__ volatile("fxsave64 (%0)" ::"r"(u->fp) : "memory");
+    // (The header says what XSAVE's would: x87 and SSE state in it.)
+    __builtin_memset(u->fp + 512, 0, JSOS_X86_FP_MIN - 512);
+    u->fp[512] = 3;
+  }
+  // The kernel's, from now on: every component in its initial configuration,
+  // MXCSR as compiled code expects it.
+  if (xcr0)
+    __asm__ volatile("xrstor64 (%0)" ::"r"(jsos_x86_fp_initial), "a"(lo), "d"(hi) : "memory");
+  else
+    __asm__ volatile("fxrstor64 (%0)" ::"r"(jsos_x86_fp_initial) : "memory");
 }

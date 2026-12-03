@@ -11,7 +11,6 @@
 #define JSOS_USER_ERROR 296
 #define JSOS_USER_QUICK 304
 #define JSOS_USER_FP 512
-#define JSOS_USER_BYTES 1536
 
 // Why it stopped running: an interrupt came; it's at a system call (its pc is
 // the instruction's); it can't reach memory (`address`, `code` being 1 to
@@ -34,17 +33,19 @@ struct jsos_user {
   // x86-64: it's at the end of a call, whose result is in: sysexit will do.
   uint32_t quick;
   uint32_t unused[51];
-  // x86-64: XSAVE's area; aarch64: q0-q31, FPCR, FPSR.
-  uint8_t fp[1024];
+  // x86-64: an XSAVE area, in its standard format (x86_64/fpu.c), as big as
+  // the CPU's components take; aarch64: q0-q31, FPCR, FPSR.
+  __attribute__((aligned(64))) uint8_t fp[];
 };
-_Static_assert(sizeof(struct jsos_user) == JSOS_USER_BYTES, "user.h: the size");
 _Static_assert(__builtin_offsetof(struct jsos_user, tp) == JSOS_USER_TP, "user.h: tp");
 _Static_assert(__builtin_offsetof(struct jsos_user, reason) == JSOS_USER_REASON, "user.h: reason");
 _Static_assert(__builtin_offsetof(struct jsos_user, quick) == JSOS_USER_QUICK, "user.h: quick");
 _Static_assert(__builtin_offsetof(struct jsos_user, fp) == JSOS_USER_FP, "user.h: fp");
 
-// The CPU can run programs from now on (asked once; 0: it can't).
-int jsos_arch_user_init(void);
+// The CPU can run programs from now on (asked once): what a thread's struct
+// jsos_user takes, its FP/SIMD state included, a multiple of 64 (0: it can't
+// run them).
+uint32_t jsos_arch_user_init(void);
 // The page at `table` is a top table of a program's: what it needs of the kernel's is put there.
 void jsos_arch_user_root(uint64_t *table);
 // Runs it, with the tables whose top one is at physical `root`, until

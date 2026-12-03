@@ -15,6 +15,7 @@ import { E2BIG, EACCES, ELOOP, ENOEXEC, ENOMEM, SysError, fail } from "./errno";
 import { releaseRobust } from "./atomics";
 import { onPath } from "./calls";
 import { FileNode } from "./nodes";
+import { signalStackBytes } from "./signals";
 import type { Node } from "./nodes";
 import type { Kernel, Process, Thread } from "./process";
 import { O_RDWR, S_IFREG, S_ISGID, S_ISUID, bytesOf, stringOf } from "./vfs";
@@ -387,7 +388,7 @@ function build(
         : first !== undefined
           ? first.vaddr + main.bias + image.phoff - first.offset
           : 0;
-    // The auxiliary vector, as System V's ABI has it: AT_PHDR, AT_PHENT, AT_PHNUM, AT_PAGESZ, AT_BASE, AT_ENTRY, AT_SECURE, AT_RANDOM, AT_EXECFN.
+    // The auxiliary vector, as System V's ABI has it: AT_PHDR, AT_PHENT, AT_PHNUM, AT_PAGESZ, AT_BASE, AT_ENTRY, AT_SECURE, AT_RANDOM, AT_EXECFN, AT_MINSIGSTKSZ.
     const aux: [number, number][] = [
       [3, phAt],
       [4, 56],
@@ -398,6 +399,7 @@ function build(
       [23, secure],
       [25, randomAt],
       [31, execfn],
+      [51, signalStackBytes(t.cpu.fp.length)],
       [0, 0],
     ];
     const words = [args.length, ...argAt, 0, ...envAt, 0, ...aux.flat()];

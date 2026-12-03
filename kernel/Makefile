@@ -59,7 +59,7 @@ RUNTIME := ops jsstring object function builtins map exception symbol math regex
 # loongarch64's the same, with the EIOINTC instead of the GIC.
 PLATFORM := boot bootinfo limine_boot fdt fdt_memmap libc fb font machine hw user agent workers wad images sounds
 PLATFORM_FDT := serial uart_8250 uart_pl011 fw_cfg
-PLATFORM_x86_64 := x86_64/boot x86_64/irq x86_64/hw x86_64/machine x86_64/user x86_64/user_entry
+PLATFORM_x86_64 := x86_64/boot x86_64/fpu x86_64/irq x86_64/hw x86_64/machine x86_64/user x86_64/user_entry
 PLATFORM_aarch64 := $(PLATFORM_FDT) aarch64/exceptions aarch64/vectors aarch64/hw aarch64/machine aarch64/mmu aarch64/limine aarch64/user aarch64/user_entry \
 	aarch64/gic aarch64/gicv2 aarch64/gicv3 aarch64/rtc
 PLATFORM_loongarch64 := $(PLATFORM_FDT) loongarch64/exceptions loongarch64/vectors loongarch64/hw loongarch64/machine \
@@ -78,15 +78,16 @@ KERNEL_EXTRA_OBJS :=
 ifeq ($(ARCH),x86_64)
 B := build
 # The kernel is linked in the top 2 GiB (Limine's higher half): the kernel
-# code model. No red zone: interrupts land on the kernel's stack.
-CPU := x86-64-v3
+# code model. No red zone: interrupts land on the kernel's stack. x86-64's
+# baseline: programs have every extension the CPU has (x86_64/fpu.c).
+CPU := x86-64
 ARCH_FLAGS := -march=$(CPU) -mno-red-zone -mcmodel=kernel
 # What programs are built for.
 POSIX_FLAGS := -march=$(CPU)
 THINLTO_ARCH := -mllvm -mcpu=$(CPU) -mllvm -code-model=kernel
 EFI_LOADER := BOOTX64.EFI
 QEMU ?= qemu-system-x86_64
-# KVM only (the host CPU must have x86-64-v3); no TCG.
+# KVM, with the host's CPU.
 QEMU_CPU := host
 QEMUFLAGS ?= -M q35 -m 768M -enable-kvm -cpu '$(QEMU_CPU)' -no-reboot
 # SeaBIOS, QEMU's default, boots the disk's BIOS side; OVMF its UEFI one.

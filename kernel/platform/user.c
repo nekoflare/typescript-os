@@ -49,12 +49,12 @@ jsval jsos_intrinsic_rawMemory(jsval vbytes) {
 // rawMemoryAt(lo, hi, bytes): what another agent's rawMemory gave it.
 jsval jsos_intrinsic_rawMemoryAt(jsval lo, jsval hi, jsval vbytes) { return memory((void *)address(lo, hi), pages(vbytes)); }
 
-// userBegin(): programs can be run from now on, by this agent; false if the
-// CPU can't.
+// userBegin(): programs can be run from now on, by this agent; what a
+// thread's context takes (platform/user.h), or 0 if the CPU can't run them.
 jsval jsos_intrinsic_userBegin(void) {
-  static int ready = -1;
-  if (ready < 0) ready = jsos_arch_user_init();
-  return js_bool(ready);
+  static int64_t bytes = -1;
+  if (bytes < 0) bytes = jsos_arch_user_init();
+  return js_from_double((double)bytes);
 }
 
 // userRoot(lo, hi): the page there is the top table of a program's.

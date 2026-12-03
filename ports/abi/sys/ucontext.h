@@ -11,7 +11,8 @@ typedef struct __mcontext {
 	unsigned long __gregs[16];
 	unsigned long __pc;
 	unsigned long __flags;
-	unsigned char __fpregs[832];
+	void *__fpregs;
+	unsigned long __fpsize;
 } mcontext_t;
 #elif defined __aarch64__
 typedef struct __mcontext {

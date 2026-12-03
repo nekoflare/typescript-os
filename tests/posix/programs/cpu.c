@@ -5,6 +5,17 @@
 #define PAGE 4096
 static char *map(int prot) { return (char *)sys(mmap, 0, PAGE, prot, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0); }
 
+#if defined(__x86_64__)
+/** Whether the CPU has AVX, and the kernel keeps it (a baseline CPU has SSE alone). */
+static int avx(void) {
+  unsigned a, b, c, d;
+  __asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(1), "c"(0));
+  if (!(c & 1u << 27) || !(c & 1u << 28)) return 0; // OSXSAVE, AVX
+  __asm__ volatile("xgetbv" : "=a"(a), "=d"(d) : "c"(0));
+  return (a & 6) == 6;
+}
+#endif
+
 /** Fills registers of every kind with what's derived from `v`, waits until it's another's turn a few times, and looks whether they're the same. */
 static int keeps(u64 v) {
   u64 in[4] = {v, v * 3, v * 5, v * 7}, out[4] = {0}, whole[4];
@@ -12,13 +23,24 @@ static int keeps(u64 v) {
   u64 back[4] = {0};
   u64 turns = 1ull << 24;
 #if defined(__x86_64__)
-  __asm__ volatile(
-      "vmovdqu %[whole], %%ymm9\n mov %[a], %%r12\n mov %[b], %%r13\n fldl %[c]\n"
-      "1: dec %[n]\n jnz 1b\n"
-      "mov %%r12, %[x]\n mov %%r13, %[y]\n fstpl %[z]\n vmovdqu %%ymm9, %[back]\n"
-      : [x] "=m"(out[0]), [y] "=m"(out[1]), [z] "=m"(out[2]), [back] "=m"(back), [n] "+r"(turns)
-      : [a] "m"(in[0]), [b] "m"(in[1]), [c] "m"(in[2]), [whole] "m"(whole)
-      : "r12", "r13", "xmm9", "st", "cc");
+  if (avx())
+    __asm__ volatile(
+        "vmovdqu %[whole], %%ymm9\n mov %[a], %%r12\n mov %[b], %%r13\n fldl %[c]\n"
+        "1: dec %[n]\n jnz 1b\n"
+        "mov %%r12, %[x]\n mov %%r13, %[y]\n fstpl %[z]\n vmovdqu %%ymm9, %[back]\n"
+        : [x] "=m"(out[0]), [y] "=m"(out[1]), [z] "=m"(out[2]), [back] "=m"(back), [n] "+r"(turns)
+        : [a] "m"(in[0]), [b] "m"(in[1]), [c] "m"(in[2]), [whole] "m"(whole)
+        : "r12", "r13", "xmm9", "st", "cc");
+  else {
+    __asm__ volatile(
+        "movdqu %[whole], %%xmm9\n mov %[a], %%r12\n mov %[b], %%r13\n fldl %[c]\n"
+        "1: dec %[n]\n jnz 1b\n"
+        "mov %%r12, %[x]\n mov %%r13, %[y]\n fstpl %[z]\n movdqu %%xmm9, %[back]\n"
+        : [x] "=m"(out[0]), [y] "=m"(out[1]), [z] "=m"(out[2]), [back] "=m"(*(u64(*)[2])back), [n] "+r"(turns)
+        : [a] "m"(in[0]), [b] "m"(in[1]), [c] "m"(in[2]), [whole] "m"(*(u64(*)[2])whole)
+        : "r12", "r13", "xmm9", "st", "cc");
+    back[2] = whole[2], back[3] = whole[3];
+  }
   out[3] = in[3];
 #else
   __asm__ volatile(
@@ -69,6 +91,31 @@ static void failed(int signal, siginfo_t *info, void *context) {
     PRINT;                                                                     \
     put("\n");                                                                 \
   } while (0)
+
+/**
+ * A breakpoint's handler, which finds xmm9 (q9) where the frame says, puts
+ * something else there, and (x86-64) puts in what XRSTOR would fault for, which
+ * the kernel mustn't load: what's reserved in the header and MXCSR, a state
+ * there isn't, the compacted format's bit.
+ */
+static volatile int seen;
+static void vectors(int signal, siginfo_t *info, void *context) {
+  ucontext_t *u = context;
+#if defined(__x86_64__)
+  unsigned char *area = u->uc_mcontext.__fpregs;
+  u64 size = u->uc_mcontext.__fpsize, *x9 = (u64 *)(area + 160 + 9 * 16);
+  seen = ((u64)area & 63) == 0 && size >= 576 && size % 64 == 0 && x9[0] == 0x1111 && x9[1] == 0x2222;
+  x9[0] = 0x3333, x9[1] = 0x4444;
+  u64 *header = (u64 *)(area + 512);
+  header[0] |= 1ull << 62, header[1] = 1ull << 63, header[2] = ~0ull;
+  *(unsigned *)(area + 24) |= 0xffff0000u;
+#else
+  u64 *q9 = (u64 *)&u->uc_mcontext.__fpregs[18];
+  seen = q9[0] == 0x1111 && q9[1] == 0x2222;
+  q9[0] = 0x3333, q9[1] = 0x4444;
+  u->uc_mcontext.__pc += 4;
+#endif
+}
 
 static void out(int signal) { quit(77); }
 static volatile u64 reached;
@@ -215,6 +262,19 @@ int main(int argc, char **argv) {
   for (int i = 1; i <= 6; i++) kept &= keeps(0x89abcdefull * (u64)i);
   sys(alarm, 0, 0, 0);
   show("kept", kept && reached > 0);
+
+  // What a handler finds of the vectors, and changes.
+  struct sigaction v = {.sa_handler = vectors, .sa_mask = 0, .sa_flags = SA_SIGINFO};
+  sys(sigaction, SIGTRAP, &v, 0);
+  u64 before[2] = {0x1111, 0x2222}, after[2] = {0};
+#if defined(__x86_64__)
+  __asm__ volatile("movdqu %[b], %%xmm9\n int3\n movdqu %%xmm9, %[a]" : [a] "=m"(after) : [b] "m"(before) : "xmm9", "memory");
+#else
+  __asm__ volatile("ldr q9, %[b]\n brk #0\n str q9, %[a]" : [a] "=Q"(after) : [b] "Q"(before) : "v9", "memory");
+#endif
+  show("vectors", seen && after[0] == 0x3333 && after[1] == 0x4444);
+  v.sa_handler = 0; // SIG_DFL
+  sys(sigaction, SIGTRAP, &v, 0);
 
   // Code that writes code, once where it may be written and run, and once where it's one after the other.
   for (int k = 0; k < 4; k++) {

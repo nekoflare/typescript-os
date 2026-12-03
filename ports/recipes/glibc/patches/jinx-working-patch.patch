@@ -1044,10 +1044,10 @@ index 0000000..5e36f6c
 +} sem_t;
 diff --git glibc-workdir/sysdeps/unix/sysv/tsos/bits/sigstack.h glibc-workdir/sysdeps/unix/sysv/tsos/bits/sigstack.h
 new file mode 100644
-index 0000000..dccbc8d
+index 0000000..6ecab5e
 --- /dev/null
 +++ glibc-workdir/sysdeps/unix/sysv/tsos/bits/sigstack.h
-@@ -0,0 +1,14 @@
+@@ -0,0 +1,16 @@
 +#ifndef _BITS_SIGSTACK_H
 +#define _BITS_SIGSTACK_H 1
 +
@@ -1055,12 +1055,37 @@ index 0000000..dccbc8d
 +# error "Never include this file directly.  Use <signal.h> instead"
 +#endif
 +
-+/* Minimum stack size for a signal handler.  */
-+#define MINSIGSTKSZ 4096
++/* Minimum stack size for a signal handler: what a frame takes, the CPU's
++   whole state included, on any CPU there is (AMX's tiles are 8 KiB of it).
++   sysconf (_SC_MINSIGSTKSZ) says what it takes on this one.  */
++#define MINSIGSTKSZ 16384
 +
 +/* System default stack size.  */
-+#define SIGSTKSZ 16384
++#define SIGSTKSZ 65536
 +
++#endif
+diff --git glibc-workdir/sysdeps/unix/sysv/tsos/bits/sigstksz.h glibc-workdir/sysdeps/unix/sysv/tsos/bits/sigstksz.h
+new file mode 100644
+index 0000000..5c9434a
+--- /dev/null
++++ glibc-workdir/sysdeps/unix/sysv/tsos/bits/sigstksz.h
+@@ -0,0 +1,17 @@
++/* MINSIGSTKSZ and SIGSTKSZ as sysconf says them, where that's asked for.  */
++
++#ifndef _SIGNAL_H
++# error "Never include <bits/sigstksz.h> directly; use <signal.h> instead."
++#endif
++
++#if defined __USE_DYNAMIC_STACK_SIZE && __USE_DYNAMIC_STACK_SIZE
++# include <unistd.h>
++
++/* Default stack size for a signal handler: sysconf (SC_SIGSTKSZ).  */
++# undef SIGSTKSZ
++# define SIGSTKSZ sysconf (_SC_SIGSTKSZ)
++
++/* Minimum stack size for a signal handler: SIGSTKSZ.  */
++# undef MINSIGSTKSZ
++# define MINSIGSTKSZ SIGSTKSZ
 +#endif
 diff --git glibc-workdir/sysdeps/unix/sysv/tsos/bits/statfs.h glibc-workdir/sysdeps/unix/sysv/tsos/bits/statfs.h
 new file mode 100644
@@ -7344,6 +7369,53 @@ index 0000000..72ca0e4
 +    __set_errno (error);
 +  return r;
 +}
+diff --git glibc-workdir/sysdeps/unix/sysv/tsos/sysconf.c glibc-workdir/sysdeps/unix/sysv/tsos/sysconf.c
+new file mode 100644
+index 0000000..f57a1c5
+--- /dev/null
++++ glibc-workdir/sysdeps/unix/sysv/tsos/sysconf.c
+@@ -0,0 +1,41 @@
++/* sysconf: what a signal's frame takes is the kernel's to say
++   (AT_MINSIGSTKSZ: the CPU's state is in it); the rest is POSIX's.  */
++#include <assert.h>
++#include <signal.h>
++#include <unistd.h>
++#include <ldsodefs.h>
++
++static long int posix_sysconf (int name);
++
++/* MAX (SIGSTKSZ, MAX (MINSIGSTKSZ, sysconf (_SC_MINSIGSTKSZ)) * 4).  */
++static long int
++sysconf_sigstksz (void)
++{
++  long int minsigstacksize = GLRO(dl_minsigstacksize);
++  assert (minsigstacksize != 0);
++  if (minsigstacksize < MINSIGSTKSZ)
++    minsigstacksize = MINSIGSTKSZ;
++  long int sigstacksize = minsigstacksize * 4;
++  return sigstacksize > SIGSTKSZ ? sigstacksize : SIGSTKSZ;
++}
++
++long int
++__sysconf (int name)
++{
++  switch (name)
++    {
++    case _SC_MINSIGSTKSZ:
++      assert (GLRO(dl_minsigstacksize) != 0);
++      return GLRO(dl_minsigstacksize);
++
++    case _SC_SIGSTKSZ:
++      return sysconf_sigstksz ();
++
++    default:
++      return posix_sysconf (name);
++    }
++}
++
++#undef __sysconf
++#define __sysconf static posix_sysconf
++#include <sysdeps/posix/sysconf.c>
 diff --git glibc-workdir/sysdeps/unix/sysv/tsos/sysdep-cancel.h glibc-workdir/sysdeps/unix/sysv/tsos/sysdep-cancel.h
 new file mode 100644
 index 0000000..8d91ef1
@@ -8586,6 +8658,20 @@ index 0000000..d7d8968
 +++ glibc-workdir/sysdeps/unix/sysv/tsos/x86_64/asm/prctl.h
 @@ -0,0 +1 @@
 +/* (tls.h includes it; TLS_INIT_TP is ours.)  */
+diff --git glibc-workdir/sysdeps/unix/sysv/tsos/x86_64/dl-minsigstacksize.h glibc-workdir/sysdeps/unix/sysv/tsos/x86_64/dl-minsigstacksize.h
+new file mode 100644
+index 0000000..4e97ca2
+--- /dev/null
++++ glibc-workdir/sysdeps/unix/sysv/tsos/x86_64/dl-minsigstacksize.h
+@@ -0,0 +1,8 @@
++/* What a signal's frame takes is the kernel's to say, always
++   (AT_MINSIGSTKSZ, which _dl_parse_auxv keeps): nothing to work out from
++   CPUID, nor to put a constant in its place.  */
++
++static inline void
++dl_check_minsigstacksize (const struct cpu_features *cpu_features)
++{
++}
 diff --git glibc-workdir/sysdeps/unix/sysv/tsos/x86_64/dl-sysdep.c glibc-workdir/sysdeps/unix/sysv/tsos/x86_64/dl-sysdep.c
 new file mode 100644
 index 0000000..e745b3c

@@ -21,9 +21,7 @@ const CODE = 284;
 const ADDRESS = 288;
 const QUICK = 304;
 const FP = 512;
-const CTX_BYTES = 1536;
 const CONTEXTS = 16;
-export const FP_BYTES = __JSOS_ARCH__ === "x86_64" ? 832 : 528;
 
 // Registers, by their places: calls' numbers and arguments, what comes back of one.
 const ARGUMENTS =
@@ -47,15 +45,22 @@ export const RED_ZONE = __JSOS_ARCH__ === "x86_64" ? 128 : 0;
 /** Contexts, from blocks of memory; given back to be used again. */
 export class ContextArena {
   private readonly free: { memory: HostMemory; offset: number }[] = [];
-  constructor(private readonly allocate: (bytes: number) => HostMemory) {}
+  constructor(
+    private readonly allocate: (bytes: number) => HostMemory,
+    /** What one takes: the machine's (a multiple of 64: x86-64's XSAVE area is aligned so). */
+    readonly bytes: number,
+  ) {
+    if (bytes <= FP || bytes % 64 !== 0)
+      throw new Error(`a context of ${bytes} bytes`);
+  }
   take(): { memory: HostMemory; offset: number } {
     if (this.free.length === 0) {
-      const memory = this.allocate(CONTEXTS * CTX_BYTES);
+      const memory = this.allocate(CONTEXTS * this.bytes);
       for (let i = 0; i < CONTEXTS; i++)
-        this.free.push({ memory, offset: i * CTX_BYTES });
+        this.free.push({ memory, offset: i * this.bytes });
     }
     const c = this.free.pop()!;
-    c.memory.bytes.fill(0, c.offset, c.offset + CTX_BYTES);
+    c.memory.bytes.fill(0, c.offset, c.offset + this.bytes);
     return c;
   }
   give(c: { memory: HostMemory; offset: number }): void {
@@ -64,7 +69,11 @@ export class ContextArena {
 }
 
 export class Cpu {
-  /** The whole context; its registers, two words each; those of the FPU. */
+  /**
+   * The whole context; its registers, two words each; those of the FPU and
+   * the vectors (x86-64: an XSAVE area as big as the CPU's state takes,
+   * aarch64: q0-q31, FPCR and FPSR).
+   */
   private readonly ctx: Int32Array;
   readonly x: Int32Array;
   readonly fp: Uint8Array;
@@ -81,9 +90,13 @@ export class Cpu {
     this.context = c;
     const { bytes, lo, hi } = c.memory;
     const at = bytes.byteOffset + c.offset;
-    this.ctx = new Int32Array(bytes.buffer, at, CTX_BYTES >> 2);
+    this.ctx = new Int32Array(bytes.buffer, at, arena.bytes >> 2);
     this.x = new Int32Array(bytes.buffer, at, 2 * REGISTERS);
-    this.fp = new Uint8Array(bytes.buffer, at + FP, FP_BYTES);
+    this.fp = new Uint8Array(
+      bytes.buffer,
+      at + FP,
+      __JSOS_ARCH__ === "x86_64" ? arena.bytes - FP : 528,
+    );
     this.lo = (lo + c.offset) >>> 0;
     this.hi = hi + (lo + c.offset > 0xffffffff ? 1 : 0);
     this.reset();
@@ -95,7 +108,12 @@ export class Cpu {
   reset(): void {
     this.ctx.fill(0);
     this.flags = 0;
-    // (MXCSR: no exceptions.)
+    this.resetFp();
+  }
+  /** Its FPU's and vectors' registers as a program starts. */
+  resetFp(): void {
+    this.fp.fill(0);
+    // (MXCSR: no exceptions. XSAVE's header says every other state is as it starts.)
     if (__JSOS_ARCH__ === "x86_64")
       ((this.fp[24] = 0x80), (this.fp[25] = 0x1f));
   }
@@ -201,18 +219,17 @@ export class Cpu {
       8 * REGISTERS,
     ).slice();
   }
-  /** Puts back registers that came from the program: only what they may be. */
-  restore(registers: Uint8Array, fp: Uint8Array): void {
+  /**
+   * Puts back registers that came from the program: only what they may be.
+   * (What of the FPU's the CPU can't load is made right as it's run,
+   * platform/x86_64/fpu.c, or the program hears of it.) No `fp`: as it starts.
+   */
+  restore(registers: Uint8Array, fp: Uint8Array | null): void {
     new Uint8Array(this.x.buffer, this.x.byteOffset, 8 * REGISTERS).set(
       registers,
     );
     this.flags = this.flags;
-    this.fp.set(fp);
-    if (__JSOS_ARCH__ === "x86_64") {
-      // What XRSTOR would fail for: states there aren't (XSTATE_BV), bits MXCSR hasn't.
-      this.fp[512] &= 7;
-      this.fp.fill(0, 513, 576);
-      this.fp[26] = this.fp[27] = 0;
-    }
+    if (fp === null) this.resetFp();
+    else this.fp.set(fp);
   }
 }

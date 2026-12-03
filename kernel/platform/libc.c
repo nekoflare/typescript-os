@@ -1,7 +1,7 @@
 // The few libc functions clang emits calls to even with -ffreestanding, and
 // a heap (malloc/free). The mem* functions are assembly, so the compiler
 // can't turn their loops back into calls to themselves: `rep movsb/stosb`
-// on x86-64 (fast with ERMS on x86-64-v3 CPUs), 16 bytes a step on aarch64
+// on x86-64 (fast where the CPU has ERMS), 16 bytes a step on aarch64
 // (unaligned is fine: the kernel's memory is Normal memory), 8 on
 // loongarch64 (unaligned is fine there too: UAL, on cached memory).
 #include <stddef.h>
@@ -188,77 +188,6 @@ __asm__(
 
 #else
 #error "libc.c: memcpy, memset and memmove for this architecture (loops the compiler won't make calls of)"
-#endif
-
-#if defined(__loongarch__)
-// Rounding to an integer: LA64 has no instruction for it but LSX's (FRINT
-// rounds as FCSR says), so LLVM calls these. On the bits: what's past the
-// exponent's place is the fraction. |x| below 2^52 (2^23) for the rest, so
-// x - t is exact.
-typedef union {
-  double d;
-  uint64_t u;
-} f64_bits;
-typedef union {
-  float f;
-  uint32_t u;
-} f32_bits;
-
-double trunc(double x) {
-  f64_bits v = {x};
-  int e = (int)(v.u >> 52 & 0x7ff) - 1023;
-  if (e >= 52) return x;  // integral, infinite or NaN
-  if (e < 0) {
-    v.u &= 1ull << 63;  // ±0
-    return v.d;
-  }
-  v.u &= ~(0x000fffffffffffffull >> e);
-  return v.d;
-}
-double floor(double x) {
-  double t = trunc(x);
-  return t > x ? t - 1 : t;
-}
-double ceil(double x) {
-  double t = trunc(x);
-  return t < x ? t + 1 : t;
-}
-static double sign_one(double x) {
-  f64_bits v = {x};
-  return v.u >> 63 ? -1.0 : 1.0;
-}
-// Halfway away from zero.
-double round(double x) {
-  double t = trunc(x), d = x - t;
-  return d >= 0.5 || d <= -0.5 ? t + sign_one(x) : t;
-}
-// Halfway to even.
-double roundeven(double x) {
-  double t = trunc(x), d = x - t;
-  if (d > 0.5 || d < -0.5) return t + sign_one(x);
-  if ((d == 0.5 || d == -0.5) && ((int64_t)t & 1)) return t + sign_one(x);
-  return t;
-}
-static float truncf_bits(float x) {
-  f32_bits v = {x};
-  int e = (int)(v.u >> 23 & 0xff) - 127;
-  if (e >= 23) return x;
-  if (e < 0) {
-    v.u &= 1u << 31;
-    return v.f;
-  }
-  v.u &= ~(0x007fffffu >> e);
-  return v.f;
-}
-float truncf(float x) { return truncf_bits(x); }
-float floorf(float x) {
-  float t = truncf_bits(x);
-  return t > x ? t - 1 : t;
-}
-float ceilf(float x) {
-  float t = truncf_bits(x);
-  return t < x ? t + 1 : t;
-}
 #endif
 
 size_t strlen(const char *s) {

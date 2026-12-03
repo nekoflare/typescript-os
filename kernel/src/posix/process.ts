@@ -517,6 +517,8 @@ export type Host = {
   files: FilePort;
   /** Memory for contexts. */
   memory(bytes: number): HostMemory;
+  /** What a thread's context takes (platform/user.h's struct jsos_user: userBegin's). */
+  contextBytes: number;
   random(into: Uint8Array): void;
   log(line: string): void;
   /** Asks something of the network (its answers go to Kernel.inet); without it there's only this machine. */
@@ -607,7 +609,7 @@ export class Kernel {
     this.nodes = new Nodes(this, files);
     this.root = this.nodes.directory(0, 0, "/", ROOT);
     this.root.users++;
-    this.contexts = new ContextArena((n) => host.memory(n));
+    this.contexts = new ContextArena((n) => host.memory(n), host.contextBytes);
     this.maxThreads = THREAD_MAX;
     this.bootTime = host.wallClock() - host.now();
   }

@@ -33,6 +33,7 @@ async function run(): Promise<void> {
     wallClock,
     files: new LocalPort(files, memory),
     memory: (n) => rawMemory(n)!,
+    contextBytes: userBegin(),
     random: (b) => void b.fill(7),
     log: (line) => void logged.push(line),
     sound: (m) => speaker.receive(m),

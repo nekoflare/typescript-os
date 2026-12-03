@@ -18,6 +18,80 @@ static double from_bits(uint64_t u) {
   return d;
 }
 
+#if (defined(__loongarch__) && !defined(__loongarch_sx)) || (defined(__x86_64__) && !defined(__SSE4_1__))
+// ---------------------------------------------------------------- rounding
+//
+// To an integer: LA64 has no instruction for it but LSX's (FRINT rounds as
+// FCSR says), x86-64's baseline none but SSE4.1's (ROUNDSD), so LLVM calls
+// these, compiled code's floor and the like included. On the bits: what's
+// past the exponent's place is the fraction. |x| below 2^52 (2^23) for the
+// rest, so x - t is exact.
+typedef union {
+  double d;
+  uint64_t u;
+} f64_bits;
+typedef union {
+  float f;
+  uint32_t u;
+} f32_bits;
+
+double trunc(double x) {
+  f64_bits v = {x};
+  int e = (int)(v.u >> 52 & 0x7ff) - 1023;
+  if (e >= 52) return x;  // integral, infinite or NaN
+  if (e < 0) {
+    v.u &= 1ull << 63;  // ±0
+    return v.d;
+  }
+  v.u &= ~(0x000fffffffffffffull >> e);
+  return v.d;
+}
+double floor(double x) {
+  double t = trunc(x);
+  return t > x ? t - 1 : t;
+}
+double ceil(double x) {
+  double t = trunc(x);
+  return t < x ? t + 1 : t;
+}
+static double sign_one(double x) {
+  f64_bits v = {x};
+  return v.u >> 63 ? -1.0 : 1.0;
+}
+// Halfway away from zero.
+double round(double x) {
+  double t = trunc(x), d = x - t;
+  return d >= 0.5 || d <= -0.5 ? t + sign_one(x) : t;
+}
+// Halfway to even.
+double roundeven(double x) {
+  double t = trunc(x), d = x - t;
+  if (d > 0.5 || d < -0.5) return t + sign_one(x);
+  if ((d == 0.5 || d == -0.5) && ((int64_t)t & 1)) return t + sign_one(x);
+  return t;
+}
+static float truncf_bits(float x) {
+  f32_bits v = {x};
+  int e = (int)(v.u >> 23 & 0xff) - 127;
+  if (e >= 23) return x;
+  if (e < 0) {
+    v.u &= 1u << 31;
+    return v.f;
+  }
+  v.u &= ~(0x007fffffu >> e);
+  return v.f;
+}
+float truncf(float x) { return truncf_bits(x); }
+float floorf(float x) {
+  float t = truncf_bits(x);
+  return t > x ? t - 1 : t;
+}
+float ceilf(float x) {
+  float t = truncf_bits(x);
+  return t < x ? t + 1 : t;
+}
+#endif
+
 // ---------------------------------------------------------------- fmod
 
 // Exact (fmod never rounds): long division on the significands, one bit per
@@ -4386,10 +4460,21 @@ double jsos_libm_log10(double x) { return log10(x); }
 double jsos_libm_cbrt(double x) { return cbrt(x); }
 double jsos_libm_hypot(double x, double y) { return hypot(x, y); }
 
+// x*y's rounding error, exactly (Dekker's product, Veltkamp's split): what
+// fma(x, y, -x*y) gives, on CPUs without an fma too (x86-64's baseline), for
+// |x|, |y| below 2^995 and products whose error isn't below the subnormals'.
+static double product_error(double x, double y, double p) {
+  const double split = 134217729.0;  // 2^27 + 1
+  double cx = split * x, xh = cx - (cx - x), xl = x - xh;
+  double cy = split * y, yh = cy - (cy - y), yl = y - yh;
+  return ((xh * yh - p) + xh * yl + xl * yh) + xl * yl;
+}
+
 // Ours: the hypotenuse of n finite numbers. Scaled by a power of two (exact)
 // so the largest is in [1, 2), then the squares summed exactly-ish as
-// double-doubles (fma gives each square's rounding error) and a Newton step
-// on the square root: within about 1 ULP.
+// double-doubles (product_error gives each square's rounding error: what's
+// lost of the tiniest is far below the sum's last bit) and a Newton step on
+// the square root: within about 1 ULP.
 double jsos_libm_hypotn(const double *xs, uint64_t n) {
   double max = 0;
   for (uint64_t i = 0; i < n; i++) max = fabs(xs[i]) > max ? fabs(xs[i]) : max;
@@ -4399,7 +4484,7 @@ double jsos_libm_hypotn(const double *xs, uint64_t n) {
   double hi = 0, lo = 0;
   for (uint64_t i = 0; i < n; i++) {
     double x = scalbn(xs[i], -e);
-    double h = x * x, l = __builtin_fma(x, x, -h);
+    double h = x * x, l = product_error(x, x, h);
     double t = hi + h, b = t - hi;  // two-sum
     lo += (hi - (t - b)) + (h - b) + l;
     hi = t;
@@ -4408,6 +4493,8 @@ double jsos_libm_hypotn(const double *xs, uint64_t n) {
   lo = lo - (t - hi);
   hi = t;
   double r = sqrt(hi);
-  r += (__builtin_fma(-r, r, hi) + lo) / (2 * r);
+  // (hi - r*r: r*r is near hi, so hi less its rounded value is exact.)
+  double rr = r * r;
+  r += ((hi - rr) - product_error(r, r, rr) + lo) / (2 * r);
   return scalbn(r, e);
 }

@@ -3,7 +3,7 @@
 // kernel (call signal_entry), as a function of the signal, its siginfo_t, the
 // ucontext_t of what it interrupts and the handler. It's on the entry to call
 // that, and then signal_return with the ucontext_t.
-import { FP_BYTES, REGISTERS, RED_ZONE } from "./cpu";
+import { REGISTERS, RED_ZONE } from "./cpu";
 import type { Cpu } from "./cpu";
 import {
   MCONTEXT,
@@ -77,10 +77,20 @@ export function defaultAction(
 }
 
 // The frame: the siginfo_t, then the ucontext_t, at whose end the mcontext_t is: the
-// registers as they are in the context, then those of the FPU.
+// registers as they are in the context, then those of the FPU. On x86-64 those
+// are an XSAVE area, as big as the CPU's state is, above the rest, 64-byte
+// aligned, where __fpregs says (and __fpsize how big it is).
 const UC = SIGINFO.size;
 const REGS = UC + UCONTEXT.size;
+const MC = MCONTEXT.x86_64;
 const FRAME = REGS + MCONTEXT[__JSOS_ARCH__ as keyof typeof MCONTEXT].size;
+const FPREGS = REGS + MC.offset("__fpregs");
+const FPSIZE = REGS + MC.offset("__fpsize");
+
+/** The most a signal's frame takes, with FPU state of so many bytes (AT_MINSIGSTKSZ). */
+export function signalStackBytes(fpBytes: number): number {
+  return __JSOS_ARCH__ === "x86_64" ? FRAME + 15 + fpBytes + 63 : FRAME + 15;
+}
 
 /** What an exception of the architecture's is to a program. */
 export function signalOf(cpu: Cpu): SigInfo {
@@ -208,18 +218,35 @@ function pushFrame(
   flags: number,
 ): boolean {
   const { cpu } = t;
+  const alt = t.altStack;
   let sp = cpu.sp - RED_ZONE;
-  if (flags & SA_ONSTACK && t.altStack !== null && !onAltStack(t, cpu.sp))
-    sp = t.altStack.sp + t.altStack.size;
-  const at = Math.floor((sp - FRAME) / 16) * 16;
-  if (at < 0 || t.proc.signalEntry === 0) return false;
+  let floor = 0;
+  if (alt !== null && onAltStack(t, cpu.sp)) floor = alt.sp;
+  else if (flags & SA_ONSTACK && alt !== null) {
+    sp = alt.sp + alt.size;
+    floor = alt.sp;
+  }
+  const fpAt =
+    __JSOS_ARCH__ === "x86_64" ? Math.floor((sp - cpu.fp.length) / 64) * 64 : 0;
+  const at =
+    Math.floor(((__JSOS_ARCH__ === "x86_64" ? fpAt : sp) - FRAME) / 16) * 16;
+  // (Nor below the alternate stack, which it doesn't fit.)
+  if (at < floor || t.proc.signalEntry === 0) return false;
   const mask = t.savedMask ?? t.mask;
   t.savedMask = null;
-  const b = new Uint8Array(FRAME);
+  const b = new Uint8Array(
+    __JSOS_ARCH__ === "x86_64" ? fpAt + cpu.fp.length - at : FRAME,
+  );
   b.set(siginfoBytes(info));
   b.set(UCONTEXT.encode({ uc_sigmask: mask, uc_stack: altStackBytes(t) }), UC);
   b.set(cpu.registers(), REGS);
-  b.set(cpu.fp, REGS + 8 * REGISTERS);
+  if (__JSOS_ARCH__ === "x86_64") {
+    const d = new DataView(b.buffer);
+    d.setUint32(FPREGS, fpAt % 4294967296, true);
+    d.setUint32(FPREGS + 4, Math.floor(fpAt / 4294967296), true);
+    d.setUint32(FPSIZE, cpu.fp.length, true);
+    b.set(cpu.fp, fpAt - at);
+  } else b.set(cpu.fp, REGS + 8 * REGISTERS);
   if (!t.proc.space.write(at, b)) return false;
   cpu.flags = 0;
   cpu.sp = at;
@@ -231,16 +258,36 @@ function pushFrame(
   return true;
 }
 
-/** signal_return: goes on as a ucontext_t says. False if it can't be read. */
+/**
+ * signal_return: goes on as a ucontext_t says. False if it can't be read, or
+ * (x86-64) its FPU state isn't the size this CPU's is; with no __fpregs, the
+ * FPU and the vectors are as a program starts.
+ */
 export function signalReturn(t: Thread, at: number): boolean {
+  const { cpu } = t;
   const b = new Uint8Array(FRAME - UC);
-  if (!t.proc.space.read(at, b)) {
+  const read = (from: number, into: Uint8Array): boolean => {
+    if (t.proc.space.read(from, into)) return true;
     t.kernel.nodes.orWait();
     return false;
-  }
+  };
+  if (!read(at, b)) return false;
   const regs = REGS - UC;
-  const fp = regs + 8 * REGISTERS;
-  t.cpu.restore(b.subarray(regs, fp), b.subarray(fp, fp + FP_BYTES));
+  let fp: Uint8Array | null;
+  if (__JSOS_ARCH__ === "x86_64") {
+    const mc = b.subarray(regs);
+    const where = MC.get(mc, "__fpregs");
+    if (where === 0) fp = null;
+    else {
+      if (MC.get(mc, "__fpsize") !== cpu.fp.length) return false;
+      fp = new Uint8Array(cpu.fp.length);
+      if (!read(where, fp)) return false;
+    }
+  } else {
+    const from = regs + 8 * REGISTERS;
+    fp = b.subarray(from, from + cpu.fp.length);
+  }
+  cpu.restore(b.subarray(regs, regs + 8 * REGISTERS), fp);
   t.mask = UCONTEXT.set(b, "uc_sigmask") & ~UNBLOCKABLE;
   return true;
 }

@@ -47,9 +47,23 @@ jsos_user_enter:
     mov jsos_user_rsp0(%rip), %rax      // where an interrupt's frame goes (the TSS's)
     mov %rsp, (%rax)
     mov %rdi, jsos_user_current(%rip)
-    mov $7, %eax
-    xor %edx, %edx
+    // Its FPU's and vector registers, as XSAVE or FXSAVE has them (fpu.c). What
+    // can't be loaded raises a #GP here, after which irq.c goes on at
+    // jsos_user_fp_fault.
+    mov jsos_x86_xcr0(%rip), %rax
+    test %rax, %rax
+    jz 1f
+    mov %rax, %rdx
+    shr $32, %rdx
+    .globl jsos_user_xrstor
+jsos_user_xrstor:
     xrstor64 JSOS_USER_FP(%rdi)
+    jmp 2f
+1:
+    .globl jsos_user_fxrstor
+jsos_user_fxrstor:
+    fxrstor64 JSOS_USER_FP(%rdi)
+2:
     cmpl $0, JSOS_USER_QUICK(%rdi)
     jne quick
 
@@ -112,6 +126,15 @@ jsos_user_return:
     pop %rbp
     ret
 
+// What the program's registers were to be couldn't be loaded (irq.c, from
+// the #GP of jsos_user_xrstor or jsos_user_fxrstor): it never ran, and
+// jsos_arch_user_run says why.
+    .globl jsos_user_fp_fault
+jsos_user_fp_fault:
+    movl $1, jsos_user_fp_failed(%rip)
+    mov jsos_user_sp(%rip), %rsp
+    jmp jsos_user_return
+
 // sysenter: interrupts are off, the stack is sysenter_stack, everything else
 // the program's. Its flags may be of any kind, and what comes next mustn't be
 // stepped through (TF) or fail (NT): a #DB for the former comes first, which
@@ -157,7 +180,7 @@ jsos_user_sysenter:
     .globl jsos_sysenter_stack
 jsos_sysenter_stack:
     .balign 8
-    .globl jsos_user_sp, jsos_user_current, jsos_user_rsp0, jsos_user_has_sysexit
+    .globl jsos_user_sp, jsos_user_current, jsos_user_rsp0, jsos_user_has_sysexit, jsos_user_fp_failed
 jsos_user_sp:
     .quad 0
 jsos_user_current:
@@ -165,6 +188,8 @@ jsos_user_current:
 jsos_user_rsp0:
     .quad 0
 jsos_user_has_sysexit:
+    .quad 0
+jsos_user_fp_failed:
     .quad 0
 
     .section .note.GNU-stack, "", @progbits

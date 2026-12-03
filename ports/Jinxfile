@@ -26,8 +26,8 @@ TARGET_CXXFLAGS="$TARGET_CXXFLAGS -ffile-prefix-map=/usr/local/${OS_TRIPLET}/inc
 # The kernel's baselines: what programs run on is what the kernel does.
 case "${JINX_ARCH}" in
     x86_64)
-        TARGET_CFLAGS="$TARGET_CFLAGS -march=x86-64-v3 -mtune=generic -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer"
-        TARGET_CXXFLAGS="$TARGET_CXXFLAGS -march=x86-64-v3 -mtune=generic -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer"
+        TARGET_CFLAGS="$TARGET_CFLAGS -march=x86-64 -mtune=generic -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer"
+        TARGET_CXXFLAGS="$TARGET_CXXFLAGS -march=x86-64 -mtune=generic -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer"
         TARGET_LDFLAGS="$TARGET_LDFLAGS -Wl,-z,pack-relative-relocs"
         ;;
     aarch64)

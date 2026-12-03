@@ -34,6 +34,7 @@ no_instruction: 4, 1
 breakpoint: 5, 1
 no end: 77
 kept: 1
+vectors: 1
 wrote: 11
 wrote: 22
 wrote: 22

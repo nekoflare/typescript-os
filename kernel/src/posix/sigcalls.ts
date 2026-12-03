@@ -13,10 +13,9 @@ import {
   onAltStack,
   siginfoBytes,
   signalReturn,
+  signalStackBytes,
 } from "./signals";
 import type { SigInfo } from "./signals";
-
-const MIN_STACK = 2048;
 
 export function signalCalls(k: Kernel): void {
   const check = (sig: number): void => {
@@ -169,7 +168,12 @@ export function signalCalls(k: Kernel): void {
         const flags = STACK.get(b, "ss_flags");
         const size = STACK.get(b, "ss_size");
         if (flags & ~SS.SS_DISABLE) fail(E.EINVAL);
-        if (!(flags & SS.SS_DISABLE) && size < MIN_STACK) fail(E.ENOMEM);
+        // (Less than a frame takes: AT_MINSIGSTKSZ, sysconf's _SC_MINSIGSTKSZ.)
+        if (
+          !(flags & SS.SS_DISABLE) &&
+          size < signalStackBytes(t.cpu.fp.length)
+        )
+          fail(E.ENOMEM);
         t.altStack =
           flags & SS.SS_DISABLE ? null : { sp: STACK.get(b, "ss_sp"), size };
       }

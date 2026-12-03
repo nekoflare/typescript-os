@@ -51,7 +51,8 @@ let user: User | null = null;
 function begin(m: Start): void {
   const memory = rawMemoryAt(m.memory.lo, m.memory.hi, m.memory.bytes);
   port = new PeerPort(m.files, memory, soon);
-  if (!userBegin()) throw new Error("this CPU can't run programs");
+  const contextBytes = userBegin();
+  if (contextBytes === 0) throw new Error("this CPU can't run programs");
   posix = new Posix({
     now: timeNow,
     wallClock,
@@ -61,6 +62,7 @@ function begin(m: Start): void {
       if (m === undefined) throw new OutOfMemory("out of memory (POSIX)");
       return m;
     },
+    contextBytes,
     random: (b) => {
       for (let i = 0; i < b.length; i += 65536)
         crypto.getRandomValues(

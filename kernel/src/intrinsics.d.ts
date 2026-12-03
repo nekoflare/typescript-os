@@ -212,8 +212,8 @@ declare module "jsos:intrinsics" {
     hi: number,
     bytes: number,
   ): { bytes: Uint8Array; lo: number; hi: number; phys: number };
-  /** Programs can be run from now on; false if the CPU can't. */
-  export function userBegin(): boolean;
+  /** Programs can be run from now on: the bytes a thread's context takes (platform/user.h), or 0 if the CPU can't run them. */
+  export function userBegin(): number;
   /** The page at that address (of rawMemory's) is the top table of an address space: its lower half is cleared, the kernel's is the kernel's. */
   export function userRoot(lo: number, hi: number): void;
   /** It isn't any more. */

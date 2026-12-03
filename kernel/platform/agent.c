@@ -94,16 +94,25 @@ static uint64_t user_until;  // when the program that runs is to stop (0: no tim
 // CPU up, idling, and a fresh agent's first frame (the time and the thread
 // pointer are cpu.h's).
 #if defined(__x86_64__)
-static uint32_t fp_state_bytes;
+#include "x86_64/fpu.h"
 
-static void fp_init(void) {
-  uint32_t a, b, c, d;
-  __asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(0xD), "c"(0));
-  fp_state_bytes = b;  // for what XCR0 enables (x86_64/boot.c: x87, SSE, AVX)
-  if (fp_state_bytes > FP_STATE_MAX) jsos_trap("XSAVE area too big");
+// Agents' code uses x87 and SSE alone (it's compiled for x86-64's baseline):
+// that's what's kept of an agent, by XSAVE (in its standard format) or
+// FXSAVE. What else programs have the POSIX agent saves (x86_64/user.c).
+static void fp_init(void) {}
+static void fp_save(agent *a) {
+  if (jsos_x86_xcr0)
+    __asm__ volatile("xsave64 %0" : "+m"(a->fpstate) : "a"(3), "d"(0) : "memory");
+  else
+    __asm__ volatile("fxsave64 %0" : "+m"(a->fpstate)::"memory");
 }
-static void fp_save(agent *a) { __asm__ volatile("xsave64 %0" : "+m"(a->fpstate) : "a"(7), "d"(0) : "memory"); }
-static void fp_restore(agent *a) { __asm__ volatile("xrstor64 %0" ::"m"(a->fpstate), "a"(7), "d"(0) : "memory"); }
+static void fp_restore(agent *a) {
+  if (jsos_x86_xcr0)
+    __asm__ volatile("xrstor64 %0" ::"m"(a->fpstate), "a"(3), "d"(0) : "memory");
+  else
+    __asm__ volatile("fxrstor64 %0" ::"m"(a->fpstate) : "memory");
+}
+_Static_assert(JSOS_X86_FP_MIN <= FP_STATE_MAX, "FP/SIMD state");
 static void timer_set(uint64_t at) { jsos_x86_timer_set(at); }  // 0 disarms
 static inline void yield(void) { __asm__ volatile("int %0" ::"i"(JSOS_YIELD_VECTOR) : "memory"); }
 
@@ -115,12 +124,10 @@ typedef struct {
 } frame;
 
 // A fresh agent's registers: everything zero, FP/SIMD in their initial
-// state (XRSTOR loads that for components whose XSTATE_BV bit is clear),
-// MXCSR the default; its first frame resumes `entry` on an empty stack, as
+// state (fpu.c's: the x87 control word and MXCSR their defaults); its first frame resumes `entry` on an empty stack, as
 // if called, with interrupts on.
 static void prepare(agent *a, void (*entry)(void)) {
-  __builtin_memset(a->fpstate, 0, sizeof a->fpstate);
-  *(uint32_t *)(a->fpstate + 24) = 0x1F80;  // MXCSR
+  __builtin_memcpy(a->fpstate, jsos_x86_fp_initial, JSOS_X86_FP_MIN);
   uint64_t top = (uint64_t)(a->stack + a->stack_bytes);
   frame *f = (frame *)(top - 64 - sizeof(frame));
   __builtin_memset(f, 0, sizeof *f);

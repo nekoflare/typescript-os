@@ -5,7 +5,7 @@
 #include "../../../runtime/src/platform.h"
 #include "../user.h"
 
-int jsos_arch_user_init(void) { return 0; }
+uint32_t jsos_arch_user_init(void) { return 0; }
 
 static _Noreturn void none(void) { jsos_trap("programs don't run on loongarch64"); }
 

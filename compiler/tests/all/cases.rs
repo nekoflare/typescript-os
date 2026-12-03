@@ -57,7 +57,7 @@ impl Target {
         // to collect every few allocations and check the write barrier.
         f.extend(std::env::var("JSOS_CFLAGS").unwrap_or_default().split_whitespace().map(String::from));
         if self.native {
-            f.push("-march=x86-64-v3".into());
+            f.push("-march=x86-64".into());
         } else {
             f.extend([format!("--target={}-unknown-linux-gnu", self.arch), "-ffreestanding".into(), "-fno-math-errno".into(), "-fno-stack-protector".into()]);
             if self.arch == "aarch64" {

@@ -83,7 +83,7 @@ def build():
         if f.endswith(".c") and f != "host_nolibc.c":
             o = os.path.join(RUNTIME, f[:-2] + ".o")
             objs.append(o)
-            subprocess.run(["clang", "-O1", "-g", "-march=x86-64-v3", "-c", os.path.join(src, f), "-o", o], check=True)
+            subprocess.run(["clang", "-O1", "-g", "-march=x86-64", "-c", os.path.join(src, f), "-o", o], check=True)
     if os.path.exists(LIB):
         os.remove(LIB)
     subprocess.run(["ar", "rcs", LIB, *objs], check=True)

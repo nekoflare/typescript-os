@@ -22,9 +22,10 @@ needs glibc rebuilt and, if it's a constant or a structure, everything else
 
 ## The machine
 
-- The baselines are the kernel's: x86-64-v3 and ARMv8.0-A, little-endian, LP64,
-  with 4 KiB pages. On x86-64 a program may use AVX2, but nothing with more
-  registers; on aarch64 floating point and Advanced SIMD.
+- The baselines are the kernel's: x86-64 and ARMv8.0-A, little-endian, LP64,
+  with 4 KiB pages. On x86-64 a program may use every extension the CPU has,
+  as CPUID and XGETBV say (AVX, AVX-512, AMX, APX, and those to come: all
+  their state is kept), but MPX; on aarch64 floating point and Advanced SIMD.
 - Addresses are below 2^47; the highest page, and the lowest 64 KiB, aren't
   given out. Where things are is another place each time.
 - An executable is `ET_EXEC` or `ET_DYN`, with PT_INTERP for the dynamic linker
@@ -34,8 +35,10 @@ needs glibc rebuilt and, if it's a constant or a structure, everything else
   pairs of a kind and a value, up to kind 0 (System V's auxiliary vector):
   where the program headers are, how big one is and how many there are, the page
   size, where the dynamic linker is, the entry point, whether the program was
-  given rights its caller hasn't, 16 random bytes, and the executable's path.
-  All other registers are 0.
+  given rights its caller hasn't, 16 random bytes, the executable's path, and
+  what a signal's frame takes at most (`AT_MINSIGSTKSZ`, which
+  `sysconf(_SC_MINSIGSTKSZ)` gives). All other registers are 0, the FPU's and
+  the vectors as they start (MXCSR 0x1F80, the x87 control word 0x37F).
 - The thread pointer is fs's base, which `thread_pointer` sets, or `tpidr_el0`,
   which programs set themselves.
 
@@ -132,9 +135,14 @@ the handler; the stack pointer is where the siginfo_t is, 16-byte aligned, with
 the ucontext_t after it. After calling the handler the entry calls
 `signal_return` with the ucontext_t, as it left or changed it. `uc_mcontext` has
 the registers: on x86-64 in the order instructions number them (rax, rcx, rdx,
-rbx, rsp, rbp, rsi, rdi, r8 to r15), then rip, rflags, and what XSAVE keeps of
-the x87, SSE and AVX; on aarch64 x0 to x30, sp, pc and pstate, then the vectors,
-fpcr and fpsr. An invalid instruction is SIGILL with ILL_ILLOPC on both.
+rbx, rsp, rbp, rsi, rdi, r8 to r15), then rip, rflags, and where an XSAVE area
+is (in its standard format, 64-byte aligned, above the ucontext_t) with
+everything of the CPU's (the x87, SSE, AVX, AVX-512, AMX, APX...), and how big
+it is: the CPU's size, which `signal_return` wants again (a null pointer: the
+FPU and vectors as a program starts); on aarch64 x0 to x30, sp, pc and pstate,
+then the vectors, fpcr and fpsr. A stack too small for a frame (an alternate
+one included) ends the process with SIGSEGV, and `sigaltstack` refuses one
+smaller than `AT_MINSIGSTKSZ` (ENOMEM). An invalid instruction is SIGILL with ILL_ILLOPC on both.
 
 ## Files
 

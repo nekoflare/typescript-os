@@ -22,10 +22,10 @@ to native code through LLVM IR.
 
     cd compiler
     cargo run -- input.js -o out.ll
-    clang -O2 -march=x86-64-v3 out.ll ../runtime/src/ops.c ../runtime/src/jsstring.c ../runtime/src/object.c ../runtime/src/function.c ../runtime/src/builtins.c ../runtime/src/map.c ../runtime/src/exception.c ../runtime/src/symbol.c ../runtime/src/math.c ../runtime/src/regexp.c ../runtime/src/iterator.c ../runtime/src/number.c ../runtime/src/numparse.c ../runtime/src/jsmath.c ../runtime/src/global.c ../runtime/src/typedarray.c ../runtime/src/gc.c ../runtime/src/host.c -o out
+    clang -O2 out.ll ../runtime/src/ops.c ../runtime/src/jsstring.c ../runtime/src/object.c ../runtime/src/function.c ../runtime/src/builtins.c ../runtime/src/map.c ../runtime/src/exception.c ../runtime/src/symbol.c ../runtime/src/math.c ../runtime/src/regexp.c ../runtime/src/iterator.c ../runtime/src/number.c ../runtime/src/numparse.c ../runtime/src/jsmath.c ../runtime/src/global.c ../runtime/src/typedarray.c ../runtime/src/gc.c ../runtime/src/host.c -o out
     cargo test          # runs tests/cases/*.js (also on aarch64, riscv64 and loongarch64, with qemu-user), tests/errors/*.js, runtime/tests/*.c, tests/posix/ and boots the kernel
 
-The kernel (needs clang, ld.lld, sfdisk, mtools, mke2fs (e2fsprogs 1.47.1 or later, with libarchive), curl and QEMU with KVM on an x86-64-v3 host, and what Jinx needs (`ports/README.md`): the first build has Jinx build Limine, the ports' `host:limine`, in `ports/build-x86_64/`, which takes a few minutes):
+The kernel (needs clang, ld.lld, sfdisk, mtools, mke2fs (e2fsprogs 1.47.1 or later, with libarchive), curl and QEMU with KVM on an x86-64 host, and what Jinx needs (`ports/README.md`): the first build has Jinx build Limine, the ports' `host:limine`, in `ports/build-x86_64/`, which takes a few minutes):
 
     cd kernel
     npm install         # tsc, esbuild and the npm packages the kernel uses

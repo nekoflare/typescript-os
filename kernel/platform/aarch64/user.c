@@ -46,7 +46,7 @@ static void load(uint64_t root) {
       : "memory");
 }
 
-int jsos_arch_user_init(void) {
+uint32_t jsos_arch_user_init(void) {
   if (!jsos_boot.kernel_virt) return 0;
   uint64_t flags = jsos_irq_save(), v;
   no_root = (uint64_t)no_tables - jsos_boot.kernel_virt + jsos_boot.kernel_phys;
@@ -63,7 +63,7 @@ int jsos_arch_user_init(void) {
   __asm__ volatile("msr cntkctl_el1, %0; isb" ::"r"(2ull) : "memory");
   loaded = no_root;
   jsos_irq_restore(flags);
-  return 1;
+  return (JSOS_USER_FP + JSOS_FP_STATE_BYTES + 63) & ~63u;
 }
 
 // (TTBR1's half is the kernel's.)

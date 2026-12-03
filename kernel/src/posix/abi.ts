@@ -1111,7 +1111,9 @@ export const MCONTEXT = {
     __gregs: "unsigned long[16]",
     __pc: "unsigned long",
     __flags: "unsigned long",
-    __fpregs: "unsigned char[832]",
+    /** An XSAVE area, in its standard format, and how big it is: the CPU's. */
+    __fpregs: "void *",
+    __fpsize: "unsigned long",
   }),
   aarch64: new Layout("mcontext_t", {
     __gregs: "unsigned long[31]",
