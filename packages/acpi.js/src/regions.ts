@@ -159,7 +159,7 @@ function pciPath(r: Region, rh: RegionHost): void {
   r.pciPath = path;
 }
 
-// The host's readPciConfig, which regionAccess has checked is there.
+// The host's readPciConfig, which regionAccess() has checked is there.
 function pciRead(rh: RegionHost): NonNullable<Host["readPciConfig"]> {
   return rh.host.readPciConfig as NonNullable<Host["readPciConfig"]>;
 }
@@ -248,7 +248,29 @@ function noHandler(r: Region): never {
   throw new Error(`no handler for ${spaceName(r.space)} (${r.node.path()})`);
 }
 
-// One access of 1, 2 or 4 bytes at `off` into the region.
+/** Reads 1, 2 or 4 bytes at `off` into the region, little-endian. */
+function regionRead(
+  r: Region,
+  off: number,
+  bytes: number,
+  rh: RegionHost,
+): number {
+  return regionAccess(r, off, bytes, 0, false, rh);
+}
+
+/** Writes `value`'s low 1, 2 or 4 bytes at `off` into the region. */
+function regionWrite(
+  r: Region,
+  off: number,
+  bytes: number,
+  value: number,
+  rh: RegionHost,
+): void {
+  regionAccess(r, off, bytes, value, true, rh);
+}
+
+// regionRead() and regionWrite(), which check and dispatch alike: `value`
+// is a write's (a read's is 0), and what's returned a read's.
 function regionAccess(
   r: Region,
   off: number,
@@ -399,7 +421,7 @@ function readUnit(
   const r = f.region as Region;
   for (let i = 0; i < w; i += 4) {
     const n = w - i < 4 ? w - i : 4;
-    const v = regionAccess(r, off + i, n, 0, false, host);
+    const v = regionRead(r, off + i, n, host);
     for (let j = 0; j < n; j++) out[i + j] = (v >>> (8 * j)) & 0xff;
   }
   return out;
@@ -423,7 +445,7 @@ function writeUnit(
     const n = unit.length - i < 4 ? unit.length - i : 4;
     let v = 0;
     for (let j = 0; j < n; j++) v |= unit[i + j] << (8 * j);
-    regionAccess(r, off + i, n, v >>> 0, true, host);
+    regionWrite(r, off + i, n, v >>> 0, host);
   }
 }
 
