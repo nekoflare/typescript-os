@@ -19,12 +19,21 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # The runner's Clang (18) is new enough: the kernel needs 16.
+      # LLVM from apt.llvm.org: Ubuntu's (18) finds the IR jsosc writes a
+      # broken module.
       - name: Install the build's tools
+        env:
+          LLVM: 22
         run: |
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key |
+            sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc > /dev/null
+          echo "deb https://apt.llvm.org/noble/ llvm-toolchain-noble-$LLVM main" |
+            sudo tee /etc/apt/sources.list.d/llvm.list > /dev/null
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            clang lld llvm gdisk mtools e2fsprogs uuid-runtime
+            clang-$LLVM lld-$LLVM llvm-$LLVM gdisk mtools e2fsprogs uuid-runtime
+          echo "/usr/lib/llvm-$LLVM/bin" >> "$GITHUB_PATH"
+          "/usr/lib/llvm-$LLVM/bin/clang" --version
 
       - uses: actions/setup-node@v7
         with:
@@ -80,11 +89,14 @@ jobs:
 
       # Why it failed, as annotations: those can be read without logging on,
       # where the job's log can't. One holds about 4 KB, and a step has ten:
-      # the errors and the end of the output, lines cut at 300 characters.
+      # fatal errors with what led to them, the errors and the end of the
+      # output, lines cut at 300 characters.
       - name: Say why make failed
         if: failure()
         run: |
           {
+            grep -n -B 6 'fatal error' make.log | head -n 30
+            echo ---
             grep -n -E 'error:|\*\*\*|Error [0-9]|^make.*: \*\*\*' make.log | tail -n 30
             echo ---
             tail -n 40 make.log
