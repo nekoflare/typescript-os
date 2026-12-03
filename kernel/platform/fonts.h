@@ -1,5 +1,5 @@
-// The font files (fonts/), in the order of font.c's faces: fontdata.c
-// embeds them (only in the kernel proper: a kernel without them, a test
+// The font files (fonts/), in the order of src/font/fonts.ts's faces:
+// fontdata.c embeds them (only in the kernel proper: a kernel without them, a test
 // case's, draws no text).
 #ifndef JSOS_FONTS_H
 #define JSOS_FONTS_H

@@ -1,6 +1,6 @@
 // The font files (fonts.h), in .rodata, a section each, and the table of
-// them font.c finds its faces in. Linked into the kernel proper only (the
-// Makefile's OBJS): test cases' kernels have no fonts.
+// them font.c's fontFile gives src/font. Linked into the kernel proper
+// only (the Makefile's OBJS): test cases' kernels have no fonts.
 #include "fonts.h"
 
 #define FONT_FILE(name, file)                          \

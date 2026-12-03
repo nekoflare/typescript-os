@@ -4,7 +4,7 @@
 // surface: an offscreen image in a Uint32Array) and the clip rectangle;
 // platform/fb.c only presents the back buffer (what fbDirty says was drawn)
 // and draws the pointer over the screen. Everything is drawn here: fills, text (glyphs from ./text,
-// which platform/font.c shapes and rasterizes), gradients, antialiased
+// which ./font shapes and rasterizes), gradients, antialiased
 // rounded shapes, shadows, icons and compositing,
 // written in the number-and-typed-array style the compiler turns into tight
 // loops (compiler/src/codegen/typed.rs; the pixel loops take their buffers

@@ -4,9 +4,9 @@
 # kernel/fonts/Fixedsys-*.ttf from its Fixedsys (fixedsys.sfd, the same): their
 # bitmap strikes (MS Sans Serif's 13, 16 and 20 pixel cells, the 8, 10 and 12
 # point sizes at 96 DPI; Fixedsys's 8x15) become TrueType fonts whose outlines
-# are the pixels, one font per strike and style, so stb_truetype rasterizes
-# them pixel for pixel at their native size and kb_text_shape can fall back
-# to DejaVu for what they lack. Fixedsys gets the box drawing and block
+# are the pixels, one font per strike and style, so they rasterize pixel for
+# pixel at their native size (src/font/raster.ts) and text falls back to
+# DejaVu for what they lack. Fixedsys gets the box drawing and block
 # characters a console needs (DOS code page 437's), drawn to its cell. Bold and
 # italic are made the way Windows simulated them: bold draws each glyph twice,
 # a pixel apart (one pixel wider); italic slants rows right as they go up.

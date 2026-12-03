@@ -1,17 +1,20 @@
-// Text, for fb.ts: font metrics, shaping and the glyph cache. platform/font.c
-// only shapes (kb_text_shape) and rasterizes (stb_truetype) when asked,
-// keeping nothing between calls; this keeps what's worth keeping (each
-// agent its own), and fb.ts blends the glyphs into its target.
+// Text, for fb.ts: font metrics, shaping and the glyph cache, each agent its
+// own. ./font reads the fonts, shapes lines (./font/fonts, ./font/shaper)
+// and rasterizes glyphs (./font/raster); this keeps what's worth keeping,
+// and fb.ts blends the glyphs into its target.
 //
 // A font number is family * 4 + bold + 2 * italic (fb.ts `font`). Sizes are
 // pixels per em. The pixel families draw at a strike's own size on whole
-// pixels (fontInfo says which face and size).
+// pixels (metrics() says which face and size).
 import {
-  fontDirection,
   fontInfo,
-  fontRasterize,
-  fontShape,
-} from "jsos:intrinsics";
+  isPixel,
+  rasterize,
+  shaped,
+  shapeParts,
+  textSize as size,
+} from "./font/fonts";
+import { firstStrongRtl } from "./font/segment";
 
 /** How text in a font number at a size is set. */
 export type Metrics = {
@@ -29,12 +32,9 @@ export type Metrics = {
 const metricsCache = new Map<number, Metrics>();
 const infoOut = new Float64Array(5);
 
-/** As the old C did: undefined is 16, below 1 (or NaN) too, above 512 is 512; truncated. */
-export function textSize(size: number | undefined): number {
-  if (size === undefined) return 16;
-  const d = +size;
-  if (!(d >= 1)) return 16;
-  return d > 512 ? 512 : Math.trunc(d);
+/** Undefined is 16, below 1 (or NaN) too, above 512 is 512; truncated. */
+export function textSize(s: number | undefined): number {
+  return size(s);
 }
 
 export function metrics(font: number, size: number): Metrics {
@@ -56,13 +56,15 @@ export function metrics(font: number, size: number): Metrics {
 
 /** Whether the strings, as one paragraph, read right to left (the first strong character does). */
 export function paragraphRtl(texts: string[]): boolean {
-  return fontDirection(texts) === 1;
+  return firstStrongRtl(texts);
 }
 
 /** A shaped line: `count` glyphs of 8 numbers from glyphs[1] (glyph, face, size, part, x, dx, dy, advance), in visual order; glyphs[0] is the width. */
 export type Shaped = { width: number; count: number; glyphs: Float64Array };
 
-let shapeOut = new Float64Array(1 + 8 * 256);
+const partTexts: string[] = [];
+const partFaces: number[] = [];
+const partSizes: number[] = [];
 
 /**
  * Shapes pieces of text, each in a font number, at `size`, in logical
@@ -75,17 +77,19 @@ export function shape(
   size: number,
   rtl: boolean,
 ): Shaped {
-  const parts: (string | number)[] = [];
+  let n = 0;
   for (let i = 0; i < texts.length; i++) {
     const m = metrics(fonts[i], size);
-    parts.push(texts[i], m.face, m.drawn);
+    if (m.face < 0) continue;
+    partTexts[n] = texts[i];
+    partFaces[n] = m.face;
+    partSizes[n] = m.drawn;
+    n++;
   }
-  let n = fontShape(parts, rtl ? 1 : 0, shapeOut);
-  if (n < 0) {
-    shapeOut = new Float64Array(-n * 2);
-    n = fontShape(parts, rtl ? 1 : 0, shapeOut);
-  }
-  return { width: shapeOut[0], count: n, glyphs: shapeOut };
+  const count = n ? shapeParts(partTexts, partFaces, partSizes, n, rtl) : 0;
+  const glyphs = shaped();
+  if (!count) glyphs[0] = 0;
+  return { width: glyphs[0], count, glyphs };
 }
 
 /** A rasterized glyph: its coverage (null: no pixels), w x h, its top left (x, y) from the pen on the baseline. */
@@ -98,8 +102,8 @@ export type Glyph = {
 };
 
 const SUBPIXELS = 4;
-/** platform/font.c's PIXEL_FIRST and SEGOE_FIRST: the pixel strikes' faces, whose glyphs go on whole pixels. */
-export const isPixelFace = (face: number): boolean => face >= 20 && face < 36;
+/** The pixel strikes' faces, whose glyphs go on whole pixels. */
+export const isPixelFace = (face: number): boolean => isPixel(face);
 const CACHE_MAX = 3072;
 const glyphCache = new Map<number, Glyph>();
 const box = new Int32Array(4);
@@ -115,7 +119,7 @@ export function glyph(
   let g = glyphCache.get(key);
   if (g === undefined) {
     if (glyphCache.size >= CACHE_MAX) glyphCache.clear();
-    const coverage = fontRasterize(face, id, size, sub, box);
+    const coverage = rasterize(face, id, size, sub, box);
     g = { x: box[0], y: box[1], w: box[2], h: box[3], coverage };
     glyphCache.set(key, g);
   }

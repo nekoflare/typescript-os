@@ -217,7 +217,7 @@ CXXFLAGS := --target=$(ARCH)-unknown-none-elf -std=c++20 $(ARCH_FLAGS) -O2 -g -D
 	-fno-math-errno -fno-stack-protector -fno-stack-check -fno-pic -fno-pie \
 	-fno-omit-frame-pointer -ffunction-sections -fdata-sections -Wall -Wextra -I $(YOGA_DIR)
 # Each function and object in a section of its own (each embedded file too:
-# platform/font.c, images.c, sounds.c, wad.c), and what nothing refers to
+# platform/fontdata.c, images.c, sounds.c, wad.c), and what nothing refers to
 # left out: a test case's kernel then has no fonts, images or sounds it
 # doesn't use. (ThinLTO's code comes in sections of their own anyway.)
 LDFLAGS := -nostdlib -static --no-pie -z max-page-size=0x1000 --gc-sections
@@ -226,14 +226,15 @@ LDFLAGS := -nostdlib -static --no-pie -z max-page-size=0x1000 --gc-sections
 JSOSC ?= ../compiler/target/debug/jsosc
 BUILD_JSOSC ?= cargo build --quiet --manifest-path ../compiler/Cargo.toml
 RUNTIME_OBJS := $(RUNTIME:%=$(B)/runtime/%.o) $(PLATFORM:%=$(B)/platform/%.o) $(PLATFORM_$(ARCH):%=$(B)/platform/%.o)
-# The fonts' data (platform/fontdata.c) is the kernel proper's only: test
-# cases' kernels draw no text.
-OBJS := $(RUNTIME_OBJS) $(B)/platform/fontdata.o $(PLATFORM_CXX:%=$(B)/platform/%.o) $(YOGA:%=$(B)/yoga/%.o) $(B)/main.o
+# The fonts' data (platform/fontdata.c) and the panic screen's glyphs
+# (panicfont.c, below) are the kernel proper's only: test cases' kernels
+# draw no text.
+OBJS := $(RUNTIME_OBJS) $(B)/platform/fontdata.o $(B)/panicfont.o $(PLATFORM_CXX:%=$(B)/platform/%.o) $(YOGA:%=$(B)/yoga/%.o) $(B)/main.o
 
 CASES_DIR := ../tests/cases
 CASES := $(patsubst $(CASES_DIR)/%.js,%,$(wildcard $(CASES_DIR)/*.js))
 
-.PHONY: all run new-image serve-media serve-ftp start-ircserver tap untap image run-image test-image hot test format test-format test-session test-fs test-usb test-pwr perf cases posix posix-amd clean fstest usbtest pwrtest FORCE
+.PHONY: all run new-image serve-media serve-ftp start-ircserver tap untap image run-image test-image hot test format test-format test-session test-fs test-usb test-pwr test-font perf cases posix posix-amd clean fstest usbtest pwrtest FORCE
 # Keep the intermediate files of the pattern rules (.ll, .o, .elf, .img).
 .SECONDARY:
 all: run-disk
@@ -347,7 +348,7 @@ $(B)/runtime/%.o: ../runtime/src/%.c $(wildcard ../runtime/src/*.h)
 
 # Segoe UI, the modern look's font, is Microsoft's: it comes from a Windows
 # installation (WSL sees one at /mnt/c) and stays out of git. Without one
-# the files are empty and font.c draws DejaVu Sans instead.
+# the files are empty and src/font draws DejaVu Sans instead.
 WINFONTS ?= /mnt/c/Windows/Fonts
 SEGOE_FILES := $(patsubst %,fonts/windows/%.ttf,segoeui seguisb segoeuii seguisbi)
 fonts/windows/%.ttf: FORCE
@@ -357,6 +358,13 @@ fonts/windows/%.ttf: FORCE
 .PHONY: FORCE
 FORCE:
 $(B)/platform/fontdata.o: $(SEGOE_FILES)
+
+# The panic screen's glyphs, rendered by src/font (tools/panicfont.mjs).
+$(B)/panicfont.c: tools/panicfont.mjs tools/fontmodules.mjs platform/fonts.h $(wildcard src/font/*.ts fonts/*.ttf) package-lock.json
+	@mkdir -p $(@D)
+	node tools/panicfont.mjs $@
+$(B)/panicfont.o: $(B)/panicfont.c platform/fb.h
+	$(CLANG) $(CFLAGS) -I platform -c $< -o $@
 
 $(B)/platform/%.o: platform/%.c $(wildcard platform/*.h platform/$(ARCH)/*.h platform/third_party/*.h fonts/*.ttf icons/*.ico wads/*.wad images/* images/ie/* sounds/*.wav) $(wildcard ../runtime/src/*.h)
 	@mkdir -p $(@D)
@@ -797,10 +805,10 @@ QEMU_TEST = $(QEMU) $(QEMUFLAGS) -m 1G $(QEMU_TEST_DEVICES) $(QEMU_USB) $(QEMU_A
 
 # isa-debug-exit makes QEMU exit with 1 when jsos_main returns, 3 on a trap.
 # The scripted session, and beside it (make -j) the host's tests of the
-# filesystem drivers and the power graph, then the USB core's. test.passed says
-# it all passed, for cargo test, whose one make does other things besides
-# (compiler/tests/all/main.rs).
-test: test-format test-session test-fs test-pwr
+# filesystem drivers, the power graph and text, then the USB core's.
+# test.passed says it all passed, for cargo test, whose one make does other
+# things besides (compiler/tests/all/main.rs).
+test: test-format test-session test-fs test-pwr test-font
 	@# After the session: tools/usbtest.mjs runs on real time (ten times
 	@# fast), which the busiest part of cargo test, at the start, can
 	@# make miss (TODO.md).
@@ -834,6 +842,10 @@ test-usb:
 test-pwr:
 	@mkdir -p $(B)
 	node tools/pwrtest.mjs 1 2000 > $(B)/pwrtest.txt || { cat $(B)/pwrtest.txt; exit 1; }
+# Text (src/font) on the host: metrics, shaping and glyphs against recorded ones.
+test-font:
+	@mkdir -p $(B)
+	node tools/fonttest.mjs > $(B)/fonttest.txt || { cat $(B)/fonttest.txt; exit 1; }
 
 # The scripted session without the repaint checks, and where its time went.
 # hot.txt from a make perf session's profile (tools/hot.py): run when the

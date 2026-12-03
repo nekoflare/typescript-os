@@ -5,7 +5,7 @@ declare module "jsos:intrinsics" {
   /** Forces a garbage collection. */
   export function gc(): void;
 
-  // Kernel internals (kernel/platform/fb.c, font.c): use them through src/fb.ts.
+  // Kernel internals (kernel/platform/fb.c): use them through src/fb.ts.
   // Drawing goes to a back buffer; colors are 0xRRGGBB.
 
   /** Framebuffer width in logical pixels (the screen's divided by fbScale), 0 if there is no framebuffer. */
@@ -18,24 +18,8 @@ declare module "jsos:intrinsics" {
   export function fbScreenHeight(): number;
   /** Sets the UI scale (screen pixels a logical one, in percent, 100 to 400; the back buffer is cleared and resized, fb.ts's refreshScreen picks it up); returns the scale now. */
   export function fbScale(percent?: number): number;
-  /** For font number `font` at `size`: out[0] its face (-1: no fonts), [1] the size it's drawn at, [2] the baseline from a line's top, [3] the line height, [4] 1 for a pixel face. */
-  export function fontInfo(font: number, size: number, out: Float64Array): void;
-  /** 1 if the strings, as one paragraph, read right to left. */
-  export function fontDirection(texts: string[]): number;
-  /** Shapes [text, face, size, ...] in visual order: out[0] the width, then glyph, face, size, part, x, dx, dy, advance per glyph; the glyph count, or minus the length out needs. */
-  export function fontShape(
-    parts: (string | number)[],
-    rtl: number,
-    out: Float64Array,
-  ): number;
-  /** A glyph's coverage at `size`, shifted right sub/4 px; box gets its offset from the pen and size (x, y, w, h); null without pixels. */
-  export function fontRasterize(
-    face: number,
-    glyph: number,
-    size: number,
-    sub: number,
-    box: Int32Array,
-  ): Uint8Array | null;
+  /** Font file `id` (kernel/platform/font.c; fontdata.c's, in src/font/fonts.ts's face order) as a view of its bytes in .rodata (never write it), or undefined without fonts. */
+  export function fontFile(id: number): Uint8Array | undefined;
   /** The back buffer: width * height 0xAARRGGBB pixels over the memory fbPresent copies from, or undefined without a framebuffer. */
   export function fbBackBuffer(): Uint32Array | undefined;
   /** What waits to be presented, [x0, y0, x1, y1] (empty when x0 >= x1), shared with C: fb.ts grows it as it draws on the back buffer. */

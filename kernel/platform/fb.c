@@ -9,8 +9,8 @@
 // to JS as a Uint32Array over the same memory) or its own surfaces; it
 // records what it drew on the back buffer in the dirty rectangle (fbDirty),
 // and fbPresent copies that to the screen. What is left here is the display
-// itself: presenting, the mouse pointer and the panic screen (whose text
-// font.c draws through jsos_fb_blend, when JS can't).
+// itself: presenting, the mouse pointer and the panic screen (whose text is
+// glyphs rendered at build time, drawn when JS can't).
 // Pixels are 0xAARRGGBB with premultiplied alpha: colors given to the
 // primitives are opaque, and blending one at coverage a over a pixel is
 // p * (1 - a) + c * a in all four channels, which is source-over whatever
@@ -320,8 +320,9 @@ static void panic_fill(int x, int y, int w, int h, uint32_t color) {
     for (int col = x0; col < x1; col++) back[(size_t)row * width + col] = color | OPAQUE;
 }
 
-void jsos_fb_blend(int x, int y, const uint8_t *mask, int w, int h, uint32_t color) {
-  if (!screen) return;
+// Blends `color` over the w x h coverage mask (255 = opaque) with its top
+// left at (x, y).
+static void panic_blend(int x, int y, const uint8_t *mask, int w, int h, uint32_t color) {
   color |= OPAQUE;
   int x0 = x < 0 ? 0 : x, y0 = y < 0 ? 0 : y;
   int x1 = x + w > width ? width : x + w, y1 = y + h > height ? height : y + h;
@@ -597,7 +598,27 @@ jsval jsos_intrinsic_fbPresent(void) {
 
 // ---------------------------------------------------------------- panic
 
-void jsos_font_panic_text(int x, int y, const char *s, uint32_t n, uint32_t color, int size, int font);  // font.c
+// The glyphs (build/panicfont.c); weak: a test case's kernel has none, and
+// its panic screen no text.
+__attribute__((weak)) extern const jsos_panic_font jsos_panic_fonts[JSOS_PANIC_FONTS];
+
+// A line of Latin-1 text in font number `font` at `size` with its top at y,
+// a glyph after another on whole pixels.
+static void panic_text(int x, int y, const char *s, uint32_t n, uint32_t color, int size, int font) {
+  if (!(const void *)jsos_panic_fonts) return;
+  const jsos_panic_font *f = 0;
+  for (int i = 0; i < JSOS_PANIC_FONTS; i++)
+    if (jsos_panic_fonts[i].font == font && jsos_panic_fonts[i].size == size) f = &jsos_panic_fonts[i];
+  if (!f) return;
+  int baseline = y + f->baseline;
+  int64_t pen = (int64_t)x * 64;
+  for (uint32_t i = 0; i < n; i++) {
+    const jsos_panic_glyph *g = &f->glyphs[(uint8_t)s[i]];
+    int px = (int)((pen + 32) >> 6);
+    if (g->w && g->h) panic_blend(px + g->x, baseline + g->y, f->bitmaps + g->at, g->w, g->h, color);
+    pen += g->advance;
+  }
+}
 
 void jsos_fb_panic(const char *title, const char *details) {
   if (!screen) return;
@@ -611,10 +632,10 @@ void jsos_fb_panic(const char *title, const char *details) {
   panic_fill(0, 0, width, 6, 0xf38ba8);
   int x = 48, y = 48;
   uint32_t n = 0;
-  jsos_font_panic_text(x, y, "TypeScriptOS stopped", 20, 0xf38ba8, 32, 1);
+  panic_text(x, y, "TypeScriptOS stopped", 20, 0xf38ba8, 32, 1);
   y += 56;
   while (title[n]) n++;
-  jsos_font_panic_text(x, y, title, n, 0xcdd6f4, 18, 0);
+  panic_text(x, y, title, n, 0xcdd6f4, 18, 0);
   y += 40;
   // The details, four words a line, in monospace.
   for (const char *p = details; *p;) {
@@ -623,12 +644,12 @@ void jsos_fb_panic(const char *title, const char *details) {
       while (*end && *end != ' ') end++;
       while (*end == ' ') end++;
     }
-    jsos_font_panic_text(x, y, p, (uint32_t)(end - p), 0xbac2de, 16, 4);
+    panic_text(x, y, p, (uint32_t)(end - p), 0xbac2de, 16, 4);
     y += 24;
     p = end;
   }
   y += 16;
-  jsos_font_panic_text(x, y, "The machine is halted.", 22, 0x9399b2, 16, 0);
+  panic_text(x, y, "The machine is halted.", 22, 0x9399b2, 16, 0);
   present_rect(0, 0, width, height);
 }
 

@@ -4,7 +4,7 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 
 ## Language and compiler
 
-- The system is written in TypeScript: `tsc`, then esbuild, then `jsosc`, which compiles it ahead of time to native code. C is for the runtime, for what takes an instruction TypeScript has no way to say, and for a few vendored libraries (Yoga, stb_truetype, kb_text_shape).
+- The system is written in TypeScript: `tsc`, then esbuild, then `jsosc`, which compiles it ahead of time to native code. C is for the runtime, for what takes an instruction TypeScript has no way to say, and for a vendored library (Yoga).
 - `jsosc` compiles JavaScript as it's specified (modules, strict mode), not a typed subset of it. npm packages that need nothing of Node's (freestanding ones) have to work unmodified.
 - What V8 does is right, its error messages included. node is the oracle for `tests/cases`, each of which runs on the host and as a kernel of its own, with the same output; test262 is run besides.
 - Errors the language raises are thrown, as real `Error` objects. Traps are for an exception nobody catches, features that aren't supported, and agent 0's running out of memory. A name that isn't bound is a ReferenceError when the code that uses it runs, not an error of the compiler's.
@@ -54,7 +54,7 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 
 ## Graphics and the desktop
 
-- All drawing is TypeScript (`fb.ts`, `text.ts`). C presents what was drawn, draws the pointer and the panic screen, and shapes and rasterizes text on request, keeping no drawing state.
+- All drawing is TypeScript (`fb.ts`, `text.ts`), text included: the fonts are read, shaped (OpenType, bidi, the scripts' shapers) and rasterized by `src/font/`. C presents what was drawn and draws the pointer and the panic screen, whose text is glyphs `src/font/` rendered at build time; it keeps no drawing state.
 - Everything above `fb.c` is in logical pixels: the screen's, divided by the UI scale.
 - UIs are React, through `react-fb`: React Native's `View` and `Text`, laid out by Yoga with React Native's defaults (boxes don't shrink unless told to). Repaints are of what's damaged only, and each can be checked against a whole one (`verify`).
 - The desktop (`kernel/src/shell/`) is React all the way. Windows are a reducer's; dialogs, menus and popups are windows owned by their app's; state that many share is a zustand store.
