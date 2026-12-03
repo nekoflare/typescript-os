@@ -30,6 +30,7 @@ import type {
   FieldUnit,
   Node,
   PciHop,
+  PciRoute,
   Region,
 } from "./objects.js";
 import { num } from "./u64.js";
@@ -120,8 +121,8 @@ const NO_DEVICE = 0xff;
 // bus (_BBN), and the devices from there down to the region's own, for as
 // long as each has an _ADR, give the path. pciAddress() follows the path at
 // each access, as the host may renumber buses.
-function findPciPath(r: Region, rh: RegionHost): void {
-  if (r.pci !== null) return;
+function findPciPath(r: Region, rh: RegionHost): PciRoute {
+  if (r.pci !== null) return r.pci;
   let root: Node | null = r.node.parent;
   while (
     root !== null &&
@@ -153,8 +154,8 @@ function findPciPath(r: Region, rh: RegionHost): void {
     if (adr !== null)
       path.push({ device: (adr / 65536) & 0xff, fn: adr & 0xff });
   }
-  r.pci = { segment: segment & 0xffff, bus: bus & 0xff, device: 0, fn: 0 };
-  r.pciPath = path;
+  r.pci = { segment: segment & 0xffff, bus: bus & 0xff, path };
+  return r.pci;
 }
 
 // The host's readPciConfig, which regionAccess() has checked is there.
@@ -167,15 +168,14 @@ function pciRead(rh: RegionHost): NonNullable<Host["readPciConfig"]> {
 // path ends early at a device that isn't a bridge; a device that's missing,
 // or a bridge without a secondary bus, means there's no function there.
 function pciAddress(r: Region, rh: RegionHost): PciAddress | null {
-  findPciPath(r, rh);
-  const path = r.pciPath as PciHop[];
+  const route = findPciPath(r, rh);
+  const path = route.path;
   if (path.length === 0) return null;
   const read = pciRead(rh);
-  const root = r.pci as PciAddress;
-  let bus = root.bus;
+  let bus = route.bus;
   for (let i = 0; ; i++) {
     const a = {
-      segment: root.segment,
+      segment: route.segment,
       bus,
       device: path[i].device,
       fn: path[i].fn,
@@ -413,14 +413,13 @@ function readUnit(
 ): Uint8Array {
   const out = new Uint8Array(w);
   if (f.kind === FIELD_INDEX) {
-    writeField(f.index as FieldUnit, intBytes(off), host);
-    const v = readField(f.data as FieldUnit, host);
+    writeField(f.index, intBytes(off), host);
+    const v = readField(f.data, host);
     for (let i = 0; i < w; i++) out[i] = v[i] ?? 0;
     return out;
   }
-  if (f.kind === FIELD_BANK)
-    writeField(f.bank as FieldUnit, f.bankValueBytes as Uint8Array, host);
-  const r = f.region as Region;
+  if (f.kind === FIELD_BANK) writeField(f.bank, f.bankValueBytes, host);
+  const r = f.region;
   for (let i = 0; i < w; i += 4) {
     const n = w - i < 4 ? w - i : 4;
     const v = regionRead(r, off + i, n, host);
@@ -436,13 +435,12 @@ function writeUnit(
   host: RegionHost,
 ): void {
   if (f.kind === FIELD_INDEX) {
-    writeField(f.index as FieldUnit, intBytes(off), host);
-    writeField(f.data as FieldUnit, unit, host);
+    writeField(f.index, intBytes(off), host);
+    writeField(f.data, unit, host);
     return;
   }
-  if (f.kind === FIELD_BANK)
-    writeField(f.bank as FieldUnit, f.bankValueBytes as Uint8Array, host);
-  const r = f.region as Region;
+  if (f.kind === FIELD_BANK) writeField(f.bank, f.bankValueBytes, host);
+  const r = f.region;
   for (let i = 0; i < unit.length; i += 4) {
     const n = unit.length - i < 4 ? unit.length - i : 4;
     let v = 0;

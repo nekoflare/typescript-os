@@ -1,6 +1,5 @@
 // AML's objects and the ACPI namespace they live in. Types are numbered as
 // ObjectType returns them (ACPI 6.5, 19.6.97); references are internal.
-import type { PciAddress } from "./host.js";
 import type { U64 } from "./u64.js";
 
 export const UNINIT = 0;
@@ -152,10 +151,21 @@ export const SPACE_TABLE = 0x100; // DataTableRegion (a table, in memory)
 /** A PCI device and function, on a bus that's found as the path is followed. */
 export type PciHop = { device: number; fn: number };
 
+/** A PCI_Config region's way to its function: the root bridge's segment and bus, and the devices from there down. */
+export type PciRoute = { segment: number; bus: number; path: PciHop[] };
+
+/**
+ * `Base`, with the members of `Fields` named in `Set` and the rest null: one
+ * kind of an object whose kind says which of its fields it has.
+ */
+type WithFields<Base, Fields, Set extends keyof Fields> = Base & {
+  readonly [P in keyof Fields]: P extends Set ? Fields[P] : null;
+};
+
 export class Region {
   readonly type = REGION;
-  /** PCI_Config regions: the root bridge's segment and bus, worked out on first use. */
-  pci: PciAddress | null = null;
+  /** PCI_Config regions: the way to the region's function, worked out on first use. */
+  pci: PciRoute | null = null;
   /** SystemMemory, DataTableRegion: the host's mapMemory has been called for it. */
   mapped = false;
   /** _REG (connect) has been run for it. */
@@ -164,8 +174,6 @@ export class Region {
   disconnecting = false;
   /** It's gone (replaced, or its method returned): it can't be used anymore. */
   detached = false;
-  /** PCI_Config regions: the devices from the root bridge down to the region's, worked out on first use. */
-  pciPath: PciHop[] | null = null;
   constructor(
     readonly space: number,
     readonly offset: U64,
@@ -189,26 +197,122 @@ export const FIELD_NORMAL = 0;
 export const FIELD_INDEX = 1;
 export const FIELD_BANK = 2;
 
-export class FieldUnit {
+/** Where a field unit is and how it's accessed, whatever its kind. */
+export type FieldLayout = {
+  readonly bitOffset: number;
+  readonly bitLength: number;
+  /** ACCESS_*: the width of each access. */
+  readonly access: number;
+  readonly lock: boolean;
+  /** UPDATE_*: what's written to the bits of a unit outside the field. */
+  readonly update: number;
+};
+
+type FieldUnitFields = {
+  region: Region;
+  /** IndexField: the index register. */
+  index: FieldUnit;
+  /** IndexField: the data register. */
+  data: FieldUnit;
+  /** BankField: the bank register. */
+  bank: FieldUnit;
+  /** BankField: what's written to the bank register to select this bank. */
+  bankValueBytes: Uint8Array;
+};
+type FieldUnitBase = FieldLayout & { readonly type: typeof FIELD_UNIT };
+
+/** A Field's unit: in a region. */
+export type NormalFieldUnit = WithFields<
+  FieldUnitBase & { readonly kind: typeof FIELD_NORMAL },
+  FieldUnitFields,
+  "region"
+>;
+/** An IndexField's unit: through an index and a data register. */
+export type IndexFieldUnit = WithFields<
+  FieldUnitBase & { readonly kind: typeof FIELD_INDEX },
+  FieldUnitFields,
+  "index" | "data"
+>;
+/** A BankField's unit: in a region, once its bank is selected. */
+export type BankFieldUnit = WithFields<
+  FieldUnitBase & { readonly kind: typeof FIELD_BANK },
+  FieldUnitFields,
+  "region" | "bank" | "bankValueBytes"
+>;
+export type FieldUnit = NormalFieldUnit | IndexFieldUnit | BankFieldUnit;
+
+// Every kind of field unit is one class, of one shape (an inline cache sees
+// one); the functions below make each with the fields its kind has.
+class FieldUnitObject {
   readonly type = FIELD_UNIT;
-  region: Region | null = null;
-  /** IndexField: the index and data registers. */
-  index: FieldUnit | null = null;
-  data: FieldUnit | null = null;
-  /** BankField: the bank register and the value selecting this bank. */
-  bank: FieldUnit | null = null;
-  bankValue: Obj | null = null;
-  /** bankValue as the bytes written to the bank register. */
-  bankValueBytes: Uint8Array | null = null;
+  readonly bitOffset: number;
+  readonly bitLength: number;
+  readonly access: number;
+  readonly lock: boolean;
+  readonly update: number;
   constructor(
     readonly kind: number,
-    readonly bitOffset: number,
-    readonly bitLength: number,
-    /** ACCESS_*: the width of each access. */
-    readonly access: number,
-    readonly lock: boolean,
-    readonly update: number,
-  ) {}
+    layout: FieldLayout,
+    readonly region: Region | null,
+    readonly index: FieldUnit | null,
+    readonly data: FieldUnit | null,
+    readonly bank: FieldUnit | null,
+    readonly bankValueBytes: Uint8Array | null,
+  ) {
+    this.bitOffset = layout.bitOffset;
+    this.bitLength = layout.bitLength;
+    this.access = layout.access;
+    this.lock = layout.lock;
+    this.update = layout.update;
+  }
+}
+
+export function normalField(
+  layout: FieldLayout,
+  region: Region,
+): NormalFieldUnit {
+  return new FieldUnitObject(
+    FIELD_NORMAL,
+    layout,
+    region,
+    null,
+    null,
+    null,
+    null,
+  ) as NormalFieldUnit;
+}
+
+export function indexField(
+  layout: FieldLayout,
+  index: FieldUnit,
+  data: FieldUnit,
+): IndexFieldUnit {
+  return new FieldUnitObject(
+    FIELD_INDEX,
+    layout,
+    null,
+    index,
+    data,
+    null,
+    null,
+  ) as IndexFieldUnit;
+}
+
+export function bankField(
+  layout: FieldLayout,
+  region: Region,
+  bank: FieldUnit,
+  bankValueBytes: Uint8Array,
+): BankFieldUnit {
+  return new FieldUnitObject(
+    FIELD_BANK,
+    layout,
+    region,
+    null,
+    null,
+    bank,
+    bankValueBytes,
+  ) as BankFieldUnit;
 }
 
 export class BufferField {
@@ -248,16 +352,105 @@ export const REF_LOCAL = 5; // stores overwrite it (or go through a reference it
 export const REF_ARG = 6; // stores overwrite it, or the object a reference it holds refers to
 export const REF_DEBUG = 7;
 
-/** An object reference: RefOf, Index, CondRefOf's result. */
-export class Ref {
+type RefFields = {
+  node: Node;
+  slot: Slot;
+  pkg: Package;
+  buf: Buffer;
+  str: Str;
+};
+type RefBase = {
+  readonly type: typeof REFERENCE;
+  /** A package element's, a byte's or character's, a local's or argument's number. */
+  readonly index: number;
+};
+type RefTo<Kind extends number, Set extends keyof RefFields> = WithFields<
+  RefBase & { readonly kind: Kind },
+  RefFields,
+  Set
+>;
+
+export type NamedRef = RefTo<typeof REF_NAMED, "node">;
+export type SlotRef = RefTo<typeof REF_SLOT, "slot">;
+export type ElementRef = RefTo<typeof REF_ELEMENT, "pkg">;
+export type ByteRef = RefTo<typeof REF_BYTE, "buf">;
+export type CharRef = RefTo<typeof REF_CHAR, "str">;
+export type LocalRef = RefTo<typeof REF_LOCAL, "slot">;
+export type ArgRef = RefTo<typeof REF_ARG, "slot">;
+export type DebugRef = RefTo<typeof REF_DEBUG, never>;
+/** An object reference (RefOf, Index, CondRefOf's result), or a target. */
+export type Ref =
+  | NamedRef
+  | SlotRef
+  | ElementRef
+  | ByteRef
+  | CharRef
+  | LocalRef
+  | ArgRef
+  | DebugRef;
+
+// Every kind of reference is one class, of one shape (an inline cache sees
+// one); the functions below make each with the fields its kind has.
+class RefObject {
   readonly type = REFERENCE;
-  node: Node | null = null;
-  slot: Slot | null = null;
-  pkg: Package | null = null;
-  buf: Buffer | null = null;
-  str: Str | null = null;
-  index = 0;
-  constructor(readonly kind: number) {}
+  constructor(
+    readonly kind: number,
+    readonly node: Node | null,
+    readonly slot: Slot | null,
+    readonly pkg: Package | null,
+    readonly buf: Buffer | null,
+    readonly str: Str | null,
+    readonly index: number,
+  ) {}
+}
+
+/** A reference to a name. */
+export function namedRef(node: Node): NamedRef {
+  return new RefObject(REF_NAMED, node, null, null, null, null, 0) as NamedRef;
+}
+
+export function slotRef(slot: Slot): SlotRef {
+  return new RefObject(REF_SLOT, null, slot, null, null, null, 0) as SlotRef;
+}
+
+export function elementRef(pkg: Package, index: number): ElementRef {
+  return new RefObject(
+    REF_ELEMENT,
+    null,
+    null,
+    pkg,
+    null,
+    null,
+    index,
+  ) as ElementRef;
+}
+
+export function byteRef(buf: Buffer, index: number): ByteRef {
+  return new RefObject(REF_BYTE, null, null, null, buf, null, index) as ByteRef;
+}
+
+export function charRef(str: Str, index: number): CharRef {
+  return new RefObject(REF_CHAR, null, null, null, null, str, index) as CharRef;
+}
+
+export function localRef(slot: Slot, index: number): LocalRef {
+  return new RefObject(
+    REF_LOCAL,
+    null,
+    slot,
+    null,
+    null,
+    null,
+    index,
+  ) as LocalRef;
+}
+
+export function argRef(slot: Slot, index: number): ArgRef {
+  return new RefObject(REF_ARG, null, slot, null, null, null, index) as ArgRef;
+}
+
+export function debugRef(): DebugRef {
+  return new RefObject(REF_DEBUG, null, null, null, null, null, 0) as DebugRef;
 }
 
 export const DEBUG_OBJECT: Obj = new Special(DEBUG);

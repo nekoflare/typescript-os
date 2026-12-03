@@ -21,32 +21,37 @@
 // and what operation regions reach.
 import type { Host, Table } from "./host.js";
 import {
+  argRef,
+  bankField,
   BUFFER,
+  Buffer,
   BUFFER_FIELD,
   BufferField,
-  Buffer,
+  byteRef,
+  charRef,
   DEBUG,
   DEBUG_OBJECT,
+  debugRef,
   DEVICE,
+  elementRef,
   EVENT,
   Event,
-  FIELD_BANK,
-  FIELD_INDEX,
-  FIELD_NORMAL,
   FIELD_UNIT,
-  FieldUnit,
+  indexField,
   INTEGER,
   Integer,
+  localRef,
   METHOD,
-  MUTEX,
   Method,
+  MUTEX,
   Mutex,
+  namedRef,
   Node,
+  normalField,
   PACKAGE,
+  Package,
   POWER_RESOURCE,
   PROCESSOR,
-  Package,
-  REFERENCE,
   REF_ARG,
   REF_BYTE,
   REF_CHAR,
@@ -55,27 +60,39 @@ import {
   REF_LOCAL,
   REF_NAMED,
   REF_SLOT,
+  REFERENCE,
   REGION,
-  Ref,
   Region,
+  Scoped,
+  Slot,
+  slotRef,
   SPACE_FFIXEDHW,
   SPACE_GSB,
-  SPACE_IPMI,
   SPACE_IO,
+  SPACE_IPMI,
   SPACE_MEMORY,
   SPACE_PRM,
   SPACE_SMBUS,
   SPACE_TABLE,
-  STRING,
-  Scoped,
-  Slot,
   Str,
+  STRING,
   THERMAL_ZONE,
+  typeName,
   UNINIT,
   UNINITIALIZED,
-  typeName,
 } from "./objects.js";
-import type { NativeMethod, Obj } from "./objects.js";
+import type {
+  ArgRef,
+  ElementRef,
+  FieldLayout,
+  FieldUnit,
+  LocalRef,
+  NamedRef,
+  NativeMethod,
+  Obj,
+  Ref,
+  SlotRef,
+} from "./objects.js";
 import { ExtOp, FieldElement, MatchOp, Op } from "./opcodes.js";
 import {
   readBufferField,
@@ -1190,10 +1207,7 @@ export class Interpreter {
         const b = this.code[this.pc];
         if (isNameLead(b)) {
           const node = this.lookup(this.frame.scope, this.name());
-          if (node !== null) {
-            ref = new Ref(REF_NAMED);
-            ref.node = node;
-          }
+          if (node !== null) ref = namedRef(node);
         } else {
           const t = this.superName();
           if (t !== null && !(t.slot !== null && t.slot.obj.type === UNINIT))
@@ -1232,10 +1246,9 @@ export class Interpreter {
         if (scope === null) fail(`LoadTable: no root path ${rootPath}`);
         let target: Ref | null = null;
         if (paramPath !== "") {
-          target = new Ref(REF_NAMED);
-          target.node = this.find(paramPath, scope);
-          if (target.node === null)
-            fail(`LoadTable: no parameter path ${paramPath}`);
+          const node = this.find(paramPath, scope);
+          if (node === null) fail(`LoadTable: no parameter path ${paramPath}`);
+          target = namedRef(node);
         }
         const found = this.findTable(sig, oem, oemTable);
         if (found === null)
@@ -1504,9 +1517,7 @@ export class Interpreter {
         const n = this.name();
         const node = this.lookup(this.frame.scope, n);
         if (node !== null) {
-          const r = new Ref(REF_NAMED);
-          r.node = node;
-          items.push(r);
+          items.push(namedRef(node));
         } else {
           const s = new Str(nameText(n));
           s.scope = this.frame.scope;
@@ -1522,43 +1533,36 @@ export class Interpreter {
   // Field, IndexField, BankField: a list of field units in a region.
   private fields(op: ExtOp): void {
     const end = this.pkgEnd();
-    let region: Region | null = null;
-    let index: FieldUnit | null = null;
-    let data: FieldUnit | null = null;
-    let bank: FieldUnit | null = null;
-    let bankValue: Obj | null = null;
-    let kind = FIELD_NORMAL;
     // While loading, a field list whose region or registers aren't there is skipped.
     const find = (): Obj | null => {
       const node = this.lookupOrSkip(this.name());
       if (node === null) this.pc = end;
       return node === null ? null : node.obj;
     };
-    if (op === ExtOp.Field || op === ExtOp.BankField) {
-      const r = find();
-      if (r === null) return;
-      if (r.type !== REGION) fail(`a Field in a ${typeName(r.type)}`);
-      region = r;
-    }
+    // How each unit is made, once what the list names is found.
+    let make: (layout: FieldLayout) => FieldUnit;
     if (op === ExtOp.IndexField) {
-      kind = FIELD_INDEX;
-      const i = find();
-      if (i === null) return;
-      const d = find();
-      if (d === null) return;
-      if (i.type !== FIELD_UNIT || d.type !== FIELD_UNIT)
+      const index = find();
+      if (index === null) return;
+      const data = find();
+      if (data === null) return;
+      if (index.type !== FIELD_UNIT || data.type !== FIELD_UNIT)
         fail("IndexField registers must be fields");
-      index = i;
-      data = d;
-    }
-    if (op === ExtOp.BankField) {
-      kind = FIELD_BANK;
-      const b = find();
-      if (b === null) return;
-      if (b.type !== FIELD_UNIT)
-        fail("BankField's bank register must be a field");
-      bank = b;
-      bankValue = this.term();
+      make = (layout) => indexField(layout, index, data);
+    } else {
+      const region = find();
+      if (region === null) return;
+      if (region.type !== REGION) fail(`a Field in a ${typeName(region.type)}`);
+      if (op === ExtOp.BankField) {
+        const bank = find();
+        if (bank === null) return;
+        if (bank.type !== FIELD_UNIT)
+          fail("BankField's bank register must be a field");
+        const value = this.storage(this.term());
+        make = (layout) => bankField(layout, region, bank, value);
+      } else {
+        make = (layout) => normalField(layout, region);
+      }
     }
     let flags = this.byte();
     let bit = 0;
@@ -1587,20 +1591,13 @@ export class Interpreter {
       } else {
         const seg = this.nameSeg();
         const bits = this.pkgLength();
-        const f = new FieldUnit(
-          kind,
-          bit,
-          bits,
-          flags & 0x0f,
-          (flags & 0x10) !== 0,
-          (flags >>> 5) & 3,
-        );
-        f.region = region;
-        f.index = index;
-        f.data = data;
-        f.bank = bank;
-        f.bankValue = bankValue;
-        if (bankValue !== null) f.bankValueBytes = this.storage(bankValue);
+        const f = make({
+          bitOffset: bit,
+          bitLength: bits,
+          access: flags & 0x0f,
+          lock: (flags & 0x10) !== 0,
+          update: (flags >>> 5) & 3,
+        });
         this.declare({ root: false, up: 0, segs: [seg] }, f);
         bit += bits;
       }
@@ -1625,36 +1622,28 @@ export class Interpreter {
     const b = this.code[this.pc];
     if (b >= Op.Local0 && b <= Op.Arg6) {
       this.pc++;
-      const r = new Ref(b <= Op.Local7 ? REF_LOCAL : REF_ARG);
-      r.slot =
-        b <= Op.Local7
-          ? this.frame.local(b - Op.Local0)
-          : this.frame.arg(b - Op.Arg0);
-      r.index = b <= Op.Local7 ? b - Op.Local0 : b - Op.Arg0;
-      return r;
+      if (b <= Op.Local7) {
+        return localRef(this.frame.local(b - Op.Local0), b - Op.Local0);
+      }
+      return argRef(this.frame.arg(b - Op.Arg0), b - Op.Arg0);
     }
     if (b === Op.ExtOpPrefix && this.code[this.pc + 1] === ExtOp.Debug) {
       this.pc += 2;
-      return new Ref(REF_DEBUG);
+      return debugRef();
     }
     if (b === Op.NullName) {
       this.pc++;
       return null;
     }
-    if (isNameLead(b)) {
-      const r = new Ref(REF_NAMED);
-      r.node = this.lookupOrFail(this.name());
-      return r;
-    }
+    if (isNameLead(b)) return namedRef(this.lookupOrFail(this.name()));
     if (b === Op.DerefOf) {
       // DerefOf (reference) as a target: what it refers to.
       this.pc++;
       const o = this.term();
       if (o.type === STRING) {
-        const r = new Ref(REF_NAMED);
-        r.node = this.find(o.s, this.frame.scope);
-        if (r.node === null) fail(`DerefOf("${o.s}"): no such object`);
-        return r;
+        const node = this.find(o.s, this.frame.scope);
+        if (node === null) fail(`DerefOf("${o.s}"): no such object`);
+        return namedRef(node);
       }
       if (o.type !== REFERENCE) fail(`DerefOf a ${typeName(o.type)}`);
       if (!isPlace(o)) return o;
@@ -1663,7 +1652,7 @@ export class Interpreter {
       return v.type === REFERENCE ? v : at;
     }
     const v = this.term();
-    if (v.type === DEBUG) return new Ref(REF_DEBUG);
+    if (v.type === DEBUG) return debugRef();
     if (v.type !== REFERENCE) fail(`a target that is a ${typeName(v.type)}`);
     return v;
   }
@@ -1681,10 +1670,9 @@ export class Interpreter {
       if (v.type !== REFERENCE) return this.storable(v);
       r = v;
     }
-    if (r.kind === REF_BYTE)
-      return this.integer(U.u64((r.buf as Buffer).data[r.index]));
+    if (r.kind === REF_BYTE) return this.integer(U.u64(r.buf.data[r.index]));
     if (r.kind === REF_CHAR)
-      return this.integer(U.u64((r.str as Str).s.charCodeAt(r.index) & 0xff));
+      return this.integer(U.u64(r.str.s.charCodeAt(r.index) & 0xff));
     return DEBUG_OBJECT;
   }
 
@@ -1719,20 +1707,18 @@ export class Interpreter {
     if (src.type === PACKAGE) {
       if (i >= src.items.length)
         fail(`Index ${i} past the end of a package of ${src.items.length}`);
-      r = new Ref(REF_ELEMENT);
-      r.pkg = src;
+      r = elementRef(src, i);
     } else if (src.type === BUFFER) {
       if (i >= src.data.length)
         fail(`Index ${i} past the end of a buffer of ${src.data.length}`);
-      r = new Ref(REF_BYTE);
-      r.buf = src;
+      r = byteRef(src, i);
     } else if (src.type === STRING) {
       if (i >= src.s.length)
         fail(`Index ${i} past the end of a string of ${src.s.length}`);
-      r = new Ref(REF_CHAR);
-      r.str = src;
-    } else fail(`Index into a ${typeName(src.type)}`);
-    r.index = i;
+      r = charRef(src, i);
+    } else {
+      fail(`Index into a ${typeName(src.type)}`);
+    }
     this.store(t, r);
     return r;
   }
@@ -2082,7 +2068,7 @@ export class Interpreter {
 
   // Puts a copy of `v` at `at` (an Index into a package is shared: it
   // refers to the slot, not what's in it), unless that makes a cycle.
-  private replace(at: Ref, v: Obj): void {
+  private replace(at: PlaceRef, v: Obj): void {
     const n = v.type === REFERENCE && v.kind === REF_ELEMENT ? v : copy(v);
     const old = get(at);
     // A region that's replaced is disconnected first (its _REG may do anything, this too).
@@ -2090,8 +2076,7 @@ export class Interpreter {
     if (n.type === REFERENCE || n.type === PACKAGE) {
       const seen = new Set<Obj>();
       const todo: Obj[] = [n];
-      while (todo.length) {
-        const o = todo.pop() as Obj;
+      for (let o = todo.pop(); o !== undefined; o = todo.pop()) {
         if (seen.has(o)) continue;
         seen.add(o);
         if (o.type === REFERENCE && isPlace(o)) {
@@ -2165,11 +2150,11 @@ export class Interpreter {
         if (src.length === 0) return;
         const b = v.type === INTEGER ? src[0] : src[src.length - 1];
         if (r.kind === REF_BYTE) {
-          (r.buf as Buffer).data[r.index] = b;
+          r.buf.data[r.index] = b;
           return;
         }
         if (r.kind === REF_CHAR) {
-          const str = r.str as Str;
+          const str = r.str;
           str.s =
             str.s.slice(0, r.index) +
             String.fromCharCode(b) +
@@ -2232,8 +2217,8 @@ export class Interpreter {
       !this.needsReg(r.space)
     )
       return false;
-    const reg = (r.node.parent as Node).child("_REG");
-    if (reg === undefined || reg.obj.type !== METHOD) return false;
+    const reg = regMethod(r);
+    if (reg === null) return false;
     this.runReg(reg, r.space, 1);
     r.regExecuted = true;
     return true;
@@ -2261,9 +2246,8 @@ export class Interpreter {
     if (r.regExecuted) {
       r.regExecuted = false;
       r.disconnecting = true;
-      const reg = (r.node.parent as Node).child("_REG");
-      if (reg !== undefined && reg.obj.type === METHOD)
-        this.runReg(reg, r.space, 0);
+      const reg = regMethod(r);
+      if (reg !== null) this.runReg(reg, r.space, 0);
       r.disconnecting = false;
     }
     r.detached = true;
@@ -2307,6 +2291,12 @@ export class Interpreter {
   }
 }
 
+/** The _REG method of the scope a region is in, if it has one. */
+function regMethod(r: Region): Node | null {
+  const reg = r.node.parent?.child("_REG");
+  return reg !== undefined && reg.obj.type === METHOD ? reg : null;
+}
+
 function hex(v: number): string {
   return "0x" + v.toString(16).toUpperCase();
 }
@@ -2330,17 +2320,12 @@ export function hardwareId(o: Obj): string {
 
 function refOf(t: Ref | null): Ref {
   if (t === null || t.kind === REF_DEBUG) fail("RefOf needs an object");
-  if (t.kind === REF_LOCAL || t.kind === REF_ARG) {
-    const r = new Ref(REF_SLOT);
-    r.slot = t.slot;
-    return r;
-  }
+  if (t.kind === REF_LOCAL || t.kind === REF_ARG) return slotRef(t.slot);
   if (t.kind === REF_BYTE || t.kind === REF_CHAR) {
     // A reference to the byte: a place of its own, holding it.
-    const r = new Ref(REF_SLOT);
-    r.slot = new Slot();
-    r.slot.obj = t;
-    return r;
+    const slot = new Slot();
+    slot.obj = t;
+    return slotRef(slot);
   }
   return t;
 }
@@ -2348,7 +2333,10 @@ function refOf(t: Ref | null): Ref {
 // Places: what holds an object (a name, a local or argument, a package
 // element), and references to them.
 
-function isPlace(r: Ref): boolean {
+/** A reference to a place. */
+type PlaceRef = NamedRef | SlotRef | LocalRef | ArgRef | ElementRef;
+
+function isPlace(r: Ref): r is PlaceRef {
   const k = r.kind;
   return (
     k === REF_NAMED ||
@@ -2359,23 +2347,23 @@ function isPlace(r: Ref): boolean {
   );
 }
 
-function isPlaceRef(o: Obj): o is Ref {
+function isPlaceRef(o: Obj): o is PlaceRef {
   return o.type === REFERENCE && isPlace(o);
 }
 
-function get(r: Ref): Obj {
-  if (r.kind === REF_NAMED) return (r.node as Node).obj;
-  if (r.kind === REF_ELEMENT) return (r.pkg as Package).items[r.index];
-  return (r.slot as Slot).obj;
+function get(r: PlaceRef): Obj {
+  if (r.kind === REF_NAMED) return r.node.obj;
+  if (r.kind === REF_ELEMENT) return r.pkg.items[r.index];
+  return r.slot.obj;
 }
 
-function set(r: Ref, v: Obj): void {
-  if (r.kind === REF_NAMED) (r.node as Node).obj = v;
-  else if (r.kind === REF_ELEMENT) (r.pkg as Package).items[r.index] = v;
-  else (r.slot as Slot).obj = v;
+function set(r: PlaceRef, v: Obj): void {
+  if (r.kind === REF_NAMED) r.node.obj = v;
+  else if (r.kind === REF_ELEMENT) r.pkg.items[r.index] = v;
+  else r.slot.obj = v;
 }
 
-function samePlace(a: Ref, b: Ref): boolean {
+function samePlace(a: PlaceRef, b: PlaceRef): boolean {
   if (a.kind === REF_NAMED || b.kind === REF_NAMED)
     return a.kind === b.kind && a.node === b.node;
   if (a.kind === REF_ELEMENT || b.kind === REF_ELEMENT)
@@ -2384,7 +2372,7 @@ function samePlace(a: Ref, b: Ref): boolean {
 }
 
 /** The last place in a chain of references to places: the one that holds something else. */
-function unwind(r: Ref): Ref {
+function unwind(r: PlaceRef): PlaceRef {
   for (let i = 0; i < MAX_REFERENCE_CHAIN; i++) {
     const v = get(r);
     if (!isPlaceRef(v)) return r;
@@ -2522,7 +2510,7 @@ export function describe(o: Obj, depth = 0): string {
     }
     case REFERENCE: {
       const r = o;
-      if (r.kind === REF_NAMED) return (r.node as Node).path();
+      if (r.kind === REF_NAMED) return r.node.path();
       return `Reference (${r.kind === REF_ELEMENT ? "element " : r.kind === REF_BYTE ? "byte " : ""}${r.index})`;
     }
     case METHOD:

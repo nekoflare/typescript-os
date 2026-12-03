@@ -32,7 +32,7 @@ import {
   decodeResources,
   BUFFER,
 } from "acpi.js";
-import type { Buffer, Host } from "acpi.js";
+import type { Host } from "acpi.js";
 
 const host: Host = {
   now: () => performance.now(),
@@ -56,8 +56,7 @@ initialize(aml); // { initialized, errors }
 
 const [slpTypA, slpTypB] = sleepType(aml, 5) ?? [0, 0];
 const crs = evaluate(aml, "\\_SB.PCI0._CRS");
-if (crs !== null && crs.type === BUFFER)
-  console.log(decodeResources((crs as Buffer).data));
+if (crs !== null && crs.type === BUFFER) console.log(decodeResources(crs.data));
 ```
 
 ## The host

@@ -6,7 +6,7 @@
 //   initialize(aml);                       // _REG, _INI
 //   const s5 = sleepType(aml, 5);          // [SLP_TYPa, SLP_TYPb]
 //   const crs = evaluate(aml, "\\_SB.PCI0._CRS");
-//   if (crs?.type === BUFFER) decodeResources((crs as Buffer).data);
+//   if (crs?.type === BUFFER) decodeResources(crs.data);
 
 export type {
   AccessWidth,
@@ -56,7 +56,6 @@ export {
   FIELD_INDEX,
   FIELD_NORMAL,
   FIELD_UNIT,
-  FieldUnit,
   INTEGER,
   Integer,
   METHOD,
@@ -78,7 +77,6 @@ export {
   REF_NAMED,
   REF_SLOT,
   REGION,
-  Ref,
   Region,
   SPACE_CMOS,
   SPACE_EC,
@@ -104,10 +102,29 @@ export {
   UPDATE_ONES,
   UPDATE_PRESERVE,
   UPDATE_ZEROS,
+  namedRef,
   typeName,
   walk,
 } from "./objects.js";
-export type { NativeMethod, Obj } from "./objects.js";
+export type {
+  ArgRef,
+  BankFieldUnit,
+  ByteRef,
+  CharRef,
+  DebugRef,
+  ElementRef,
+  FieldLayout,
+  FieldUnit,
+  IndexFieldUnit,
+  LocalRef,
+  NamedRef,
+  NativeMethod,
+  NormalFieldUnit,
+  Obj,
+  Ref,
+  SlotRef,
+  Special,
+} from "./objects.js";
 export { spaceName } from "./regions.js";
 export { decodeResources } from "./resources.js";
 export type { Irq, Polarity, Resource, Trigger } from "./resources.js";
