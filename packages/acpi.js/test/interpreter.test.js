@@ -275,3 +275,17 @@ test("Processor and PowerResource keep what they declare", () => {
     resourceOrder: 0x102,
   });
 });
+
+test("find refuses what can't be a path, call more than seven arguments", () => {
+  const { aml } = loaded();
+  assert.equal(aml.find("\\_SB.DEV0").path(), "\\_SB_.DEV0");
+  assert.equal(aml.find("\\_SB.NOPE"), null);
+  assert.throws(() => aml.find("\\_sb.DEV0"), /"_sb" isn't a name/);
+  assert.throws(() => aml.find("\\_SB..DEV0"), /"" isn't a name/);
+  assert.throws(() => aml.find("\\_SB.DEVICE0"), /"DEVICE0" isn't a name/);
+  const eight = Array.from({ length: 8 }, () => integer(0));
+  assert.throws(
+    () => aml.call(aml.find("\\FOO"), eight),
+    /8 arguments, past 7/,
+  );
+});

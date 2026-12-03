@@ -110,6 +110,10 @@ const CONTINUE = 2;
 const RETURN = 3;
 
 const MAX_CALL_DEPTH = 256;
+/** Arg0-Arg6. */
+const MAX_ARGS = 7;
+/** A name segment, as a path may write it: up to four characters, padded with `_`. */
+const NAME_SEG = /^[A-Z_][A-Z0-9_]{0,3}$/;
 /** References followed before a chain of them is taken to be a cycle (stores refuse to make one). */
 const MAX_REFERENCE_CHAIN = 65536;
 
@@ -487,7 +491,11 @@ export class Interpreter {
     return at;
   }
 
-  /** A path ("\\_SB.PCI0", "_S5", "^FOO") from `scope`. */
+  /**
+   * A path ("\\_SB.PCI0", "_S5", "^FOO") from `scope`; null if it isn't
+   * there. Names are as AML has them (upper case); a path that can't be one
+   * throws.
+   */
   find(path: string, scope: Node = this.root): Node | null {
     const n: Name = { root: false, up: 0, segs: [] };
     let i = 0;
@@ -503,6 +511,9 @@ export class Interpreter {
     const rest = path.slice(i);
     if (rest.length) {
       for (let seg of rest.split(".")) {
+        if (!NAME_SEG.test(seg)) {
+          fail(`"${path}" isn't a path: "${seg}" isn't a name`);
+        }
         while (seg.length < 4) seg += "_";
         n.segs.push(seg);
       }
@@ -793,11 +804,18 @@ export class Interpreter {
 
   // Running.
 
-  /** Calls a method (or reads an object) with `args`: what it returns, UNINITIALIZED for nothing. */
+  /**
+   * Calls a method (or reads an object) with `args`, at most seven: what it
+   * returns, UNINITIALIZED for nothing.
+   */
   call(node: Node, args: Obj[]): Obj {
     const o = node.obj;
     if (o.type !== METHOD) return this.value(node);
     const m = o;
+    // Past seven there's nowhere to put them: a method has Arg0-Arg6.
+    if (args.length > MAX_ARGS) {
+      fail(`${node.path()}: ${args.length} arguments, past ${MAX_ARGS}`);
+    }
     if (m.native !== null) return m.native(args);
     if (m.code === null) fail(`${node.path()} has no body`);
     if (m.active >= MAX_CALL_DEPTH || this.depth >= MAX_CALL_DEPTH) {
@@ -807,7 +825,7 @@ export class Interpreter {
     const pc = this.pc;
     const frame = this.frame;
     const f = new Frame(node, m);
-    for (let i = 0; i < args.length && i < 7; i++) f.arg(i).obj = args[i];
+    for (let i = 0; i < args.length; i++) f.arg(i).obj = args[i];
     if (m.code !== code) this.setCode(m.code);
     this.pc = m.start;
     this.frame = f;
