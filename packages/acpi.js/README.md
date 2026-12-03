@@ -116,7 +116,8 @@ reads are all ones. Handlers in `regionHandlers` replace all of that.
   region that's replaced, or whose method returns, gets `_REG (space, 0)`.
 - `evaluate(aml, path, args?, scope?)`, `evaluateNode(aml, node, args?)`: a value
   (references resolved), or null if it isn't there or failed (logged).
-- `deviceStatus(aml, node)`: `_STA`, 0xF without one.
+- `deviceStatus(aml, node)`: `_STA`, 0xF without one; its bits are
+  `STA_PRESENT`, `STA_ENABLED`, `STA_SHOWN` and `STA_FUNCTIONING`.
 - `sleepType(aml, state)`: `\_Sx`'s `[SLP_TYPa, SLP_TYPb]`, or null.
 - `decodeResources(bytes)`: a resource template (`_CRS`) as `Resource`s:
   memory and I/O ranges, bus numbers, IRQs and GSIs, DMA channels. It

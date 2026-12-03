@@ -208,8 +208,9 @@ export class Interpreter {
   debugLog: (line: string) => void = (line) => this.log(`Debug = ${line}`);
   /** How long a While may spin before it's taken to be stuck, and fails (ms; uACPI's default). */
   loopTimeoutMs = 30000;
-  /** Opcodes run (each term and control statement), and the time spent running them (ms, Sleep and Stall left out). */
+  /** Opcodes run: each term and control statement. */
   ops = 0;
+  /** Time spent running AML (ms), Sleep and Stall left out. */
   busyMs = 0;
   private running = 0;
   private runStart = 0;
@@ -645,9 +646,9 @@ export class Interpreter {
     };
   }
 
-  // Load's table: from a buffer (or a field read as one), or a SystemMemory
-  // region; the host may refuse it, or give another in its place. Whether
-  // it loaded.
+  // Loads Load's table, from a buffer (or a field read as one) or a
+  // SystemMemory region; the host may refuse it, or give another in its
+  // place. Returns whether it loaded.
   private loadFrom(src: Obj): boolean {
     let bytes: Uint8Array;
     let address = 0;
@@ -1100,6 +1101,8 @@ export class Interpreter {
       }
       case Op.ObjectType: {
         // ObjectType: of what's at the end of the references, fields not read.
+        // A reference left there is Index's into a buffer or string, whose
+        // byte counts as a BufferField.
         const t = this.superName();
         let type = DEBUG;
         if (t !== null && t.kind !== REF_DEBUG) {
@@ -1274,6 +1277,8 @@ export class Interpreter {
         return UNINITIALIZED;
       }
       case ExtOp.Acquire: {
+        // With one thread nobody else holds it, so it's acquired at once and
+        // the timeout (a word) isn't needed: false, not timed out.
         const t = this.superName();
         this.word();
         const m = this.read(t);
@@ -2104,9 +2109,10 @@ export class Interpreter {
   }
 
   // A store into an object that keeps its type (and size): it takes the
-  // source's bytes. Fields are written a field-sized chunk at a time (as NT
-  // does; for memory only the last one counts), an Integer at once; buffer
-  // fields and buffer indices take the last chunk.
+  // source's bytes. A String or Buffer stored to a field is written a
+  // field-sized chunk at a time, as NT does (a register sees each chunk; in
+  // memory the last one is what stays); an Integer is written at once.
+  // Buffer fields and buffer indices take only the last chunk.
   private convertInto(dst: Obj, v: Obj): void {
     const src = this.storage(v);
     switch (dst.type) {

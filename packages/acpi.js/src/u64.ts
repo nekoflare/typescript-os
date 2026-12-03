@@ -1,6 +1,6 @@
-// Unsigned 64-bit integers for AML, as two unsigned 32-bit halves (no
-// BigInt, which not every engine has, and doubles stop being exact at 2^53). Values are
-// immutable; every operation wraps modulo 2^64.
+// Unsigned 64-bit integers for AML, as two unsigned 32-bit halves: not
+// BigInt, which not every engine has, nor doubles, which stop being exact
+// at 2^53. Values are immutable; every operation wraps modulo 2^64.
 
 const TWO_32 = 4294967296;
 

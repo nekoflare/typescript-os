@@ -42,6 +42,7 @@ const TYPE_NAMES = [
   "Debug",
 ];
 
+/** A type's name, as ObjectType's numbers go: "Integer", "Package", ... */
 export function typeName(type: number): string {
   return type === REFERENCE
     ? "Reference"

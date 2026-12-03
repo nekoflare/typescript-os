@@ -115,14 +115,12 @@ const enum HeaderType {
 /** What a read of a function that isn't there gives. */
 const NO_DEVICE = 0xff;
 
-// Which PCI function a PCI_Config region belongs to, as uACPI (and NT)
-// works it out. The devices from the root bridge (_SEG, _BBN) down to the
-// device the region is in, for as long as each has an _ADR, are the path;
-// each but the last that is a bridge leads to its secondary bus, read at
-// every access (the host may renumber buses). The region is the last one's,
-// or that of the first that isn't a bridge on the way; if the way is cut (a
-// device missing, a bridge without a secondary bus), there's nothing there.
-function pciPath(r: Region, rh: RegionHost): void {
+// Works out, once, where a PCI_Config region's function is, as uACPI (and
+// NT) does: the root bridge above the region gives the segment (_SEG) and
+// bus (_BBN), and the devices from there down to the region's own, for as
+// long as each has an _ADR, give the path. pciAddress() follows the path at
+// each access, as the host may renumber buses.
+function findPciPath(r: Region, rh: RegionHost): void {
   if (r.pci !== null) return;
   let root: Node | null = r.node.parent;
   while (
@@ -164,9 +162,12 @@ function pciRead(rh: RegionHost): NonNullable<Host["readPciConfig"]> {
   return rh.host.readPciConfig as NonNullable<Host["readPciConfig"]>;
 }
 
-/** The function a PCI_Config region's access goes to now, or null if there's none. */
+// The function a PCI_Config region's access goes to now, or null if
+// there's none. Each bridge on the path leads to its secondary bus, and the
+// path ends early at a device that isn't a bridge; a device that's missing,
+// or a bridge without a secondary bus, means there's no function there.
 function pciAddress(r: Region, rh: RegionHost): PciAddress | null {
-  pciPath(r, rh);
+  findPciPath(r, rh);
   const path = r.pciPath as PciHop[];
   if (path.length === 0) return null;
   const read = pciRead(rh);
@@ -378,6 +379,7 @@ function widthOf(f: FieldUnit): number {
   return 4;
 }
 
+/** Copies `n` bits from bit `srcBit` of `src` to bit `dstBit` of `dst` (bits past `src`'s end are 0). */
 export function copyBits(
   src: Uint8Array,
   srcBit: number,
@@ -494,6 +496,7 @@ export function writeField(
   }
 }
 
+/** A buffer field's bits, as ceil(bitLength / 8) bytes (those past the buffer's end are 0). */
 export function readBufferField(f: BufferField): Uint8Array {
   const out = new Uint8Array((f.bitLength + 7) >>> 3);
   copyBits(
@@ -506,6 +509,7 @@ export function readBufferField(f: BufferField): Uint8Array {
   return out;
 }
 
+/** Writes `value`'s low bitLength bits (missing ones are 0) into the buffer, as much as it holds. */
 export function writeBufferField(f: BufferField, value: Uint8Array): void {
   const room = f.buffer.data.length * 8 - f.bitOffset;
   const n = Math.min(f.bitLength, room);

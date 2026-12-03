@@ -1,11 +1,11 @@
 // What an OS does with the namespace once its tables are loaded, after
-// uACPI's uacpi_namespace_initialize: _REG for the regions in address spaces
-// the host has handlers for (but memory, I/O and tables), and for ECs that
-// have no EmbeddedControl region of their own; then \_INI, \_SB._INI and
-// each present device's _INI
-// (_STA says what's present; children of a device that is neither present
-// nor functioning are skipped). And what's asked of it afterwards: a
-// device's _STA, a sleep state's SLP_TYP values, evaluating a name.
+// uACPI's uacpi_namespace_initialize: _REG for the regions in address
+// spaces the host has handlers for (but memory, I/O and tables), and for
+// ECs that have no EmbeddedControl region of their own; then \_INI,
+// \_SB._INI and each present device's _INI (_STA says what's present;
+// children of a device that is neither present nor functioning are
+// skipped). And what's asked of it afterwards: a device's _STA, a sleep
+// state's SLP_TYP values, evaluating a name.
 import { Interpreter, errorText } from "./interpreter.js";
 import {
   DEVICE,
@@ -201,6 +201,7 @@ export function sleepType(
   if (items.length === 0) return null;
   const a = intOf(items[0]);
   if (a === null) return null;
+  // Some firmware packs both into one Integer, a byte each (as uACPI reads it).
   if (items.length === 1) return [a & 0xff, (a >>> 8) & 0xff];
   const b = intOf(items[1]);
   return b === null ? null : [a & 0xff, b & 0xff];
