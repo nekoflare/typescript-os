@@ -32,8 +32,11 @@ jobs:
           cache: npm
           cache-dependency-path: kernel/package-lock.json
 
-      - name: Cache jsosc
-        uses: actions/cache@v6
+      # Restored and saved apart, so that what a failed build made is kept
+      # too: Limine's package above all, which takes Jinx minutes.
+      - name: Restore jsosc
+        id: jsosc
+        uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cargo/registry
@@ -45,8 +48,9 @@ jobs:
       # Limine is the ports' host package, which Jinx builds (in a Debian
       # image it downloads) only when there's no package of the recipes'
       # version: kernel/tools/limine.sh.
-      - name: Cache Limine
-        uses: actions/cache@v6
+      - name: Restore Limine
+        id: limine
+        uses: actions/cache/restore@v6
         with:
           path: ports/build-x86_64/host-pkgs
           key: limine-${{ hashFiles('ports/recipes/limine/recipe', 'ports/host-recipes/limine/recipe', 'ports/jinx', 'ports/Jinxfile') }}
@@ -64,11 +68,46 @@ jobs:
       # non-blocking, which all of make's jobs share, and the others' writes
       # then fail when the runner falls behind reading it.
       - name: Make the image
-        run: make -j"$(nproc)" > make.log 2>&1
+        run: |
+          df -h / "$GITHUB_WORKSPACE" > make.log
+          make -j"$(nproc)" >> make.log 2>&1
 
       - name: Show what make printed
         if: always()
-        run: cat make.log
+        run: |
+          cat make.log
+          df -h / "$GITHUB_WORKSPACE"
+
+      # Why it failed, as an annotation: those can be read without logging
+      # on, where the job's log can't.
+      - name: Say why make failed
+        if: failure()
+        run: |
+          {
+            grep -n -i -E 'error|\*\*\*' make.log | tail -n 40
+            echo ---
+            tail -n 60 make.log
+            echo ---
+            df -h / "$GITHUB_WORKSPACE"
+          } | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | awk '{ printf "%s%%0A", $0 }' > why.txt
+          echo "::error title=make failed::$(cat why.txt)"
+
+      - name: Save jsosc
+        if: always() && steps.jsosc.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            compiler/target
+          key: ${{ steps.jsosc.outputs.cache-primary-key }}
+
+      - name: Save Limine
+        if: always() && steps.limine.outputs.cache-hit != 'true' && hashFiles('ports/build-x86_64/host-pkgs/limine-*.xbps') != ''
+        uses: actions/cache/save@v6
+        with:
+          path: ports/build-x86_64/host-pkgs
+          key: ${{ steps.limine.outputs.cache-primary-key }}
 
       # The image is sparse and mostly zeros, which the artifact's zip
       # compresses to little.
