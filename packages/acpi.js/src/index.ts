@@ -128,6 +128,14 @@ export type {
   Special,
 } from "./objects.js";
 export { spaceName } from "./regions.js";
-export { decodeResources } from "./resources.js";
-export type { Irq, Polarity, Resource, Trigger } from "./resources.js";
+export { decodeResourceChoices, decodeResources } from "./resources.js";
+export type {
+  Irq,
+  Polarity,
+  Priority,
+  Resource,
+  ResourceChoice,
+  ResourceChoices,
+  Trigger,
+} from "./resources.js";
 export { U64, num as u64ToNumber, u64 } from "./u64.js";

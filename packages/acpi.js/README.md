@@ -120,8 +120,10 @@ reads are all ones. Handlers in `regionHandlers` replace all of that.
 - `sleepType(aml, state)`: `\_Sx`'s `[SLP_TYPa, SLP_TYPb]`, or null.
 - `decodeResources(bytes)`: a resource template (`_CRS`) as `Resource`s:
   memory and I/O ranges, bus numbers, IRQs and GSIs, DMA channels. It
-  throws on a malformed one. A `_PRS`'s alternatives (dependent functions)
-  aren't told apart: their resources come out in one list.
+  throws on a malformed one.
+- `decodeResourceChoices(bytes)`: a `_PRS`'s, with its alternatives
+  (dependent functions) apart: what every choice has, and each
+  alternative's resources and priorities.
 - `hardwareId(obj)`: a `_HID`/`_CID` as text (EISA IDs decoded: `"PNP0A03"`).
 - `describe(obj)`: an object for logs.
 - Objects (`Integer`, `Str`, `Buffer`, `Package`, `Ref`, `Method`, `Region`, ...)

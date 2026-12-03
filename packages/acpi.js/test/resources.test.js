@@ -2,7 +2,7 @@
 // (and ACPICA's amlresrc.h) has them, each built here byte by byte.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { decodeResources } from "../dist/index.js";
+import { decodeResourceChoices, decodeResources } from "../dist/index.js";
 
 const END = [0x79, 0x00];
 const ascii = (s) => [...s].map((c) => c.charCodeAt(0));
@@ -275,4 +275,46 @@ test("dependent functions' resources come out in one list", () => {
     { kind: "io", base: 0x3f8, size: 8, window: false },
     { kind: "io", base: 0x2f8, size: 8, window: false },
   ]);
+});
+
+test("decodeResourceChoices tells a _PRS's alternatives apart", () => {
+  const io = (base) => [0x47, 0x01, ...le(base, 2), ...le(base, 2), 1, 8];
+  const port = (base) => ({ kind: "io", base, size: 8, window: false });
+  const prs = new Uint8Array([
+    // DMA channel 2 in every choice, then StartDependentFn (0, 2): good
+    // compatibility, suboptimal performance; StartDependentFnNoPri:
+    // acceptable both; EndDependentFn; then I/O 0x60, in every choice too.
+    ...[0x2a, 0x04, 0x00],
+    ...[0x31, 0x08],
+    ...io(0x3f8),
+    ...[0x30],
+    ...io(0x2f8),
+    ...io(0x3e8),
+    ...[0x38],
+    ...io(0x60),
+    ...END,
+  ]);
+  assert.deepEqual(decodeResourceChoices(prs), {
+    common: [{ kind: "dma", channel: 2 }, port(0x60)],
+    alternatives: [
+      {
+        compatibility: "good",
+        performance: "suboptimal",
+        resources: [port(0x3f8)],
+      },
+      {
+        compatibility: "acceptable",
+        performance: "acceptable",
+        resources: [port(0x2f8), port(0x3e8)],
+      },
+    ],
+  });
+  // A template without dependent functions has no alternatives.
+  assert.deepEqual(
+    decodeResourceChoices(new Uint8Array([...io(0x60), ...END])),
+    {
+      common: [port(0x60)],
+      alternatives: [],
+    },
+  );
 });

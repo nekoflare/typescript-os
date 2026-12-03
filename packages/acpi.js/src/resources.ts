@@ -2,9 +2,9 @@
 // into Resources. Small descriptors (IRQ, DMA, I/O, fixed I/O, fixed DMA)
 // and large ones (24- and 32-bit memory, fixed memory, Word/DWord/QWord/
 // Extended address spaces, Extended Interrupt). Generic registers, GPIO and
-// serial bus connections and vendor data are skipped. So are the start and
-// end of dependent functions (_PRS's alternatives), but not what's in them:
-// every alternative's resources come out in one list, one after another.
+// serial bus connections and vendor data are skipped. A _PRS's dependent
+// functions (its alternatives) are told apart by decodeResourceChoices();
+// decodeResources() puts what's in them in one list.
 
 export type Trigger = "edge" | "level";
 export type Polarity = "high" | "low";
@@ -70,7 +70,7 @@ function addressSpace(
   d: number,
   w: number,
   extended: boolean,
-  out: Resource[],
+  sink: Sink,
 ): void {
   const type = b[d];
   const general = b[d + 1];
@@ -86,7 +86,7 @@ function addressSpace(
   // memory and I/O ranges it's what we have.
   const window = (general & 1) === 0;
   if (type === 0) {
-    out.push({
+    sink.push({
       kind: "mem",
       base: min + translation,
       size: length,
@@ -94,9 +94,9 @@ function addressSpace(
       window,
     });
   } else if (type === 1) {
-    out.push({ kind: "io", base: min + translation, size: length, window });
+    sink.push({ kind: "io", base: min + translation, size: length, window });
   } else if (type === 2) {
-    out.push({ kind: "bus", base: min, size: length });
+    sink.push({ kind: "bus", base: min, size: length });
   }
 }
 
@@ -127,12 +127,83 @@ function tooShort(kind: string, type: number, len: number): never {
   );
 }
 
+/** Where walk() puts what it decodes. */
+type Sink = {
+  push(r: Resource): void;
+  /** A dependent function starts: its priority byte, if it has one. */
+  start(priority: number | null): void;
+  /** The dependent functions end. */
+  end(): void;
+};
+
 /**
  * The resources in a template (what _CRS returned, as bytes). Throws if a
- * descriptor runs past the end, or is too short for its type.
+ * descriptor runs past the end, or is too short for its type. A _PRS's
+ * alternatives come out in one list: decodeResourceChoices() tells them
+ * apart.
  */
 export function decodeResources(b: Uint8Array): Resource[] {
   const out: Resource[] = [];
+  walk(b, { push: (r) => out.push(r), start() {}, end() {} });
+  return out;
+}
+
+/** How well a dependent function suits, by compatibility or by performance. */
+export type Priority = "good" | "acceptable" | "suboptimal";
+
+/** One of a _PRS's alternatives (a dependent function). */
+export type ResourceChoice = {
+  compatibility: Priority;
+  performance: Priority;
+  resources: Resource[];
+};
+
+/** What a _PRS offers: what every choice has, and the alternatives, one of which _SRS sets. */
+export type ResourceChoices = {
+  /** What's outside the dependent functions, which every choice has. */
+  common: Resource[];
+  /** The dependent functions, in their order: none if there are none. */
+  alternatives: ResourceChoice[];
+};
+
+const PRIORITIES: Priority[] = [
+  "good",
+  "acceptable",
+  "suboptimal",
+  "acceptable",
+];
+
+/**
+ * The resources in a template that may have dependent functions (what _PRS
+ * returned, as bytes), each alternative apart. Throws as decodeResources()
+ * does.
+ */
+export function decodeResourceChoices(b: Uint8Array): ResourceChoices {
+  const common: Resource[] = [];
+  const alternatives: ResourceChoice[] = [];
+  let into = common;
+  walk(b, {
+    push: (r) => into.push(r),
+    start(priority) {
+      // Without the priority byte, both are acceptable (bits 0-1: compatibility, 2-3: performance).
+      const p = priority ?? 0x05;
+      const choice: ResourceChoice = {
+        compatibility: PRIORITIES[p & 3],
+        performance: PRIORITIES[(p >>> 2) & 3],
+        resources: [],
+      };
+      alternatives.push(choice);
+      into = choice.resources;
+    },
+    end() {
+      into = common;
+    },
+  });
+  return { common, alternatives };
+}
+
+// Decodes a template's descriptors into `sink`, up to its end tag.
+function walk(b: Uint8Array, sink: Sink): void {
   let i = 0;
   while (i < b.length) {
     const tag = b[i];
@@ -153,7 +224,7 @@ export function decodeResources(b: Uint8Array): Resource[] {
           const flags = len >= 3 ? b[d + 2] : 1;
           for (let n = 0; n < 16; n++) {
             if ((mask & (1 << n)) === 0) continue;
-            out.push({
+            sink.push({
               kind: "irq",
               irq: {
                 type: "isa",
@@ -168,14 +239,14 @@ export function decodeResources(b: Uint8Array): Resource[] {
         }
         case 0x05:
           for (let n = 0; n < 8; n++) {
-            if (b[d] & (1 << n)) out.push({ kind: "dma", channel: n });
+            if (b[d] & (1 << n)) sink.push({ kind: "dma", channel: n });
           }
           break;
         case 0x08: {
           // I/O: decode, min, max, alignment, length. A _CRS has min = max.
           const length = b[d + 6];
           if (length) {
-            out.push({
+            sink.push({
               kind: "io",
               base: u16(b, d + 1),
               size: length,
@@ -188,7 +259,7 @@ export function decodeResources(b: Uint8Array): Resource[] {
           // Fixed I/O: a 10-bit address and a length.
           const length = b[d + 2];
           if (length) {
-            out.push({
+            sink.push({
               kind: "io",
               base: u16(b, d) & 0x3ff,
               size: length,
@@ -198,12 +269,19 @@ export function decodeResources(b: Uint8Array): Resource[] {
           break;
         }
         case 0x0a:
-          out.push({ kind: "dma", channel: u16(b, d + 2) });
+          sink.push({ kind: "dma", channel: u16(b, d + 2) });
+          break;
+        case 0x06:
+          // Start of a dependent function, with an optional priority byte.
+          sink.start(len >= 1 ? b[d] : null);
+          break;
+        case 0x07:
+          sink.end(); // end of the dependent functions
           break;
         case 0x0f:
-          return out; // end tag
+          return; // end tag
         default:
-          break; // dependent functions, vendor data
+          break; // vendor data
       }
       i = d + len;
       continue;
@@ -224,7 +302,7 @@ export function decodeResources(b: Uint8Array): Resource[] {
         // 24-bit memory: info, min, max, alignment, length, in 256-byte units.
         const length = u16(b, d + 7) * 256;
         if (length) {
-          out.push({
+          sink.push({
             kind: "mem",
             base: u16(b, d + 1) * 256,
             size: length,
@@ -238,7 +316,7 @@ export function decodeResources(b: Uint8Array): Resource[] {
         // 32-bit memory: info, min, max, alignment, length.
         const length = u32(b, d + 13);
         if (length) {
-          out.push({
+          sink.push({
             kind: "mem",
             base: u32(b, d + 1),
             size: length,
@@ -252,7 +330,7 @@ export function decodeResources(b: Uint8Array): Resource[] {
         // 32-bit fixed memory: info, base, length.
         const length = u32(b, d + 5);
         if (length) {
-          out.push({
+          sink.push({
             kind: "mem",
             base: u32(b, d + 1),
             size: length,
@@ -263,23 +341,23 @@ export function decodeResources(b: Uint8Array): Resource[] {
         break;
       }
       case 0x07:
-        addressSpace(b, d, 4, false, out);
+        addressSpace(b, d, 4, false, sink);
         break;
       case 0x08:
-        addressSpace(b, d, 2, false, out);
+        addressSpace(b, d, 2, false, sink);
         break;
       case 0x0a:
-        addressSpace(b, d, 8, false, out);
+        addressSpace(b, d, 8, false, sink);
         break;
       case 0x0b:
-        addressSpace(b, d, 8, true, out);
+        addressSpace(b, d, 8, true, sink);
         break;
       case 0x09: {
         // Extended Interrupt: flags (consumer, edge, active low, shared, wake), a count, GSIs.
         const flags = b[d];
         const count = b[d + 1];
         for (let n = 0; n < count && d + 2 + n * 4 + 4 <= d + len; n++) {
-          out.push({
+          sink.push({
             kind: "irq",
             irq: {
               type: "gsi",
@@ -297,5 +375,4 @@ export function decodeResources(b: Uint8Array): Resource[] {
     }
     i = d + len;
   }
-  return out;
 }
