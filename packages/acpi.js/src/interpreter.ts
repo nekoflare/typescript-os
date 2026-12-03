@@ -84,7 +84,6 @@ import {
   writeBufferField,
   writeField,
 } from "./regions.js";
-import type { RegionHost } from "./regions.js";
 import * as U from "./u64.js";
 import { U64 } from "./u64.js";
 
@@ -163,7 +162,10 @@ const LOAD_RETURN = { loadReturn: true };
 /** A name that exists already, or doesn't: while loading, only what it's in is skipped. */
 class NameError extends AmlError {}
 
-/** An exception's message, for logs: an Error's, or whatever else was thrown, as text. */
+/**
+ * An exception's message, for logs: an Error's, or whatever else was thrown, as text.
+ * @internal
+ */
 export function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
@@ -191,7 +193,7 @@ function hex2(b: number): string {
 /** What's done with Notify(node, value): the OS's handler for the device. */
 export type NotifyHandler = (node: Node, value: number) => void;
 
-export class Interpreter implements RegionHost {
+export class Interpreter {
   readonly root = new Node("\\", null);
   /** 64-bit integers: loading a DSDT sets it (revision 2 and up). */
   wide = true;
@@ -229,7 +231,8 @@ export class Interpreter implements RegionHost {
   private osiNewest = 0;
   /**
    * The tables are loaded and initialize() has begun: regions made from now
-   * on are connected (_REG) as they're made.
+   * on are connected (_REG) as they're made. initialize() sets it.
+   * @internal
    */
   ready = false;
 
@@ -302,7 +305,10 @@ export class Interpreter implements RegionHost {
     return this.osi.delete(name);
   }
 
-  /** Whether AML has asked _OSI about Windows XP or anything newer (some I/O ports are kept from it then). */
+  /**
+   * Whether AML has asked _OSI about Windows XP or anything newer (some I/O ports are kept from it then).
+   * @internal
+   */
   osiXp(): boolean {
     return this.osiNewest >= 2;
   }
@@ -334,7 +340,7 @@ export class Interpreter implements RegionHost {
   private trunc(v: U64): U64 {
     return this.wide || v.hi === 0 ? v : new U64(0, v.lo);
   }
-  integer(v: U64): Integer {
+  private integer(v: U64): Integer {
     return new Integer(this.trunc(v));
   }
   private bool(b: boolean): Integer {
@@ -437,7 +443,7 @@ export class Interpreter implements RegionHost {
   // The namespace.
 
   /** Finds a name from `scope`: a single plain segment searches up toward the root. */
-  lookup(scope: Node, n: Name): Node | null {
+  private lookup(scope: Node, n: Name): Node | null {
     let at: Node | null = n.root ? this.root : scope;
     for (let i = 0; i < n.up && at !== null; i++) at = at.parent;
     if (at === null) return null;
@@ -1893,7 +1899,7 @@ export class Interpreter implements RegionHost {
   // Conversions.
 
   /** An operand as an integer: strings are hex (ToInteger: also decimal and 0x), buffers little-endian. */
-  toInteger(o: Obj, explicit: boolean): U64 {
+  private toInteger(o: Obj, explicit: boolean): U64 {
     switch (o.type) {
       case INTEGER:
         return o.v;
@@ -1943,7 +1949,7 @@ export class Interpreter implements RegionHost {
   }
 
   /** Implicit conversion to a string: integers in hex, buffers as hex bytes. */
-  stringOf(o: Obj): string {
+  private stringOf(o: Obj): string {
     switch (o.type) {
       case STRING:
         return o.s;
@@ -2195,7 +2201,10 @@ export class Interpreter implements RegionHost {
 
   // _REG.
 
-  /** Whether a region in `space` is connected with _REG: one the host has a handler for, but memory, I/O and tables. */
+  /**
+   * Whether a region in `space` is connected with _REG: one the host has a handler for, but memory, I/O and tables.
+   * @internal
+   */
   needsReg(space: number): boolean {
     return (
       space !== SPACE_MEMORY &&
@@ -2205,7 +2214,10 @@ export class Interpreter implements RegionHost {
     );
   }
 
-  /** _REG (space, 1) of the region's scope, if it has one; true if it did. */
+  /**
+   * _REG (space, 1) of the region's scope, if it has one; true if it did.
+   * @internal
+   */
   connect(r: Region): boolean {
     if (
       r.regExecuted ||
@@ -2221,7 +2233,10 @@ export class Interpreter implements RegionHost {
     return true;
   }
 
-  /** Runs _REG (space, connect), logging an error rather than throwing it. */
+  /**
+   * Runs _REG (space, connect), logging an error rather than throwing it.
+   * @internal
+   */
   runReg(reg: Node, space: number, connect: number): void {
     try {
       this.call(reg, [
@@ -2248,8 +2263,12 @@ export class Interpreter implements RegionHost {
     r.detached = true;
   }
 
-  // RegionHost.
+  // What regions.ts asks of the interpreter (its RegionHost).
 
+  /**
+   * `name` under `node`, evaluated, as a number; null if it isn't there or isn't an Integer.
+   * @internal
+   */
   evalInt(node: Node, name: string): number | null {
     const n = node.child(name);
     if (n === undefined) return null;
@@ -2258,6 +2277,10 @@ export class Interpreter implements RegionHost {
     return U.num(v.v);
   }
 
+  /**
+   * Whether `node`'s _HID or one of its _CIDs is one of `ids`; one that fails to evaluate isn't.
+   * @internal
+   */
   isDevice(node: Node, ids: string[]): boolean {
     for (const name of ["_HID", "_CID"]) {
       const n = node.child(name);
