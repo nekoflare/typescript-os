@@ -57,7 +57,7 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 
 - All drawing is TypeScript (`fb.ts`, `text.ts`), text included: the fonts are read, shaped (OpenType, bidi, the scripts' shapers) and rasterized by `src/font/`. C presents what was drawn and draws the pointer and the panic screen, whose text is glyphs `src/font/` rendered at build time; it keeps no drawing state.
 - Everything above `fb.c` is in logical pixels: the screen's, divided by the UI scale.
-- UIs are React, through `react-fb`: React Native's `View` and `Text`, laid out by `src/flexbox/` (Yoga's algorithm in TypeScript, its layouts to the bit, in float32 as Yoga's source has it) with React Native's defaults (boxes don't shrink unless told to). Repaints are of what's damaged only, and each can be checked against a whole one (`verify`).
+- UIs are React, through `react-fb`: React Native's `View` and `Text`, laid out by `src/flexbox/` (in float32) with React Native's defaults (boxes don't shrink unless told to). Repaints are of what's damaged only, and each can be checked against a whole one (`verify`).
 - The desktop (`kernel/src/shell/`) is React all the way. Windows are a reducer's; dialogs, menus and popups are windows owned by their app's; state that many share is a zustand store.
 - There are three looks: classic (the default, Windows 95's), original and modern. Components take colors by role from the theme's context. Apps that imitate a program of Windows 95's keep its look whatever the desktop's.
 - Ctrl+Alt+... and the Meta keys are the desktop's and never reach programs.
@@ -69,7 +69,7 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 ## DOM and CSS (planned)
 
 - Real, unmodified `react-dom`, on a DOM we implement; not `react-fb` host components that look like one.
-- Flexbox is `src/flexbox/`'s (Yoga's); block and inline formatting are written in TypeScript too. Not Taffy.
+- Flexbox is `src/flexbox/`'s; block and inline formatting are written in TypeScript too.
 
 ## Network
 
