@@ -38,9 +38,11 @@ try {
   const tests = join(repo, "tests");
   const build = join(work, "build");
   mkdirSync(build);
-  for (const f of readdirSync(join(tests, "test-cases")))
-    if (f.endsWith(".asl"))
+  for (const f of readdirSync(join(tests, "test-cases"))) {
+    if (f.endsWith(".asl")) {
       copyFileSync(join(tests, "test-cases", f), join(build, f));
+    }
+  }
   // uACPI's own Python, from its directory (it's what's being run): the
   // generated cases, then everything compiled.
   const script = `

@@ -494,8 +494,9 @@ export class Node {
   }
 
   remove(): void {
-    if (this.parent !== null && this.parent.children.get(this.name) === this)
+    if (this.parent !== null && this.parent.children.get(this.name) === this) {
       this.parent.children.delete(this.name);
+    }
   }
 }
 
@@ -507,6 +508,7 @@ export function walk(
 ): void {
   if (!visit(node, depth)) return;
   // forEach, not for...of: no iterator results to allocate, no handler to set up per node.
-  if (node.children.size !== 0)
+  if (node.children.size !== 0) {
     node.children.forEach((c) => walk(c, visit, depth + 1));
+  }
 }

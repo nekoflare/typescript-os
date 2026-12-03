@@ -141,8 +141,9 @@ export function decodeResources(b: Uint8Array): Resource[] {
       const type = (tag >>> 3) & 0x0f;
       const len = tag & 7;
       const d = i + 1;
-      if (d + len > b.length)
+      if (d + len > b.length) {
         throw new Error("resource template: a descriptor runs past the end");
+      }
       if (len < (SMALL_MIN.get(type) ?? 0)) tooShort("small", type, len);
       switch (type) {
         case 0x04: {
@@ -166,31 +167,34 @@ export function decodeResources(b: Uint8Array): Resource[] {
           break;
         }
         case 0x05:
-          for (let n = 0; n < 8; n++)
+          for (let n = 0; n < 8; n++) {
             if (b[d] & (1 << n)) out.push({ kind: "dma", channel: n });
+          }
           break;
         case 0x08: {
           // I/O: decode, min, max, alignment, length. A _CRS has min = max.
           const length = b[d + 6];
-          if (length)
+          if (length) {
             out.push({
               kind: "io",
               base: u16(b, d + 1),
               size: length,
               window: false,
             });
+          }
           break;
         }
         case 0x09: {
           // Fixed I/O: a 10-bit address and a length.
           const length = b[d + 2];
-          if (length)
+          if (length) {
             out.push({
               kind: "io",
               base: u16(b, d) & 0x3ff,
               size: length,
               window: false,
             });
+          }
           break;
         }
         case 0x0a:
@@ -205,19 +209,21 @@ export function decodeResources(b: Uint8Array): Resource[] {
       continue;
     }
     // Large: type in bits 0-6, then a 16-bit length.
-    if (i + 3 > b.length)
+    if (i + 3 > b.length) {
       throw new Error("resource template: a descriptor runs past the end");
+    }
     const type = tag & 0x7f;
     const len = u16(b, i + 1);
     const d = i + 3;
-    if (d + len > b.length)
+    if (d + len > b.length) {
       throw new Error("resource template: a descriptor runs past the end");
+    }
     if (len < (LARGE_MIN.get(type) ?? 0)) tooShort("large", type, len);
     switch (type) {
       case 0x01: {
         // 24-bit memory: info, min, max, alignment, length, in 256-byte units.
         const length = u16(b, d + 7) * 256;
-        if (length)
+        if (length) {
           out.push({
             kind: "mem",
             base: u16(b, d + 1) * 256,
@@ -225,12 +231,13 @@ export function decodeResources(b: Uint8Array): Resource[] {
             prefetchable: false,
             window: false,
           });
+        }
         break;
       }
       case 0x05: {
         // 32-bit memory: info, min, max, alignment, length.
         const length = u32(b, d + 13);
-        if (length)
+        if (length) {
           out.push({
             kind: "mem",
             base: u32(b, d + 1),
@@ -238,12 +245,13 @@ export function decodeResources(b: Uint8Array): Resource[] {
             prefetchable: false,
             window: false,
           });
+        }
         break;
       }
       case 0x06: {
         // 32-bit fixed memory: info, base, length.
         const length = u32(b, d + 5);
-        if (length)
+        if (length) {
           out.push({
             kind: "mem",
             base: u32(b, d + 1),
@@ -251,6 +259,7 @@ export function decodeResources(b: Uint8Array): Resource[] {
             prefetchable: false,
             window: false,
           });
+        }
         break;
       }
       case 0x07:

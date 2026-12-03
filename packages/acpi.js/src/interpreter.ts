@@ -255,8 +255,9 @@ export class Interpreter {
   ready = false;
 
   constructor(readonly host: Host) {
-    for (const s of ["_GPE", "_PR_", "_SB_", "_SI_", "_TZ_"])
+    for (const s of ["_GPE", "_PR_", "_SB_", "_SI_", "_TZ_"]) {
       this.root.add(s).obj = new Scoped(DEVICE);
+    }
     this.root.add("_GL_").obj = this.globalLock;
     this.root.add("_OS_").obj = new Str("Microsoft Windows NT");
     this.root.add("_REV").obj = new Integer(U.u64(2));
@@ -285,8 +286,9 @@ export class Interpreter {
       "2021",
       "2022",
     ];
-    for (let i = 0; i < windows.length; i++)
+    for (let i = 0; i < windows.length; i++) {
       this.osi.set("Windows " + windows[i], { yes: true, weight: i + 1 });
+    }
     // What the OS supports of these is the host's to say (installInterface).
     for (const f of [
       "Module Device",
@@ -294,14 +296,16 @@ export class Interpreter {
       "3.0 Thermal Model",
       "3.0 _SCP Extensions",
       "Processor Aggregator Device",
-    ])
+    ]) {
       this.osi.set(f, { yes: false, weight: 0 });
+    }
     this.osi.set("Extended Address Space Descriptor", { yes: true, weight: 0 });
     this.native(this.root, "_OSI", 1, (args) => {
       const s = args.length ? args[0] : UNINITIALIZED;
       const i = s.type === STRING ? this.osi.get(s.s) : undefined;
-      if (i !== undefined && i.weight > this.osiNewest)
+      if (i !== undefined && i.weight > this.osiNewest) {
         this.osiNewest = i.weight;
+      }
       return this.integer(i !== undefined && i.yes ? this.ones() : U.ZERO);
     });
   }
@@ -315,7 +319,9 @@ export class Interpreter {
   installInterface(name: string): void {
     const i = this.osi.get(name);
     if (i !== undefined) i.yes = true;
-    else this.osi.set(name, { yes: true, weight: 0 });
+    else {
+      this.osi.set(name, { yes: true, weight: 0 });
+    }
   }
 
   /** Makes _OSI answer no to `name` (a Windows version too); false if it didn't know it. */
@@ -507,15 +513,18 @@ export class Interpreter {
   private create(n: Name, obj: Obj): Node {
     let parent: Node | null = n.root ? this.root : this.frame.scope;
     for (let i = 0; i < n.up && parent !== null; i++) parent = parent.parent;
-    for (let i = 0; parent !== null && i < n.segs.length - 1; i++)
+    for (let i = 0; parent !== null && i < n.segs.length - 1; i++) {
       parent = parent.child(n.segs[i]) ?? null;
-    if (parent === null || n.segs.length === 0)
+    }
+    if (parent === null || n.segs.length === 0) {
       throw new NameError(
         `can't create ${nameText(n)}: its scope doesn't exist`,
       );
+    }
     const seg = n.segs[n.segs.length - 1];
-    if (parent.child(seg) !== undefined)
+    if (parent.child(seg) !== undefined) {
       throw new NameError(`${parent.child(seg)!.path()} already exists`);
+    }
     const node = parent.add(seg);
     node.obj = obj;
     if (obj.type === METHOD) obj.node = node;
@@ -523,17 +532,20 @@ export class Interpreter {
     if (f.method !== null) {
       node.temporary = true;
       if (f.created === null) f.created = [node];
-      else f.created.push(node);
+      else {
+        f.created.push(node);
+      }
     }
     return node;
   }
 
   private lookupOrFail(n: Name): Node {
     const node = this.lookup(this.frame.scope, n);
-    if (node === null)
+    if (node === null) {
       throw new NameError(
         `${nameText(n)} doesn't exist (from ${this.frame.scope.path()})`,
       );
+    }
     return node;
   }
 
@@ -562,10 +574,11 @@ export class Interpreter {
   private lookupOrSkip(n: Name): Node | null {
     const node = this.lookup(this.frame.scope, n);
     if (node !== null) return node;
-    if (!this.loading())
+    if (!this.loading()) {
       throw new NameError(
         `${nameText(n)} doesn't exist (from ${this.frame.scope.path()})`,
       );
+    }
     this.loadWarning(`${nameText(n)} doesn't exist`);
     return null;
   }
@@ -582,19 +595,22 @@ export class Interpreter {
    * the table. load() throws only if the table can't be read.
    */
   load(t: Table, scope: Node = this.root): boolean {
-    if (t.bytes.length < 36)
+    if (t.bytes.length < 36) {
       fail(`${t.signature}: ${t.bytes.length} bytes is too short for a table`);
+    }
     const length =
       t.bytes[4] | (t.bytes[5] << 8) | (t.bytes[6] << 16) | (t.bytes[7] << 24);
-    if (length < 36 || length > t.bytes.length)
+    if (length < 36 || length > t.bytes.length) {
       fail(
         `${t.signature}: its length (${length}) isn't that of its ${t.bytes.length} bytes`,
       );
+    }
     if (
       t.signature === "DSDT" &&
       !this.tables.some((x) => x.signature === "DSDT")
-    )
+    ) {
       this.wide = t.bytes[8] >= 2;
+    }
     this.tables.push(t);
     const code = this.code;
     const pc = this.pc;
@@ -636,8 +652,9 @@ export class Interpreter {
         t.signature === sig &&
         (oem === "" || id(t.oemId) === id(oem)) &&
         (oemTable === "" || id(t.oemTableId) === id(oemTable))
-      )
+      ) {
         return t;
+      }
     }
     return this.host.findTable !== undefined
       ? this.host.findTable(sig, oem, oemTable)
@@ -672,8 +689,9 @@ export class Interpreter {
     if (src.type === REGION) {
       const r = src;
       if (r.space !== SPACE_MEMORY) fail("Load: the region isn't SystemMemory");
-      if (r.length < 36)
+      if (r.length < 36) {
         fail(`Load: the region is too small (${r.length} bytes)`);
+      }
       const read = this.host.readMemory;
       if (read === undefined) fail("Load: no handler for SystemMemory");
       address = U.num(r.offset);
@@ -684,20 +702,25 @@ export class Interpreter {
       const at = (i: number) => read(address + i, 8) & 0xff;
       const length =
         (at(4) | (at(5) << 8) | (at(6) << 16) | (at(7) << 24)) >>> 0;
-      if (length < 36 || length > r.length)
+      if (length < 36 || length > r.length) {
         fail(`Load: a table of ${length} bytes in a region of ${r.length}`);
+      }
       bytes = new Uint8Array(length);
       for (let i = 0; i < length; i++) bytes[i] = at(i);
     } else if (src.type === BUFFER) {
       const data = src.data;
-      if (data.length < 36)
+      if (data.length < 36) {
         fail(`Load: the buffer is too small (${data.length} bytes)`);
+      }
       const length =
         (data[4] | (data[5] << 8) | (data[6] << 16) | (data[7] << 24)) >>> 0;
-      if (length < 36 || length > data.length)
+      if (length < 36 || length > data.length) {
         fail(`Load: a table of ${length} bytes in a buffer of ${data.length}`);
+      }
       bytes = data.slice(0, length);
-    } else fail(`Load of a ${typeName(src.type)}`);
+    } else {
+      fail(`Load of a ${typeName(src.type)}`);
+    }
     const text = (from: number, n: number) =>
       String.fromCharCode(...bytes.subarray(from, from + n));
     let t: Table | null = {
@@ -777,8 +800,9 @@ export class Interpreter {
     const m = o;
     if (m.native !== null) return m.native(args);
     if (m.code === null) fail(`${node.path()} has no body`);
-    if (m.active >= MAX_CALL_DEPTH || this.depth >= MAX_CALL_DEPTH)
+    if (m.active >= MAX_CALL_DEPTH || this.depth >= MAX_CALL_DEPTH) {
       fail(`${node.path()}: calls nested too deep`);
+    }
     const code = this.code;
     const pc = this.pc;
     const frame = this.frame;
@@ -829,8 +853,9 @@ export class Interpreter {
         op === Op.Break ||
         op === Op.Continue ||
         op === Op.Return
-      )
+      ) {
         this.ops++;
+      }
       switch (op) {
         case Op.If: {
           // If (predicate) {...} [Else {...}]
@@ -866,8 +891,9 @@ export class Interpreter {
             const s = this.list(loopEnd);
             if (s === BREAK) break;
             if (s === RETURN) return s;
-            if (this.host.now() - start > this.loopTimeoutMs)
+            if (this.host.now() - start > this.loopTimeoutMs) {
               fail(`a While loop ran for ${this.loopTimeoutMs} ms`);
+            }
           }
           this.pc = loopEnd;
           break;
@@ -908,8 +934,9 @@ export class Interpreter {
       this.pc--;
       return this.nameTerm();
     }
-    if (op >= Op.Local0 && op <= Op.Arg6)
+    if (op >= Op.Local0 && op <= Op.Arg6) {
       return this.frame.value(op - Op.Local0);
+    }
     switch (op) {
       case Op.Zero:
         return this.integer(U.ZERO);
@@ -929,8 +956,9 @@ export class Interpreter {
       }
       case Op.StringPrefix: {
         let s = "";
-        for (let b = this.byte(); b !== 0; b = this.byte())
+        for (let b = this.byte(); b !== 0; b = this.byte()) {
           s += String.fromCharCode(b);
+        }
         return new Str(s);
       }
       case Op.Alias: {
@@ -953,8 +981,9 @@ export class Interpreter {
         const node = this.lookup(this.frame.scope, n);
         if (node === null) {
           this.pc = end;
-          if (!this.loading())
+          if (!this.loading()) {
             throw new NameError(`Scope (${nameText(n)}): no such scope`);
+          }
           this.loadWarning(`Scope (${nameText(n)}): no such scope`);
           return UNINITIALIZED;
         }
@@ -1039,11 +1068,14 @@ export class Interpreter {
         const v = this.int(this.term());
         let r = 0;
         if (op === Op.FindSetLeftBit) {
-          for (let i = 63; i >= 0 && r === 0; i--)
+          for (let i = 63; i >= 0 && r === 0; i--) {
             if (U.testBit(v, i)) r = i + 1;
-        } else
-          for (let i = 0; i < 64 && r === 0; i++)
+          }
+        } else {
+          for (let i = 0; i < 64 && r === 0; i++) {
             if (U.testBit(v, i)) r = i + 1;
+          }
+        }
         const res = this.integer(U.u64(r));
         this.store(this.target(), res);
         return res;
@@ -1070,8 +1102,9 @@ export class Interpreter {
         const t = this.superName();
         const v = this.int(this.term());
         const node = t !== null && isPlace(t) ? unwind(t).node : null;
-        if (node === null)
+        if (node === null) {
           fail("Notify of something that isn't a named object");
+        }
         this.notify(node, U.num(v));
         return UNINITIALIZED;
       }
@@ -1081,7 +1114,9 @@ export class Interpreter {
         if (o.type === STRING) n = o.s.length;
         else if (o.type === BUFFER) n = o.data.length;
         else if (o.type === PACKAGE) n = o.items.length;
-        else fail(`SizeOf a ${typeName(o.type)}`);
+        else {
+          fail(`SizeOf a ${typeName(o.type)}`);
+        }
         return this.integer(U.u64(n));
       }
       case Op.Index:
@@ -1096,8 +1131,9 @@ export class Interpreter {
         const buf = this.term();
         const at = U.num(this.int(this.term()));
         const n = this.name();
-        if (buf.type !== BUFFER)
+        if (buf.type !== BUFFER) {
           fail(`Create*Field on a ${typeName(buf.type)}`);
+        }
         const bits =
           op === Op.CreateDWordField
             ? 32
@@ -1109,10 +1145,11 @@ export class Interpreter {
                   ? 1
                   : 64;
         const bit = op === Op.CreateBitField ? at : at * 8;
-        if (bit + bits > buf.data.length * 8)
+        if (bit + bits > buf.data.length * 8) {
           fail(
             `Create*Field (${bit}, ${bits}) past the end of a buffer of ${buf.data.length}`,
           );
+        }
         this.declare(n, new BufferField(buf, bit, bits));
         return UNINITIALIZED;
       }
@@ -1171,8 +1208,9 @@ export class Interpreter {
         let n = src.length;
         if (!U.eq(lim, this.ones()) && U.num(lim) < n) n = U.num(lim);
         let s = "";
-        for (let i = 0; i < n && src[i] !== 0; i++)
+        for (let i = 0; i < n && src[i] !== 0; i++) {
           s += String.fromCharCode(src[i]);
+        }
         const r = new Str(s);
         this.store(this.target(), r);
         return r;
@@ -1210,8 +1248,9 @@ export class Interpreter {
           if (node !== null) ref = namedRef(node);
         } else {
           const t = this.superName();
-          if (t !== null && !(t.slot !== null && t.slot.obj.type === UNINIT))
+          if (t !== null && !(t.slot !== null && t.slot.obj.type === UNINIT)) {
             ref = refOf(t);
+          }
         }
         const target = this.target();
         if (ref === null) return this.bool(false);
@@ -1224,10 +1263,11 @@ export class Interpreter {
         const bits = U.num(this.int(this.term()));
         const n = this.name();
         if (buf.type !== BUFFER) fail(`CreateField on a ${typeName(buf.type)}`);
-        if (bit + bits > buf.data.length * 8)
+        if (bit + bits > buf.data.length * 8) {
           fail(
             `CreateField (${bit}, ${bits}) past the end of a buffer of ${buf.data.length}`,
           );
+        }
         this.declare(n, new BufferField(buf, bit, bits, true));
         return UNINITIALIZED;
       }
@@ -1251,8 +1291,9 @@ export class Interpreter {
           target = namedRef(node);
         }
         const found = this.findTable(sig, oem, oemTable);
-        if (found === null)
+        if (found === null) {
           fail(`LoadTable: no ${sig} table (${oem}, ${oemTable})`);
+        }
         const t = this.inMemory(found);
         if (!this.load(t, scope)) {
           this.log(`LoadTable (${sig}, ${oem}, ${oemTable}) failed`);
@@ -1278,14 +1319,18 @@ export class Interpreter {
       case ExtOp.Stall: {
         const us = U.num(this.int(this.term()));
         if (this.host.stall !== undefined) this.host.stall(us);
-        else this.spin(us / 1000);
+        else {
+          this.spin(us / 1000);
+        }
         this.busyMs -= us / 1000;
         return UNINITIALIZED;
       }
       case ExtOp.Sleep: {
         const ms = U.num(this.int(this.term()));
         if (this.host.sleep !== undefined) this.host.sleep(ms);
-        else this.spin(ms);
+        else {
+          this.spin(ms);
+        }
         this.busyMs -= ms;
         return UNINITIALIZED;
       }
@@ -1357,8 +1402,9 @@ export class Interpreter {
         const arg = this.int(this.term());
         // The OS is told (uACPI's firmware request); the method carries on.
         if (this.host.fatal !== undefined) this.host.fatal(type, code, arg);
-        else
+        else {
           this.log(`Fatal (${hex(type)}, ${hex(code)}, 0x${U.hexDigits(arg)})`);
+        }
         return UNINITIALIZED;
       }
       case ExtOp.Timer:
@@ -1386,13 +1432,14 @@ export class Interpreter {
         const found = this.findTable(sig, oem, oemTable);
         if (found === null) fail(`DataTableRegion: no ${sig} table`);
         const node = this.declare(n, UNINITIALIZED);
-        if (node !== null)
+        if (node !== null) {
           node.obj = new Region(
             SPACE_TABLE,
             U.u64(found.address),
             found.bytes.length,
             node,
           );
+        }
         return UNINITIALIZED;
       }
       case ExtOp.Field:
@@ -1440,8 +1487,9 @@ export class Interpreter {
   private nameTerm(): Obj {
     const n = this.name();
     const node = this.lookup(this.frame.scope, n);
-    if (node === null)
+    if (node === null) {
       fail(`${nameText(n)} doesn't exist (from ${this.frame.scope.path()})`);
+    }
     if (node.obj.type === METHOD) {
       const m = node.obj;
       const args: Obj[] = [];
@@ -1523,7 +1571,9 @@ export class Interpreter {
           s.scope = this.frame.scope;
           items.push(s);
         }
-      } else items.push(this.term());
+      } else {
+        items.push(this.term());
+      }
     }
     while (items.length < count) items.push(UNINITIALIZED);
     this.pc = end;
@@ -1546,8 +1596,9 @@ export class Interpreter {
       if (index === null) return;
       const data = find();
       if (data === null) return;
-      if (index.type !== FIELD_UNIT || data.type !== FIELD_UNIT)
+      if (index.type !== FIELD_UNIT || data.type !== FIELD_UNIT) {
         fail("IndexField registers must be fields");
+      }
       make = (layout) => indexField(layout, index, data);
     } else {
       const region = find();
@@ -1556,8 +1607,9 @@ export class Interpreter {
       if (op === ExtOp.BankField) {
         const bank = find();
         if (bank === null) return;
-        if (bank.type !== FIELD_UNIT)
+        if (bank.type !== FIELD_UNIT) {
           fail("BankField's bank register must be a field");
+        }
         const value = this.storage(this.term());
         make = (layout) => bankField(layout, region, bank, value);
       } else {
@@ -1587,7 +1639,9 @@ export class Interpreter {
         // Connection (resource or name): GPIO/serial bus connections, which nothing here handles.
         this.pc++;
         if (this.code[this.pc] === Op.Buffer) this.buffer();
-        else this.name();
+        else {
+          this.name();
+        }
       } else {
         const seg = this.nameSeg();
         const bits = this.pkgLength();
@@ -1671,8 +1725,9 @@ export class Interpreter {
       r = v;
     }
     if (r.kind === REF_BYTE) return this.integer(U.u64(r.buf.data[r.index]));
-    if (r.kind === REF_CHAR)
+    if (r.kind === REF_CHAR) {
       return this.integer(U.u64(r.str.s.charCodeAt(r.index) & 0xff));
+    }
     return DEBUG_OBJECT;
   }
 
@@ -1705,16 +1760,19 @@ export class Interpreter {
     const t = this.target();
     let r: Ref;
     if (src.type === PACKAGE) {
-      if (i >= src.items.length)
+      if (i >= src.items.length) {
         fail(`Index ${i} past the end of a package of ${src.items.length}`);
+      }
       r = elementRef(src, i);
     } else if (src.type === BUFFER) {
-      if (i >= src.data.length)
+      if (i >= src.data.length) {
         fail(`Index ${i} past the end of a buffer of ${src.data.length}`);
+      }
       r = byteRef(src, i);
     } else if (src.type === STRING) {
-      if (i >= src.s.length)
+      if (i >= src.s.length) {
         fail(`Index ${i} past the end of a string of ${src.s.length}`);
+      }
       r = charRef(src, i);
     } else {
       fail(`Index into a ${typeName(src.type)}`);
@@ -1733,8 +1791,13 @@ export class Interpreter {
     if (p.type !== PACKAGE) fail(`Match on a ${typeName(p.type)}`);
     const test = (op: number, item: Obj, v: Obj): boolean => {
       if (op === MatchOp.True) return true;
-      if (item.type !== INTEGER && item.type !== STRING && item.type !== BUFFER)
+      if (
+        item.type !== INTEGER &&
+        item.type !== STRING &&
+        item.type !== BUFFER
+      ) {
         return false;
+      }
       const c = this.cmpObjects(item, v);
       switch (op) {
         case MatchOp.Equal:
@@ -1753,8 +1816,9 @@ export class Interpreter {
     const items = p.items;
     for (let i = start; i < items.length; i++) {
       const item = this.derefIfRef(items[i]);
-      if (test(op1, item, v1) && test(op2, item, v2))
+      if (test(op1, item, v1) && test(op2, item, v2)) {
         return this.integer(U.u64(i));
+      }
     }
     return this.integer(this.ones());
   }
@@ -1834,8 +1898,9 @@ export class Interpreter {
     if (a.type === BUFFER) {
       const x = a.data;
       const y = this.toBuffer(b);
-      for (let i = 0; i < x.length && i < y.length; i++)
+      for (let i = 0; i < x.length && i < y.length; i++) {
         if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1;
+      }
       return x.length === y.length ? 0 : x.length < y.length ? -1 : 1;
     }
     fail(`comparing a ${typeName(a.type)}`);
@@ -1964,8 +2029,9 @@ export class Interpreter {
   private explicitString(o: Obj, isHex: boolean): string {
     o = this.derefIfRef(o);
     if (o.type === STRING) return o.s;
-    if (o.type === INTEGER)
+    if (o.type === INTEGER) {
       return isHex ? "0x" + U.hexDigits(o.v) : U.decimal(o.v);
+    }
     if (o.type === BUFFER) {
       const parts: string[] = [];
       for (const b of o.data) parts.push(isHex ? "0x" + hex2(b) : b.toString());
@@ -2025,8 +2091,9 @@ export class Interpreter {
         overwrite = t.kind === REF_ARG;
         at = unwind(cur);
         const d = get(at);
-        if (overwrite && namespaceOnly(d.type))
+        if (overwrite && namespaceOnly(d.type)) {
           fail(`can't overwrite a ${typeName(d.type)} through an argument`);
+        }
       } else {
         overwrite = true;
         at = t;
@@ -2036,7 +2103,9 @@ export class Interpreter {
     if (dst.type === UNINIT) overwrite = true;
     if (writtenInPlace(dst)) overwrite = false;
     if (overwrite) this.replace(at, v);
-    else this.convertInto(dst, v);
+    else {
+      this.convertInto(dst, v);
+    }
   }
 
   // CopyObject: replaces what's there, unconverted.
@@ -2063,7 +2132,9 @@ export class Interpreter {
     }
     const dst = get(at);
     if (writtenInPlace(dst)) this.convertInto(dst, v);
-    else this.replace(at, v);
+    else {
+      this.replace(at, v);
+    }
   }
 
   // Puts a copy of `v` at `at` (an Index into a package is shared: it
@@ -2084,8 +2155,9 @@ export class Interpreter {
           todo.push(get(o));
         } else if (o.type === PACKAGE) {
           // The package that holds the element stored to.
-          if (at.kind === REF_ELEMENT && at.pkg === o)
+          if (at.kind === REF_ELEMENT && at.pkg === o) {
             fail("the store would make a reference cycle");
+          }
           for (const x of o.items) todo.push(x);
         }
       }
@@ -2109,15 +2181,17 @@ export class Interpreter {
       case STRING: {
         const d = dst;
         let s = "";
-        for (let i = 0; i < d.s.length; i++)
+        for (let i = 0; i < d.s.length; i++) {
           s += String.fromCharCode(i < src.length ? src[i] : 0);
+        }
         d.s = s;
         return;
       }
       case BUFFER: {
         const data = dst.data;
-        for (let i = 0; i < data.length; i++)
+        for (let i = 0; i < data.length; i++) {
           data[i] = i < src.length ? src[i] : 0;
+        }
         return;
       }
       case BUFFER_FIELD: {
@@ -2137,8 +2211,9 @@ export class Interpreter {
           if (v.type === INTEGER) writeField(f, src, this);
           else {
             const chunk = (f.bitLength + 7) >>> 3;
-            for (let at = 0; at < src.length; at += chunk)
+            for (let at = 0; at < src.length; at += chunk) {
               writeField(f, src.subarray(at, at + chunk), this);
+            }
           }
         } finally {
           if (f.lock) this.release(this.globalLock);
@@ -2174,8 +2249,9 @@ export class Interpreter {
       m === this.globalLock &&
       m.depth === 0 &&
       this.host.acquireGlobalLock !== undefined
-    )
+    ) {
       this.host.acquireGlobalLock();
+    }
     m.depth++;
   }
 
@@ -2186,8 +2262,9 @@ export class Interpreter {
       m === this.globalLock &&
       m.depth === 0 &&
       this.host.releaseGlobalLock !== undefined
-    )
+    ) {
       this.host.releaseGlobalLock();
+    }
   }
 
   // _REG.
@@ -2215,8 +2292,9 @@ export class Interpreter {
       r.detached ||
       r.disconnecting ||
       !this.needsReg(r.space)
-    )
+    ) {
       return false;
+    }
     const reg = regMethod(r);
     if (reg === null) return false;
     this.runReg(reg, r.space, 1);
@@ -2360,14 +2438,18 @@ function get(r: PlaceRef): Obj {
 function set(r: PlaceRef, v: Obj): void {
   if (r.kind === REF_NAMED) r.node.obj = v;
   else if (r.kind === REF_ELEMENT) r.pkg.items[r.index] = v;
-  else r.slot.obj = v;
+  else {
+    r.slot.obj = v;
+  }
 }
 
 function samePlace(a: PlaceRef, b: PlaceRef): boolean {
-  if (a.kind === REF_NAMED || b.kind === REF_NAMED)
+  if (a.kind === REF_NAMED || b.kind === REF_NAMED) {
     return a.kind === b.kind && a.node === b.node;
-  if (a.kind === REF_ELEMENT || b.kind === REF_ELEMENT)
+  }
+  if (a.kind === REF_ELEMENT || b.kind === REF_ELEMENT) {
     return a.kind === b.kind && a.pkg === b.pkg && a.index === b.index;
+  }
   return a.slot === b.slot;
 }
 
@@ -2438,8 +2520,9 @@ function parseInteger(s: string): U64 {
   while (
     i < s.length &&
     (s[i] === " " || (s.charCodeAt(i) >= 9 && s.charCodeAt(i) <= 13))
-  )
+  ) {
     i++;
+  }
   let negative = false;
   if (s[i] === "-") {
     negative = true;

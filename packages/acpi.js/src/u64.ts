@@ -96,8 +96,9 @@ function limbs(a: U64): number[] {
 }
 
 export function mul(a: U64, b: U64): U64 {
-  if (a.hi === 0 && b.hi === 0 && a.lo < 0x200000 && b.lo < 0x200000)
+  if (a.hi === 0 && b.hi === 0 && a.lo < 0x200000 && b.lo < 0x200000) {
     return u64(a.lo * b.lo);
+  }
   const x = limbs(a);
   const y = limbs(b);
   const r = [0, 0, 0, 0];
@@ -161,9 +162,10 @@ export function decimal(a: U64): string {
 /** The low `n` bytes, little-endian. */
 export function toBytes(a: U64, n: number): Uint8Array {
   const out = new Uint8Array(n);
-  for (let i = 0; i < n && i < 8; i++)
+  for (let i = 0; i < n && i < 8; i++) {
     out[i] =
       i < 4 ? (a.lo >>> (8 * i)) & 0xff : (a.hi >>> (8 * (i - 4))) & 0xff;
+  }
   return out;
 }
 
@@ -173,7 +175,9 @@ export function fromBytes(b: Uint8Array, off: number, n: number): U64 {
   let hi = 0;
   for (let i = 0; i < n && i < 8 && off + i < b.length; i++) {
     if (i < 4) lo |= b[off + i] << (8 * i);
-    else hi |= b[off + i] << (8 * (i - 4));
+    else {
+      hi |= b[off + i] << (8 * (i - 4));
+    }
   }
   return new U64(hi >>> 0, lo >>> 0);
 }

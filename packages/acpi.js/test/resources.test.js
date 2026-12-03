@@ -9,8 +9,9 @@ const ascii = (s) => [...s].map((c) => c.charCodeAt(0));
 
 function le(n, bytes) {
   const out = [];
-  for (let i = 0; i < bytes; i++)
+  for (let i = 0; i < bytes; i++) {
     out.push(Number((BigInt(n) >> BigInt(8 * i)) & 0xffn));
+  }
   return out;
 }
 

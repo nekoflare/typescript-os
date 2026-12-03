@@ -99,8 +99,9 @@ function runnerHost(dsdtBytes, log) {
   };
   const tables = [dsdt, ssdt, facs];
   const memory = new Map();
-  for (const t of tables)
+  for (const t of tables) {
     t.bytes.forEach((b, i) => memory.set(t.address + i, b));
+  }
   const io = new Uint8Array(0x10000);
   const configs = new Map();
   const config = (p) => {

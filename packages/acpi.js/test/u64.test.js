@@ -25,8 +25,9 @@ const pairs = Array.from({ length: 20000 }, () => [
 function each(name, check) {
   for (const [a, b] of pairs) {
     const [got, want] = check(a, b, big(a), big(b));
-    if (got !== want)
+    if (got !== want) {
       assert.fail(`${name}(${big(a)}, ${big(b)}): ${got}, not ${want}`);
+    }
   }
 }
 

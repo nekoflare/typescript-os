@@ -98,8 +98,9 @@ export function initialize(aml: Interpreter): InitResult {
         continue;
       }
       const ini = c.child("_INI");
-      if (ini !== undefined && ini.obj.type === METHOD && run(ini, []))
+      if (ini !== undefined && ini.obj.type === METHOD && run(ini, [])) {
         r.initialized++;
+      }
       visit(c);
     }
   };
@@ -122,11 +123,13 @@ function runRegs(aml: Interpreter): void {
   const spaces = Array.from(new Set(regions.map((r) => r.space))).sort(
     (a, b) => a - b,
   );
-  if (aml.needsReg(SPACE_EC) && spaces.indexOf(SPACE_EC) < 0)
+  if (aml.needsReg(SPACE_EC) && spaces.indexOf(SPACE_EC) < 0) {
     spaces.push(SPACE_EC);
+  }
   for (const space of spaces) {
-    for (const r of regions)
+    for (const r of regions) {
       if (r.space === space && r.node.obj === r) aml.connect(r);
+    }
     if (space === SPACE_EC) runOrphanEcRegs(aml);
   }
 }
@@ -146,8 +149,9 @@ function runOrphanEcRegs(aml: Interpreter): void {
       if (c.obj.type === REGION && c.obj.space === SPACE_EC) own = true;
     });
     const reg = ec.child("_REG");
-    if (!own && reg !== undefined && reg.obj.type === METHOD)
+    if (!own && reg !== undefined && reg.obj.type === METHOD) {
       aml.runReg(reg, SPACE_EC, 1);
+    }
   }
 }
 
