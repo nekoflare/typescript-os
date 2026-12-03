@@ -69,9 +69,9 @@ export function initialize(aml: Interpreter): InitResult {
         continue;
       }
       const sta = deviceStatus(aml, c);
-      if ((sta & 1) === 0) {
+      if ((sta & STA_PRESENT) === 0) {
         // Not present: its children may still be, if it's functioning.
-        if ((sta & 8) !== 0) visit(c);
+        if ((sta & STA_FUNCTIONING) !== 0) visit(c);
         continue;
       }
       const ini = c.child("_INI");
@@ -127,12 +127,21 @@ function isScope(n: Node): boolean {
   return t === DEVICE || t === PROCESSOR || t === THERMAL_ZONE || t === POWER_RESOURCE;
 }
 
-/** A device's _STA: present (bit 0), enabled (1), shown (2), functioning (3); 0xF without one, or if it failed. */
+// _STA's bits.
+export const STA_PRESENT = 1;
+export const STA_ENABLED = 2;
+/** Shown in the OS's UI. */
+export const STA_SHOWN = 4;
+export const STA_FUNCTIONING = 8;
+/** What a device without _STA is (ACPI 6.5, 6.3.7): all four. */
+const STA_DEFAULT = STA_PRESENT | STA_ENABLED | STA_SHOWN | STA_FUNCTIONING;
+
+/** A device's _STA (STA_PRESENT, ...): all four without one, or if it failed. */
 export function deviceStatus(aml: Interpreter, n: Node): number {
   const sta = n.child("_STA");
-  if (sta === undefined) return 0x0f;
+  if (sta === undefined) return STA_DEFAULT;
   const v = evaluateNode(aml, sta);
-  return v !== null && v.type === INTEGER ? U.num((v as Integer).v) : 0x0f;
+  return v !== null && v.type === INTEGER ? U.num((v as Integer).v) : STA_DEFAULT;
 }
 
 /** \_Sx's SLP_TYPa and SLP_TYPb (uACPI's get_slp_type_for_state), or null if the state isn't supported. */

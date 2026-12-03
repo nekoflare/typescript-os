@@ -11,7 +11,7 @@
 export type { AccessWidth, Host, PciAddress, RegionHandler, Table } from "./host.js";
 export { AmlError, Interpreter, copy, describe, hardwareId } from "./interpreter.js";
 export type { NotifyHandler } from "./interpreter.js";
-export { deviceStatus, evaluate, evaluateNode, initialize, integer, sleepType } from "./namespace.js";
+export { STA_ENABLED, STA_FUNCTIONING, STA_PRESENT, STA_SHOWN, deviceStatus, evaluate, evaluateNode, initialize, integer, sleepType } from "./namespace.js";
 export type { InitResult } from "./namespace.js";
 export {
   ACCESS_ANY,
@@ -59,6 +59,7 @@ export {
   Region,
   SPACE_CMOS,
   SPACE_EC,
+  SPACE_FFIXEDHW,
   SPACE_GPIO,
   SPACE_GSB,
   SPACE_IO,
@@ -67,6 +68,7 @@ export {
   SPACE_PCC,
   SPACE_PCI,
   SPACE_PCI_BAR,
+  SPACE_PRM,
   SPACE_SMBUS,
   SPACE_TABLE,
   STRING,

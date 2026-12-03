@@ -136,6 +136,8 @@ export const SPACE_IPMI = 7;
 export const SPACE_GPIO = 8;
 export const SPACE_GSB = 9;
 export const SPACE_PCC = 10;
+export const SPACE_PRM = 11; // PlatformRtMechanism
+export const SPACE_FFIXEDHW = 0x7f; // FFixedHW: only in a generic register, never a region
 export const SPACE_TABLE = 0x100; // DataTableRegion (a table, in memory)
 
 /** A PCI device and function, on a bus that's found as the path is followed. */

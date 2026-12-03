@@ -17,6 +17,7 @@ import {
   FIELD_BANK,
   FIELD_INDEX,
   SPACE_CMOS,
+  SPACE_FFIXEDHW,
   SPACE_IO,
   SPACE_MEMORY,
   SPACE_PCI,
@@ -38,11 +39,12 @@ export type RegionHost = {
   osiXp(): boolean;
 };
 
-const SPACE_NAMES = ["SystemMemory", "SystemIO", "PCI_Config", "EmbeddedControl", "SMBus", "SystemCMOS", "PciBarTarget", "IPMI", "GeneralPurposeIO", "GenericSerialBus", "PCC"];
+const SPACE_NAMES = ["SystemMemory", "SystemIO", "PCI_Config", "EmbeddedControl", "SMBus", "SystemCMOS", "PciBarTarget", "IPMI", "GeneralPurposeIO", "GenericSerialBus", "PCC", "PlatformRtMechanism"];
 
 /** An address space's name: "SystemMemory", "EmbeddedControl", ... */
 export function spaceName(space: number): string {
   if (space === SPACE_TABLE) return "DataTable";
+  if (space === SPACE_FFIXEDHW) return "FFixedHW";
   return SPACE_NAMES[space] ?? (space >= 0x80 ? "OEM " + space : "space " + space);
 }
 
@@ -64,6 +66,27 @@ export function spaceSupported(host: Host, space: number): boolean {
 }
 
 const ROOT_BRIDGES = ["PNP0A03", "PNP0A08"];
+
+// Where things are in a PCI function's configuration space, and what's there.
+const enum PciConfig {
+  HeaderType = 0x0e,
+  /** A bridge's (header types 1 and 2). */
+  SecondaryBus = 0x19,
+  SubsystemIds = 0x2c,
+  ExpansionRom = 0x30,
+  InterruptLine = 0x3c,
+  /** Past the standard header: the device's own registers. */
+  DeviceSpecific = 0x40,
+}
+/** HeaderType's bit 7 says whether the device has more functions; the rest is the type. */
+const HEADER_TYPE_MASK = 0x7f;
+const enum HeaderType {
+  Endpoint = 0,
+  PciBridge = 1,
+  CardBusBridge = 2,
+}
+/** What a read of a function that isn't there gives. */
+const NO_DEVICE = 0xff;
 
 // Which PCI function a PCI_Config region belongs to, as uACPI (and NT)
 // works it out. The devices from the root bridge (_SEG, _BBN) down to the
@@ -119,11 +142,11 @@ function pciAddress(r: Region, rh: RegionHost): PciAddress | null {
   for (let i = 0; ; i++) {
     const a = { segment: root.segment, bus, device: path[i].device, fn: path[i].fn };
     if (i + 1 === path.length) return a;
-    const header = read(a, 0x0e, 8) & 0xff;
-    if (header === 0xff) return null;
-    const type = header & 0x7f;
-    if (type !== 1 && type !== 2) return a;
-    const secondary = read(a, 0x19, 8) & 0xff;
+    const header = read(a, PciConfig.HeaderType, 8) & 0xff;
+    if (header === NO_DEVICE) return null;
+    const type = header & HEADER_TYPE_MASK;
+    if (type !== HeaderType.PciBridge && type !== HeaderType.CardBusBridge) return a;
+    const secondary = read(a, PciConfig.SecondaryBus, 8) & 0xff;
     if (secondary === 0) return null;
     bus = secondary;
   }
@@ -133,24 +156,47 @@ function pciAddress(r: Region, rh: RegionHost): PciAddress | null {
 // first byte of an access counts): all of it but the subsystem IDs and the
 // interrupt line and pin, and those too in a bridge's.
 function pciWriteProtected(a: PciAddress, offset: number, rh: RegionHost): boolean {
-  if (offset >= 0x40) return false;
-  if (offset < 0x2c) return true;
-  if (offset >= 0x30 && offset < 0x3c) return true;
-  const header = pciRead(rh)(a, 0x0e, 8) & 0xff;
-  return (header & 0x7f) !== 0;
+  if (offset >= PciConfig.DeviceSpecific) return false;
+  if (offset < PciConfig.SubsystemIds) return true;
+  if (offset >= PciConfig.ExpansionRom && offset < PciConfig.InterruptLine) return true;
+  const header = pciRead(rh)(a, PciConfig.HeaderType, 8) & 0xff;
+  return (header & HEADER_TYPE_MASK) !== HeaderType.Endpoint;
 }
 
-// I/O ports AML can't reach (NT's list, after uACPI): reads are 0, writes
-// are dropped. Some only once AML has asked _OSI about Windows XP or newer.
-// Only the first port of an access counts.
-const IO_ALWAYS = [0x20, 0x21, 0xa0, 0xa1, 0x4d0, 0x4d1, 0xcf8, 0xcff];
-const IO_XP = [0x00, 0x0f, 0x40, 0x43, 0x48, 0x4b, 0x70, 0x71, 0x74, 0x76, 0x81, 0x83, 0x87, 0x87, 0x89, 0x8b, 0x8f, 0x8f, 0x90, 0x91, 0x93, 0x94, 0x96, 0x97, 0xc0, 0xdf];
+// I/O ports AML can't reach (NT's list, after uACPI), as [first, last]
+// ranges, named as ACPICA's acpi_protected_ports names them: reads are 0,
+// writes are dropped. Some only once AML has asked _OSI about Windows XP
+// or newer. Only the first port of an access counts.
+const IO_ALWAYS: [number, number][] = [
+  [0x20, 0x21], // PIC0
+  [0xa0, 0xa1], // PIC1
+  [0x4d0, 0x4d1], // ELCR
+  [0xcf8, 0xcff], // PCI
+];
+const IO_XP: [number, number][] = [
+  [0x00, 0x0f], // DMA
+  [0x40, 0x43], // PIT1
+  [0x48, 0x4b], // PIT2
+  [0x70, 0x71], // RTC
+  [0x74, 0x76], // CMOS
+  [0x81, 0x83], // DMA1
+  [0x87, 0x87], // DMA1L
+  [0x89, 0x8b], // DMA2
+  [0x8f, 0x8f], // DMA2L
+  [0x90, 0x91], // ARBC
+  [0x93, 0x94], // SETUP
+  [0x96, 0x97], // POS
+  [0xc0, 0xdf], // IDMA
+];
 
 function ioProtected(port: number, rh: RegionHost): boolean {
-  for (let i = 0; i < IO_ALWAYS.length; i += 2) if (port >= IO_ALWAYS[i] && port <= IO_ALWAYS[i + 1]) return true;
-  for (let i = 0; i < IO_XP.length; i += 2) if (port >= IO_XP[i] && port <= IO_XP[i + 1]) return rh.osiXp();
+  for (const [first, last] of IO_ALWAYS) if (port >= first && port <= last) return true;
+  for (const [first, last] of IO_XP) if (port >= first && port <= last) return rh.osiXp();
   return false;
 }
+
+const CMOS_INDEX = 0x70;
+const CMOS_DATA = 0x71;
 
 function noHandler(r: Region): never {
   throw new Error(`no handler for ${spaceName(r.space)} (${r.node.path()})`);
@@ -204,16 +250,18 @@ function regionAccess(r: Region, off: number, bytes: number, value: number, writ
         if (p !== null && !pciWriteProtected(p, at, rh)) host.writePciConfig(p, at, width, value);
         return 0;
       }
+      // No function there: all ones, as the bus reads it.
       return p === null ? (bytes === 4 ? 0xffffffff : (1 << (bytes * 8)) - 1) : host.readPciConfig(p, at, width);
     }
     case SPACE_CMOS: {
       if (host.readIo === undefined || host.writeIo === undefined) noHandler(r);
-      // A byte at a time: the RTC's index and data ports.
+      // A byte at a time, through the RTC's index and data ports. Bit 7 of
+      // the index masks NMIs: it's left clear.
       let v = 0;
       for (let i = 0; i < bytes; i++) {
-        host.writeIo(0x70, 8, (num(r.offset) + off + i) & 0x7f);
-        if (write) host.writeIo(0x71, 8, (value >>> (8 * i)) & 0xff);
-        else v |= host.readIo(0x71, 8) << (8 * i);
+        host.writeIo(CMOS_INDEX, 8, (num(r.offset) + off + i) & 0x7f);
+        if (write) host.writeIo(CMOS_DATA, 8, (value >>> (8 * i)) & 0xff);
+        else v |= host.readIo(CMOS_DATA, 8) << (8 * i);
       }
       return v >>> 0;
     }

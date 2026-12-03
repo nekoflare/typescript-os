@@ -58,10 +58,12 @@ import {
   REGION,
   Ref,
   Region,
+  SPACE_FFIXEDHW,
   SPACE_GSB,
   SPACE_IPMI,
   SPACE_IO,
   SPACE_MEMORY,
+  SPACE_PRM,
   SPACE_SMBUS,
   SPACE_TABLE,
   STRING,
@@ -74,7 +76,7 @@ import {
   typeName,
 } from "./objects.js";
 import type { NativeMethod, Obj } from "./objects.js";
-import { ExtOp, FieldElement, Op } from "./opcodes.js";
+import { ExtOp, FieldElement, MatchOp, Op } from "./opcodes.js";
 import { readBufferField, readField, spaceSupported, writeBufferField, writeField } from "./regions.js";
 import type { RegionHost } from "./regions.js";
 import * as U from "./u64.js";
@@ -86,6 +88,8 @@ const CONTINUE = 2;
 const RETURN = 3;
 
 const MAX_CALL_DEPTH = 256;
+/** References followed before a chain of them is taken to be a cycle (stores refuse to make one). */
+const MAX_REFERENCE_CHAIN = 65536;
 
 /** A parsed NameString: `\`, some `^`, then name segments. */
 type Name = { root: boolean; up: number; segs: string[] };
@@ -1154,7 +1158,8 @@ export class Interpreter implements RegionHost {
         return res;
       }
       case ExtOp.Revision:
-        return this.integer(U.u64(1));
+        // The interpreter's own revision, which AML can only compare with others of ours.
+        return this.integer(U.ONE);
       case ExtOp.Debug:
         return DEBUG_OBJECT;
       case ExtOp.Fatal: {
@@ -1167,6 +1172,7 @@ export class Interpreter implements RegionHost {
         return UNINITIALIZED;
       }
       case ExtOp.Timer:
+        // In 100 ns units; now() is in ms.
         return this.integer(U.u64(Math.floor(this.host.now() * 10000)));
       case ExtOp.OperationRegion: {
         const n = this.name();
@@ -1529,19 +1535,19 @@ export class Interpreter implements RegionHost {
     const start = U.num(this.int(this.term()));
     if (p.type !== PACKAGE) fail(`Match on a ${typeName(p.type)}`);
     const test = (op: number, item: Obj, v: Obj): boolean => {
-      if (op === 0) return true;
+      if (op === MatchOp.True) return true;
       if (item.type !== INTEGER && item.type !== STRING && item.type !== BUFFER) return false;
       const c = this.cmpObjects(item, v);
       switch (op) {
-        case 1:
+        case MatchOp.Equal:
           return c === 0;
-        case 2:
+        case MatchOp.LessEqual:
           return c <= 0;
-        case 3:
+        case MatchOp.Less:
           return c < 0;
-        case 4:
+        case MatchOp.GreaterEqual:
           return c >= 0;
-        case 5:
+        case MatchOp.Greater:
           return c > 0;
       }
       return false;
@@ -2082,7 +2088,7 @@ function samePlace(a: Ref, b: Ref): boolean {
 
 /** The last place in a chain of references to places: the one that holds something else. */
 function unwind(r: Ref): Ref {
-  for (let i = 0; i < 65536; i++) {
+  for (let i = 0; i < MAX_REFERENCE_CHAIN; i++) {
     const v = get(r);
     if (!isPlaceRef(v)) return r;
     r = v as Ref;
@@ -2107,14 +2113,14 @@ function argument(o: Obj): Obj {
 
 /** Address spaces whose fields are read as Buffers. */
 function bufferSpace(space: number): boolean {
-  return space === SPACE_SMBUS || space === SPACE_IPMI || space === SPACE_GSB || space === 11 || space === 0x7f;
+  return space === SPACE_SMBUS || space === SPACE_IPMI || space === SPACE_GSB || space === SPACE_PRM || space === SPACE_FFIXEDHW;
 }
 
 /** A character code's value as a hex digit (either case), or -1. */
 function hexDigit(c: number): number {
-  if (c >= 0x30 && c <= 0x39) return c - 0x30;
-  if (c >= 0x41 && c <= 0x46) return c - 0x41 + 10;
-  if (c >= 0x61 && c <= 0x66) return c - 0x61 + 10;
+  if (c >= 0x30 && c <= 0x39) return c - 0x30; // 0-9
+  if (c >= 0x41 && c <= 0x46) return c - 0x41 + 10; // A-F
+  if (c >= 0x61 && c <= 0x66) return c - 0x61 + 10; // a-f
   return -1;
 }
 
