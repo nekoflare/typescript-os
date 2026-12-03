@@ -1,16 +1,19 @@
-// Flexbox layout, for react-fb: Yoga (kernel/platform/layout.cpp) behind the
-// layout* intrinsics. A node is a number; its style is set from a react-fb
-// style object, sending Yoga only the properties that changed.
+// Flexbox layout, for react-fb: ./flexbox's nodes, styled from react-fb
+// style objects. A node's style is set property by property, only those
+// that changed.
+import { calculateLayout } from "./flexbox/calculate";
 import {
-  layoutCalculate,
-  layoutDirty,
-  layoutFree,
-  layoutInsert,
-  layoutNew,
-  layoutRemove,
-  layoutResult,
-  layoutStyle,
-} from "jsos:intrinsics";
+  Edge,
+  FlexNode,
+  Gutter,
+  Prop as P,
+  Unit as U,
+  detachNode,
+  insertChildNode,
+  markNodeDirty,
+  removeChildNode,
+  setNodeStyle,
+} from "./flexbox/node";
 
 /** A length: pixels, a percentage of the parent's ("50%"), or "auto". */
 export type Length = number | `${number}%` | "auto";
@@ -85,56 +88,6 @@ export type LayoutStyle = {
   columnGap?: number;
 };
 
-// layout.cpp's Prop and Unit; YGEdge and YGGutter values.
-const enum P {
-  Width = 0,
-  Height,
-  MinWidth,
-  MinHeight,
-  MaxWidth,
-  MaxHeight,
-  FlexDirection,
-  FlexGrow,
-  FlexShrink,
-  FlexBasis,
-  FlexWrap,
-  AlignItems,
-  AlignSelf,
-  AlignContent,
-  JustifyContent,
-  PositionType,
-  Display,
-  Overflow,
-  AspectRatio,
-  Padding = 20,
-  Margin = 30,
-  Border = 40,
-  Position = 50,
-  Gap = 60,
-}
-const enum U {
-  Unset = 0,
-  Point,
-  Percent,
-  Auto,
-}
-const enum Edge {
-  Left = 0,
-  Top,
-  Right,
-  Bottom,
-  Start,
-  End,
-  Horizontal,
-  Vertical,
-  All,
-}
-const enum Gutter {
-  Column = 0,
-  Row,
-  All,
-}
-
 const DIRECTION = { column: 0, "column-reverse": 1, row: 2, "row-reverse": 3 };
 const WRAP = { nowrap: 0, wrap: 1, "wrap-reverse": 2 };
 const ALIGN: Record<Align, number> = {
@@ -164,7 +117,7 @@ const POSITION = { static: 0, relative: 1, absolute: 2 };
 const DISPLAY = { flex: 0, none: 1 };
 const OVERFLOW = { visible: 0, hidden: 1, scroll: 2 };
 
-/** Yoga's properties for a style: prop -> [value, unit]. */
+/** A node's style properties: prop (./flexbox/node's Prop) -> [value, unit]. */
 type Props = Map<number, [number, number]>;
 
 function length(out: Props, prop: number, v: Length | undefined): void {
@@ -188,10 +141,10 @@ function choice<K extends string>(
 }
 
 /**
- * Yoga's properties for `s`: edges from the general to the specific (Yoga
- * lets a specific edge win), `border` the border width or the bevel's.
+ * The style properties for `s`: edges from the general to the specific (a
+ * specific edge wins), `border` the border width or the bevel's.
  */
-function yogaProps(s: LayoutStyle, border: number, hidden: boolean): Props {
+function flexProps(s: LayoutStyle, border: number, hidden: boolean): Props {
   const out: Props = new Map();
   length(out, P.Width, s.width);
   length(out, P.Height, s.height);
@@ -258,15 +211,22 @@ export function edges(s: LayoutStyle, border: number): Edges {
 
 const NO_PROPS: Props = new Map();
 
-/** A layout node: Yoga's id for it, and the properties it was last given. */
-export type LayoutNode = { id: number; props: Props };
+/** A layout node: its id (which the measure callback gets), the node, and the properties it was last given. */
+export type LayoutNode = { id: number; node: FlexNode; props: Props };
+
+/** Ids of freed nodes, to be used again (the last freed first). */
+const freeIds: number[] = [];
+let nextId = 0;
 
 export function newNode(text: boolean): LayoutNode {
-  return { id: layoutNew(text), props: NO_PROPS };
+  const id = freeIds.length > 0 ? (freeIds.pop() as number) : nextId++;
+  return { id, node: new FlexNode(id, text), props: NO_PROPS };
 }
 
+/** Takes the node out of the tree (its children are left without a parent); its id goes to the next new one. */
 export function freeNode(n: LayoutNode): void {
-  layoutFree(n.id);
+  detachNode(n.node);
+  freeIds.push(n.id);
 }
 
 /** Gives the node the style `s` (with a border `border` wide; hidden: display none). */
@@ -276,41 +236,43 @@ export function setStyle(
   border: number,
   hidden: boolean,
 ): void {
-  const next = yogaProps(s, border, hidden);
+  const next = flexProps(s, border, hidden);
   for (const [prop, [v, unit]] of next) {
     const old = n.props.get(prop);
     if (old === undefined || old[0] !== v || old[1] !== unit)
-      layoutStyle(n.id, prop, v, unit);
+      setNodeStyle(n.node, prop, v, unit);
   }
   for (const prop of n.props.keys())
-    if (!next.has(prop)) layoutStyle(n.id, prop, 0, U.Unset);
+    if (!next.has(prop)) setNodeStyle(n.node, prop, 0, U.Undefined);
   n.props = next;
 }
 
+/** Makes `child` the index'th child of `parent` (taking it from any parent it had). */
 export function insertChild(
   parent: LayoutNode,
   child: LayoutNode,
   index: number,
 ): void {
-  layoutInsert(parent.id, child.id, index);
+  insertChildNode(parent.node, child.node, index);
 }
 
 export function removeChild(parent: LayoutNode, child: LayoutNode): void {
-  layoutRemove(parent.id, child.id);
+  removeChildNode(parent.node, child.node);
 }
 
 /** A text node's content changed: it is measured again at the next layout. */
 export function markDirty(n: LayoutNode): void {
-  layoutDirty(n.id);
+  markNodeDirty(n.node);
 }
 
-/** How a text node may be sized: Yoga's YGMeasureMode. */
+/** How a text node may be sized. */
 export const enum MeasureMode {
   Undefined = 0,
   Exactly = 1,
   AtMost = 2,
 }
 
+/** Sizes a text node: (its id, the width and height available) -> [width, height]. */
 export type Measure = (
   id: number,
   width: number,
@@ -319,19 +281,22 @@ export type Measure = (
   heightMode: MeasureMode,
 ) => [number, number];
 
-/** Lays the tree out in a width x height box, sizing text nodes with `measure`. */
+/** Lays the tree out in a width x height box (NaN: its content's size), sizing text nodes with `measure`. */
 export function calculate(
   root: LayoutNode,
   width: number,
   height: number,
   measure: Measure,
 ): void {
-  layoutCalculate(root.id, width, height, measure);
+  calculateLayout(root.node, width, height, measure);
 }
 
 /** Where the last calculate put the node, relative to its parent: [x, y, w, h], or undefined if that didn't change. */
 export function result(
   n: LayoutNode,
 ): [number, number, number, number] | undefined {
-  return layoutResult(n.id);
+  const node = n.node;
+  if (!node.hasNewLayout) return undefined;
+  node.hasNewLayout = false;
+  return [node.left, node.top, node.width, node.height];
 }

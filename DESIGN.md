@@ -4,7 +4,7 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 
 ## Language and compiler
 
-- The system is written in TypeScript: `tsc`, then esbuild, then `jsosc`, which compiles it ahead of time to native code. C is for the runtime, for what takes an instruction TypeScript has no way to say, and for a vendored library (Yoga).
+- The system is written in TypeScript: `tsc`, then esbuild, then `jsosc`, which compiles it ahead of time to native code. C is for the runtime and for what takes an instruction TypeScript has no way to say; there are no vendored libraries.
 - `jsosc` compiles JavaScript as it's specified (modules, strict mode), not a typed subset of it. npm packages that need nothing of Node's (freestanding ones) have to work unmodified.
 - What V8 does is right, its error messages included. node is the oracle for `tests/cases`, each of which runs on the host and as a kernel of its own, with the same output; test262 is run besides.
 - Errors the language raises are thrown, as real `Error` objects. Traps are for an exception nobody catches, features that aren't supported, and agent 0's running out of memory. A name that isn't bound is a ReferenceError when the code that uses it runs, not an error of the compiler's.
@@ -12,7 +12,7 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 - The kernel is compiled a module at a time and linked with ThinLTO.
 - Compiled code inlines its fast paths (operators, property and element access) where it's hot: in loops, and in the functions a profile of the scripted session lists (`kernel/hot.txt`, `make hot`). Elsewhere they're calls, so code that runs once stays small.
 - Baselines: x86-64, ARMv8.0-A, LA64 (loongarch64, with double-precision FP and no LSX or LASX), rv64gc. Code for one architecture is behind a direct test of `__JSOS_ARCH__`, which esbuild folds.
-- Everything is freestanding: the runtime and the kernel bring their own math, `mem*` and C++ headers, and use no libc, libm or hosted C++ library.
+- Everything is freestanding: the runtime and the kernel bring their own math and `mem*`, and use no libc or libm. There is no C++.
 
 ## Runtime
 
@@ -56,7 +56,7 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 
 - All drawing is TypeScript (`fb.ts`, `text.ts`), text included: the fonts are read, shaped (OpenType, bidi, the scripts' shapers) and rasterized by `src/font/`. C presents what was drawn and draws the pointer and the panic screen, whose text is glyphs `src/font/` rendered at build time; it keeps no drawing state.
 - Everything above `fb.c` is in logical pixels: the screen's, divided by the UI scale.
-- UIs are React, through `react-fb`: React Native's `View` and `Text`, laid out by Yoga with React Native's defaults (boxes don't shrink unless told to). Repaints are of what's damaged only, and each can be checked against a whole one (`verify`).
+- UIs are React, through `react-fb`: React Native's `View` and `Text`, laid out by `src/flexbox/` (Yoga's algorithm in TypeScript, its layouts to the bit, in float32 as Yoga's source has it) with React Native's defaults (boxes don't shrink unless told to). Repaints are of what's damaged only, and each can be checked against a whole one (`verify`).
 - The desktop (`kernel/src/shell/`) is React all the way. Windows are a reducer's; dialogs, menus and popups are windows owned by their app's; state that many share is a zustand store.
 - There are three looks: classic (the default, Windows 95's), original and modern. Components take colors by role from the theme's context. Apps that imitate a program of Windows 95's keep its look whatever the desktop's.
 - Ctrl+Alt+... and the Meta keys are the desktop's and never reach programs.
@@ -68,7 +68,7 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 ## DOM and CSS (planned)
 
 - Real, unmodified `react-dom`, on a DOM we implement; not `react-fb` host components that look like one.
-- Flexbox is Yoga's; block and inline formatting are written in TypeScript. Not Taffy.
+- Flexbox is `src/flexbox/`'s (Yoga's); block and inline formatting are written in TypeScript too. Not Taffy.
 
 ## Network
 

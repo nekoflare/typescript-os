@@ -3,7 +3,7 @@
 # debug console; build/perf.txt, serial, on machines without one) ("profile:
 # rip ret1 ret2 ..." lines, from profileDump: where the CPU was and the
 # return addresses up the stack) and prints where the time went: by part of
-# the kernel (the compiled TypeScript, the C runtime, Yoga, the rest of the
+# the kernel (the compiled TypeScript, the C runtime, the rest of the
 # platform layer), by function on its own (self) and with what it called
 # (inclusive), and for the functions given with --callers (default: the
 # busiest runtime functions), the compiled TypeScript that called them.
@@ -62,7 +62,6 @@ def symbols(path):
 PARTS = [
     ("compiled TypeScript", ["build/main.o"]),
     ("C runtime", glob.glob("build/runtime/*.o")),
-    ("Yoga", glob.glob("build/yoga/**/*.o", recursive=True) + ["build/platform/layout.o", "build/platform/cxx.o"]),
     ("platform", glob.glob("build/platform/*.o")),
 ]
 part_of = {}

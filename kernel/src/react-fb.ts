@@ -6,10 +6,10 @@
 //                                 <Text> inside <Text> is a span (only its
 //                                 colors and font family, weight and style
 //                                 count)
-// Layout is flexbox, by Yoga (./layout): every <View> and outermost <Text>
-// is a Yoga node, styled from its style prop, and a <Text> is measured by
+// Layout is flexbox (./layout): every <View> and outermost <Text> is a
+// layout node, styled from its style prop, and a <Text> is measured by
 // wrapping its text. Commits don't draw: they schedule a frame (at most 60 a
-// second), in which Yoga lays out what changed, and only what changed is
+// second), in which what changed is laid out again, and only what changed is
 // repainted: every box remembers the rectangle it was last drawn at, and a
 // box that moved, resized, changed style or text, appeared or went away
 // marks its old and new rectangles damaged. Each damaged rectangle is
@@ -281,7 +281,7 @@ type Segment = {
 type Raw = { kind: "raw"; text: string; hidden: boolean; parent: Box | null };
 type Box = {
   kind: "view" | "text";
-  /** Its Yoga node; null for a span (a <Text> inside a <Text>). */
+  /** Its layout node; null for a span (a <Text> inside a <Text>). */
   node: LayoutNode | null;
   style: Style;
   props: Props;
@@ -481,8 +481,8 @@ function damage(r: Rect | null, list: Rect[]): void {
 
 // ---- Tree ----
 
-// A <View>'s children are all boxes with Yoga nodes, in the same order as
-// its node's children; a <Text>'s are strings and spans, which Yoga doesn't see.
+// A <View>'s children are all boxes with layout nodes, in the same order as
+// its node's children; a <Text>'s are strings and spans, which layout doesn't see.
 
 function detach(child: Node): void {
   const p = child.parent;
@@ -899,7 +899,7 @@ function visible(b: Box): Box[] {
   return kids.filter((k) => !isAbsolute(k)).concat(kids.filter(isAbsolute));
 }
 
-/** Boxes by their Yoga node's id, for measuring. */
+/** Boxes by their layout node's id, for measuring. */
 const byNode: (Box | undefined)[] = [];
 
 /** The color, font size and font text inside `b` gets (b's own style included). */
@@ -918,7 +918,7 @@ function inherited(b: Box): { color: number; size: number; font: number } {
   return { color, size, font: f };
 }
 
-/** Yoga's measure callback: the size of a <Text>'s text, wrapped to fit. */
+/** Layout's measure callback: the size of a <Text>'s text, wrapped to fit. */
 function measureText(
   id: number,
   width: number,
@@ -940,10 +940,10 @@ function measureText(
 }
 
 /**
- * Reads where Yoga put `b` and what is inside it (x, y: its parent's
+ * Reads where layout put `b` and what is inside it (x, y: its parent's
  * screen position), and wraps text whose width or content changed. Returns
  * whether anything there moved or changed (and leaves that in `pending` for
- * diff). It looks inside a box only if Yoga laid it out again (Yoga never
+ * diff). It looks inside a box only if layout laid it out again (it never
  * lays out what is inside a box it didn't), it moved, or something inside
  * changed.
  */
@@ -1292,7 +1292,7 @@ function checkOverflow(
         right: Math.max(0, kr.x + kr.w - cx1),
         bottom: Math.max(0, kr.y + kr.h - cy1),
       };
-      // Yoga rounds a text box's fractional size up (so its text doesn't wrap
+      // Layout rounds a text box's fractional size up (so its text doesn't wrap
       // early), after snapping its parent's edges to pixels: a shrunk one
       // can stick out by up to 2 pixels.
       const slack = k.kind === "text" ? 2 : 0;
@@ -1935,7 +1935,7 @@ const hostConfig = {
       throw new Error(`<${type}> is not a framebuffer element`);
     if (type === "view" && ctx.inText)
       throw new Error("<View> cannot be inside <Text>");
-    // A span is part of its <Text>'s layout; everything else is a Yoga node.
+    // A span is part of its <Text>'s layout; everything else is a layout node.
     const node =
       type === "text" && ctx.inText ? null : newNode(type === "text");
     const b = newBox(type, props, node);

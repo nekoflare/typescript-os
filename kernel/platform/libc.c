@@ -204,7 +204,7 @@ int memcmp(const void *a, const void *b, size_t n) {
   return 0;
 }
 
-// The heap, for C and C++ in the kernel (Yoga): power-of-two
+// The heap, for C in the kernel (agents' messages): power-of-two
 // blocks from 16 bytes to 512 KiB on free lists,
 // carved from 1 MiB pools; bigger ones straight from jsos_platform_alloc.
 // A 16-byte header holds the block's size class, 0 for a direct one.

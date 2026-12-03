@@ -289,10 +289,11 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 
 - [ ] Damage rectangles merge when they touch, so two small changes at opposite corners of the screen still repaint separately, but a change next to a large one repaints their bounding box
 - [ ] react-fb: scrolling is the shell's ScrollView (an absolutely positioned child moved up); `overflow` only affects layout (painting always clips children to their parent), no `zIndex`, borderRadius doesn't clip children (gradients do get rounded corners)
-- [ ] Padding is pixels only in react-fb (Yoga takes percentages, but painting text needs the inset)
+- [ ] Padding is pixels only in react-fb (the flexbox engine takes percentages, but painting text needs the inset)
+- [ ] src/flexbox takes about 3-4 times as long as C++ Yoga did to lay a tree out (frames with layout in `make perf` 2-12% slower); it was measured before the x86-64 baseline, not since
 - [ ] Input between a commit and its frame hits boxes where the last frame put them (up to 17 ms old)
 - [ ] Layers: the start menu could be one; a surface is kept at its box's size (a window resized pixel by pixel reallocates each time); at most 255 surfaces
-- [ ] ScrollView on Yoga's `overflow: scroll` (it works as it is: an absolutely positioned child moved up); resizing renders and relays out the window at every step, and reallocates its surface
+- [ ] ScrollView on the flexbox engine's `overflow: scroll` (it works as it is: an absolutely positioned child moved up); resizing renders and relays out the window at every step, and reallocates its surface
 - [ ] `shadow` assumes an opaque box: `fbShadow` skips the pixels the box covers, so a translucent box with a shadow shows a hole
 - [ ] Text gaps: no CJK, emoji or other scripts beyond Latin/Greek/Cyrillic/Arabic/Hebrew/Devanagari/Thai (missing glyphs show as .notdef); fallback fonts have no italics; spans can't change `fontSize`; wrapping only breaks at spaces (Thai has none) and a word too long for a line is split by code points, not graphemes; bidi neutrals next to numbers can land on the wrong side (`19!` in an RTL line) and explicit embedding/isolate controls are ignored (as kb_text_shape did, which src/font follows); no `textAlign`; widths are shaped again on every measure (no shaping cache); blending is in gamma-encoded sRGB; the glyph cache is emptied all at once when it fills
 
@@ -415,6 +416,6 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
   - [ ] Selectors: type, class, id, `*`, attribute, descendant/child/sibling combinators, `:hover`/`:focus`/`:first-child`/`:not()`; specificity
   - [ ] Cascade (origin, specificity, order, `!important`), inheritance, a user-agent stylesheet (`div` is block, `span` inline, ...)
   - [ ] Values: px, em, rem, %, vw/vh, `calc()`, colors (hex, rgb/hsl, named), custom properties (`var()`)
-  - [ ] Layout: block and inline formatting contexts (normal flow, line boxes, inline text wrapping), margins (with collapsing), box-sizing, flexbox (Yoga), position relative/absolute/fixed, overflow clipping and scrolling, `display: none`
+  - [ ] Layout: block and inline formatting contexts (normal flow, line boxes, inline text wrapping), margins (with collapsing), box-sizing, flexbox (src/flexbox), position relative/absolute/fixed, overflow clipping and scrolling, `display: none`
   - [ ] Paint: backgrounds, borders (per side), border-radius, text, opacity, z-index stacking contexts
   - [ ] Input: wire react-fb's pointer and key dispatch (interrupt-driven PS/2, see Hardware) to DOM events for `:hover`, clicks and keyboard events

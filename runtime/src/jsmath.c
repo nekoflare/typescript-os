@@ -58,11 +58,6 @@ static double sign_one(double x) {
   f64_bits v = {x};
   return v.u >> 63 ? -1.0 : 1.0;
 }
-// Halfway away from zero.
-double round(double x) {
-  double t = trunc(x), d = x - t;
-  return d >= 0.5 || d <= -0.5 ? t + sign_one(x) : t;
-}
 // Halfway to even.
 double roundeven(double x) {
   double t = trunc(x), d = x - t;

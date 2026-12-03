@@ -1,6 +1,0 @@
-#ifndef JSOS_STD_CFLOAT
-#define JSOS_STD_CFLOAT
-
-#include <float.h>
-
-#endif

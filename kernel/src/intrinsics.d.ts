@@ -52,37 +52,6 @@ declare module "jsos:intrinsics" {
   export function fbPalette(bpp: number): Uint32Array | undefined;
   /** The screen's physical address, 0 without one. */
   export function fbAddress(): number;
-  // Flexbox layout (kernel/platform/layout.cpp, Yoga): use it through src/layout.ts.
-  export function layoutNew(text: boolean): number;
-  export function layoutFree(node: number): void;
-  export function layoutInsert(
-    parent: number,
-    child: number,
-    index: number,
-  ): void;
-  export function layoutRemove(parent: number, child: number): void;
-  export function layoutDirty(node: number): void;
-  export function layoutStyle(
-    node: number,
-    prop: number,
-    value: number,
-    unit: number,
-  ): void;
-  export function layoutCalculate(
-    root: number,
-    width: number,
-    height: number,
-    measure: (
-      node: number,
-      width: number,
-      widthMode: number,
-      height: number,
-      heightMode: number,
-    ) => [number, number],
-  ): void;
-  export function layoutResult(
-    node: number,
-  ): [number, number, number, number] | undefined;
   /** Shows the mouse pointer with its tip at (x, y), drawn over the screen; with no arguments, hides it. */
   export function fbCursor(x?: number, y?: number): void;
   /**

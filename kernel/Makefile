@@ -31,6 +31,7 @@
 #   make posix-amd  the same on an x86-64 CPU that has no sysenter (build/posix/serial-amd)
 #   make usbtest  the USB core, hubs, HID and storage on the host, against simulated devices
 #   make pwrtest  the planner of clocks, rails, power domains and resets on the host, against a simulated SoC
+#   make flextest flexbox layout on the host, against what Yoga made of the same trees (CASE=name: that one, shown)
 #   make cases    build each ../tests/cases/*.js as a kernel of its own and boot it:
 #                 build/cases/NAME.serial gets its serial output, NAME.status QEMU's
 #                 exit status (compiler/tests/all/boot.rs compares them with the host's)
@@ -45,7 +46,6 @@
 # which Jinx builds the first time: what Jinx needs, too (ports/README.md).
 
 CLANG ?= clang
-CLANGXX ?= clang++
 LINKER ?= ld.lld
 OBJCOPY ?= llvm-objcopy
 
@@ -65,9 +65,6 @@ PLATFORM_aarch64 := $(PLATFORM_FDT) aarch64/exceptions aarch64/vectors aarch64/h
 PLATFORM_loongarch64 := $(PLATFORM_FDT) loongarch64/exceptions loongarch64/vectors loongarch64/hw loongarch64/machine \
 	loongarch64/mmu loongarch64/limine loongarch64/user loongarch64/eiointc
 PLATFORM_riscv64 :=
-PLATFORM_CXX := layout cxx
-YOGA_DIR := platform/third_party/yoga
-YOGA := $(patsubst $(YOGA_DIR)/yoga/%.cpp,%,$(shell find $(YOGA_DIR)/yoga -name '*.cpp'))
 
 ARCH ?= x86_64
 # The Limine ELF's linker script, and objects it needs beyond OBJS (aarch64:
@@ -207,15 +204,6 @@ CFLAGS := --target=$(ARCH)-unknown-none-elf $(ARCH_FLAGS) -O2 -g \
 # JSOS_CFLAGS adds to them, e.g. "-DJSOS_GC_STRESS -DJSOS_GC_VERIFY" to collect
 # every few allocations and check the write barrier (make clean first: the
 # objects don't depend on the flags).
-# C++ (Yoga and its glue): freestanding, against the kernel's own C++ headers
-# (platform/std/) and clang's C ones only, and none of what needs a C++
-# runtime: exceptions, RTTI, thread-safe statics (platform/cxx.cpp has the
-# rest). No static constructors run, and Yoga needs none.
-CXXFLAGS := --target=$(ARCH)-unknown-none-elf -std=c++20 $(ARCH_FLAGS) -O2 -g -DNDEBUG \
-	-ffreestanding -nostdinc++ -nostdlibinc -isystem platform/std \
-	-fno-exceptions -fno-rtti -fno-threadsafe-statics -fno-asynchronous-unwind-tables \
-	-fno-math-errno -fno-stack-protector -fno-stack-check -fno-pic -fno-pie \
-	-fno-omit-frame-pointer -ffunction-sections -fdata-sections -Wall -Wextra -I $(YOGA_DIR)
 # Each function and object in a section of its own (each embedded file too:
 # platform/fontdata.c, images.c, sounds.c, wad.c), and what nothing refers to
 # left out: a test case's kernel then has no fonts, images or sounds it
@@ -229,12 +217,12 @@ RUNTIME_OBJS := $(RUNTIME:%=$(B)/runtime/%.o) $(PLATFORM:%=$(B)/platform/%.o) $(
 # The fonts' data (platform/fontdata.c) and the panic screen's glyphs
 # (panicfont.c, below) are the kernel proper's only: test cases' kernels
 # draw no text.
-OBJS := $(RUNTIME_OBJS) $(B)/platform/fontdata.o $(B)/panicfont.o $(PLATFORM_CXX:%=$(B)/platform/%.o) $(YOGA:%=$(B)/yoga/%.o) $(B)/main.o
+OBJS := $(RUNTIME_OBJS) $(B)/platform/fontdata.o $(B)/panicfont.o $(B)/main.o
 
 CASES_DIR := ../tests/cases
 CASES := $(patsubst $(CASES_DIR)/%.js,%,$(wildcard $(CASES_DIR)/*.js))
 
-.PHONY: all run new-image serve-media serve-ftp start-ircserver tap untap image run-image test-image hot test format test-format test-session test-fs test-usb test-pwr test-font perf cases posix posix-amd clean fstest usbtest pwrtest FORCE
+.PHONY: all run new-image serve-media serve-ftp start-ircserver tap untap image run-image test-image hot test format test-format test-session test-fs test-usb test-pwr test-font test-flex perf cases posix posix-amd clean fstest usbtest pwrtest flextest FORCE
 # Keep the intermediate files of the pattern rules (.ll, .o, .elf, .img).
 .SECONDARY:
 all: run-disk
@@ -366,23 +354,13 @@ $(B)/panicfont.c: tools/panicfont.mjs tools/fontmodules.mjs platform/fonts.h $(w
 $(B)/panicfont.o: $(B)/panicfont.c platform/fb.h
 	$(CLANG) $(CFLAGS) -I platform -c $< -o $@
 
-$(B)/platform/%.o: platform/%.c $(wildcard platform/*.h platform/$(ARCH)/*.h platform/third_party/*.h fonts/*.ttf icons/*.ico wads/*.wad images/* images/ie/* sounds/*.wav) $(wildcard ../runtime/src/*.h)
+$(B)/platform/%.o: platform/%.c $(wildcard platform/*.h platform/$(ARCH)/*.h fonts/*.ttf icons/*.ico wads/*.wad images/* images/ie/* sounds/*.wav) $(wildcard ../runtime/src/*.h)
 	@mkdir -p $(@D)
 	$(CLANG) $(CFLAGS) -c $< -o $@
 
 $(B)/platform/%.o: platform/%.S $(wildcard platform/*.h platform/$(ARCH)/*.h)
 	@mkdir -p $(@D)
 	$(CLANG) $(CFLAGS) -c $< -o $@
-
-$(B)/platform/%.o: platform/%.cpp $(wildcard platform/*.h platform/std/*) $(wildcard ../runtime/src/*.h) $(shell find $(YOGA_DIR) -name '*.h')
-	@mkdir -p $(@D)
-	$(CLANGXX) $(CXXFLAGS) -c $< -o $@
-
-# Yoga's own code, as it is upstream.
-$(B)/yoga/%.o: CXXFLAGS += -Wno-unused-parameter
-$(B)/yoga/%.o: $(YOGA_DIR)/yoga/%.cpp $(shell find $(YOGA_DIR) -name '*.h') $(wildcard platform/std/*)
-	@mkdir -p $(@D)
-	$(CLANGXX) $(CXXFLAGS) -c $< -o $@
 
 # Interrupt entry may land anywhere in compiled TypeScript, which keeps
 # doubles in FP/SIMD registers the entry doesn't save: the C it runs mustn't
@@ -698,6 +676,11 @@ fstest:
 pwrtest:
 	node tools/pwrtest.mjs $(or $(SEED),1) $(or $(ROUNDS),2000)
 
+# Flexbox layout (src/flexbox/) on the host: recorded trees (tools/flextest.txt)
+# laid out to the bit as Yoga laid them out (CASE=name: that one, all it prints).
+flextest:
+	node tools/flextest.mjs $(CASE)
+
 # Serves ../media/ (your own sound files: not in git) over HTTP to the
 # guest, which reaches the host at 10.0.2.2: aplay http://10.0.2.2:8642/x.wav
 MEDIA_PORT ?= 8642
@@ -805,10 +788,10 @@ QEMU_TEST = $(QEMU) $(QEMUFLAGS) -m 1G $(QEMU_TEST_DEVICES) $(QEMU_USB) $(QEMU_A
 
 # isa-debug-exit makes QEMU exit with 1 when jsos_main returns, 3 on a trap.
 # The scripted session, and beside it (make -j) the host's tests of the
-# filesystem drivers, the power graph and text, then the USB core's.
-# test.passed says it all passed, for cargo test, whose one make does other
-# things besides (compiler/tests/all/main.rs).
-test: test-format test-session test-fs test-pwr test-font
+# filesystem drivers, the power graph, text and flexbox layout, then the
+# USB core's. test.passed says it all passed, for cargo test, whose one
+# make does other things besides (compiler/tests/all/main.rs).
+test: test-format test-session test-fs test-pwr test-font test-flex
 	@# After the session: tools/usbtest.mjs runs on real time (ten times
 	@# fast), which the busiest part of cargo test, at the start, can
 	@# make miss (TODO.md).
@@ -846,6 +829,10 @@ test-pwr:
 test-font:
 	@mkdir -p $(B)
 	node tools/fonttest.mjs > $(B)/fonttest.txt || { cat $(B)/fonttest.txt; exit 1; }
+# Flexbox layout on the host, against what Yoga made of the same trees.
+test-flex:
+	@mkdir -p $(B)
+	node tools/flextest.mjs > $(B)/flextest.txt || { cat $(B)/flextest.txt; exit 1; }
 
 # The scripted session without the repaint checks, and where its time went.
 # hot.txt from a make perf session's profile (tools/hot.py): run when the

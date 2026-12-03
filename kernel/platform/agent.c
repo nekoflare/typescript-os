@@ -559,15 +559,6 @@ static void report(agent *a, jsval e) {
   JSOS_TRY_END(&h);
 }
 
-// What the platform keeps per agent (layout trees), in its TLS context.
-// layout.cpp; weak: the test cases' kernels have no layout.
-__attribute__((weak)) void jsos_layout_teardown(void);
-
-static void teardown(void) {
-  if (jsos_layout_teardown) jsos_layout_teardown();
-  jsos_runtime_teardown();
-}
-
 // Out of the agent list, its mail dropped: it never runs again.
 static void unlink_agent(agent *a) {
   a->state = DEAD;
@@ -601,7 +592,7 @@ static _Noreturn void end(const char *error) {
   agent *a = current;
   if (a == &agent0) jsos_trap("agent 0 ended");
   kill_children(a->id);
-  teardown();
+  jsos_runtime_teardown();
   uint32_t n = 0;
   while (error && error[n]) n++;
   jsos_message *m = error ? new_message(JSOS_MESSAGE_ERROR, error, n) : 0;  // its heap is free now
@@ -644,7 +635,7 @@ int jsos_agent_kill(int id) {
   // Its runtime's variables are in its TLS block: borrow it to give its
   // heap back. It isn't running, so its stack can go at once too.
   jsos_set_thread_pointer(a->tp);
-  teardown();
+  jsos_runtime_teardown();
   jsos_set_thread_pointer(current->tp);
   give_stack(a->stack);
   jsos_platform_free(a->tls, a->tls_bytes);
