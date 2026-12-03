@@ -14,6 +14,7 @@ import { ROOT } from "@/fs/vnode";
 import { E2BIG, EACCES, ELOOP, ENOEXEC, ENOMEM, SysError, fail } from "./errno";
 import { releaseRobust } from "./atomics";
 import { onPath } from "./calls";
+import { dropLdt } from "./segments";
 import { FileNode } from "./nodes";
 import { signalStackBytes } from "./signals";
 import type { Node } from "./nodes";
@@ -456,6 +457,7 @@ export function replace(t: Thread, program: Program): void {
   p.egid = p.sgid = program.egid;
   const cpu = t.cpu;
   cpu.reset();
+  dropLdt(p);
   cpu.space = program.space;
   cpu.pc = program.entry;
   cpu.sp = program.sp;

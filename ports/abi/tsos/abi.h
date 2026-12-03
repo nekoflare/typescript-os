@@ -517,6 +517,17 @@ union sigval {
 #define MNT_NOSUID 8
 #define MNT_NODEV 16
 
+#define I386_GET_LDT 0
+#define I386_SET_LDT 1
+#define AMD64_GET_FSBASE 128
+#define AMD64_SET_FSBASE 129
+#define AMD64_GET_GSBASE 130
+#define AMD64_SET_GSBASE 131
+
+#define GUCODE32_SEL 7
+#define GUCODE_SEL 9
+#define GUDATA_SEL 10
+
 #define IOC_VOID 0x20000000UL
 #define IOC_OUT 0x40000000UL
 #define IOC_IN 0x80000000UL
@@ -690,6 +701,11 @@ struct mount_args {
 	void *fspec;
 	void *options;
 };
+struct i386_ldt_args {
+	unsigned int start;
+	unsigned int num;
+	void *descs;
+};
 typedef struct stack {
 	void *ss_sp;
 	size_t ss_size;
@@ -702,6 +718,16 @@ typedef struct mcontext {
 	unsigned long __flags;
 	void *__fpregs;
 	unsigned long __fpsize;
+	unsigned long __trapno;
+	unsigned long __err;
+	unsigned long __cs;
+	unsigned long __ss;
+	unsigned long __ds;
+	unsigned long __es;
+	unsigned long __fs;
+	unsigned long __gs;
+	unsigned long __fsbase;
+	unsigned long __gsbase;
 } mcontext_t;
 #elif defined __aarch64__
 typedef struct mcontext {

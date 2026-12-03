@@ -35,6 +35,30 @@ breakpoint: 5, 1
 no end: 77
 kept: 1
 vectors: 1
+low: 1
+32-bit code: 42
+code of the LDT's: 1
+data of the LDT's: 2
+32-bit code: 42
+FS of the LDT's: 7
+thread pointer: 42
+forked: 1
+no_instruction_32: 4, 1
+in: 1
+not_its_interrupt: 11, 1
+in: 1
+no_segment: 11, 1
+error: 1
+the_kernels_segment: 11, 1
+error: 1
+gate: 1
+ring 0's: 1
+conforming: 1
+got: 1
+gs base: 0
+gs: 1
+the kernel's: 1
+its own: 1
 wrote: 11
 wrote: 22
 wrote: 22

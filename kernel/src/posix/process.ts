@@ -27,6 +27,7 @@ import {
 } from "./errno";
 import { FD, RLIMIT, SA, SI_CODES } from "./abi";
 import { releaseRobust } from "./atomics";
+import { Ldts, dropLdt, useLdt } from "./segments";
 import { SIG, SIGNAL_NAMES, defaultAction, deliver, signalOf } from "./signals";
 import type { SigAction, SigInfo } from "./signals";
 import { Nodes } from "./nodes";
@@ -357,6 +358,8 @@ export class Process {
   hasExeced = false;
   /** Where its handlers are entered (the libc's: signals.ts). */
   signalEntry = 0;
+  /** x86-64: its LDT, if it has one (segments.ts). */
+  ldt: HostMemory | null = null;
   /** The desktop's session it was started in (0: none). */
   desktop = 0;
   /** Real-time interval timer. */
@@ -545,8 +548,9 @@ const describeError = (e: unknown): string =>
 /** Processes and threads there can be. */
 const PROCESS_MAX = 4096;
 const THREAD_MAX = 4096;
-/** x86-64's #UD. */
+/** x86-64's #UD, and programs' 64-bit code segment. */
 const INVALID_OPCODE = 6;
+const USER_CS = 0x4b;
 /** Of what there can be so many of, a part (one in this many) is kept for root. */
 const ROOTS_PART = 8;
 
@@ -556,6 +560,7 @@ const SLICE = 4;
 export class Kernel {
   readonly pool: Pool;
   readonly contexts: ContextArena;
+  readonly ldts: Ldts;
   readonly processes = new Map<number, Process>();
   readonly threads = new Map<number, Thread>();
   /** The filesystem's vnodes, as far as they're used here; its root. */
@@ -610,6 +615,7 @@ export class Kernel {
     this.root = this.nodes.directory(0, 0, "/", ROOT);
     this.root.users++;
     this.contexts = new ContextArena((n) => host.memory(n), host.contextBytes);
+    this.ldts = new Ldts(this);
     this.maxThreads = THREAD_MAX;
     this.bootTime = host.wallClock() - host.now();
   }
@@ -694,6 +700,7 @@ export class Kernel {
   createThread(p: Process, tid: number): Thread {
     this.checkThreads();
     const t = new Thread(this, p, tid);
+    useLdt(p, t.cpu);
     p.threads.push(t);
     this.threads.set(tid, t);
     return t;
@@ -735,6 +742,7 @@ export class Kernel {
     p.changeDirectory(this.root);
     p.changeRoot(this.root);
     if (--p.space.users === 0) p.space.destroy();
+    dropLdt(p);
     this.reap(p);
   }
 
@@ -773,6 +781,7 @@ export class Kernel {
     p.changeDirectory(this.root);
     p.changeRoot(this.root);
     if (--p.space.users === 0) p.space.destroy();
+    dropLdt(p);
     // Its children become init's, which doesn't wait for them.
     for (const c of [...p.children]) {
       if (c.status !== null) this.reap(c);
@@ -1005,6 +1014,9 @@ export class Kernel {
   private isCall(t: Thread): boolean {
     if (__JSOS_ARCH__ !== "x86_64" || t.cpu.code !== INVALID_OPCODE)
       return false;
+    // (Made from its 64-bit code: 32-bit code has none.)
+    const cs = t.cpu.segments[0];
+    if (cs !== 0 && cs !== USER_CS) return false;
     const b = new Uint8Array(2);
     return t.proc.space.read(t.cpu.pc, b) && b[0] === 0x0f && b[1] === 0x34;
   }
@@ -1160,10 +1172,13 @@ export class Kernel {
       );
       return this.raise(t, { signo: SIG.KILL, code: 0, addr });
     }
+    // (x86-64: a page fault's.)
+    const trap =
+      __JSOS_ARCH__ === "x86_64" ? { trap: 14, error: t.cpu.error } : {};
     this.raise(
       t,
       fault === Fault.Bus
-        ? { signo: SIG.BUS, code: SI_CODES.BUS_ADRERR, addr }
+        ? { signo: SIG.BUS, code: SI_CODES.BUS_ADRERR, addr, ...trap }
         : {
             signo: SIG.SEGV,
             code:
@@ -1171,6 +1186,7 @@ export class Kernel {
                 ? SI_CODES.SEGV_ACCERR
                 : SI_CODES.SEGV_MAPERR,
             addr,
+            ...trap,
           },
     );
   }

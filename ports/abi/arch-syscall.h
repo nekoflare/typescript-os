@@ -30,6 +30,7 @@
 #define __NR_umask 26
 #define __NR_thread_pointer 27
 #define __NR_thread_robust 28
+#define __NR_sysarch 29
 #define __NR_mmap 32
 #define __NR_munmap 33
 #define __NR_mprotect 34

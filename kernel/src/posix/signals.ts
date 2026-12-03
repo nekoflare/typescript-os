@@ -44,6 +44,9 @@ export type SigInfo = {
   taken?: () => void;
   /** It was run by a handler (deliver says so). */
   handled?: boolean;
+  /** x86-64: the exception that raised it (its vector), and its error code. */
+  trap?: number;
+  error?: number;
 };
 
 export function defaultAction(
@@ -79,13 +82,22 @@ export function defaultAction(
 // The frame: the siginfo_t, then the ucontext_t, at whose end the mcontext_t is: the
 // registers as they are in the context, then those of the FPU. On x86-64 those
 // are an XSAVE area, as big as the CPU's state is, above the rest, 64-byte
-// aligned, where __fpregs says (and __fpsize how big it is).
+// aligned, where __fpregs says (and __fpsize how big it is); after that, the
+// exception there was, and the segments.
 const UC = SIGINFO.size;
 const REGS = UC + UCONTEXT.size;
 const MC = MCONTEXT.x86_64;
 const FRAME = REGS + MCONTEXT[__JSOS_ARCH__ as keyof typeof MCONTEXT].size;
 const FPREGS = REGS + MC.offset("__fpregs");
 const FPSIZE = REGS + MC.offset("__fpsize");
+const TRAPNO = REGS + MC.offset("__trapno");
+const ERR = REGS + MC.offset("__err");
+/** CS, SS, DS, ES, FS and GS, 8 bytes each; FS's and GS's bases after them. */
+const SELECTORS = REGS + MC.offset("__cs");
+const BASES = REGS + MC.offset("__fsbase");
+/** Code and stack segments (abi.ts's GDT_SEL), which a context's 0 is. */
+const USER_CS = 0x4b;
+const USER_SS = 0x53;
 
 /** The most a signal's frame takes, with FPU state of so many bytes (AT_MINSIGSTKSZ). */
 export function signalStackBytes(fpBytes: number): number {
@@ -96,22 +108,23 @@ export function signalStackBytes(fpBytes: number): number {
 export function signalOf(cpu: Cpu): SigInfo {
   const { code, pc: addr, address } = cpu;
   if (__JSOS_ARCH__ === "x86_64") {
+    const trap = { trap: code, error: cpu.error };
     switch (code) {
       case 0:
-        return { signo: SIG.FPE, code: SI_CODES.FPE_INTDIV, addr };
+        return { signo: SIG.FPE, code: SI_CODES.FPE_INTDIV, addr, ...trap };
       case 1:
-        return { signo: SIG.TRAP, code: SI_CODES.TRAP_TRACE, addr };
+        return { signo: SIG.TRAP, code: SI_CODES.TRAP_TRACE, addr, ...trap };
       case 3:
-        return { signo: SIG.TRAP, code: SI_CODES.TRAP_BRKPT, addr };
+        return { signo: SIG.TRAP, code: SI_CODES.TRAP_BRKPT, addr, ...trap };
       case 6:
-        return { signo: SIG.ILL, code: SI_CODES.ILL_ILLOPC, addr };
+        return { signo: SIG.ILL, code: SI_CODES.ILL_ILLOPC, addr, ...trap };
       case 16:
       case 19:
-        return { signo: SIG.FPE, code: SI_CODES.FPE_FLTINV, addr };
+        return { signo: SIG.FPE, code: SI_CODES.FPE_FLTINV, addr, ...trap };
       case 17:
-        return { signo: SIG.BUS, code: SI_CODES.BUS_ADRALN, addr };
+        return { signo: SIG.BUS, code: SI_CODES.BUS_ADRALN, addr, ...trap };
     }
-    return { signo: SIG.SEGV, code: SI_CODES.SEGV_MAPERR };
+    return { signo: SIG.SEGV, code: SI_CODES.SEGV_MAPERR, ...trap };
   }
   switch (code) {
     case 0x20:
@@ -245,9 +258,19 @@ function pushFrame(
     d.setUint32(FPREGS, fpAt % 4294967296, true);
     d.setUint32(FPREGS + 4, Math.floor(fpAt / 4294967296), true);
     d.setUint32(FPSIZE, cpu.fp.length, true);
+    d.setInt32(TRAPNO, info.trap ?? -1, true);
+    d.setInt32(TRAPNO + 4, info.trap === undefined ? -1 : 0, true);
+    d.setUint32(ERR, info.error ?? 0, true);
+    const sel = cpu.segments;
+    d.setUint16(SELECTORS, sel[0] || USER_CS, true);
+    d.setUint16(SELECTORS + 8, sel[1] || USER_SS, true);
+    for (let i = 2; i < 6; i++) d.setUint16(SELECTORS + 8 * i, sel[i], true);
+    b.set(cpu.bases, BASES);
     b.set(cpu.fp, fpAt - at);
   } else b.set(cpu.fp, REGS + 8 * REGISTERS);
   if (!t.proc.space.write(at, b)) return false;
+  // (x86-64: in its 64-bit code, FS's base the thread pointer; GS is as it was.)
+  if (__JSOS_ARCH__ === "x86_64") cpu.enterHandler();
   cpu.flags = 0;
   cpu.sp = at;
   cpu.setArgument(0, info.signo);
@@ -288,6 +311,14 @@ export function signalReturn(t: Thread, at: number): boolean {
     fp = b.subarray(from, from + cpu.fp.length);
   }
   cpu.restore(b.subarray(regs, regs + 8 * REGISTERS), fp);
+  if (__JSOS_ARCH__ === "x86_64") {
+    const d = new DataView(b.buffer, b.byteOffset);
+    const sel = SELECTORS - UC;
+    cpu.restoreSegments(
+      [0, 1, 2, 3, 4, 5].map((i) => d.getUint16(sel + 8 * i, true)),
+      b.subarray(BASES - UC, BASES - UC + 16),
+    );
+  }
   t.mask = UCONTEXT.set(b, "uc_sigmask") & ~UNBLOCKABLE;
   return true;
 }

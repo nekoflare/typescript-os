@@ -31,6 +31,7 @@
 #define TSOS_CALL_umask 26
 #define TSOS_CALL_thread_pointer 27
 #define TSOS_CALL_thread_robust 28
+#define TSOS_CALL_sysarch 29
 #define TSOS_CALL_mmap 32
 #define TSOS_CALL_munmap 33
 #define TSOS_CALL_mprotect 34

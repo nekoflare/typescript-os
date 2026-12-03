@@ -67,10 +67,13 @@ jsos_user_fxrstor:
     cmpl $0, JSOS_USER_QUICK(%rdi)
     jne quick
 
-    pushq $JSOS_USER_SS
+    // (Its code and stack segments: user.c checked them.)
+    movzwl JSOS_USER_SEG_SS(%rdi), %eax
+    push %rax
     pushq RSP(%rdi)
     pushq RFLAGS(%rdi)
-    pushq $JSOS_USER_CS
+    movzwl JSOS_USER_SEG_CS(%rdi), %eax
+    push %rax
     pushq RIP(%rdi)
     mov RAX(%rdi), %rax
     mov RCX(%rdi), %rcx

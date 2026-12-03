@@ -18,6 +18,7 @@ import type { Executable } from "./elf";
 import * as E from "./errno";
 import { fail } from "./errno";
 import type { Kernel, Process, Thread } from "./process";
+import { forkLdt, sysarch } from "./segments";
 import { SIG, siginfoBytes } from "./signals";
 import { FileNode } from "./nodes";
 import { S_IFREG, stringOf } from "./vfs";
@@ -64,11 +65,12 @@ function fork(t: Thread, cpu: Cpu): number {
   let n: Thread;
   try {
     n = k.createThread(child, child.pid);
+    n.cpu.copyRegisters(cpu);
+    forkLdt(p, child, n.cpu);
   } catch (e) {
     k.abandon(child);
     throw e;
   }
-  n.cpu.copyRegisters(cpu);
   n.cpu.setResult(0, 0);
   n.mask = t.mask;
   n.altStack = t.altStack;
@@ -238,6 +240,7 @@ export function processCalls(k: Kernel): void {
     thread_exit: threadExit,
     thread_self: (t) => t.tid,
     thread_pointer: threadPointer,
+    sysarch,
     thread_robust: (t, c) => {
       t.robustList = ulong(c, 0);
       return 0;

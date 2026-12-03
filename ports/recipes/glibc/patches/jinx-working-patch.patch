@@ -8619,19 +8619,31 @@ index 0000000..0d1c900
 +x86/nptl
 diff --git glibc-workdir/sysdeps/unix/sysv/tsos/x86_64/Makefile glibc-workdir/sysdeps/unix/sysv/tsos/x86_64/Makefile
 new file mode 100644
-index 0000000..94f6eed
+index 0000000..9696936
 --- /dev/null
 +++ glibc-workdir/sysdeps/unix/sysv/tsos/x86_64/Makefile
-@@ -0,0 +1,3 @@
+@@ -0,0 +1,15 @@
 +ifeq ($(subdir),csu)
 +gen-as-const-headers += ucontext_i.sym
 +endif
++
++# x86-64's segments, for programs that run 32-bit code too.
++sysdep_headers += \
++  machine/segments.h \
++  machine/sysarch.h \
++  # sysdep_headers
++
++ifeq ($(subdir),misc)
++sysdep_routines += \
++  sysarch \
++  # sysdep_routines
++endif
 diff --git glibc-workdir/sysdeps/unix/sysv/tsos/x86_64/Versions glibc-workdir/sysdeps/unix/sysv/tsos/x86_64/Versions
 new file mode 100644
-index 0000000..c81fb4c
+index 0000000..d717c1e
 --- /dev/null
 +++ glibc-workdir/sysdeps/unix/sysv/tsos/x86_64/Versions
-@@ -0,0 +1,19 @@
+@@ -0,0 +1,27 @@
 +libc {
 +  # Those x86_64's code asks whether they're there (they're all the first's).
 +  GLIBC_2.2.5 {
@@ -8649,6 +8661,14 @@ index 0000000..c81fb4c
 +  GLIBC_2.13 {
 +  }
 +  GLIBC_2.14 {
++  }
++  GLIBC_2.44 {
++    # The BSDs': x86-64's segments.
++    amd64_get_fsbase;
++    amd64_get_gsbase;
++    amd64_set_fsbase;
++    amd64_set_gsbase;
++    sysarch;
 +  }
 +}
 diff --git glibc-workdir/sysdeps/unix/sysv/tsos/x86_64/asm/prctl.h glibc-workdir/sysdeps/unix/sysv/tsos/x86_64/asm/prctl.h
@@ -8763,6 +8783,46 @@ index 0000000..71a613c
 @@ -0,0 +1,2 @@
 +/* (tls.h includes it for libthread_db's sake, which there isn't.)  */
 +#define FS 0
+diff --git glibc-workdir/sysdeps/unix/sysv/tsos/x86_64/sysarch.c glibc-workdir/sysdeps/unix/sysv/tsos/x86_64/sysarch.c
+new file mode 100644
+index 0000000..e11d532
+--- /dev/null
++++ glibc-workdir/sysdeps/unix/sysv/tsos/x86_64/sysarch.c
+@@ -0,0 +1,34 @@
++#include <machine/sysarch.h>
++#include <sysdep.h>
++
++int
++sysarch (int op, void *parms)
++{
++  return INLINE_SYSCALL_CALL (sysarch, op, parms);
++}
++
++/* FS's base is the thread pointer, and setting either base makes its segment
++   register null.  */
++int
++amd64_get_fsbase (void **base)
++{
++  return INLINE_SYSCALL_CALL (sysarch, AMD64_GET_FSBASE, base);
++}
++
++int
++amd64_set_fsbase (void *base)
++{
++  return INLINE_SYSCALL_CALL (sysarch, AMD64_SET_FSBASE, &base);
++}
++
++int
++amd64_get_gsbase (void **base)
++{
++  return INLINE_SYSCALL_CALL (sysarch, AMD64_GET_GSBASE, base);
++}
++
++int
++amd64_set_gsbase (void *base)
++{
++  return INLINE_SYSCALL_CALL (sysarch, AMD64_SET_GSBASE, &base);
++}
 diff --git glibc-workdir/sysdeps/unix/sysv/tsos/x86_64/syscall_cancel.S glibc-workdir/sysdeps/unix/sysv/tsos/x86_64/syscall_cancel.S
 new file mode 100644
 index 0000000..9556ee9

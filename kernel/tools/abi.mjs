@@ -657,7 +657,7 @@ union sigval {
 
 #include "calls.h"
 
-${[abi.ERRNO, abi.OPEN, abi.FD, abi.FCNTL, abi.LOCK, abi.AT, abi.ACCESS, abi.SEEK, abi.PROT, abi.MAP, abi.MS, abi.POLL, abi.SIGNAL, abi.SA, abi.SIG_HOW, abi.SS, abi.SI, abi.SI_CODES, abi.SIGEV, abi.WAIT, abi.ID_TYPE, abi.PRIO, abi.RLIMIT, abi.RUSAGE, abi.CLOCK, { TIMER_ABSTIME: abi.TIMER_ABSTIME }, abi.SOCKET, abi.SOCK_FLAGS, abi.MSG, { SOL_SOCKET: abi.SOL_SOCKET }, abi.SO, abi.IPPROTO, abi.IP, abi.TCP, { NCCS: abi.NCCS }, abi.CC, abi.IFLAG, abi.OFLAG, abi.CFLAG, abi.LFLAG, abi.TC, abi.MNT].map((o) => defines(o)).join("\n\n")}
+${[abi.ERRNO, abi.OPEN, abi.FD, abi.FCNTL, abi.LOCK, abi.AT, abi.ACCESS, abi.SEEK, abi.PROT, abi.MAP, abi.MS, abi.POLL, abi.SIGNAL, abi.SA, abi.SIG_HOW, abi.SS, abi.SI, abi.SI_CODES, abi.SIGEV, abi.WAIT, abi.ID_TYPE, abi.PRIO, abi.RLIMIT, abi.RUSAGE, abi.CLOCK, { TIMER_ABSTIME: abi.TIMER_ABSTIME }, abi.SOCKET, abi.SOCK_FLAGS, abi.MSG, { SOL_SOCKET: abi.SOL_SOCKET }, abi.SO, abi.IPPROTO, abi.IP, abi.TCP, { NCCS: abi.NCCS }, abi.CC, abi.IFLAG, abi.OFLAG, abi.CFLAG, abi.LFLAG, abi.TC, abi.MNT, abi.SYSARCH, abi.GDT_SEL].map((o) => defines(o)).join("\n\n")}
 
 ${[abi.IOC, abi.TTY, abi.DISK].map((o) => defines(o, (n) => `0x${n.toString(16)}UL`)).join("\n\n")}
 
@@ -669,11 +669,70 @@ ${struct(abi.CMSGHDR)}
 ${typedef(abi.SIGINFO, "siginfo")}
 ${struct(abi.SIGACTION)}
 ${struct(abi.MOUNT_ARGS)}
+${struct(abi.I386_LDT_ARGS)}
 ${typedef(abi.STACK, "stack")}
 ${mcontext("mcontext")}
 ${ucontext("ucontext")}
 
 #endif /* _TSOS_ABI_H */
+`,
+);
+
+// x86-64's segments, for programs that run 32-bit code too: sysarch, as
+// FreeBSD has it. (The library has them on x86-64 only.)
+files.set(
+  "x86_64/machine/segments.h",
+  `/* Made by kernel/tools/abi.mjs from kernel/src/posix/abi.ts. */
+#ifndef _MACHINE_SEGMENTS_H
+#define _MACHINE_SEGMENTS_H 1
+
+/* A selector: a descriptor's index, whether it's the LDT's, and the
+   privilege level it asks for (a program's).  */
+#define SEL_UPL 3
+#define SEL_LDT 4
+#define GSEL(s, r) (((s) << 3) | (r))
+#define LSEL(s, r) (((s) << 3) | SEL_LDT | (r))
+
+/* Programs' segments in the GDT.  */
+${defines(abi.GDT_SEL)}
+
+/* A descriptor of an LDT's, as the CPU has it.  */
+struct user_segment_descriptor {
+	unsigned long sd_lolimit:16;
+	unsigned long sd_lobase:24;
+	unsigned long sd_type:5;
+	unsigned long sd_dpl:2;
+	unsigned long sd_p:1;
+	unsigned long sd_hilimit:4;
+	unsigned long sd_xx:1;
+	unsigned long sd_long:1;
+	unsigned long sd_def32:1;
+	unsigned long sd_gran:1;
+	unsigned long sd_hibase:8;
+} __attribute__ ((__packed__));
+
+#endif /* _MACHINE_SEGMENTS_H */
+`,
+);
+files.set(
+  "x86_64/machine/sysarch.h",
+  `/* Made by kernel/tools/abi.mjs from kernel/src/posix/abi.ts. */
+#ifndef _MACHINE_SYSARCH_H
+#define _MACHINE_SYSARCH_H 1
+
+${inc("features.h", "machine/segments.h")}
+
+${defines(abi.SYSARCH)}
+
+${struct(abi.I386_LDT_ARGS, { descs: "\tstruct user_segment_descriptor *descs;" })}
+
+${extern(`extern int sysarch (int __op, void *__parms) __THROW;
+extern int amd64_get_fsbase (void **__base) __THROW;
+extern int amd64_set_fsbase (void *__base) __THROW;
+extern int amd64_get_gsbase (void **__base) __THROW;
+extern int amd64_set_gsbase (void *__base) __THROW;`)}
+
+#endif /* _MACHINE_SYSARCH_H */
 `,
 );
 
@@ -691,7 +750,7 @@ if (process.argv.includes("--check")) {
   const wrong = [...files]
     .filter(([p, text]) => read(p) !== text)
     .map(([p]) => p);
-  for (const d of ["bits", "bits/types", "tsos", "sys"])
+  for (const d of ["bits", "bits/types", "tsos", "sys", "x86_64/machine"])
     for (const f of readdirSync(join(out, d)).filter((n) => n.endsWith(".h")))
       if (!files.has(`${d}/${f}`)) wrong.push(`${d}/${f}`);
   if (wrong.length > 0) {

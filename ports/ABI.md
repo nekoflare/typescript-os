@@ -41,6 +41,25 @@ needs glibc rebuilt and, if it's a constant or a structure, everything else
   the vectors as they start (MXCSR 0x1F80, the x87 control word 0x37F).
 - The thread pointer is fs's base, which `thread_pointer` sets, or `tpidr_el0`,
   which programs set themselves.
+- On x86-64 a program may run 32-bit code besides (as Wine runs Windows'
+  programs), in compatibility mode: in the GDT's 32-bit code segment
+  (`GSEL(GUCODE32_SEL, SEL_UPL)`, 0x3b), or in one of its LDT's. 64-bit code
+  is `GUCODE_SEL`'s (0x4b), and the stack and data either's `GUDATA_SEL`'s
+  (0x53), which is flat (4 GiB) and 32-bit, as 32-bit code wants it (0x43 is
+  such data too). `sysarch(op, void *)` (`<machine/sysarch.h>`, the BSDs')
+  has FreeBSD's operations: `I386_GET_LDT` and `I386_SET_LDT` read and write
+  so many descriptors of its LDT from one on (`struct i386_ldt_args`; 8192 of
+  them, empty at first, a fork's copied, gone with exec; setting a null
+  pointer's empties them, and with `start` and `num` 0 all of them): each is 0
+  or code that isn't conforming or data, of ring 3's (EINVAL, EACCES), present
+  or not, whose accessed bit is set. `AMD64_GET_FSBASE` and the like read and
+  write FS's and GS's bases where the argument points (below 2^47), and make
+  the segment register null; FS's is the thread pointer. Where the CPU has
+  FSGSBASE, its instructions are programs' too. Selectors, bases and
+  descriptors that can't be are found as they're loaded, as the CPU would:
+  the thread hears of it as of the CPU's exception. Calls are made from 64-bit
+  code (an AMD CPU has none in 32-bit code; on Intel's they're 64-bit code's
+  calls, and go on in it). There are no 32-bit programs.
 
 ## Calls
 
@@ -139,7 +158,11 @@ rbx, rsp, rbp, rsi, rdi, r8 to r15), then rip, rflags, and where an XSAVE area
 is (in its standard format, 64-byte aligned, above the ucontext_t) with
 everything of the CPU's (the x87, SSE, AVX, AVX-512, AMX, APX...), and how big
 it is: the CPU's size, which `signal_return` wants again (a null pointer: the
-FPU and vectors as a program starts); on aarch64 x0 to x30, sp, pc and pstate,
+FPU and vectors as a program starts); then the exception that raised the
+signal (its vector, all ones if none did) and its error code, the segment
+registers (cs, ss, ds, es, fs and gs) and fs's and gs's bases, as
+`signal_return` puts them back. A handler starts in 64-bit code, ds and es null,
+fs's base the thread pointer and fs null, gs as it was. On aarch64 x0 to x30, sp, pc and pstate,
 then the vectors, fpcr and fpsr. A stack too small for a frame (an alternate
 one included) ends the process with SIGSEGV, and `sigaltstack` refuses one
 smaller than `AT_MINSIGSTKSZ` (ENOMEM). An invalid instruction is SIGILL with ILL_ILLOPC on both.

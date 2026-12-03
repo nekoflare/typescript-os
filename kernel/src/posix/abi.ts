@@ -52,6 +52,7 @@ export const CALL = {
   umask: 26, // (mode) -> the old one
   thread_pointer: 27, // (address): x86-64's; elsewhere it's a register programs set
   thread_robust: 28, // (struct tsos_robust_list *): what robust mutexes it has, for when it ends
+  sysarch: 29, // (SYSARCH, void *): x86-64's segments; the BSDs'
 
   // Memory.
   mmap: 32, // (address, length, protection, flags, fd, offset) -> address
@@ -781,6 +782,31 @@ export const BAUD = [
 export const POWER = { off: 0, restart: 1 } as const;
 
 /**
+ * sysarch's operations, x86-64's (FreeBSD's): an LDT's descriptors (struct
+ * i386_ldt_args), and FS's and GS's bases (what the argument points to; FS's
+ * is the thread pointer). Setting a base makes the segment register null.
+ */
+export const SYSARCH = {
+  I386_GET_LDT: 0,
+  I386_SET_LDT: 1,
+  AMD64_GET_FSBASE: 128,
+  AMD64_SET_FSBASE: 129,
+  AMD64_GET_GSBASE: 130,
+  AMD64_SET_GSBASE: 131,
+} as const;
+/** Descriptors in a process's LDT: all a selector can name. */
+export const LDT_ENTRIES = 8192;
+/**
+ * x86-64's segments for programs, in the GDT, by their index: 32-bit code,
+ * 64-bit code, and data, flat (4 GiB), for either. (Index 8 is such data, too.)
+ */
+export const GDT_SEL = {
+  GUCODE32_SEL: 7,
+  GUCODE_SEL: 9,
+  GUDATA_SEL: 10,
+} as const;
+
+/**
  * What's asked of a device with ioctl is as the BSDs number it: which way the
  * argument goes, how big it is, a letter and a number.
  */
@@ -1114,6 +1140,18 @@ export const MCONTEXT = {
     /** An XSAVE area, in its standard format, and how big it is: the CPU's. */
     __fpregs: "void *",
     __fpsize: "unsigned long",
+    /** The exception that raised the signal (its vector; all ones: none), and its error code. */
+    __trapno: "unsigned long",
+    __err: "unsigned long",
+    /** The segment registers, and FS's and GS's bases. */
+    __cs: "unsigned long",
+    __ss: "unsigned long",
+    __ds: "unsigned long",
+    __es: "unsigned long",
+    __fs: "unsigned long",
+    __gs: "unsigned long",
+    __fsbase: "unsigned long",
+    __gsbase: "unsigned long",
   }),
   aarch64: new Layout("mcontext_t", {
     __gregs: "unsigned long[31]",
@@ -1206,6 +1244,13 @@ export const ROBUST = {
   OWNER_DIED: 0x40000000,
   WAITERS: 0x80000000,
 } as const;
+
+/** For sysarch's I386_GET_LDT and I386_SET_LDT: so many descriptors (struct user_segment_descriptor) from that one on. */
+export const I386_LDT_ARGS = new Layout("struct i386_ldt_args", {
+  start: "unsigned int",
+  num: "unsigned int",
+  descs: "void *",
+});
 
 /** What mount()'s data is: the device, or what it's to be called (NULL: the type), and the type's own options, as "name=value,name" (NULL: none). */
 export const MOUNT_ARGS = new Layout("struct mount_args", {

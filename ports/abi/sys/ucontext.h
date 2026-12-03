@@ -13,6 +13,16 @@ typedef struct __mcontext {
 	unsigned long __flags;
 	void *__fpregs;
 	unsigned long __fpsize;
+	unsigned long __trapno;
+	unsigned long __err;
+	unsigned long __cs;
+	unsigned long __ss;
+	unsigned long __ds;
+	unsigned long __es;
+	unsigned long __fs;
+	unsigned long __gs;
+	unsigned long __fsbase;
+	unsigned long __gsbase;
 } mcontext_t;
 #elif defined __aarch64__
 typedef struct __mcontext {

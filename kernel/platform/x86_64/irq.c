@@ -429,6 +429,8 @@ static void leave_user(frame *f) {
   u->regs[8] = f->r8, u->regs[9] = f->r9, u->regs[10] = f->r10, u->regs[11] = f->r11;
   u->regs[12] = f->r12, u->regs[13] = f->r13, u->regs[14] = f->r14, u->regs[15] = f->r15;
   u->regs[16] = f->rip, u->regs[17] = f->rflags;
+  u->cs = (uint16_t)f->cs, u->ss = (uint16_t)f->ss;
+  jsos_x86_user_left(u);
   u->reason = JSOS_USER_INTERRUPT;
   if (f->vector == 14) {
     u->reason = JSOS_USER_FAULT;
@@ -483,8 +485,8 @@ int jsos_profiling(void) { return profile_period != 0; }
 
 // The stack double faults are reported on: whatever came before may have had
 // none left. One for what comes wherever it likes: NMIs, machine checks, and
-// the #DB of a program that steps into a call. (The CPU has the segments it was started
-// with, and besides these programs' and the TSS.)
+// the #DB of a program that steps into a call. (The CPU has the segments it
+// was started with, and besides these programs' (user.h), the TSS and an LDT.)
 static __attribute__((aligned(16))) uint8_t fault_stack[65536];
 static __attribute__((aligned(16))) uint8_t any_stack[16384];
 static struct __attribute__((packed)) {
@@ -495,30 +497,49 @@ static struct __attribute__((packed)) {
 static __attribute__((aligned(16))) uint64_t gdt[64];
 uint64_t *jsos_tss_rsp0;
 
+// A system descriptor (two entries): a TSS's or an LDT's.
+static void system_descriptor(size_t i, uint64_t base, uint32_t limit, uint8_t type) {
+  gdt[i] = (limit & 0xFFFF) | (base & 0xFFFFFF) << 16 | (uint64_t)type << 40 | (uint64_t)(limit >> 16 & 0xF) << 48 |
+           (base >> 24 & 0xFF) << 56;
+  gdt[i + 1] = base >> 32;
+}
+
+// The LDT a program uses, of JSOS_X86_LDT_ENTRIES descriptors (0: none).
+void jsos_x86_load_ldt(uint64_t ldt) {
+  if (!ldt) {
+    __asm__ volatile("lldt %w0" ::"r"((uint16_t)0));
+    return;
+  }
+  system_descriptor(JSOS_LDT_SEL / 8, ldt, JSOS_X86_LDT_ENTRIES * 8 - 1, 0x82);
+  __asm__ volatile("lldt %w0" ::"r"((uint16_t)JSOS_LDT_SEL) : "memory");
+}
+
 static void tss_init(void) {
   struct __attribute__((packed)) {
     uint16_t limit;
     uint64_t base;
   } gdtr;
   __asm__ volatile("sgdt %0" : "=m"(gdtr));
+  // (What's past the kernel's code and stack, whatever it is, isn't needed.)
   size_t n = ((size_t)gdtr.limit + 1) / 8;
-  if (n > JSOS_USER_CS / 8) return;
-  for (size_t i = 0; i < n; i++) gdt[i] = ((const uint64_t *)gdtr.base)[i];
-  // Programs' code and stack: what's 64-bit, present, and ring 3's.
-  gdt[JSOS_USER_CS / 8] = 0x0020FA0000000000ull;
-  gdt[JSOS_USER_SS / 8] = 0x0000F20000000000ull;
-  n = JSOS_USER_SS / 8 + 1;
+  if (n <= JSOS_KERNEL_SS / 8) return;
+  for (size_t i = 0; i <= JSOS_KERNEL_SS / 8; i++) gdt[i] = ((const uint64_t *)gdtr.base)[i];
+  // Programs' segments, ring 3's and present: 32-bit code and data, 64-bit
+  // code, and a stack that's flat 32-bit data (4 GiB, as 32-bit code wants its
+  // data and stack; 64-bit code doesn't look).
+  gdt[JSOS_USER_CS32 / 8] = JSOS_USER_CS32_DESCRIPTOR;
+  gdt[JSOS_USER_DS32 / 8] = JSOS_USER_DS32_DESCRIPTOR;
+  gdt[JSOS_USER_CS / 8] = JSOS_USER_CS_DESCRIPTOR;
+  gdt[JSOS_USER_SS / 8] = JSOS_USER_SS_DESCRIPTOR;
   tss.ist[0] = (uint64_t)(fault_stack + sizeof fault_stack);
   tss.ist[1] = (uint64_t)(any_stack + sizeof any_stack);
   tss.iomap = sizeof tss;
-  uint64_t at = (uint64_t)&tss;
-  // An available 64-bit TSS, which takes two entries.
-  gdt[n] = (sizeof tss - 1) | (at & 0xFFFFFF) << 16 | 0x89ull << 40 | (at >> 24 & 0xFF) << 56;
-  gdt[n + 1] = at >> 32;
-  gdtr.limit = (uint16_t)((n + 2) * 8 - 1);
+  // An available 64-bit TSS.
+  system_descriptor(JSOS_TSS_SEL / 8, (uint64_t)&tss, sizeof tss - 1, 0x89);
+  gdtr.limit = (uint16_t)((JSOS_LDT_SEL / 8 + 2) * 8 - 1);
   gdtr.base = (uint64_t)gdt;
   __asm__ volatile("lgdt %0" ::"m"(gdtr));
-  __asm__ volatile("ltr %w0" ::"r"((uint16_t)(n * 8)));
+  __asm__ volatile("ltr %w0" ::"r"((uint16_t)JSOS_TSS_SEL));
   idt[8].ist = 1;
   idt[1].ist = idt[2].ist = idt[18].ist = 2;
   // (int3 and into are programs' to use.)
