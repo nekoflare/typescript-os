@@ -1676,8 +1676,10 @@ export class Interpreter {
       } else if (b === FieldElement.Connect) {
         // Connection (resource or name): GPIO/serial bus connections, which nothing here handles.
         this.pc++;
-        if (this.code[this.pc] === Op.Buffer) this.buffer();
-        else {
+        if (this.code[this.pc] === Op.Buffer) {
+          this.pc++;
+          this.buffer();
+        } else {
           this.name();
         }
       } else {

@@ -18,65 +18,22 @@ import {
   sleepType,
   u64ToNumber,
 } from "../dist/index.js";
-
-const ascii = (s) => [...s].map((c) => c.charCodeAt(0));
-// A package: its PkgLength (one or two bytes) counts itself.
-function pkg(body) {
-  const n = body.length + 1;
-  if (n < 0x40) return [n, ...body];
-  const m = body.length + 2;
-  return [0x40 | (m & 0x0f), m >> 4, ...body];
-}
-const method = (name, args, body) => [
-  0x14,
-  ...pkg([...ascii(name), args, ...body]),
-];
-const name = (n, value) => [0x08, ...ascii(n), ...value];
-
-function table(signature, revision, body) {
-  const b = new Uint8Array(36 + body.length);
-  b.set(ascii(signature), 0);
-  new DataView(b.buffer).setUint32(4, b.length, true);
-  b[8] = revision;
-  b.set(ascii("JSOS  "), 10);
-  b.set(ascii("TEST    "), 16);
-  b.set(body, 36);
-  let sum = 0;
-  for (const x of b) sum += x;
-  b[9] = (256 - (sum & 0xff)) & 0xff;
-  return {
-    signature,
-    oemId: "JSOS  ",
-    oemTableId: "TEST    ",
-    address: 0,
-    bytes: b,
-  };
-}
-
-// OperationRegion (name, space, offset, length): the offset and length as
-// their encodings (a BytePrefix and a byte, a WordPrefix and a word, ...).
-const opRegion = (n, space, offset, length) => [
-  ...[0x5b, 0x80],
-  ...ascii(n),
-  space,
-  ...offset,
-  ...length,
-];
-// Field (region, flags) { name, bits; ... }, each field's bits under 0x40.
-const field = (region, flags, fields) => [
-  ...[0x5b, 0x81],
-  ...pkg([
-    ...ascii(region),
-    flags,
-    ...fields.flatMap(([n, bits]) => [...ascii(n), bits]),
-  ]),
-];
-const device = (n, body) => [0x5b, 0x82, ...pkg([...ascii(n), ...body])];
-const scope = (path, body) => [0x10, ...pkg([...path, ...body])];
-const SYSTEM_MEMORY = 0x00;
-const SYSTEM_IO = 0x01;
-const BYTE_ACC = 0x01;
-const DWORD_ACC = 0x03;
+import {
+  BYTE_ACC,
+  DWORD_ACC,
+  SYSTEM_IO,
+  SYSTEM_MEMORY,
+  ascii,
+  device,
+  field,
+  method,
+  mockHost,
+  name,
+  opRegion,
+  pkg,
+  scope,
+  table,
+} from "./aml.js";
 
 const DSDT = table("DSDT", 2, [
   ...name("_S5_", [0x12, ...pkg([0x02, 0x0a, 0x05, 0x0a, 0x07])]),
@@ -94,58 +51,32 @@ const DSDT = table("DSDT", 2, [
   ...opRegion("PRT0", SYSTEM_IO, [0x0a, 0x80], [0x0a, 0x01]),
   ...field("PRT0", BYTE_ACC, [["P80_", 8]]),
   ...method("POST", 1, [0x70, 0x68, ...ascii("P80_")]),
-  ...scope(
-    [0x5c, ...ascii("_SB_")],
-    [
-      // Device (DEV0) {
-      //   Name (_HID, EisaId ("PNP0A03"))
-      //   Name (_CRS, ResourceTemplate () { IO (Decode16, 0x60, 0x60, 1, 1) })
-      //   Method (_INI) { INIT = 1 }
-      // }
-      ...device("DEV0", [
-        ...name("_HID", [0x0c, 0x41, 0xd0, 0x0a, 0x03]),
-        ...name("_CRS", [
-          0x11,
-          ...pkg([
-            ...[0x0a, 0x0a],
-            ...[0x47, 0x01, 0x60, 0x00, 0x60, 0x00, 0x01, 0x01],
-            ...[0x79, 0x00],
-          ]),
+  ...scope("\\_SB", [
+    // Device (DEV0) {
+    //   Name (_HID, EisaId ("PNP0A03"))
+    //   Name (_CRS, ResourceTemplate () { IO (Decode16, 0x60, 0x60, 1, 1) })
+    //   Method (_INI) { INIT = 1 }
+    // }
+    ...device("DEV0", [
+      ...name("_HID", [0x0c, 0x41, 0xd0, 0x0a, 0x03]),
+      ...name("_CRS", [
+        0x11,
+        ...pkg([
+          ...[0x0a, 0x0a],
+          ...[0x47, 0x01, 0x60, 0x00, 0x60, 0x00, 0x01, 0x01],
+          ...[0x79, 0x00],
         ]),
-        ...method("_INI", 0, [0x70, 0x01, ...ascii("INIT")]),
       ]),
-      // Device (DEV1) { Name (_STA, 0); Method (_INI) { INIT = 2 } }: not
-      // present, so not initialised.
-      ...device("DEV1", [
-        ...name("_STA", [0x00]),
-        ...method("_INI", 0, [0x70, 0x0a, 0x02, ...ascii("INIT")]),
-      ]),
-    ],
-  ),
+      ...method("_INI", 0, [0x70, 0x01, ...ascii("INIT")]),
+    ]),
+    // Device (DEV1) { Name (_STA, 0); Method (_INI) { INIT = 2 } }: not
+    // present, so not initialised.
+    ...device("DEV1", [
+      ...name("_STA", [0x00]),
+      ...method("_INI", 0, [0x70, 0x0a, 0x02, ...ascii("INIT")]),
+    ]),
+  ]),
 ]);
-
-function mockHost(withIo) {
-  const memory = new Map();
-  const log = [];
-  const accesses = [];
-  const host = {
-    now: () => 0,
-    log: (m) => log.push(m),
-    readMemory: (a, w) => {
-      accesses.push(["read", a, w]);
-      return memory.get(a) ?? 0;
-    },
-    writeMemory: (a, w, v) => {
-      accesses.push(["write", a, w, v]);
-      memory.set(a, v);
-    },
-  };
-  if (withIo) {
-    host.readIo = (p, w) => 0;
-    host.writeIo = (p, w, v) => accesses.push(["out", p, w, v]);
-  }
-  return { host, memory, log, accesses };
-}
 
 function loaded(withIo = true) {
   const m = mockHost(withIo);
