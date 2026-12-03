@@ -2294,7 +2294,10 @@ export class Interpreter {
       let v: Obj;
       try {
         v = this.call(n, []);
-      } catch (_e) {
+      } catch (e) {
+        // A _HID or _CID that fails isn't a match; what isn't an Error
+        // (a load's Return, ...) isn't for us to swallow.
+        if (!(e instanceof Error)) throw e;
         continue;
       }
       const list = v.type === PACKAGE ? v.items : [v];
