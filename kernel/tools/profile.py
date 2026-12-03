@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-# Reads the sampling profile `make perf` leaves in build/profile.txt (QEMU's
-# debug console; build/perf.txt, serial, on machines without one) ("profile:
+# Reads the sampling profile the top level's `make perf` leaves in
+# test-x86_64/profile.txt (QEMU's debug console; test-x86_64/perf.txt,
+# serial, on machines without one) ("profile:
 # rip ret1 ret2 ..." lines, from profileDump: where the CPU was and the
 # return addresses up the stack) and prints where the time went: by part of
 # the kernel (the compiled TypeScript, the C runtime, the rest of the
@@ -36,10 +37,15 @@ def counted(f):
         return int(f[0][:-1]), f[1:]
     return 1, f
 
+# (From kernel/.) What make perf left, and what it booted.
+RESULTS = "../test-x86_64"
+OBJ = "obj-x86_64"
+ELF = "bin-x86_64/jsos"
+
 
 def dump_lines():
-    """The dump's lines: build/profile.txt (the debug console) and build/perf.txt (serial)."""
-    for path in ("build/profile.txt", "build/perf.txt"):
+    """The dump's lines: profile.txt (the debug console) and perf.txt (serial)."""
+    for path in (f"{RESULTS}/profile.txt", f"{RESULTS}/perf.txt"):
         if os.path.exists(path):
             yield from open(path, errors="replace")
 
@@ -60,9 +66,9 @@ def symbols(path):
 
 # Which part each function is from, by the object file defining it.
 PARTS = [
-    ("compiled TypeScript", ["build/main.o"]),
-    ("C runtime", glob.glob("build/runtime/*.o")),
-    ("platform", glob.glob("build/platform/*.o")),
+    ("compiled TypeScript", [f"{OBJ}/main.o"]),
+    ("C runtime", glob.glob(f"{OBJ}/runtime/src/*.o")),
+    ("platform", glob.glob(f"{OBJ}/platform/*.o")),
 ]
 part_of = {}
 for part, objs in PARTS:
@@ -71,7 +77,7 @@ for part, objs in PARTS:
             part_of.setdefault(name, part)
 part = lambda name: part_of.get(name, "platform")
 
-funcs = sorted(symbols("build/jsos.elf"))
+funcs = sorted(symbols(ELF))
 starts = [a for a, _ in funcs]
 
 
@@ -104,7 +110,7 @@ def alloc_report():
         samples.append((kind, size, marks, names))
     total = sum(m for _, _, m, _ in samples)
     if not total:
-        sys.exit("no allocation samples in build/perf.txt (run make perf first)")
+        sys.exit(f"no allocation samples in {RESULTS}/perf.txt (run make perf first)")
     mib = lambda m: f"{m * every / 1048576:8.1f} MiB"
     pct = lambda n: f"{100 * n / total:6.2f}%"
     print(f"{mib(total)} allocated, sampled every {every} bytes" + (f" ({lost} marks lost)" if lost else ""))
@@ -162,7 +168,7 @@ for line in dump_lines():
 
 total = len(stacks)
 if not total:
-    sys.exit("no samples in build/perf.txt (run make perf first)")
+    sys.exit(f"no samples in {RESULTS}/perf.txt (run make perf first)")
 pct = lambda n: f"{100 * n / total:6.2f}%"
 print(f"{total} samples" + (f" ({lost} lost: the buffer was full)" if lost else ""))
 

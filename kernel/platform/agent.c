@@ -30,6 +30,7 @@
 //
 // Built with -mgeneral-regs-only, like the interrupt entry: this runs inside interrupts,
 // with the interrupted agent's FP/SIMD registers live until they're saved.
+#include <memory.h>
 #include "agent.h"
 #include "../../runtime/src/builtins.h"
 #include "../../runtime/src/exception.h"
@@ -127,10 +128,10 @@ typedef struct {
 // state (fpu.c's: the x87 control word and MXCSR their defaults); its first frame resumes `entry` on an empty stack, as
 // if called, with interrupts on.
 static void prepare(agent *a, void (*entry)(void)) {
-  __builtin_memcpy(a->fpstate, jsos_x86_fp_initial, JSOS_X86_FP_MIN);
+  memcpy(a->fpstate, jsos_x86_fp_initial, JSOS_X86_FP_MIN);
   uint64_t top = (uint64_t)(a->stack + a->stack_bytes);
   frame *f = (frame *)(top - 64 - sizeof(frame));
-  __builtin_memset(f, 0, sizeof *f);
+  memset(f, 0, sizeof *f);
   uint16_t cs, ss;
   __asm__ volatile("mov %%cs, %0; mov %%ss, %1" : "=r"(cs), "=r"(ss));
   f->rip = (uint64_t)entry;
@@ -172,10 +173,10 @@ static inline void yield(void) { __asm__ volatile("svc #0" ::: "memory"); }
 // round to nearest, no traps); its first frame resumes `entry` at EL1 on
 // SP_EL1, the stack empty above the frame, with interrupts on.
 static void prepare(agent *a, void (*entry)(void)) {
-  __builtin_memset(a->fpstate, 0, sizeof a->fpstate);
+  memset(a->fpstate, 0, sizeof a->fpstate);
   uint64_t top = (uint64_t)(a->stack + a->stack_bytes);
   jsos_frame *f = (jsos_frame *)(top - sizeof(jsos_frame));
-  __builtin_memset(f, 0, sizeof *f);
+  memset(f, 0, sizeof *f);
   f->elr = (uint64_t)entry;
   f->spsr = JSOS_SPSR_EL1H;
   a->frame = (uint64_t)f;
@@ -213,7 +214,7 @@ static inline void yield(void) { __asm__ volatile("syscall 0" ::: "memory"); }
 static void prepare(agent *a, void (*entry)(void)) {
   uint64_t top = (uint64_t)(a->stack + a->stack_bytes);
   jsos_frame *f = (jsos_frame *)(top - sizeof(jsos_frame));
-  __builtin_memset(f, 0, sizeof *f);
+  memset(f, 0, sizeof *f);
   f->era = (uint64_t)entry;
   f->prmd = 1 << 2;  // PIE
   f->r[2] = a->tp;
@@ -426,7 +427,7 @@ static jsos_message *new_message(int kind, const void *bytes, uint32_t len) {
   m->from = current->id;
   m->kind = kind;
   m->len = len;
-  __builtin_memcpy(m->bytes, bytes, len);
+  memcpy(m->bytes, bytes, len);
   return m;
 }
 

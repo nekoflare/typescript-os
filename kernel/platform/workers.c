@@ -1,5 +1,6 @@
 // Agents, for TypeScript (src/globals.ts: Worker, postMessage, the event
 // loop): spawning, ending, messages, waiting. The scheduling is agent.c's.
+#include <memory.h>
 #include "../../runtime/src/builtins.h"
 #include "../../runtime/src/jsstring.h"
 #include "../../runtime/src/object.h"
@@ -64,7 +65,7 @@ jsval jsos_intrinsic_agentReceive(void) {
   jsos_message *m = jsos_agent_take();
   if (!m) return JS_NULL;
   jsval data = jsos_typed_array_new(JSOS_TA_UINT8, m->len);
-  __builtin_memcpy(jsos_ta_data(data), m->bytes, m->len);
+  memcpy(jsos_ta_data(data), m->bytes, m->len);
   jsval o = jsos_object_new();
   jsos_define(o, JSOS_STR(s_from), js_from_double(m->from), JSOS_ATTR_DEFAULT);
   jsos_define(o, JSOS_STR(s_kind), js_from_double(m->kind), JSOS_ATTR_DEFAULT);

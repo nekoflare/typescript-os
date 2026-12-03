@@ -82,7 +82,7 @@ higher_half:
     b 3b
 
 // ---------------------------------------------------------------- Limine
-// Limine's entry (linker.ld; base revision 6, limine_boot.c): PLV0, paging
+// Limine's entry (linker-scripts/loongarch64.lds; base revision 6, limine_boot.c): PLV0, paging
 // on with Limine's tables (the kernel at its link address, the direct map),
 // DMW0 a window onto physical memory, interrupts off, FP off (EUEN 0), $sp
 // on a stack of Limine's. kmain gets limine.c's boot info, which loads the

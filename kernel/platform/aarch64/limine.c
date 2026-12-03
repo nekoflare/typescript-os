@@ -9,8 +9,8 @@
 // JSOS_HHDM_BASE, as on the Linux route (the framebuffer write-combining),
 // and that's jsos_boot.hhdm. Limine's own stays, unused.
 #include <stdint.h>
+#include <limine.h>
 #include "../bootinfo.h"
-#include "../limine.h"
 #include "mmu.h"
 
 const char *jsos_limine_boot_info(void);  // limine_boot.c

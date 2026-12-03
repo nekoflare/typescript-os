@@ -5,6 +5,7 @@
 // selector is a big-endian 16-bit register.
 #include <stddef.h>
 #include <stdint.h>
+#include <memory.h>
 #include "../../runtime/src/jsstring.h"
 #include "../../runtime/src/object.h"
 #include "../../runtime/src/value.h"
@@ -66,7 +67,7 @@ static int read_file(const char *name, uint8_t *buf, uint32_t max) {
     read8(), read8();  // reserved
     char entry[56];
     for (int k = 0; k < 56; k++) entry[k] = (char)read8();
-    if (__builtin_memcmp(entry, name, len + 1) != 0) continue;
+    if (memcmp(entry, name, len + 1) != 0) continue;
     if (size > max) size = max;
     select_item(item);
     for (uint32_t k = 0; k < size; k++) buf[k] = read8();

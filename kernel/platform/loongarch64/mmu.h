@@ -26,7 +26,7 @@ enum {
 // reached at physical + offset (0 before paging is on and while the low half
 // is a window onto physical memory: entry.S). Both tops point at invalid
 // tables. No other call reaches outside mmu.c: it's what the Image's entry
-// runs before paging is on (kernel/Makefile checks).
+// runs before paging is on (kernel/GNUmakefile checks).
 void jsos_loongarch_mmu_init(uint64_t pool, uint64_t pool_end, uint64_t offset);
 // Where tables are reached from now on: physical + offset.
 void jsos_loongarch_mmu_offset(uint64_t offset);

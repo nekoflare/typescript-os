@@ -1303,7 +1303,7 @@ const COMMANDS: Record<string, Command> = {
         } else if (d.partition !== null) {
           const p = d.partition;
           c.out(
-            `${pad}sectors ${p.start}..${p.start + d.sectors - 1}, type ${p.type}${p.uuid ? `, ${p.uuid}` : ""}${p.bootable ? ", bootable" : ""}`,
+            `${pad}sectors ${p.start}..${p.start + d.sectors - 1}, type ${p.type}${p.id ? `, ${p.scheme === "gpt" ? "UUID" : "MBRID"} ${p.id}` : ""}${p.bootable ? ", bootable" : ""}`,
             "subtext",
           );
         }

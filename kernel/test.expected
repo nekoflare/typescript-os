@@ -51,8 +51,8 @@ eth0: DHCP: 10.0.2.15/24, gateway 10.0.2.2, DNS 10.0.2.3, lease 86400 s (from 10
 hda 00:04.0: HDA 1.0, 4 output streams, codec 0: QEMU hda-output (1af4:0012), MSI
 hw0: QEMU hda-output, Line Out (green jack)
 nvme0n1: NVMe QEMU NVMe Ctrl, 64 MiB (131072 sectors of 512 bytes), write cache on, nvme0
-nvme0n1: MBR: nvme0n1p1 (62 MiB, FAT32 (LBA))
-sda: ATA QEMU HARDDISK, 321 MiB (657408 sectors of 512 bytes), LBA48, UDMA/100, write cache on, TRIM, AHCI port 0
+nvme0n1: MBR: nvme0n1p1 (62 MiB, HPFS/NTFS/exFAT)
+sda: ATA QEMU HARDDISK, 322 MiB (659456 sectors of 512 bytes), LBA48, UDMA/100, write cache on, TRIM, AHCI port 0
 sda: MBR: sda1 (256 MiB, EFI (FAT-12/16/32)), sda2 (64 MiB, Linux)
 sr0: ATAPI QEMU DVD-ROM, CD/DVD, a medium is in, AHCI port 2
 ram0: MBR: ram0p1 (1 MiB, FAT32 (LBA)), ram0p5 (993 KiB, Linux), ram0p6 (993 KiB, HPFS/NTFS/exFAT)
@@ -584,8 +584,8 @@ terminal: user@tsos:/tmp/two$ lsblk
 terminal: $ lsblk
 terminal: NAME           SIZE RO TYPE DESCRIPTION
 terminal: nvme0n1      64 MiB  0 disk NVMe QEMU NVMe Ctrl, nvme0 namespace 1
-terminal: `-nvme0n1p1  62 MiB  0 part FAT32 (LBA), partition 1 of nvme0n1
-terminal: sda         321 MiB  0 disk ATA QEMU HARDDISK, AHCI port 0
+terminal: `-nvme0n1p1  62 MiB  0 part HPFS/NTFS/exFAT, partition 1 of nvme0n1
+terminal: sda         322 MiB  0 disk ATA QEMU HARDDISK, AHCI port 0
 terminal: |-sda1      256 MiB  0 part EFI (FAT-12/16/32), partition 1 of sda
 terminal: `-sda2       64 MiB  0 part Linux, partition 2 of sda
 terminal: sr0           1 MiB  1 rom  ATAPI QEMU DVD-ROM, AHCI port 2

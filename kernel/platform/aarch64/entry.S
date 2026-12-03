@@ -51,7 +51,7 @@
 
 // Everything up to the MMU going on runs where the bootloader put the
 // Image, so it's in .text.boot, which may only refer to things PC-relatively
-// (kernel/Makefile checks its relocations): the load address is whatever
+// (kernel/GNUmakefile checks its relocations): the load address is whatever
 // adrp gives, never a constant. The link addresses it needs (where the
 // higher half is) are data: `link_addresses`, read PC-relatively.
     .section .text.boot, "ax"
@@ -278,7 +278,7 @@ higher_half:
     .ltorg
 
 // ---------------------------------------------------------------- Limine
-// Limine's entry (linker-limine.ld; base revision 6, limine_boot.c): the
+// Limine's entry (linker-scripts/aarch64.lds; base revision 6, limine_boot.c): the
 // MMU on with Limine's tables (the kernel at its link address and the
 // direct map in TTBR1, an identity map in TTBR0), caches on, interrupts
 // masked, FP/SIMD trapped (CPACR_EL1 = 0), SP on a stack of Limine's. At

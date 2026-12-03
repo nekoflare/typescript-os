@@ -1,7 +1,6 @@
 /* The boot area and the symbols platform/ARCH/ (entry.S, mmu.c) finds the
-   kernel's parts by, on aarch64 and loongarch64, after sections.ld in both
-   of their linker scripts (linker-image.ld: the Image; linker-limine.ld:
-   Limine's ELF). __image_start is the script's own: where the kernel
+   kernel's parts by, on aarch64 and loongarch64, after sections.lds in both
+   of their linker scripts (image.lds: the Image; ARCH.lds: Limine's ELF). __image_start is the script's own: where the kernel
    starts. */
 
     /* The kernel's mappings (one permission each: code, read-only, the

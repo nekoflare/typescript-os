@@ -16,8 +16,8 @@ Needs what Jinx does: `awk`, `bash`, `curl`, `git`, `grep`, `gzip`, `sed`,
 `tar`, `wget`, `zstd`, `find` and `xargs`, `chroot`, `sha256sum`, `free`,
 `flock`, `mount`, `unshare`, `perl` and `xzcat`, and user namespaces. The
 `jinx` script here fetches the commit of Jinx it is pinned to on first use.
-The kernel needs it, too: its images are made with `host:limine`, which
-`kernel/Makefile` has built in `build-x86_64` when there's none of the
+The kernel needs it, too: its images are made with `host:limine`, which the
+top-level `GNUmakefile` has built in `build-x86_64` when there's none of the
 recipe's version (every architecture's Limine is in it). `limine` is the same
 Limine for the userland.
 
@@ -27,15 +27,17 @@ Limine for the userland.
 builds everything that `recipes/base` and the packages listed at the top of
 `mkrootfs.sh` pull in (the toolchain first: about half an hour on a fast
 machine) and packs a root file system of them as `build-x86_64/rootfs.tar`,
-which `kernel/Makefile` makes the disk image's root of when it is there.
+which the top-level `GNUmakefile` makes the disk image's root of when it is
+there.
 `PKGS_TO_INSTALL` replaces that list: `""` leaves just base, `"*"` is
 everything. `IMAGE` is the name of the archive, so that there can be several:
 
     IMAGE=small.tar PKGS_TO_INSTALL="nano tree" ../build-support/mkrootfs.sh
-    make -C ../../kernel run ROOTFS=../ports/build-x86_64/small.tar
+    make -C ../.. run ROOTFS=ports/build-x86_64/small.tar
 
 The kernel is a package as well, `tsos-kernel`, which `base` has: `mkrootfs.sh`
-has `kernel/Makefile` build it first (`make elf`), so it needs what that needs.
+has `kernel/GNUmakefile` build and install it first (`make install`), so it
+needs what that needs.
 The archive has every package built (`pkgs/`) as a repository,
 `/usr/share/tsos/repository`, which `xbps-install` there uses, and what XBPS
 knows of what's installed: the system's first boot does what the packages do

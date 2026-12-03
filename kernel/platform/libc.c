@@ -5,9 +5,25 @@
 // (unaligned is fine: the kernel's memory is Normal memory), 8 on
 // loongarch64 (unaligned is fine there too: UAL, on cached memory).
 #include <stddef.h>
+#include <memory.h>
 #include "../../runtime/src/platform.h"
 #include "agent.h"
 #include "libc.h"
+
+// The functions themselves, here, not the builtins memory.h makes of their
+// names elsewhere.
+#ifdef memcpy
+#   undef memcpy
+#endif
+#ifdef memset
+#   undef memset
+#endif
+#ifdef memmove
+#   undef memmove
+#endif
+#ifdef memcmp
+#   undef memcmp
+#endif
 
 #if defined(__x86_64__)
 

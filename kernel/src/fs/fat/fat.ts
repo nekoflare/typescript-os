@@ -1210,7 +1210,7 @@ registerDriver({
     if (typeof g === "string") return null;
     // The extended boot record: an ID and a label.
     const at = g.kind === 32 ? 66 : 38;
-    if (head[at] !== 0x29) return { label: "", uuid: "" };
+    if (head[at] !== 0x29) return { label: "", id: "", idKind: "" };
     const id = u32(head, at + 1)
       .toString(16)
       .toUpperCase()
@@ -1220,7 +1220,8 @@ registerDriver({
     ).trimEnd();
     return {
       label: label === "NO NAME" ? "" : label,
-      uuid: `${id.slice(0, 4)}-${id.slice(4)}`,
+      id: `${id.slice(0, 4)}-${id.slice(4)}`,
+      idKind: "FATID",
     };
   },
 });

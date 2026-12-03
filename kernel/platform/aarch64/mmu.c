@@ -9,7 +9,7 @@
 // EL1 under its hypervisor) take the same path as QEMU's virt.
 //
 // With the MMU off, code runs at an address it wasn't linked at and memory
-// is Device memory, so this file is built so as not to care (kernel/Makefile
+// is Device memory, so this file is built so as not to care (kernel/GNUmakefile
 // checks it): no absolute addresses (globals are reached PC-relatively),
 // no unaligned accesses (-mstrict-align), no FP/SIMD (-mgeneral-regs-only)
 // and no calls out (-fno-builtin: loops stay loops). Variables set before
@@ -59,7 +59,7 @@ static BOOT int mmu_on;           // tables are reached through virtual addresse
 static BOOT uint64_t pool_used;   // pages of the pool handed out
 static BOOT uint32_t pa_bits;
 
-// linker-image.ld. With the MMU off these come out as physical addresses
+// linker-scripts/image.lds. With the MMU off these come out as physical addresses
 // (adrp is PC-relative), with it on as virtual ones.
 extern uint64_t __boot_tables[], __boot_tables_end[];
 extern char __image_start[], __rodata_start[], __data_start[], __boot_end[];

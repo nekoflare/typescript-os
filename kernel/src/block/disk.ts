@@ -92,9 +92,13 @@ export type PartitionInfo = {
   type: string;
   /** What that type usually holds ("FAT32 (LBA)", "EFI System"), or "". */
   typeName: string;
-  /** GPT: the partition's name and GUID. */
+  /** GPT: the partition's name. */
   label: string;
-  uuid: string;
+  /**
+   * What names it, of its table's kind: GPT, its GUID (UUID=); MBR, the disk's
+   * signature and its number ("54534f53-02", MBRID=).
+   */
+  id: string;
   bootable: boolean;
 };
 

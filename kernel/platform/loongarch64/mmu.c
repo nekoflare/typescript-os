@@ -2,7 +2,7 @@
 // paging is on, at the physical address QEMU loaded the kernel at, so it
 // refers to everything PC-relatively, calls nothing outside itself and keeps
 // physical addresses, not pointers, in its variables (which are in the boot
-// area: entry.S zeroes .bss after it ran). kernel/Makefile checks the first
+// area: entry.S zeroes .bss after it ran). kernel/GNUmakefile checks the first
 // two.
 #include <stdint.h>
 #include "loongarch64.h"

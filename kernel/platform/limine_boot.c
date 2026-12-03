@@ -3,8 +3,8 @@
 // jsos_boot (bootinfo.h), which is all the rest of the kernel reads.
 #include <stddef.h>
 #include <stdint.h>
+#include <limine.h>
 #include "bootinfo.h"
-#include "limine.h"
 
 #define REQUEST __attribute__((used, section(".limine_requests"))) static volatile
 

@@ -161,7 +161,7 @@ const INTRINSICS: &[(&str, usize)] = &[
 const FN_DESC_TYPE: &str = "{ ptr, ptr, ptr, ptr, i32, i32 }";
 /// The section of the inline caches: together in the TLS block, so that the
 /// collector can scan only those written since its last collection
-/// (runtime/src/gc.c; kernel/sections.ld puts them first).
+/// (runtime/src/gc.c; kernel/linker-scripts/sections.lds puts them first).
 const IC_SECTION: &str = ".tdata.jsos_ics";
 /// `JSOS_FN_CONSTRUCTOR`: `new` makes an object and calls the function with it.
 const FN_CONSTRUCTOR: u32 = 1;

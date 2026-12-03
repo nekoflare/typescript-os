@@ -22,6 +22,7 @@
 // above this file, the pointer's position included, is in logical pixels.
 #include <stddef.h>
 #include <stdint.h>
+#include <memory.h>
 #include "../../runtime/src/jsstring.h"
 #include "../../runtime/src/object.h"
 #include "../../runtime/src/platform.h"
@@ -185,7 +186,7 @@ static void layout(void) {
   if (height < 1) height = 1;
   for (int x = 0; x <= width; x++) col_at[x] = (int)((int64_t)x * screen_w / width);
   for (int y = 0; y <= height; y++) row_at[y] = (int)((int64_t)y * screen_h / height);
-  __builtin_memset(back, 0, (size_t)width * height * 4);
+  memset(back, 0, (size_t)width * height * 4);
   dirty_x0 = dirty_x1 = 0;
   if (pointer_x >= width) pointer_x = width - 1;
   if (pointer_y >= height) pointer_y = height - 1;
@@ -446,7 +447,7 @@ static void present_rect(int x0, int y0, int x1, int y1) {
   size_t bytes = (size_t)(sx1 - sx0) * bytes_pp;
   for (int row = y0; row < y1; row++) {
     if (native && scale_pct == 100) {
-      __builtin_memcpy(screen + (size_t)row * pitch + (size_t)x0 * 4, back + (size_t)row * width + x0, bytes);
+      memcpy(screen + (size_t)row * pitch + (size_t)x0 * 4, back + (size_t)row * width + x0, bytes);
       continue;
     }
     convert_row(row, x0, x1);
@@ -454,7 +455,7 @@ static void present_rect(int x0, int y0, int x1, int y1) {
       if (indexed == 4)
         put_planar(sy, sx0, sx1);
       else
-        __builtin_memcpy(screen + (size_t)sy * pitch + (size_t)sx0 * bytes_pp, row_buf, bytes);
+        memcpy(screen + (size_t)sy * pitch + (size_t)sx0 * bytes_pp, row_buf, bytes);
     }
   }
 }

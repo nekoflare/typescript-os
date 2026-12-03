@@ -83,7 +83,7 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 - [ ] The interpreter under jsosc: `switch` on integers, 32-bit element reads and views of typed arrays could compile to better code (codegen)
 - [ ] Modules: react-reconciler is ~38% of the kernel's code in one module, so it bounds a full build; jsosc could spread a big module's functions over several .ll files
 - [ ] Modules: esbuild calls code splitting a work in progress, with a known issue where split builds can evaluate modules in a different order (the boot log is the same as with one bundle)
-- [ ] main.o's ThinLTO codegen gets the CPU and code model through `-mllvm` (`THINLTO_FLAGS` in the Makefile), not from clang's flags, so a flag in CFLAGS that affects codegen doesn't reach it. Maybe jsosc should emit `target-cpu`/`target-features` attributes and the code model module flag itself
+- [ ] main.o's ThinLTO codegen gets the CPU and code model through `-mllvm` (`THINLTO_FLAGS` in kernel/GNUmakefile), not from clang's flags, so a flag in CFLAGS that affects codegen doesn't reach it. Maybe jsosc should emit `target-cpu`/`target-features` attributes and the code model module flag itself
 - [ ] tools/usbtest.mjs runs on real time, ten times fast, so a timeout in the code under test is a few ms of the host's: under load (cargo test runs everything at once) a check can fail now and then. It needs a virtual clock
 - [ ] `test.expected` has the bytes each npm package leaves in the bundle (`npm ls`), which move when esbuild renames a package's identifiers to dodge new top-level names in the kernel's own code
 

@@ -1,7 +1,8 @@
-/* The kernel for Limine of architectures whose entries share a boot area
-   with the Image's route (aarch64, loongarch64): linker.ld's layout, and
-   the boot area and symbols platform/ARCH/ finds the kernel's parts by
-   (boot-area.ld: mmu.c's page-table pool). */
+/* The kernel for Limine, whose entry shares a boot area with the Image's
+   route (image.lds): x86_64.lds's layout, and the boot area and symbols
+   platform/loongarch64/ finds the kernel's parts by (boot-area.lds). */
+OUTPUT_FORMAT(elf64-loongarch)
+
 ENTRY(_start)
 
 PHDRS
@@ -24,6 +25,6 @@ SECTIONS
         KEEP(*(.limine_requests_end))
     } :limine_requests
 
-    INCLUDE sections.ld
-    INCLUDE boot-area.ld
+    INCLUDE linker-scripts/sections.lds
+    INCLUDE linker-scripts/boot-area.lds
 }

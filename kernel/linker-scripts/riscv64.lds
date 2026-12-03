@@ -1,5 +1,7 @@
-/* Kernel layout: higher half (as Limine requires), one segment per permission.
-   Any architecture: ld.lld takes the format from the objects. */
+/* The kernel for Limine: higher half (as Limine requires), one segment per
+   permission. */
+OUTPUT_FORMAT(elf64-littleriscv)
+
 ENTRY(_start)
 
 PHDRS
@@ -21,5 +23,5 @@ SECTIONS
         KEEP(*(.limine_requests_end))
     } :limine_requests
 
-    INCLUDE sections.ld
+    INCLUDE linker-scripts/sections.lds
 }

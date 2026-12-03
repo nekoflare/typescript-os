@@ -1,17 +1,20 @@
 /* The kernel's sections, after what comes first in each linker script
-   (linker.ld: Limine's requests; linker-image.ld: the Image header). Both
-   define the text, rodata and data segments. */
+   (ARCH.lds: Limine's requests; image.lds: the Image header). Both define
+   the text, rodata and data segments. */
 
     . = ALIGN(CONSTANT(MAXPAGESIZE));
     .text : { *(.text .text.*) } :text
 
     . = ALIGN(CONSTANT(MAXPAGESIZE));
-    .rodata : { *(.rodata .rodata.*) } :rodata
+    .rodata : { *(.rodata .rodata.*) *(.srodata .srodata.*) } :rodata
+    /* The build ID (--build-id). */
+    .note.gnu.build-id : { *(.note.gnu.build-id) } :rodata
 
     . = ALIGN(CONSTANT(MAXPAGESIZE));
-    .data : { *(.data .data.*) } :data
-    /* Placed, so that ld.lld doesn't put it among the TLS sections. */
+    .data : { *(.data .data.*) *(.sdata .sdata.*) } :data
+    /* Placed, so that ld.lld doesn't put them among the TLS sections. */
     .got : { *(.got .got.*) } :data
+    .got.plt : { *(.got.plt) } :data
 
     /* Thread-local storage: the TLS image, each agent's state (the
        runtime's JSOS_AGENT variables, the compiled modules' bindings and
@@ -43,6 +46,6 @@
 
     /* Last in :data so its zeros aren't stored in the file. */
     /* 16-byte aligned at both ends: entry code zeroes it 16 bytes at a time. */
-    .bss : ALIGN(16) { *(.bss .bss.*) *(COMMON) . = ALIGN(16); } :data
+    .bss : ALIGN(16) { *(.sbss .sbss.*) *(.bss .bss.*) *(COMMON) . = ALIGN(16); } :data
 
-    /DISCARD/ : { *(.eh_frame*) *(.note .note.*) *(.comment) }
+    /DISCARD/ : { *(.eh_frame*) *(.note .note.*) *(.comment) *(.ARM.attributes) *(.riscv.attributes) }

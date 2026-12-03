@@ -1,5 +1,5 @@
 //! Boots the kernel (`kernel/`) in QEMU with KVM (made and run by
-//! [`kernel_run`]):
+//! [`kernel_run`], with the top-level GNUmakefile):
 //!
 //! - `kernel_boots`: the kernel proper (`make test`), whose serial output
 //!   must match `kernel/test.expected`;
@@ -12,13 +12,15 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::{kernel_dir, kernel_run, repo_root};
+use crate::{kernel_dir, kernel_run, repo_root, results};
 
 #[test]
 fn kernel_boots() {
-    let Some(kernel) = kernel_dir() else { return };
-    let run = kernel_run(&kernel);
-    assert!(kernel.join("build/test.passed").exists(), "kernel boot test failed:\n{}", run.log);
+    if kernel_dir().is_none() {
+        return;
+    }
+    let run = kernel_run();
+    assert!(results("x86_64").join("test.passed").exists(), "kernel boot test failed:\n{}", run.log);
 }
 
 fn check_case(js: &Path, results: &Path) -> Result<(), String> {
@@ -50,9 +52,11 @@ fn check_case(js: &Path, results: &Path) -> Result<(), String> {
 
 #[test]
 fn cases_in_kernel() {
-    let Some(kernel) = kernel_dir() else { return };
-    let run = kernel_run(&kernel);
-    let results = kernel.join("build/cases");
+    if kernel_dir().is_none() {
+        return;
+    }
+    let run = kernel_run();
+    let results = results("x86_64").join("cases");
 
     let mut cases: Vec<PathBuf> = std::fs::read_dir(repo_root().join("tests/cases"))
         .unwrap()

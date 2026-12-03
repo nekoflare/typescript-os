@@ -7,6 +7,7 @@
 // TypeScript drivers hw.c.
 #include <stddef.h>
 #include <stdint.h>
+#include <memory.h>
 #include "../../runtime/src/exception.h"
 #include "../../runtime/src/gc.h"
 #include "../../runtime/src/jsstring.h"
@@ -134,14 +135,14 @@ static void *alloc_locked(size_t bytes, size_t align) {
     *link = r->next;
     release(start, p - start);        // the part before the alignment
     release(p + bytes, end - p - bytes);  // and after the block
-    __builtin_memset((void *)p, 0, bytes);
+    memset((void *)p, 0, bytes);
     return (void *)p;
   }
   uintptr_t p = (heap_next + align - 1) & ~(uintptr_t)(align - 1);
   if (p < heap_next || p > heap_end || heap_end - p < bytes) return 0;
   release(heap_next, p - heap_next);
   heap_next = p + bytes;
-  __builtin_memset((void *)p, 0, bytes);  // usable memory isn't zeroed by the bootloader
+  memset((void *)p, 0, bytes);  // usable memory isn't zeroed by the bootloader
   return (void *)p;
 }
 
@@ -158,7 +159,7 @@ void jsos_platform_free(void *p, size_t bytes) {
 // page isn't there to be used (agent.c).
 __attribute__((aligned(4096))) uint8_t kernel_stack[KERNEL_STACK_SIZE];
 
-// The TLS image (kernel/sections.ld; runtime/src/tls.h).
+// The TLS image (kernel/linker-scripts/sections.lds; runtime/src/tls.h).
 extern const uint8_t __tdata_start[], __tdata_end[], __tbss_end[], __tls_align[];
 
 // The first agent's TLS block (its state: runtime/src/value.h JSOS_AGENT),

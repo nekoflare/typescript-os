@@ -40,7 +40,13 @@ export interface Driver {
   /** Whether what begins like that (IDENTIFY_BYTES, at the most), on a device of so many bytes, is its kind: what it calls itself then. */
   identify?(head: Uint8Array, bytes: number): Identity | null;
 }
-export type Identity = { label: string; uuid: string };
+/**
+ * What a filesystem calls itself: its label, and its ID, of its kind: UUID, a
+ * real one (ext2's); FATID, a FAT volume's ("5453-4F53"); "" for none. Each is
+ * named so in root= and /etc/fstab, never one as another.
+ */
+export type IdKind = "UUID" | "FATID" | "";
+export type Identity = { label: string; id: string; idKind: IdKind };
 /** What's on a device: its driver's name, whether that's ownerless, and what it calls itself. */
 export type Contents = Identity & { type: string; ownerless: boolean };
 export const IDENTIFY_BYTES = 4096;

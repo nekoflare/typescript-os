@@ -7,6 +7,7 @@
 // the memory map from the tree (fdt_memmap.c), maps RAM at JSOS_HHDM_BASE +
 // its physical address, and closes the window. Fills jsos_boot.
 #include <stdint.h>
+#include <memory.h>
 #include "../bootinfo.h"
 #include "../fdt.h"
 #include "loongarch64.h"
@@ -32,7 +33,7 @@ static uint64_t dtb_of(uint64_t systab) {
   if (!tables || count > 64) return 0;
   for (uint64_t i = 0; i < count; i++) {
     const uint8_t *entry = (const uint8_t *)(tables + i * 24);
-    if (!__builtin_memcmp(entry, DEVICE_TREE_GUID, 16)) return *(const uint64_t *)(entry + 16);
+    if (!memcmp(entry, DEVICE_TREE_GUID, 16)) return *(const uint64_t *)(entry + 16);
   }
   return 0;
 }

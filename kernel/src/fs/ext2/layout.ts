@@ -152,13 +152,18 @@ export const hasJournal = (b: Uint8Array): boolean =>
   (u32(b, S.compat) & COMPAT_JOURNAL) !== 0;
 
 /** What a device with that superblock calls itself. */
-export function identity(b: Uint8Array): { label: string; uuid: string } {
+export function identity(b: Uint8Array): {
+  label: string;
+  id: string;
+  idKind: "UUID";
+} {
   const hex = [...b.subarray(S.uuid, S.uuid + 16)]
     .map((v) => v.toString(16).padStart(2, "0"))
     .join("");
   return {
     label: string(b, S.label, 16),
-    uuid: `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`,
+    id: `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`,
+    idKind: "UUID",
   };
 }
 

@@ -1,0 +1,11 @@
+/compile_commands.json
+/.cache
+/.deps-obtained
+/freestanding-c-hdrs
+/freestanding-lgrt
+/gmake-toolchain-helper
+/limine-protocol
+/bin-*
+/obj-*
+# Segoe UI, copied from a Windows installation (GNUmakefile): not ours to commit.
+/fonts/windows/

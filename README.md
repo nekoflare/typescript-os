@@ -7,8 +7,9 @@ to native code through LLVM IR.
 
 - `compiler/` — `jsosc`, the JS → LLVM IR compiler (Rust, parser: oxc)
 - `runtime/src/` — the runtime the generated code links against (C for now; `gc.c` is the heap, `jsstring.c` the strings, `object.c` objects, arrays and properties, `function.c` calls and closures, `builtins.c` the built-in objects, `map.c` Map, Set, WeakMap and WeakSet, `exception.c` throw/try and the Error objects, `symbol.c` symbols, `iterator.c` the iterator protocol, `math.c` Math, `regexp.c` RegExp objects and matching, `number.c`/`numparse.c` number-to-string and back)
-- `kernel/` — the kernel: `src/*.ts` (TypeScript, the kernel proper; npm packages it imports are bundled in by esbuild, with the host globals they expect from `src/globals.ts`; `src/fb.ts` draws on the framebuffer, with text from `src/font/` (TrueType fonts read, shaped with OpenType and bidi, and rasterized), and `src/react-fb.ts` renders React on it with a flexbox subset; `src/shell/` is the desktop: windows, a taskbar and apps, in React; `src/input.ts` the keyboard and mouse; `src/hw/` drivers in TypeScript: ACPI tables (and their AML, through `packages/acpi.js`), PCI over ECAM, the APICs and interrupt routing, PS/2 keyboard and mouse, vmmouse, power off, the e1000 NICs; `src/net/` the network stack over any NIC driver: Ethernet, ARP, IPv4, ICMP, UDP, TCP and a DHCP client, with packets declared through restructure; sockets for apps (`socket.ts`), and a DNS resolver and an HTTP/1.1 client on them, which the terminal's `curl` uses; `src/block/` disks (AHCI, USB), partitions and their cache; `src/fs/` the filesystem, in an agent of its own, and its drivers (tmpfs, ext2, FAT); `src/posix/` the POSIX kernel, whose programs run in user mode (with sockets over the same network stack), with `src/term/` the terminal they show; `src/wayland/` a Wayland server and compositor, whose clients' windows are the desktop's), `platform/` (Limine entry, serial, heap memory, the framebuffer's presenting, pointer and panic screen, time in C, raw port/MSR/physical memory access for the TS drivers (`hw.c`), the IDT and interrupt entry (`irq.c`)), `fonts/` (DejaVu Sans, Sans Mono and Serif; Noto Sans fallbacks for Arabic, Hebrew, Devanagari and Thai), `linker.ld`, `Makefile`
-- `packages/` — npm packages of our own, which know nothing of the kernel: `acpi.js`, the AML interpreter (`npm test` in it; the kernel's `make` builds it)
+- `kernel/` — the kernel: `src/*.ts` (TypeScript, the kernel proper; npm packages it imports are bundled in by esbuild, with the host globals they expect from `src/globals.ts`; `src/fb.ts` draws on the framebuffer, with text from `src/font/` (TrueType fonts read, shaped with OpenType and bidi, and rasterized), and `src/react-fb.ts` renders React on it with a flexbox subset; `src/shell/` is the desktop: windows, a taskbar and apps, in React; `src/input.ts` the keyboard and mouse; `src/hw/` drivers in TypeScript: ACPI tables (and their AML, through `packages/acpi.js`), PCI over ECAM, the APICs and interrupt routing, PS/2 keyboard and mouse, vmmouse, power off, the e1000 NICs; `src/net/` the network stack over any NIC driver: Ethernet, ARP, IPv4, ICMP, UDP, TCP and a DHCP client, with packets declared through restructure; sockets for apps (`socket.ts`), and a DNS resolver and an HTTP/1.1 client on them, which the terminal's `curl` uses; `src/block/` disks (AHCI, USB), partitions and their cache; `src/fs/` the filesystem, in an agent of its own, and its drivers (tmpfs, ext2, FAT); `src/posix/` the POSIX kernel, whose programs run in user mode (with sockets over the same network stack), with `src/term/` the terminal they show; `src/wayland/` a Wayland server and compositor, whose clients' windows are the desktop's), `platform/` (Limine entry, serial, heap memory, the framebuffer's presenting, pointer and panic screen, time in C, raw port/MSR/physical memory access for the TS drivers (`hw.c`), the IDT and interrupt entry (`irq.c`)), `fonts/` (DejaVu Sans, Sans Mono and Serif; Noto Sans fallbacks for Arabic, Hebrew, Devanagari and Thai), `linker-scripts/`, `GNUmakefile` (the kernels), `get-deps` (what they're built with)
+- `packages/` — npm packages of our own, which know nothing of the kernel: `acpi.js`, the AML interpreter (`npm test` in it; the kernel's build builds it)
+- `GNUmakefile`, `limine.conf` — the disk images, and booting them in QEMU
 - `runtime/tests/` — C unit tests for the runtime (each defines `jsos_main`)
 - `tests/cases/` — end-to-end test programs (`*.js` + `*.expected`; a line `// expect-trap MESSAGE` means the program must trap with that message, e.g. `Uncaught TypeError: ...` for an uncaught exception). Each runs on the host and, as a kernel of its own, in QEMU, with the same output. `node tests/node.mjs CASE.js` writes the `.expected` node gives it (`--check` compares)
 - `tests/test262.py` — runs test262 (or the directories given) through jsosc; what's known to fail is in `tests/test262.known`
@@ -25,29 +26,53 @@ to native code through LLVM IR.
     clang -O2 out.ll ../runtime/src/ops.c ../runtime/src/jsstring.c ../runtime/src/object.c ../runtime/src/function.c ../runtime/src/builtins.c ../runtime/src/map.c ../runtime/src/exception.c ../runtime/src/symbol.c ../runtime/src/math.c ../runtime/src/regexp.c ../runtime/src/iterator.c ../runtime/src/number.c ../runtime/src/numparse.c ../runtime/src/jsmath.c ../runtime/src/global.c ../runtime/src/typedarray.c ../runtime/src/gc.c ../runtime/src/host.c -o out
     cargo test          # runs tests/cases/*.js (also on aarch64, riscv64 and loongarch64, with qemu-user), tests/errors/*.js, runtime/tests/*.c, tests/posix/ and boots the kernel
 
-The kernel (needs clang, ld.lld, sfdisk, mtools, mke2fs (e2fsprogs 1.47.1 or later, with libarchive), curl and QEMU with KVM on an x86-64 host, and what Jinx needs (`ports/README.md`): the first build has Jinx build Limine, the ports' `host:limine`, in `ports/build-x86_64/`, which takes a few minutes):
+The kernel is built as [Limine's C template](https://github.com/Limine-Bootloader/limine-c-template) builds its own: the top-level `GNUmakefile` makes the disk image and runs it, and `kernel/GNUmakefile` compiles and links the kernels.
 
-    cd kernel
-    npm install         # tsc, esbuild and the npm packages the kernel uses
-    make run            # build the disk image and boot the desktop (keyboard and mouse), serial on stdio
-    make run ROOTFS=    # the same without the userland, if it was built (below)
-    make run UEFI=yes   # with UEFI firmware (OVMF) rather than BIOS; DISKS=usb boots from a USB stick
-    make new-image      # the image as it was at first: what's done in it stays otherwise
-    make test           # boot headless and compare the serial output with test.expected
-    make cases          # boot each tests/cases/*.js as its own kernel (build/cases/NAME.serial)
+### Dependencies
+
+Any `make` command depends on GNU make (`gmake`) and is expected to be run using it. This usually means using `make` on most GNU/Linux distros, or `gmake` on other non-GNU systems.
+
+It is recommended to build this project using a standard UNIX-like system, using a Clang/LLVM toolchain capable of cross compilation: Clang, LLD and LLVM's binary utilities. Only Clang compiles the LLVM IR that jsosc writes.
+
+Building also requires `git`, used to fetch the kernel's dependencies (see `kernel/get-deps`), `curl`, used to download the EDK2 OVMF firmware images, cargo (jsosc), and node with `npm install` run in `kernel/` (tsc, esbuild and the npm packages the kernel uses). Limine is the ports' `host:limine`, which the first build has Jinx build in `ports/build-x86_64/` (a few minutes): that needs what Jinx needs (`ports/README.md`).
+
+Additionally, building the disk image with `make all` requires `sgdisk` (usually from `gdisk` or `gptfdisk` packages), `mtools`, `mke2fs` (e2fsprogs 1.47.1 or later, with libarchive) and `uuidgen` (util-linux), and `make test` requires `mkfs.fat`, `fsck.fat` and `e2fsck` besides. The `run` targets and the tests require `qemu`, with KVM on an x86-64 host.
+
+### Toolchain selection
+
+The `TOOLCHAIN` and `TOOLCHAIN_PREFIX` `make` variables can be used to set the toolchain. `TOOLCHAIN` is `llvm`, Clang/LLVM, by default, the only one the kernel builds with; `CC`, `LD`, `OBJCOPY`, `NM` and `READELF` pick its commands one by one.
+
+The kernel is linked through the compiler driver, with LLD, and its modules with ThinLTO, by `LD`. `CFLAGS` (by default `-g -O2 -pipe`), `CPPFLAGS` and `LDFLAGS` add to the build's own flags; whatever is built with them is built again when they change.
+
+### Architectural targets
+
+The `ARCH` make variable determines the target architecture to build the kernel and image for.
+
+The default `ARCH` is `x86_64`. Other options include: `aarch64`, `loongarch64`, and `riscv64`, which doesn't build a working kernel yet (see TODO.md). loongarch64 has no userland and no POSIX programs.
+
+### Makefile targets
+
+    cd kernel && npm install && cd ..
+    make                # the kernel (kernel/bin-ARCH/jsos) and the disk image
+    make run            # boot the image with UEFI (OVMF): the desktop (keyboard and mouse), serial on stdio
+    make run-bios       # the same with SeaBIOS (x86-64); DISKS=usb boots from a USB stick, ROOTFS= without the userland
+    make test           # boot headless and compare the serial output with kernel/test.expected, and the host's tests
+    make cases          # boot each tests/cases/*.js as its own kernel (test-ARCH/cases/NAME.serial)
     make fstest         # random operations on FAT and ext2 images, checked by fsck.fat and e2fsck
     make usbtest        # the USB core and class drivers against simulated devices (V=1: all of it)
-    make perf           # profile the scripted session (tools/profile.py)
+    make perf           # profile the scripted session (kernel/tools/profile.py)
 
-The image (`build/jsos-rootfs.img`; `build/jsos.img` without the userland) is a whole disk: an MBR, a FAT partition with Limine and the kernel, which BIOS and UEFI both boot, and the root, an ext2 one. Written to a disk or a USB stick (`dd if=build/jsos-rootfs.img of=/dev/... bs=4M`) it's a system that runs from there, and keeps what's done in it. `make` puts a new kernel in it, and makes it anew when the userland's archive is another (the old one stays, as `.old`). With the userland, Install TypeScriptOS (on the desktop) puts the system on another disk, or on a partition of one, with its packages: for UEFI a GPT and Limine's EFI loader, for BIOS an MBR and Limine's BIOS side, as the computer started the image.
+Running `make all` will compile the kernel (from the `kernel/` directory) and then generate the disk image: `tsos-ARCH-rootfs.hdd` with the userland (below), `tsos-ARCH.hdd` without. Running `make run` will build the kernel and the image (equivalent to make all) and then run it using `qemu` with OVMF, which `make` downloads. For x86_64, the `run-bios` target is equivalent to `run` except that it boots `qemu` using the default SeaBIOS firmware instead of OVMF. `QEMUFLAGS` (by default `-m 2G`) adds to QEMU's flags. For aarch64, loongarch64 and riscv64, `make run-image` boots the Linux boot protocol's Image (`make -C kernel image`) by QEMU's own loader (`-kernel`) instead, with the image's root. The tests' disks and what they print are in `test-ARCH/`.
 
-Options for a boot go in fw_cfg (`QEMUFLAGS`: `-fw_cfg name=opt/jsos/NAME,string=VALUE`) or on the command line (`limine.conf`: `cmdline: NAME=VALUE`): `root` (what the root is on: `PARTUUID=...`, `UUID=...`, `LABEL=...` or `/dev/sda2`), `look` (classic, original, modern), `mode` (WIDTHxHEIGHTxBPP), `scale` (percent), `logon` (who logs on without being asked), `verify` (1: check every repaint), `usbhid.quirks` (USB HID devices that need them: `VID:PID:FLAGS,...`, the flags `boot`, `noidle` and `ignore` joined by `+`).
+The image is a whole disk: a GPT (on x86-64 an MBR, made of one), a FAT partition with Limine and the kernel, which BIOS and UEFI both boot, and the root, an ext2 one. Written to a disk or a USB stick (`dd if=tsos-x86_64-rootfs.hdd of=/dev/... bs=4M`) it's a system that runs from there, and keeps what's done in it. `make` makes it anew whenever the kernel or what else is in it changes. With the userland, Install TypeScriptOS (on the desktop) puts the system on another disk, or on a partition of one, with its packages: for UEFI a GPT and Limine's EFI loader, for BIOS an MBR and Limine's BIOS side, as the computer started the image.
+
+Options for a boot go in fw_cfg (`QEMUFLAGS`: `-fw_cfg name=opt/jsos/NAME,string=VALUE`) or on the command line (`limine.conf`: `cmdline: NAME=VALUE`): `root` (what the root is on: `UUID=...` (a GPT partition's or a filesystem's), `MBRID=...` (an MBR's partition), `FATID=...` (a FAT volume), `LABEL=...` or `/dev/sda2`), `look` (classic, original, modern), `mode` (WIDTHxHEIGHTxBPP), `scale` (percent), `logon` (who logs on without being asked), `verify` (1: check every repaint), `usbhid.quirks` (USB HID devices that need them: `VID:PID:FLAGS,...`, the flags `boot`, `noidle` and `ignore` joined by `+`).
 
 The userland (bash, coreutils, nano, vim, GCC, make, git, Python, GTK 3, ... on glibc) is optional and built on its own, with [Jinx](https://github.com/Mintsuki/Jinx). That needs user namespaces and what Jinx needs (`ports/README.md` has the list: the usual Unix tools, curl, wget, git, zstd, perl; no root); it downloads the sources and a Debian image to build in, builds a cross toolchain first (binutils, GCC, glibc) and takes about half an hour:
 
     mkdir -p ports/build-x86_64 && cd ports/build-x86_64      # or build-aarch64
     ../build-support/mkrootfs.sh    # makes rootfs.tar (about 1.2 GB), building the kernel first
-    cd ../../kernel && make run     # an image of it (with 2 GB of memory): Ctrl+Alt+B, or the icon, opens Bash
+    cd ../.. && make run            # an image of it: Ctrl+Alt+B, or the icon, opens Bash
                                     # (gtk3-demo, weston-terminal, ...: in the Start menu, too)
 
 The system starts with a logon screen: `root` and `user`, neither with a password at first. Users (in the Start menu) adds, changes and removes accounts and sets passwords; they're the ones in `/etc/passwd`, `/etc/shadow` and `/etc/group`, so `useradd`, `passwd` and so on do the same. Whoever is logged on is who programs run as; "Bash (Administrator)" is root's, for whoever knows root's password once there is one. `-fw_cfg name=opt/jsos/logon,string=user` logs on without asking.
@@ -56,7 +81,6 @@ There's one filesystem (`kernel/src/fs/`), which an agent of its own has, for th
 
 `ports/README.md` says how to build, change and try single packages.
 
-`make ARCH=aarch64` (or `loongarch64`, `riscv64`) builds into `build/ARCH/` for UEFI, `make ARCH=aarch64 run` boots it in QEMU's `virt` machine with QEMU's edk2, and `make ARCH=aarch64 image`/`run-image` is the Linux boot protocol route (QEMU's `-kernel`). loongarch64 has no userland and no POSIX programs; its edk2 isn't QEMU's (`make ARCH=loongarch64 run EDK2_LOONGARCH64=.../ovmf-code-loongarch64.fd`, from edk2-ovmf-nightly), and `make ARCH=loongarch64 run-image` needs none. `QEMUFLAGS=...` changes QEMU's machine and devices. riscv64 doesn't build a working kernel yet (see TODO.md).
 
 Hardware/host functions come from the special module `jsos:intrinsics`
 (for the host: `print`, which writes ToString of its argument and a newline, and `gc`, which forces a collection; the kernel's are in `kernel/src/intrinsics.d.ts`).

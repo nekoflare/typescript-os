@@ -25,7 +25,7 @@ async function run(): Promise<void> {
   for (let i = disk.blockSize; i < disk.data.length; i++) disk.data[i] = i * 7 + (i >> 9);
   const files = await startFiles({ memory: () => memory.bytes, root: null, clock: wallClock, device: (source) => (source.replace("/dev/", "") === "sda" ? disk : null) });
   disk.onWrite = () => files.devfs!.written("sda", "sda");
-  files.setDisks([{ name: "sda", sectorSize: disk.blockSize, sectors: disk.blocks, readOnly: false, partUuid: "", parted: false, description: "a disk", removable: false, disk: "sda" }]);
+  files.setDisks([{ name: "sda", sectorSize: disk.blockSize, sectors: disk.blocks, readOnly: false, partId: "", partScheme: "", parted: false, description: "a disk", removable: false, disk: "sda" }]);
   create(files.devfs!.root, "dsp", { type: S_IFCHR, mode: 0o666, uid: 0, gid: 0, rdev: device(SOUND, 0) }, ROOT);
   const speaker = new Speaker((f) => void posix.kernel.after(posix.kernel.now() + 5, f), (m) => posix.sound(m));
   const posix = new Posix({

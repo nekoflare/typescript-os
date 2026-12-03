@@ -2,8 +2,8 @@
 
 # Builds the packages named in $PKGS_TO_INSTALL (base is implied; "*" is all)
 # and packs a root file system of them as $IMAGE (rootfs.tar), which the
-# kernel's Makefile makes its disk image of, with every package built, as the
-# repository the system installs from. Run it in the build directory.
+# top-level GNUmakefile makes its disk image of, with every package built, as
+# the repository the system installs from. Run it in the build directory.
 
 set -e
 
@@ -50,16 +50,19 @@ if ! [ -f .jinx-parameters ]; then
     "${source_dir}"/jinx init "${source_dir}" ARCH="${ARCH}"
 fi
 
-# The kernel is a package too (tsos-kernel), of what kernel/Makefile builds:
-# packaged anew when it's another.
-mkdir -p kernel
-make -C "${source_dir}"/../kernel ARCH="${ARCH}" elf ELF="${build_dir}"/kernel/jsos.elf.new
-if cmp -s kernel/jsos.elf.new kernel/jsos.elf && [ -n "$(find pkgs -maxdepth 1 -name 'tsos-kernel-*.xbps' 2>/dev/null)" ]; then
-    rm kernel/jsos.elf.new
+# The kernel is a package too (tsos-kernel), of what kernel/GNUmakefile
+# builds and installs: packaged anew when it's another.
+test -f "${source_dir}"/../kernel/.deps-obtained || "${source_dir}"/../kernel/get-deps
+rm -rf kernel/install
+make -C "${source_dir}"/../kernel ARCH="${ARCH}" install DESTDIR="${build_dir}"/kernel/install PREFIX=/usr/local
+new=kernel/install/usr/local/share/jsos/jsos-"${ARCH}"
+if cmp -s "${new}" kernel/jsos && [ -n "$(find pkgs -maxdepth 1 -name 'tsos-kernel-*.xbps' 2>/dev/null)" ]; then
+    :
 else
-    mv kernel/jsos.elf.new kernel/jsos.elf
+    cp "${new}" kernel/jsos
     "${source_dir}"/jinx rebuild tsos-kernel
 fi
+rm -rf kernel/install
 
 # (With all they need when they run: those may be out of date, too.)
 "${source_dir}"/jinx update -b $("${source_dir}"/jinx closure base $PKGS_TO_INSTALL)

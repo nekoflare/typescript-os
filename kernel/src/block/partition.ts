@@ -193,7 +193,7 @@ async function readMbr(
       type: hex(e.type, 2).toLowerCase(),
       typeName: MBR_TYPES[e.type] ?? "",
       label: "",
-      uuid: `${hex(u32(mbr, 440), 8).toLowerCase()}-${hex(number, 2).toLowerCase()}`,
+      id: `${hex(u32(mbr, 440), 8).toLowerCase()}-${hex(number, 2).toLowerCase()}`,
       bootable: e.boot,
     });
   };
@@ -329,7 +329,7 @@ async function readGpt(
         type,
         typeName: GPT_TYPES[type] ?? "",
         label,
-        uuid: guid(e, at + 16),
+        id: guid(e, at + 16),
         // Legacy BIOS bootable (attribute bit 2).
         bootable: (e[at + 48] & 4) !== 0,
       });
@@ -370,7 +370,7 @@ export async function scan(disk: Disk): Promise<void> {
         type: f.type,
         typeName: f.typeName,
         label: f.label,
-        uuid: f.uuid,
+        id: f.id,
         bootable: f.bootable,
       },
       f.sectors,
@@ -395,7 +395,7 @@ export async function rescan(disk: Disk): Promise<void> {
     p.partition!.start === f.start &&
     p.sectors === f.sectors &&
     p.partition!.type === f.type &&
-    p.partition!.uuid === f.uuid;
+    p.partition!.id === f.id;
   if (
     t.partitions.length === disk.partitions.length &&
     t.partitions.every((f, i) => same(disk.partitions[i], f))

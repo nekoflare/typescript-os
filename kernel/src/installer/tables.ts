@@ -88,7 +88,7 @@ export function clearing(sectors: number, sectorSize: number): Write[] {
   ];
 }
 
-/** An MBR with up to four primary partitions; `signature` is what PARTUUID=SSSSSSSS-NN names. */
+/** An MBR with up to four primary partitions; `signature` is what MBRID=SSSSSSSS-NN names. */
 export function mbr(
   sectorSize: number,
   signature: number,

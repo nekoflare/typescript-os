@@ -18,8 +18,8 @@ SOURCES = (".ts", ".tsx", ".js", ".mjs", ".cjs")
 
 
 def main():
-    prof = sys.argv[1] if len(sys.argv) > 1 else "build/profile.txt"
-    elf = sys.argv[2] if len(sys.argv) > 2 else "build/jsos.elf"
+    prof = sys.argv[1] if len(sys.argv) > 1 else "../test-x86_64/profile.txt"
+    elf = sys.argv[2] if len(sys.argv) > 2 else "bin-x86_64/jsos"
     minimum = int(sys.argv[3]) if len(sys.argv) > 3 else 3
     # "profile: N* period rip ret1 ...": where the CPU was, and what called it.
     addr = lambda a: int(a, 16) if a.startswith("0x") else KERNEL_BASE + int(a, 16)

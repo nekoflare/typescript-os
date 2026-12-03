@@ -6,6 +6,7 @@
 // (deprecated: its instructions stay no-ops). A CPU without XSAVE has FXSAVE,
 // in the same area's first 512 bytes, its header saying what XSAVE's would.
 #include <stdint.h>
+#include <memory.h>
 #include "../../../runtime/src/platform.h"
 #include "fpu.h"
 
@@ -66,10 +67,10 @@ void jsos_x86_fp_sanitize(uint8_t *area) {
   }
   if (!(bv[0] & 1)) {
     // x87: FCW 037FH, FSW, FTW (all empty), FOP, FIP, FDP, ST0-ST7 0.
-    __builtin_memset(area, 0, 24);
+    memset(area, 0, 24);
     *(uint16_t *)area = 0x037F;
-    __builtin_memset(area + 32, 0, 128);
+    memset(area + 32, 0, 128);
   }
-  if (!(bv[0] & 2)) __builtin_memset(area + 160, 0, 256);  // XMM0-XMM15
+  if (!(bv[0] & 2)) memset(area + 160, 0, 256);  // XMM0-XMM15
   bv[0] = 3;
 }

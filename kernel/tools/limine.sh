@@ -1,6 +1,8 @@
 #!/bin/sh
-# tools/limine.sh DIR: Limine as the ports build it (ports/host-recipes/limine),
-# unpacked into DIR: DIR/usr/local/bin/limine and DIR/usr/local/share/limine/.
+# kernel/tools/limine.sh DIR: Limine as the ports build it
+# (ports/host-recipes/limine), unpacked into DIR as Limine's binary release
+# has it: the `limine` tool, the EFI loaders and limine-bios.sys side by side
+# (the top-level GNUmakefile's limine-binary).
 # Jinx builds it in ports/build-x86_64 when there's no package of the recipes'
 # version and revision there yet (any build directory's has every architecture's
 # Limine). Makes that need it at once wait for each other here; Jinx refuses to
@@ -17,8 +19,8 @@ exec 9>"${dir}.lock"
 flock 9
 
 # (Another make may have done it while this one waited.)
-if [ -x "${dir}/usr/local/bin/limine" ] && [ "${dir}/usr/local/bin/limine" -nt "${ports}/recipes/limine/recipe" ] \
-    && [ "${dir}/usr/local/bin/limine" -nt "${ports}/host-recipes/limine/recipe" ]; then
+if [ -x "${dir}/limine" ] && [ "${dir}/limine" -nt "${ports}/recipes/limine/recipe" ] \
+    && [ "${dir}/limine" -nt "${ports}/host-recipes/limine/recipe" ]; then
     exit 0
 fi
 
@@ -33,6 +35,8 @@ fi
 rm -rf "${dir}.new"
 mkdir -p "${dir}.new"
 tar -xf "${pkg}" -C "${dir}.new" ./usr/local/bin/limine ./usr/local/share/limine
+mv "${dir}.new"/usr/local/bin/limine "${dir}.new"/usr/local/share/limine/* "${dir}.new"/
+rm -rf "${dir:?}.new/usr"
 rm -rf "${dir}"
 mv "${dir}.new" "${dir}"
-touch "${dir}/usr/local/bin/limine"
+touch "${dir}/limine"

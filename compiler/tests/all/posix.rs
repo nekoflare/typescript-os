@@ -1,5 +1,5 @@
 //! The POSIX kernel (kernel/src/posix) and programs: `tests/posix/main.ts` is
-//! a kernel of its own (`make posix` in kernel/) that runs
+//! a kernel of its own (`make posix`) that runs
 //! `tests/posix/programs/*.c` (by clang, without a libc) in user mode, and
 //! what they print must match `tests/posix/expected`. In QEMU: x86-64 with
 //! KVM, x86-64 as an AMD CPU (emulated), where a program's `sysenter` is an
@@ -13,7 +13,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use crate::{kernel_dir, kernel_run, make, repo_root};
+use crate::{kernel_dir, kernel_run, make, repo_root, results};
 
 fn run(cmd: &mut Command) {
     let out = cmd.output().unwrap_or_else(|e| panic!("{cmd:?}: {e}"));
@@ -39,10 +39,12 @@ fn abi_headers() {
 
 #[test]
 fn programs() {
-    let Some(kernel) = kernel_dir() else { return };
-    let run = kernel_run(&kernel);
-    check(&kernel.join("build/posix/serial"), &run.log);
-    check(&kernel.join("build/posix/serial-amd"), &run.log);
+    if kernel_dir().is_none() {
+        return;
+    }
+    let run = kernel_run();
+    check(&results("x86_64").join("posix/serial"), &run.log);
+    check(&results("x86_64").join("posix/serial-amd"), &run.log);
 }
 
 #[test]
@@ -56,8 +58,8 @@ fn programs_aarch64() {
         eprintln!("skipping the POSIX programs on aarch64: no qemu-system-aarch64");
         return;
     }
-    let out = make(&kernel, &["ARCH=aarch64", "posix"]);
+    let out = make(&["ARCH=aarch64", "posix"]);
     let log = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert!(out.status.success(), "make ARCH=aarch64 posix failed:\n{log}");
-    check(&kernel.join("build/aarch64/posix/serial"), &log);
+    check(&results("aarch64").join("posix/serial"), &log);
 }

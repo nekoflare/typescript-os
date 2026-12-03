@@ -303,7 +303,7 @@ export async function filesTest(memory: Uint8Array): Promise<void> {
 
   // The disk itself, as /dev has it, and a partition of it.
   {
-    const about = { sectorSize: BLOCK, readOnly: false, partUuid: "", parted: false, description: "", removable: false, disk: "disk0" };
+    const about = { sectorSize: BLOCK, readOnly: false, partId: "", partScheme: "", parted: false, description: "", removable: false, disk: "disk0" };
     const whole = { ...about, name: "disk0", sectors: disk.blocks };
     const part = { ...about, name: "disk0p1", sectors: 8, readOnly: true };
     const rewritten: string[] = [];

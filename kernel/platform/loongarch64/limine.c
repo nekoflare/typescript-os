@@ -7,8 +7,8 @@
 // bits and sign-extends it back (runtime/src/value.h). Limine's window onto
 // physical memory (DMW0) closes, so the lower half has nothing.
 #include <stdint.h>
+#include <limine.h>
 #include "../bootinfo.h"
-#include "../limine.h"
 #include "loongarch64.h"
 #include "mmu.h"
 

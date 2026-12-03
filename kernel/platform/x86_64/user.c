@@ -9,6 +9,7 @@
 // Built with -mgeneral-regs-only: what's in the FP/SIMD registers when a
 // program stops is still its own.
 #include <stdint.h>
+#include <memory.h>
 #include "../../../runtime/src/platform.h"
 #include "../agent.h"
 #include "../arch.h"
@@ -124,7 +125,7 @@ void jsos_arch_user_run(struct jsos_user *u, uint64_t root) {
     // What its area said couldn't be loaded (a #GP, which it hears of): its
     // registers are as a program's start, and nothing of it is in the CPU's.
     jsos_user_fp_failed = 0;
-    __builtin_memcpy(u->fp, jsos_x86_fp_initial, JSOS_X86_FP_MIN);
+    memcpy(u->fp, jsos_x86_fp_initial, JSOS_X86_FP_MIN);
     u->reason = JSOS_USER_EXCEPTION;
     u->code = 13;
     u->error = 0;
@@ -133,7 +134,7 @@ void jsos_arch_user_run(struct jsos_user *u, uint64_t root) {
   } else {
     __asm__ volatile("fxsave64 (%0)" ::"r"(u->fp) : "memory");
     // (The header says what XSAVE's would: x87 and SSE state in it.)
-    __builtin_memset(u->fp + 512, 0, JSOS_X86_FP_MIN - 512);
+    memset(u->fp + 512, 0, JSOS_X86_FP_MIN - 512);
     u->fp[512] = 3;
   }
   // The kernel's, from now on: every component in its initial configuration,

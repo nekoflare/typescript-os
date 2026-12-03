@@ -1,7 +1,7 @@
 // Globals the browser and Node give JS and npm packages expect: timers,
 // microtasks, performance.now(), console and Worker (TextEncoder and
 // TextDecoder are the runtime's, runtime/src/encoding.c). esbuild injects these
-// (kernel/Makefile, --inject): a free reference to `setTimeout` anywhere in
+// (kernel/GNUmakefile, --inject): a free reference to `setTimeout` anywhere in
 // the bundle becomes this module's export, which is faster than a global
 // object lookup. They are also on the global object, for code that reads
 // `globalThis.setTimeout` or `window.setTimeout`, and the global object is

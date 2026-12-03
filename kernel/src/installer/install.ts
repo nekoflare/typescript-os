@@ -6,7 +6,7 @@
 // Either way the boot partition (FAT) is /boot, and the root is ext2.
 import { machineInfo } from "jsos:intrinsics";
 import { allDisks, findDisk, formatSize } from "@/block/disk";
-import type { Disk } from "@/block/disk";
+import type { Disk, PartitionInfo } from "@/block/disk";
 import { Files, FsError } from "@/fs/client";
 import { ROOT } from "@/fs/vnode";
 import { openSession } from "@/posix/service";
@@ -207,11 +207,23 @@ async function writeSectors(
   await files.sync();
 }
 
+/** How root= and /etc/fstab name a partition, by its table's kind of ID, where what's on it has none. */
+const partitionSpec = (p: PartitionInfo): string =>
+  `${p.scheme === "gpt" ? "UUID" : "MBRID"}=${p.id.toLowerCase()}`;
+
+/** A FAT volume ID, at random: as mkfs.fat takes it (8 hex digits) and as FATID= names it. */
+function newFatId(): { hex: string; spec: string } {
+  const id = new Uint32Array(1);
+  crypto.getRandomValues(id);
+  const hex = id[0].toString(16).toUpperCase().padStart(8, "0");
+  return { hex, spec: `FATID=${hex.slice(0, 4)}-${hex.slice(4)}` };
+}
+
 /** Waits until the disk's table is read again and its partitions are in /dev: these starts, and identities. */
 async function partitionsThere(
   files: Files,
   disk: Disk,
-  want: { start: number; uuid: string }[],
+  want: { start: number; id: string }[],
 ): Promise<string[]> {
   for (let tries = 0; tries < 100; tries++) {
     const d = findDisk(disk.name);
@@ -221,7 +233,7 @@ async function partitionsThere(
       want.every(
         (w, i) =>
           ps[i].partition?.start === w.start &&
-          ps[i].partition?.uuid.toLowerCase() === w.uuid.toLowerCase(),
+          ps[i].partition?.id.toLowerCase() === w.id.toLowerCase(),
       );
     if (right) {
       const names = ps.map((p) => p.name);
@@ -300,7 +312,7 @@ async function limineConf(files: Files, root: string): Promise<string> {
   } catch (e) {
     if (!(e instanceof FsError)) throw e;
     conf =
-      "timeout: 0\n\n/TSOS\n    protocol: limine\n    path: boot():/jsos.elf\n    cmdline: root=\n";
+      "timeout: 0\n\n/TSOS\n    protocol: limine\n    path: boot():/jsos\n    cmdline: root=\n";
   }
   // (Without what the image's says of its own root.)
   return conf
@@ -339,7 +351,7 @@ export async function install(plan: Plan, p: Progress): Promise<void> {
         : Math.min(disk.sectors - 1, 0xffffffff);
     const rootSectors = Math.floor((last + 1 - rootStart) / align) * align;
     let table: Write[];
-    let want: { start: number; uuid: string }[];
+    let want: { start: number; id: string }[];
     if (fw === "uefi") {
       p.step(
         `Making a GPT on ${disk.name}: an EFI system partition (${BOOT_MIB} MiB) and the root`,
@@ -362,8 +374,8 @@ export async function install(plan: Plan, p: Progress): Promise<void> {
         },
       ]);
       want = [
-        { start: bootStart, uuid: esp },
-        { start: rootStart, uuid: root },
+        { start: bootStart, id: esp },
+        { start: rootStart, id: root },
       ];
     } else {
       p.step(
@@ -382,17 +394,27 @@ export async function install(plan: Plan, p: Progress): Promise<void> {
         { start: rootStart, sectors: rootSectors, type: MBR_LINUX },
       ]);
       want = [
-        { start: bootStart, uuid: `${sig}-01` },
-        { start: rootStart, uuid: `${sig}-02` },
+        { start: bootStart, id: `${sig}-01` },
+        { start: rootStart, id: `${sig}-02` },
       ];
     }
     await writeSectors(files, disk, [...clearing(disk.sectors, ss), ...table]);
     [bootName, rootName] = await partitionsThere(files, disk, want);
-    bootId = want[0].uuid.toLowerCase();
-    rootId = want[1].uuid.toLowerCase();
+    // The filesystems name themselves, by IDs new each time.
+    const fat = newFatId();
+    bootId = fat.spec;
     p.step(`Making a FAT filesystem on ${bootName}`);
     await run(
-      ["mkfs.fat", "-F", "32", "-n", "TSOS_BOOT", `/dev/${bootName}`],
+      [
+        "mkfs.fat",
+        "-F",
+        "32",
+        "-n",
+        "TSOS_BOOT",
+        "-i",
+        fat.hex,
+        `/dev/${bootName}`,
+      ],
       p.output,
     );
   } else {
@@ -400,12 +422,29 @@ export async function install(plan: Plan, p: Progress): Promise<void> {
       throw new InstallError(`${disk.name} has no EFI system partition`);
     bootName = choice.boot;
     rootName = part.name;
-    bootId = findDisk(bootName)!.partition!.uuid.toLowerCase();
-    rootId = part.partition!.uuid.toLowerCase();
+    // The EFI system partition that's there, by its volume's ID.
+    const esp = (await files.devices()).find((d) => d.name === bootName);
+    bootId =
+      esp !== undefined && esp.idKind === "FATID"
+        ? `FATID=${esp.id}`
+        : partitionSpec(findDisk(bootName)!.partition!);
   }
+  const rootUuid = newGuid().toLowerCase();
+  rootId = `UUID=${rootUuid}`;
   p.step(`Making an ext2 filesystem on ${rootName}`);
   await run(
-    ["mke2fs", "-q", "-F", "-t", "ext2", "-L", "TSOS", `/dev/${rootName}`],
+    [
+      "mke2fs",
+      "-q",
+      "-F",
+      "-t",
+      "ext2",
+      "-L",
+      "TSOS",
+      "-U",
+      rootUuid,
+      `/dev/${rootName}`,
+    ],
     p.output,
   );
 
@@ -439,11 +478,11 @@ export async function install(plan: Plan, p: Progress): Promise<void> {
       );
 
       p.step("Configuring the new system");
-      if ((await files.find(`${TARGET}/boot/jsos.elf`)) === null)
+      if ((await files.find(`${TARGET}/boot/jsos`)) === null)
         throw new InstallError("the kernel's package put no kernel on /boot");
       await files.writeFile(
         `${TARGET}/etc/fstab`,
-        `${FSTAB}PARTUUID=${bootId}  /boot   vfat    defaults        0       2\n`,
+        `${FSTAB}${bootId}  /boot   vfat    defaults        0       2\n`,
         { mode: 0o644 },
       );
       await files.writeFile(`${TARGET}/etc/hostname`, `${plan.hostname}\n`, {
@@ -456,7 +495,7 @@ export async function install(plan: Plan, p: Progress): Promise<void> {
       await files.mkdirs(`${TARGET}/boot/limine`, 0o755);
       await files.writeFile(
         `${TARGET}/boot/limine/limine.conf`,
-        await limineConf(files, `PARTUUID=${rootId}`),
+        await limineConf(files, rootId),
         { mode: 0o644 },
       );
 

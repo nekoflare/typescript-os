@@ -1,4 +1,4 @@
-// The npm packages in the kernel, put in by the build (kernel/Makefile,
+// The npm packages in the kernel, put in by the build (kernel/GNUmakefile,
 // tools/packages.mjs, from esbuild's metafile and package-lock.json).
 
 type NpmPackage = {

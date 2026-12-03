@@ -159,7 +159,7 @@ _Noreturn static void exception(frame *f) {
   regs[r] = 0;
   jsos_serial_puts(regs);
   jsos_serial_puts("\n");
-  // Where it was called from (symbolize with llvm-addr2line -f -e build/jsos.elf).
+  // Where it was called from (symbolize with llvm-addr2line -f -e bin-x86_64/jsos).
   uint64_t calls[24];
   int nc = walk_stack(f->rbp, calls, 24);
   char bt[REPORT];

@@ -1,4 +1,5 @@
 // What the filesystem and its clients say to each other.
+import type { IdKind } from "./driver";
 import type { Credentials } from "./vnode";
 
 /** A vnode, as stat() has it: id, ino, dev, mode, nlink, uid, gid, rdev, size, atime, mtime, ctime (milliseconds since 1970), blocks (of 512 bytes). */
@@ -173,8 +174,9 @@ export type DiskInfo = {
   sectorSize: number;
   sectors: number;
   readOnly: boolean;
-  /** A partition's identity, as its table has it ("54534f53-02"), or "". */
-  partUuid: string;
+  /** A partition's ID, of its table's kind (scheme: GPT's GUID, MBR's "54534f53-02"), or "". */
+  partId: string;
+  partScheme: "mbr" | "gpt" | "";
   /** It's in partitions: there's nothing on it by itself. */
   parted: boolean;
   /** What it is, for people. */
@@ -197,7 +199,9 @@ export type Device = {
   type: string | null;
   ownerless: boolean;
   label: string;
-  uuid: string;
+  /** The filesystem's ID, and what kind of one it is (driver.ts). */
+  id: string;
+  idKind: IdKind;
   /** Where it's mounted (null: nowhere). */
   mounted: string | null;
 };

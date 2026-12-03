@@ -1,6 +1,6 @@
 // The RISC-V Linux boot protocol's Image header (Linux's
 // Documentation/arch/riscv/boot-image-header.rst): the Image's first 64
-// bytes (linker-image.ld). The bootloader (OpenSBI, or QEMU's -kernel) loads
+// bytes (linker-scripts/image.lds). The bootloader (OpenSBI, or QEMU's -kernel) loads
 // it and jumps to its first byte in S-mode with the MMU off, the hart's ID
 // in a0 and the device tree's physical address in a1.
 //
@@ -16,7 +16,7 @@ jsos_image_header:
     .option pop
     .long 0                 // code1
     .quad 0x200000          // text_offset: 2 MiB into RAM, as Linux's rv64
-    .quad __image_size      // image_size, .bss included (linker-image.ld)
+    .quad __image_size      // image_size, .bss included (linker-scripts/image.lds)
     .quad 0                 // flags: little-endian
     .long 0x2               // version 0.2
     .long 0                 // res1

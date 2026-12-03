@@ -1,6 +1,7 @@
 // Cuts the kernel into its modules, for jsosc to compile one at a time:
-//   node tools/modules.mjs OUT_DIR ARCH PACKAGES_JSON
-// esbuild bundles build/js/main.js with every module it reaches as an entry
+//   node tools/modules.mjs OUT_DIR ARCH PACKAGES_JSON JS_DIR
+// JS_DIR is what tsc made of src/ (GNUmakefile: obj-ARCH/js). esbuild
+// bundles JS_DIR/main.js with every module it reaches as an entry
 // point too, and code splitting: so each module's code lands in a chunk of
 // its own (an import cycle's modules share one), with esbuild still doing
 // what bundling does (resolving packages, CommonJS interop, the injected
@@ -27,15 +28,16 @@ import esbuild from "esbuild";
 import fs from "fs";
 import path from "path";
 
-const [outDir, arch, packagesFile] = process.argv.slice(2);
-const ENTRY = "build/js/main.js";
+const [outDir, arch, packagesFile, jsDir] = process.argv.slice(2);
+const JS = path.normalize(jsDir) + "/";
+const ENTRY = JS + "main.js";
 
 const options = {
   bundle: true,
   format: "esm",
   platform: "neutral",
   external: ["jsos:intrinsics"],
-  inject: ["build/js/globals.js"],
+  inject: [JS + "globals.js"],
   define: {
     __JSOS_ARCH__: JSON.stringify(arch),
     __JSOS_PACKAGES__: fs.readFileSync(packagesFile, "utf8").trim(),
@@ -43,10 +45,13 @@ const options = {
   },
   mainFields: ["module", "main"],
   preserveSymlinks: true,
-  // The kernel's "@/x" imports (tsconfig.json's paths) are of build/js/x.
-  alias: { "@": "./build/js" },
+  // The kernel's "@/x" imports (tsconfig.json's paths) are of JS_DIR/x.
+  alias: { "@": "./" + JS.slice(0, -1) },
   logLevel: "warning",
 };
+
+/** A string as it reads in a regular expression. */
+const escape = (s) => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
 
 const WORKER =
   /new\s+Worker\s*\(\s*new\s+URL\s*\(\s*(["'])([^"'\n]+)\1\s*,\s*import\.meta\.url\s*\)/g;
@@ -67,7 +72,7 @@ function workerFile(file, spec) {
 const workers = {
   name: "workers",
   setup(build) {
-    build.onLoad({ filter: /build\/js\/.*\.js$/ }, (args) => {
+    build.onLoad({ filter: new RegExp(`${escape(JS)}.*\\.js$`) }, (args) => {
       const text = fs.readFileSync(args.path, "utf8");
       const file = path.relative(".", args.path);
       let contents = text.replace(
@@ -76,7 +81,7 @@ const workers = {
           `new Worker(${JSON.stringify(idOf(workerFile(file, spec)))}`,
       );
       if (file !== ENTRY && entries.includes(file)) {
-        let rel = path.relative(path.dirname(file), "build/js/globals.js");
+        let rel = path.relative(path.dirname(file), JS + "globals.js");
         if (!rel.startsWith(".")) rel = "./" + rel;
         // (On the first line, which keeps the lines tsc's source map has.)
         contents = `import ${JSON.stringify(rel)}; ` + contents;
@@ -102,7 +107,7 @@ for (;;) {
   inputs = Object.keys(probe.metafile.inputs).filter((f) => !f.startsWith("<"));
   const found = new Set();
   for (const f of inputs) {
-    if (!f.startsWith("build/js/")) continue;
+    if (!f.startsWith(JS)) continue;
     for (const m of fs.readFileSync(f, "utf8").matchAll(WORKER))
       found.add(workerFile(f, m[2]));
   }
@@ -123,10 +128,10 @@ const split = await esbuild.build({
   metafile: true,
 });
 
-/** "build/js/shell/ui.js" -> "shell/ui", "node_modules/react/index.js" -> "npm/react/index" */
+/** "JS_DIR/shell/ui.js" -> "shell/ui", "node_modules/react/index.js" -> "npm/react/index" */
 function idOf(input) {
   const noExt = input.replace(/\.[cm]?js$/, "");
-  if (noExt.startsWith("build/js/")) return noExt.slice("build/js/".length);
+  if (noExt.startsWith(JS)) return noExt.slice(JS.length);
   const i = noExt.lastIndexOf("node_modules/");
   if (i >= 0) return "npm/" + noExt.slice(i + "node_modules/".length);
   return "other/" + noExt.replace(/^(\.\.\/)+/, "");

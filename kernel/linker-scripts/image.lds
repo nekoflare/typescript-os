@@ -1,10 +1,10 @@
 /* The Linux boot protocol's Image (aarch64, riscv64, loongarch64;
-   kernel/Makefile `make image`): the bootloader loads the flat file
+   kernel/GNUmakefile's `make image`): the bootloader loads the flat file
    (objcopy -O binary) anywhere suitably aligned (loongarch64's: where its
    header says), with the MMU off, and jumps to its first byte, the
    header's branch (platform/ARCH/image.S; loongarch64's says where its
-   entry is). The same sections as linker.ld
-   (sections.ld), linked at the same higher-half address: the entry runs
+   entry is). The same sections as ARCH.lds
+   (sections.lds), linked at the same higher-half address: the entry runs
    position-independently until it has mapped the kernel there. */
 ENTRY(jsos_image_header)
 
@@ -24,9 +24,9 @@ SECTIONS
     /* First: the header is the Image's first 64 bytes. */
     .image_header : { KEEP(*(.image_header)) } :text
 
-    INCLUDE sections.ld
+    INCLUDE linker-scripts/sections.lds
 
-    INCLUDE boot-area.ld
+    INCLUDE linker-scripts/boot-area.lds
 
     /* The header's image_size: what the bootloader must leave free, the
        zeroed .bss included. */

@@ -2,6 +2,7 @@
 // clock, boot options from QEMU's fw_cfg ports, and the CPU's brand string.
 #include <stddef.h>
 #include <stdint.h>
+#include <memory.h>
 #include "../../../runtime/src/jsstring.h"
 #include "../../../runtime/src/object.h"
 #include "../../../runtime/src/platform.h"
@@ -54,8 +55,8 @@ double jsos_arch_rtc_ms(void) {
   for (int tries = 0; tries < 10; tries++) {
     while (cmos(0x0A) & 0x80) {}  // update in progress
     for (int i = 0; i < 7; i++) r[i] = cmos(regs[i]);
-    if (tries && __builtin_memcmp(r, prev, 7) == 0) break;
-    __builtin_memcpy(prev, r, 7);
+    if (tries && memcmp(r, prev, 7) == 0) break;
+    memcpy(prev, r, 7);
   }
   uint8_t b = cmos(0x0B);
   int pm = !(b & 0x02) && (r[2] & 0x80);
@@ -108,7 +109,7 @@ static int read_file(const char *want, uint8_t *buf, uint32_t max) {
     inb(FW_CFG_DATA), inb(FW_CFG_DATA);  // reserved
     char name[56];
     for (int k = 0; k < 56; k++) name[k] = (char)inb(FW_CFG_DATA);
-    if (__builtin_memcmp(name, want, len + 1) != 0) continue;
+    if (memcmp(name, want, len + 1) != 0) continue;
     if (size > max) size = max;
     outw(FW_CFG_SELECTOR, select);
     for (uint32_t k = 0; k < size; k++) buf[k] = inb(FW_CFG_DATA);
@@ -185,7 +186,7 @@ void jsos_arch_cpu_name(char *buf, size_t size) {
   if (r[0] >= 0x80000004) {
     for (uint32_t i = 0; i < 3; i++) {
       cpuid(0x80000002 + i, 0, r);
-      __builtin_memcpy(brand + 16 * i, r, 16);
+      memcpy(brand + 16 * i, r, 16);
     }
   }
   size_t n = 0;

@@ -84,31 +84,42 @@ export async function listDevices(): Promise<Omit<Device, "mounted">[]> {
         type: c?.type ?? null,
         ownerless: c?.ownerless ?? false,
         label: c?.label ?? "",
-        uuid: c?.uuid ?? "",
+        id: c?.id ?? "",
+        idKind: c?.idKind ?? "",
       };
     }),
   );
 }
-/** The disk that `root=` names: /dev/sda2, PARTUUID=54534f53-02, UUID=... or LABEL=...; its name, and what's on it. */
+/**
+ * The disk that `root=` names: /dev/sda2, UUID= (a GPT partition's GUID or a
+ * filesystem's UUID: unique either way), MBRID=54534f53-02 (an MBR's
+ * partition), FATID=5453-4F53 (a FAT volume) or LABEL=; its name, and what's
+ * on it.
+ */
 export async function findDisk(
   spec: string,
 ): Promise<{ name: string; type: string } | null> {
-  const [, kind, value] = /^(PARTUUID|UUID|LABEL)=(.*)$/.exec(spec) ?? [
+  const [, kind, value] = /^(UUID|MBRID|FATID|LABEL)=(.*)$/.exec(spec) ?? [
     "",
     "name",
     spec.replace(/^\/dev\//, ""),
   ];
+  const same = (a: string): boolean => a.toLowerCase() === value.toLowerCase();
   for (const d of disks.values()) {
     if (
       d.parted ||
       (kind === "name" && d.name !== value) ||
-      (kind === "PARTUUID" && d.partUuid.toLowerCase() !== value.toLowerCase())
+      (kind === "MBRID" && (d.partScheme !== "mbr" || !same(d.partId)))
     )
       continue;
     const c = await contents(d);
+    // (A GPT partition by its GUID, whatever's on it.)
+    const partition =
+      kind === "UUID" && d.partScheme === "gpt" && same(d.partId);
     if (
       c === null ||
-      (kind === "UUID" && c.uuid.toLowerCase() !== value.toLowerCase()) ||
+      (kind === "UUID" && !partition && !(c.idKind === "UUID" && same(c.id))) ||
+      (kind === "FATID" && !(c.idKind === "FATID" && same(c.id))) ||
       (kind === "LABEL" && c.label !== value)
     )
       continue;

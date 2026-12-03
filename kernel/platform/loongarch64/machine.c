@@ -4,6 +4,7 @@
 // options are fw_cfg's (fw_cfg.c).
 #include <stddef.h>
 #include <stdint.h>
+#include <memory.h>
 #include "../../../runtime/src/platform.h"
 #include "../arch.h"
 #include "../fdt.h"
@@ -27,8 +28,8 @@ static void append(char *buf, size_t size, size_t *n, const char *s, size_t max)
 void jsos_arch_cpu_name(char *buf, size_t size) {
   uint64_t vendor = iocsr_read64(IOCSR_VENDOR), model = iocsr_read64(IOCSR_CPUNAME);
   char v[9], m[9];
-  __builtin_memcpy(v, &vendor, 8);
-  __builtin_memcpy(m, &model, 8);
+  memcpy(v, &vendor, 8);
+  memcpy(m, &model, 8);
   v[8] = m[8] = 0;
   size_t n = 0;
   buf[0] = 0;
