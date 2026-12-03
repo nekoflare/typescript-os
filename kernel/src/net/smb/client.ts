@@ -32,6 +32,8 @@ import {
   DISPOSITION_CREATE,
   DISPOSITION_OPEN,
   FIND_BOTH_DIRECTORY_INFO,
+  FIND_STANDARD,
+  FS_ALLOCATION,
   FIND_CLOSE_AT_END,
   FIND_CONTINUE,
   FLAGS2_IS_LONG_NAME,
@@ -75,6 +77,10 @@ import {
   SMB_NEGOTIATE,
   SMB_NONE,
   SMB_NT_CREATE_ANDX,
+  SMB_OPEN_ANDX,
+  SMB_QUERY_INFORMATION,
+  SMB_SET_INFORMATION,
+  SMB_WRITE,
   SMB_READ_ANDX,
   SMB_RENAME,
   SMB_SESSION_SETUP_ANDX,
@@ -101,20 +107,30 @@ import {
   bytesAt,
   closeRequest,
   encodeName,
-  fidOnly,
+  fromDosError,
   fromFileTime,
+  fromUtime,
   message,
   nbtLength,
   nbtPacket,
   negotiateResponse,
   ntCreateRequest,
   ntCreateResponse,
+  OPEN_CREATE,
+  OPEN_EXISTS_OPEN,
+  OPEN_READ,
+  OPEN_READ_WRITE,
+  openAndxRequest,
+  openAndxResponse,
   params,
+  queryInformationResponse,
+  setInformationRequest,
   readRequest,
   readResponse,
   sessionSetupRequest,
   smbHeader,
   toFileTime,
+  toUtime,
   transRequest,
   transResponse,
   treeConnectRequest,
@@ -324,6 +340,9 @@ export class Session {
     const header = smbHeader.fromBuffer(raw);
     if (header.protocol !== SMB_MAGIC || !(header.flags & FLAGS_REPLY))
       throw new WireError("not an SMB answer");
+    // (A server that doesn't speak NT's statuses, Windows 95's, says DOS's errors: they're made NT's here.)
+    if (!(header.flags2 & FLAGS2_NT_STATUS))
+      header.status = fromDosError(header.status);
     const p = this.pending.get(header.mid);
     // (What nobody waits for, an oplock break or an answer too late, is ignored.)
     if (p === undefined) return;
@@ -383,6 +402,10 @@ export class Session {
       this.pending.set(mid, { resolve, reject, timer });
       this.stream!.write(nbtPacket(NBT_MESSAGE, msg));
     });
+  }
+  /** The server has NT's commands (NT_CREATE_ANDX, the NT levels of TRANSACTION2): Windows 95's hasn't, and gets LANMAN's. */
+  get nt(): boolean {
+    return (this.capabilities & CAP_NT_SMBS) !== 0;
   }
   /** Strings are UTF-16 (the server said it can). */
   get unicode(): boolean {
@@ -774,6 +797,7 @@ export class Tree {
   /** What's in a directory (`\a\b`; the root is ""). */
   async list(dir: string): Promise<Info[]> {
     const s = await this.ready();
+    if (!s.nt) return this.listLanman(dir);
     const out: Info[] = [];
     const pattern = `${dir}\\*`;
     let r = await this.trans2(
@@ -860,9 +884,122 @@ export class Tree {
     }
   }
 
+  /** A listing at LANMAN's level (SMB_INFO_STANDARD), of servers without NT's. */
+  private async listLanman(dir: string): Promise<Info[]> {
+    const out: Info[] = [];
+    let r = await this.trans2(
+      TRANS2_FIND_FIRST2,
+      (x) =>
+        new Out(0, x.unicode)
+          .u16(SEARCH_ALL)
+          .u16(512)
+          .u16(FIND_CLOSE_AT_END)
+          .u16(FIND_STANDARD)
+          .u32(0)
+          .str(`${dir}\\*`)
+          .done(),
+      new Uint8Array(0),
+      10,
+      0xffff,
+      [STATUS_NO_SUCH_FILE, STATUS_NO_MORE_FILES],
+    );
+    if (r.status === STATUS_NO_SUCH_FILE || r.status === STATUS_NO_MORE_FILES)
+      return out;
+    let p = new In(r.parameters);
+    const sid = p.u16();
+    let count = p.u16();
+    let end = p.u16() !== 0;
+    for (;;) {
+      const unicode = (await this.ready()).unicode;
+      const d = new In(r.data, 0, unicode);
+      let last = "";
+      for (let i = 0; i < count; i++) {
+        d.skip(4);
+        const atime = fromDosDateTime(d.u16(), d.u16());
+        const mtime = fromDosDateTime(d.u16(), d.u16());
+        const size = d.u32();
+        d.skip(4);
+        const attributes = d.u16();
+        const length = d.u8();
+        const name = d.fixed(length, unicode);
+        d.skip(Math.min(d.left, unicode ? 2 : 1));
+        last = name;
+        if (name !== "." && name !== "..")
+          out.push({
+            name,
+            size,
+            mtime,
+            atime,
+            ctime: mtime,
+            attributes,
+            directory: (attributes & ATTR_DIRECTORY) !== 0,
+          });
+        if (out.length > LISTING_MAX)
+          throw new SmbError("The directory has too many entries");
+      }
+      if (end || count === 0) return out;
+      r = await this.trans2(
+        TRANS2_FIND_NEXT2,
+        (x) =>
+          new Out(0, x.unicode)
+            .u16(sid)
+            .u16(512)
+            .u16(FIND_STANDARD)
+            .u32(0)
+            .u16(FIND_CLOSE_AT_END | FIND_CONTINUE)
+            .str(last)
+            .done(),
+        new Uint8Array(0),
+        8,
+        0xffff,
+        [STATUS_NO_MORE_FILES],
+      );
+      if (r.status === STATUS_NO_MORE_FILES) return out;
+      p = new In(r.parameters);
+      count = p.u16();
+      end = p.u16() !== 0;
+      if (count === 0 && !end) {
+        await this.call(SMB_FIND_CLOSE2, words16(sid)).catch(() => {});
+        return out;
+      }
+    }
+  }
+
   /** What's at a path (`\a\b`; the root is ""). */
   async stat(path: string): Promise<Info> {
     const s = await this.ready();
+    if (!s.nt) {
+      // (QUERY_INFORMATION, which every server has; the root's a directory, of no time.)
+      const name = path.slice(path.lastIndexOf("\\") + 1);
+      if (path === "" || path === "\\")
+        return {
+          name,
+          size: 0,
+          mtime: 0,
+          atime: 0,
+          ctime: 0,
+          attributes: ATTR_DIRECTORY,
+          directory: true,
+        };
+      const r = await this.call(
+        SMB_QUERY_INFORMATION,
+        new Uint8Array(0),
+        (x, at) => new Out(at, x.unicode).u8(4).str(path).done(),
+      );
+      if (r.words.length < 20)
+        throw new SmbError("The server's answer was wrong");
+      const q = queryInformationResponse.fromBuffer(r.words);
+      const mtime = fromUtime(q.written) ?? 0;
+      return {
+        name,
+        size: q.size,
+        mtime,
+        atime: mtime,
+        ctime: mtime,
+        attributes: q.attributes,
+        directory: (q.attributes & ATTR_DIRECTORY) !== 0,
+      };
+    }
     const r = await this.trans2(
       TRANS2_QUERY_PATH_INFORMATION,
       (x) =>
@@ -914,6 +1051,7 @@ export class Tree {
         ? ACCESS_WRITE_DATA | ACCESS_APPEND_DATA | ACCESS_WRITE_ATTRIBUTES
         : 0);
     const name = path.replace(/^\\/, "");
+    if (!s.nt && !how.directory) return this.openLanman(name, how, generation);
     const words = ntCreateRequest.toBuffer({
       andxCommand: SMB_NONE,
       andxReserved: 0,
@@ -953,6 +1091,48 @@ export class Tree {
       directory: c.directory !== 0,
     };
     return { fid: c.fid, generation, info };
+  }
+  /** OPEN_ANDX, for servers without NT_CREATE_ANDX: a file, to read or to write too, made if asked to and not there (and then not opened if it was). */
+  private async openLanman(
+    name: string,
+    how: { write: boolean; create?: boolean },
+    generation: number,
+  ): Promise<{ fid: number; generation: number; info: Info }> {
+    const words = openAndxRequest.toBuffer({
+      andxCommand: SMB_NONE,
+      andxReserved: 0,
+      andxOffset: 0,
+      flags: 0,
+      // (Sharing: deny none.)
+      accessMode: (how.write ? OPEN_READ_WRITE : OPEN_READ) | 0x40,
+      searchAttributes: SEARCH_ALL & ~ATTR_DIRECTORY,
+      fileAttributes: 0,
+      creationTime: 0,
+      openFunction: how.create ? OPEN_CREATE : OPEN_EXISTS_OPEN,
+      allocation: 0,
+      timeout: 0,
+      reserved: 0,
+    });
+    const r = await this.call(SMB_OPEN_ANDX, words, (x, at) =>
+      new Out(at, x.unicode).str(name).done(),
+    );
+    if (r.words.length < 30)
+      throw new SmbError("The server's answer was wrong");
+    const o = openAndxResponse.fromBuffer(r.words);
+    const mtime = fromUtime(o.written) ?? 0;
+    return {
+      fid: o.fid,
+      generation,
+      info: {
+        name: name.slice(name.lastIndexOf("\\") + 1),
+        size: o.size,
+        mtime,
+        atime: mtime,
+        ctime: mtime,
+        attributes: o.attributes,
+        directory: false,
+      },
+    };
   }
   async closeFile(fid: number, generation: number): Promise<void> {
     if (
@@ -1092,6 +1272,18 @@ export class Tree {
     const s = await this.ready();
     if (generation !== this.generation)
       throw new SmbError("The file was closed");
+    if (!s.nt) {
+      // (Core's WRITE of nothing makes a file end where it says.)
+      if (size > 0xffffffff)
+        throw new SmbError("The file is too large for the server");
+      await s.call(
+        SMB_WRITE,
+        this.tid,
+        new Out().u16(fid).u16(0).u32(size).u16(0).done(),
+        new Uint8Array([1, 0, 0]),
+      );
+      return;
+    }
     await s.transact(
       this.tid,
       [TRANS2_SET_FILE_INFORMATION],
@@ -1110,6 +1302,25 @@ export class Tree {
     readOnly: boolean | null,
     directory: boolean,
   ): Promise<void> {
+    const s = await this.ready();
+    if (!s.nt) {
+      // (SET_INFORMATION: attributes as they are unless they change; no time of access.)
+      let attributes: number;
+      if (readOnly !== null)
+        attributes =
+          (readOnly ? ATTR_READONLY : 0) | (directory ? ATTR_DIRECTORY : 0);
+      else attributes = (await this.stat(path)).attributes;
+      await this.call(
+        SMB_SET_INFORMATION,
+        setInformationRequest.toBuffer({
+          attributes: attributes & ~ATTR_DIRECTORY & 0xffff,
+          written: mtime === null ? 0 : toUtime(mtime),
+          reserved: new Uint8Array(10),
+        }),
+        (x, at) => new Out(at, x.unicode).u8(4).str(path).done(),
+      );
+      return;
+    }
     let attributes = 0;
     if (readOnly !== null)
       attributes =
@@ -1132,6 +1343,22 @@ export class Tree {
   }
   /** How big the share is, and how much of it is free, in bytes. */
   async space(): Promise<{ total: number; free: number }> {
+    if (!(await this.ready()).nt) {
+      const r = await this.trans2(
+        TRANS2_QUERY_FS_INFORMATION,
+        () => words16(FS_ALLOCATION),
+        new Uint8Array(0),
+        0,
+        64,
+      );
+      const d = new In(r.data);
+      d.skip(4);
+      const sectors = d.u32();
+      const units = d.u32();
+      const available = d.u32();
+      const unit = sectors * d.u16();
+      return { total: units * unit, free: available * unit };
+    }
     const r = await this.trans2(
       TRANS2_QUERY_FS_INFORMATION,
       () => words16(FS_SIZE_INFO),
@@ -1185,4 +1412,17 @@ export function describe(status: number): string {
     default:
       return `The server said 0x${(status >>> 0).toString(16).padStart(8, "0")}`;
   }
+}
+
+/** A DOS date and time (as SMB_INFO_STANDARD has them; UTC, as our server says them) in milliseconds since 1970 (0: none). */
+function fromDosDateTime(date: number, time: number): number {
+  if (date === 0) return 0;
+  return Date.UTC(
+    1980 + (date >> 9),
+    ((date >> 5) & 15) - 1,
+    date & 31,
+    time >> 11,
+    (time >> 5) & 63,
+    (time & 31) * 2,
+  );
 }

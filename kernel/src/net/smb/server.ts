@@ -60,6 +60,9 @@ import {
   FIND_CLOSE_AT_END,
   FIND_CONTINUE,
   FIND_DIRECTORY_INFO,
+  FIND_EA_SIZE,
+  FIND_RESUME_KEYS,
+  FIND_STANDARD,
   FIND_FULL_DIRECTORY_INFO,
   FIND_ID_BOTH_DIRECTORY_INFO,
   FIND_ID_FULL_DIRECTORY_INFO,
@@ -143,6 +146,7 @@ import {
   SMB_NONE,
   SMB_NT_CANCEL,
   SMB_NT_CREATE_ANDX,
+  SMB_OPEN_ANDX,
   SMB_QUERY_INFORMATION,
   SMB_READ_ANDX,
   SMB_RENAME,
@@ -207,6 +211,15 @@ import {
   negotiateResponse,
   ntCreateRequest,
   ntCreateResponse,
+  openAndxRequest,
+  openAndxResponse,
+  OPEN_CREATE,
+  OPEN_EXECUTE,
+  OPEN_EXISTS_FAIL,
+  OPEN_EXISTS_TRUNCATE,
+  OPEN_IF_EXISTS,
+  OPEN_READ_WRITE,
+  OPEN_WRITE,
   params,
   queryInformationResponse,
   readRequest,
@@ -216,6 +229,7 @@ import {
   setInformationRequest,
   smbHeader,
   toFileTime,
+  toDosError,
   toUtime,
   transRequest,
   transResponse,
@@ -507,14 +521,16 @@ class Connection {
     if (h.command === SMB_NT_CANCEL) return;
     const replies = await this.chain(h, body);
     if (replies === null) return;
+    // (Clients that don't ask for NT's statuses, Windows 95's, get DOS's errors.)
+    const nt = (h.flags2 & FLAGS2_NT_STATUS) !== 0;
     const out: SmbHeader = {
       ...h,
       flags: (h.flags | FLAGS_REPLY) & 0xff,
       flags2:
         (h.flags2 & (FLAGS2_UNICODE | FLAGS2_IS_LONG_NAME)) |
-        FLAGS2_NT_STATUS |
+        (nt ? FLAGS2_NT_STATUS : 0) |
         FLAGS2_LONG_NAMES,
-      status: replies.status >>> 0,
+      status: nt ? replies.status >>> 0 : toDosError(replies.status),
       tid: replies.tid,
       uid: replies.uid,
     };
@@ -658,6 +674,8 @@ class Connection {
     switch (command) {
       case SMB_NT_CREATE_ANDX:
         return this.create(tree, b, ctx.unicode);
+      case SMB_OPEN_ANDX:
+        return this.openAndx(tree, b, ctx.unicode);
       case SMB_READ_ANDX:
         return this.read(b);
       case SMB_WRITE_ANDX:
@@ -1043,6 +1061,80 @@ class Connection {
       directory: isDir(stat) ? 1 : 0,
     });
     return ok(words);
+  }
+  /** OPEN_ANDX, LANMAN's open (Windows 95's): files only, as DOS opened them. */
+  private async openAndx(
+    tree: Tree,
+    b: Block,
+    unicode: boolean,
+  ): Promise<Reply> {
+    if (b.words.length < 30) return refuse(STATUS_INVALID_SMB);
+    const r = params(openAndxRequest, b.words);
+    const name = new In(b.bytes, b.bytesAt, unicode).str();
+    if (this.opened.size >= FILES_MAX)
+      return refuse(STATUS_TOO_MANY_OPENED_FILES);
+    const access = r.accessMode & 7;
+    if (access > OPEN_EXECUTE) return refuse(STATUS_INVALID_PARAMETER);
+    const wantsWrite = access === OPEN_WRITE || access === OPEN_READ_WRITE;
+    const ifExists = r.openFunction & OPEN_IF_EXISTS;
+    const canWrite = !tree.share!.readOnly;
+    const p = await this.resolve(tree, name, false);
+    let stat = p.stat;
+    let action: number;
+    if (stat !== null) {
+      if (ifExists === OPEN_EXISTS_FAIL)
+        return refuse(STATUS_OBJECT_NAME_COLLISION);
+      if (isDir(stat)) return refuse(STATUS_FILE_IS_A_DIRECTORY);
+      if (wantsWrite || ifExists === OPEN_EXISTS_TRUNCATE) {
+        if (!canWrite || !(await this.files.access(p.host, 2)))
+          return refuse(STATUS_ACCESS_DENIED);
+      }
+      if (ifExists === OPEN_EXISTS_TRUNCATE) {
+        await this.files.truncate(p.host, 0);
+        stat = await this.files.stat(p.host);
+        action = 3;
+      } else action = 1;
+    } else {
+      if (!(r.openFunction & OPEN_CREATE))
+        return refuse(
+          p.name === ""
+            ? STATUS_OBJECT_PATH_NOT_FOUND
+            : STATUS_OBJECT_NAME_NOT_FOUND,
+        );
+      if (!canWrite) return refuse(STATUS_ACCESS_DENIED);
+      await this.files.writeFile(p.host, new Uint8Array(0), {
+        exclusive: true,
+        mode: r.fileAttributes & ATTR_READONLY ? 0o444 : 0o644,
+      });
+      stat = await this.files.stat(p.host);
+      action = 2;
+    }
+    const fid = this.fid();
+    this.opened.set(fid, {
+      path: p.host,
+      tree,
+      directory: false,
+      write: canWrite && wantsWrite,
+      deleteOnClose: false,
+      name: p.name,
+    });
+    return ok(
+      openAndxResponse.toBuffer({
+        andxCommand: SMB_NONE,
+        andxReserved: 0,
+        andxOffset: 0,
+        fid,
+        attributes: attributesOf(p.name, stat),
+        written: toUtime(stat.mtime),
+        size: Math.min(stat.size, 0xffffffff),
+        access,
+        resourceType: 0,
+        pipeState: 0,
+        action,
+        serverFid: 0,
+        reserved: 0,
+      }),
+    );
   }
   private fid(): number {
     for (;;) {
@@ -1487,6 +1579,7 @@ class Connection {
       level,
       this.room(t, 12),
       unicode,
+      flags,
     );
     search.pos = n;
     const end = search.pos >= entries.length;
@@ -1529,6 +1622,7 @@ class Connection {
       level,
       this.room(t, 8),
       unicode,
+      flags,
     );
     search.pos += n;
     const end = search.pos >= search.entries.length;
@@ -1559,7 +1653,10 @@ class Connection {
     level: number,
     room: number,
     unicode: boolean,
+    flags: number,
   ): { data: Uint8Array; n: number; lastAt: number } {
+    if (level === FIND_STANDARD || level === FIND_EA_SIZE)
+      return this.lanmanEntries(search, count, level, room, unicode, flags);
     const parts: Uint8Array[] = [];
     let length = 0;
     let lastAt = 0;
@@ -1601,6 +1698,45 @@ class Connection {
         : lastAt +
           this.entry(search.entries[search.pos + n - 1], level, unicode).length;
     return { data: data.subarray(0, last), n, lastAt };
+  }
+  /** LANMAN's entries: one after the other (a resume key first, if asked for), no offsets, no padding. */
+  private lanmanEntries(
+    search: Search,
+    count: number,
+    level: number,
+    room: number,
+    unicode: boolean,
+    flags: number,
+  ): { data: Uint8Array; n: number; lastAt: number } {
+    const o = new Out(0, unicode);
+    let lastAt = 0;
+    let n = 0;
+    for (
+      let i = search.pos;
+      i < search.entries.length && n < Math.max(1, count);
+      i++
+    ) {
+      const { name, stat: s } = search.entries[i];
+      const nameBytes = new Out(0, unicode).raw(name).done();
+      if (nameBytes.length > 255) continue;
+      const e = new Out(0, unicode);
+      if (flags & FIND_RESUME_KEYS) e.u32(i + 1);
+      e.bytes(dosDateTime(s.ctime))
+        .bytes(dosDateTime(s.atime))
+        .bytes(dosDateTime(s.mtime))
+        .u32(isDir(s) ? 0 : Math.min(s.size, 0xffffffff))
+        .u32(Math.min(allocation(s), 0xffffffff))
+        .u16(attributesOf(name, s));
+      if (level === FIND_EA_SIZE) e.u32(0);
+      e.u8(nameBytes.length)
+        .bytes(nameBytes)
+        .zeros(unicode ? 2 : 1);
+      if (o.length + e.length > room) break;
+      lastAt = o.length;
+      o.bytes(e.done());
+      n++;
+    }
+    return { data: o.done(), n, lastAt };
   }
   private entry(
     e: { name: string; stat: Stat },
@@ -1877,6 +2013,7 @@ const WRITE_BITS =
   GENERIC_WRITE |
   GENERIC_ALL;
 const ANDX = new Set([
+  SMB_OPEN_ANDX,
   SMB_SESSION_SETUP_ANDX,
   SMB_TREE_CONNECT_ANDX,
   SMB_LOGOFF_ANDX,
@@ -1886,6 +2023,8 @@ const ANDX = new Set([
   SMB_LOCKING_ANDX,
 ]);
 const FIND_LEVELS = new Set([
+  FIND_STANDARD,
+  FIND_EA_SIZE,
   FIND_DIRECTORY_INFO,
   FIND_FULL_DIRECTORY_INFO,
   FIND_NAMES_INFO,

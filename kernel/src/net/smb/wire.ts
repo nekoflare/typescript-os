@@ -222,6 +222,7 @@ export const SMB_DELETE = 0x06;
 export const SMB_RENAME = 0x07;
 export const SMB_QUERY_INFORMATION = 0x08;
 export const SMB_SET_INFORMATION = 0x09;
+export const SMB_WRITE = 0x0b;
 export const SMB_CHECK_DIRECTORY = 0x10;
 export const SMB_LOCKING_ANDX = 0x24;
 export const SMB_TRANSACTION = 0x25;
@@ -281,6 +282,9 @@ export const FIND_RESUME_KEYS = 4;
 export const FIND_CONTINUE = 8;
 
 /** Information levels: of a directory's entries, of a file, and of a filesystem. Those over 1000 are NT's own ("pass-through"). */
+/** LANMAN 2.0's levels (Windows 95's): entries one after the other, with no offsets, DOS's dates and times. */
+export const FIND_STANDARD = 1;
+export const FIND_EA_SIZE = 2;
 export const FIND_DIRECTORY_INFO = 0x101;
 export const FIND_FULL_DIRECTORY_INFO = 0x102;
 export const FIND_NAMES_INFO = 0x103;
@@ -420,6 +424,69 @@ export const STATUS_SMB_BAD_UID = 0x005b0002;
 export const STATUS_SMB_BAD_TID = 0x00050002;
 export const STATUS_INVALID_SMB = 0x00010002;
 
+/**
+ * DOS's error classes and codes, which clients that don't ask for NT's statuses
+ * (Windows 95's, without FLAGS2_NT_STATUS) get, and servers that don't speak them
+ * (Windows 95's) say: the class in the status's low byte, the code in its high word.
+ */
+export const ERRDOS = 1;
+export const ERRSRV = 2;
+export const ERRHRD = 3;
+const DOS_ERRORS: [number, number, number][] = [
+  // [NT status, class, code]
+  [STATUS_NO_SUCH_FILE, ERRDOS, 2],
+  [STATUS_OBJECT_NAME_NOT_FOUND, ERRDOS, 2],
+  [STATUS_OBJECT_PATH_NOT_FOUND, ERRDOS, 3],
+  [STATUS_NOT_A_DIRECTORY, ERRDOS, 3],
+  [STATUS_TOO_MANY_OPENED_FILES, ERRDOS, 4],
+  [STATUS_ACCESS_DENIED, ERRDOS, 5],
+  [STATUS_FILE_IS_A_DIRECTORY, ERRDOS, 5],
+  [STATUS_CANNOT_DELETE, ERRDOS, 5],
+  [STATUS_DELETE_PENDING, ERRDOS, 5],
+  [STATUS_INVALID_HANDLE, ERRDOS, 6],
+  [STATUS_FILE_CLOSED, ERRDOS, 6],
+  [STATUS_INSUFFICIENT_RESOURCES, ERRDOS, 8],
+  [STATUS_NOT_SAME_DEVICE, ERRDOS, 17],
+  [STATUS_NO_MORE_FILES, ERRDOS, 18],
+  [STATUS_SHARING_VIOLATION, ERRDOS, 32],
+  [STATUS_NOT_IMPLEMENTED, ERRDOS, 1],
+  [STATUS_INVALID_DEVICE_REQUEST, ERRDOS, 1],
+  [STATUS_END_OF_FILE, ERRDOS, 38],
+  [STATUS_OBJECT_NAME_COLLISION, ERRDOS, 80],
+  [STATUS_INVALID_PARAMETER, ERRDOS, 87],
+  [STATUS_OBJECT_NAME_INVALID, ERRDOS, 123],
+  [STATUS_OBJECT_PATH_SYNTAX_BAD, ERRDOS, 123],
+  [STATUS_NAME_TOO_LONG, ERRDOS, 123],
+  [STATUS_INVALID_INFO_CLASS, ERRDOS, 124],
+  [STATUS_DIRECTORY_NOT_EMPTY, ERRDOS, 145],
+  [STATUS_BUFFER_OVERFLOW, ERRDOS, 234],
+  [STATUS_LOGON_FAILURE, ERRSRV, 2],
+  [STATUS_BAD_NETWORK_NAME, ERRSRV, 6],
+  [STATUS_NETWORK_NAME_DELETED, ERRSRV, 6],
+  [STATUS_NOT_SUPPORTED, ERRSRV, 0xffff],
+  [STATUS_MEDIA_WRITE_PROTECTED, ERRHRD, 19],
+  [STATUS_DISK_FULL, ERRHRD, 39],
+  [STATUS_FILE_TOO_LARGE, ERRHRD, 39],
+  [STATUS_IO_DEVICE_ERROR, ERRHRD, 31],
+];
+const dos = (cls: number, code: number): number => (cls | (code << 16)) >>> 0;
+/** An NT status as DOS has it (SMB's own errors, already DOS's, as they are). */
+export function toDosError(status: number): number {
+  status >>>= 0;
+  if (!(status & 0xc0000000)) return status;
+  for (const [nt, cls, code] of DOS_ERRORS)
+    if (nt === status) return dos(cls, code);
+  return dos(ERRHRD, 31);
+}
+/** A DOS error as an NT status (the first that says it), or as it is (SMB's own) if none does. */
+export function fromDosError(error: number): number {
+  error >>>= 0;
+  if (error === 0) return 0;
+  for (const [nt, cls, code] of DOS_ERRORS)
+    if (dos(cls, code) === error) return nt;
+  return error;
+}
+
 // ---------------------------------------------------------------- times
 
 /** Milliseconds between 1601 (FILETIME's start) and 1970. */
@@ -523,6 +590,43 @@ export const ntCreateResponse = new r.Struct({
   pipeState: r.uint16le,
   directory: r.uint8,
 });
+
+/** OPEN_ANDX (LANMAN 1.0's open, which Windows 95 uses): access and sharing (accessMode), what's done if it's there or not (openFunction). */
+export const openAndxRequest = new r.Struct({
+  ...andx,
+  flags: r.uint16le,
+  accessMode: r.uint16le,
+  searchAttributes: r.uint16le,
+  fileAttributes: r.uint16le,
+  creationTime: r.uint32le,
+  openFunction: r.uint16le,
+  allocation: r.uint32le,
+  timeout: r.uint32le,
+  reserved: r.uint32le,
+});
+export const openAndxResponse = new r.Struct({
+  ...andx,
+  fid: r.uint16le,
+  attributes: r.uint16le,
+  written: r.uint32le,
+  size: r.uint32le,
+  access: r.uint16le,
+  resourceType: r.uint16le,
+  pipeState: r.uint16le,
+  action: r.uint16le,
+  serverFid: r.uint32le,
+  reserved: r.uint16le,
+});
+/** accessMode's access (reading, writing, both, running); openFunction's: what's done to a file that's there (fail, open, truncate), and whether one that isn't is made. */
+export const OPEN_READ = 0;
+export const OPEN_WRITE = 1;
+export const OPEN_READ_WRITE = 2;
+export const OPEN_EXECUTE = 3;
+export const OPEN_IF_EXISTS = 0x3;
+export const OPEN_EXISTS_FAIL = 0;
+export const OPEN_EXISTS_OPEN = 1;
+export const OPEN_EXISTS_TRUNCATE = 2;
+export const OPEN_CREATE = 0x10;
 
 export const closeRequest = new r.Struct({
   fid: r.uint16le,
