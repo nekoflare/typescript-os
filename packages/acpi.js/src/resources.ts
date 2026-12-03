@@ -44,14 +44,14 @@ function uN(b: Uint8Array, o: number, n: number): number {
 }
 
 // An address space descriptor (Word, DWord, QWord: field width `w`;
-// Extended: 8, after a revision byte and a reserved word). `d` is where the
+// Extended: 8, after a revision byte and a reserved byte). `d` is where the
 // resource type byte is.
 function addressSpace(b: Uint8Array, d: number, w: number, extended: boolean, out: Resource[]): void {
   const type = b[d];
   const general = b[d + 1];
   const specific = b[d + 2];
   let f = d + 3;
-  if (extended) f += 3;
+  if (extended) f += 2;
   const min = uN(b, f + w, w);
   const translation = uN(b, f + 3 * w, w);
   const length = uN(b, f + 4 * w, w);
