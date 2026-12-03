@@ -42,6 +42,7 @@
   "scripts": {
     "build": "tsc -p .",
     "test": "tsc -p . && node --test test/",
+    "bench": "tsc -p . && node bench/run.mjs",
     "prepublishOnly": "npm test"
   },
   "devDependencies": {

@@ -144,6 +144,19 @@ those above unless the host handles them.
 (`test/uacpi/`, made by `node scripts/uacpi-cases.mjs`, which needs git,
 python3, iasl and acpiexec) and run as uACPI's test runner runs them.
 
+## Benchmarks
+
+`npm run bench`: workloads of one kind each (arithmetic, calls, strings,
+buffers, packages, fields, names: `bench/asl/`), and what a kernel does at
+boot with a laptop-sized DSDT (loading it, `_STA` and `_INI`, enumerating
+its devices, decoding their `_CRS`, `_DSM`). Each case's median time, its
+spread over the run's rounds, what a call allocates, and its garbage
+collections. To see what a change does, save a run with `--json FILE`
+before it and compare one after it with `--compare FILE`. `--filter`
+picks cases by name, `--time` and `--rounds` set how long they're timed.
+The tables are compiled from `bench/asl/` (and the large DSDT generated)
+by `node scripts/bench-tables.mjs`, which needs iasl.
+
 ## License
 
 MIT
