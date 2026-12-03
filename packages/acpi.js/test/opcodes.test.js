@@ -1,0 +1,453 @@
+// Operators, conversions and errors, each in a method of its own: \MAIN,
+// whose body is what a test gives, evaluated in a DSDT of its own.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  BUFFER,
+  INTEGER,
+  Interpreter,
+  PACKAGE,
+  STRING,
+  evaluate,
+} from "../dist/index.js";
+import {
+  DEBUG,
+  NONE,
+  buf,
+  elsee,
+  int,
+  local,
+  loadedWith,
+  method,
+  name,
+  op,
+  path,
+  pkgOf,
+  ret,
+  store,
+  str,
+  table,
+  tableBytes,
+} from "./aml.js";
+
+const ONES = 0xffffffffffffffffn;
+
+const Divide = 0x78;
+const Mod = 0x85;
+const Multiply = 0x77;
+const ShiftLeft = 0x79;
+const ShiftRight = 0x7a;
+const NAnd = 0x7c;
+const NOr = 0x7e;
+const Not = 0x80;
+const FindSetLeftBit = 0x81;
+const FindSetRightBit = 0x82;
+const FromBCD = [0x5b, 0x28];
+const ToBCD = [0x5b, 0x29];
+const Match = 0x89;
+const Concatenate = 0x73;
+const Mid = 0x9e;
+const DerefOf = 0x83;
+const Index = 0x88;
+const LEqual = 0x93;
+const LLess = 0x95;
+const Add = 0x72;
+const ToBuffer = 0x96;
+const CopyObject = 0x9d;
+const External = 0x15;
+const Load = [0x5b, 0x20];
+const Unload = [0x5b, 0x2a];
+const Revision = [0x5b, 0x30];
+const [MTR, MEQ, MLE, MLT, MGE, MGT] = [0, 1, 2, 3, 4, 5];
+
+/** An AML object as plain JavaScript: Integers as BigInts, Buffers as arrays. */
+function plain(o) {
+  switch (o.type) {
+    case INTEGER:
+      return (BigInt(o.v.hi) << 32n) | BigInt(o.v.lo);
+    case STRING:
+      return o.s;
+    case BUFFER:
+      return [...o.data];
+    case PACKAGE:
+      return o.items.map(plain);
+  }
+  return o;
+}
+
+/** \MAIN with `body`, after `decls`, evaluated: what it returned (null if it failed). */
+function run(body, { decls = [], ...options } = {}) {
+  const m = loadedWith([...decls, ...method("MAIN", 0, body)], options);
+  assert.equal(m.aml.loadErrors, 0, m.log.join("\n"));
+  return { ...m, v: evaluate(m.aml, "\\MAIN") };
+}
+
+/** What \MAIN returns, as plain(). */
+function value(body, options) {
+  const { v, log } = run(body, options);
+  assert.notEqual(v, null, log.join("\n"));
+  return plain(v);
+}
+
+/** The error \MAIN fails with. */
+function failure(body, options) {
+  const { v, log } = run(body, options);
+  assert.equal(v, null, "it should fail");
+  return log.at(-1);
+}
+
+const returns = (expr, options) => value(ret(expr), options);
+const rev1 = { revision: 1 };
+
+test("Divide returns the quotient, and stores the remainder and quotient", () => {
+  const divide = [...op(Divide, int(100), int(7), local(0), local(1))];
+  assert.equal(value([...divide, ...ret(local(0))]), 2n);
+  assert.equal(value([...divide, ...ret(local(1))]), 14n);
+  assert.equal(returns(op(Divide, int(100), int(7), NONE, NONE)), 14n);
+});
+
+test("Divide and Mod by zero fail", () => {
+  assert.match(
+    failure(ret(op(Divide, int(1), int(0), NONE, NONE))),
+    /Divide by zero/,
+  );
+  assert.match(failure(ret(op(Mod, int(1), int(0), NONE))), /Mod by zero/);
+  assert.equal(returns(op(Mod, int(100), int(7), NONE)), 2n);
+});
+
+test("Multiply wraps at the integer's width", () => {
+  assert.equal(
+    returns(op(Multiply, int(0x100000000), int(0x10), NONE)),
+    0x1000000000n,
+  );
+  assert.equal(returns(op(Multiply, int(ONES), int(2), NONE)), ONES - 1n);
+  assert.equal(
+    returns(op(Multiply, int(0xffffffff), int(2), NONE), rev1),
+    0xfffffffen,
+  );
+});
+
+test("shifts of the width or more give zero", () => {
+  assert.equal(returns(op(ShiftLeft, int(1), int(63), NONE)), 1n << 63n);
+  assert.equal(returns(op(ShiftLeft, int(1), int(64), NONE)), 0n);
+  assert.equal(returns(op(ShiftLeft, int(1), int(0x100), NONE)), 0n);
+  assert.equal(returns(op(ShiftRight, int(1n << 63n), int(63), NONE)), 1n);
+  assert.equal(returns(op(ShiftRight, int(ONES), int(64), NONE)), 0n);
+  assert.equal(returns(op(ShiftLeft, int(1), int(31), NONE), rev1), 1n << 31n);
+  assert.equal(returns(op(ShiftLeft, int(1), int(32), NONE), rev1), 0n);
+});
+
+test("NAnd, NOr and Not are of every bit of the width", () => {
+  assert.equal(returns(op(NAnd, int(0xf0), int(0x3c), NONE)), ONES ^ 0x30n);
+  assert.equal(returns(op(NOr, int(0xf0), int(0x0f), NONE)), ONES ^ 0xffn);
+  assert.equal(returns(op(Not, int(0), NONE)), ONES);
+  assert.equal(returns(op(Not, int(0), NONE), rev1), 0xffffffffn);
+  assert.equal(
+    value([...op(Not, int(0xff), local(0)), ...ret(local(0))]),
+    ONES ^ 0xffn,
+  );
+});
+
+test("FindSetLeftBit and FindSetRightBit count from 1; 0 for none", () => {
+  const left = (n) => returns(op(FindSetLeftBit, int(n), NONE));
+  const right = (n) => returns(op(FindSetRightBit, int(n), NONE));
+  assert.deepEqual(
+    [left(0), left(0x80), left(0x81), left(1n << 63n)],
+    [0n, 8n, 8n, 64n],
+  );
+  assert.deepEqual(
+    [right(0), right(0x80), right(6), right(1n << 63n)],
+    [0n, 8n, 2n, 64n],
+  );
+});
+
+test("FromBCD and ToBCD", () => {
+  assert.equal(returns(op(FromBCD, int(0x1234), NONE)), 1234n);
+  assert.equal(returns(op(ToBCD, int(1234), NONE)), 0x1234n);
+  assert.equal(returns(op(ToBCD, int(0), NONE)), 0n);
+  const max = 9999999999999999n;
+  assert.equal(returns(op(FromBCD, int(0x9999999999999999n), NONE)), max);
+  assert.equal(returns(op(ToBCD, int(max), NONE)), 0x9999999999999999n);
+  assert.equal(
+    value([...op(ToBCD, int(12), local(0)), ...ret(local(0))]),
+    0x12n,
+  );
+});
+
+test("Match finds the first element that passes both tests, from where it starts", () => {
+  const p = pkgOf(int(1), int(5), int(7), int(9), int(5));
+  const match = (op1, v1, op2, v2, start) =>
+    returns(op(Match, p, [op1], int(v1), [op2], int(v2), int(start)));
+  assert.equal(match(MEQ, 5, MTR, 0, 0), 1n);
+  assert.equal(match(MEQ, 5, MTR, 0, 2), 4n);
+  assert.equal(match(MGT, 5, MLT, 9, 0), 2n);
+  assert.equal(match(MLE, 1, MTR, 0, 0), 0n);
+  assert.equal(match(MGE, 9, MTR, 0, 0), 3n);
+  assert.equal(match(MLT, 1, MTR, 0, 0), ONES);
+  assert.equal(match(MTR, 0, MTR, 0, 5), ONES);
+  // An element that isn't an Integer, String or Buffer passes only MTR.
+  const nested = pkgOf(pkgOf(), int(5));
+  const first = (op1) =>
+    returns(op(Match, nested, [op1], int(5), [MTR], int(0), int(0)));
+  assert.equal(first(MTR), 0n);
+  assert.equal(first(MEQ), 1n);
+  assert.match(
+    failure(ret(op(Match, buf([1]), [MTR], int(0), [MTR], int(0), int(0)))),
+    /Match on a Buffer/,
+  );
+});
+
+test("Concatenate of an Integer makes a Buffer of both, each the integer's width", () => {
+  const bytes = (n, w) =>
+    Array.from({ length: w }, (_, i) =>
+      Number((BigInt(n) >> BigInt(8 * i)) & 0xffn),
+    );
+  assert.deepEqual(returns(op(Concatenate, int(0x1122), int(0x33), NONE)), [
+    ...bytes(0x1122, 8),
+    ...bytes(0x33, 8),
+  ]);
+  assert.deepEqual(
+    returns(op(Concatenate, int(0x1122), buf([0xaa, 0xbb]), NONE)),
+    [...bytes(0x1122, 8), 0xaa, 0xbb, 0, 0, 0, 0, 0, 0],
+  );
+  assert.deepEqual(returns(op(Concatenate, int(1), str("0x10"), NONE)), [
+    ...bytes(1, 8),
+    ...bytes(0x10, 8),
+  ]);
+  assert.deepEqual(returns(op(Concatenate, int(1), int(2), NONE), rev1), [
+    ...bytes(1, 4),
+    ...bytes(2, 4),
+  ]);
+});
+
+test("Concatenate of a String takes what follows as text", () => {
+  assert.equal(returns(op(Concatenate, str("ab"), int(0x1f), NONE)), "ab1f");
+  assert.equal(
+    returns(op(Concatenate, str("ab"), pkgOf(), NONE)),
+    "ab[Package Object]",
+  );
+});
+
+test("comparisons convert the second operand to the first's type", () => {
+  const eq = (a, b, options) => returns(op(LEqual, a, b), options);
+  // An Integer as a String: hex, all of the width's digits.
+  assert.equal(eq(str("00000000000000AB"), int(0xab)), ONES);
+  assert.equal(eq(str("000000AB"), int(0xab), rev1), 0xffffffffn);
+  assert.equal(eq(str("AB"), int(0xab)), 0n);
+  // A Buffer as a String: its bytes in hex, a space between.
+  assert.equal(eq(str("AB 01"), buf([0xab, 0x01])), ONES);
+  // An Integer as a Buffer: the width's bytes. A shorter buffer that's the
+  // same as far as it goes is less.
+  assert.equal(eq(buf([1, 0, 0, 0, 0, 0, 0, 0]), int(1)), ONES);
+  assert.equal(returns(op(LLess, buf([1, 0]), int(1))), ONES);
+  assert.match(
+    failure(ret(op(LEqual, pkgOf(), int(1)))),
+    /comparing a Package/,
+  );
+  assert.match(
+    failure(ret(op(LEqual, str("a"), pkgOf()))),
+    /a Package where a string was wanted/,
+  );
+});
+
+test("operands of the wrong type fail", () => {
+  assert.match(
+    failure(ret(op(Add, pkgOf(), int(1), NONE))),
+    /a Package where an integer was wanted/,
+  );
+  assert.match(
+    failure(ret(op(ToBuffer, pkgOf(), NONE))),
+    /a Package where a buffer was wanted/,
+  );
+});
+
+test("Mid of a String", () => {
+  const mid = (s, at, n) => returns(op(Mid, str(s), int(at), int(n), NONE));
+  assert.equal(mid("hello", 1, 3), "ell");
+  assert.equal(mid("hello", 3, 99), "lo");
+  assert.equal(mid("hello", 9, 2), "");
+});
+
+test("DerefOf a String is the object it names, as an operand and a target", () => {
+  const decls = name("FOO", int(5));
+  assert.equal(returns(op(DerefOf, str("FOO")), { decls }), 5n);
+  assert.equal(
+    value([...store(int(7), op(DerefOf, str("FOO"))), ...ret(path("FOO"))], {
+      decls,
+    }),
+    7n,
+  );
+  assert.match(
+    failure(ret(op(DerefOf, str("NOPE")))),
+    /DerefOf\("NOPE"\): no such object/,
+  );
+  assert.match(
+    failure(store(int(1), op(DerefOf, str("NOPE")))),
+    /DerefOf\("NOPE"\): no such object/,
+  );
+  assert.match(failure(ret(op(DerefOf, int(5)))), /DerefOf a Integer/);
+});
+
+test("Index past the end, or into what has no elements, fails", () => {
+  assert.match(
+    failure(ret(op(Index, pkgOf(int(1), int(2)), int(2), NONE))),
+    /Index 2 past the end of a package of 2/,
+  );
+  assert.match(
+    failure(ret(op(Index, buf([1]), int(1), NONE))),
+    /Index 1 past the end of a buffer of 1/,
+  );
+  assert.match(
+    failure(ret(op(Index, int(5), int(0), NONE))),
+    /Index into a Integer/,
+  );
+});
+
+test("what's stored or copied to Debug is logged", () => {
+  const { log } = run([
+    ...store(str("hi"), DEBUG),
+    ...op(CopyObject, int(5), DEBUG),
+    ...ret(int(0)),
+  ]);
+  assert.deepEqual(log.slice(-2), ['Debug = "hi"', "Debug = 0x5"]);
+});
+
+test("External declares nothing, Revision is the interpreter's, an Else without an If is skipped", () => {
+  assert.equal(
+    value([...op(External, path("EXT0"), [0x08, 0x00]), ...ret(int(3))]),
+    3n,
+  );
+  assert.equal(returns(Revision), 1n);
+  assert.equal(value([...elsee(ret(int(1))), ...ret(int(2))]), 2n);
+});
+
+test("Unload is refused, and logged", () => {
+  const { v, log } = run([...op(Unload, local(0)), ...ret(int(3))]);
+  assert.equal(plain(v), 3n);
+  assert.match(log.join("\n"), /Unload of a table refused/);
+});
+
+test("names that aren't there fail at run time", () => {
+  assert.match(failure(ret(path("NOPE"))), /NOPE doesn't exist/);
+  assert.match(failure(store(int(1), path("NOPE"))), /NOPE doesn't exist/);
+  assert.match(
+    failure(name("\\NOPE.FOO", int(1))),
+    /can't create \\NOPE.FOO_?: its scope doesn't exist/,
+  );
+  // Scope (NOPE) {} in a method
+  assert.match(
+    failure([0x10, 0x05, ...path("NOPE")]),
+    /Scope \(NOPE\): no such scope/,
+  );
+});
+
+test("a name whose scope isn't there is skipped while loading", () => {
+  const { aml, log } = loadedWith([
+    ...name("\\NOPE.FOO", int(1)),
+    ...name("BAR", int(2)),
+  ]);
+  assert.equal(aml.loadErrors, 1);
+  assert.match(log.join("\n"), /its scope doesn't exist, skipped/);
+  assert.equal(plain(evaluate(aml, "\\BAR")), 2n);
+});
+
+test("load() refuses a table shorter than its header or than it says", () => {
+  const aml = new Interpreter({ now: () => 0, log() {} });
+  const t = table("SSDT", 2, []);
+  assert.throws(
+    () => aml.load({ ...t, bytes: t.bytes.subarray(0, 20) }),
+    /SSDT: 20 bytes is too short for a table/,
+  );
+  const long = new Uint8Array(t.bytes);
+  long[4] = 100;
+  assert.throws(
+    () => aml.load({ ...t, bytes: long }),
+    /its length \(100\) isn't that of its 36 bytes/,
+  );
+});
+
+// DefinitionBlock ("", "SSDT", 2, ...) { Name (LDED, 42) }
+const ssdt = tableBytes("SSDT", 2, name("LDED", int(42)));
+
+test("Load from a Buffer loads the table in it", () => {
+  const { aml, v } = run(
+    [...op(Load, path("TBL"), local(0)), ...ret(local(0))],
+    { decls: name("TBL", buf([...ssdt])) },
+  );
+  assert.equal(plain(v), ONES);
+  assert.equal(plain(evaluate(aml, "\\LDED")), 42n);
+});
+
+test("Load from a SystemMemory region loads the table there, mapping the region once", () => {
+  const decls = [
+    0x5b,
+    0x80,
+    ...path("RGN"),
+    0x00,
+    ...int(0x2000),
+    ...int(0x100),
+  ];
+  const m = loadedWith([
+    ...decls,
+    ...method("MAIN", 0, [
+      ...op(Load, path("RGN"), local(0)),
+      ...ret(local(0)),
+    ]),
+  ]);
+  const maps = [];
+  m.host.mapMemory = (...a) => maps.push(a);
+  ssdt.forEach((b, i) => m.memory.set(0x2000 + i, b));
+  assert.equal(plain(evaluate(m.aml, "\\MAIN")), ONES, m.log.join("\n"));
+  assert.equal(plain(evaluate(m.aml, "\\LDED")), 42n);
+  assert.deepEqual(maps, [[0x2000, 0x100, true]]);
+});
+
+test("Load returns 0 when the host refuses the table", () => {
+  const m = loadedWith([
+    ...name("TBL", buf([...ssdt])),
+    ...method("MAIN", 0, [
+      ...op(Load, path("TBL"), local(0)),
+      ...ret(local(0)),
+    ]),
+  ]);
+  m.host.installTable = () => null;
+  assert.equal(plain(evaluate(m.aml, "\\MAIN")), 0n);
+  assert.match(m.log.join("\n"), /Load: the host refused the table/);
+  assert.equal(evaluate(m.aml, "\\LDED"), null);
+});
+
+test("Load of what can't hold a table fails", () => {
+  const load = (src, decls = []) => failure(op(Load, src, NONE), { decls });
+  assert.match(
+    load(buf([1, 2, 3])),
+    /Load: the buffer is too small \(3 bytes\)/,
+  );
+  const lying = [...ssdt, 0, 0, 0, 0];
+  lying[4] = 100;
+  assert.match(
+    load(buf(lying)),
+    new RegExp(`Load: a table of 100 bytes in a buffer of ${lying.length}`),
+  );
+  assert.match(load(int(5)), /Load of a Integer/);
+  const region = (n, space, length) => [
+    0x5b,
+    0x80,
+    ...path(n),
+    space,
+    ...int(0x2000),
+    ...int(length),
+  ];
+  assert.match(
+    load(path("IO0"), region("IO0", 0x01, 0x100)),
+    /Load: the region isn't SystemMemory/,
+  );
+  assert.match(
+    load(path("SMAL"), region("SMAL", 0x00, 16)),
+    /Load: the region is too small \(16 bytes\)/,
+  );
+  // The region's memory reads as 0: a table of 0 bytes.
+  assert.match(
+    load(path("RGN"), region("RGN", 0x00, 0x40)),
+    /Load: a table of 0 bytes in a region of 64/,
+  );
+});

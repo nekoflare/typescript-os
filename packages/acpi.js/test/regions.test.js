@@ -1,26 +1,109 @@
 // Operation regions and fields: how they reach the host, and the field list's
-// elements.
+// elements. Also what's left of the namespace's helpers and the decoder.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { evaluate } from "../dist/index.js";
+import {
+  INTEGER,
+  Interpreter,
+  SPACE_EC,
+  decodeResources,
+  describe,
+  evaluate,
+  initialize,
+  sleepType,
+  u64ToNumber,
+} from "../dist/index.js";
 import {
   BYTE_ACC,
+  CMOS,
   DWORD_ACC,
+  SYSTEM_MEMORY,
   buf,
+  device,
   field,
   int,
+  local,
   loadedWith,
+  method,
+  mockHost,
   name,
   opRegion,
   path,
-  SYSTEM_MEMORY,
+  pkgOf,
+  ret,
+  store,
+  str,
+  table,
 } from "./aml.js";
 
 const WORD_ACC = 0x02;
+const QWORD_ACC = 0x04;
+const PCI_CONFIG = 0x02;
+const SMBUS = 0x04;
+const EMBEDDED_CONTROL = 0x03;
+const Index = 0x88;
+const RefOf = 0x71;
+const CopyObject = 0x9d;
+const Divide = 0x78;
+const LoadTable = [0x5b, 0x1f];
+const RTC_INDEX = 0x70;
+const RTC_DATA = 0x71;
+
+const numberOf = (o) => {
+  assert.equal(o?.type, INTEGER);
+  return u64ToNumber(o.v);
+};
 
 // OperationRegion (REG0, SystemMemory, 0x1000, length)
 const memoryRegion = (length) =>
   opRegion("REG0", SYSTEM_MEMORY, int(0x1000), int(length));
+
+test("a field past the end of its region fails", () => {
+  const { aml, log } = loadedWith([
+    ...memoryRegion(4),
+    ...field("REG0", DWORD_ACC, [
+      ["F0__", 32],
+      ["F1__", 32],
+    ]),
+  ]);
+  assert.equal(evaluate(aml, "\\F1"), null);
+  assert.match(
+    log.at(-1),
+    /access at 4 \(4 bytes\) is past the end of \\REG0 \(4 bytes\)/,
+  );
+});
+
+test("a SystemMemory region is mapped once, when it's first used", () => {
+  const { aml, host } = loadedWith([
+    ...memoryRegion(4),
+    ...field("REG0", DWORD_ACC, [["F0__", 32]]),
+  ]);
+  const maps = [];
+  host.mapMemory = (...a) => maps.push(a);
+  evaluate(aml, "\\F0");
+  evaluate(aml, "\\F0");
+  assert.deepEqual(maps, [[0x1000, 4, true]]);
+});
+
+test("a QWordAcc field is read and written as two DWords, the low one first", () => {
+  const { aml, memory, accesses } = loadedWith([
+    ...memoryRegion(8),
+    ...field("REG0", QWORD_ACC, [["Q0__", 64]]),
+    ...method("WRQ_", 0, store(int(0x1122334455667788n), path("Q0"))),
+  ]);
+  memory.set(0x1000, 0x11111111);
+  memory.set(0x1004, 0x22222222);
+  const v = evaluate(aml, "\\Q0");
+  assert.equal(v.v.hi, 0x22222222);
+  assert.equal(v.v.lo, 0x11111111);
+  evaluate(aml, "\\WRQ");
+  assert.deepEqual(accesses, [
+    ["read", 0x1000, 32],
+    ["read", 0x1004, 32],
+    ["write", 0x1000, 32, 0x55667788],
+    ["write", 0x1004, 32, 0x11223344],
+  ]);
+});
 
 test("a field list's AccessAs, ExtendedAccessAs and Connection", () => {
   const { aml, accesses, log } = loadedWith([
@@ -50,4 +133,234 @@ test("a field list's AccessAs, ExtendedAccessAs and Connection", () => {
     ["read", 0x1004, 16],
     ["read", 0x1006, 16],
   ]);
+});
+
+test("SystemCMOS goes through the RTC's index and data ports, a byte at a time", () => {
+  const decls = [
+    ...opRegion("RTC_", CMOS, int(0x10), int(4)),
+    ...field("RTC_", WORD_ACC, [
+      ["W0__", 16],
+      ["W1__", 16],
+    ]),
+    ...method("WRW_", 0, store(int(0xbeef), path("W1"))),
+  ];
+  const { aml, memory, accesses } = loadedWith(decls);
+  memory.set(`io${RTC_DATA}`, 0x12);
+  assert.equal(numberOf(evaluate(aml, "\\W0")), 0x1212);
+  evaluate(aml, "\\WRW");
+  assert.deepEqual(accesses, [
+    ["out", RTC_INDEX, 8, 0x10],
+    ["in", RTC_DATA, 8],
+    ["out", RTC_INDEX, 8, 0x11],
+    ["in", RTC_DATA, 8],
+    ["out", RTC_INDEX, 8, 0x12],
+    ["out", RTC_DATA, 8, 0xef],
+    ["out", RTC_INDEX, 8, 0x13],
+    ["out", RTC_DATA, 8, 0xbe],
+  ]);
+  const none = loadedWith(decls, { withIo: false });
+  assert.equal(evaluate(none.aml, "\\W0"), null);
+  assert.match(none.log.at(-1), /no handler for SystemCMOS/);
+});
+
+test("LoadTable loads a table as it is in memory now", () => {
+  // The host found an empty SSDT at 0x5000; AML has since written one that
+  // declares LDED there (as through a DataTableRegion), longer than it was.
+  const now = table("SSDT", 2, name("LDED", int(42))).bytes;
+  const m = mockHost(false);
+  const found = {
+    ...table("SSDT", 2, []),
+    oemTableId: "DYNAMIC ",
+    address: 0x5000,
+  };
+  m.host.findTable = (sig, oem, oemTable) =>
+    sig === "SSDT" && oemTable === "DYNAMIC" ? found : null;
+  now.forEach((b, i) => m.memory.set(0x5000 + i, b));
+  const aml = new Interpreter(m.host);
+  aml.load(
+    table(
+      "DSDT",
+      2,
+      // Method (MAIN) { Return (LoadTable ("SSDT", "", "DYNAMIC", "", "", 0)) }
+      method(
+        "MAIN",
+        0,
+        ret([
+          ...LoadTable,
+          ...str("SSDT"),
+          ...str(""),
+          ...str("DYNAMIC"),
+          ...str(""),
+          ...str(""),
+          ...int(0),
+        ]),
+      ),
+    ),
+  );
+  assert.equal(
+    numberOf(evaluate(aml, "\\MAIN")),
+    2 ** 64 - 1,
+    m.log.join("\n"),
+  );
+  assert.equal(numberOf(evaluate(aml, "\\LDED")), 42);
+});
+
+test("a Field declared in a method on a region that isn't there fails", () => {
+  const { aml, log } = loadedWith(
+    method("MAIN", 0, field("NOPE", BYTE_ACC, [["F0__", 8]])),
+  );
+  assert.equal(evaluate(aml, "\\MAIN"), null);
+  assert.match(log.at(-1), /NOPE doesn't exist/);
+});
+
+test("Store and CopyObject through Index into a Buffer change that byte", () => {
+  const { aml, log } = loadedWith(
+    method("MAIN", 0, [
+      ...store(buf([1, 2, 3]), local(0)),
+      ...store(int(9), [Index, ...local(0), ...int(1), 0x00]),
+      ...[CopyObject, ...int(8), Index, ...local(0), ...int(2), 0x00],
+      ...ret(local(0)),
+    ]),
+  );
+  const v = evaluate(aml, "\\MAIN");
+  assert.notEqual(v, null, log.join("\n"));
+  assert.deepEqual([...v.data], [1, 9, 8]);
+});
+
+test("a region in a space the host has no handler for fails when it's used", () => {
+  const { aml, log } = loadedWith([
+    ...opRegion("SMB0", SMBUS, int(0), int(0x100)),
+    ...field("SMB0", BYTE_ACC, [["F0__", 8]]),
+  ]);
+  assert.equal(evaluate(aml, "\\F0"), null);
+  assert.match(log.at(-1), /no handler for SMBus/);
+});
+
+test("a Package can't be stored into a field", () => {
+  const { aml, log } = loadedWith([
+    ...memoryRegion(4),
+    ...field("REG0", DWORD_ACC, [["F0__", 32]]),
+    ...method("MAIN", 0, store(pkgOf(), path("F0"))),
+  ]);
+  assert.equal(evaluate(aml, "\\MAIN"), null);
+  assert.match(
+    log.at(-1),
+    /a Package can't be stored into something with a type/,
+  );
+});
+
+test("a reference can't be made to refer to itself", () => {
+  // Name (A); Name (B); CopyObject (RefOf (B), A); CopyObject (RefOf (A), B)
+  const { aml, log } = loadedWith([
+    ...name("A___", int(0)),
+    ...name("B___", int(0)),
+    ...method("MAIN", 0, [
+      ...[CopyObject, RefOf, ...path("B"), ...path("A")],
+      ...[CopyObject, RefOf, ...path("A"), ...path("B")],
+      ...store(int(1), path("A")),
+      ...ret(int(0)),
+    ]),
+  ]);
+  evaluate(aml, "\\MAIN");
+  assert.match(log.at(-1), /the store would make a reference cycle/);
+});
+
+test("a _REG that fails is logged, and the rest goes on", () => {
+  const m = mockHost(false);
+  m.host.regionHandlers = {
+    [SPACE_EC]: { read: () => 0, write() {} },
+  };
+  const aml = new Interpreter(m.host);
+  aml.load(
+    table(
+      "DSDT",
+      2,
+      device("EC0", [
+        ...name("_HID", str("PNP0C09")),
+        ...opRegion("ECOR", EMBEDDED_CONTROL, int(0), int(0x10)),
+        ...method("_REG", 2, [Divide, ...int(1), ...int(0), 0x00, 0x00]),
+      ]),
+    ),
+  );
+  initialize(aml);
+  assert.match(
+    m.log.join("\n"),
+    /\\EC0_\._REG \(3, 1\) failed: .*Divide by zero/,
+  );
+});
+
+test("a device whose _HID fails isn't a PCI root bridge", () => {
+  // Device (PCI0) { _HID; Name (_BBN, 5); Device (DEV1) { Name (_ADR,
+  // 0x00030001); a PCI_Config region and field } }: under a root bridge,
+  // DEV1 is on bus 5; under none, on bus 0.
+  const busOf = (hid) => {
+    const m = mockHost(false);
+    const reads = [];
+    m.host.readPciConfig = (address, offset, width) => {
+      reads.push(address);
+      return 0x1234;
+    };
+    m.host.writePciConfig = () => {};
+    const aml = new Interpreter(m.host);
+    aml.load(
+      table(
+        "DSDT",
+        2,
+        device("PCI0", [
+          ...hid,
+          ...name("_BBN", int(5)),
+          ...device("DEV1", [
+            ...name("_ADR", int(0x00030001)),
+            ...opRegion("PCFG", PCI_CONFIG, int(0), int(4)),
+            ...field("PCFG", WORD_ACC, [["VID_", 16]]),
+          ]),
+        ]),
+      ),
+    );
+    assert.equal(
+      numberOf(evaluate(aml, "\\PCI0.DEV1.VID")),
+      0x1234,
+      m.log.join("\n"),
+    );
+    assert.deepEqual(
+      reads.map(({ device, fn }) => [device, fn]),
+      [[3, 1]],
+    );
+    return reads[0].bus;
+  };
+  assert.equal(busOf(name("_HID", str("PNP0A03"))), 5);
+  assert.equal(
+    busOf(method("_HID", 0, [Divide, ...int(1), ...int(0), 0x00, 0x00])),
+    0,
+  );
+});
+
+test("describe() says what a method, a region and a field are", () => {
+  const { aml } = loadedWith([
+    ...memoryRegion(4),
+    ...field("REG0", DWORD_ACC, [["F0__", 32]]),
+    ...method("FOO", 2, ret(int(0))),
+  ]);
+  assert.equal(describe(aml.find("\\FOO").obj), "Method (2 arguments)");
+  assert.equal(
+    describe(aml.find("\\REG0").obj),
+    "OperationRegion (space 0, 0x1000, 4)",
+  );
+  assert.equal(describe(aml.find("\\F0").obj), "FieldUnit (bit 0, 32 bits)");
+});
+
+test("sleepType reads names in \\_Sx's package", () => {
+  const { aml } = loadedWith([
+    ...name("SLPA", int(5)),
+    ...name("SLPB", int(7)),
+    ...name("_S5_", pkgOf(path("SLPA"), path("SLPB"))),
+  ]);
+  assert.deepEqual(sleepType(aml, 5), [5, 7]);
+});
+
+test("a large descriptor whose header runs past the end throws", () => {
+  assert.throws(
+    () => decodeResources(new Uint8Array([0x86, 0x09])),
+    /a descriptor runs past the end/,
+  );
 });
