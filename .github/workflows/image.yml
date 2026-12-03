@@ -78,19 +78,23 @@ jobs:
           cat make.log
           df -h / "$GITHUB_WORKSPACE"
 
-      # Why it failed, as an annotation: those can be read without logging
-      # on, where the job's log can't.
+      # Why it failed, as annotations: those can be read without logging on,
+      # where the job's log can't. One holds about 4 KB, and a step has ten:
+      # the errors and the end of the output, lines cut at 300 characters.
       - name: Say why make failed
         if: failure()
         run: |
           {
-            grep -n -i -E 'error|\*\*\*' make.log | tail -n 40
+            grep -n -E 'error:|\*\*\*|Error [0-9]|^make.*: \*\*\*' make.log | tail -n 30
             echo ---
-            tail -n 60 make.log
+            tail -n 40 make.log
             echo ---
             df -h / "$GITHUB_WORKSPACE"
-          } | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | awk '{ printf "%s%%0A", $0 }' > why.txt
-          echo "::error title=make failed::$(cat why.txt)"
+          } | cut -c 1-300 > why.txt
+          split -C 3800 why.txt why-
+          for f in why-*; do
+            echo "::error title=make failed ($f)::$(sed -e 's/%/%25/g' -e 's/\r/%0D/g' "$f" | awk '{ printf "%s%%0A", $0 }')"
+          done
 
       - name: Save jsosc
         if: always() && steps.jsosc.outputs.cache-hit != 'true'
