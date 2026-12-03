@@ -69,7 +69,35 @@ function addressSpace(b: Uint8Array, d: number, w: number, extended: boolean, ou
   }
 }
 
-/** The resources in a template (what _CRS returned, as bytes). Throws on a malformed one. */
+// The shortest each descriptor that's decoded can be (what follows its tag
+// and length), by its type. Longer ones are allowed: later revisions add
+// fields at the end (an IRQ's flags, an address space's resource source).
+const SMALL_MIN = new Map([
+  [0x04, 2], // IRQ
+  [0x05, 2], // DMA
+  [0x08, 7], // I/O
+  [0x09, 3], // fixed I/O
+  [0x0a, 5], // fixed DMA
+]);
+const LARGE_MIN = new Map([
+  [0x01, 9], // 24-bit memory
+  [0x05, 17], // 32-bit memory
+  [0x06, 9], // 32-bit fixed memory
+  [0x07, 23], // DWord address space
+  [0x08, 13], // Word address space
+  [0x09, 2], // Extended Interrupt
+  [0x0a, 43], // QWord address space
+  [0x0b, 53], // Extended address space
+]);
+
+function tooShort(kind: string, type: number, len: number): never {
+  throw new Error(`resource template: a ${kind} descriptor of type 0x${type.toString(16)} has ${len} bytes, too few`);
+}
+
+/**
+ * The resources in a template (what _CRS returned, as bytes). Throws if a
+ * descriptor runs past the end, or is too short for its type.
+ */
 export function decodeResources(b: Uint8Array): Resource[] {
   const out: Resource[] = [];
   let i = 0;
@@ -81,6 +109,7 @@ export function decodeResources(b: Uint8Array): Resource[] {
       const len = tag & 7;
       const d = i + 1;
       if (d + len > b.length) throw new Error("resource template: a descriptor runs past the end");
+      if (len < (SMALL_MIN.get(type) ?? 0)) tooShort("small", type, len);
       switch (type) {
         case 0x04: {
           // IRQ: a mask of ISA IRQs, then (optional) flags. Without them:
@@ -128,6 +157,7 @@ export function decodeResources(b: Uint8Array): Resource[] {
     const len = u16(b, i + 1);
     const d = i + 3;
     if (d + len > b.length) throw new Error("resource template: a descriptor runs past the end");
+    if (len < (LARGE_MIN.get(type) ?? 0)) tooShort("large", type, len);
     switch (type) {
       case 0x01: {
         // 24-bit memory: info, min, max, alignment, length, in 256-byte units.

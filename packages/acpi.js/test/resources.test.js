@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { decodeResources } from "../dist/index.js";
 
 const END = [0x79, 0x00];
+const ascii = (s) => [...s].map((c) => c.charCodeAt(0));
 
 function le(n, bytes) {
   const out = [];
@@ -19,11 +20,11 @@ const large = (tag, body) => [tag, ...le(body.length, 2), ...body];
 // type, general flags, type-specific flags, then granularity, minimum,
 // maximum, translation and length. Extended has a revision and a reserved
 // byte before them, and a type-specific attribute after.
-function addressSpace(tag, w, { type, consumer, specific = 0, min, length, translation = 0 }) {
+function addressSpace(tag, w, { type, consumer, specific = 0, min, length, translation = 0, source = [] }) {
   const head = [type, consumer ? 1 : 0, specific];
   const fields = [...le(0, w), ...le(min, w), ...le(min + length - 1, w), ...le(translation, w), ...le(length, w)];
   if (tag === 0x8b) return large(tag, [...head, 1, 0, ...fields, ...le(0, 8)]);
-  return large(tag, [...head, ...fields]);
+  return large(tag, [...head, ...fields, ...source]);
 }
 
 const decode = (...descriptors) => decodeResources(new Uint8Array([...descriptors.flat(), ...END]));
@@ -82,4 +83,13 @@ test("empty ranges and unknown descriptors are left out", () => {
 test("a descriptor past the end of the template throws", () => {
   assert.throws(() => decodeResources(new Uint8Array([0x47, 0x01, 0x60])), /runs past the end/);
   assert.throws(() => decodeResources(new Uint8Array([0x86, 0x09, 0x00, 0x01])), /runs past the end/);
+});
+
+test("a descriptor too short for its type throws", () => {
+  // An I/O descriptor of 3 bytes (7 is its size), a DWord address space of 4 (23).
+  assert.throws(() => decode([0x43, 0x01, 0x60, 0x00]), /type 0x8 has 3 bytes, too few/);
+  assert.throws(() => decode(large(0x87, [1, 0, 0, 0])), /type 0x7 has 4 bytes, too few/);
+  // Longer than the shortest is fine: an IRQ without flags, an address space with a resource source.
+  assert.equal(decode([0x22, 0x01, 0x00]).length, 1);
+  assert.equal(decode(addressSpace(0x88, 2, { type: 2, consumer: false, min: 0, length: 1, source: [0, ...ascii("^PCI0"), 0] })).length, 1);
 });
