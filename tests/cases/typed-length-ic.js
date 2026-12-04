@@ -22,10 +22,12 @@ p(len(new Int16Array(4)), len(new Uint16Array(4)));
 delete Int16Array.prototype.length;
 p(len(new Int16Array(4)));
 
-// %TypedArray%.prototype's getter replaced, then put back.
+// %TypedArray%.prototype's getter replaced, deleted, then put back.
 const TA = Object.getPrototypeOf(Int16Array.prototype);
 const d = Object.getOwnPropertyDescriptor(TA, "length");
 Object.defineProperty(TA, "length", { get() { return "replaced"; }, configurable: true });
+p(len(new Int16Array(4)), len(new Float64Array(2)));
+delete TA.length;
 p(len(new Int16Array(4)), len(new Float64Array(2)));
 Object.defineProperty(TA, "length", d);
 p(len(new Int16Array(4)), len(new Float64Array(2)));
