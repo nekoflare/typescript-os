@@ -61,6 +61,7 @@ declare module "./codegen.ts" {
     mathPureLoop(cx: FnCtx, s: Node): boolean;
     countedLoop(cx: FnCtx, s: Node): unknown | null;
     countedFor(cx: FnCtx, s: Node, counted: unknown): void;
+    switchTests(cx: FnCtx, s: Node, disc: string, bodies: string[], endL: string): void;
     inlineReturn(cx: FnCtx, r: Node): void;
   }
 }
@@ -86,6 +87,28 @@ function knownSwitchEntry(cx: FnCtx, s: Node): number | null {
   const hit = tests.findIndex((t) => t !== null && constant.strictEq(disc, t));
   if (hit >= 0) return hit;
   return tests.findIndex((t) => t === null);
+}
+
+/**
+ * For a switch whose case tests are all int32 constants (what TypeScript's
+ * const enums become), each case's value; null otherwise. A test of -0 is
+ * left out (C would see 0, as === does, but it's rare enough not to bother).
+ */
+function int32Cases(cx: FnCtx, s: Node): (number | null)[] | null {
+  const g = (n: string, at: number) => cx.resolve(n, at) === null;
+  const out: (number | null)[] = [];
+  let n = 0;
+  for (const c of s.cases) {
+    if (!c.test) {
+      out.push(null);
+      continue;
+    }
+    const t = constant.value(c.test, g);
+    if (!t || t.k !== "number" || (t.v | 0) !== t.v || Object.is(t.v, -0)) return null;
+    out.push(t.v);
+    n++;
+  }
+  return n >= 2 ? out : null;
 }
 
 function isPattern(t: Node): boolean {
@@ -721,8 +744,45 @@ proto.switchCases = function (cx, s, disc, endL) {
     return;
   }
 
-  // Tests run in source order; `default` is taken only when none match,
-  // wherever it appears.
+  // Integer cases: a C switch, which the C compiler makes a jump table, on
+  // a discriminant that's a number of int32 value. Anything else matches
+  // none (strict equality); -0 matches 0, as it does. The tests are
+  // constants: evaluating them has no effects to keep.
+  const ints = int32Cases(cx, s);
+  if (ints !== null) {
+    const dfltI = ints.indexOf(null);
+    const dfltL = dfltI < 0 ? endL : bodies[dfltI];
+    const numL = fb.label("switch_num");
+    fb.cbr(`jsosc_number(${disc})`, numL, dfltL);
+    fb.block(numL);
+    const d = fb.value("double", `js_as_double(${disc})`);
+    const intL = fb.label("switch_int");
+    // In range before the conversion, which isn't defined outside it.
+    fb.cbr(`${d} >= -2147483648.0 && ${d} <= 2147483647.0 && ${d} == (double)(int32_t)${d}`, intL, dfltL);
+    fb.block(intL);
+    const seen = new Set<number>();
+    let cases = "";
+    ints.forEach((v, i) => {
+      // The first of equal tests is the one that matches.
+      if (v === null || seen.has(v)) return;
+      seen.add(v);
+      cases += `case ${v}: goto ${bodies[i]}; `;
+    });
+    fb.terminate(`switch ((int32_t)${d}) { ${cases}default: goto ${dfltL}; }`);
+  } else {
+    this.switchTests(cx, s, disc, bodies, endL);
+  }
+
+  // Bodies fall through into each other.
+  s.cases.forEach((c: Node, i: number) => {
+    fb.block(bodies[i]);
+    this.stmts(cx, c.consequent);
+  });
+};
+
+/** A switch's tests, by strict equality, in source order: `default` is taken only when none match, wherever it appears. */
+proto.switchTests = function (cx, s, disc, bodies, endL) {
+  const fb = cx.fb;
   let dflt: number | null = null;
   s.cases.forEach((c: Node, i: number) => {
     if (!c.test) {
@@ -736,12 +796,6 @@ proto.switchCases = function (cx, s, disc, endL) {
     fb.block(nextL);
   });
   fb.br(dflt === null ? endL : bodies[dflt]);
-
-  // Bodies fall through into each other.
-  s.cases.forEach((c: Node, i: number) => {
-    fb.block(bodies[i]);
-    this.stmts(cx, c.consequent);
-  });
 };
 
 // ---------------------------------------------------------------- declarations

@@ -1,0 +1,6 @@
+0:zero -0:zero 1:one or two 2:one or two 3:three -1:minus one 0.5:default 1.0000001:default NaN:default Infinity:default -Infinity:default 2147483647:max 2147483648:default -2147483648:min -2147483649:default 4294967296:default 1:default true:default null:default undefined:default [object Object]:default 1n:default 1:default
+5,d,10,7 | 12,7 | 7 | 8 | d,18,7 | d,12,7
+ten twenty none none
+three 1
+158801
+abcc??
