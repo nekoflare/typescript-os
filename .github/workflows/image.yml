@@ -24,8 +24,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # The image is built with LLVM's toolchain (TOOLCHAIN=llvm, below), a
-      # recent one from apt.llvm.org (Ubuntu's is 18).
+      # The image is built with LLVM's toolchain (the top-level GNUmakefile's
+      # default), a recent one from apt.llvm.org (Ubuntu's is 18).
       - name: Install the build's tools
         env:
           LLVM: 22
@@ -80,7 +80,7 @@ jobs:
       - name: Make the image
         run: |
           df -h / "$GITHUB_WORKSPACE" > make.log
-          make -j"$(nproc)" TOOLCHAIN=llvm >> make.log 2>&1
+          make -j"$(nproc)" >> make.log 2>&1
 
       - name: Show what make printed
         if: always()

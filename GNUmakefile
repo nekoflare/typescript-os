@@ -1,7 +1,9 @@
 # Makes the disk images that Limine boots the kernels from, and boots them in
 # QEMU: the system (tsos-$(ARCH).hdd, tsos-$(ARCH)-rootfs.hdd with the
 # userland), and the tests' (test-$(ARCH)/). kernel/GNUmakefile builds the
-# kernels.
+# kernels, with TOOLCHAIN and CFLAGS (below): here LLVM's and ThinLTO by
+# default, where kernel/GNUmakefile's own defaults are the template's (cc,
+# without link-time optimisation).
 #
 # The image is a whole disk, which BIOS (x86-64) and UEFI boot: a FAT
 # partition with Limine and the kernel, and the root, an ext2 one, with the
@@ -39,6 +41,10 @@
 #   make hot         make perf, then kernel/hot.txt from where its session
 #                    spent its time: the functions jsosc inlines its fast paths
 #                    in throughout
+#   make install-kernel
+#                    the kernel, installed as kernel/GNUmakefile's install
+#                    does (DESTDIR, PREFIX): ports/build-support/mkrootfs.sh
+#                    packages it
 #   make usbtest     the USB core, hubs, HID and storage on the host, against
 #                    simulated devices
 #   make fstest      the filesystem drivers on the host, against fsck
@@ -66,6 +72,14 @@
 
 # Target architecture to build for. Default to x86_64.
 ARCH := x86_64
+
+# User controllable toolchain and C flags of the kernel, which
+# kernel/GNUmakefile is given: LLVM's, with ThinLTO, unless the command
+# line says otherwise (TOOLCHAIN_PREFIX picks another toolchain too, and
+# another toolchain has no LTO unless CFLAGS asks for it).
+TOOLCHAIN := $(if $(TOOLCHAIN_PREFIX),,llvm)
+CFLAGS := -g -O2 -pipe $(if $(filter llvm,$(TOOLCHAIN)),-flto=thin)
+override KERNEL_MAKE = $(MAKE) -C kernel TOOLCHAIN='$(TOOLCHAIN)' CFLAGS='$(CFLAGS)'
 
 override comma := ,
 
@@ -237,14 +251,16 @@ override KERNEL_TEST_GOALS := test-fs test-usb test-pwr test-font test-flex usbt
 override HOST_GOALS := clean distclean format test-format $(KERNEL_TEST_GOALS) serve-media serve-ftp start-ircserver tap \
     untap profile-view edk2-ovmf-bins limine-binary/limine kernel/.deps-obtained
 override KERNEL_GOALS := \
-    $(if $(filter-out cases posix posix-amd $(HOST_GOALS),$(GOALS)),all) \
+    $(if $(filter-out cases posix posix-amd install-kernel $(HOST_GOALS),$(GOALS)),all) \
     $(if $(filter cases,$(GOALS)),cases) \
     $(if $(filter posix posix-amd,$(GOALS)),posix) \
-    $(if $(filter run-image test-image,$(GOALS)),image)
+    $(if $(filter run-image test-image,$(GOALS)),image) \
+    $(if $(filter install-kernel,$(GOALS)),install)
 
-.PHONY: kernel
+.PHONY: kernel install-kernel
 kernel: kernel/.deps-obtained
-	$(MAKE) -C kernel $(KERNEL_GOALS)
+	$(KERNEL_MAKE) $(KERNEL_GOALS)
+install-kernel: kernel
 
 override CASES := $(patsubst tests/cases/%.js,%,$(wildcard tests/cases/*.js))
 kernel/bin-$(ARCH)/jsos kernel/bin-$(ARCH)/Image kernel/tests/bin-$(ARCH)/posix/jsos kernel/tests/bin-$(ARCH)/posix/Image \

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // jsosc's tests, and the kernel's that its code takes part in.
 //
-//   node tests/run.ts [--only cases,modules,...] [--filter SUBSTRING] [-j N] [--toolchain gnu|llvm]
+//   node tests/run.ts [--only cases,modules,...] [--filter SUBSTRING] [-j N] [--toolchain llvm|gnu]
 //
 // What there is (all of it, unless --only picks):
 //
@@ -33,11 +33,11 @@
 // - abi: ports/abi/ is what kernel/tools/abi.mjs makes of the interface.
 // - typecheck: jsosc's own TypeScript, by tsc.
 //
-// The toolchain is GNU's (`--toolchain gnu`, the default, as the kernel's:
-// cc natively, ARCH-linux-gnu-gcc and its linker elsewhere, and the
-// kernel's make with no TOOLCHAIN natively and TOOLCHAIN=ARCH-linux-gnu
-// elsewhere) or LLVM's (`--toolchain llvm`: clang, ld.lld, and the
-// kernel's make with TOOLCHAIN=llvm).
+// The toolchain is LLVM's (`--toolchain llvm`, the default, as the top-level
+// GNUmakefile's: clang, ld.lld, and that make with its own defaults,
+// ThinLTO included) or GNU's (`--toolchain gnu`: cc natively,
+// ARCH-linux-gnu-gcc and its linker elsewhere, and the make with
+// TOOLCHAIN= natively and TOOLCHAIN=ARCH-linux-gnu elsewhere, without LTO).
 //
 // JSOS_CFLAGS in the environment adds flags for the runtime:
 // `-DJSOS_GC_STRESS -DJSOS_GC_VERIFY` runs everything with collections
@@ -117,7 +117,7 @@ interface Target {
 }
 
 const NATIVE: Target = { arch: "x86_64", native: true };
-let toolchain: "gnu" | "llvm" = "gnu";
+let toolchain: "gnu" | "llvm" = "llvm";
 const CROSS = ["aarch64", "riscv64", "loongarch64"].map((arch) => ({ arch, native: false }));
 
 /** The C compiler for a target. */
@@ -140,9 +140,9 @@ function cflags(t: Target): string[] {
   return f;
 }
 
-/** The kernel's make's toolchain for an architecture. */
+/** The top-level make's toolchain for an architecture (LLVM's is its default). */
 function makeToolchain(arch: string): string[] {
-  return toolchain === "llvm" ? ["TOOLCHAIN=llvm"] : arch === NATIVE.arch ? [] : [`TOOLCHAIN=${arch}-linux-gnu`];
+  return toolchain === "llvm" ? [] : [`TOOLCHAIN=${arch === NATIVE.arch ? "" : `${arch}-linux-gnu`}`];
 }
 
 async function available(t: Target): Promise<boolean> {
@@ -483,7 +483,7 @@ async function main(): Promise<void> {
     else if (argv[i] === "-j") jobs = Number(argv[++i]);
     else if (argv[i] === "--toolchain" && (argv[i + 1] === "gnu" || argv[i + 1] === "llvm")) toolchain = argv[++i] as "gnu" | "llvm";
     else {
-      process.stderr.write("usage: node tests/run.ts [--only SUITE,...] [--filter SUBSTRING] [-j N] [--toolchain gnu|llvm]\n");
+      process.stderr.write("usage: node tests/run.ts [--only SUITE,...] [--filter SUBSTRING] [-j N] [--toolchain llvm|gnu]\n");
       process.exit(2);
     }
   }

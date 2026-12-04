@@ -27,7 +27,7 @@ to native code through C.
     npm install
     node src/main.ts input.js -o out.c
     cc -O2 -fno-math-errno -ffp-contract=off -I ../kernel/runtime/src out.c ../kernel/runtime/src/*.c ../kernel/runtime/host/host.c -o out
-    node tests/run.ts   # runs tests/cases/*.js (also on aarch64, riscv64 and loongarch64, with qemu-user), tests/modules/, tests/errors/*.js, tests/asm/, kernel/tests/runtime/*.c, kernel/tests/posix/ and boots the kernel (--only and --filter pick; --toolchain llvm for Clang's instead of GCC's)
+    node tests/run.ts   # runs tests/cases/*.js (also on aarch64, riscv64 and loongarch64, with qemu-user), tests/modules/, tests/errors/*.js, tests/asm/, kernel/tests/runtime/*.c, kernel/tests/posix/ and boots the kernel (--only and --filter pick; --toolchain gnu for GCC's instead of Clang's)
 
 The C jsosc writes, and the runtime, are built with `-fno-math-errno` (the square root is the instruction, never libm's) and `-ffp-contract=off` (no fused multiply-adds, which GCC makes otherwise), by GCC or Clang.
 
@@ -45,10 +45,12 @@ Additionally, building the disk image with `make all` requires `sgdisk` (usually
 
 ### Toolchain selection
 
-The `TOOLCHAIN` and `TOOLCHAIN_PREFIX` `make` variables can be used to set the toolchain. `TOOLCHAIN` can be set to `llvm` to use Clang/LLVM. For example:
+The `TOOLCHAIN` and `TOOLCHAIN_PREFIX` `make` variables can be used to set the toolchain. `TOOLCHAIN` can be set to `llvm` to use Clang/LLVM. The top-level `GNUmakefile` builds the kernel with `TOOLCHAIN=llvm` and `CFLAGS='-g -O2 -pipe -flto=thin'` (ThinLTO) unless told otherwise; `kernel/GNUmakefile` on its own defaults to the template's, `cc` without link-time optimisation. For example:
 
-    make TOOLCHAIN=llvm
-    make ARCH=aarch64 TOOLCHAIN_PREFIX=aarch64-linux-gnu-
+    make                                                  # Clang, ThinLTO
+    make TOOLCHAIN=                                       # cc (GCC), no LTO
+    make ARCH=aarch64 TOOLCHAIN_PREFIX=aarch64-linux-gnu-  # GCC, no LTO
+    make -C kernel                                        # cc (GCC), no LTO
 
 `CC`, `OBJCOPY`, `NM` and `READELF` pick its commands one by one (`TOOLCHAIN=llvm`'s binary utilities are `llvm-objcopy` and so on).
 
@@ -56,7 +58,7 @@ The kernel is linked through the compiler driver, using its default linker for G
 
     make CFLAGS='-g -O2 -pipe -flto'
 
-`CFLAGS` (by default `-g -O2 -pipe`), `CPPFLAGS` and `LDFLAGS` add to the build's own flags; whatever is built with them is built again when they change.
+`CFLAGS` (by default `-g -O2 -pipe`, and at the top level with `-flto=thin` for LLVM's), `CPPFLAGS` and `LDFLAGS` add to the build's own flags; whatever is built with them is built again when they change.
 
 ### Architectural targets
 

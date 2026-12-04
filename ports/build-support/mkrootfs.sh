@@ -51,10 +51,11 @@ if ! [ -f .jinx-parameters ]; then
 fi
 
 # The kernel is a package too (tsos-kernel), of what kernel/GNUmakefile
-# builds and installs: packaged anew when it's another.
+# builds and installs, with the top-level GNUmakefile's toolchain and flags
+# (install-kernel), as the image's is: packaged anew when it's another.
 test -f "${source_dir}"/../kernel/.deps-obtained || "${source_dir}"/../kernel/get-deps
 rm -rf kernel/install
-make -C "${source_dir}"/../kernel ARCH="${ARCH}" install DESTDIR="${build_dir}"/kernel/install PREFIX=/usr/local
+make -C "${source_dir}"/.. ARCH="${ARCH}" install-kernel DESTDIR="${build_dir}"/kernel/install PREFIX=/usr/local
 new=kernel/install/usr/local/share/jsos/jsos-"${ARCH}"
 if cmp -s "${new}" kernel/jsos && [ -n "$(find pkgs -maxdepth 1 -name 'tsos-kernel-*.xbps' 2>/dev/null)" ]; then
     :

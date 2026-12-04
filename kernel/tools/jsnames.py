@@ -34,7 +34,10 @@ def parts(name):
 
 
 def js_name(name):
-    p = parts(name.split(".llvm.")[0])
+    # Without what compilers append to a local's name (LLVM's ".llvm.N",
+    # GCC's ".lto_priv.N", ".constprop.N", ".isra.N", ".cold"): a mangled
+    # name has no dots of its own.
+    p = parts(name.split(".")[0])
     if p is None:
         return name
     prefix, rest = p
