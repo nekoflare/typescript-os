@@ -30,6 +30,7 @@ jsval jsos_class_new(const jsos_fn_desc *d, jsval env, jsval fields) {
   jsos_slot_set(f, FN_ENV, env);
   jsos_slot_set(f, CLS_FIELDS, fields);
   jsos_slot_set(f, CLS_PROTO, JS_UNDEFINED);
+  jsos_slot_set(f, CLS_PROPS, 0);
   return f;
 }
 
@@ -95,6 +96,17 @@ static jsval prototype_of(jsval f) {
   return p;
 }
 
+// Instances of a class are given room for this many named properties at
+// most, however many one has had (a class whose instances are maps).
+#define MAX_PROPS_SEEN 32
+
+// Class cls made obj: its later instances get room for what obj has.
+static void props_seen(jsval cls, jsval obj) {
+  uint64_t n = jsos_prop_count(obj);
+  if (n > MAX_PROPS_SEEN) n = MAX_PROPS_SEEN;
+  if (n > jsos_slots(cls)[CLS_PROPS]) jsos_slots(cls)[CLS_PROPS] = n;
+}
+
 // [[Construct]](argc, argv, newTarget). Natives get newTarget as `this`
 // and return an object we then give newTarget's prototype (for subclasses
 // of Error, Map, ...). Derived class constructors get it as `this` too:
@@ -112,13 +124,31 @@ jsval jsos_construct_new(jsval f, uint64_t argc, const jsval *argv, jsval new_ta
     return r;
   }
   if (!(d->flags & JSOS_FN_CONSTRUCTOR)) not_callable(what, f, " is not a constructor");
-  if (d->flags & JSOS_FN_DERIVED) return d->call(f, new_target, argc, argv);
+  if (d->flags & JSOS_FN_DERIVED) {
+    jsval r = d->call(f, new_target, argc, argv);
+    if (js_is_object(r) && f == new_target) props_seen(f, r);
+    return r;
+  }
   jsval proto = prototype_of(new_target);
-  jsval obj = jsos_object_create(js_is_object(proto) ? proto : jsos_proto_object);
+  proto = js_is_object(proto) ? proto : jsos_proto_object;
+  if (!(d->flags & JSOS_FN_CLASS)) {
+    jsval obj = jsos_object_create(proto);
+    jsval r = d->call(f, obj, argc, argv);
+    return js_is_object(r) ? r : obj;
+  }
+  // A class's instances get room at once for as many properties as one has
+  // had when constructed (new_target's: a subclass's adds its own after
+  // super(), and records them itself, above).
+  int sized = jsos_fn_desc_of(new_target)->flags & JSOS_FN_CLASS;
+  jsval obj = jsos_object_create_sized(proto, sized ? jsos_slots(new_target)[CLS_PROPS] : 0);
   // Base classes initialise their fields before the constructor body.
-  if (d->flags & JSOS_FN_CLASS) init_fields(f, obj);
+  init_fields(f, obj);
   jsval r = d->call(f, obj, argc, argv);
-  return js_is_object(r) ? r : obj;
+  if (r == obj || !js_is_object(r)) {
+    if (sized) props_seen(new_target, obj);
+    return obj;
+  }
+  return r;
 }
 
 jsval jsos_construct(jsval f, uint64_t argc, const jsval *argv, const char *what) {

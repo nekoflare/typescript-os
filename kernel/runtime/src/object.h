@@ -49,6 +49,7 @@ enum {
   FN_SLOTS,
   CLS_FIELDS = FN_SLOTS,  // class constructors: function defining instance fields, or undefined
   CLS_PROTO,              // ...and their `prototype` (read-only, non-configurable), once read; undefined before
+  CLS_PROPS,              // ...and raw: the most named properties an instance had once constructed
   CLS_SLOTS,
   ACC_GET = OBJ_SLOTS,  // accessors: getter function or undefined
   ACC_SET,              // accessors: setter function or undefined
@@ -148,6 +149,11 @@ void jsos_runtime_teardown(void);
 jsval jsos_new_object(uint64_t cls, uint32_t nslots, jsval proto);
 jsval jsos_object_new(void);
 jsval jsos_object_create(jsval proto);
+// An object inheriting from proto with room for n named properties
+// (jsos_object_create's grows to it).
+jsval jsos_object_create_sized(jsval proto, uint64_t n);
+// How many named properties o (an object) has.
+uint64_t jsos_prop_count(jsval o);
 jsval jsos_array_new(uint64_t len);  // `len` holes
 // An arguments object holding argv[0..argc).
 jsval jsos_arguments_new(uint64_t argc, const jsval *argv);

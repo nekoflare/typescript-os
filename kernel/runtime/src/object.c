@@ -59,6 +59,13 @@ jsval jsos_new_object(uint64_t cls, uint32_t nslots, jsval proto) {
 jsval jsos_object_new(void) { return jsos_new_object(JSOS_CLASS_OBJECT, OBJ_SLOTS, jsos_proto_object); }
 jsval jsos_object_create(jsval proto) { return jsos_new_object(JSOS_CLASS_OBJECT, OBJ_SLOTS, proto); }
 
+jsval jsos_object_create_sized(jsval proto, uint64_t n) {
+  jsval o = jsos_object_create(proto);
+  // Growing would give 4 (add_cached): only more is worth doing here.
+  if (n > 4) slot_set(o, OBJ_PROPS, js_from_cell(jsos_gc_alloc(JSOS_CELL_VALUES, (uint32_t)n)));
+  return o;
+}
+
 jsval jsos_array_new(uint64_t len) {
   jsval a = jsos_new_object(JSOS_CLASS_ARRAY, OBJ_SLOTS, jsos_proto_array);
   slots(a)[OBJ_LENGTH] = len;
@@ -545,6 +552,8 @@ static inline uint64_t prop_count(jsval o) {
   jsval s = slots(o)[OBJ_SHAPE];
   return js_is_cell(s) ? sh(s)[SH_COUNT] : s;
 }
+
+uint64_t jsos_prop_count(jsval o) { return prop_count(o); }
 
 // Property i of o (below prop_count): its value, attributes and key.
 static inline jsval prop_value(jsval o, uint64_t i) { return shaped(o) ? props(o)[i] : props(o)[PROP_WIDTH * i + 1]; }
@@ -1216,7 +1225,8 @@ void jsos_define_ic(jsval o, jsval key, jsval v, uint64_t attrs, jsval *ic) {
 // An object literal of `n` plain properties from jsosc's tables: the keys
 // (static strings), their values, and a transition cache for each.
 jsval jsos_object_literal(jsos_cell *const *keys, const jsval *vals, uint64_t n, jsval *ics) {
-  jsval o = jsos_object_new();
+  // Room for all of them at once, rather than growing to it.
+  jsval o = jsos_object_create_sized(jsos_proto_object, n);
   for (uint64_t i = 0; i < n; i++) jsos_define_ic(o, js_from_cell(keys[i]), vals[i], JSOS_ATTR_DEFAULT, ics + 6 * i);
   return o;
 }
