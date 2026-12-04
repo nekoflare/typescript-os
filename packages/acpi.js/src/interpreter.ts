@@ -1735,7 +1735,13 @@ export class Interpreter {
     const end = this.pkgEnd();
     const size = U.num(this.int(this.term()));
     const init = end - this.pc;
-    const data = new Uint8Array(size > init ? size : init);
+    if (size <= init) {
+      // All of it is in the table: copied when it's first wanted.
+      const b = Buffer.of(this.code, this.pc, init);
+      this.pc = end;
+      return b;
+    }
+    const data = new Uint8Array(size);
     for (let i = 0; i < init; i++) data[i] = this.code[this.pc + i];
     this.pc = end;
     return new Buffer(data);
@@ -2795,7 +2801,7 @@ export function copy(o: Obj): Obj {
       return s;
     }
     case BUFFER:
-      return new Buffer(o.data.slice());
+      return o.copy();
     case PACKAGE:
       return new Package(o.items.map((x) => copy(x)));
   }

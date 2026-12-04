@@ -91,10 +91,62 @@ export class Str {
   constructor(public s: string) {}
 }
 
+/** Where a Buffer's bytes are, in a table's code, until they're first wanted. */
+class Pending {
+  constructor(
+    readonly code: Uint8Array,
+    readonly at: number,
+    readonly length: number,
+  ) {}
+}
+
 export class Buffer {
   readonly type = BUFFER;
-  constructor(public data: Uint8Array) {}
+  private bytes: Uint8Array | null;
+  private pending: Pending | null = null;
+  constructor(data: Uint8Array) {
+    this.bytes = data;
+  }
+
+  /**
+   * A Buffer of `length` bytes of `code` from `at`, copied only when
+   * they're first wanted: a table declares many it never reads (_CRS and
+   * _PRS templates, in Names), and a typed array is a few hundred bytes.
+   */
+  static of(code: Uint8Array, at: number, length: number): Buffer {
+    const b = new Buffer(EMPTY);
+    b.bytes = null;
+    b.pending = new Pending(code, at, length);
+    return b;
+  }
+
+  get data(): Uint8Array {
+    return this.bytes ?? this.copied();
+  }
+  set data(d: Uint8Array) {
+    this.bytes = d;
+    this.pending = null;
+  }
+
+  /** Another Buffer of the same bytes: one that's pending stays so. */
+  copy(): Buffer {
+    const p = this.pending;
+    if (p !== null && this.bytes === null) {
+      return Buffer.of(p.code, p.at, p.length);
+    }
+    return new Buffer(this.data.slice());
+  }
+
+  private copied(): Uint8Array {
+    const p = this.pending!;
+    const d = p.code.slice(p.at, p.at + p.length);
+    this.bytes = d;
+    this.pending = null;
+    return d;
+  }
 }
+
+const EMPTY = new Uint8Array(0);
 
 export class Package {
   readonly type = PACKAGE;

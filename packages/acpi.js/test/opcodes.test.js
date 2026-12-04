@@ -750,3 +750,33 @@ test("names found from a method: searched up, with ^ and \\, and of several segm
   assert.equal(plain(evaluate(m.aml, "\\DEV0.SUB0.GET")), 12122n);
   assert.equal(plain(evaluate(m.aml, "\\DEV0.SUB0.NONE")), 0n);
 });
+
+test("a Buffer from a table is its own: writes reach neither the table nor its copies", () => {
+  const m = loadedWith([
+    ...name("BUF0", buf([1, 2, 3])),
+    // A copy of BUF0 before it's written, then BUF0 written and copied again.
+    ...method("TWO", 0, [
+      ...store(path("BUF0"), local(0)),
+      ...store(int(9), [Index, ...path("BUF0"), ...int(0), ...NONE]),
+      ...store(path("BUF0"), local(1)),
+      ...ret(op(Concatenate, local(0), local(1), NONE)),
+    ]),
+    // A Buffer in a method, written each time it's run.
+    ...method("ONE", 0, [
+      ...store(buf([1, 2]), local(0)),
+      ...store(
+        op(
+          Add,
+          [DerefOf, Index, ...local(0), ...int(0), ...NONE],
+          int(6),
+          NONE,
+        ),
+        [Index, ...local(0), ...int(0), ...NONE],
+      ),
+      ...ret(local(0)),
+    ]),
+  ]);
+  assert.deepEqual(plain(evaluate(m.aml, "\\TWO")), [1, 2, 3, 9, 2, 3]);
+  assert.deepEqual(plain(evaluate(m.aml, "\\ONE")), [7, 2]);
+  assert.deepEqual(plain(evaluate(m.aml, "\\ONE")), [7, 2]);
+});
