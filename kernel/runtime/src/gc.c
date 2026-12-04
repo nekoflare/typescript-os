@@ -512,6 +512,10 @@ static void drain(void) {
     }
     c->flags |= JSOS_CELL_OLD;
     jsval *v = jsos_cell_values(c);
+    // Marking reads each cell's header, a cache miss each: asked for all at
+    // once first, they overlap rather than come one after another.
+    for (uint32_t i = 0; i < c->count; i++)
+      if (js_is_cell(v[i])) __builtin_prefetch(js_as_cell(v[i]));
     for (uint32_t i = 0; i < c->count; i++) mark_value(v[i]);
   }
 }
