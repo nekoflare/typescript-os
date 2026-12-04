@@ -14,10 +14,25 @@ export const INTEGER = 1;
  */
 export class U64 {
   readonly type = INTEGER;
-  constructor(
-    readonly hi: number,
-    readonly lo: number,
-  ) {}
+  /**
+   * The halves, kept as signed 32-bit numbers: V8 keeps those in the
+   * object itself, where an unsigned one of 2^31 or more (without pointer
+   * compression, as in node) would be a heap number of its own.
+   */
+  private readonly h: number;
+  private readonly l: number;
+  constructor(hi: number, lo: number) {
+    this.h = hi | 0;
+    this.l = lo | 0;
+  }
+  /** The high 32 bits, unsigned. */
+  get hi(): number {
+    return this.h >>> 0;
+  }
+  /** The low 32 bits, unsigned. */
+  get lo(): number {
+    return this.l >>> 0;
+  }
   /** As an Integer: its value, itself. */
   get v(): U64 {
     return this;
