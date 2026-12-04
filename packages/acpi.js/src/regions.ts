@@ -27,6 +27,7 @@ import {
   UPDATE_PRESERVE,
 } from "./objects.js";
 import type {
+  BankFieldUnit,
   BufferField,
   FieldUnit,
   Node,
@@ -34,7 +35,7 @@ import type {
   PciRoute,
   Region,
 } from "./objects.js";
-import { num, U64 } from "./u64.js";
+import { num, u64, U64 } from "./u64.js";
 
 /** What field access needs from the interpreter: the host, and integers from the namespace (_ADR, _BBN, ...). */
 export type RegionHost = {
@@ -479,7 +480,7 @@ function readUnit(
     if (w < 4) lo &= (1 << (8 * w)) - 1;
     if (w < 8) hi = 0;
   } else {
-    if (f.kind === FIELD_BANK) writeField(f.bank, f.bankValueBytes, host);
+    if (f.kind === FIELD_BANK) selectBank(f, host);
     lo = regionRead(f.region, off, w < 4 ? w : 4, host);
     if (w === 8) hi = regionRead(f.region, off + 4, 4, host);
   }
@@ -503,9 +504,28 @@ function writeUnit(
     writeFieldBits(f.data, lo, hi, host);
     return;
   }
-  if (f.kind === FIELD_BANK) writeField(f.bank, f.bankValueBytes, host);
+  if (f.kind === FIELD_BANK) selectBank(f, host);
   regionWrite(f.region, off, w < 4 ? w : 4, lo >>> 0, host);
   if (w === 8) regionWrite(f.region, off + 4, 4, hi >>> 0, host);
+}
+
+/** Writes a BankField's bank value into its bank register. */
+function selectBank(f: BankFieldUnit, host: RegionHost): void {
+  const v = f.bankValueBytes;
+  // A register of 64 bits or fewer (all of them, but in a table made to
+  // be odd) as an Integer is stored, without arrays.
+  if (f.bank.bitLength <= 64) {
+    writeFieldBits(f.bank, halfOf(v, 0), halfOf(v, 4), host);
+  } else {
+    writeField(f.bank, v, host);
+  }
+}
+
+/** The 32 bits of `bytes` from `at` on, little-endian (0 past its end). */
+function halfOf(bytes: Uint8Array, at: number): number {
+  let h = 0;
+  for (let i = 3; i >= 0; i--) h = (h << 8) | (bytes[at + i] ?? 0);
+  return h;
 }
 
 /**
@@ -593,7 +613,9 @@ function writeFieldBits(
 /** A field of as many bits as an Integer has or fewer, as one. */
 export function readFieldInt(f: FieldUnit, host: RegionHost): U64 {
   readFieldBits(f, host);
-  return new U64(halves[1] >>> 0, halves[0] >>> 0);
+  const hi = halves[1];
+  // A small one is shared (U64s don't change).
+  return hi === 0 ? u64(halves[0] >>> 0) : new U64(hi >>> 0, halves[0] >>> 0);
 }
 
 /** Writes an Integer into the field: its low bitLength bits (0 past the 64th). */
@@ -710,7 +732,7 @@ export function readBufferFieldInt(f: BufferField): U64 {
     }
     i += take;
   }
-  return new U64(hi >>> 0, lo >>> 0);
+  return hi === 0 ? u64(lo >>> 0) : new U64(hi >>> 0, lo >>> 0);
 }
 
 /**

@@ -34,6 +34,7 @@ import {
   name,
   opRegion,
   path,
+  pkg,
   pkgLength,
   pkgOf,
   ret,
@@ -513,4 +514,34 @@ test("a node's children: found, in order, and removed, few of them or many", () 
     assert.equal(root.children.has("XTRA"), false);
     assert.equal(root.child("XTRA"), undefined);
   }
+});
+
+test("a BankField selects its bank with all of its value, in a 64-bit bank register", () => {
+  // Field (MEM0, QWordAcc) { BNK0, 64 }
+  // BankField (MEM0, BNK0, 0x1122334455667788, DWordAcc) { Offset (0x10), B0, 32 }
+  const bankField = [
+    ...[0x5b, 0x87],
+    ...pkg([
+      ...path("MEM0"),
+      ...path("BNK0"),
+      ...int(0x1122334455667788n),
+      DWORD_ACC,
+      ...[0x00, ...pkgLength(0x80)],
+      ...[..."B0__"].map((c) => c.charCodeAt(0)),
+      ...pkgLength(32),
+    ]),
+  ];
+  const m = loadedWith([
+    ...opRegion("MEM0", SYSTEM_MEMORY, int(0x1000), int(0x100)),
+    ...field("MEM0", QWORD_ACC, [["BNK0", 64]]),
+    ...bankField,
+    ...method("RD", 0, ret(path("B0__"))),
+  ]);
+  m.accesses.length = 0;
+  evaluate(m.aml, "\\RD");
+  assert.deepEqual(m.accesses, [
+    ["write", 0x1000, 32, 0x55667788],
+    ["write", 0x1004, 32, 0x11223344],
+    ["read", 0x1010, 32],
+  ]);
 });
