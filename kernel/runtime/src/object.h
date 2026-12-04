@@ -48,6 +48,7 @@ enum {
   FN_ENV,               // functions: captured variables (VALUES cell of boxes) or undefined
   FN_SLOTS,
   CLS_FIELDS = FN_SLOTS,  // class constructors: function defining instance fields, or undefined
+  CLS_PROTO,              // ...and their `prototype` (read-only, non-configurable), once read; undefined before
   CLS_SLOTS,
   ACC_GET = OBJ_SLOTS,  // accessors: getter function or undefined
   ACC_SET,              // accessors: setter function or undefined

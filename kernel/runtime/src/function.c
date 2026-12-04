@@ -29,6 +29,7 @@ jsval jsos_class_new(const jsos_fn_desc *d, jsval env, jsval fields) {
   jsos_slot_set(f, FN_DESC, (uint64_t)(uintptr_t)d);
   jsos_slot_set(f, FN_ENV, env);
   jsos_slot_set(f, CLS_FIELDS, fields);
+  jsos_slot_set(f, CLS_PROTO, JS_UNDEFINED);
   return f;
 }
 
@@ -83,6 +84,17 @@ static void init_fields(jsval cls, jsval obj) {
   if (js_is_function(fields)) jsos_fn_desc_of(fields)->call(fields, obj, 0, 0);
 }
 
+// f.prototype. A class's is defined read-only and non-configurable as the
+// class is made (expr.ts), so it's kept in the class once read.
+static jsval prototype_of(jsval f) {
+  if (!(jsos_fn_desc_of(f)->flags & JSOS_FN_CLASS)) return jsos_get(f, JSOS_STR(s_prototype));
+  jsval p = jsos_slots(f)[CLS_PROTO];
+  if (js_is_object(p)) return p;
+  p = jsos_get(f, JSOS_STR(s_prototype));
+  if (js_is_object(p)) jsos_slot_set(f, CLS_PROTO, p);
+  return p;
+}
+
 // [[Construct]](argc, argv, newTarget). Natives get newTarget as `this`
 // and return an object we then give newTarget's prototype (for subclasses
 // of Error, Map, ...). Derived class constructors get it as `this` too:
@@ -94,14 +106,14 @@ jsval jsos_construct_new(jsval f, uint64_t argc, const jsval *argv, jsval new_ta
   if (d->construct) {
     jsval r = d->construct(f, new_target, argc, argv);
     if (new_target != f && js_is_object(r)) {
-      jsval proto = jsos_get(new_target, JSOS_STR(s_prototype));
+      jsval proto = prototype_of(new_target);
       if (js_is_object(proto)) jsos_slot_set(r, OBJ_PROTO, proto);
     }
     return r;
   }
   if (!(d->flags & JSOS_FN_CONSTRUCTOR)) not_callable(what, f, " is not a constructor");
   if (d->flags & JSOS_FN_DERIVED) return d->call(f, new_target, argc, argv);
-  jsval proto = jsos_get(new_target, JSOS_STR(s_prototype));
+  jsval proto = prototype_of(new_target);
   jsval obj = jsos_object_create(js_is_object(proto) ? proto : jsos_proto_object);
   // Base classes initialise their fields before the constructor body.
   if (d->flags & JSOS_FN_CLASS) init_fields(f, obj);
@@ -190,7 +202,7 @@ jsval jsos_super_get(jsval home, jsval key, jsval receiver) {
 jsval jsos_instanceof(jsval v, jsval f) {
   if (!js_is_function(f)) jsos_throw_message("TypeError: Right-hand side of 'instanceof' is not callable");
   if (!js_is_object(v)) return JS_FALSE;
-  jsval proto = jsos_get(f, JSOS_STR(s_prototype));
+  jsval proto = prototype_of(f);
   if (!js_is_object(proto)) jsos_throw_message("TypeError: Function has non-object prototype in instanceof check");
   for (jsval p = jsos_slots(v)[OBJ_PROTO]; js_is_object(p); p = jsos_slots(p)[OBJ_PROTO])
     if (p == proto) return JS_TRUE;
