@@ -31,7 +31,7 @@ import {
   decodeResources,
   u64ToNumber,
 } from "acpi.js";
-import type { Obj } from "acpi.js";
+import type { Obj, Resource as AcpiResource } from "acpi.js";
 import { Device, addDevice, allDevices, bindDrivers, root } from "./device";
 import { fdt, fdtInterrupts, fdtRegs } from "./fdt";
 import type { Fdt, FdtNode } from "./fdt";
@@ -127,7 +127,7 @@ function currentResources(n: Node): Resource[] {
   const v = evalChild(n, "_CRS");
   if (v === null || v.type !== BUFFER) return [];
   try {
-    return decodeResources((v as Buffer).data);
+    return decodeResources((v as Buffer).data).map(fromAcpi);
   } catch (e) {
     return [
       {
@@ -139,6 +139,28 @@ function currentResources(n: Node): Resource[] {
       },
     ];
   }
+}
+
+/** acpi.js's resource as ours: an IRQ's fields are the resource's there, an Irq's here. */
+function fromAcpi(r: AcpiResource): Resource {
+  if (r.kind !== "irq") return r;
+  const irq: Irq =
+    r.type === "isa"
+      ? {
+          type: "isa",
+          irq: r.irq,
+          trigger: r.trigger,
+          polarity: r.polarity,
+          shared: r.shared,
+        }
+      : {
+          type: "gsi",
+          gsi: r.gsi,
+          trigger: r.trigger,
+          polarity: r.polarity,
+          shared: r.shared,
+        };
+  return { kind: "irq", irq };
 }
 
 function acpiName(n: Node): string {
