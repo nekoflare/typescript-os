@@ -433,8 +433,12 @@ export function copyBits(
 // halves, so that reading and writing them makes no arrays: these are what
 // most stores and reads of fields are.
 
-/** The high half of what readUnit() or readFieldBits() returned last. */
-let hiOut = 0;
+/**
+ * What readUnit() and readFieldBits() read: the low half, then the high one.
+ * Halves above 2^30 that were returned, or kept in a variable of the
+ * module's, would be numbers on the heap, each read one more allocation.
+ */
+const halves = new Int32Array(2);
 
 /** `take` (1 to 32) bits of the 64 in `lo` and `hi` from `bit` on: 0 past them. */
 function bitsAt(lo: number, hi: number, bit: number, take: number): number {
@@ -449,21 +453,22 @@ function chunk(bit: number, a: number, b: number, n: number): number {
 
 /**
  * A unit of `w` bytes at byte `off` of the field's region (or through its
- * index/data or bank registers): its low half, and its high one in hiOut.
+ * index/data or bank registers), into `halves`.
  */
 function readUnit(
   f: FieldUnit,
   off: number,
   w: number,
   host: RegionHost,
-): number {
+): void {
   let lo: number;
   let hi = 0;
   if (f.kind === FIELD_INDEX) {
     writeFieldBits(f.index, off, 0, host);
     if (f.data.bitLength <= 64) {
-      lo = readFieldBits(f.data, host);
-      hi = hiOut;
+      readFieldBits(f.data, host);
+      lo = halves[0];
+      hi = halves[1];
     } else {
       const v = readField(f.data, host);
       lo = (v[0] | (v[1] << 8) | (v[2] << 16) | (v[3] << 24)) >>> 0;
@@ -474,11 +479,11 @@ function readUnit(
     if (w < 8) hi = 0;
   } else {
     if (f.kind === FIELD_BANK) writeField(f.bank, f.bankValueBytes, host);
-    lo = regionRead(f.region, off, w < 4 ? w : 4, host) >>> 0;
-    if (w === 8) hi = regionRead(f.region, off + 4, 4, host) >>> 0;
+    lo = regionRead(f.region, off, w < 4 ? w : 4, host);
+    if (w === 8) hi = regionRead(f.region, off + 4, 4, host);
   }
-  hiOut = hi;
-  return lo;
+  halves[0] = lo;
+  halves[1] = hi;
 }
 
 function writeUnit(
@@ -521,8 +526,8 @@ function eachUnit(
   }
 }
 
-/** A field of 64 bits or fewer: its low half, and its high one in hiOut. */
-function readFieldBits(f: FieldUnit, host: RegionHost): number {
+/** A field of 64 bits or fewer, into `halves`. */
+function readFieldBits(f: FieldUnit, host: RegionHost): void {
   const w = widthOf(f);
   let lo = 0;
   let hi = 0;
@@ -530,8 +535,9 @@ function readFieldBits(f: FieldUnit, host: RegionHost): number {
   for (let done = 0; done < f.bitLength; off += w) {
     const at = f.bitOffset + done - off * 8;
     const n = Math.min(w * 8 - at, f.bitLength - done);
-    const ulo = readUnit(f, off, w, host);
-    const uhi = hiOut;
+    readUnit(f, off, w, host);
+    const ulo = halves[0];
+    const uhi = halves[1];
     for (let k = 0; k < n;) {
       const d = done + k;
       const take = chunk(at + k, d, d, n - k);
@@ -542,8 +548,8 @@ function readFieldBits(f: FieldUnit, host: RegionHost): number {
     }
     done += n;
   }
-  hiOut = hi >>> 0;
-  return lo >>> 0;
+  halves[0] = lo;
+  halves[1] = hi;
 }
 
 /** Writes the 64 bits of `lo` and `hi` (0 past them) into the field, however long it is. */
@@ -563,8 +569,9 @@ function writeFieldBits(
     if (n === w * 8) {
       // The whole unit is the field's.
     } else if (f.update === UPDATE_PRESERVE) {
-      ulo = readUnit(f, off, w, host);
-      uhi = hiOut;
+      readUnit(f, off, w, host);
+      ulo = halves[0];
+      uhi = halves[1];
     } else if (f.update === UPDATE_ONES) {
       ulo = uhi = -1;
     }
@@ -584,8 +591,8 @@ function writeFieldBits(
 
 /** A field of as many bits as an Integer has or fewer, as one. */
 export function readFieldInt(f: FieldUnit, host: RegionHost): U64 {
-  const lo = readFieldBits(f, host);
-  return new U64(hiOut, lo);
+  readFieldBits(f, host);
+  return new U64(halves[1] >>> 0, halves[0] >>> 0);
 }
 
 /** Writes an Integer into the field: its low bitLength bits (0 past the 64th). */
@@ -599,8 +606,9 @@ export function readField(f: FieldUnit, host: RegionHost): Uint8Array {
   const out = new Uint8Array((f.bitLength + 7) >>> 3);
   const unit = new Uint8Array(8);
   eachUnit(f, (off, at, done, n) => {
-    const lo = readUnit(f, off, w, host);
-    const hi = hiOut;
+    readUnit(f, off, w, host);
+    const lo = halves[0];
+    const hi = halves[1];
     for (let i = 0; i < 4; i++) {
       unit[i] = lo >>> (8 * i);
       unit[4 + i] = hi >>> (8 * i);
@@ -624,8 +632,9 @@ export function writeField(
     if (n === w * 8) {
       // The whole unit is the field's.
     } else if (f.update === UPDATE_PRESERVE) {
-      lo = readUnit(f, off, w, host);
-      hi = hiOut;
+      readUnit(f, off, w, host);
+      lo = halves[0];
+      hi = halves[1];
     } else if (f.update === UPDATE_ONES) {
       lo = hi = -1;
     }

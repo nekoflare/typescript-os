@@ -560,6 +560,24 @@ export class Interpreter {
     return node;
   }
 
+  /**
+   * Parses a name and finds it from the frame's scope, or fails. A single
+   * segment, which most names are, is found without a Name made of it.
+   */
+  private findNameOrFail(): Node {
+    const start = this.pc;
+    const b = this.code[start];
+    if (b === Op.Underscore || (b >= 0x41 && b <= 0x5a)) {
+      const seg = this.nameSeg();
+      for (let s: Node | null = this.frame.scope; s !== null; s = s.parent) {
+        const c = s.child(seg);
+        if (c !== undefined) return c;
+      }
+      this.pc = start;
+    }
+    return this.lookupOrFail(this.name());
+  }
+
   private lookupOrFail(n: Name): Node {
     const node = this.lookup(this.frame.scope, n);
     if (node === null) {
@@ -1525,13 +1543,7 @@ export class Interpreter {
 
   /** A name as a term: a method call (with its arguments), or the object's value. */
   private nameTerm(): Obj {
-    const n = this.name();
-    const node = this.lookup(this.frame.scope, n);
-    if (node === null) {
-      throw new NameError(
-        `${nameText(n)} doesn't exist (from ${this.frame.scope.path()})`,
-      );
-    }
+    const node = this.findNameOrFail();
     if (node.obj.type === METHOD) {
       const m = node.obj;
       const args: Obj[] = [];
@@ -1745,7 +1757,7 @@ export class Interpreter {
       this.pc++;
       return null;
     }
-    if (isNameLead(b)) return namedRef(this.lookupOrFail(this.name()));
+    if (isNameLead(b)) return namedRef(this.findNameOrFail());
     if (b === Op.DerefOf) {
       // DerefOf (reference) as a target: what it refers to.
       this.pc++;
@@ -2241,6 +2253,16 @@ export class Interpreter {
         writeBufferFieldInt(dst, v.v);
         return;
       }
+      if (dst.type === FIELD_UNIT) {
+        if (dst.bitLength === 0) return;
+        if (dst.lock) this.acquire(this.globalLock);
+        try {
+          writeFieldInt(dst, this.trunc(v.v), this);
+        } finally {
+          if (dst.lock) this.release(this.globalLock);
+        }
+        return;
+      }
       if (dst.type === REFERENCE && dst.kind === REF_BYTE) {
         dst.buf.data[dst.index] = v.v.lo & 0xff;
         return;
@@ -2283,12 +2305,9 @@ export class Interpreter {
         if (f.bitLength === 0) return;
         if (f.lock) this.acquire(this.globalLock);
         try {
-          if (v.type === INTEGER) writeFieldInt(f, this.trunc(v.v), this);
-          else {
-            const chunk = (f.bitLength + 7) >>> 3;
-            for (let at = 0; at < src.length; at += chunk) {
-              writeField(f, src.subarray(at, at + chunk), this);
-            }
+          const chunk = (f.bitLength + 7) >>> 3;
+          for (let at = 0; at < src.length; at += chunk) {
+            writeField(f, src.subarray(at, at + chunk), this);
           }
         } finally {
           if (f.lock) this.release(this.globalLock);

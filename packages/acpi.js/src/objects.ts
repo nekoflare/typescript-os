@@ -426,9 +426,20 @@ class RefObject {
   ) {}
 }
 
+// References to a name, a local or an argument are made once and kept on
+// what they refer to: every target is one, and they never change.
+
 /** A reference to a name. */
 export function namedRef(node: Node): NamedRef {
-  return new RefObject(REF_NAMED, node, null, null, null, null, 0) as NamedRef;
+  return (node.ref ??= new RefObject(
+    REF_NAMED,
+    node,
+    null,
+    null,
+    null,
+    null,
+    0,
+  ) as NamedRef);
 }
 
 export function slotRef(slot: Slot): SlotRef {
@@ -455,8 +466,9 @@ export function charRef(str: Str, index: number): CharRef {
   return new RefObject(REF_CHAR, null, null, null, null, str, index) as CharRef;
 }
 
+/** A reference to a local: a slot is only ever the one local's. */
 export function localRef(slot: Slot, index: number): LocalRef {
-  return new RefObject(
+  return (slot.ref ??= new RefObject(
     REF_LOCAL,
     null,
     slot,
@@ -464,15 +476,34 @@ export function localRef(slot: Slot, index: number): LocalRef {
     null,
     null,
     index,
-  ) as LocalRef;
+  ) as LocalRef) as LocalRef;
 }
 
+/** A reference to an argument: a slot is only ever the one argument's. */
 export function argRef(slot: Slot, index: number): ArgRef {
-  return new RefObject(REF_ARG, null, slot, null, null, null, index) as ArgRef;
+  return (slot.ref ??= new RefObject(
+    REF_ARG,
+    null,
+    slot,
+    null,
+    null,
+    null,
+    index,
+  ) as ArgRef) as ArgRef;
 }
+
+const DEBUG_REF = new RefObject(
+  REF_DEBUG,
+  null,
+  null,
+  null,
+  null,
+  null,
+  0,
+) as DebugRef;
 
 export function debugRef(): DebugRef {
-  return new RefObject(REF_DEBUG, null, null, null, null, null, 0) as DebugRef;
+  return DEBUG_REF;
 }
 
 export const DEBUG_OBJECT: Obj = new Special(DEBUG);
@@ -481,6 +512,8 @@ export const UNINITIALIZED: Obj = new Special(UNINIT);
 /** Something that holds an object: a local, an argument. */
 export class Slot {
   obj: Obj = UNINITIALIZED;
+  /** localRef() or argRef() of it, once made. */
+  ref: LocalRef | ArgRef | null = null;
 }
 
 /** What a node without children has: shared, never added to (add() makes the node its own map). */
@@ -492,6 +525,8 @@ export class Node {
   obj: Obj = UNINITIALIZED;
   /** Created by a method that's running: it goes when the method returns. */
   temporary = false;
+  /** namedRef() of it, once made. */
+  ref: NamedRef | null = null;
   constructor(
     readonly name: string,
     readonly parent: Node | null,
