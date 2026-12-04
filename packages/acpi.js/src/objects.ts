@@ -522,12 +522,15 @@ export class Slot {
   referred = false;
 }
 
-/** What a node without children has: shared, never added to (add() makes the node its own map). */
-const NO_CHILDREN = new Map<string, Node>();
+/** Children a node finds by searching its list, before it keeps a Map of them by name. */
+const INDEX_FROM = 8;
 
-/** A name in the ACPI namespace. */
+/**
+ * A name in the ACPI namespace. Its children are a list, in the order
+ * they were made (a Map for every node that had any was most of what a
+ * table's namespace took), and a Map by name too once there are many.
+ */
 export class Node {
-  children = NO_CHILDREN;
   obj: Obj = UNINITIALIZED;
   /** Created by a method that's running: it goes when the method returns. */
   temporary = false;
@@ -535,6 +538,12 @@ export class Node {
   ref: NamedRef | null = null;
   /** Alias's: what it's another name of, and what finding it finds. */
   aliasOf: Node | null = null;
+  /** Its first child and its last, and the parent's next after it. */
+  first: Node | null = null;
+  last: Node | null = null;
+  next: Node | null = null;
+  /** The children by name, once there are more than INDEX_FROM (or children was read). */
+  private index: Map<string, Node> | null = null;
   constructor(
     readonly name: string,
     readonly parent: Node | null,
@@ -547,22 +556,64 @@ export class Node {
     return up === "\\" ? "\\" + this.name : up + "." + this.name;
   }
 
+  /** The children by name, in the order they were made: a Map, kept once it's asked for. */
+  get children(): ReadonlyMap<string, Node> {
+    return this.index ?? this.indexed();
+  }
+
+  private indexed(): Map<string, Node> {
+    const m = new Map<string, Node>();
+    for (let c = this.first; c !== null; c = c.next) m.set(c.name, c);
+    this.index = m;
+    return m;
+  }
+
   /** A child by name: an alias's is what it's an alias of. */
   child(name: string): Node | undefined {
-    const c = this.children.get(name);
+    let c: Node | undefined;
+    if (this.index !== null) c = this.index.get(name);
+    else {
+      let n = 0;
+      for (let x = this.first; x !== null; x = x.next) {
+        if (x.name === name) {
+          c = x;
+          break;
+        }
+        n++;
+      }
+      if (c === undefined && n > INDEX_FROM) this.indexed();
+    }
     return c !== undefined && c.aliasOf !== null ? c.aliasOf : c;
   }
 
+  /** Makes a child, last: there mustn't be one of that name already. */
   add(name: string): Node {
     const n = new Node(name, this);
-    if (this.children === NO_CHILDREN) this.children = new Map<string, Node>();
-    this.children.set(name, n);
+    if (this.last === null) this.first = n;
+    else {
+      this.last.next = n;
+    }
+    this.last = n;
+    if (this.index !== null) this.index.set(name, n);
     return n;
   }
 
   remove(): void {
-    if (this.parent !== null && this.parent.children.get(this.name) === this) {
-      this.parent.children.delete(this.name);
+    const p = this.parent;
+    if (p === null) return;
+    // Its next is left as it is: a walk that's at it goes on from there.
+    let prev: Node | null = null;
+    for (let x = p.first; x !== null; prev = x, x = x.next) {
+      if (x !== this) continue;
+      if (prev === null) p.first = this.next;
+      else {
+        prev.next = this.next;
+      }
+      if (p.last === this) p.last = prev;
+      if (p.index !== null && p.index.get(this.name) === this) {
+        p.index.delete(this.name);
+      }
+      return;
     }
   }
 }
@@ -574,8 +625,5 @@ export function walk(
   depth = 0,
 ): void {
   if (!visit(node, depth)) return;
-  // forEach, not for...of: no iterator results to allocate, no handler to set up per node.
-  if (node.children.size !== 0) {
-    node.children.forEach((c) => walk(c, visit, depth + 1));
-  }
+  for (let c = node.first; c !== null; c = c.next) walk(c, visit, depth + 1);
 }

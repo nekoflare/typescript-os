@@ -6,6 +6,7 @@ import {
   INTEGER,
   Integer,
   Interpreter,
+  Node,
   SPACE_EC,
   decodeResources,
   describe,
@@ -14,6 +15,7 @@ import {
   sleepType,
   U64,
   u64ToNumber,
+  walk,
 } from "../dist/index.js";
 import {
   ANY_ACC,
@@ -476,5 +478,39 @@ test("Integers into and out of fields of every width, update rule and alignment"
       expected,
       `write ${v} to (${off}, ${len}) of access ${access}, update ${update}`,
     );
+  }
+});
+
+test("a node's children: found, in order, and removed, few of them or many", () => {
+  for (const count of [3, 8, 9, 40]) {
+    const root = new Node("", null);
+    const names = Array.from(
+      { length: count },
+      (_, i) => `N${String(i).padStart(3, "0")}`,
+    );
+    const nodes = names.map((n) => root.add(n));
+    // Found, before and after the index (past eight) is made.
+    for (let i = 0; i < count; i++)
+      assert.equal(root.child(names[i]), nodes[i]);
+    assert.equal(root.child("NONE"), undefined);
+    // Removed: the first, one in the middle, the last; then one made again.
+    const gone = new Set([0, count >> 1, count - 1]);
+    for (const i of gone) nodes[i].remove();
+    for (let i = 0; i < count; i++) {
+      assert.equal(root.child(names[i]), gone.has(i) ? undefined : nodes[i]);
+    }
+    const again = root.add(names[0]);
+    assert.equal(root.child(names[0]), again);
+    const order = [...names.filter((_, i) => !gone.has(i)), names[0]];
+    const walked = [];
+    walk(root, (n) => (n !== root && walked.push(n.name), true));
+    assert.deepEqual(walked, order, `walked, of ${count}`);
+    assert.deepEqual([...root.children.keys()], order, `children, of ${count}`);
+    // The Map, once made, is kept as children change.
+    const extra = root.add("XTRA");
+    assert.equal(root.children.get("XTRA"), extra);
+    extra.remove();
+    assert.equal(root.children.has("XTRA"), false);
+    assert.equal(root.child("XTRA"), undefined);
   }
 });

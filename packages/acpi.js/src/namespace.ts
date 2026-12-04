@@ -86,9 +86,11 @@ export function initialize(aml: Interpreter): InitResult {
   }
   const visit = (n: Node) => {
     // Copied first: _INI may add names.
-    for (const c of Array.from(n.children.values())) {
+    const children: Node[] = [];
+    for (let c = n.first; c !== null; c = c.next) children.push(c);
+    for (const c of children) {
       if (!isScope(c)) {
-        if (c.children.size && c.obj.type !== METHOD) visit(c);
+        if (c.first !== null && c.obj.type !== METHOD) visit(c);
         continue;
       }
       const sta = deviceStatus(aml, c);
@@ -149,9 +151,9 @@ function runOrphanEcRegs(aml: Interpreter): void {
   });
   for (const ec of ecs) {
     let own = false;
-    ec.children.forEach((c) => {
+    for (let c = ec.first; c !== null; c = c.next) {
       if (c.obj.type === REGION && c.obj.space === SPACE_EC) own = true;
-    });
+    }
     const reg = ec.child("_REG");
     if (!own && reg !== undefined && reg.obj.type === METHOD) {
       aml.runReg(reg, SPACE_EC, 1);
