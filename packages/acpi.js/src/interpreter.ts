@@ -377,10 +377,13 @@ export class Interpreter {
     return this.wide || v.hi === 0 ? v : new U64(0, v.lo);
   }
   private integer(v: U64): Integer {
+    if (v.hi === 0 && v.lo < SMALL_INTEGERS.length) {
+      return SMALL_INTEGERS[v.lo];
+    }
     return new Integer(this.trunc(v));
   }
   private bool(b: boolean): Integer {
-    return new Integer(b ? this.ones() : U.ZERO);
+    return b ? (this.wide ? TRUE_64 : TRUE_32) : SMALL_INTEGERS[0];
   }
   private intBytes(): number {
     return this.wide ? 8 : 4;
@@ -1020,7 +1023,11 @@ export class Interpreter {
         const src = this.name();
         const dst = this.name();
         const node = this.lookupOrSkip(src);
-        if (node !== null) this.declare(dst, node.obj);
+        if (node !== null) {
+          const alias = this.declare(dst, node.obj);
+          // Found as what it's an alias of (node is never an alias: lookups resolve them).
+          if (alias !== null) alias.aliasOf = node;
+        }
         return UNINITIALIZED;
       }
       case Op.Name: {
@@ -2171,9 +2178,19 @@ export class Interpreter {
     if (dst.type === UNINIT) overwrite = true;
     if (writtenInPlace(dst)) overwrite = false;
     if (overwrite) this.replace(at, v);
-    else {
+    else if (dst.type === INTEGER) {
+      // Integers never change (so that they can be shared): a new one.
+      set(at, this.integer(this.integerOf(v)));
+    } else {
       this.convertInto(dst, v);
     }
+  }
+
+  /** What a named Integer becomes when `v` is stored into it: its first bytes. */
+  private integerOf(v: Obj): U64 {
+    if (v.type === INTEGER) return v.v;
+    const src = this.storage(v);
+    return U.fromBytes(src, 0, Math.min(src.length, this.intBytes()));
   }
 
   /** CopyObject: replaces what's there, unconverted. */
@@ -2245,10 +2262,6 @@ export class Interpreter {
   private convertInto(dst: Obj, v: Obj): void {
     // An Integer into what takes it whole, or its low byte: without its bytes.
     if (v.type === INTEGER) {
-      if (dst.type === INTEGER) {
-        dst.v = this.trunc(v.v);
-        return;
-      }
       if (dst.type === BUFFER_FIELD) {
         writeBufferFieldInt(dst, v.v);
         return;
@@ -2270,11 +2283,6 @@ export class Interpreter {
     }
     const src = this.storage(v);
     switch (dst.type) {
-      case INTEGER:
-        dst.v = this.trunc(
-          U.fromBytes(src, 0, Math.min(src.length, this.intBytes())),
-        );
-        return;
       case STRING: {
         const d = dst;
         let s = "";
@@ -2590,8 +2598,15 @@ function writtenInPlace(o: Obj): boolean {
 
 /** An argument as a method gets it: Integers copied, the rest shared (NT's shallow copy). */
 function argument(o: Obj): Obj {
-  return o.type === INTEGER ? new Integer(o.v) : o;
+  return o;
 }
+
+// Integers never change, so the commonest are made once: 0 to 255 (bytes,
+// counts, small constants) and True at each width.
+const SMALL_INTEGERS: Integer[] = [];
+for (let i = 0; i < 256; i++) SMALL_INTEGERS.push(new Integer(U.u64(i)));
+const TRUE_64 = new Integer(U.ONES);
+const TRUE_32 = new Integer(new U64(0, 0xffffffff));
 
 /** Address spaces whose fields are read as Buffers. */
 function bufferSpace(space: number): boolean {
@@ -2657,8 +2672,6 @@ function parseInteger(s: string): U64 {
 /** A copy that shares nothing mutable with `o` (packages deeply). */
 export function copy(o: Obj): Obj {
   switch (o.type) {
-    case INTEGER:
-      return new Integer(o.v);
     case STRING: {
       const s = new Str(o.s);
       s.scope = o.scope;

@@ -75,9 +75,10 @@ export class Special {
   constructor(readonly type: typeof DEBUG | typeof UNINIT) {}
 }
 
+/** Never changed: one may be shared by many places. */
 export class Integer {
   readonly type = INTEGER;
-  constructor(public v: U64) {}
+  constructor(readonly v: U64) {}
 }
 
 export class Str {
@@ -527,6 +528,8 @@ export class Node {
   temporary = false;
   /** namedRef() of it, once made. */
   ref: NamedRef | null = null;
+  /** Alias's: what it's another name of, and what finding it finds. */
+  aliasOf: Node | null = null;
   constructor(
     readonly name: string,
     readonly parent: Node | null,
@@ -539,8 +542,10 @@ export class Node {
     return up === "\\" ? "\\" + this.name : up + "." + this.name;
   }
 
+  /** A child by name: an alias's is what it's an alias of. */
   child(name: string): Node | undefined {
-    return this.children.get(name);
+    const c = this.children.get(name);
+    return c !== undefined && c.aliasOf !== null ? c.aliasOf : c;
   }
 
   add(name: string): Node {

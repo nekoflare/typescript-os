@@ -14,6 +14,7 @@ import {
   DEBUG,
   NONE,
   buf,
+  device,
   elsee,
   iff,
   int,
@@ -59,6 +60,8 @@ const External = 0x15;
 const Load = [0x5b, 0x20];
 const Unload = [0x5b, 0x2a];
 const Revision = [0x5b, 0x30];
+const Alias = 0x06;
+const RefOf = 0x71;
 const [MTR, MEQ, MLE, MLT, MGE, MGT] = [0, 1, 2, 3, 4, 5];
 
 /** An AML object as plain JavaScript: Integers as BigInts, Buffers as arrays. */
@@ -557,4 +560,73 @@ test("Load of what can't hold a table fails", () => {
     load(path("RGN"), region("RGN", 0x00, 0x40)),
     /Load: a table of 0 bytes in a region of 64/,
   );
+});
+
+test("a store through an Alias is the name's, and the other way round", () => {
+  const decls = [
+    ...name("INT0", int(5)),
+    Alias,
+    ...path("INT0"),
+    ...path("ALS0"),
+  ];
+  // ALS0 = 7; INT0 += 2; Return (INT0 * 100 + ALS0)
+  const body = [
+    ...store(int(7), path("ALS0")),
+    ...op(Add, path("INT0"), int(2), path("INT0")),
+    ...ret(
+      op(Add, op(Multiply, path("INT0"), int(100), NONE), path("ALS0"), NONE),
+    ),
+  ];
+  assert.equal(value(body, { decls }), 909n);
+});
+
+test("an Alias of a Device finds its children", () => {
+  const decls = [
+    ...device("DEV0", name("VAL0", int(42))),
+    Alias,
+    ...path("DEV0"),
+    ...path("ALSD"),
+  ];
+  assert.equal(value(ret(path("\\ALSD.VAL0")), { decls }), 42n);
+});
+
+test("a store into one place an Integer is in leaves the others as they were", () => {
+  // Integers are shared (a constant's, a small one's): a store makes a new one.
+  const decls = [...name("NUM0", int(5)), ...name("PKG0", pkgOf(int(5)))];
+  const body = [
+    // Through a reference to a local.
+    ...store(int(5), local(0)),
+    ...store([RefOf, ...local(0)], local(1)),
+    ...store(int(6), local(1)),
+    // Into a name.
+    ...store(int(7), path("NUM0")),
+    // Through a reference to a package's element.
+    ...store([Index, ...path("PKG0"), ...int(0), ...NONE], local(2)),
+    ...store(int(8), local(2)),
+    // Local0 * 1000 + NUM0 * 100 + PKG0[0] * 10 + 5
+    ...ret(
+      op(
+        Add,
+        op(
+          Add,
+          op(Multiply, local(0), int(1000), NONE),
+          op(Multiply, path("NUM0"), int(100), NONE),
+          NONE,
+        ),
+        op(
+          Add,
+          op(
+            Multiply,
+            [DerefOf, Index, ...path("PKG0"), ...int(0), ...NONE],
+            int(10),
+            NONE,
+          ),
+          int(5),
+          NONE,
+        ),
+        NONE,
+      ),
+    ),
+  ];
+  assert.equal(value(body, { decls }), 6785n);
 });

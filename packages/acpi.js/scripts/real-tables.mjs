@@ -25,7 +25,8 @@
 // many differences there are of each kind. Some are what the two do
 // differently by design, and have kinds of their own (compare() says why):
 // "extra (uACPI dropped a table)", "value (uACPI dropped a table)",
-// "a name in a package" and "value (uACPI refused a type)". Any other kind
+// "a name in a package", "value (uACPI refused a type)" and "value (of an
+// Alias, which uACPI doesn't resolve)". Any other kind
 // ("missing", "extra", "type", "value", "threw") is worth looking into.
 //
 // Needs git and a C compiler (cc, or $CC).
@@ -382,8 +383,10 @@ function acpijs(tables, devices) {
   const loadErrors = aml.loadErrors;
   initialize(aml);
   const nodes = new Map();
+  const aliases = new Set();
   walk(aml.root, (n) => {
     if (n !== aml.root) nodes.set(n.path(), n.obj.type);
+    if (n.aliasOf !== null) aliases.add(n.path());
     return true;
   });
   const out = [];
@@ -413,7 +416,7 @@ function acpijs(tables, devices) {
     }
     out.push(r);
   }
-  return { loadErrors, nodes, devices: out, log };
+  return { loadErrors, nodes, aliases, devices: out, log };
 }
 
 /** Runs dump.c on each machine that has no answer of uACPI's yet, `jobs` at a time. */
@@ -488,7 +491,13 @@ function firstDifference(a, b, at) {
 }
 
 /** What kind of difference there is between two values: see the top. */
-function valueKind(want, got, dropped) {
+function valueKind(want, got, dropped, alias) {
+  // A path through an Alias is what it's an alias of, in acpi.js as in
+  // ACPICA (\MYPC._HID, where \MYPC is a Gigabyte's alias of \_SB.PC00);
+  // uACPI finds only the alias's own children, which it has none of.
+  if (alias && want === undefined) {
+    return "value (of an Alias, which uACPI doesn't resolve)";
+  }
   // uACPI resolves a name in a package when it's used; acpi.js when the
   // package is made, if it's there then (as ACPICA does), which is what
   // firmware meant where a later table adds a name that's nearer (a Sony's
@@ -551,6 +560,7 @@ function compare(m) {
   for (let i = 0; i < want.devices.length; i++) {
     const w = want.devices[i];
     const g = got.devices[i];
+    const alias = got.aliases.has(w.path);
     for (const k of METHODS) {
       if (w[k] === undefined && g[k] === undefined) continue;
       const we = w[k]?.error !== undefined;
@@ -559,7 +569,7 @@ function compare(m) {
       if (!same(w[k], g[k])) {
         const [at, want, got] = firstDifference(w[k], g[k], "");
         diffs.push({
-          kind: valueKind(want, got, dropped),
+          kind: valueKind(want, got, dropped, alias),
           path: `${w.path}.${k}${at}`,
           want,
           got,
