@@ -13,7 +13,8 @@ export const INTEGER = 1;
  * around a U64, would make every result two allocations.
  */
 export class U64 {
-  readonly type = INTEGER;
+  /** On the prototype (see below), not in each of the many U64s. */
+  declare readonly type: typeof INTEGER;
   /**
    * The halves, kept as signed 32-bit numbers: V8 keeps those in the
    * object itself, where an unsigned one of 2^31 or more (without pointer
@@ -38,6 +39,8 @@ export class U64 {
     return this;
   }
 }
+
+Object.defineProperty(U64.prototype, "type", { value: INTEGER });
 
 export const ZERO = new U64(0, 0);
 export const ONE = new U64(0, 1);
