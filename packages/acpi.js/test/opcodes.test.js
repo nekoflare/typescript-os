@@ -707,3 +707,46 @@ test("a call whose arguments fail leaves the calls after it their own", () => {
   assert.equal(evaluate(m.aml, "\\FAIL"), null);
   assert.equal(plain(evaluate(m.aml, "\\GOOD")), 30n);
 });
+
+test("names found from a method: searched up, with ^ and \\, and of several segments", () => {
+  const CondRefOf = [0x5b, 0x12];
+  const LOr = 0x91;
+  const times = (a, n) => op(Multiply, a, int(n), NONE);
+  const sum = (...xs) => xs.reduce((a, b) => op(Add, a, b, NONE));
+  const m = loadedWith([
+    ...device("DEV0", [
+      ...name("VAL0", int(1)),
+      ...device("SUB0", [
+        ...name("VAL1", int(2)),
+        // A method's scope is the method: ^ is SUB0, ^^ DEV0.
+        ...method(
+          "GET",
+          0,
+          ret(
+            sum(
+              times(path("VAL0"), 10000),
+              times(path("^VAL1"), 1000),
+              times(path("^^VAL0"), 100),
+              times(path("\\DEV0.SUB0.VAL1"), 10),
+              path("^^SUB0.VAL1"),
+            ),
+          ),
+        ),
+        // Not there: a segment missing midway, and ^ past the root.
+        ...method(
+          "NONE",
+          0,
+          ret(
+            op(
+              LOr,
+              op(CondRefOf, path("\\DEV0.NONE.VAL1"), NONE),
+              op(CondRefOf, path("^^^^^^VAL0"), NONE),
+            ),
+          ),
+        ),
+      ]),
+    ]),
+  ]);
+  assert.equal(plain(evaluate(m.aml, "\\DEV0.SUB0.GET")), 12122n);
+  assert.equal(plain(evaluate(m.aml, "\\DEV0.SUB0.NONE")), 0n);
+});

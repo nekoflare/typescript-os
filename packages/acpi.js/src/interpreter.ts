@@ -592,20 +592,54 @@ export class Interpreter {
   }
 
   /**
-   * Parses a name and finds it from the frame's scope, or fails. A single
-   * segment, which most names are, is found without a Name made of it.
+   * Parses a name and finds it from the frame's scope, as lookup() would
+   * find name()'s, or null; without making a Name of it, which every name
+   * that was used did.
    */
+  private findName(): Node | null {
+    const c = this.code;
+    let at: Node | null = this.frame.scope;
+    let prefixed = false;
+    if (c[this.pc] === Op.RootChar) {
+      at = this.root;
+      prefixed = true;
+      this.pc++;
+    } else {
+      while (c[this.pc] === Op.ParentPrefix) {
+        at = at === null ? null : at.parent;
+        prefixed = true;
+        this.pc++;
+      }
+    }
+    const b = this.byte();
+    let count = 1;
+    if (b === Op.NullName) return at;
+    if (b === Op.DualNamePrefix) count = 2;
+    else if (b === Op.MultiNamePrefix) count = this.byte();
+    else this.pc--;
+    if (!prefixed && count === 1) {
+      // One plain segment: searched for up toward the root.
+      const seg = this.nameSeg();
+      for (let s = at; s !== null; s = s.parent) {
+        const n = s.child(seg);
+        if (n !== undefined) return n;
+      }
+      return null;
+    }
+    for (let i = 0; i < count; i++) {
+      const seg = this.nameSeg();
+      if (at !== null) at = at.child(seg) ?? null;
+    }
+    return at;
+  }
+
+  /** findName(), or fails. */
   private findNameOrFail(): Node {
     const start = this.pc;
-    const b = this.code[start];
-    if (b === Op.Underscore || (b >= 0x41 && b <= 0x5a)) {
-      const seg = this.nameSeg();
-      for (let s: Node | null = this.frame.scope; s !== null; s = s.parent) {
-        const c = s.child(seg);
-        if (c !== undefined) return c;
-      }
-      this.pc = start;
-    }
+    const node = this.findName();
+    if (node !== null) return node;
+    // Again, for what to say of it.
+    this.pc = start;
     return this.lookupOrFail(this.name());
   }
 
@@ -1367,7 +1401,7 @@ export class Interpreter {
         let ref: Ref | null = null;
         const b = this.code[this.pc];
         if (isNameLead(b)) {
-          const node = this.lookup(this.frame.scope, this.name());
+          const node = this.findName();
           if (node !== null) ref = namedRef(node);
         } else {
           const t = this.superName();
