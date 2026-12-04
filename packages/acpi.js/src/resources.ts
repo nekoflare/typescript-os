@@ -145,9 +145,19 @@ type Sink = {
  * apart.
  */
 export function decodeResources(b: Uint8Array): Resource[] {
-  const out: Resource[] = [];
-  walk(b, { push: (r) => out.push(r), start() {}, end() {} });
-  return out;
+  const sink = new ListSink();
+  walk(b, sink);
+  return sink.out;
+}
+
+/** decodeResources()'s sink: one object, where three closures were. */
+class ListSink implements Sink {
+  readonly out: Resource[] = [];
+  push(r: Resource): void {
+    this.out.push(r);
+  }
+  start(): void {}
+  end(): void {}
 }
 
 /** How well a dependent function suits, by compatibility or by performance. */
