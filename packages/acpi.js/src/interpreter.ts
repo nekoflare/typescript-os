@@ -1385,7 +1385,12 @@ export class Interpreter {
       case Op.LLess:
         return this.bool(this.compare(op));
       case Op.ToBuffer: {
-        const r = new Buffer(this.toBuffer(this.term()).slice());
+        const o = this.term();
+        const bytes = this.toBuffer(o);
+        // A Buffer's own bytes are copied; a String's or Integer's are new.
+        const r = new Buffer(
+          o.type === BUFFER || o.type === REFERENCE ? bytes.slice() : bytes,
+        );
         this.store(this.target(), r);
         return r;
       }

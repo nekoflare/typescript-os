@@ -825,3 +825,24 @@ test("a method's string constant is the same each time it runs, whatever was don
     }
   }
 });
+
+test("ToBuffer of a Buffer is a copy; of a String or an Integer, its bytes", () => {
+  const decls = [...name("BUF0", buf([1, 2, 3]))];
+  // Index (ToBuffer (BUF0), 0) = 9: written into what ToBuffer gave (not
+  // stored anywhere, so not copied by a store).
+  const body = [
+    ...store(int(9), [
+      Index,
+      ...op(ToBuffer, path("BUF0"), NONE),
+      ...int(0),
+      ...NONE,
+    ]),
+    ...ret(path("BUF0")),
+  ];
+  assert.deepEqual(value(body, { decls }), [1, 2, 3]);
+  assert.deepEqual(value(ret(op(ToBuffer, str("AB"), NONE))), [0x41, 0x42, 0]);
+  assert.deepEqual(
+    value(ret(op(ToBuffer, int(0x0102), NONE))),
+    [2, 1, 0, 0, 0, 0, 0, 0],
+  );
+});
