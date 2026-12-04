@@ -337,6 +337,9 @@ static jsos_cell *alloc_small(uint32_t cls) {
   if (!free_lists[cls] && !next_block(cls)) return 0;
   free_cell *c = free_lists[cls];
   free_lists[cls] = c->next;
+  // The next allocation's cell, which a sweep last touched long ago: its
+  // `next` would be a cache miss then.
+  __builtin_prefetch(c->next, 1);
   return &c->header;
 }
 
