@@ -41,6 +41,32 @@ class Sub extends Reader {
   }
 }
 
+class U64 {
+  constructor(hi, lo) {
+    this.h = hi | 0;
+    this.l = lo | 0;
+  }
+  get hi() {
+    return this.h >>> 0;
+  }
+  get lo() {
+    return this.l >>> 0;
+  }
+  get bad() {
+    throw new TypeError(`bad ${this.l}`);
+  }
+}
+class Pair {
+  get lo() {
+    return "pair's lo";
+  }
+}
+class U64x extends U64 {
+  get lo() {
+    return -1;
+  }
+}
+
 // Only hot code (in loops) inlines them: all of this runs in one.
 for (let once = 0; once < 1; once++) {
   const r = new Reader(new Uint8Array([1, 2, 3, 4, 5]));
@@ -88,4 +114,29 @@ for (let once = 0; once < 1; once++) {
   let sum = 0;
   for (let i = 0; i < 2000; i++) sum += big.word();
   p(sum, big.pc);
+
+  // Getters, the same way: polymorphic reads, redefined, shadowed,
+  // overridden, on primitives, throwing.
+  const us = [new U64(1, -1), new U64(0, 5), new Pair(), new U64x(2, 3), { lo: "plain" }, "str", 7];
+  for (let round = 0; round < 2; round++) p(us.map((u) => `${u.hi}/${u.lo}`).join(" "));
+  const u = new U64(3, 4);
+  let total = 0;
+  for (let i = 0; i < 100; i++) total += u.lo + u.hi;
+  p(total);
+  Object.defineProperty(U64.prototype, "lo", { get() { return 1000; }, configurable: true });
+  p(u.lo, new U64(0, 1).lo, new U64x(0, 1).lo);
+  Object.defineProperty(u, "lo", { value: "own", configurable: true });
+  p(u.lo, new U64(0, 2).lo);
+  try {
+    p(u.bad);
+  } catch (e) {
+    p(e.name, e.message);
+  }
+  for (const v of [null, undefined]) {
+    try {
+      p(v.lo);
+    } catch (e) {
+      p(e.message);
+    }
+  }
 }

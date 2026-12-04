@@ -532,6 +532,10 @@ proto.memberGet = function (cx, m) {
     const obj = this.privateObject(cx, m);
     return this.privateGet(cx, obj, `#${m.property.name}`);
   }
+  if (memberKind(m) === "static") {
+    const inlined = this.tryInlineGetter(cx, m);
+    if (inlined !== null) return inlined;
+  }
   const [obj, key] = this.memberParts(cx, m);
   if (memberKind(m) === "static") return this.getNamed(cx, obj, key);
   return cx.fb.value("jsval", `jsosf_get_elem(${obj}, ${key})`);

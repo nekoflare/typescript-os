@@ -850,7 +850,9 @@ export class Compiler {
   simpleFunctions = new Map<Sym, Node>();
   /** Methods of top-level classes that calls by their name may inline (inline.ts), by name. */
   inlinableMethods = new Map<string, MethodCandidate[]>();
-  /** The global each of those methods' function object is kept in, by its function. */
+  /** Getters of top-level classes that reads by their name may inline (inline.ts), by name. */
+  inlinableGetters = new Map<string, MethodCandidate[]>();
+  /** The global each of those methods' and getters' function object is kept in, by its function. */
   methodGlobals = new Map<Node, string>();
   /** Descriptor of each intrinsic's wrapper function, made on first import. */
   intrinsicDescs = new Map<string, string>();

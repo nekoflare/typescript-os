@@ -442,6 +442,8 @@ JSOSC_FAST jsval jsosf_get_elem(jsval o, jsval k) {
       if (*vp != JS_HOLE) return *vp;
       break;
     case JSOSC_ELEM_TYPED:
+      // Bytes, what parsers read most, without the call.
+      if (kind == JSOS_TA_UINT8) return jsosc_double_bits(((jsosc_u8 *)data)[i]);
       return jsosc_get_typed(data, kind, i);
   }
   return jsos_get_keyed(o, k);
@@ -507,6 +509,24 @@ JSOSC_FAST jsval jsosf_get_ic(jsval o, jsval k, jsval *ic) {
     }
   }
   return jsos_get_ic(o, k, ic);
+}
+
+// The getter o.name would call by its cache (a prototype's accessor
+// whose shape and the receiver's it remembers), without calling it; the
+// hole otherwise. Compiled code that inlines a getter checks it's this one.
+JSOSC_FAST jsval jsosc_ic_getter(jsval o, const jsval *ic) {
+  if ((o >> 48) != JS_TAG_CELL) return JS_HOLE;
+  jsos_cell *p = js_as_cell(o);
+  if (p->kind != JSOS_CELL_OBJECT) return JS_HOLE;
+  jsval *slots = jsos_cell_values(p);
+  uint64_t slot = ic[JSOS_IC_PSLOT];
+  // A getter's slot, not JSOS_IC_MISSING or JSOS_IC_TA_LENGTH (all ones but the last bit).
+  if (!(slot & JSOS_IC_GETTER) || slot >= JSOS_IC_TA_LENGTH) return JS_HOLE;
+  if (slots[OBJ_SHAPE] != ic[JSOS_IC_PSHAPE] || slots[OBJ_PROTO] != ic[JSOS_IC_PROTO]) return JS_HOLE;
+  jsval *proto = jsos_cell_values(js_as_cell(ic[JSOS_IC_PROTO]));
+  if (proto[OBJ_SHAPE] != ic[JSOS_IC_PROTO_SHAPE]) return JS_HOLE;
+  jsval acc = jsos_cell_values(js_as_cell(proto[OBJ_PROPS]))[slot & ~JSOS_IC_GETTER];
+  return jsos_cell_values(js_as_cell(acc))[ACC_GET];
 }
 
 // The code of f, called as o.m(...) through a method call's cache.

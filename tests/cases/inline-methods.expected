@@ -9,3 +9,11 @@ bogus.add is not a function 12346
 Cannot read properties of undefined (reading 'byte')
 Cannot read properties of null (reading 'byte')
 64803120 4000
+1/4294967295 0/5 undefined/pair's lo 2/-1 undefined/plain undefined/undefined undefined/undefined
+1/4294967295 0/5 undefined/pair's lo 2/-1 undefined/plain undefined/undefined undefined/undefined
+700
+1000 1000 -1
+own 1000
+TypeError bad 4
+Cannot read properties of null (reading 'lo')
+Cannot read properties of undefined (reading 'lo')

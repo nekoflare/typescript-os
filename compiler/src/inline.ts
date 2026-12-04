@@ -94,6 +94,8 @@ declare module "./codegen.ts" {
     inlineBody(cx: FnCtx, f: Node, key: unknown, args: Val[], argNodes: Node[], self: string | null): Val;
     findInlinableMethods(program: Node): void;
     tryInlineMethod(cx: FnCtx, call: Node): string | null;
+    tryInlineGetter(cx: FnCtx, m: Node): string | null;
+    inlineCandidate(cx: FnCtx, candidates: MethodCandidate[] | undefined, object: Node, at: number): MethodCandidate | null;
   }
 }
 
@@ -361,9 +363,9 @@ proto.inlineReturn = function (cx, r) {
 };
 
 /**
- * The methods of the module's top-level classes (`class C {}`, `var C =
- * class {}`, exported or not, never reassigned) that calls by their name
- * may compile in place: small, simple ones (`simple`, with `this`). Only
+ * The methods and getters of the module's top-level classes (`class C {}`,
+ * `var C = class {}`, exported or not, never reassigned) that calls and
+ * reads by their name may compile in place: small, simple ones (`simple`, with `this`). Only
  * top-level classes', so the names in them are the module's, which a call
  * anywhere in it reaches too.
  */
@@ -383,27 +385,33 @@ proto.findInlinableMethods = function (program) {
     const [cls, id] = found;
     const clsSym = this.symbols.symbol(id.start);
     if (!clsSym || clsSym.mutated) continue;
+    // Whether the names in `n` are the module's or `own`'s (declared in
+    // it), not the class's (a class expression's own name, `class _Node`),
+    // which code elsewhere doesn't see.
+    const namesSeen = (n: Node, own: Node): boolean => {
+      let ok = true;
+      walk(n, (x) => {
+        if (!ok) return false;
+        if (x.type !== "Identifier") return;
+        const r = this.symbols.reference(x.start);
+        if (!r || r.scope === clsSym.scope) return;
+        if (!r.decls.every((d) => d.start >= own.start && d.end <= own.end)) ok = false;
+      });
+      return ok;
+    };
     for (const m of cls.body.body) {
-      if (m.type !== "MethodDefinition" || m.kind !== "method" || m.static || m.computed || m.key.type !== "Identifier") continue;
+      if (m.type !== "MethodDefinition" || (m.kind !== "method" && m.kind !== "get")) continue;
+      if (m.static || m.computed || m.key.type !== "Identifier") continue;
       const f = m.value;
       if (!f.body || f.body.end - f.body.start > MAX_BODY || !simple(f, true)) continue;
-      // Its names are the module's or its own, not the class's (a class
-      // expression's own name, `class _Node`), which a call doesn't see.
-      let own = true;
-      walk(f.body, (n) => {
-        if (!own) return false;
-        if (n.type !== "Identifier") return;
-        const r = this.symbols.reference(n.start);
-        if (!r || r.scope === clsSym.scope) return;
-        if (!r.decls.every((d) => d.start >= f.start && d.end <= f.end)) own = false;
-      });
-      if (!own) continue;
+      if (!namesSeen(f.body, f)) continue;
       const global = `jsmth_${this.methodGlobals.size}`;
       this.module.addGlobal(`static _Thread_local jsval ${global} JSOSC_TLS = JS_HOLE;`);
       this.methodGlobals.set(f, global);
-      const list = this.inlinableMethods.get(m.key.name) ?? [];
+      const byName = m.kind === "get" ? this.inlinableGetters : this.inlinableMethods;
+      const list = byName.get(m.key.name) ?? [];
       list.push({ cls, f, global });
-      this.inlinableMethods.set(m.key.name, list);
+      byName.set(m.key.name, list);
     }
   }
 };
@@ -423,10 +431,7 @@ proto.tryInlineMethod = function (cx, call) {
   if (callee.type !== "MemberExpression" || callee.computed || callee.optional || call.optional) return null;
   if (callee.property.type !== "Identifier" || callee.object.type === "Super") return null;
   if (call.arguments.some((a: Node) => a.type === "SpreadElement")) return null;
-  const candidates = this.inlinableMethods.get(callee.property.name);
-  if (!candidates) return null;
-  let m: MethodCandidate | undefined = candidates.length === 1 ? candidates[0] : undefined;
-  if (callee.object.type === "ThisExpression") m = candidates.find((c) => c.cls.start <= call.start && call.start < c.cls.end) ?? m;
+  const m = this.inlineCandidate(cx, this.inlinableMethods.get(callee.property.name), callee.object, call.start);
   if (!m || !this.mayInline(cx, m.f, m.f, call)) return null;
 
   const fb = cx.fb;
@@ -449,6 +454,54 @@ proto.tryInlineMethod = function (cx, call) {
 
   fb.block(inlineL);
   const v = this.inlineBody(cx, m.f, m.f, args, call.arguments, obj);
+  fb.emit(`${result} = ${this.boxVal(cx, v)};`);
+  fb.br(doneL);
+
+  fb.block(doneL);
+  return fb.value("jsval", result);
+};
+
+/**
+ * Which of `candidates` (of one name) `object.name` inlines, if any: for
+ * `this.name`, in a class's method, that class's; else the only one.
+ */
+proto.inlineCandidate = function (cx, candidates, object, at) {
+  if (!candidates) return null;
+  if (object.type === "ThisExpression") {
+    const own = candidates.find((c) => c.cls.start <= at && at < c.cls.end);
+    if (own) return own;
+  }
+  return candidates.length === 1 ? candidates[0] : null;
+};
+
+/**
+ * `o.name` compiled in place, in hot code, if `name` is an inlinable
+ * getter's: if o's inline cache says the read would call that getter, its
+ * body runs with `this` as o; otherwise it's read through the cache (which
+ * the first read fills).
+ */
+proto.tryInlineGetter = function (cx, m) {
+  if (cx.fb.hot === 0 || m.computed || m.optional || m.property.type !== "Identifier" || m.object.type === "Super") return null;
+  const g = this.inlineCandidate(cx, this.inlinableGetters.get(m.property.name), m.object, m.start);
+  if (!g || !this.mayInline(cx, g.f, g.f, { arguments: [] })) return null;
+
+  const fb = cx.fb;
+  const obj = this.expr(cx, m.object);
+  const key = this.stringConst(cx, m.property.name);
+  const ic = this.icGlobal();
+  const getter = fb.value("jsval", `jsosc_ic_getter(${obj}, ${ic})`);
+  const result = fb.slot("getter_ret", "jsval");
+  const inlineL = fb.label("getter_inline");
+  const getL = fb.label("getter_get");
+  const doneL = fb.label("getter_done");
+  fb.cbr(`${getter} == ${g.global}`, inlineL, getL);
+
+  fb.block(getL);
+  fb.emit(`${result} = jsosf_get_ic(${obj}, ${key}, ${ic});`);
+  fb.br(doneL);
+
+  fb.block(inlineL);
+  const v = this.inlineBody(cx, g.f, g.f, [], [], obj);
   fb.emit(`${result} = ${this.boxVal(cx, v)};`);
   fb.br(doneL);
 
