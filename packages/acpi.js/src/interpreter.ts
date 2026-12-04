@@ -275,6 +275,15 @@ export class Interpreter {
    */
   private readonly segKeys = new Uint32Array(SEG_CACHE);
   private readonly segStrings: string[] = new Array<string>(SEG_CACHE).fill("");
+  /**
+   * The Name of each cached segment alone, made when one is first parsed:
+   * most names declared are that, and Names are never changed.
+   */
+  private readonly segNames: (Name | null)[] = new Array<Name | null>(
+    SEG_CACHE,
+  ).fill(null);
+  /** Where nameSeg() found or put the segment it parsed last. */
+  private segAt = 0;
   private frame: Frame = new Frame(this.root, null);
   /** call()'s frames, by depth: see call(). */
   private readonly frames: Frame[] = [];
@@ -465,6 +474,7 @@ export class Interpreter {
   private nameSeg(): string {
     const v = this.dword();
     const h = Math.imul(v, 0x9e3779b1) >>> (32 - SEG_CACHE_BITS);
+    this.segAt = h;
     // The key 0 is no name's (a segment's first byte is a letter or _).
     if (this.segKeys[h] === v && v !== 0) return this.segStrings[h];
     const s = String.fromCharCode(
@@ -475,6 +485,7 @@ export class Interpreter {
     );
     this.segKeys[h] = v;
     this.segStrings[h] = s;
+    this.segNames[h] = null;
     return s;
   }
 
@@ -504,7 +515,13 @@ export class Interpreter {
       for (let i = 0; i < count; i++) segs.push(this.nameSeg());
     } else {
       this.pc--;
-      segs = [this.nameSeg()];
+      const seg = this.nameSeg();
+      if (!root && up === 0) {
+        // One plain segment: its Name, made once.
+        const h = this.segAt;
+        return (this.segNames[h] ??= { root: false, up: 0, segs: [seg] });
+      }
+      segs = [seg];
     }
     return { root, up, segs };
   }
