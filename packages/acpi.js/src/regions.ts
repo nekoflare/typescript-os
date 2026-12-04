@@ -435,8 +435,9 @@ export function copyBits(
 
 /**
  * What readUnit() and readFieldBits() read: the low half, then the high one.
- * Halves above 2^30 that were returned, or kept in a variable of the
- * module's, would be numbers on the heap, each read one more allocation.
+ * Halves too big for V8's small integers (2^30 or 2^31, by how it was
+ * built) that were returned, or kept in a variable of the module's, would
+ * be numbers on the heap, each read one more allocation.
  */
 const halves = new Int32Array(2);
 

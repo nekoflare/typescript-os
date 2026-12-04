@@ -271,7 +271,8 @@ export class Interpreter {
   /**
    * Name segments made into strings, by a hash of their four bytes: the
    * bytes in a Uint32Array, the strings beside them. (A Map of them was
-   * keyed by numbers above 2^30, which V8 boxes: an allocation a name.)
+   * keyed by numbers too big for V8's small integers, which it boxes: an
+   * allocation a name.)
    */
   private readonly segKeys = new Uint32Array(SEG_CACHE);
   private readonly segStrings: string[] = new Array<string>(SEG_CACHE).fill("");
