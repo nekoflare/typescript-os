@@ -1219,7 +1219,8 @@ export class Interpreter {
         return this.extended(start);
       case Op.Store: {
         const v = this.term();
-        this.store(this.target(), v);
+        if (this.code[this.pc] === Op.Index) this.storeIndex(v);
+        else this.store(this.target(), v);
         return v;
       }
       case Op.RefOf:
@@ -1283,6 +1284,7 @@ export class Interpreter {
         return res;
       }
       case Op.DerefOf:
+        if (this.code[this.pc] === Op.Index) return this.derefIndex();
         return this.derefOf(this.term());
       case Op.ConcatenateResTemplate: {
         const a = this.toBuffer(this.term());
@@ -1998,6 +2000,63 @@ export class Interpreter {
     if (src.type === REFERENCE) src = this.deref(src);
     const i = U.num(this.int(this.term()));
     const t = this.target();
+    const r = this.indexRef(src, i);
+    this.store(t, r);
+    return r;
+  }
+
+  /**
+   * DerefOf (Index (...)), at Index's opcode: an element without a
+   * reference to it, when Index has no target (what Index makes would be
+   * used once, and dropped).
+   */
+  private derefIndex(): Obj {
+    this.pc++;
+    let src = own(this.term());
+    if (src.type === REFERENCE) src = this.deref(src);
+    const i = U.num(this.int(this.term()));
+    const t = this.target();
+    if (t === null) {
+      if (src.type === BUFFER && i < src.data.length) {
+        return this.integer(U.u64(src.data[i]));
+      }
+      if (src.type === PACKAGE && i < src.items.length) {
+        const v = src.items[i];
+        // Data (a store reads a field before it's kept anywhere).
+        if (v.type !== REFERENCE) return v;
+      }
+    }
+    const r = this.indexRef(src, i);
+    this.store(t, r);
+    return this.deref(r);
+  }
+
+  /**
+   * Store (v, Index (...)), at Index's opcode: an Integer stored into a
+   * buffer's byte without a reference to it, when Index has no target.
+   */
+  private storeIndex(v: Obj): void {
+    this.pc++;
+    let src = own(this.term());
+    if (src.type === REFERENCE) src = this.deref(src);
+    const i = U.num(this.int(this.term()));
+    const t = this.target();
+    if (
+      t === null &&
+      v.type === INTEGER &&
+      src.type === BUFFER &&
+      i < src.data.length
+    ) {
+      src.data[i] = v.lo & 0xff;
+      return;
+    }
+    const r = this.indexRef(src, i);
+    this.store(t, r);
+    this.store(r, v);
+  }
+
+  /** What Index gives: a reference to `src`'s element `i`. */
+  private indexRef(src: Obj, i: number): Ref {
     let r: Ref;
     if (src.type === PACKAGE) {
       if (i >= src.items.length) {
@@ -2017,7 +2076,6 @@ export class Interpreter {
     } else {
       fail(`Index into a ${typeName(src.type)}`);
     }
-    this.store(t, r);
     return r;
   }
 

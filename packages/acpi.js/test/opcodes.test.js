@@ -881,3 +881,59 @@ test("what an operator gives is shared by none of the places it's stored to", ()
   ];
   assert.equal(value(pkg), 1n);
 });
+
+test("DerefOf (Index ()) and Store into Index (), with Index's target and without", () => {
+  const decls = [
+    ...name("BUF0", buf([1, 2, 3])),
+    ...name("PKG0", pkgOf(int(7), str("s"))),
+  ];
+  const at = (x, i, t = NONE) => [Index, ...x, ...int(i), ...t];
+  // An Integer's low byte, bit 7 too.
+  assert.deepEqual(
+    value([...store(int(0x1a5), at(path("BUF0"), 1)), ...ret(path("BUF0"))], {
+      decls,
+    }),
+    [1, 0xa5, 3],
+  );
+  // A String's last character (not an Integer: by the reference).
+  assert.deepEqual(
+    value([...store(str("xy"), at(path("BUF0"), 0)), ...ret(path("BUF0"))], {
+      decls,
+    }),
+    [0x79, 2, 3],
+  );
+  // Index's target gets the reference, both ways, and the store or read
+  // is done too.
+  assert.deepEqual(
+    value(
+      [
+        ...store(int(9), at(path("BUF0"), 2, local(1))),
+        ...store(int(8), local(1)),
+        ...ret([
+          Concatenate,
+          ...path("BUF0"),
+          ...[DerefOf, ...at(path("BUF0"), 0, local(2))],
+          ...NONE,
+        ]),
+      ],
+      { decls },
+    ),
+    [1, 2, 8, 1, 0, 0, 0, 0, 0, 0, 0],
+  );
+  assert.equal(
+    value(
+      [
+        ...store([DerefOf, ...at(path("PKG0"), 0, local(2))], local(0)),
+        ...ret([DerefOf, ...local(2)]),
+      ],
+      {
+        decls,
+      },
+    ),
+    7n,
+  );
+  assert.equal(value(ret([DerefOf, ...at(path("PKG0"), 1)]), { decls }), "s");
+  // Past the end: as Index fails.
+  failure(ret([DerefOf, ...at(path("BUF0"), 3)]), { decls });
+  failure(store(int(0), at(path("BUF0"), 3)), { decls });
+});
