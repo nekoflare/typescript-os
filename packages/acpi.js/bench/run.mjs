@@ -30,8 +30,9 @@
 // --rounds and --filter (a POSIX extended regular expression there), and
 // prints a table of the two side by side: calls and AML opcodes a second,
 // what a call allocates (uACPI's: the bytes malloc gave), and how many
-// times faster acpi.js is, by the medians (or "~ the same", within both
-// spreads). Each counts opcodes its own way (uACPI's count has names,
+// times faster acpi.js is, by the medians (or a tie, within both
+// spreads), with a score; on a terminal, who wins each is green and the
+// other dimmed. Each counts opcodes its own way (uACPI's count has names,
 // constants and targets too, 10 to 30% more for the same AML), so calls a
 // second are what compare. The two run one after the other, not in turns,
 // so a machine that's slower for a while favours one of them: the spreads
@@ -452,6 +453,109 @@ function rate(n) {
   return `${n.toFixed(1)} /s`;
 }
 
+// Colors, on a terminal that has them (and not with NO_COLOR set).
+const COLOR =
+  process.stdout.isTTY &&
+  process.stdout.hasColors() &&
+  process.env.NO_COLOR === undefined;
+const paint = (codes) => (s) => (COLOR ? `\x1b[${codes}m${s}\x1b[0m` : s);
+const green = paint("1;32");
+const red = paint("31");
+const yellow = paint("33");
+const bold = paint("1");
+const dim = paint("2");
+/** How wide `s` is on the screen: its colors take no room. */
+const visible = (s) => s.replace(/\x1b\[[0-9;]*m/g, "").length;
+const padStart = (s, n) => " ".repeat(Math.max(0, n - visible(s))) + s;
+const padEnd = (s, n) => s + " ".repeat(Math.max(0, n - visible(s)));
+
+/**
+ * acpi.js against uACPI, a case a row, boxed: in each, who's faster (by the
+ * medians, past both spreads, or it's a tie) in green and the other dimmed,
+ * the same for what a call allocates (less wins), then the score.
+ */
+function showVersus(cases) {
+  const score = { acpi: 0, uacpi: 0, tie: 0 };
+  const rows = cases.map(({ name, r, u }) => {
+    const x = u.median / r.median;
+    const tie = Math.abs(x - 1) <= r.spread + u.spread;
+    const won = tie ? "tie" : x > 1 ? "acpi" : "uacpi";
+    score[won]++;
+    const pair = (a, b, aWins, tied) =>
+      tied
+        ? [yellow(a), yellow(b)]
+        : aWins
+          ? [green(a), dim(b)]
+          : [dim(a), green(b)];
+    const [rc, uc] = pair(
+      rate(1000 / r.median),
+      rate(1000 / u.median),
+      won === "acpi",
+      tie,
+    );
+    const less = r.bytesPerCall <= u.bytesPerCall;
+    const [ra, ua] = pair(
+      bytes(r.bytesPerCall),
+      bytes(u.bytesPerCall),
+      less,
+      false,
+    );
+    const winner =
+      won === "tie"
+        ? yellow("tie")
+        : won === "acpi"
+          ? green(`acpi.js ${x.toFixed(2)}×`)
+          : red(`uACPI ${(1 / x).toFixed(2)}×`);
+    return [
+      bold(name),
+      rc,
+      uc,
+      rate(r.opsPerSecond),
+      rate((u.opcodesPerCall * 1000) / u.median),
+      ra,
+      ua,
+      winner,
+    ];
+  });
+  const header = [
+    "case",
+    "acpi.js calls/s",
+    "uACPI calls/s",
+    "acpi.js ops/s",
+    "uACPI ops/s",
+    "acpi.js alloc",
+    "uACPI alloc",
+    "faster",
+  ].map(bold);
+  const widths = header.map((h, i) =>
+    Math.max(visible(h), ...rows.map((r) => visible(r[i]))),
+  );
+  const rule = (l, m, r) =>
+    dim(l + widths.map((w) => "─".repeat(w + 2)).join(m) + r);
+  const line = (cells) =>
+    dim("│") +
+    cells
+      .map(
+        (c, i) =>
+          ` ${i === 0 ? padEnd(c, widths[i]) : padStart(c, widths[i])} `,
+      )
+      .join(dim("│")) +
+    dim("│");
+  console.log(bold("acpi.js against uACPI (-O2), the same cases"));
+  console.log(rule("┌", "┬", "┐"));
+  console.log(line(header));
+  console.log(rule("├", "┼", "┤"));
+  for (const r of rows) console.log(line(r));
+  console.log(rule("└", "┴", "┘"));
+  const ties = score.tie ? `, ${yellow(`${score.tie} tied`)}` : "";
+  console.log(
+    `${bold("Score:")} ${green(`acpi.js ${score.acpi}`)}, ${score.uacpi ? red(`uACPI ${score.uacpi}`) : `uACPI ${score.uacpi}`}${ties}` +
+      dim(
+        "  (faster: by the medians, a tie within both spreads; ops/s are each one's own count, uACPI's with names, constants and targets in it)",
+      ),
+  );
+}
+
 /** Prints a table: the first column to the left, the rest to the right. */
 function table(header, rows) {
   const widths = header.map((h, i) =>
@@ -504,24 +608,7 @@ for (const p of prepared) {
   rows.push(row);
   const u = uacpi?.[name];
   if (u !== undefined) {
-    // How many times faster acpi.js is, by the medians; past both spreads,
-    // or it's within the noise.
-    const x = u.median / r.median;
-    const noise = Math.abs(x - 1) <= r.spread + u.spread;
-    versus.push([
-      name,
-      rate(1000 / r.median),
-      rate(1000 / u.median),
-      rate(r.opsPerSecond),
-      rate((u.opcodesPerCall * 1000) / u.median),
-      bytes(r.bytesPerCall),
-      bytes(u.bytesPerCall),
-      noise
-        ? "~ the same"
-        : x >= 1
-          ? `${x.toFixed(2)}× faster`
-          : `${(1 / x).toFixed(2)}× slower`,
-    ]);
+    versus.push({ name, r, u });
   }
 }
 
@@ -544,22 +631,7 @@ console.log(
 table(header, rows);
 if (uacpi !== null) {
   console.log();
-  console.log(
-    "acpi.js against uACPI (-O2), the same cases; ops/s by each one's own count of AML opcodes (uACPI's counts names, constants and targets too)",
-  );
-  table(
-    [
-      "case",
-      "acpi.js calls/s",
-      "uACPI calls/s",
-      "acpi.js ops/s",
-      "uACPI ops/s",
-      "acpi.js alloc",
-      "uACPI alloc",
-      "acpi.js is",
-    ],
-    versus,
-  );
+  showVersus(versus);
 }
 
 if (opts.json) {
