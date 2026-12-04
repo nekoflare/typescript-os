@@ -846,3 +846,38 @@ test("ToBuffer of a Buffer is a copy; of a String or an Integer, its bytes", () 
     [2, 1, 0, 0, 0, 0, 0, 0],
   );
 });
+
+test("what an operator gives is shared by none of the places it's stored to", () => {
+  // Local0 = Concatenate (BUF0, BUF0, Local1): Local0 and Local1 both get
+  // it, and writing one leaves the other as it was.
+  const decls = [...name("BUF0", buf([1, 2]))];
+  const both = (op) => [
+    ...store(op, local(0)),
+    ...store(int(9), [Index, ...local(0), ...int(0), ...NONE]),
+    ...ret([Concatenate, ...local(0), ...local(1), ...NONE]),
+  ];
+  assert.deepEqual(
+    value(both([Concatenate, ...path("BUF0"), ...path("BUF0"), ...local(1)]), {
+      decls,
+    }),
+    [9, 2, 1, 2, 1, 2, 1, 2],
+  );
+  assert.deepEqual(
+    value(both([Mid, ...path("BUF0"), ...int(0), ...int(2), ...local(1)]), {
+      decls,
+    }),
+    [9, 2, 1, 2],
+  );
+  assert.deepEqual(
+    value(both([ToBuffer, ...path("BUF0"), ...local(1)]), { decls }),
+    [9, 2, 1, 2],
+  );
+  // A package stored twice.
+  const pkg = [
+    ...store(pkgOf(int(1)), local(1)),
+    ...store(local(1), local(0)),
+    ...store(int(9), [Index, ...local(0), ...int(0), ...NONE]),
+    ...ret([DerefOf, Index, ...local(1), ...int(0), ...NONE]),
+  ];
+  assert.equal(value(pkg), 1n);
+});

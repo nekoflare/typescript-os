@@ -93,6 +93,11 @@ export class Str {
    * it's copied wherever it could be changed (see the interpreter's own()).
    */
   literal = false;
+  /**
+   * Just made by an operator, and held by nothing yet: a store takes it as
+   * it is, where it would copy it (see the interpreter's replace()).
+   */
+  fresh = false;
   constructor(public s: string) {}
 }
 
@@ -109,6 +114,11 @@ export class Buffer {
   readonly type = BUFFER;
   private bytes: Uint8Array | null;
   private pending: Pending | null = null;
+  /**
+   * Just made by an operator, and held by nothing yet: a store takes it as
+   * it is, where it would copy it (see the interpreter's replace()).
+   */
+  fresh = false;
   constructor(data: Uint8Array) {
     this.bytes = data;
   }
@@ -155,6 +165,11 @@ const EMPTY = new Uint8Array(0);
 
 export class Package {
   readonly type = PACKAGE;
+  /**
+   * Just made by an operator, and held by nothing yet: a store takes it as
+   * it is, where it would copy it (see the interpreter's replace()).
+   */
+  fresh = false;
   constructor(public items: Obj[]) {}
 }
 

@@ -1295,6 +1295,7 @@ export class Interpreter {
         out.set(b.subarray(0, lb), la);
         out[la + lb] = 0x79;
         const r = new Buffer(out);
+        r.fresh = true;
         this.store(this.target(), r);
         return r;
       }
@@ -1391,6 +1392,7 @@ export class Interpreter {
         const r = new Buffer(
           o.type === BUFFER || o.type === REFERENCE ? bytes.slice() : bytes,
         );
+        r.fresh = true;
         this.store(this.target(), r);
         return r;
       }
@@ -1399,6 +1401,7 @@ export class Interpreter {
         const r = new Str(
           this.explicitString(this.term(), op === Op.ToHexString),
         );
+        r.fresh = true;
         this.store(this.target(), r);
         return r;
       }
@@ -1417,6 +1420,7 @@ export class Interpreter {
           s += String.fromCharCode(src[i]);
         }
         const r = new Str(s);
+        r.fresh = true;
         this.store(this.target(), r);
         return r;
       }
@@ -1756,9 +1760,10 @@ export class Interpreter {
       bytes = readBufferField(f);
       buffer = true;
     }
-    return buffer
-      ? new Buffer(bytes)
-      : this.integer(U.fromBytes(bytes, 0, bytes.length));
+    if (!buffer) return this.integer(U.fromBytes(bytes, 0, bytes.length));
+    const r = new Buffer(bytes);
+    r.fresh = true;
+    return r;
   }
 
   private buffer(): Buffer {
@@ -1768,13 +1773,16 @@ export class Interpreter {
     if (size <= init) {
       // All of it is in the table: copied when it's first wanted.
       const b = Buffer.of(this.code, this.pc, init);
+      b.fresh = true;
       this.pc = end;
       return b;
     }
     const data = new Uint8Array(size);
     for (let i = 0; i < init; i++) data[i] = this.code[this.pc + i];
     this.pc = end;
-    return new Buffer(data);
+    const b = new Buffer(data);
+    b.fresh = true;
+    return b;
   }
 
   private pkg(variable: boolean): Package {
@@ -1799,7 +1807,9 @@ export class Interpreter {
     }
     while (items.length < count) items.push(UNINITIALIZED);
     this.pc = end;
-    return new Package(items);
+    const p = new Package(items);
+    p.fresh = true;
+    return p;
   }
 
   /** Field, IndexField, BankField: a list of field units in a region. */
@@ -2069,6 +2079,7 @@ export class Interpreter {
           : b.slice(at, Math.min(b.length, at + len)),
       );
     }
+    r.fresh = true;
     this.store(this.target(), r);
     return r;
   }
@@ -2178,6 +2189,7 @@ export class Interpreter {
       };
       r = new Str(text(a) + text(b));
     }
+    r.fresh = true;
     this.store(this.target(), r);
     return r;
   }
@@ -2382,11 +2394,24 @@ export class Interpreter {
    * refers to the slot, not what's in it), unless that makes a cycle.
    */
   private replace(at: PlaceRef, v: Obj): void {
-    const n = v.type === REFERENCE && v.kind === REF_ELEMENT ? v : copy(v);
+    let n: Obj;
+    if (v.type === REFERENCE && v.kind === REF_ELEMENT) n = v;
+    else if (
+      (v.type === STRING || v.type === BUFFER || v.type === PACKAGE) &&
+      v.fresh
+    ) {
+      // Held by nothing else: taken as it is.
+      v.fresh = false;
+      n = v;
+    } else {
+      n = copy(v);
+    }
     const old = get(at);
     // A region that's replaced is disconnected first (its _REG may do anything, this too).
     if (old.type === REGION) this.disconnect(old);
-    if (n.type === REFERENCE || n.type === PACKAGE) {
+    // Only a reference can make a cycle: a package that's a copy, or fresh,
+    // is in nothing yet (nor is anything in it).
+    if (n.type === REFERENCE || (n.type === PACKAGE && hasReference(n))) {
       const seen = new Set<Obj>();
       const todo: Obj[] = [n];
       for (let o = todo.pop(); o !== undefined; o = todo.pop()) {
@@ -2733,12 +2758,30 @@ function unwind(r: PlaceRef): PlaceRef {
 }
 
 /**
- * What can be changed in place, of `v`: a copy of a string constant (an
- * argument, a Name's, a package's element, what Index refers into); the
- * rest as it is. Stores copy what they store already.
+ * `v`, to be kept somewhere other than by a store (an argument, a Name's
+ * value, a package's element, what Index refers into): a string constant
+ * is copied, as it may be changed in place there, and what was fresh
+ * isn't any more (a store would take it, shared).
  */
 function own(v: Obj): Obj {
-  return v.type === STRING && v.literal ? new Str(v.s) : v;
+  if (v.type === STRING) {
+    if (v.literal) return new Str(v.s);
+    v.fresh = false;
+  } else if (v.type === BUFFER || v.type === PACKAGE) {
+    v.fresh = false;
+  }
+  return v;
+}
+
+/** Whether there's a reference in `p`, or in a package in it. */
+function hasReference(p: Package): boolean {
+  const items = p.items;
+  for (let i = 0; i < items.length; i++) {
+    const x = items[i];
+    if (x.type === REFERENCE) return true;
+    if (x.type === PACKAGE && hasReference(x)) return true;
+  }
+  return false;
 }
 
 /** Objects only a declaration makes: a store through an argument doesn't overwrite them. */
