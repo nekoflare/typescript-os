@@ -13,7 +13,7 @@
 // returns all give numbers gives a typed value, a bounded integer if every
 // return is one. Recursion is inlined once.
 import { type Node, walk } from "./ast.ts";
-import { Compiler, fnSrcFunction, hasView, hoistVars, writeBinding } from "./codegen.ts";
+import { Compiler, type FnCtx, fnSrcFunction, hasView, hoistVars, writeBinding } from "./codegen.ts";
 import { type Names, isNum } from "./numeric.ts";
 import type { Sym } from "./scope.ts";
 import type { Val } from "./typed.ts";
@@ -27,7 +27,8 @@ const BUDGET = 3000;
 
 /** A call being inlined (FnCtx.inlining). */
 interface Frame {
-  sym: Sym;
+  /** The callee: a top-level function's symbol, or a method's function node. */
+  key: unknown;
   end: string;
   /** The result: a double slot when every return gives a number, else a boxed one. */
   numeric: boolean;
@@ -39,8 +40,13 @@ interface Frame {
   hi: number;
 }
 
-/** Whether `f` has the shape inlining needs, whatever its size: plain parameters, nothing needing a frame of its own. */
-export function simple(f: Node): boolean {
+/**
+ * Whether `f` has the shape inlining needs, whatever its size: plain
+ * parameters, nothing needing a frame of its own. A method (`method`) may
+ * use `this`, which the call gives it, but no private names, `super` or
+ * `new.target`, which are its class's.
+ */
+export function simple(f: Node, method = false): boolean {
   if (!f.body || f.async || f.generator) return false;
   if (!f.params.every((p: Node) => p.type === "Identifier")) return false;
   let ok = true;
@@ -53,7 +59,12 @@ export function simple(f: Node): boolean {
       case "ClassDeclaration":
       case "ClassExpression":
       case "ThisExpression":
+        if (method) break;
+        ok = false;
+        return false;
       case "Super":
+      case "PrivateIdentifier":
+      case "MetaProperty":
       case "TryStatement":
       case "YieldExpression":
       case "AwaitExpression":
@@ -79,7 +90,21 @@ export function returns(body: Node): Node[] {
 declare module "./codegen.ts" {
   interface Compiler {
     returnsNumbers(f: Node, views: Set<Sym>): boolean;
+    mayInline(cx: FnCtx, f: Node, key: unknown, call: Node): boolean;
+    inlineBody(cx: FnCtx, f: Node, key: unknown, args: Val[], argNodes: Node[], self: string | null): Val;
+    findInlinableMethods(program: Node): void;
+    tryInlineMethod(cx: FnCtx, call: Node): string | null;
   }
+}
+
+/** A method that calls by its name may be compiled in place (`Compiler.inlinableMethods`). */
+export interface MethodCandidate {
+  /** Its class, whose source range says which `this.name()` calls are its own. */
+  cls: Node;
+  /** Its function. */
+  f: Node;
+  /** The thread-local global its function object is kept in once defined: what a call checks it's calling. */
+  global: string;
 }
 
 const proto = Compiler.prototype;
@@ -150,11 +175,22 @@ proto.tryInline = function (cx, call) {
   const sym = b.sym;
   const f = this.inlinable.get(sym);
   if (!f) return null;
+  if (!this.mayInline(cx, f, sym, call)) return null;
+  const args: Val[] = call.arguments.map((a: Node) => this.texpr(cx, a));
+  return this.inlineBody(cx, f, sym, args, call.arguments, null);
+};
+
+/**
+ * Whether `call` may be compiled in place as a call of `f` (`key`, its
+ * frame's): not too deep, recursive or big, and with what `f`'s versioned
+ * bodies would assume. Counts it in the budget if so.
+ */
+proto.mayInline = function (cx, f, key, call) {
   const inlining = cx.inlining as Frame[];
-  if (inlining.length >= MAX_DEPTH || inlining.some((fr) => fr.sym === sym)) return null;
+  if (inlining.length >= MAX_DEPTH || inlining.some((fr) => fr.key === key)) return false;
   const body = f.body;
   const size = body.end - body.start;
-  if (cx.inlined + size > BUDGET) return null;
+  if (cx.inlined + size > BUDGET) return false;
   // A callee compiled with versioned bodies (a copy per typed array kind,
   // with numeric parameters) is better called than inlined without what
   // those copies assume: a view for each indexed parameter, a number for
@@ -175,12 +211,27 @@ proto.tryInline = function (cx, call) {
     const a = argFor(n);
     return a !== null && this.isNum(cx, a);
   })) {
-    return null;
+    return false;
   }
   cx.inlined += size;
+  return true;
+};
 
-  // The arguments, in order (extra ones too), then the parameters.
-  const args: Val[] = call.arguments.map((a: Node) => this.texpr(cx, a));
+/**
+ * `f`'s body compiled in place, given the arguments (`args`, evaluated in
+ * order, extra ones too; `argNodes` their expressions) and, for a method,
+ * `this` (`self`): the parameters become fresh bindings holding them.
+ */
+proto.inlineBody = function (cx, f, key, args, argNodes, self) {
+  const params: Node[] = f.params;
+  const body = f.body;
+  const src = fnSrcFunction(f, false);
+  const inlining = cx.inlining as Frame[];
+  const withView = (e: Node | null) => {
+    if (e?.type !== "Identifier") return false;
+    const ab = cx.resolve(e.name, e.start);
+    return !!ab && hasView(ab);
+  };
   const numericArg = (v: Val | undefined) => v !== undefined && v.k !== "boxed";
   const psyms = params.map((p) => this.symbols.symbol(p.start)!);
   const assumed = new Set<Sym>(psyms.filter((s, i) => numericArg(args[i]) && !s.mutated));
@@ -189,7 +240,7 @@ proto.tryInline = function (cx, call) {
   for (const vb of cx.scopes[0].values()) if (vb.view?.module && vb.sym) viewsIn.add(vb.sym);
   // Parameters given a typed array with a view keep it (below).
   params.forEach((p, i) => {
-    const a = call.arguments[i];
+    const a = argNodes[i];
     if (!psyms[i].mutated && withView(a ?? null)) viewsIn.add(psyms[i]);
   });
   const calleeNumeric = this.numericFn(src, assumed, viewsIn);
@@ -230,8 +281,9 @@ proto.tryInline = function (cx, call) {
   cx.fnScope = cx.scopes.length - 1;
   const labels = cx.pendingLabels;
   cx.pendingLabels = [];
-  const frame: Frame = { sym, end, numeric, slot, ints, allInt: true, lo: Infinity, hi: -Infinity };
+  const frame: Frame = { key, end, numeric, slot, ints, allInt: true, lo: Infinity, hi: -Infinity };
   try {
+    if (self !== null) writeBinding(fb, cx.declare(f, "this", true, "yes"), self);
     params.forEach((p, i) => {
       const v: Val = args[i] ?? { k: "boxed", v: "JS_UNDEFINED" };
       const pb = cx.declare(p, p.name, false, "no");
@@ -252,7 +304,7 @@ proto.tryInline = function (cx, call) {
       } else {
         writeBinding(fb, pb, this.boxVal(cx, v));
         // A typed array with a view keeps it.
-        const a = call.arguments[i];
+        const a = argNodes[i];
         if (neverAssigned && a?.type === "Identifier") {
           const ab = cx.resolve(a.name, a.start);
           pb.view = ab && hasView(ab) ? ab.view : null;
@@ -306,4 +358,100 @@ proto.inlineReturn = function (cx, r) {
     cx.fb.emit(`${fr.slot} = ${this.boxVal(cx, v)};`);
   }
   cx.fb.br(fr.end);
+};
+
+/**
+ * The methods of the module's top-level classes (`class C {}`, `var C =
+ * class {}`, exported or not, never reassigned) that calls by their name
+ * may compile in place: small, simple ones (`simple`, with `this`). Only
+ * top-level classes', so the names in them are the module's, which a call
+ * anywhere in it reaches too.
+ */
+proto.findInlinableMethods = function (program) {
+  const classOf = (stmt: Node): [Node, Node] | null => {
+    if (stmt.type === "ExportNamedDeclaration" || stmt.type === "ExportDefaultDeclaration") stmt = stmt.declaration;
+    if (stmt?.type === "ClassDeclaration" && stmt.id) return [stmt, stmt.id];
+    if (stmt?.type === "VariableDeclaration" && stmt.declarations.length === 1) {
+      const d = stmt.declarations[0];
+      if (d.id.type === "Identifier" && d.init?.type === "ClassExpression") return [d.init, d.id];
+    }
+    return null;
+  };
+  for (const stmt of program.body) {
+    const found = classOf(stmt);
+    if (!found) continue;
+    const [cls, id] = found;
+    const clsSym = this.symbols.symbol(id.start);
+    if (!clsSym || clsSym.mutated) continue;
+    for (const m of cls.body.body) {
+      if (m.type !== "MethodDefinition" || m.kind !== "method" || m.static || m.computed || m.key.type !== "Identifier") continue;
+      const f = m.value;
+      if (!f.body || f.body.end - f.body.start > MAX_BODY || !simple(f, true)) continue;
+      // Its names are the module's or its own, not the class's (a class
+      // expression's own name, `class _Node`), which a call doesn't see.
+      let own = true;
+      walk(f.body, (n) => {
+        if (!own) return false;
+        if (n.type !== "Identifier") return;
+        const r = this.symbols.reference(n.start);
+        if (!r || r.scope === clsSym.scope) return;
+        if (!r.decls.every((d) => d.start >= f.start && d.end <= f.end)) own = false;
+      });
+      if (!own) continue;
+      const global = `jsmth_${this.methodGlobals.size}`;
+      this.module.addGlobal(`static _Thread_local jsval ${global} JSOSC_TLS = JS_HOLE;`);
+      this.methodGlobals.set(f, global);
+      const list = this.inlinableMethods.get(m.key.name) ?? [];
+      list.push({ cls, f, global });
+      this.inlinableMethods.set(m.key.name, list);
+    }
+  }
+};
+
+/**
+ * `o.name(...)` compiled in place, in hot code, if `name` is an inlinable method's (the
+ * only one of that name, or the calling method's class's for `this.name()`):
+ * the property is read as for a call, the arguments evaluated, and then
+ * the method's body runs with `this` as o if the property is that method's
+ * function, or it's called if not (another class's, or replaced).
+ */
+proto.tryInlineMethod = function (cx, call) {
+  // Where fast paths are inlined (in loops, and in hot.txt's functions):
+  // elsewhere code that runs once stays small.
+  if (cx.fb.hot === 0) return null;
+  const callee = call.callee;
+  if (callee.type !== "MemberExpression" || callee.computed || callee.optional || call.optional) return null;
+  if (callee.property.type !== "Identifier" || callee.object.type === "Super") return null;
+  if (call.arguments.some((a: Node) => a.type === "SpreadElement")) return null;
+  const candidates = this.inlinableMethods.get(callee.property.name);
+  if (!candidates) return null;
+  let m: MethodCandidate | undefined = candidates.length === 1 ? candidates[0] : undefined;
+  if (callee.object.type === "ThisExpression") m = candidates.find((c) => c.cls.start <= call.start && call.start < c.cls.end) ?? m;
+  if (!m || !this.mayInline(cx, m.f, m.f, call)) return null;
+
+  const fb = cx.fb;
+  const obj = this.expr(cx, callee.object);
+  const key = this.stringConst(cx, callee.property.name);
+  const ic = this.icGlobal(true);
+  const fn = fb.value("jsval", `jsosf_get_ic(${obj}, ${key}, ${ic})`);
+  const args: Val[] = call.arguments.map((a: Node) => this.texpr(cx, a));
+  const result = fb.slot("method_ret", "jsval");
+  const inlineL = fb.label("method_inline");
+  const callL = fb.label("method_call");
+  const doneL = fb.label("method_done");
+  fb.cbr(`${fn} == ${m.global}`, inlineL, callL);
+
+  fb.block(callL);
+  const [argc, argv] = this.argv(cx, args.map((a) => this.boxVal(cx, a)));
+  const code = fb.value("jsos_code", `jsosf_callee_ic(${fn}, ${ic}, ${this.calleeText(callee)})`);
+  fb.emit(`${result} = ${code}(${fn}, ${obj}, ${argc}, ${argv});`);
+  fb.br(doneL);
+
+  fb.block(inlineL);
+  const v = this.inlineBody(cx, m.f, m.f, args, call.arguments, obj);
+  fb.emit(`${result} = ${this.boxVal(cx, v)};`);
+  fb.br(doneL);
+
+  fb.block(doneL);
+  return fb.value("jsval", result);
 };

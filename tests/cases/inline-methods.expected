@@ -1,0 +1,11 @@
+1 770 3 33 true 3628800 undefined 5
+RangeError ran off the end at 5 6
+9,other's byte,7,own
+10,other's byte,7,own
+replaced 0
+1 513
+9 7 1234
+bogus.add is not a function 12346
+Cannot read properties of undefined (reading 'byte')
+Cannot read properties of null (reading 'byte')
+64803120 4000

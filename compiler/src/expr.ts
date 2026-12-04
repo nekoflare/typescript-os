@@ -588,6 +588,8 @@ proto.call = function (cx, call) {
     return this.asmCall(cx, call, callee.property.name);
   }
   let callIc: string | undefined;
+  const inlined = this.tryInlineMethod(cx, call);
+  if (inlined !== null) return inlined;
   if (callee.type === "MemberExpression") {
     [f, self, callIc] = this.memberCallee(cx, callee);
   } else if (callee.type === "Identifier") {
@@ -1134,6 +1136,9 @@ proto.classBody = function (cx, c, name, ctor, fields, staticFields, privates) {
       const src = fnSrcFunction(m.value, true);
       src.home = home;
       const method = this.closure(cx, src, `${prefix}${base}`);
+      // What calls that inline it check they'd call (inline.ts).
+      const global = this.methodGlobals.get(m.value);
+      if (global) fb.emit(`${global} = ${method};`);
       if (m.kind === "method") this.define(cx, target, key, units !== null, method, ATTR_METHOD);
       else fb.emit(`jsos_define_${m.kind === "get" ? "getter" : "setter"}(${target}, ${key}, ${method}, ${ATTR_CLASS_ACCESSOR});`);
     }

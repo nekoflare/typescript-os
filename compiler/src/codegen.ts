@@ -27,6 +27,7 @@ import { type Node, strip, walk } from "./ast.ts";
 import type { Arch } from "./arch.ts";
 import { FN_PARAMS, FunctionBuilder, ModuleBuilder, P_ARGC, P_ARGV, P_CALLEE, P_SELF, mangle, type CType } from "./cbuild.ts";
 import type { Loc, Locator } from "./debug.ts";
+import type { MethodCandidate } from "./inline.ts";
 import { type Interface, ofProgram, ofSource } from "./interface.ts";
 import { type Sym, Symbols, patternIds } from "./scope.ts";
 import { HOLE, UNDEFINED, bits } from "./value.ts";
@@ -847,6 +848,10 @@ export class Compiler {
   inlinable = new Map<Sym, Node>();
   /** Top-level functions of that shape, whatever their size (purity.ts). */
   simpleFunctions = new Map<Sym, Node>();
+  /** Methods of top-level classes that calls by their name may inline (inline.ts), by name. */
+  inlinableMethods = new Map<string, MethodCandidate[]>();
+  /** The global each of those methods' function object is kept in, by its function. */
+  methodGlobals = new Map<Node, string>();
   /** Descriptor of each intrinsic's wrapper function, made on first import. */
   intrinsicDescs = new Map<string, string>();
   /** Intrinsics declared so far. */
@@ -988,6 +993,7 @@ export class Compiler {
       if (this.isSimple(f)) this.simpleFunctions.set(sym, f);
     }
     this.registerModuleBindings(program);
+    this.findInlinableMethods(program);
     this.findModuleViews(program);
     this.findNumFns();
     for (const [local, names] of this.exports) {
