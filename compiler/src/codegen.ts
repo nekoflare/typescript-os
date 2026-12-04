@@ -818,6 +818,8 @@ interface Hot {
 /** What compiling a module gives besides its C: its interface, and the modules whose interfaces it used (for make). */
 export interface Compiled {
   c: string;
+  /** The C as files of about `size` bytes of functions each (ModuleBuilder.finishParts). */
+  parts(size: number): string[];
   interface: Interface;
   deps: string[];
 }
@@ -1073,7 +1075,12 @@ export class Compiler {
     this.module.addFunction(fb.finish("return;"));
     const trailer = this.moduleId !== null ? this.moduleFunctionsOf(startup) : [];
     const deps = this.deps.filter((d) => this.depInterfaces.has(d));
-    return { c: this.module.finish(trailer), interface: this.interface, deps };
+    return {
+      c: this.module.finish(trailer),
+      parts: (size) => this.module.finishParts(trailer, size),
+      interface: this.interface,
+      deps,
+    };
   }
 
   // ------------------------------------------------------------ modules

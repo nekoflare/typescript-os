@@ -17,6 +17,9 @@
 //   each `.js` file in it compiled on its own with `--module-id` (its path
 //   without `.js`; `main.js` is the `--entry`), linked together; stdout
 //   must match `NAME/expected`. Natively and on aarch64 (modules-aarch64).
+// - split: the modules again, natively, each compiled with `--split 1` (a
+//   file for each function) and its files made one object (`ld -r`, then
+//   `objcopy --localize-hidden`), as main.ts says a split module is built.
 // - errors: each tests/errors/*.js must be rejected by jsosc. Its first
 //   line is `// error LINE:COL: MESSAGE`, and stderr must contain
 //   `:LINE:COL: error: MESSAGE`.
@@ -274,14 +277,45 @@ function jsFilesUnder(dir: string, rel = ""): string[] {
   return out;
 }
 
-async function modulesOn(t: Target, dir: string, outDir: string): Promise<string | null> {
+/** A module's C, split into a file for each function, as one object of its own. */
+async function splitModule(t: Target, args: string[], c: string): Promise<string> {
+  const r = await jsosc([...args, "-o", c, "--split", "1"]);
+  if (r.code !== 0) throw new Error(`jsosc failed:\n${r.stderr}`);
+  const parts = [c];
+  for (let i = 1; fs.existsSync(c.replace(/\.c$/, `.${i}.c`)); i++) parts.push(c.replace(/\.c$/, `.${i}.c`));
+  const objs: string[] = [];
+  for (const part of parts) {
+    const o = part.replace(/\.c$/, ".o");
+    const cr = await run(cc(t), [...cflags(t), "-c", part, "-o", o]);
+    if (cr.code !== 0) throw new Error(`${cc(t)} failed on ${part}:\n${cr.stderr}`);
+    objs.push(o);
+  }
+  const all = c.replace(/\.c$/, ".all.o");
+  const one = c.replace(/\.c$/, ".o");
+  const lr = await run(toolchain === "llvm" ? "ld.lld" : "ld", ["-r", "-o", all, ...objs]);
+  if (lr.code !== 0) throw new Error(`ld -r failed:\n${lr.stderr}`);
+  const or = await run(toolchain === "llvm" ? "llvm-objcopy" : "objcopy", ["--localize-hidden", all, one]);
+  if (or.code !== 0) throw new Error(`objcopy failed:\n${or.stderr}`);
+  return one;
+}
+
+async function modulesOn(t: Target, dir: string, outDir: string, split = false): Promise<string | null> {
   const build = path.join(outDir, path.basename(dir));
   fs.mkdirSync(build, { recursive: true });
   const cs: string[] = [];
   for (const m of jsFilesUnder(dir)) {
     const id = m.replace(/\.js$/, "");
     const c = path.join(build, `${id.replaceAll("/", "__")}.c`);
-    const r = await jsosc(["--arch", t.arch, "-g", "--module-id", id, ...(id === "main" ? ["--entry"] : []), path.join(dir, m), "-o", c]);
+    const args = ["--arch", t.arch, "-g", "--module-id", id, ...(id === "main" ? ["--entry"] : []), path.join(dir, m)];
+    if (split) {
+      try {
+        cs.push(await splitModule(t, args, c));
+      } catch (e) {
+        return `${id}: ${(e as Error).message}`;
+      }
+      continue;
+    }
+    const r = await jsosc([...args, "-o", c]);
     if (r.code !== 0) return `jsosc failed on ${id}:\n${r.stderr}`;
     cs.push(c);
   }
@@ -295,15 +329,16 @@ async function modulesOn(t: Target, dir: string, outDir: string): Promise<string
   return null;
 }
 
-async function modules(t: Target, filter: string | null): Promise<void> {
+async function modules(t: Target, filter: string | null, split = false): Promise<void> {
   if (!(await available(t))) return;
-  const outDir = path.join(OUT, t.native ? "modules" : `modules-${t.arch}`);
+  const suite = split ? "split" : t.native ? "modules" : `modules-${t.arch}`;
+  const outDir = path.join(OUT, suite);
   const dirs = fs
     .readdirSync(path.join(REPO, "tests/modules"))
     .map((d) => path.join(REPO, "tests/modules", d))
     .filter((d) => fs.statSync(d).isDirectory() && (!filter || d.includes(filter)))
     .sort();
-  await runAll(t.native ? "modules" : `modules-${t.arch}`, dirs, (d) => path.basename(d), (d) => modulesOn(t, d, outDir));
+  await runAll(suite, dirs, (d) => path.basename(d), (d) => modulesOn(t, d, outDir, split));
 }
 
 async function errors(filter: string | null): Promise<void> {
@@ -471,7 +506,7 @@ async function abi(): Promise<void> {
 
 // ------------------------------------------------------------ main
 
-const SUITES = ["typecheck", "cases", "cases-aarch64", "cases-riscv64", "cases-loongarch64", "modules", "modules-aarch64", "errors", "runtime", "asm", "kernel", "posix-aarch64", "abi"];
+const SUITES = ["typecheck", "cases", "cases-aarch64", "cases-riscv64", "cases-loongarch64", "modules", "modules-aarch64", "split", "errors", "runtime", "asm", "kernel", "posix-aarch64", "abi"];
 
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
@@ -496,6 +531,7 @@ async function main(): Promise<void> {
   for (const t of CROSS) if (only.includes(`cases-${t.arch}`)) await cases(t, filter);
   if (only.includes("modules")) await modules(NATIVE, filter);
   if (only.includes("modules-aarch64")) await modules(CROSS[0], filter);
+  if (only.includes("split")) await modules(NATIVE, filter, true);
   if (only.includes("errors")) await errors(filter);
   if (only.includes("runtime")) await runtimeTests(filter);
   if (only.includes("asm")) await asmTests(filter);

@@ -3,7 +3,7 @@
 //
 // Usage: jsosc [--arch x86_64|aarch64|riscv64|loongarch64] [-g] [--hot FILE]
 //              [--module-id ID [--entry] [--interface FILE] [-MF FILE]]
-//              <input.js> [-o <output.c>]
+//              <input.js> [-o <output.c> [--split BYTES]]
 //
 // With `--module-id`, the input is one module of a program of several (ES
 // modules importing each other by relative paths, IDs being their paths
@@ -12,7 +12,10 @@
 // (interface.ts), only if it changed; `-MF` a make depfile: the output
 // depends on ROOT/DEP.jsi, the interface of each module it imports. `-g`
 // gives the C `#line`s of the sources `<input.js>.map` names if there is
-// one (the TypeScript), else of the input.
+// one (the TypeScript), else of the input. `--split` writes the C as
+// several files, about BYTES of functions each, for compilers that can't
+// take a big module in one: <output.c>, then <output>.1.c, .2.c and so on
+// (cbuild.ts, finishParts, says how they make one object).
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { lineCol, parse } from "./ast.ts";
@@ -29,7 +32,7 @@ import "./inline.ts";
 import "./purity.ts";
 
 const USAGE =
-  "usage: jsosc [--arch x86_64|aarch64|riscv64|loongarch64] [-g] [--hot FILE] [--module-id ID [--entry] [--interface FILE] [-MF FILE]] <input.js> [-o <output.c>]";
+  "usage: jsosc [--arch x86_64|aarch64|riscv64|loongarch64] [-g] [--hot FILE] [--module-id ID [--entry] [--interface FILE] [-MF FILE]] <input.js> [-o <output.c> [--split BYTES]]";
 
 function fail(message: string, code = 1): never {
   process.stderr.write(message + "\n");
@@ -64,9 +67,11 @@ function main(argv: string[]): void {
   const depfile = take("-MF");
   const hotFile = take("--hot");
   const output = take("-o");
+  const split = take("--split");
   const debug = flag("-g");
   const entry = flag("--entry");
   if (moduleId === null && (entry || interfaceFile !== null || depfile !== null)) fail("jsosc: --entry, --interface and -MF need --module-id", 2);
+  if (split !== null && (output === null || !output.endsWith(".c") || !(Number(split) > 0))) fail("jsosc: --split needs a size in bytes, and -o FILE.c", 2);
   if (args.length !== 1 || args[0].startsWith("-")) fail(USAGE, 2);
   const input = args[0];
 
@@ -162,7 +167,13 @@ function main(argv: string[]): void {
     const deps = compiled.deps.map((d) => path.join(root, `${d}.jsi`));
     fs.writeFileSync(depfile, `${target}: ${deps.join(" ")}\n`);
   }
-  if (output !== null) fs.writeFileSync(output, compiled.c);
+  if (split !== null) {
+    // FILE.c, then FILE.1.c, FILE.2.c, ...; old ones of a bigger split go.
+    const files = compiled.parts(Number(split));
+    const name = (i: number) => (i === 0 ? output! : output!.replace(/\.c$/, `.${i}.c`));
+    files.forEach((text, i) => fs.writeFileSync(name(i), text));
+    for (let i = files.length; fs.existsSync(name(i)); i++) fs.rmSync(name(i));
+  } else if (output !== null) fs.writeFileSync(output, compiled.c);
   else process.stdout.write(compiled.c);
 }
 
