@@ -21,6 +21,7 @@
 // and what operation regions reach.
 import type { Host, Table } from "./host.js";
 import {
+  ACCESS_BUFFER,
   argRef,
   bankField,
   BUFFER,
@@ -1685,6 +1686,10 @@ export class Interpreter {
       } else {
         const seg = this.nameSeg();
         const bits = this.pkgLength();
+        // 6 to 15 are reserved (uACPI refuses them too).
+        if ((flags & 0x0f) > ACCESS_BUFFER) {
+          fail(`${seg}'s access type ${flags & 0x0f}`);
+        }
         const f = make({
           bitOffset: bit,
           bitLength: bits,

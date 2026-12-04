@@ -9,6 +9,7 @@
 import type { AccessWidth, Host, PciAddress } from "./host.js";
 import {
   DEVICE,
+  ACCESS_ANY,
   ACCESS_BUFFER,
   ACCESS_BYTE,
   ACCESS_DWORD,
@@ -384,6 +385,10 @@ function regionAccess(
 
 function widthOf(f: FieldUnit): number {
   switch (f.access) {
+    // AnyAcc a byte at a time, as NT accesses it (uACPI too): firmware has
+    // been tested only that way, and a wider access could run past the end
+    // of the region (a field in its last three bytes, read as a dword).
+    case ACCESS_ANY:
     case ACCESS_BYTE:
     case ACCESS_BUFFER:
       return 1;
@@ -394,13 +399,8 @@ function widthOf(f: FieldUnit): number {
     case ACCESS_QWORD:
       return 8;
   }
-  // AnyAcc: the narrowest aligned unit that holds the whole field, up to 4 bytes.
-  for (let w = 1; w <= 4; w *= 2) {
-    const first = Math.floor(f.bitOffset / (w * 8));
-    const last = Math.floor((f.bitOffset + f.bitLength - 1) / (w * 8));
-    if (first === last) return w;
-  }
-  return 4;
+  // The parser refuses the reserved ones.
+  throw new Error(`a field's access type ${f.access}`);
 }
 
 /** Copies `n` bits from bit `srcBit` of `src` to bit `dstBit` of `dst` (bits past `src`'s end are 0). */

@@ -14,6 +14,7 @@ import {
   u64ToNumber,
 } from "../dist/index.js";
 import {
+  ANY_ACC,
   BYTE_ACC,
   CMOS,
   DWORD_ACC,
@@ -29,6 +30,7 @@ import {
   name,
   opRegion,
   path,
+  pkgLength,
   pkgOf,
   ret,
   store,
@@ -71,6 +73,35 @@ test("a field past the end of its region fails", () => {
     log.at(-1),
     /access at 4 \(4 bytes\) is past the end of \\REG0 \(4 bytes\)/,
   );
+});
+
+test("an AnyAcc field is read a byte at a time, as NT reads it", () => {
+  // A Surface Laptop's DSDT has a DWord field at byte 643 of a 647-byte
+  // region: as a DWord it would be read from 644, past the end.
+  const { aml, memory, accesses } = loadedWith([
+    ...memoryRegion(7),
+    ...field("REG0", ANY_ACC, [
+      [0x00, ...pkgLength(24)],
+      ["F0__", 32],
+    ]),
+  ]);
+  for (let i = 0; i < 7; i++) memory.set(0x1000 + i, 0x10 + i);
+  assert.equal(numberOf(evaluate(aml, "\\F0")), 0x16151413);
+  assert.deepEqual(accesses, [
+    ["read", 0x1003, 8],
+    ["read", 0x1004, 8],
+    ["read", 0x1005, 8],
+    ["read", 0x1006, 8],
+  ]);
+});
+
+test("a field of a reserved access type is refused", () => {
+  const { aml, log } = loadedWith([
+    ...memoryRegion(4),
+    ...field("REG0", 0x06, [["F0__", 8]]),
+  ]);
+  assert.equal(aml.find("\\F0"), null);
+  assert.match(log.join("\n"), /F0__'s access type 6/);
 });
 
 test("a SystemMemory region is mapped once, when it's first used", () => {
