@@ -327,6 +327,11 @@ enum {
   JSOS_IC_PROTO_SHAPE,  // ...of this shape, it has it...
   JSOS_IC_PSLOT,        // ...as a data property in this slot (below JSOS_IC_GETTER), or as below
 };
+// A method call's cache (`o.m(...)`) has two words more, on the same
+// 64-byte line: the function it called last, and that function's code.
+enum { JSOS_IC_FN = JSOS_IC_PSLOT + 1, JSOS_IC_CODE };
+// JSOS_IC_FN before the first call: no callee is the hole.
+#define JSOS_IC_NO_FN JS_HOLE
 // Nowhere, and the prototype's prototype is null: undefined.
 #define JSOS_IC_MISSING (~0ull)
 // A typed array's length, from %TypedArray%.prototype's getter.

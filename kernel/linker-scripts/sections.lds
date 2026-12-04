@@ -23,13 +23,16 @@
        at its alignment: lld puts the thread pointer at the end rounded up
        from there, and runtime/src/tls.c assumes the start is aligned. The
        inline caches come first, together: a minor collection scans only
-       those written since the last one (runtime/src/gc.c, "roots"). The
+       those written since the last one (runtime/src/gc.c, "roots"). Method
+       calls' come first of those: each is a 64-byte line of its own, so
+       together they take no padding. The
        alignment is an assignment, as GNU ld takes only constants for a
        section's ALIGN. */
     . = ALIGN(MAX(ALIGNOF(.tdata), ALIGNOF(.tbss)));
     .tdata : {
         __tdata_start = .;
         __jsos_ics_start = .;
+        *(.tdata.jsos_call_ics)
         *(.tdata.jsos_ics)
         __jsos_ics_end = .;
         *(.tdata .tdata.*)

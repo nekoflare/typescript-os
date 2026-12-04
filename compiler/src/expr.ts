@@ -48,12 +48,12 @@ declare module "./codegen.ts" {
     memberGet(cx: FnCtx, m: Node): string;
     optionalCheck(cx: FnCtx, v: string, at: Node): void;
     call(cx: FnCtx, call: Node): string;
-    memberCallee(cx: FnCtx, m: Node): [string, string];
+    memberCallee(cx: FnCtx, m: Node): [string, string, string?];
     taggedTemplate(cx: FnCtx, t: Node): string;
     args(cx: FnCtx, args: Node[]): string[];
     spreadArgs(cx: FnCtx, args: Node[]): string;
     argv(cx: FnCtx, args: string[]): [string, string];
-    icGlobal(): string;
+    icGlobal(call?: boolean): string;
     define(cx: FnCtx, obj: string, key: string, staticKey: boolean, value: string, attrs: number): void;
     getNamed(cx: FnCtx, obj: string, key: string): string;
     memberParts(cx: FnCtx, m: Node): [string, string];
@@ -587,8 +587,9 @@ proto.call = function (cx, call) {
   ) {
     return this.asmCall(cx, call, callee.property.name);
   }
+  let callIc: string | undefined;
   if (callee.type === "MemberExpression") {
-    [f, self] = this.memberCallee(cx, callee);
+    [f, self, callIc] = this.memberCallee(cx, callee);
   } else if (callee.type === "Identifier") {
     const b = cx.resolve(callee.name, callee.start);
     const d = b?.direct;
@@ -619,6 +620,7 @@ proto.call = function (cx, call) {
   if (call.optional) {
     // `f?.()`: a direct call's function is never nullish.
     direct = null;
+    callIc = undefined;
     this.optionalCheck(cx, f, call);
   }
   if (hasSpread(call.arguments)) {
@@ -630,7 +632,7 @@ proto.call = function (cx, call) {
   const [argc, argv] = this.argv(cx, args);
   if (direct) return fb.value("jsval", `${direct}(${f}, ${self}, ${argc}, ${argv})`);
   const what = this.calleeText(callee);
-  const code = fb.value("jsos_code", `jsos_callee_code(${f}, ${what})`);
+  const code = fb.value("jsos_code", callIc ? `jsosf_callee_ic(${f}, ${callIc}, ${what})` : `jsos_callee_code(${f}, ${what})`);
   return fb.value("jsval", `${code}(${f}, ${self}, ${argc}, ${argv})`);
 };
 
@@ -643,8 +645,9 @@ proto.memberCallee = function (cx, m) {
     return [this.privateGet(cx, obj, `#${m.property.name}`), obj];
   }
   const [obj, key] = this.memberParts(cx, m);
-  const f = memberKind(m) === "static" ? this.getNamed(cx, obj, key) : cx.fb.value("jsval", `jsos_get(${obj}, ${key})`);
-  return [f, obj];
+  if (memberKind(m) !== "static") return [cx.fb.value("jsval", `jsos_get(${obj}, ${key})`), obj];
+  const ic = this.icGlobal(true);
+  return [cx.fb.value("jsval", `jsosf_get_ic(${obj}, ${key}, ${ic})`), obj, ic];
 };
 
 /**
@@ -708,14 +711,16 @@ proto.argv = function (cx, args) {
 };
 
 /**
- * A new inline cache (kernel/runtime/src/object.c, "inline caches"): per
- * agent (thread-local), in the block the GC scans, so the shapes and
- * prototype it holds stay alive. Shapes start as undefined, which no
- * object's OBJ_SHAPE ever is.
+ * A new inline cache (kernel/runtime/src/object.h): per agent
+ * (thread-local), in the block the GC scans, so the shapes and prototype
+ * it holds stay alive. Shapes start as undefined, which no object's
+ * OBJ_SHAPE ever is. A method call's (`call`) also remembers the function
+ * it called and its code, so calling it again doesn't read the function.
  */
-proto.icGlobal = function () {
+proto.icGlobal = function (call = false) {
   const name = `jsic_${this.nextIc++}`;
-  this.module.addGlobal(`static _Thread_local jsval ${name}[6] JSOSC_IC = {JS_UNDEFINED, 0, JS_UNDEFINED, 0, 0, 0};`);
+  if (call) this.module.addGlobal(`static _Thread_local jsval ${name}[8] JSOSC_CALL_IC = {JS_UNDEFINED, 0, JS_UNDEFINED, 0, 0, 0, JSOS_IC_NO_FN, 0};`);
+  else this.module.addGlobal(`static _Thread_local jsval ${name}[6] JSOSC_IC = {JS_UNDEFINED, 0, JS_UNDEFINED, 0, 0, 0};`);
   return name;
 };
 

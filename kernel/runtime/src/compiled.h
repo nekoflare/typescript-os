@@ -59,6 +59,8 @@
 // only those written since its last collection (gc.c;
 // kernel/linker-scripts/sections.lds puts them first).
 #define JSOSC_IC __attribute__((section(".tdata.jsos_ics"), tls_model("local-exec"), aligned(8)))
+// A method call's: 64 bytes, a cache line, in a section of their own (no padding).
+#define JSOSC_CALL_IC __attribute__((section(".tdata.jsos_call_ics"), tls_model("local-exec"), aligned(64)))
 // Compiled functions. No tail calls in compiled JavaScript, as in V8:
 // `return f()` recursing without end has to run out of stack (a
 // RangeError, at a function's start) rather than loop forever as a jump.
@@ -104,6 +106,7 @@ double jsos_to_number_mix(jsval v);
 double jsos_to_number_ushr(jsval v);
 // object.c
 jsval jsos_get_ic(jsval o, jsval key, jsval *ic);
+jsos_code jsos_callee_fill(jsval f, jsval *ic, const char *what);
 void jsos_set_ic(jsval o, jsval key, jsval v, jsval *ic);
 jsval jsos_get_keyed(jsval o, jsval k);
 void jsos_set_keyed(jsval o, jsval k, jsval v);
@@ -506,6 +509,12 @@ JSOSC_FAST jsval jsosf_get_ic(jsval o, jsval k, jsval *ic) {
   return jsos_get_ic(o, k, ic);
 }
 
+// The code of f, called as o.m(...) through a method call's cache.
+JSOSC_FAST jsos_code jsosf_callee_ic(jsval f, jsval *ic, const char *what) {
+  if (__builtin_expect(f == ic[JSOS_IC_FN], 1)) return (jsos_code)(uintptr_t)ic[JSOS_IC_CODE];
+  return jsos_callee_fill(f, ic, what);
+}
+
 JSOSC_FAST void jsosf_set_ic(jsval o, jsval k, jsval v, jsval *ic) {
   jsos_cell *q;
   jsval *vp = jsosc_ic_slot(o, ic, &q);
@@ -558,6 +567,7 @@ JSOSC_OUTLINE int32_t jsosn_f64_to_i32(double x) { return jsosf_f64_to_i32(x); }
 JSOSC_OUTLINE double jsosn_fmod(double x, double y) { return jsosf_fmod(x, y); }
 JSOSC_OUTLINE void jsosn_set_elem(jsval o, jsval k, jsval v) { jsosf_set_elem(o, k, v); }
 JSOSC_OUTLINE jsval jsosn_get_ic(jsval o, jsval k, jsval *ic) { return jsosf_get_ic(o, k, ic); }
+JSOSC_OUTLINE jsos_code jsosn_callee_ic(jsval f, jsval *ic, const char *what) { return jsosf_callee_ic(f, ic, what); }
 JSOSC_OUTLINE void jsosn_set_ic(jsval o, jsval k, jsval v, jsval *ic) { jsosf_set_ic(o, k, v, ic); }
 
 // ------------------------------------------------------------ asm

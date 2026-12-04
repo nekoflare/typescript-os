@@ -1141,6 +1141,17 @@ jsval jsos_get_ic(jsval o, jsval key, jsval *ic) {
   return get_ic_fill(o, key, ic);
 }
 
+// jsos_callee_code(f), remembered in a method call's cache (compiled.h,
+// jsosf_callee_ic). The cache keeps f alive, so no other function has its
+// address while it's there.
+jsos_code jsos_callee_fill(jsval f, jsval *ic, const char *what) {
+  jsos_code code = jsos_callee_code(f, what);
+  ic[JSOS_IC_FN] = f;
+  ic[JSOS_IC_CODE] = (jsval)(uintptr_t)code;
+  jsos_gc_cache_written(ic + JSOS_IC_FN, 2 * sizeof(jsval));
+  return code;
+}
+
 // Where an assignment cache keeps an addition (its first two words are
 // JSOS_IC_SHAPE and JSOS_IC_SLOT, as for reads).
 enum {
