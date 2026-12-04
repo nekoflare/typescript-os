@@ -1282,11 +1282,27 @@ void jsos_define_ic(jsval o, jsval key, jsval v, uint64_t attrs, jsval *ic) {
 }
 
 // An object literal of `n` plain properties from jsosc's tables: the keys
-// (static strings), their values, and a transition cache for each.
+// (static strings), their values, and a transition cache for each. The
+// first cache's third word (which a definition's cache doesn't use) is the
+// shape the literal ends with, once one was made: then the object is made
+// with it at once and the values copied in, as its keys always give it
+// (from plain objects' root, in order, writable, enumerable and
+// configurable; shapes never change).
 jsval jsos_object_literal(jsos_cell *const *keys, const jsval *vals, uint64_t n, jsval *ics) {
   // Room for all of them at once, rather than growing to it.
   jsval o = jsos_object_create_sized(jsos_proto_object, n);
+  jsval *made = ics + 2;
+  if (js_is_cell(*made)) {
+    slots(o)[OBJ_SHAPE] = *made;  // o is new, and so is its props cell: no barriers
+    __builtin_memcpy(props(o) + OBJ_SLOTS, vals, n * sizeof(jsval));
+    return o;
+  }
   for (uint64_t i = 0; i < n; i++) jsos_define_ic(o, js_from_cell(keys[i]), vals[i], JSOS_ATTR_DEFAULT, ics + 6 * i);
+  // Not when a key repeats (fewer properties than keys) or it's a dictionary.
+  if (shaped(o) && prop_count(o) == n) {
+    *made = slots(o)[OBJ_SHAPE];
+    ic_written(ics);
+  }
   return o;
 }
 
