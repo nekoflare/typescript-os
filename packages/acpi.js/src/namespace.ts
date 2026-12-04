@@ -67,7 +67,7 @@ export function evaluate(
 
 /** An Integer, as a method's argument. */
 export function integer(n: number): Integer {
-  return new Integer(U.u64(n));
+  return U.u64(n);
 }
 
 /** Runs _REG and the _INI methods, as an OS does once the DSDT and SSDTs are loaded. */

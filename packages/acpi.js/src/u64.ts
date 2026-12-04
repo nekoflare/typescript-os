@@ -4,11 +4,24 @@
 
 const TWO_32 = 4294967296;
 
+/** ObjectType's number for an Integer (objects.ts has the others). */
+export const INTEGER = 1;
+
+/**
+ * A U64 is AML's Integer object as it is (objects.ts's Integer): with the
+ * type, and itself as its value. An Integer that was an object of its own,
+ * around a U64, would make every result two allocations.
+ */
 export class U64 {
+  readonly type = INTEGER;
   constructor(
     readonly hi: number,
     readonly lo: number,
   ) {}
+  /** As an Integer: its value, itself. */
+  get v(): U64 {
+    return this;
+  }
 }
 
 export const ZERO = new U64(0, 0);

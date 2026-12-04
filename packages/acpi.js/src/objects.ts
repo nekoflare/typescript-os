@@ -1,9 +1,9 @@
 // AML's objects and the ACPI namespace they live in. Types are numbered as
 // ObjectType returns them (ACPI 6.5, 19.6.97); references are internal.
-import type { U64 } from "./u64.js";
+import { INTEGER, U64 } from "./u64.js";
 
+export { INTEGER };
 export const UNINIT = 0;
-export const INTEGER = 1;
 export const STRING = 2;
 export const BUFFER = 3;
 export const PACKAGE = 4;
@@ -75,11 +75,14 @@ export class Special {
   constructor(readonly type: typeof DEBUG | typeof UNINIT) {}
 }
 
-/** Never changed: one may be shared by many places. */
-export class Integer {
-  readonly type = INTEGER;
-  constructor(readonly v: U64) {}
-}
+/**
+ * An Integer is a U64 (u64.ts says why), and never changes: one may be
+ * shared by many places. `new Integer(v)` gives `v`.
+ */
+export type Integer = U64;
+export const Integer = function Integer(v: U64): U64 {
+  return v;
+} as unknown as new (v: U64) => Integer;
 
 export class Str {
   readonly type = STRING;

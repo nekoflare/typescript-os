@@ -272,7 +272,7 @@ export class Interpreter {
     }
     this.root.add("_GL_").obj = this.globalLock;
     this.root.add("_OS_").obj = new Str("Microsoft Windows NT");
-    this.root.add("_REV").obj = new Integer(U.u64(2));
+    this.root.add("_REV").obj = U.u64(2);
     const windows = [
       "2000",
       "2001",
@@ -371,19 +371,16 @@ export class Interpreter {
   // Integers.
 
   private ones(): U64 {
-    return this.wide ? U.ONES : new U64(0, 0xffffffff);
+    return this.wide ? U.ONES : TRUE_32;
   }
   private trunc(v: U64): U64 {
     return this.wide || v.hi === 0 ? v : new U64(0, v.lo);
   }
   private integer(v: U64): Integer {
-    if (v.hi === 0 && v.lo < SMALL_INTEGERS.length) {
-      return SMALL_INTEGERS[v.lo];
-    }
-    return new Integer(this.trunc(v));
+    return this.trunc(v);
   }
   private bool(b: boolean): Integer {
-    return b ? (this.wide ? TRUE_64 : TRUE_32) : SMALL_INTEGERS[0];
+    return b ? (this.wide ? U.ONES : TRUE_32) : U.ZERO;
   }
   private intBytes(): number {
     return this.wide ? 8 : 4;
@@ -2601,12 +2598,8 @@ function argument(o: Obj): Obj {
   return o;
 }
 
-// Integers never change, so the commonest are made once: 0 to 255 (bytes,
-// counts, small constants) and True at each width.
-const SMALL_INTEGERS: Integer[] = [];
-for (let i = 0; i < 256; i++) SMALL_INTEGERS.push(new Integer(U.u64(i)));
-const TRUE_64 = new Integer(U.ONES);
-const TRUE_32 = new Integer(new U64(0, 0xffffffff));
+/** True in a table of 32-bit Integers. */
+const TRUE_32 = new U64(0, 0xffffffff);
 
 /** Address spaces whose fields are read as Buffers. */
 function bufferSpace(space: number): boolean {
