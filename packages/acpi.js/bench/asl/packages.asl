@@ -50,6 +50,8 @@ DefinitionBlock ("", "DSDT", 2, "JSOS", "PACKAGES", 1)
             Local1 += ObjectType (DerefOf (Local3 [2]))
             Local0++
         }
-        Return (Local1 + SizeOf (DerefOf (Local2 [5])))
+        // SizeOf (DerefOf (...)) is refused by uACPI (a SuperName only).
+        Local5 = DerefOf (Local2 [5])
+        Return (Local1 + SizeOf (Local5))
     }
 }

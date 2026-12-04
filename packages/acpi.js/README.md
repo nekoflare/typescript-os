@@ -157,6 +157,12 @@ picks cases by name, `--time` and `--rounds` set how long they're timed.
 The tables are compiled from `bench/asl/` (and the large DSDT generated)
 by `node scripts/bench-tables.mjs`, which needs iasl.
 
+`--uacpi` runs the same cases on [uACPI](https://github.com/uACPI/uACPI)
+as well, built with `-O2` on its test runner's host by
+`node scripts/bench-uacpi.mjs` (which needs git and a C compiler), and puts
+its times and allocations beside acpi.js's. That's acpi.js on node's JIT,
+not compiled ahead of time as a kernel would have it.
+
 ## License
 
 MIT

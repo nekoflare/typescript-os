@@ -5,7 +5,7 @@
 // The tables are made by scripts/bench-tables.mjs.
 //
 //   node bench/run.mjs [--filter RE] [--time MS] [--rounds N]
-//                      [--json FILE] [--compare FILE]
+//                      [--json FILE] [--compare FILE] [--uacpi]
 //
 // Each case is warmed up, then timed in batches of calls long enough for the
 // clock (samples are per call), --time in all. The cases take turns, a share
@@ -23,8 +23,15 @@
 // --json writes the results. --compare says how each case's median moved
 // against such a file, and whether that's past both runs' spreads, and how
 // what a call allocates did (which hardly varies: more than 1% counts).
+//
+// --uacpi runs uACPI's side too (bench/uacpi/build/uacpi-bench, which
+// scripts/bench-uacpi.mjs builds), after acpi.js's, with the same --time,
+// --rounds and --filter (a POSIX extended regular expression there), and
+// puts its median and what a call allocates (the bytes malloc gave) beside
+// acpi.js's. The two run one after the other, not in turns, so a machine
+// that's slower for a while favours one of them: the spreads say how much.
 import { spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { PerformanceObserver, performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -67,6 +74,7 @@ const { values: opts } = parseArgs({
     rounds: { type: "string", default: "5" },
     json: { type: "string" },
     compare: { type: "string" },
+    uacpi: { type: "boolean" },
   },
 });
 const TIME_MS = Number(opts.time);
@@ -366,6 +374,13 @@ const base = opts.compare
   : null;
 const filter = opts.filter ? new RegExp(opts.filter) : null;
 const chosen = cases.filter((c) => filter === null || filter.test(c.name));
+const UACPI = fileURLToPath(
+  new URL("./uacpi/build/uacpi-bench", import.meta.url),
+);
+if (opts.uacpi && !existsSync(UACPI)) {
+  console.error(`${UACPI} isn't built: node scripts/bench-uacpi.mjs`);
+  process.exit(1);
+}
 const prepared = chosen.map((c) => {
   console.error(`${c.name}: ${c.what}`);
   return prepare(c);
@@ -373,6 +388,31 @@ const prepared = chosen.map((c) => {
 for (let round = 0; round < ROUNDS; round++) {
   for (const p of prepared) await measure(p, TIME_MS / ROUNDS);
 }
+
+/** uACPI's results by case, from its side of the benchmarks, or null. */
+function runUacpi() {
+  if (!opts.uacpi) return null;
+  const args = [
+    fileURLToPath(new URL("./aml", import.meta.url)),
+    "--time",
+    String(TIME_MS),
+    "--rounds",
+    String(ROUNDS),
+  ];
+  if (opts.filter) args.push("--filter", opts.filter);
+  const { status, stdout } = spawnSync(UACPI, args, {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "inherit"],
+    maxBuffer: 1 << 24,
+  });
+  if (status !== 0) {
+    console.error(`uacpi-bench failed (${status})`);
+    process.exit(1);
+  }
+  return JSON.parse(stdout).cases;
+}
+
+const uacpi = runUacpi();
 const results = {};
 const rows = [];
 for (const p of prepared) {
@@ -405,6 +445,17 @@ for (const p of prepared) {
         : `${more > 0 ? "+" : "-"}${bytes(Math.abs(more))}`,
     );
   }
+  const u = uacpi?.[name];
+  if (u !== undefined) {
+    row.push(
+      time(u.median),
+      `±${(u.spread * 100).toFixed(1)}%`,
+      bytes(u.bytesPerCall),
+      `${(r.median / u.median).toFixed(2)}×`,
+    );
+  } else if (uacpi !== null) {
+    row.push("", "", "", "");
+  }
   rows.push(row);
 }
 
@@ -418,6 +469,9 @@ const header = [
   "GC/call",
 ];
 if (base !== null) header.push("vs. base", "alloc vs. base");
+if (uacpi !== null) {
+  header.push("uACPI", "spread", "alloc/call", "acpi.js/uACPI");
+}
 const widths = header.map((h, i) =>
   Math.max(h.length, ...rows.map((r) => (r[i] ?? "").length)),
 );
@@ -440,6 +494,7 @@ if (opts.json) {
         timeMs: TIME_MS,
         rounds: ROUNDS,
         cases: results,
+        ...(uacpi === null ? {} : { uacpi }),
       },
       null,
       2,

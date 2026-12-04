@@ -27,7 +27,9 @@ DefinitionBlock ("", "DSDT", 2, "JSOS", "BUFFERS", 1)
             BI00 = ~BI00
             FL00 = Local1
             QW00 += DW00
-            Local3 += DerefOf (Local0 [Local1 & 0xFF]) + FL00
+            // ToInteger: uACPI reads a CreateField's field as a Buffer and
+            // won't take one where an Integer is (acpi.js and ACPICA do).
+            Local3 += DerefOf (Local0 [Local1 & 0xFF]) + ToInteger (FL00)
             Local1++
         }
         Local2 = Concatenate (Local0, Local0)
