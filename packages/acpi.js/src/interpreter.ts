@@ -1219,8 +1219,7 @@ export class Interpreter {
         return this.extended(start);
       case Op.Store: {
         const v = this.term();
-        if (this.code[this.pc] === Op.Index) this.storeIndex(v);
-        else this.store(this.target(), v);
+        this.storeTo(v);
         return v;
       }
       case Op.RefOf:
@@ -1263,7 +1262,7 @@ export class Interpreter {
       }
       case Op.Not: {
         const r = this.integer(U.not(this.int(this.term())));
-        this.store(this.target(), r);
+        this.storeTo(r);
         return r;
       }
       case Op.FindSetLeftBit:
@@ -1280,7 +1279,7 @@ export class Interpreter {
           }
         }
         const res = this.integer(U.u64(r));
-        this.store(this.target(), res);
+        this.storeTo(res);
         return res;
       }
       case Op.DerefOf:
@@ -1298,7 +1297,7 @@ export class Interpreter {
         out[la + lb] = 0x79;
         const r = new Buffer(out);
         r.fresh = true;
-        this.store(this.target(), r);
+        this.storeTo(r);
         return r;
       }
       case Op.Notify: {
@@ -1395,7 +1394,7 @@ export class Interpreter {
           o.type === BUFFER || o.type === REFERENCE ? bytes.slice() : bytes,
         );
         r.fresh = true;
-        this.store(this.target(), r);
+        this.storeTo(r);
         return r;
       }
       case Op.ToDecimalString:
@@ -1404,12 +1403,12 @@ export class Interpreter {
           this.explicitString(this.term(), op === Op.ToHexString),
         );
         r.fresh = true;
-        this.store(this.target(), r);
+        this.storeTo(r);
         return r;
       }
       case Op.ToInteger: {
         const r = this.integer(this.toInteger(this.term(), true));
-        this.store(this.target(), r);
+        this.storeTo(r);
         return r;
       }
       case Op.ToString: {
@@ -1423,7 +1422,7 @@ export class Interpreter {
         }
         const r = new Str(s);
         r.fresh = true;
-        this.store(this.target(), r);
+        this.storeTo(r);
         return r;
       }
       case Op.CopyObject: {
@@ -1599,7 +1598,7 @@ export class Interpreter {
           }
         }
         const res = this.integer(r);
-        this.store(this.target(), res);
+        this.storeTo(res);
         return res;
       }
       case ExtOp.Revision:
@@ -2031,8 +2030,15 @@ export class Interpreter {
     return this.deref(r);
   }
 
+  /** Stores `v` to the target that comes next in the code: store(target(), v). */
+  private storeTo(v: Obj): void {
+    if (this.code[this.pc] === Op.Index) this.storeIndex(v);
+    else this.store(this.target(), v);
+  }
+
   /**
-   * Store (v, Index (...)), at Index's opcode: an Integer stored into a
+   * Store (v, Index (...)), or an operator's result to Index (...), at
+   * Index's opcode: an Integer stored into a
    * buffer's byte without a reference to it, when Index has no target.
    */
   private storeIndex(v: Obj): void {
@@ -2138,7 +2144,7 @@ export class Interpreter {
       );
     }
     r.fresh = true;
-    this.store(this.target(), r);
+    this.storeTo(r);
     return r;
   }
 
@@ -2182,7 +2188,7 @@ export class Interpreter {
         r = U.divmod(a, b)[1];
     }
     const res = this.integer(r);
-    this.store(this.target(), res);
+    this.storeTo(res);
     return res;
   }
 
@@ -2248,7 +2254,7 @@ export class Interpreter {
       r = new Str(text(a) + text(b));
     }
     r.fresh = true;
-    this.store(this.target(), r);
+    this.storeTo(r);
     return r;
   }
 

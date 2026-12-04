@@ -56,6 +56,7 @@ const LEqual = 0x93;
 const LLess = 0x95;
 const Add = 0x72;
 const ToBuffer = 0x96;
+const XOr = 0x7f;
 const CopyObject = 0x9d;
 const External = 0x15;
 const Load = [0x5b, 0x20];
@@ -936,4 +937,24 @@ test("DerefOf (Index ()) and Store into Index (), with Index's target and withou
   // Past the end: as Index fails.
   failure(ret([DerefOf, ...at(path("BUF0"), 3)]), { decls });
   failure(store(int(0), at(path("BUF0"), 3)), { decls });
+});
+
+test("an operator's result stored to Index (), with Index's target and without", () => {
+  const decls = [...name("BUF0", buf([1, 2, 3]))];
+  const at = (i, t = NONE) => [Index, ...path("BUF0"), ...int(i), ...t];
+  // XOr (0x100, 0xA5, BUF0[0]); Add (1, 1, Index (BUF0, 1, Local1));
+  // a Buffer's last byte to BUF0[2]; then 7 through Local1.
+  const body = [
+    ...op(XOr, int(0x100), int(0xa5), at(0)),
+    ...op(Add, int(1), int(1), at(1, local(1))),
+    ...op(ToBuffer, str("xy"), at(2)),
+    ...ret(path("BUF0")),
+  ];
+  assert.deepEqual(value(body, { decls }), [0xa5, 2, 0]);
+  const through = [
+    ...op(Add, int(1), int(1), at(1, local(1))),
+    ...store(int(7), local(1)),
+    ...ret(path("BUF0")),
+  ];
+  assert.deepEqual(value(through, { decls }), [1, 7, 3]);
 });
