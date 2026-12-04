@@ -100,10 +100,12 @@ import {
   readBufferField,
   readBufferFieldInt,
   readField,
+  readFieldInt,
   spaceSupported,
   writeBufferField,
   writeBufferFieldInt,
   writeField,
+  writeFieldInt,
 } from "./regions.js";
 import * as U from "./u64.js";
 import { U64 } from "./u64.js";
@@ -1568,15 +1570,16 @@ export class Interpreter {
     let buffer: boolean;
     if (o.type === FIELD_UNIT) {
       const f = o;
+      buffer =
+        f.bitLength > this.intBytes() * 8 ||
+        (f.region !== null && bufferSpace(f.region.space));
       if (f.lock) this.acquire(this.globalLock);
       try {
+        if (!buffer) return this.integer(readFieldInt(f, this));
         bytes = readField(f, this);
       } finally {
         if (f.lock) this.release(this.globalLock);
       }
-      buffer =
-        f.bitLength > this.intBytes() * 8 ||
-        (f.region !== null && bufferSpace(f.region.space));
     } else {
       const f = o;
       if (f.bitLength <= this.intBytes() * 8 && !f.forceBuffer) {
@@ -2280,7 +2283,7 @@ export class Interpreter {
         if (f.bitLength === 0) return;
         if (f.lock) this.acquire(this.globalLock);
         try {
-          if (v.type === INTEGER) writeField(f, src, this);
+          if (v.type === INTEGER) writeFieldInt(f, this.trunc(v.v), this);
           else {
             const chunk = (f.bitLength + 7) >>> 3;
             for (let at = 0; at < src.length; at += chunk) {

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   INTEGER,
+  Integer,
   Interpreter,
   SPACE_EC,
   decodeResources,
@@ -11,6 +12,7 @@ import {
   evaluate,
   initialize,
   sleepType,
+  U64,
   u64ToNumber,
 } from "../dist/index.js";
 import {
@@ -394,4 +396,85 @@ test("a large descriptor whose header runs past the end throws", () => {
     () => decodeResources(new Uint8Array([0x86, 0x09])),
     /a descriptor runs past the end/,
   );
+});
+
+test("Integers into and out of fields of every width, update rule and alignment", () => {
+  const BYTES = 32;
+  const widths = [BYTE_ACC, WORD_ACC, DWORD_ACC, QWORD_ACC];
+  const PRESERVE = 0;
+  const ONES = 1;
+  const ZEROS = 2;
+  const mask = (n) => (1n << BigInt(n)) - 1n;
+  // A generator of its own, so that a failure is the same every time.
+  let seed = 4321;
+  const next = (n) => {
+    seed = (seed * 1103515245 + 12345) % 2 ** 31;
+    return seed % n;
+  };
+  const value64 = () =>
+    (BigInt(next(2 ** 31)) << 33n) ^
+    (BigInt(next(2 ** 31)) << 2n) ^
+    BigInt(next(4));
+  for (let t = 0; t < 300; t++) {
+    const access = widths[next(4)];
+    const update = [PRESERVE, ONES, ZEROS][next(3)];
+    const unitBits = 8 << (access - 1);
+    const len = 1 + next(100);
+    const off = next(BYTES * 8 - len + 1);
+    // Whole units only: the field's units have to be in the region.
+    const first = Math.floor(off / unitBits) * unitBits;
+    const last = Math.ceil((off + len) / unitBits) * unitBits;
+    if (last > BYTES * 8) continue;
+    const v = value64();
+    const memory = new Uint8Array(BYTES).map(() => next(256));
+    const before = memory.reduceRight((a, b) => (a << 8n) | BigInt(b), 0n);
+    const at = (a) => a - 0x1000;
+    const host = {
+      now: () => 0,
+      log() {},
+      readMemory: (a, w) => {
+        let x = 0;
+        for (let i = 0; i < w / 8; i++) x |= memory[at(a) + i] << (8 * i);
+        return x >>> 0;
+      },
+      writeMemory: (a, w, x) => {
+        for (let i = 0; i < w / 8; i++) memory[at(a) + i] = x >>> (8 * i);
+      },
+    };
+    const aml = new Interpreter(host);
+    aml.load(
+      table("DSDT", 2, [
+        ...memoryRegion(BYTES),
+        ...field("REG0", access | (update << 5), [
+          [0x00, ...pkgLength(off)],
+          ["FLD_", len],
+        ]),
+        ...method("WR__", 1, store([0x68], path("FLD"))),
+      ]),
+    );
+    const read = evaluate(aml, "\\FLD");
+    const want = (before >> BigInt(off)) & mask(len);
+    const got =
+      len <= 64
+        ? (BigInt(read.v.hi) << 32n) | BigInt(read.v.lo)
+        : read.data.reduceRight((a, b) => (a << 8n) | BigInt(b), 0n);
+    assert.equal(got, want, `read (${off}, ${len}) of access ${access}`);
+    evaluate(aml, "\\WR", [
+      new Integer(new U64(Number(v >> 32n), Number(v & 0xffffffffn))),
+    ]);
+    const units = mask(last - first) << BigInt(first);
+    const bits = mask(len) << BigInt(off);
+    const filler =
+      update === ONES ? units : update === ZEROS ? 0n : before & units;
+    const expected =
+      (before & ~units) |
+      (filler & ~bits) |
+      ((v & mask(Math.min(len, 64))) << BigInt(off));
+    const after = memory.reduceRight((a, b) => (a << 8n) | BigInt(b), 0n);
+    assert.equal(
+      after,
+      expected,
+      `write ${v} to (${off}, ${len}) of access ${access}, update ${update}`,
+    );
+  }
 });
