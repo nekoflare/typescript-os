@@ -2431,9 +2431,17 @@ function hex(v: number): string {
   return "0x" + v.toString(16).toUpperCase();
 }
 
-/** A _HID/_CID value as text: strings as they are, EISA IDs ("PNP0A03") decoded. */
+/**
+ * A _HID/_CID value as text: strings up to a NUL, if there's one, EISA IDs
+ * ("PNP0A03") decoded. A String keeps its length when a shorter one is
+ * stored into it (a Huawei's Store ("SIL6150", _HID) into "GDIX51C0"),
+ * padded with NULs, which end it as they end NT's and uACPI's C strings.
+ */
 export function hardwareId(o: Obj): string {
-  if (o.type === STRING) return o.s;
+  if (o.type === STRING) {
+    const nul = o.s.indexOf("\0");
+    return nul === -1 ? o.s : o.s.slice(0, nul);
+  }
   if (o.type !== INTEGER) return "";
   // The ID's bytes are stored big-endian in the low 32 bits: 3 letters of 5 bits, 4 hex digits.
   const v = o.v.lo;

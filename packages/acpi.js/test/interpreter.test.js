@@ -30,8 +30,11 @@ import {
   mockHost,
   name,
   opRegion,
+  path,
   pkg,
   scope,
+  store,
+  str,
   table,
 } from "./aml.js";
 
@@ -128,6 +131,21 @@ test("initialize runs the _INI of present devices only", () => {
   assert.deepEqual(r, { initialized: 1, errors: 0 });
   assert.equal(u64ToNumber(evaluate(aml, "\\INIT").v), 1);
   assert.equal(deviceStatus(aml, aml.find("\\_SB.DEV1")), 0);
+});
+
+test("a hardware ID ends at a NUL, as a shorter one stored into it leaves one", () => {
+  // A Huawei's Store ("SIL6150", _HID), where _HID was "GDIX51C0".
+  const aml = new Interpreter(mockHost(false).host);
+  aml.load(
+    table("DSDT", 2, [
+      ...name("_HID", str("GDIX51C0")),
+      ...method("SET_", 0, store(str("SIL6150"), path("_HID"))),
+    ]),
+  );
+  evaluate(aml, "\\SET");
+  const hid = evaluate(aml, "\\_HID");
+  assert.equal(hid.s, "SIL6150\0");
+  assert.equal(hardwareId(hid), "SIL6150");
 });
 
 test("hardware IDs and resources", () => {
