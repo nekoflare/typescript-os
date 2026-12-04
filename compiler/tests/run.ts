@@ -1,18 +1,18 @@
 #!/usr/bin/env node
 // jsosc's tests, and the kernel's that its code takes part in.
 //
-//   node tests/run.ts [--only cases,modules,...] [--filter SUBSTRING] [-j N]
+//   node tests/run.ts [--only cases,modules,...] [--filter SUBSTRING] [-j N] [--toolchain gnu|llvm]
 //
 // What there is (all of it, unless --only picks):
 //
 // - cases: each tests/cases/*.js compiled with jsosc to C, built with the
-//   host runtime by clang, run, its stdout compared with `<name>.expected`.
+//   host runtime, run, its stdout compared with `<name>.expected`.
 //   A case with a line `// expect-trap MESSAGE` must exit abnormally after
 //   printing `jsos trap: MESSAGE` (or any trap, if MESSAGE is empty).
 //   Natively with debug information (-g), and on aarch64, riscv64 and
 //   loongarch64 under qemu-user (cases-aarch64, ...; skipped, with a note,
 //   without it): the runtime built for that Linux without libc
-//   (kernel/runtime/host/host_nolibc.c), linked statically by ld.lld.
+//   (kernel/runtime/host/host_nolibc.c), linked statically.
 // - modules: each tests/modules/NAME/ is a program of several ES modules,
 //   each `.js` file in it compiled on its own with `--module-id` (its path
 //   without `.js`; `main.js` is the `--entry`), linked together; stdout
@@ -32,6 +32,12 @@
 // - posix-aarch64: the POSIX kernel's programs on aarch64 (emulated).
 // - abi: ports/abi/ is what kernel/tools/abi.mjs makes of the interface.
 // - typecheck: jsosc's own TypeScript, by tsc.
+//
+// The toolchain is GNU's (`--toolchain gnu`, the default, as the kernel's:
+// cc natively, ARCH-linux-gnu-gcc and its linker elsewhere, and the
+// kernel's make with no TOOLCHAIN natively and TOOLCHAIN=ARCH-linux-gnu
+// elsewhere) or LLVM's (`--toolchain llvm`: clang, ld.lld, and the
+// kernel's make with TOOLCHAIN=llvm).
 //
 // JSOS_CFLAGS in the environment adds flags for the runtime:
 // `-DJSOS_GC_STRESS -DJSOS_GC_VERIFY` runs everything with collections
@@ -111,25 +117,43 @@ interface Target {
 }
 
 const NATIVE: Target = { arch: "x86_64", native: true };
+let toolchain: "gnu" | "llvm" = "gnu";
 const CROSS = ["aarch64", "riscv64", "loongarch64"].map((arch) => ({ arch, native: false }));
 
+/** The C compiler for a target. */
+function cc(t: Target): string {
+  return toolchain === "llvm" ? "clang" : t.native ? "cc" : `${t.arch}-linux-gnu-gcc`;
+}
+
+/** What the runtime and jsosc's C are built with, as the kernel's are: no
+ * errno for the square root, no fused multiply-adds. */
 function cflags(t: Target): string[] {
-  const f = ["-O2", "-Wall", "-std=gnu11", "-I", path.join(RUNTIME, "src"), "-fno-omit-frame-pointer"];
+  const f = ["-O2", "-Wall", "-std=gnu11", "-I", path.join(RUNTIME, "src"), "-fno-omit-frame-pointer", "-fno-math-errno", "-ffp-contract=off"];
   f.push(...(process.env.JSOS_CFLAGS ?? "").split(/\s+/).filter(Boolean));
   if (t.native) f.push("-march=x86-64");
   else {
-    f.push(`--target=${t.arch}-unknown-linux-gnu`, "-ffreestanding", "-fno-math-errno", "-fno-stack-protector");
-    // libgcc, which clang may find and count on, isn't linked.
+    if (toolchain === "llvm") f.push(`--target=${t.arch}-unknown-linux-gnu`);
+    f.push("-ffreestanding", "-fno-stack-protector");
+    // Outline atomics need the C library's getauxval.
     if (t.arch === "aarch64") f.push("-mno-outline-atomics");
   }
   return f;
 }
 
+/** The kernel's make's toolchain for an architecture. */
+function makeToolchain(arch: string): string[] {
+  return toolchain === "llvm" ? ["TOOLCHAIN=llvm"] : arch === NATIVE.arch ? [] : [`TOOLCHAIN=${arch}-linux-gnu`];
+}
+
 async function available(t: Target): Promise<boolean> {
   if (t.native) return true;
-  const r = await run(`qemu-${t.arch}`, ["--version"]);
-  if (r.code !== 0) process.stderr.write(`skipping the ${t.arch} cases: no qemu-${t.arch}\n`);
-  return r.code === 0;
+  for (const tool of [`qemu-${t.arch}`, cc(t)]) {
+    if ((await run(tool, ["--version"])).code !== 0) {
+      process.stderr.write(`skipping the ${t.arch} cases: no ${tool}\n`);
+      return false;
+    }
+  }
+  return true;
 }
 
 const runtimeObjects = new Map<string, Promise<string[]>>();
@@ -139,7 +163,7 @@ function runtimeFor(t: Target): Promise<string[]> {
   let p = runtimeObjects.get(t.arch);
   if (!p) {
     p = (async () => {
-      const dir = path.join(OUT, `runtime-${t.arch}`);
+      const dir = path.join(OUT, `runtime-${toolchain}-${t.arch}`);
       fs.mkdirSync(dir, { recursive: true });
       const src = fs
         .readdirSync(path.join(RUNTIME, "src"))
@@ -149,8 +173,8 @@ function runtimeFor(t: Target): Promise<string[]> {
       return Promise.all(
         src.map(async (c) => {
           const o = path.join(dir, path.basename(c, ".c") + ".o");
-          const r = await run("clang", [...cflags(t), "-c", c, "-o", o]);
-          if (r.code !== 0) throw new Error(`clang failed on ${c}:\n${r.stderr}`);
+          const r = await run(cc(t), [...cflags(t), "-c", c, "-o", o]);
+          if (r.code !== 0) throw new Error(`${cc(t)} failed on ${c}:\n${r.stderr}`);
           return o;
         }),
       );
@@ -164,17 +188,25 @@ function runtimeFor(t: Target): Promise<string[]> {
 async function link(t: Target, files: string[], exe: string): Promise<string | null> {
   const objects = await runtimeFor(t);
   if (t.native) {
-    const r = await run("clang", [...cflags(t), "-o", exe, ...files, ...objects]);
+    const r = await run(cc(t), [...cflags(t), "-o", exe, ...files, ...objects]);
     return r.code === 0 ? null : `building failed:\n${r.stderr}`;
   }
   const objs: string[] = [];
   for (const [i, f] of files.entries()) {
     const o = `${exe}.${i}.o`;
-    const r = await run("clang", [...cflags(t), "-c", f, "-o", o]);
-    if (r.code !== 0) return `clang failed:\n${r.stderr}`;
+    const r = await run(cc(t), [...cflags(t), "-c", f, "-o", o]);
+    if (r.code !== 0) return `${cc(t)} failed:\n${r.stderr}`;
     objs.push(o);
   }
-  const r = await run("ld.lld", ["-static", "-o", exe, ...objs, ...objects]);
+  // Without the C library (host_nolibc.c has the entry), but with GCC's
+  // runtime, which GCC calls where Clang doesn't (riscv64's clz). GNU ld
+  // relaxes riscv64's addresses to gp, which nothing sets up (as for the
+  // kernel).
+  const relax = t.arch === "riscv64" ? ["-Wl,--no-relax-gp"] : [];
+  const r =
+    toolchain === "llvm"
+      ? await run("ld.lld", ["-static", "-o", exe, ...objs, ...objects])
+      : await run(cc(t), ["-nostdlib", "-static", ...relax, "-o", exe, ...objs, ...objects, "-lgcc"]);
   return r.code === 0 ? null : `linking failed:\n${r.stderr}`;
 }
 
@@ -366,7 +398,7 @@ async function kernel(filter: string | null): Promise<void> {
   } catch {
     // none yet
   }
-  const out = await make(["-k", "test", "cases", "posix", "posix-amd"]);
+  const out = await make([...makeToolchain(NATIVE.arch), "-k", "test", "cases", "posix", "posix-amd"]);
   const log = out.stdout + out.stderr;
   await runAll("kernel", ["session"], (n) => n, async () =>
     fs.existsSync(path.join(res, "test.passed")) ? null : `kernel boot test failed:\n${log}`,
@@ -412,7 +444,7 @@ async function posixAarch64(): Promise<void> {
     process.stderr.write("skipping the POSIX programs on aarch64: no qemu-system-aarch64\n");
     return;
   }
-  const out = await make(["ARCH=aarch64", "posix"]);
+  const out = await make([...makeToolchain("aarch64"), "ARCH=aarch64", "posix"]);
   const log = out.stdout + out.stderr;
   await runAll("posix-aarch64", ["serial"], (n) => n, async () =>
     out.code !== 0 ? `make ARCH=aarch64 posix failed:\n${log}` : checkPosix(path.join(results("aarch64"), "posix/serial"), log),
@@ -449,8 +481,9 @@ async function main(): Promise<void> {
     if (argv[i] === "--only") only = argv[++i].split(",");
     else if (argv[i] === "--filter") filter = argv[++i];
     else if (argv[i] === "-j") jobs = Number(argv[++i]);
+    else if (argv[i] === "--toolchain" && (argv[i + 1] === "gnu" || argv[i + 1] === "llvm")) toolchain = argv[++i] as "gnu" | "llvm";
     else {
-      process.stderr.write("usage: node tests/run.ts [--only SUITE,...] [--filter SUBSTRING] [-j N]\n");
+      process.stderr.write("usage: node tests/run.ts [--only SUITE,...] [--filter SUBSTRING] [-j N] [--toolchain gnu|llvm]\n");
       process.exit(2);
     }
   }

@@ -1,8 +1,8 @@
 // What a module tells the modules importing it (codegen.ts, "modules"):
 // which of its exports are top-level function declarations that nothing
 // reassigns. Their code gets a symbol of its own, and an importer calls it
-// directly, as it calls its own module's functions, so ThinLTO can inline
-// across modules too. Only a module can assign its own top-level bindings,
+// directly, as it calls its own module's functions (and link-time
+// optimisation, where the build has it, can inline across modules). Only a module can assign its own top-level bindings,
 // so its source alone decides.
 //
 // An importer works this out from the imported module's source; the

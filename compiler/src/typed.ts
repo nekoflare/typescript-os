@@ -707,7 +707,7 @@ proto.viewStore = function (cx, view, i, v) {
     else if (kind === FLOAT32) x = cx.fb.value("float", `(float)${this.asF64(cx, v)}`);
     else if (kind === UINT8_CLAMPED) {
       const d = this.asF64(cx, v);
-      x = cx.fb.value("uint8_t", `(uint8_t)__builtin_roundeven(__builtin_fmin(__builtin_fmax(${d} != ${d} ? 0.0 : ${d}, 0.0), 255.0))`);
+      x = cx.fb.value("uint8_t", `jsosc_clamp_u8(${d})`);
     } else {
       const w = this.asI32(cx, v);
       x = ty === "jsosc_i32" ? w : `(${ty})${w}`;

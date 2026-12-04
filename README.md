@@ -26,8 +26,10 @@ to native code through C.
     cd compiler
     npm install
     node src/main.ts input.js -o out.c
-    clang -O2 -I ../kernel/runtime/src out.c ../kernel/runtime/src/*.c ../kernel/runtime/host/host.c -o out
-    node tests/run.ts   # runs tests/cases/*.js (also on aarch64, riscv64 and loongarch64, with qemu-user), tests/modules/, tests/errors/*.js, tests/asm/, kernel/tests/runtime/*.c, kernel/tests/posix/ and boots the kernel (--only and --filter pick)
+    cc -O2 -fno-math-errno -ffp-contract=off -I ../kernel/runtime/src out.c ../kernel/runtime/src/*.c ../kernel/runtime/host/host.c -o out
+    node tests/run.ts   # runs tests/cases/*.js (also on aarch64, riscv64 and loongarch64, with qemu-user), tests/modules/, tests/errors/*.js, tests/asm/, kernel/tests/runtime/*.c, kernel/tests/posix/ and boots the kernel (--only and --filter pick; --toolchain llvm for Clang's instead of GCC's)
+
+The C jsosc writes, and the runtime, are built with `-fno-math-errno` (the square root is the instruction, never libm's) and `-ffp-contract=off` (no fused multiply-adds, which GCC makes otherwise), by GCC or Clang.
 
 The kernel is built as [Limine's C template](https://github.com/Limine-Bootloader/limine-c-template) builds its own: the top-level `GNUmakefile` makes the disk image and runs it, and `kernel/GNUmakefile` compiles and links the kernel, and through `kernel/tests/GNUmakefile` the test kernels.
 
@@ -35,7 +37,7 @@ The kernel is built as [Limine's C template](https://github.com/Limine-Bootloade
 
 Any `make` command depends on GNU make (`gmake`) and is expected to be run using it. This usually means using `make` on most GNU/Linux distros, or `gmake` on other non-GNU systems.
 
-It is recommended to build this project using a standard UNIX-like system, using a Clang/LLVM toolchain capable of cross compilation: Clang, LLD and LLVM's binary utilities. The kernel's modules are linked with ThinLTO, which takes Clang and LLD.
+It is recommended to build this project using a standard UNIX-like system, using a Clang/LLVM toolchain capable of cross compilation. GCC with GNU binutils (a cross compiler for an architecture other than the host's) builds it too.
 
 Building also requires `git`, used to fetch the kernel's dependencies (see `kernel/get-deps`), `curl`, used to download the EDK2 OVMF firmware images, and node with `npm install` run in `kernel/` (tsc, esbuild and the npm packages the kernel uses) and in `compiler/` (jsosc's parser). Limine is the ports' `host:limine`, which the first build has Jinx build in `ports/build-x86_64/` (a few minutes): that needs what Jinx needs (`ports/README.md`).
 
@@ -43,9 +45,18 @@ Additionally, building the disk image with `make all` requires `sgdisk` (usually
 
 ### Toolchain selection
 
-The `TOOLCHAIN` and `TOOLCHAIN_PREFIX` `make` variables can be used to set the toolchain. `TOOLCHAIN` is `llvm`, Clang/LLVM, by default, the only one the kernel builds with; `CC`, `LD`, `OBJCOPY`, `NM` and `READELF` pick its commands one by one.
+The `TOOLCHAIN` and `TOOLCHAIN_PREFIX` `make` variables can be used to set the toolchain. `TOOLCHAIN` can be set to `llvm` to use Clang/LLVM. For example:
 
-The kernel is linked through the compiler driver, with LLD, and its modules with ThinLTO, by `LD`. `CFLAGS` (by default `-g -O2 -pipe`), `CPPFLAGS` and `LDFLAGS` add to the build's own flags; whatever is built with them is built again when they change.
+    make TOOLCHAIN=llvm
+    make ARCH=aarch64 TOOLCHAIN_PREFIX=aarch64-linux-gnu-
+
+`CC`, `OBJCOPY`, `NM` and `READELF` pick its commands one by one (`TOOLCHAIN=llvm`'s binary utilities are `llvm-objcopy` and so on).
+
+The kernel is linked through the compiler driver, using its default linker for GCC and LLD for Clang. A different linker can be picked by adding a `-fuse-ld=` option to `LDFLAGS`. Link-time optimisation can be enabled by adding `-flto` (or Clang's `-flto=thin`) to `CFLAGS`, for example:
+
+    make CFLAGS='-g -O2 -pipe -flto'
+
+`CFLAGS` (by default `-g -O2 -pipe`), `CPPFLAGS` and `LDFLAGS` add to the build's own flags; whatever is built with them is built again when they change.
 
 ### Architectural targets
 

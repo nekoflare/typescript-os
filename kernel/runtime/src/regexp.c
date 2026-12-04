@@ -455,7 +455,7 @@ static int64_t escape(parser *p, ranges *r, int in_class) {
   case '0':
     if (!(peek(p) >= '0' && peek(p) <= '9')) return 0;
     if (p->unicode) syntax_error(p, "Invalid decimal escape");
-    // fallthrough: octal
+    __attribute__((fallthrough));  // octal
   case '1': case '2': case '3': case '4': case '5': case '6': case '7': {
     if (p->unicode) syntax_error(p, in_class ? "Invalid class escape" : "Invalid escape");
     uint32_t v = c - '0';  // Annex B: up to three octal digits, at most 0377

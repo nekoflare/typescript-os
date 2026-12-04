@@ -9,7 +9,8 @@ harness and the directories asked for). Each test is the harness
 (assert.js, sta.js, doneprintHandle.js for async tests, its includes) and
 the test, after an import from jsos:intrinsics, compiled as one module (so
 in strict mode) and linked with the runtime (built once into
-build/test262-runtime). PASS needs exit 0, and for async tests
+build/test262-runtime), by CC (cc unless the environment says). PASS
+needs exit 0, and for async tests
 Test262:AsyncTestComplete; negative runtime tests need the trap
 "Uncaught <Type>...". Unhandled rejections aren't failures in test262, so
 each test ends by draining the job queue and dropping them.
@@ -74,6 +75,12 @@ def fetch(paths):
         git("checkout", "-q", COMMIT)
 
 
+# The C compiler (CC, by default cc), with what the runtime and jsosc's C
+# are built with: no errno for the square root, no fused multiply-adds.
+CC = os.environ.get("CC", "cc")
+CFLAGS = ["-march=x86-64", "-fno-math-errno", "-ffp-contract=off"]
+
+
 def build():
     objs = []
     src = os.path.join(REPO, "kernel", "runtime", "src")
@@ -84,7 +91,7 @@ def build():
     for c in files:
         o = os.path.join(RUNTIME, os.path.basename(c)[:-2] + ".o")
         objs.append(o)
-        subprocess.run(["clang", "-O1", "-g", "-march=x86-64", "-c", c, "-o", o], check=True)
+        subprocess.run([CC, "-O1", "-g", *CFLAGS, "-c", c, "-o", o], check=True)
     if os.path.exists(LIB):
         os.remove(LIB)
     subprocess.run(["ar", "rcs", LIB, *objs], check=True)
@@ -144,7 +151,7 @@ def run(path):
         if c.returncode != 0:
             err = (c.stderr.strip().splitlines() or ["?"])[0]
             return rel, "FAIL", "jsosc: " + re.sub(r"^.*?error: ", "", err)
-        c = subprocess.run(["clang", "-O0", "-march=x86-64", "-I", os.path.join(REPO, "kernel", "runtime", "src"), cfile, LIB, "-lm", "-o", exe],
+        c = subprocess.run([CC, "-O0", *CFLAGS, "-I", os.path.join(REPO, "kernel", "runtime", "src"), cfile, LIB, "-lm", "-o", exe],
                            capture_output=True, text=True)
         if c.returncode != 0:
             return rel, "FAIL", "link: " + c.stderr.strip()[:200]

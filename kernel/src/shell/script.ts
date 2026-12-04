@@ -193,7 +193,7 @@ function lookPass(look: string): Step[] {
 }
 
 // Async functions in the kernel itself, built the way the kernel is
-// (coroutines in C, through ThinLTO): an await on a timer, a rejection
+// (coroutines in C): an await on a timer, a rejection
 // caught after resuming, an await in finally.
 async function asyncSelfTest(): Promise<string> {
   const steps: string[] = [];

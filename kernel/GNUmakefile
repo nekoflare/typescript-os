@@ -4,9 +4,9 @@
 # images Limine boots the kernels from, and boots them.
 #
 # The kernel: TypeScript --tsc--> JS --esbuild--> the kernel's modules and the
-# npm packages they import, a JS file each --jsosc--> C each --Clang,
-# ThinLTO--> one object, linked with the other C (the runtime, runtime/src,
-# and the platform layer, platform/) into an ELF Limine boots.
+# npm packages they import, a JS file each --jsosc--> C each, compiled as the
+# rest of the kernel's C is (the runtime, runtime/src, and the platform
+# layer, platform/), and linked with it into an ELF Limine boots.
 #
 #   make           the kernel, bin-$(ARCH)/jsos (its debug information in
 #                  bin-$(ARCH)/jsos.debug, which it names)
@@ -27,9 +27,9 @@
 #
 # riscv64 doesn't build yet (the platform layer's #errors say what it needs).
 #
-# Needs Clang, LLD and LLVM's binary utilities, node and `npm install` here
-# (tsc, esbuild) and in ../compiler (jsosc's parser), and what ./get-deps
-# fetches.
+# Needs GCC and GNU binutils, or Clang, LLD and LLVM's binary utilities
+# (TOOLCHAIN=llvm), node and `npm install` here (tsc, esbuild) and in
+# ../compiler (jsosc's parser), and what ./get-deps fetches.
 
 # Nuke built-in rules.
 .SUFFIXES:
@@ -59,9 +59,8 @@ ifneq ($(filter-out distclean,$(or $(value MAKECMDGOALS),all)),)
     endif
 endif
 
-# User controllable toolchain and toolchain prefix. The modules are linked
-# with ThinLTO, which takes Clang and LLD, so the default is LLVM's.
-TOOLCHAIN := llvm
+# User controllable toolchain and toolchain prefix.
+TOOLCHAIN :=
 TOOLCHAIN_PREFIX :=
 ifneq ($(TOOLCHAIN),)
     ifeq ($(TOOLCHAIN_PREFIX),)
@@ -76,9 +75,8 @@ else
     CC := cc
 endif
 
-# User controllable linker command, which links the modules together with
-# ThinLTO, and binary utilities commands.
-LD := $(TOOLCHAIN_PREFIX)ld
+# User controllable binary utilities commands, which the build runs on what
+# it links (TOOLCHAIN=llvm's are llvm-objcopy and so on).
 OBJCOPY := $(TOOLCHAIN_PREFIX)objcopy
 NM := $(TOOLCHAIN_PREFIX)nm
 READELF := $(TOOLCHAIN_PREFIX)readelf
@@ -86,7 +84,6 @@ READELF := $(TOOLCHAIN_PREFIX)readelf
 # Defaults overrides for variables if using "llvm" as toolchain.
 ifeq ($(TOOLCHAIN),llvm)
     CC := clang
-    LD := ld.lld
 endif
 
 # User controllable C flags.
@@ -132,7 +129,7 @@ override KERNEL_GOALS := $(filter-out tests $(TEST_KERNEL_GOALS),$(BUILD_GOALS))
 # The commands the build runs on what it links besides the compiler: the
 # check of the code that runs with the MMU off (tools/check-mmu-off.sh) is
 # aarch64's and loongarch64's.
-override TOOLS := LD OBJCOPY
+override TOOLS := OBJCOPY
 ifneq ($(filter aarch64 loongarch64,$(ARCH)),)
     override TOOLS += NM READELF
 endif
@@ -145,24 +142,16 @@ ifneq ($(BUILD_GOALS),)
     endif
     override TCH_ARCH := $(ARCH)
     override TCH_CLANG_TARGET := $(ARCH)-unknown-none-elf
-    # The oldest versions that the build works with: jsosc's C uses
-    # __builtin_elementwise_sqrt, which Clang 16 introduced, and LLD links
-    # what Clang 16 makes.
-    override TCH_MIN_CLANG := 16
-    override TCH_MIN_LLD := 16
+    # The oldest versions that the build and its dependencies work with:
+    # the runtime's __builtin_roundeven came with GCC 10 and Clang 11.
+    override TCH_MIN_GCC := 10
+    override TCH_MIN_CLANG := 11
+    override TCH_MIN_LLD := 6
     override TCH_TOOLS := $(TOOLS)
-    $(foreach t,$(TOOLS),$(eval override TCH_MIN_LLVM_$(t) := 16))
-    override TCH_CROSS_HINT := use TOOLCHAIN=llvm
+    override TCH_CROSS_HINT := use TOOLCHAIN=llvm or a cross compiler for $(ARCH) with TOOLCHAIN_PREFIX
     include gmake-toolchain-helper/init.mk
-    # Only Clang makes ThinLTO's bitcode, and only LLD links it.
-    ifneq ($(TCH_CC_IS_CLANG),1)
-        $(error The compiler $(CC) is not Clang, which compiles the modules for ThinLTO: use TOOLCHAIN=llvm)
-    endif
     ifeq ($(wildcard ../compiler/node_modules/oxc-parser),)
         $(error Please run `npm install` in ../compiler first (jsosc's parser))
-    endif
-    ifeq ($(findstring LLD,$(shell LC_ALL=C $(LD) --version 2>/dev/null </dev/null | head -n 1)),)
-        $(error The linker $(LD) is not LLD, which links the modules with ThinLTO: use TOOLCHAIN=llvm)
     endif
 endif
 
@@ -185,6 +174,7 @@ override CFLAGS += \
     -ffunction-sections \
     -fdata-sections \
     -fno-math-errno \
+    -ffp-contract=off \
     -fno-omit-frame-pointer
 
 # Internal C preprocessor flags that should not be changed by the user.
@@ -207,8 +197,7 @@ override LDFLAGS := \
 # function and object is in a section of its own (each embedded file too:
 # platform/fontdata.c, images.c, sounds.c, wad.c), and what nothing refers to
 # is left out: a test case's kernel then has no fonts, images or sounds it
-# doesn't use. (ThinLTO's code comes in sections of their own anyway.) The
-# linker script is each link's own (below).
+# doesn't use. The linker script is each link's own (below).
 override LDFLAGS += \
     -nostdlib \
     -static \
@@ -218,9 +207,7 @@ override LDFLAGS += \
 
 # Architecture specific internal flags, and the macro that compilers define
 # for the architecture, which the toolchain helper checks for, with those of
-# the flags that pick it. THINLTO_ARCH gives ThinLTO's code generation, which
-# sees none of the compiler's flags, the CPU and the code model (the
-# functions carry no red zone and the frame pointer themselves).
+# the flags that pick it.
 ifeq ($(ARCH),x86_64)
     # The kernel is linked in the top 2 GiB (Limine's higher half): the
     # kernel code model. No red zone: interrupts land on the kernel's stack.
@@ -235,7 +222,6 @@ ifeq ($(ARCH),x86_64)
         -Wl,-m,elf_x86_64
     override TCH_TARGET_MACRO := __x86_64__
     override TCH_TARGET_FLAGS := -m64
-    override THINLTO_ARCH := -mllvm -mcpu=x86-64 -mllvm -code-model=kernel
 endif
 ifeq ($(ARCH),aarch64)
     # The small code model is PC-relative (±4 GiB), so it works in the higher
@@ -248,7 +234,6 @@ ifeq ($(ARCH),aarch64)
     override LDFLAGS += \
         -Wl,-m,aarch64elf
     override TCH_TARGET_MACRO := __aarch64__
-    override THINLTO_ARCH := -mllvm -mcpu=generic
 endif
 ifeq ($(ARCH),riscv64)
     # Compilers reject this instruction set with control flow protection on.
@@ -262,7 +247,8 @@ ifeq ($(ARCH),riscv64)
     override LDFLAGS += \
         -Wl,-m,elf64lriscv
     override TCH_TARGET_MACRO := __riscv_xlen=64
-    override THINLTO_ARCH := -mllvm -mattr=+m,+a,+f,+d,+c
+    # LLD 9 misaligns code that is left to linker relaxation to align.
+    override TCH_MIN_LLD := 10
 endif
 ifeq ($(ARCH),loongarch64)
     # LA64 with double-precision FP and no vector extensions (LSX, LASX).
@@ -272,7 +258,6 @@ ifeq ($(ARCH),loongarch64)
     override LDFLAGS += \
         -Wl,-m,elf64loongarch
     override TCH_TARGET_MACRO := __loongarch_grlen=64
-    override THINLTO_ARCH := -mllvm -mattr=+64bit,+f,+d,+ual,-lsx,-lasx
 endif
 
 # Check the toolchain with the internal flags, which also makes Clang link
@@ -295,6 +280,11 @@ endif
 ifeq ($(ARCH),aarch64)
     override CFLAGS += \
         $(call TCH_DRIVER_HAS_COMPILE_FLAG,CC,-mbranch-protection=none)
+    # Clang does not take this ABI name.
+    ifneq ($(TCH_CC_IS_CLANG),1)
+        override CFLAGS += \
+            $(call TCH_DRIVER_HAS_COMPILE_FLAG,CC,-mabi=lp64)
+    endif
     # Only the linker can work around Cortex-A53 erratum 843419.
     override LDFLAGS += \
         -Wl,--fix-cortex-a53-843419
@@ -313,12 +303,28 @@ ifeq ($(ARCH),loongarch64)
     # Do not go through the GOT for external symbols: its addresses are the
     # link's, and entry.S's mmu.c runs before paging, where QEMU loaded the
     # Image. Clang had its flag before the architecture existed.
-    override CFLAGS += \
-        -fdirect-access-external-data
+    ifeq ($(TCH_CC_IS_CLANG),1)
+        override CFLAGS += \
+            -fdirect-access-external-data
+    else
+        override CFLAGS += \
+            $(call TCH_DRIVER_HAS_COMPILE_FLAG,CC,-mdirect-extern-access)
+    endif
     # Clang called this code model "small" before the ISA's own name. It is
     # PC-relative (±2 GiB), so it works in the higher half too.
     override CFLAGS += \
         $(or $(call TCH_DRIVER_HAS_COMPILE_FLAG,CC,-mcmodel=normal,-mcode-model),$(call TCH_DRIVER_HAS_COMPILE_FLAG,CC,-mcmodel=small,-mcode-model))
+    # Some Clangs do not record the LoongArch ABI in LTO objects, so pass
+    # it to LTO if the IR does not record it.
+    ifeq ($(TCH_CC_IS_CLANG),1)
+        ifeq ($(TCH_CC_LTO),1)
+            override CC_LTO_HAS_ABI := $(shell ! $(call TCH_COMPILE,CC,-S -emit-llvm -o -) | grep -q target-abi; echo $$?)
+            ifneq ($(CC_LTO_HAS_ABI),1)
+                override LDFLAGS += \
+                    -Wl,-plugin-opt=-target-abi=lp64d
+            endif
+        endif
+    endif
 endif
 
 # Some compilers link static PIEs even when asked for -static, so pass
@@ -333,18 +339,6 @@ override LDFLAGS += \
 ifneq ($(BUILD_GOALS),)
     include gmake-toolchain-helper/link.mk
 endif
-
-# ThinLTO's flags for the link of the modules (below): their code is
-# generated in parallel into one object, with functions imported across
-# modules for inlining (an import limit of 1000 instructions: with the
-# default 100, `make perf`'s session took 5% longer). Its cache keeps the
-# code of modules that didn't change, 1 GiB of it at most (a few builds'
-# worth), the oldest going first; it's pruned on every link.
-override THINLTO_FLAGS := \
-    $(THINLTO_ARCH) \
-    -mllvm -import-instr-limit=1000 \
-    --thinlto-cache-dir=obj-$(ARCH)/thinlto-cache \
-    --thinlto-cache-policy=cache_size_bytes=1g:prune_interval=0s
 
 # Use "find" to glob all *.c and *.S files of the runtime (runtime/src; its
 # platform layer on a host OS, runtime/host, is the compiler tests'), of the
@@ -380,10 +374,16 @@ override BASE_OBJ := $(call obj,$(filter %.c %.S,$(BASE)))
 override ENTRY_OBJ := $(call obj,$(ENTRY))
 override IMAGE_OBJ := $(call obj,$(IMAGE)) $(ENTRY_OBJ)
 
+# The kernel's modules (below), which obj-$(ARCH)/mods.mk lists.
+ifneq ($(KERNEL_GOALS),)
+-include obj-$(ARCH)/mods.mk
+endif
+override MOD_OBJ := $(MODULES:%=obj-$(ARCH)/mods/%.c.o)
+
 # The kernel proper: what every kernel has, the fonts and the panic screen's
 # glyphs (panicfont.c, below), which test kernels don't draw, and the
 # compiled TypeScript.
-override OBJ := $(BASE_OBJ) $(call obj,$(FONTDATA)) obj-$(ARCH)/panicfont.c.o obj-$(ARCH)/main.o
+override OBJ := $(BASE_OBJ) $(call obj,$(FONTDATA)) obj-$(ARCH)/panicfont.c.o $(MOD_OBJ)
 override HEADER_DEPS := $(patsubst %.o,%.d,$(filter %.c.o %.S.o,$(OBJ) $(IMAGE_OBJ)))
 
 # The linker scripts: ARCH.lds for Limine, image.lds for the Image, which lay
@@ -458,10 +458,9 @@ obj-$(ARCH)/packages.json: obj-$(ARCH)/meta.json tools/packages.mjs package-lock
 # tools/modules.mjs cuts the bundle into obj-$(ARCH)/mods/ID.js, one per
 # module (an import cycle's modules share one), and lists them in
 # obj-$(ARCH)/mods.mk; jsosc compiles each to C (`--module-id`; main is the
-# `--entry`), Clang each to ThinLTO bitcode, as it does any other C (with
-# the runtime's headers: what compiled code calls is runtime/src/compiled.h),
-# and the linker's ThinLTO optimizes and generates code for them into
-# main.o (THINLTO_FLAGS).
+# `--entry`), which is compiled as any other C is (with the runtime's
+# headers: what compiled code calls is runtime/src/compiled.h) and linked
+# with the rest.
 #
 # Rewritten whenever the bundle's inputs change; mods.mk only when the list
 # of modules does (and each ID.js only when its code does).
@@ -469,10 +468,6 @@ obj-$(ARCH)/mods.mk: $(JS)/main.js package-lock.json obj-$(ARCH)/packages.json t
 	mkdir -p obj-$(ARCH)/mods
 	node tools/modules.mjs obj-$(ARCH)/mods $(ARCH) obj-$(ARCH)/packages.json $(JS)
 	touch $@
-ifneq ($(KERNEL_GOALS),)
--include obj-$(ARCH)/mods.mk
-endif
-override MOD_OBJ := $(MODULES:%=obj-$(ARCH)/mods/%.c.o)
 
 obj-$(ARCH)/mods/%.js: obj-$(ARCH)/mods.mk ;
 obj-$(ARCH)/mods/%.js.map: obj-$(ARCH)/mods.mk ;
@@ -496,19 +491,12 @@ obj-$(ARCH)/mods/%.jsi: obj-$(ARCH)/mods/%.c ;
 obj-$(ARCH)/mods/%.jsd: ;
 obj-$(ARCH)/mods/%.c.d: ;
 -include $(MODULES:%=obj-$(ARCH)/mods/%.jsd)
--include $(MODULES:%=obj-$(ARCH)/mods/%.c.d)
 
 # Their debug information is functions and lines (the TypeScript's), not
-# the C's types and variables, which would be most of jsos.debug.
+# the C's types and variables, which would be most of jsos.debug: -g1, with
+# CFLAGS' -g.
 obj-$(ARCH)/mods/%.c.o: obj-$(ARCH)/mods/%.c GNUmakefile obj-$(ARCH)/CC obj-$(ARCH)/CFLAGS obj-$(ARCH)/CPPFLAGS
-	$(CC) $(CFLAGS) $(if $(filter -g%,$(CFLAGS)),-gline-tables-only) $(CPPFLAGS) -I runtime/src -flto=thin -c $< -o $@
-
-# The modules' link, by the linker itself rather than through the compiler,
-# as the flags of the final link (the linker script, --gc-sections, -static,
-# the build ID) do not apply to a relocatable one, and ThinLTO's options are
-# the linker's.
-obj-$(ARCH)/main.o: $(MOD_OBJ) obj-$(ARCH)/mods.mk GNUmakefile obj-$(ARCH)/LD
-	$(LD) -r $(THINLTO_FLAGS) $(MOD_OBJ) -o $@
+	$(CC) $(CFLAGS) $(if $(filter-out -g0,$(lastword $(filter -g%,$(CFLAGS)))),-g1) $(CPPFLAGS) -I runtime/src -c $< -o $@
 
 # The panic screen's glyphs, rendered by src/font (tools/panicfont.mjs).
 obj-$(ARCH)/panicfont.c: tools/panicfont.mjs tools/fontmodules.mjs platform/fonts.h $(wildcard src/font/*.ts fonts/*.ttf) package-lock.json
@@ -535,6 +523,14 @@ obj-$(ARCH)/platform/wad.c.o: $(wildcard wads/*.wad)
 # The compiler may emit calls to the memory functions and the compiler
 # runtime that LTO does not account for, so never build those with LTO.
 obj-$(ARCH)/platform/libc.c.o obj-$(ARCH)/freestanding-lgrt/src/freestanding-lgrt.c.o: override CFLAGS += -fno-lto
+
+# Nor what defines symbols in assembly at file scope, or refers to them
+# only from there, which GCC's LTO does not see: the files embedded with
+# .incbin, setjmp and longjmp, x86-64's entry (which calls
+# jsos_limine_boot_info) and its interrupt stubs.
+obj-$(ARCH)/platform/fontdata.c.o obj-$(ARCH)/platform/images.c.o obj-$(ARCH)/platform/sounds.c.o \
+obj-$(ARCH)/platform/wad.c.o obj-$(ARCH)/platform/fb.c.o obj-$(ARCH)/runtime/src/setjmp.c.o \
+obj-$(ARCH)/platform/x86_64/boot.c.o obj-$(ARCH)/platform/x86_64/irq.c.o: override CFLAGS += -fno-lto
 
 # Interrupt entry may land anywhere in compiled TypeScript, which keeps
 # doubles in FP/SIMD registers the entry doesn't save: the C it runs mustn't

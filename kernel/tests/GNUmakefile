@@ -82,12 +82,15 @@ all: cases posix
 .SECONDARY:
 
 # What the POSIX test's programs are built for: x86-64's and armv8-a's
-# baselines.
+# baselines, with aarch64's atomics inline (GCC calls libgcc's otherwise,
+# which they're linked without). They're linked as the kernel is (LDFLAGS:
+# static, with the linker the toolchain helper picked), without its linker
+# script.
 ifeq ($(ARCH),x86_64)
     override POSIX_CFLAGS := -march=x86-64
 endif
 ifeq ($(ARCH),aarch64)
-    override POSIX_CFLAGS := -march=armv8-a
+    override POSIX_CFLAGS := -march=armv8-a -mno-outline-atomics
 endif
 
 # The records of the toolchain and its flags that ../GNUmakefile keeps,
@@ -133,9 +136,9 @@ $(CASES:%=bin-$(ARCH)/cases/%): bin-$(ARCH)/cases/%: obj-$(ARCH)/cases/%.c.o $(B
 # posix/: its programs, for programs' half of the CPU, and main.ts, which
 # has them in it.
 override POSIX_PROGRAMS := $(patsubst posix/programs/%.c,%,$(wildcard posix/programs/*.c))
-obj-$(ARCH)/posix/%.bin: posix/programs/%.c posix/sys.h $(wildcard ../../ports/abi/tsos/*.h ../../ports/abi/sys/*.h) GNUmakefile $(RECORDS)/CC
+obj-$(ARCH)/posix/%.bin: posix/programs/%.c posix/sys.h $(wildcard ../../ports/abi/tsos/*.h ../../ports/abi/sys/*.h) GNUmakefile $(RECORDS)/CC $(RECORDS)/LDFLAGS
 	mkdir -p "$(dir $@)"
-	$(CC) $(POSIX_CFLAGS) -O2 -ffreestanding -fno-stack-protector -fno-pic -nostdlib -static -fuse-ld=lld \
+	$(CC) $(POSIX_CFLAGS) -O2 -ffreestanding -fno-stack-protector -fno-pic $(LDFLAGS) \
 		-Wall -Wno-unused-function -o $@ $<
 
 obj-$(ARCH)/posix/programs.ts: $(POSIX_PROGRAMS:%=obj-$(ARCH)/posix/%.bin)

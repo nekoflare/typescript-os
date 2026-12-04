@@ -290,7 +290,7 @@ int main(int argc, char **argv) {
     if (s != SIGKILL && s != SIGSTOP && s != SIGCHLD) sys(sigaction, s, &a, 0);
   char *ro = map(PROT_READ), *rw = map(PROT_READ | PROT_WRITE), *none = map(PROT_NONE);
   rw[0] = 1;
-  TRY(nowhere, *(volatile char *)8 = 1);
+  TRY(nowhere, *(volatile char *)unmapped() = 1);
   show("at", (i64)got.si_addr);
   TRY(read_only, *(volatile char *)ro = 1);
   show("there", got.si_addr == (void *)ro);

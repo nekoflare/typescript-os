@@ -23,8 +23,11 @@
        at its alignment: lld puts the thread pointer at the end rounded up
        from there, and runtime/src/tls.c assumes the start is aligned. The
        inline caches come first, together: a minor collection scans only
-       those written since the last one (runtime/src/gc.c, "roots"). */
-    .tdata : ALIGN(MAX(ALIGNOF(.tdata), ALIGNOF(.tbss))) {
+       those written since the last one (runtime/src/gc.c, "roots"). The
+       alignment is an assignment, as GNU ld takes only constants for a
+       section's ALIGN. */
+    . = ALIGN(MAX(ALIGNOF(.tdata), ALIGNOF(.tbss)));
+    .tdata : {
         __tdata_start = .;
         __jsos_ics_start = .;
         *(.tdata.jsos_ics)

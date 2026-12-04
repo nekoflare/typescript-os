@@ -23,19 +23,36 @@
 #include "object.h"
 #include "value.h"
 
+// No fused multiply-adds (above). Clang fuses within an expression unless
+// told not to here; GCC, which takes no pragma for it, across statements
+// unless the build says -ffp-contract=off, as the kernel's and the tests'
+// do.
+#ifdef __clang__
 #pragma STDC FP_CONTRACT OFF
 #pragma clang fp contract(off)
+#endif
 // What jsosc writes declares what it may not use (a function's parameters,
 // the labels of its blocks, values a branch doesn't reach).
-#pragma clang diagnostic ignored "-Wunused-parameter"
-#pragma clang diagnostic ignored "-Wunused-variable"
-#pragma clang diagnostic ignored "-Wunused-but-set-variable"
-#pragma clang diagnostic ignored "-Wunused-function"
-#pragma clang diagnostic ignored "-Wunused-label"
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#pragma GCC diagnostic ignored "-Wunused-variable"
+#pragma GCC diagnostic ignored "-Wunused-but-set-variable"
+#pragma GCC diagnostic ignored "-Wunused-function"
+#pragma GCC diagnostic ignored "-Wunused-label"
+#pragma GCC diagnostic ignored "-Wuninitialized"
+#pragma GCC diagnostic ignored "-Woverlength-strings"
+#ifdef __clang__
 #pragma clang diagnostic ignored "-Wsometimes-uninitialized"
-#pragma clang diagnostic ignored "-Wuninitialized"
 #pragma clang diagnostic ignored "-Wincompatible-pointer-types-discards-qualifiers"
-#pragma clang diagnostic ignored "-Woverlength-strings"
+#else
+#pragma GCC diagnostic ignored "-Wmaybe-uninitialized"
+#pragma GCC diagnostic ignored "-Wdiscarded-qualifiers"
+// GCC names whatever a register holds across a `try`'s jsos_setjmp, changed
+// after it or not. C asks that what's changed between a setjmp and its
+// longjmp be volatile, which jsosc's bindings that a `try` or `catch`
+// assigns are (compiler/src/scope.ts); its own temporaries are read only
+// within the construct that makes them, which a throw leaves.
+#pragma GCC diagnostic ignored "-Wclobbered"
+#endif
 
 #define JSOSC_TLS __attribute__((tls_model("local-exec")))
 // The inline caches: together in the TLS block, so that the collector scans
@@ -45,7 +62,11 @@
 // Compiled functions. No tail calls in compiled JavaScript, as in V8:
 // `return f()` recursing without end has to run out of stack (a
 // RangeError, at a function's start) rather than loop forever as a jump.
+#ifdef __clang__
 #define JSOSC_FN __attribute__((disable_tail_calls))
+#else
+#define JSOSC_FN __attribute__((optimize("no-optimize-sibling-calls")))
+#endif
 #define JSOSC_FAST static inline __attribute__((always_inline, unused))
 #define JSOSC_OUTLINE static __attribute__((noinline, unused))
 
@@ -156,13 +177,8 @@ typedef double __attribute__((may_alias)) jsosc_f64;
 
 #define JSOSC_SPECIAL (JS_TAG_SPECIAL << 48)
 
-// Math.sqrt: the instruction, never errno (and so never libm), whatever
-// -fmath-errno says.
-#if __has_builtin(__builtin_elementwise_sqrt)
-#define jsosc_sqrt(x) __builtin_elementwise_sqrt(x)
-#else
-#define jsosc_sqrt(x) __builtin_sqrt(x)
-#endif
+// Math.sqrt: the instruction (jsmath.h).
+#define jsosc_sqrt(x) jsos_sqrt(x)
 
 // Both numbers: every number's bits are below JSOSC_SPECIAL, so it is
 // enough to compare the larger of the two.
@@ -342,6 +358,14 @@ JSOSC_OUTLINE jsval jsosc_get_typed(void *data, uint64_t kind, uint64_t i) {
 // Stores `v` as element `i` of a typed array of kind `kind` whose data is
 // at `data`; 0 (nothing stored) when v isn't a number, which needs
 // ToNumber, or is one the conversion here doesn't take.
+// ToUint8Clamp (Uint8ClampedArray's stores): NaN and what's below 0 are 0,
+// what's above 255 is 255, and the rest is rounded half to even. By
+// comparisons: fmin and fmax are calls to libm's where they aren't one
+// instruction (GCC's, on x86-64).
+JSOSC_FAST uint8_t jsosc_clamp_u8(double x) {
+  return (uint8_t)__builtin_roundeven(!(x > 0.0) ? 0.0 : x > 255.0 ? 255.0 : x);
+}
+
 JSOSC_OUTLINE int jsosc_set_typed(void *data, uint64_t kind, uint64_t i, jsval v) {
   if (!jsosc_number(v)) return 0;
   double x = js_as_double(v);
@@ -353,13 +377,9 @@ JSOSC_OUTLINE int jsosc_set_typed(void *data, uint64_t kind, uint64_t i, jsval v
       if (!small) return 0;
       ((jsosc_u8 *)data)[i] = (uint8_t)w;
       return 1;
-    case JSOS_TA_UINT8_CLAMPED: {
-      // ToUint8Clamp: NaN is 0, then clamp and round half to even.
-      double c = x != x ? 0.0 : x;
-      c = __builtin_fmin(__builtin_fmax(c, 0.0), 255.0);
-      ((jsosc_u8 *)data)[i] = (uint8_t)__builtin_roundeven(c);
+    case JSOS_TA_UINT8_CLAMPED:
+      ((jsosc_u8 *)data)[i] = jsosc_clamp_u8(x);
       return 1;
-    }
     case JSOS_TA_INT16:
     case JSOS_TA_UINT16:
       if (!small) return 0;

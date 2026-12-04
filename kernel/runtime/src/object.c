@@ -1559,8 +1559,8 @@ static int define_from_descriptor(jsval o, jsval key, jsval desc, int throws) {
     }
   }
   uint64_t attrs = 0;
-  if (has_enum ? jsos_truthy(enumerable) : (old & JSOS_ATTR_ENUMERABLE)) attrs |= JSOS_ATTR_ENUMERABLE;
-  if (has_conf ? jsos_truthy(configurable) : (old & JSOS_ATTR_CONFIGURABLE)) attrs |= JSOS_ATTR_CONFIGURABLE;
+  if (has_enum ? jsos_truthy(enumerable) : (old & JSOS_ATTR_ENUMERABLE) != 0) attrs |= JSOS_ATTR_ENUMERABLE;
+  if (has_conf ? jsos_truthy(configurable) : (old & JSOS_ATTR_CONFIGURABLE) != 0) attrs |= JSOS_ATTR_CONFIGURABLE;
   if (accessor || (r.kind == ACCESSOR && !has_value && !has_writable)) {
     jsval acc = r.kind == ACCESSOR ? r.value : JS_UNDEFINED;
     if (!is_accessor(acc)) {

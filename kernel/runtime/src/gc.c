@@ -292,7 +292,7 @@ void jsos_gc_init(void *base, void *tls_lo, void *tls_hi) {
   // The block must be this agent's: these variables are in it.
   if ((uintptr_t)&stack_base < roots_lo || (uintptr_t)&stack_base >= roots_hi) jsos_trap("jsos_gc_init: not the current TLS block");
   init_classes();
-  if (__tdata_start && __jsos_ics_end > __jsos_ics_start) {
+  if (__tdata_start && (uintptr_t)__jsos_ics_end > (uintptr_t)__jsos_ics_start) {
     ics_lo = roots_lo + (size_t)(__jsos_ics_start - __tdata_start);
     ics_hi = roots_lo + (size_t)(__jsos_ics_end - __tdata_start);
     if (ics_lo < roots_lo || ics_hi > roots_hi) jsos_trap("jsos_gc_init: the inline caches aren't in the TLS block");
@@ -706,7 +706,7 @@ static void collect(int full) {
   // Callers may hold heap pointers in callee-saved registers: store them in
   // this frame, which collect_from scans along with every frame above it.
   // (Caller-saved registers were already spilled by the callers themselves.)
-  // jsos_setjmp saves exactly those (exception.c, per architecture).
+  // jsos_setjmp saves exactly those (setjmp.c, per architecture).
   jsos_handler regs;
   jsos_setjmp(&regs);
   collect_from((uintptr_t *)&regs, full);

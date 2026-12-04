@@ -67,7 +67,7 @@ int main(int argc, char **argv) {
   show("mask", sys(sigmask, SIG_UNBLOCK, block) == (i64)block);
   show("unblocked", signals);
   child = fork();
-  if (child == 0) *(volatile int *)8 = 1;
+  if (child == 0) *(volatile int *)unmapped() = 1;
   wait_for(child);
   show("fault", waited.si_code == CLD_DUMPED ? waited.si_status : -1);
 

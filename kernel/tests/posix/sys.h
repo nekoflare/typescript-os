@@ -21,6 +21,13 @@ static inline i64 sys6(i64 n, i64 a, i64 b, i64 c, i64 d, i64 e, i64 f) {
 #define SYS(n, a, b, c, d, e, f, ...) sys6(n, (i64)(a), (i64)(b), (i64)(c), (i64)(d), (i64)(e), (i64)(f))
 
 static inline i64 getpid(void) { return sys(get_pid); }
+// Address 8, where nothing is mapped, out of the compiler's sight (GCC takes
+// a write to a small constant address for one out of an array's bounds).
+static inline void *unmapped(void) {
+  void *p = (void *)8;
+  __asm__("" : "+r"(p));
+  return p;
+}
 static inline i64 fork(void) { return sys(fork); }
 static inline void quit(int status) { sys(exit, status); }
 /** Waits for a child: what's become of it. */

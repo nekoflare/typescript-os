@@ -4,6 +4,14 @@
 
 #include <stdint.h>
 
+// The square root, which is the instruction on every architecture, as long
+// as nothing asks for errno, which would take libm's sqrt: the runtime and
+// what jsosc writes are compiled with -fno-math-errno.
+#ifndef __NO_MATH_ERRNO__
+#error "compile with -fno-math-errno: the square root is the instruction, never libm's sqrt"
+#endif
+#define jsos_sqrt(x) __builtin_sqrt(x)
+
 // C fmod, which is exactly ECMAScript Number::remainder.
 double jsos_fmod(double x, double y);
 

@@ -1162,10 +1162,11 @@ export class Compiler {
       return g;
     }
     // Per agent, like all of a program's state: thread-local, in the block
-    // the GC scans (kernel/runtime/src/gc.c).
+    // the GC scans (kernel/runtime/src/gc.c). Defined where the prototypes
+    // are, once: GCC takes no second declaration of a static thread-local
+    // variable (as it takes none for a tentative definition of one).
     const g = mangle("jsv", name);
-    this.module.prototype(`static _Thread_local jsval ${g} JSOSC_TLS;`);
-    this.module.addGlobal(`static _Thread_local jsval ${g} JSOSC_TLS __attribute__((aligned(8))) = ${bits(value)};`);
+    this.module.prototype(`static _Thread_local jsval ${g} JSOSC_TLS __attribute__((aligned(8))) = ${bits(value)};`);
     return g;
   }
 

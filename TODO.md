@@ -83,7 +83,6 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 - [ ] The interpreter under jsosc: `switch` on integers, 32-bit element reads and views of typed arrays could compile to better code (codegen)
 - [ ] Modules: react-reconciler is ~38% of the kernel's code in one module, so it bounds a full build; jsosc could spread a big module's functions over several .c files
 - [ ] Modules: esbuild calls code splitting a work in progress, with a known issue where split builds can evaluate modules in a different order (the boot log is the same as with one bundle)
-- [ ] main.o's ThinLTO codegen gets the CPU and code model through `-mllvm` (`THINLTO_FLAGS` in kernel/GNUmakefile), not from clang's flags, so a flag in CFLAGS that affects codegen doesn't reach it.
 - [ ] kernel/tests/usbtest.mjs runs on real time, ten times fast, so a timeout in the code under test is a few ms of the host's: under load (compiler/tests/run.ts runs everything at once) a check can fail now and then. It needs a virtual clock
 - [ ] `kernel/tests/session.expected` has the bytes each npm package leaves in the bundle (`npm ls`), which move when esbuild renames a package's identifiers to dodge new top-level names in the kernel's own code
 
@@ -107,7 +106,6 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 - [ ] `toString(radix)` of non-integers (traps), `toPrecision`/`toExponential`
 - [ ] `print` writes ToString(v), so `print(-0)` gives `0` and `print([1, 2])` gives `1,2` where node's `console.log` gives `-0` and `[ 1, 2 ]`
 - [ ] V8 returns the correctly rounded square root for `x ** 0.5` where Arm pow is 1 ulp off (e.g. `(1 - 2**-53) ** 0.5`); special-case `y == 0.5` with sqrt if exact V8 agreement matters
-- [ ] Build the runtime with ThinLTO too, so its operators can be inlined into compiled code
 - [ ] Built-in method calls (`[].push`) hit a prototype inline cache, but through a C call (see Inline caches)
 - [ ] A class with more than 64 methods gets a dictionary prototype (MAX_SHAPED), so every method call on it misses the caches and hashes its way through `jsos_get` (the AML interpreter hit this at 68 methods: about a third of its time). Prototypes could be allowed more, or classes' prototypes kept shaped
 - [ ] A typed array's `.length` (and other prototype getters) takes the generic `jsos_get` path on every read, where compiled code can't prove the view (typed.ts); a fast path in `jsos_get_ic` for typed arrays' and arrays' length would help any byte-parsing code

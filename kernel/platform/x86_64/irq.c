@@ -299,10 +299,10 @@ static void dump_flush(void) {
 }
 
 static void dump(const char *line) {
-  size_t n = 0;
-  while (line[n]) n++;
-  if (dump_len + n > sizeof dump_buf - 1) dump_flush();
-  for (size_t i = 0; i < n; i++) dump_buf[dump_len++] = line[i];
+  for (; *line; line++) {
+    if (dump_len == sizeof dump_buf - 1) dump_flush();
+    dump_buf[dump_len++] = *line;
+  }
 }
 
 // The dump is smaller with identical stacks once each, with a count, and

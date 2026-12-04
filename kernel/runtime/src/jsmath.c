@@ -4,8 +4,12 @@
 
 // No fusing a*b+c into an fma: the algorithms below count on each operation
 // being rounded (Dekker splits, x*x-1 and the like), as musl's -ffp-contract=off
-// build does. Where an fma is meant, it is __builtin_fma.
+// build does (and as the kernel's and the tests' builds do, with
+// -ffp-contract=off, which GCC needs, as it has no pragma for this). Where
+// an fma is meant, it is __builtin_fma.
+#ifdef __clang__
 #pragma STDC FP_CONTRACT OFF
+#endif
 
 static uint64_t bits_of(double d) {
   uint64_t u;
@@ -897,6 +901,13 @@ double jsos_pow(double x, double y)
  */
 #include <float.h>
 
+// musl's text as it is, which GCC warns about where Clang doesn't (musl's
+// own build has these off).
+#ifndef __clang__
+#pragma GCC diagnostic ignored "-Wparentheses"
+#pragma GCC diagnostic ignored "-Wmaybe-uninitialized"
+#endif
+
 #define scalbn musl_scalbn
 #define __rem_pio2_large musl___rem_pio2_large
 #define __rem_pio2 musl___rem_pio2
@@ -928,7 +939,7 @@ double jsos_pow(double x, double y)
 #define hypot musl_hypot
 // Instructions, never calls (the host test build has no -lm).
 #define floor __builtin_floor
-#define sqrt __builtin_elementwise_sqrt
+#define sqrt jsos_sqrt
 #define isnan(x) ((x) != (x))
 #define predict_true(x) __builtin_expect(!!(x), 1)
 #define FORCE_EVAL(x) ((void)(x))
