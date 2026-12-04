@@ -1003,21 +1003,6 @@ void jsos_set(jsval o, jsval key, jsval v) {
 
 // ---------------------------------------------------------------- inline caches
 
-// What compiled code remembers at an `o.name` site (expr.ts makes it
-// thread-local, a root, so the shapes and object it holds stay alive):
-// where the property was for one shape of receiver. Compiled code checks
-// IC_SHAPE itself; the runtime the prototype case.
-enum {
-  IC_SHAPE,        // receivers of this shape have it as their own data property...
-  IC_SLOT,         // ...in this slot
-  IC_PSHAPE,       // receivers of this shape don't have it...
-  IC_PROTO,        // ...and when their prototype is this object...
-  IC_PROTO_SHAPE,  // ...of this shape, it has it as a data property...
-  IC_PSLOT,        // ...in this slot, or (MISSING) nowhere, if its prototype is null,
-                   // or (TA_LENGTH) a typed array's length, from %TypedArray%.prototype
-};
-#define MISSING (~0ull)
-#define TA_LENGTH (~1ull)
 // After filling a cache: the collector looks at it again (gc.h).
 static inline void ic_written(jsval *ic) { jsos_gc_cache_written(ic, 6 * sizeof(jsval)); }
 
@@ -1098,8 +1083,8 @@ static __attribute__((noinline)) jsval get_ic_fill(jsval o, jsval key, jsval *ic
   int64_t i = find_key(o, k);
   if (i >= 0) {
     if (!(prop_attrs(o, (uint64_t)i) & ATTR_ACCESSOR)) {
-      ic[IC_SHAPE] = slots(o)[OBJ_SHAPE];
-      ic[IC_SLOT] = (uint64_t)i;
+      ic[JSOS_IC_SHAPE] = slots(o)[OBJ_SHAPE];
+      ic[JSOS_IC_SLOT] = (uint64_t)i;
       ic_written(ic);
     }
     return v;
@@ -1109,10 +1094,10 @@ static __attribute__((noinline)) jsval get_ic_fill(jsval o, jsval key, jsval *ic
   // `length` of its own (the receiver's and its prototype's shapes say so).
   if (class_of(o) == JSOS_CLASS_TYPEDARRAY && key_is(key, JSOS_STR(s_length))) {
     if (js_is_object(p) && shaped(p) && find_key(p, k) < 0 && typed_length_intact(slots(p)[OBJ_PROTO])) {
-      ic[IC_PSHAPE] = slots(o)[OBJ_SHAPE];
-      ic[IC_PROTO] = p;
-      ic[IC_PROTO_SHAPE] = slots(p)[OBJ_SHAPE];
-      ic[IC_PSLOT] = TA_LENGTH;
+      ic[JSOS_IC_PSHAPE] = slots(o)[OBJ_SHAPE];
+      ic[JSOS_IC_PROTO] = p;
+      ic[JSOS_IC_PROTO_SHAPE] = slots(p)[OBJ_SHAPE];
+      ic[JSOS_IC_PSLOT] = JSOS_IC_TA_LENGTH;
       ic_written(ic);
     }
     return v;
@@ -1123,28 +1108,33 @@ static __attribute__((noinline)) jsval get_ic_fill(jsval o, jsval key, jsval *ic
   if (!shaped(p)) return v;
   int64_t j = find_key(p, k);
   uint64_t slot;
-  if (j >= 0 && !(prop_attrs(p, (uint64_t)j) & ATTR_ACCESSOR)) slot = (uint64_t)j;
-  else if (j < 0 && slots(p)[OBJ_PROTO] == JS_NULL) slot = MISSING;  // o.key is undefined
+  if (j >= 0) slot = (uint64_t)j | (prop_attrs(p, (uint64_t)j) & ATTR_ACCESSOR ? JSOS_IC_GETTER : 0);
+  else if (j < 0 && slots(p)[OBJ_PROTO] == JS_NULL) slot = JSOS_IC_MISSING;  // o.key is undefined
   else return v;
-  ic[IC_PSHAPE] = slots(o)[OBJ_SHAPE];
-  ic[IC_PROTO] = p;
-  ic[IC_PROTO_SHAPE] = slots(p)[OBJ_SHAPE];
-  ic[IC_PSLOT] = slot;
+  ic[JSOS_IC_PSHAPE] = slots(o)[OBJ_SHAPE];
+  ic[JSOS_IC_PROTO] = p;
+  ic[JSOS_IC_PROTO_SHAPE] = slots(p)[OBJ_SHAPE];
+  ic[JSOS_IC_PSLOT] = slot;
   ic_written(ic);
   return v;
 }
 
-// o.key (key a string literal) when compiled code's IC_SHAPE check missed:
-// a property of the prototype (a method, usually) that it remembered, or
+// o.key (key a string literal) when compiled code's checks missed: a
+// property of the prototype that it remembered and compiled code doesn't
+// read itself (a getter's, a typed array's length, a missing one), or
 // looked up.
 jsval jsos_get_ic(jsval o, jsval key, jsval *ic) {
-  if (js_is_object(o) && slots(o)[OBJ_SHAPE] == ic[IC_PSHAPE]) {
+  if (js_is_object(o) && slots(o)[OBJ_SHAPE] == ic[JSOS_IC_PSHAPE]) {
     jsval p = slots(o)[OBJ_PROTO];
-    if (p == ic[IC_PROTO] && slots(p)[OBJ_SHAPE] == ic[IC_PROTO_SHAPE]) {
-      if (ic[IC_PSLOT] == TA_LENGTH) {
+    if (p == ic[JSOS_IC_PROTO] && slots(p)[OBJ_SHAPE] == ic[JSOS_IC_PROTO_SHAPE]) {
+      if (ic[JSOS_IC_PSLOT] == JSOS_IC_TA_LENGTH) {
         if (class_of(o) == JSOS_CLASS_TYPEDARRAY && typed_length_intact(slots(p)[OBJ_PROTO]))
           return js_from_double((double)slots(o)[OBJ_LENGTH]);
-      } else if (ic[IC_PSLOT] != MISSING) return props(p)[ic[IC_PSLOT]];
+      } else if (ic[JSOS_IC_PSLOT] != JSOS_IC_MISSING) {
+        if (!(ic[JSOS_IC_PSLOT] & JSOS_IC_GETTER)) return props(p)[ic[JSOS_IC_PSLOT]];
+        jsval g = slots(props(p)[ic[JSOS_IC_PSLOT] & ~JSOS_IC_GETTER])[ACC_GET];
+        return js_is_nullish(g) ? JS_UNDEFINED : jsos_call(g, o, 0, 0);
+      }
       if (slots(p)[OBJ_PROTO] == JS_NULL) return JS_UNDEFINED;
     }
   }
@@ -1152,7 +1142,7 @@ jsval jsos_get_ic(jsval o, jsval key, jsval *ic) {
 }
 
 // Where an assignment cache keeps an addition (its first two words are
-// IC_SHAPE and IC_SLOT, as for reads).
+// JSOS_IC_SHAPE and JSOS_IC_SLOT, as for reads).
 enum {
   IC_ADD_FROM = 2,  // receivers of this shape get the property added...
   IC_ADD_TO,        // ...making this their shape...
@@ -1160,7 +1150,7 @@ enum {
   IC_ADD_EPOCH,     // ...and protos_epoch is still this
 };
 
-// o.key = v (key a string literal) when compiled code's IC_SHAPE check
+// o.key = v (key a string literal) when compiled code's JSOS_IC_SHAPE check
 // missed: an addition it remembered, or the runtime, remembering own
 // writable data properties and additions.
 void jsos_set_ic(jsval o, jsval key, jsval v, jsval *ic) {
@@ -1188,8 +1178,8 @@ void jsos_set_ic(jsval o, jsval key, jsval v, jsval *ic) {
   }
   int64_t i = data_slot(o, stored_key(key));
   if (i >= 0 && (prop_attrs(o, (uint64_t)i) & JSOS_ATTR_WRITABLE)) {
-    ic[IC_SHAPE] = slots(o)[OBJ_SHAPE];
-    ic[IC_SLOT] = (uint64_t)i;
+    ic[JSOS_IC_SHAPE] = slots(o)[OBJ_SHAPE];
+    ic[JSOS_IC_SLOT] = (uint64_t)i;
     ic_written(ic);
   }
 }

@@ -1,6 +1,6 @@
 // Shapes and inline caches (kernel/runtime/src/object.c): one `o.name` site sees
 // objects of many shapes, and caches must not outlive what they assumed.
-import { print } from "jsos:intrinsics";
+import { gc, print } from "jsos:intrinsics";
 const p = (...a) => print(a.map(String).join(" "));
 
 // One site, objects with the property in different slots, missing, inherited,
@@ -228,3 +228,40 @@ const custom = {
 const customVals = [];
 for (const v of custom) customVals.push(v);
 p(replacedVals.join(","), argsOf(4, 5, 6), customVals.join(","));
+
+// Getters on the prototype, cached: called with the receiver, at one site
+// for receivers of two classes; redefined on the prototype (its shape the
+// same), made a data property, left without a getter; one that throws, and
+// one that changes the receiver's prototype while it runs.
+class G {
+  constructor(v) { this.v = v; }
+  get double() { return this.v * 2; }
+}
+class H {
+  constructor(v) { this.w = v; }
+  get double() { return `H${this.w}`; }
+}
+const dbl = (o) => o.double;
+const gs = [new G(1), new G(2), new H(3), new G(4)];
+for (let round = 0; round < 3; round++) p(gs.map(dbl).join(","));
+Object.defineProperty(G.prototype, "double", { get() { return -this.v; }, configurable: true });
+p(gs.map(dbl).join(","));
+Object.defineProperty(G.prototype, "double", { set(v) {}, configurable: true });
+p(gs.map(dbl).join(","));
+Object.defineProperty(G.prototype, "double", { value: "data", writable: true, configurable: true });
+p(gs.map(dbl).join(","));
+Object.defineProperty(G.prototype, "double", { get() { throw new Error(`no ${this.v}`); }, configurable: true });
+for (const g of gs) {
+  try {
+    p(dbl(g));
+  } catch (e) {
+    p(e.message);
+  }
+}
+class M { get m() { Object.setPrototypeOf(this, { m: "plain" }); return "getter"; } }
+const ms = [new M(), new M()];
+p(ms.map((o) => o.m).join(","), ms.map((o) => o.m).join(","));
+Object.defineProperty(G.prototype, "double", { get() { return this.v + 0.5; }, configurable: true });
+for (let i = 0; i < 1000; i++) gs[i & 3].v = i;
+gc();
+p(gs.map(dbl).join(","));

@@ -468,27 +468,42 @@ JSOSC_FAST void jsosf_set_elem(jsval o, jsval k, jsval v) {
 
 // ------------------------------------------------------------ inline caches
 //
-// `o.name` and `o.name = v` through an inline cache (object.c, "inline
-// caches"): when o is an object whose shape is the cache's first word, the
-// property is its own data property (writable, for stores) in the slot of
-// the second, read or written in place; anything else is the runtime's
+// `o.name` and `o.name = v` through an inline cache (object.h): when o is
+// an object whose shape is the cache's JSOS_IC_SHAPE, the property is its
+// own data property (writable, for stores) in the slot of JSOS_IC_SLOT,
+// read or written in place. A read checks the prototype's data property
+// too (a method, usually). Anything else is the runtime's
 // jsos_get_ic/jsos_set_ic, which also fills the cache.
 
-// o is an object whose OBJ_SHAPE is ic[0]: the cached slot, in cell *q.
+// o is an object whose OBJ_SHAPE is the cache's: the cached slot, in cell *q.
 JSOSC_FAST jsval *jsosc_ic_slot(jsval o, const jsval *ic, jsos_cell **q) {
   if ((o >> 48) != JS_TAG_CELL) return 0;
   jsos_cell *p = js_as_cell(o);
   if (p->kind != JSOS_CELL_OBJECT) return 0;
   jsval *slots = jsos_cell_values(p);
-  if (slots[OBJ_SHAPE] != ic[0]) return 0;
+  if (slots[OBJ_SHAPE] != ic[JSOS_IC_SHAPE]) return 0;
   *q = js_as_cell(slots[OBJ_PROPS]);
-  return jsos_cell_values(*q) + ic[1];
+  return jsos_cell_values(*q) + ic[JSOS_IC_SLOT];
 }
 
 JSOSC_FAST jsval jsosf_get_ic(jsval o, jsval k, jsval *ic) {
-  jsos_cell *q;
-  jsval *vp = jsosc_ic_slot(o, ic, &q);
-  return __builtin_expect(vp != 0, 1) ? *vp : jsos_get_ic(o, k, ic);
+  if (__builtin_expect((o >> 48) == JS_TAG_CELL, 1)) {
+    jsos_cell *p = js_as_cell(o);
+    if (__builtin_expect(p->kind == JSOS_CELL_OBJECT, 1)) {
+      jsval *slots = jsos_cell_values(p);
+      if (__builtin_expect(slots[OBJ_SHAPE] == ic[JSOS_IC_SHAPE], 1))
+        return jsos_cell_values(js_as_cell(slots[OBJ_PROPS]))[ic[JSOS_IC_SLOT]];
+      // A receiver of the shape and prototype remembered (only shaped
+      // objects' are): the prototype is an object, whose shape is left.
+      if (slots[OBJ_SHAPE] == ic[JSOS_IC_PSHAPE] && slots[OBJ_PROTO] == ic[JSOS_IC_PROTO] &&
+          ic[JSOS_IC_PSLOT] < JSOS_IC_GETTER) {
+        jsval *proto = jsos_cell_values(js_as_cell(ic[JSOS_IC_PROTO]));
+        if (proto[OBJ_SHAPE] == ic[JSOS_IC_PROTO_SHAPE])
+          return jsos_cell_values(js_as_cell(proto[OBJ_PROPS]))[ic[JSOS_IC_PSLOT]];
+      }
+    }
+  }
+  return jsos_get_ic(o, k, ic);
 }
 
 JSOSC_FAST void jsosf_set_ic(jsval o, jsval k, jsval v, jsval *ic) {

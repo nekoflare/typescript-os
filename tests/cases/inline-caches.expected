@@ -43,3 +43,15 @@ ok 100 TypeError 1 ok shadow 100 ok 99
 100 ok dyn
 1,from proto,3,0a,1b
 replaced,own0,own1 4+5+6 1,2
+2,4,H3,8
+2,4,H3,8
+2,4,H3,8
+-1,-2,H3,-4
+-1,-2,H3,-4
+data,data,H3,data
+no 1
+no 2
+H3
+no 4
+getter,getter plain,plain
+996.5,997.5,H3,999.5

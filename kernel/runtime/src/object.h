@@ -314,6 +314,27 @@ extern JSOS_AGENT jsval jsos_proto_async_function, jsos_proto_generator_function
 jsval jsos_generator_prototype_for(void);
 jsval jsos_async_generator_prototype_for(void);
 
+// What compiled code remembers at an `o.name` site (expr.ts makes it
+// thread-local, a root, so the shapes and object it holds stay alive):
+// where the property was for one shape of receiver. The runtime fills it
+// (object.c); compiled code checks it (compiled.h), and calls the runtime
+// for what it doesn't check itself.
+enum {
+  JSOS_IC_SHAPE,        // receivers of this shape have it as their own data property...
+  JSOS_IC_SLOT,         // ...in this slot
+  JSOS_IC_PSHAPE,       // receivers of this shape don't have it...
+  JSOS_IC_PROTO,        // ...and when their prototype is this object...
+  JSOS_IC_PROTO_SHAPE,  // ...of this shape, it has it...
+  JSOS_IC_PSLOT,        // ...as a data property in this slot (below JSOS_IC_GETTER), or as below
+};
+// Nowhere, and the prototype's prototype is null: undefined.
+#define JSOS_IC_MISSING (~0ull)
+// A typed array's length, from %TypedArray%.prototype's getter.
+#define JSOS_IC_TA_LENGTH (~1ull)
+// With a slot: an accessor, whose getter is called. The getter is read from
+// the slot on each hit, so redefining it (the same shape) is seen.
+#define JSOS_IC_GETTER (1ull << 62)
+
 static inline const jsos_fn_desc *jsos_fn_desc_of(jsval f) {
   return (const jsos_fn_desc *)(uintptr_t)jsos_slots(f)[FN_DESC];
 }

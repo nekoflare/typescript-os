@@ -14,7 +14,7 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 - [ ] StringToNumber's slow path divides bignums a bit at a time (a few µs); add Eisel-Lemire before it if parsing numbers ever shows up in a profile
 - [ ] No `localeCompare`; no `substr` (Annex B, but npm code uses it: a call is a TypeError, "substr is not a function")
 - [ ] String concatenation copies, so `s += x` in a loop is quadratic (ropes); the built-ins that build strings use a buffer (`jsos_strbuf`)
-- [ ] Inline caches: one shape per site (no polymorphic caches), prototype hits only one level up and through a C call, misses cached only for plain objects; `in`/`hasOwnProperty` and deleting use the generic path; the epoch is global, so defining any setter or read-only property drops every cached addition
+- [ ] Inline caches: one shape per site (no polymorphic caches), prototype hits only one level up, and a getter's through a C call (`jsos_get_ic`, then `jsos_call`), misses cached only for plain objects; `in`/`hasOwnProperty` and deleting use the generic path; the epoch is global, so defining any setter or read-only property drops every cached addition
 - [ ] No `Proxy` (Reflect is there, but nothing to forward to it from traps)
 - [ ] `defineProperty` on array elements with non-default attributes or on functions' `name`/`length` traps (so an element can't be frozen alone); arguments objects' `length` is described like an array's
 - [ ] Functions' `name` and `length` are virtual and can't be deleted or redefined; bound functions' are own properties
@@ -106,9 +106,8 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 - [ ] `toString(radix)` of non-integers (traps), `toPrecision`/`toExponential`
 - [ ] `print` writes ToString(v), so `print(-0)` gives `0` and `print([1, 2])` gives `1,2` where node's `console.log` gives `-0` and `[ 1, 2 ]`
 - [ ] V8 returns the correctly rounded square root for `x ** 0.5` where Arm pow is 1 ulp off (e.g. `(1 - 2**-53) ** 0.5`); special-case `y == 0.5` with sqrt if exact V8 agreement matters
-- [ ] Built-in method calls (`[].push`) hit a prototype inline cache, but through a C call (see Inline caches)
 - [ ] A class with more than 64 methods gets a dictionary prototype (MAX_SHAPED), so every method call on it misses the caches and hashes its way through `jsos_get` (the AML interpreter hit this at 68 methods: about a third of its time). Prototypes could be allowed more, or classes' prototypes kept shaped
-- [ ] A typed array's `.length` (and other prototype getters) takes the generic `jsos_get` path on every read, where compiled code can't prove the view (typed.ts); a fast path in `jsos_get_ic` for typed arrays' and arrays' length would help any byte-parsing code
+- [ ] A typed array's `.length` takes the generic `jsos_get` path on every read, where compiled code can't prove the view (typed.ts); a fast path in `jsos_get_ic` for typed arrays' and arrays' length would help any byte-parsing code
 - [ ] Constructing a derived class goes through `jsos_super_construct`/`jsos_super_bind`/`jsos_derived_return`, several times the cost of a base class (the AML objects stopped extending `Obj` for it)
 - [ ] Thread-local accesses take two instructions: with the kernel's `*-none-elf` triple LLVM won't fold `mov %fs:0` plus an offset into one `%fs:` access (`make perf` is 3-8% slower for it)
 
