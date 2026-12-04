@@ -46,26 +46,22 @@ test("IRQ, with and without flags", () => {
   assert.deepEqual(decode([0x22, 0x02, 0x00]), [
     {
       kind: "irq",
-      irq: {
-        type: "isa",
-        irq: 1,
-        trigger: "edge",
-        polarity: "high",
-        shared: false,
-      },
+      type: "isa",
+      irq: 1,
+      trigger: "edge",
+      polarity: "high",
+      shared: false,
     },
   ]);
   // Level, active low, shared: flags 0x18.
   assert.deepEqual(decode([0x23, 0x00, 0x04, 0x18]), [
     {
       kind: "irq",
-      irq: {
-        type: "isa",
-        irq: 10,
-        trigger: "level",
-        polarity: "low",
-        shared: true,
-      },
+      type: "isa",
+      irq: 10,
+      trigger: "level",
+      polarity: "low",
+      shared: true,
     },
   ]);
 });
@@ -200,23 +196,19 @@ test("Extended Interrupt", () => {
   assert.deepEqual(decode(large(0x89, [0x0f, 2, ...le(40, 4), ...le(41, 4)])), [
     {
       kind: "irq",
-      irq: {
-        type: "gsi",
-        gsi: 40,
-        trigger: "edge",
-        polarity: "low",
-        shared: true,
-      },
+      type: "gsi",
+      gsi: 40,
+      trigger: "edge",
+      polarity: "low",
+      shared: true,
     },
     {
       kind: "irq",
-      irq: {
-        type: "gsi",
-        gsi: 41,
-        trigger: "edge",
-        polarity: "low",
-        shared: true,
-      },
+      type: "gsi",
+      gsi: 41,
+      trigger: "edge",
+      polarity: "low",
+      shared: true,
     },
   ]);
 });

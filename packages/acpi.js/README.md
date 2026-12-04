@@ -199,9 +199,9 @@ On an AMD EPYC (Milan) with 4 CPUs, node v26.14.0 and GCC 15.2
 | platform: \_DSM             |           3.9 k |         1.4 k |       14.91 M |      5.59 M |          144.7 KiB |         1.29 MiB | **acpi.js 2.78×** |
 
 acpi.js is faster in all of them, 1.7 to 3.8 times, and allocates less
-in all but decoding \_CRS, where what it gives is objects (an IRQ is two,
-an address of 2^31 or more a number on the heap), which cost more than
-uACPI's C structs.
+in all but decoding \_CRS, where what it gives is objects (an address of
+2^31 or more a number on the heap besides), which cost more than uACPI's
+C structs.
 
 ## License
 

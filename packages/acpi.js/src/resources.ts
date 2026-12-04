@@ -10,11 +10,14 @@ export type Trigger = "edge" | "level";
 export type Polarity = "high" | "low";
 
 /**
- * An interrupt: an ISA IRQ (an IRQ descriptor; the MADT's overrides may
- * move it to another GSI), or a global system interrupt (Extended Interrupt).
+ * An interrupt resource: an ISA IRQ (an IRQ descriptor; the MADT's
+ * overrides may move it to another GSI), or a global system interrupt
+ * (Extended Interrupt). Its fields are the resource's own, not an object's
+ * in it: an object fewer each.
  */
 export type Irq =
   | {
+      kind: "irq";
       type: "isa";
       irq: number;
       trigger: Trigger;
@@ -22,6 +25,7 @@ export type Irq =
       shared: boolean;
     }
   | {
+      kind: "irq";
       type: "gsi";
       gsi: number;
       trigger: Trigger;
@@ -44,7 +48,7 @@ export type Resource =
     }
   | { kind: "io"; base: number; size: number; window: boolean }
   | { kind: "bus"; base: number; size: number }
-  | { kind: "irq"; irq: Irq }
+  | Irq
   | { kind: "dma"; channel: number };
 
 const TWO_32 = 4294967296;
@@ -287,13 +291,11 @@ function walk(b: Uint8Array, sink: Sink): void {
             if ((mask & (1 << n)) === 0) continue;
             sink.push({
               kind: "irq",
-              irq: {
-                type: "isa",
-                irq: n,
-                trigger: flags & 1 ? "edge" : "level",
-                polarity: flags & 8 ? "low" : "high",
-                shared: (flags & 0x10) !== 0,
-              },
+              type: "isa",
+              irq: n,
+              trigger: flags & 1 ? "edge" : "level",
+              polarity: flags & 8 ? "low" : "high",
+              shared: (flags & 0x10) !== 0,
             });
           }
           break;
@@ -420,13 +422,11 @@ function walk(b: Uint8Array, sink: Sink): void {
         for (let n = 0; n < count && d + 2 + n * 4 + 4 <= d + len; n++) {
           sink.push({
             kind: "irq",
-            irq: {
-              type: "gsi",
-              gsi: u32(b, d + 2 + n * 4),
-              trigger: flags & 2 ? "edge" : "level",
-              polarity: flags & 4 ? "low" : "high",
-              shared: (flags & 8) !== 0,
-            },
+            type: "gsi",
+            gsi: u32(b, d + 2 + n * 4),
+            trigger: flags & 2 ? "edge" : "level",
+            polarity: flags & 4 ? "low" : "high",
+            shared: (flags & 8) !== 0,
           });
         }
         break;
