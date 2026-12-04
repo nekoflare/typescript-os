@@ -525,29 +525,65 @@ export class Slot {
 /** Children a node finds by searching its list, before it keeps a Map of them by name. */
 const INDEX_FROM = 8;
 
+/** What few nodes have: a node makes one when it's first given any of it. */
+class NodeMore {
+  temporary = false;
+  ref: NamedRef | null = null;
+  aliasOf: Node | null = null;
+  index: Map<string, Node> | null = null;
+}
+
 /**
  * A name in the ACPI namespace. Its children are a list, in the order
  * they were made (a Map for every node that had any was most of what a
  * table's namespace took), and a Map by name too once there are many.
+ * What few nodes have is in an object of its own: a field is 8 bytes in
+ * node's V8, and a table has thousands of nodes.
  */
 export class Node {
   obj: Obj = UNINITIALIZED;
-  /** Created by a method that's running: it goes when the method returns. */
-  temporary = false;
-  /** namedRef() of it, once made. */
-  ref: NamedRef | null = null;
-  /** Alias's: what it's another name of, and what finding it finds. */
-  aliasOf: Node | null = null;
   /** Its first child and its last, and the parent's next after it. */
   first: Node | null = null;
   last: Node | null = null;
   next: Node | null = null;
-  /** The children by name, once there are more than INDEX_FROM (or children was read). */
-  private index: Map<string, Node> | null = null;
+  private more: NodeMore | null = null;
   constructor(
     readonly name: string,
     readonly parent: Node | null,
   ) {}
+
+  private extra(): NodeMore {
+    return (this.more ??= new NodeMore());
+  }
+
+  /** Created by a method that's running: it goes when the method returns. */
+  get temporary(): boolean {
+    return this.more !== null && this.more.temporary;
+  }
+  set temporary(v: boolean) {
+    if (v || this.more !== null) this.extra().temporary = v;
+  }
+
+  /** namedRef() of it, once made. */
+  get ref(): NamedRef | null {
+    return this.more === null ? null : this.more.ref;
+  }
+  set ref(r: NamedRef | null) {
+    if (r !== null || this.more !== null) this.extra().ref = r;
+  }
+
+  /** Alias's: what it's another name of, and what finding it finds. */
+  get aliasOf(): Node | null {
+    return this.more === null ? null : this.more.aliasOf;
+  }
+  set aliasOf(n: Node | null) {
+    if (n !== null || this.more !== null) this.extra().aliasOf = n;
+  }
+
+  /** The children by name, once there are more than INDEX_FROM (or children was read). */
+  private get index(): Map<string, Node> | null {
+    return this.more === null ? null : this.more.index;
+  }
 
   /** `\_SB_.PCI0.SF8_`. */
   path(): string {
@@ -564,7 +600,7 @@ export class Node {
   private indexed(): Map<string, Node> {
     const m = new Map<string, Node>();
     for (let c = this.first; c !== null; c = c.next) m.set(c.name, c);
-    this.index = m;
+    this.extra().index = m;
     return m;
   }
 
