@@ -144,6 +144,17 @@ those above unless the host handles them.
 (`test/uacpi/`, made by `node scripts/uacpi-cases.mjs`, which needs git,
 python3, iasl and acpiexec) and run as uACPI's test runner runs them.
 
+`node scripts/real-tables.mjs` runs 662 real machines' tables
+([linuxhw/ACPI](https://github.com/linuxhw/ACPI)'s acpidumps, which it
+fetches into `test/real/`) on acpi.js and on uACPI, and says where they
+differ: the namespace once it's loaded and initialised, and what each
+device's `_STA`, `_HID`, `_CID`, `_UID`, `_ADR`, `_CRS`, `_PRS`, `_PRT`
+and the like come to. It needs git and a C compiler. What the two do
+differently by design is counted apart from the rest: acpi.js loads the
+rest of a table after an error that uACPI gives the whole table up at,
+binds a name in a package when the package is made (uACPI when it's
+used), and converts operands that uACPI refuses.
+
 ## Benchmarks
 
 `npm run bench`: workloads of one kind each (arithmetic, calls, strings,

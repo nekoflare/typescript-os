@@ -159,7 +159,7 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 
 ## Hardware: ACPI, PCI, USB
 
-- [ ] acpi.js: its tests are a hand-assembled DSDT and uACPI's test cases, no real machines' tables (acpidump's) with what they should come to
+- [ ] acpi.js: real machines' tables are compared with uACPI's by hand (`node scripts/real-tables.mjs`, which downloads the dumps), not by `npm test`; on hardware that reads zero, so AML that depends on what registers, an EC or the global lock say isn't compared, nor anything but devices' identifying and resource objects
 - [ ] PCI interrupt links that firmware left disabled aren't programmed (choosing an IRQ from `_PRS`, acpi.js's `decodeResourceChoices`, and setting it with `_SRS`): a device behind one gets no IRQ
 - [ ] AML: the kernel gives acpi.js no EmbeddedControl handler (laptops' EC regions and `_Qxx` query methods), nor SMBus/IPMI/GPIO/GenericSerialBus/PCC ones (an access throws: the method fails); nor the global lock's handshake with the firmware (`acquireGlobalLock`: `\_GL` only counts)
 - [ ] AML: one thread, so Acquire always succeeds (mutexes only count), Wait on an Event that isn't signalled times out at once, and Sleep/Stall spin
