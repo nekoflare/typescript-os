@@ -2,11 +2,33 @@
 // backdoor: the pointer follows the host's without grabbing it. Its data
 // is read when the PS/2 mouse interrupts, which QEMU uses to say there's
 // some.
-import { vmwareBackdoor } from "jsos:intrinsics";
+import { asm } from "jsos:intrinsics";
 
-// The backdoor is an x86 port: elsewhere there's no vmmouse (src/arch.d.ts).
-const backdoor = (cmd: number, arg: number): number[] =>
-  __JSOS_ARCH__ === "x86_64" ? vmwareBackdoor(cmd, arg) : [0, 0, 0, 0];
+/**
+ * VMware's (and QEMU's vmport's) hypercall: an `in` from port 0x5658 with a
+ * magic number in eax, the command in ecx and its argument in ebx;
+ * [eax, ebx, ecx, edx] after it (one call: a command may consume data).
+ * Elsewhere the port reads as nothing. It's an x86 port: elsewhere there's
+ * no vmmouse.
+ */
+function backdoor(cmd: number, arg: number): number[] {
+  if (__JSOS_ARCH__ !== "x86_64") return [0, 0, 0, 0];
+  const { a, b, c, d } = asm.volatile("inl %%dx, %%eax", {
+    out: {
+      a: ["=a", "u32"],
+      b: ["=b", "u32"],
+      c: ["=c", "u32"],
+      d: ["=d", "u32"],
+    },
+    in: {
+      magic: ["a", "u32", MAGIC],
+      arg: ["b", "u32", arg],
+      cmd: ["c", "u32", cmd],
+      port: ["d", "u32", 0x5658],
+    },
+  });
+  return [a, b, c, d];
+}
 
 const MAGIC = 0x564d5868;
 const GETVERSION = 10;

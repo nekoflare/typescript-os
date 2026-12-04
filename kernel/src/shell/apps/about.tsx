@@ -42,8 +42,8 @@ export function About(_props: AppProps) {
         native {ARCH_NAME}. There is no interpreter and no JIT compiler:{" "}
         <Text style={{ color: theme.accent }}>tsc</Text> makes JavaScript,
         esbuild bundles it with React,{" "}
-        <Text style={{ color: theme.accent }}>jsosc</Text> compiles it to LLVM
-        IR, and clang does the rest.
+        <Text style={{ color: theme.accent }}>jsosc</Text> compiles it to C, and
+        clang does the rest.
       </Text>
       <Text>
         The desktop is React {reactVersion}, unmodified from npm, rendered onto

@@ -1,5 +1,5 @@
-// Async functions, the runtime's half: jsosc compiles them to LLVM
-// switched-resume coroutines (compiler/src/codegen.rs, "async functions").
+// Async functions, the runtime's half: jsosc compiles them to coroutines
+// (compiler/src/codegen.ts, "async functions").
 // Freestanding.
 //
 // A coroutine's frame (coro.h) is a JSOS_CELL_FRAME cell, which the
@@ -23,8 +23,8 @@ enum { H_PROMISE = CORO_H0, H_VALUE = CORO_H1, H_REJECTED = CORO_H2 };
 #define header coro_header
 #define cell_of coro_cell
 
-// The frame for a coroutine (async function or generator) whose LLVM frame
-// needs `size` bytes (llvm.coro.size).
+// The frame for a coroutine (async function or generator) whose compiled
+// frame needs `size` bytes.
 void *jsos_coro_alloc(uint64_t size) {
   if (size > UINT32_MAX - CORO_HEADER) jsos_trap("coroutine frame too large");
   return coro_handle(jsos_gc_alloc(JSOS_CELL_FRAME, (uint32_t)(CORO_HEADER + size)));

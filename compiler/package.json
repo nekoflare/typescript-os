@@ -1,0 +1,14 @@
+{
+  "name": "jsosc",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "bin": { "jsosc": "src/main.ts" },
+  "dependencies": {
+    "oxc-parser": "^0.161.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.0.0",
+    "typescript": "^7.0.2"
+  }
+}

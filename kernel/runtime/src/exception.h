@@ -8,9 +8,8 @@
 
 // A registered exception handler: the callee-saved registers, stack pointer
 // and resume address of a jsos_setjmp, and the handler registered before it.
-// Compiled `try` blocks keep one on their stack frame: the compiler lays it
-// out too, as JSOS_HANDLER_REGS words and then `prev` (Arch::handler_regs in
-// compiler/src/arch.rs, which jsosc's --arch picks; keep them in sync).
+// Compiled `try` blocks keep one in their frame (on the stack, or a
+// coroutine's on the heap).
 #if defined(__x86_64__)
 #define JSOS_HANDLER_REGS 8  // rbx, rbp, r12-r15, rsp, rip
 #elif defined(__aarch64__)
@@ -20,7 +19,7 @@
 #elif defined(__loongarch__) && __loongarch_grlen == 64
 #define JSOS_HANDLER_REGS 20  // s0-s8, fp, ra, sp, fs0-fs7
 #else
-#error "jsos_handler: the registers jsos_setjmp saves on this architecture (and Arch in compiler/src/arch.rs)"
+#error "jsos_handler: the registers jsos_setjmp saves on this architecture"
 #endif
 typedef struct jsos_handler {
   uint64_t regs[JSOS_HANDLER_REGS];

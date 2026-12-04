@@ -12,7 +12,7 @@
 //                      addresses work too
 //   0xFFFA, 0xFFFB, 0xFFFD..0xFFFF  reserved (int32, ... later)
 //
-// Keep in sync with compiler/src/value.rs.
+// Keep in sync with compiler/src/value.ts.
 #ifndef JSOS_VALUE_H
 #define JSOS_VALUE_H
 

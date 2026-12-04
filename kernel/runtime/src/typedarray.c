@@ -9,7 +9,7 @@
 // element (TA_DATA: buffers never move, the GC doesn't move cells), its
 // kind (TA_KIND, jsos_ta_kind) and its byte offset; its length in elements
 // is OBJ_LENGTH, where arrays keep theirs, so compiled code reads both the
-// same way (compiler/src/fastpath.rs reads and writes elements inline).
+// same way (compiled.h reads and writes elements inline).
 //
 // Typed arrays are integer-indexed exotic objects: object.c sends their
 // index keys here (jsos_ta_get/jsos_ta_put). A DataView is a view too: its

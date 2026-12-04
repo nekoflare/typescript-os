@@ -8,7 +8,7 @@
 // A BigInt is a JSOS_CELL_BIGINT cell (never changed once made) of `count`
 // bytes: this header, then `len` 32-bit limbs of the magnitude, least
 // significant first, the top one non-zero (0n has none and is never
-// negative). Keep in sync with compiler/src/value.rs, which emits literals.
+// negative). Keep in sync with compiler/src/cbuild.ts, which emits literals.
 typedef struct {
   uint32_t neg;
   uint32_t len;

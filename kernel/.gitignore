@@ -11,3 +11,5 @@
 /tests/obj-*
 # Segoe UI, copied from a Windows installation (GNUmakefile): not ours to commit.
 /fonts/windows/
+# hot.py and kprof.py import jsnames.py.
+/tools/__pycache__/

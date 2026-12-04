@@ -1003,7 +1003,7 @@ void jsos_set(jsval o, jsval key, jsval v) {
 
 // ---------------------------------------------------------------- inline caches
 
-// What compiled code remembers at an `o.name` site (codegen.rs makes it
+// What compiled code remembers at an `o.name` site (expr.ts makes it
 // thread-local, a root, so the shapes and object it holds stay alive):
 // where the property was for one shape of receiver. Compiled code checks
 // IC_SHAPE itself; the runtime the prototype case.
@@ -1220,7 +1220,7 @@ jsval jsos_object_literal(jsos_cell *const *keys, const jsval *vals, uint64_t n,
   return o;
 }
 
-// o[k] with a key that isn't an index of an array or typed array (fastpath.rs).
+// o[k] with a key that isn't an index of an array or typed array (compiled.h).
 jsval jsos_get_keyed(jsval o, jsval k) {
   jsval v;
   if (js_is_object(o) && js_is_string(k) && quick_get(o, stored_key(k), k, 1, &v)) return v;

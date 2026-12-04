@@ -56,7 +56,7 @@ enum {
   IT_INDEX,               // iterators: raw position
   IT_KIND,                // iterators: raw JSOS_ITER_*
   IT_SLOTS,
-  // Typed arrays (typedarray.c). Keep in sync with compiler/src/fastpath.rs.
+  // Typed arrays (typedarray.c), which compiled code reads too (compiled.h).
   TA_BUFFER = OBJ_SLOTS,  // the ArrayBuffer
   TA_DATA,                // raw: pointer to element 0 (inside the buffer's BYTES cell)
   TA_KIND,                // raw: jsos_ta_kind
@@ -66,7 +66,7 @@ enum {
   DATE_SLOTS,
 };
 
-// Element types of typed arrays. Keep in sync with compiler/src/fastpath.rs.
+// Element types of typed arrays, which compiled code reads too (compiled.h).
 enum jsos_ta_kind {
   JSOS_TA_INT8,
   JSOS_TA_UINT8,
@@ -280,8 +280,7 @@ _Noreturn void jsos_throw_with(const char *before, jsval v, const char *after);
 typedef jsval (*jsos_code)(jsval callee, jsval self, uint64_t argc, const jsval *argv);
 
 // Static description of a function, emitted by the compiler (one per
-// function in the source) or by the runtime for natives. Keep in sync with
-// FN_DESC_TYPE in compiler/src/codegen.rs.
+// function in the source) or by the runtime for natives.
 typedef struct jsos_fn_desc {
   jsos_code call;
   jsos_code construct;     // natives that are constructors (Map), else 0

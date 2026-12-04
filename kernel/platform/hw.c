@@ -3,8 +3,9 @@
 // map, mapping what isn't mapped yet: device memory, ACPI tables), DMA
 // memory, where the ACPI RSDP and the device tree are, and interrupts as the
 // entry recorded them. Everything above that (parsing tables, enumerating
-// buses, programming controllers) is TypeScript. The architecture's own
-// intrinsics (x86-64's port I/O, MSRs, CPUID) are in platform/ARCH/hw.c.
+// buses, programming controllers) is TypeScript, and so are the
+// instructions drivers take (port I/O, MSRs, CPUID, barriers), as inline
+// asm (kernel/src/hw/io.ts, dma.ts).
 //
 // Addresses and values are numbers: physical addresses fit in a double, and
 // 64-bit registers are read and written as 32-bit halves (no BigInt yet).
@@ -115,16 +116,6 @@ jsval jsos_intrinsic_dmaAlloc(jsval vbytes, jsval vbelow, jsval vshared) {
   return o;
 }
 
-// dmaBarrier(): what was written to DMA memory before it is written (seen
-// by the device, and so by its registers) before what comes after, and what
-// is read after it is read again from memory. Compiled code reads typed
-// arrays inline, so without it a spin loop on a status the device writes
-// may read it once.
-jsval jsos_intrinsic_dmaBarrier(void) {
-  jsos_memory_barrier();
-  return JS_UNDEFINED;
-}
-
 // ---------------------------------------------------------------- ACPI
 
 // acpiRsdp(): the RSDP's physical address, or 0 if the firmware has none.
@@ -223,8 +214,6 @@ jsval jsos_intrinsic_profileDump(void) {
 }
 
 // halt(): stops the CPU for good (interrupts off).
-jsval jsos_intrinsic_halt(void) { jsos_halt(); }
-
 void jsos_hw_init(uint64_t hhdm_offset) {
   hhdm = hhdm_offset;
   jsos_arch_hw_init();

@@ -38,6 +38,9 @@ import threading
 import time
 import urllib.parse
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from jsnames import js_name  # noqa: E402
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 BUCKET_NS = 20_000_000          # timeline resolution: 20 ms
 COARSE = 50                     # fine buckets per coarse (1 s) rollup
@@ -123,9 +126,10 @@ class Symbols:
 
     def _debug_names(self, elf):
         """Names and places from the debug information, where it has them:
-        jsosc -g names a function as its source does (Mixer.fill rather
-        than js.fill.90.llvm.123) and says where it is (src/aud/mixer.ts:339).
-        The symbol's own name is kept as "sym"."""
+        it names a function by its C name, which jsnames.py reads as the
+        source has it (Mixer.fill rather than js_ZMixer_002efill_Z90), and
+        jsosc -g says where it is (src/aud/mixer.ts:339). The symbol's own
+        name is kept as "sym"."""
         entries = [e for e in self.info if "addr" in e]
         try:
             out = subprocess.run(
@@ -140,7 +144,7 @@ class Symbols:
         for i, e in enumerate(entries):
             if 3 * i + 1 >= len(lines):
                 break
-            fn, loc = lines[3 * i], lines[3 * i + 1]
+            fn, loc = js_name(lines[3 * i]), lines[3 * i + 1]
             src = self.source_place(loc)
             if src:
                 e["src"] = src

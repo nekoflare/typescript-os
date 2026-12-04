@@ -53,7 +53,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 T262 = os.path.join(REPO, "build", "test262")
 RUNTIME = os.path.join(REPO, "build", "test262-runtime")
 LIB = os.path.join(RUNTIME, "libjsos.a")
-JSOSC = os.path.join(REPO, "compiler", "target", "debug", "jsosc")
+JSOSC = ["node", os.path.join(REPO, "compiler", "src", "main.ts")]
 KNOWN = os.path.join(REPO, "tests", "test262.known")
 
 
@@ -75,7 +75,6 @@ def fetch(paths):
 
 
 def build():
-    subprocess.run(["cargo", "build", "-q", "--manifest-path", os.path.join(REPO, "compiler", "Cargo.toml")], check=True)
     objs = []
     src = os.path.join(REPO, "kernel", "runtime", "src")
     os.makedirs(RUNTIME, exist_ok=True)
@@ -133,10 +132,10 @@ def run(path):
     parts += [harness(i) for i in m["includes"]]
     parts += [src, "runMicrotasks(); takeUnhandledRejections();"]
     with tempfile.TemporaryDirectory() as d:
-        js, ll, exe = (os.path.join(d, n) for n in ("t.js", "t.ll", "t"))
+        js, cfile, exe = (os.path.join(d, n) for n in ("t.js", "t.c", "t"))
         with open(js, "w") as f:
             f.write("\n".join(parts))
-        c = subprocess.run([JSOSC, "--arch", "x86_64", js, "-o", ll], capture_output=True, text=True)
+        c = subprocess.run([*JSOSC, "--arch", "x86_64", js, "-o", cfile], capture_output=True, text=True)
         if m["negative"] and m["negative"][0] in ("parse", "resolution"):
             # An early error: jsosc (oxc) must refuse it.
             if c.returncode != 0:
@@ -145,7 +144,8 @@ def run(path):
         if c.returncode != 0:
             err = (c.stderr.strip().splitlines() or ["?"])[0]
             return rel, "FAIL", "jsosc: " + re.sub(r"^.*?error: ", "", err)
-        c = subprocess.run(["clang", "-O0", "-Wno-override-module", ll, LIB, "-lm", "-o", exe], capture_output=True, text=True)
+        c = subprocess.run(["clang", "-O0", "-march=x86-64", "-I", os.path.join(REPO, "kernel", "runtime", "src"), cfile, LIB, "-lm", "-o", exe],
+                           capture_output=True, text=True)
         if c.returncode != 0:
             return rel, "FAIL", "link: " + c.stderr.strip()[:200]
         try:

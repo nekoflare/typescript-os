@@ -35,6 +35,9 @@
 #include "bootinfo.h"
 #include "cpu.h"
 #include "hw.h"
+#ifdef __x86_64__
+#include "x86_64/io.h"
+#endif
 
 
 static uint8_t *screen;  // 0 if there is no usable framebuffer
@@ -671,9 +674,6 @@ static struct {
 } kicks[PANIC_KICKS];
 static int kick_count;
 
-#ifdef __x86_64__
-jsval jsos_intrinsic_portWrite(jsval vport, jsval vwidth, jsval vvalue);
-#endif
 
 // fbPanicKick(avail, size, head, notify, how, value): when it panics, chain
 // `head` is put in the available ring at physical `avail` of a split
@@ -711,7 +711,7 @@ static void panic_kicks(void) {
     if (kicks[i].how == 0) *(volatile uint16_t *)at = (uint16_t)kicks[i].value;
     else if (kicks[i].how == 1) *(volatile uint32_t *)at = kicks[i].value;
 #ifdef __x86_64__
-    else jsos_intrinsic_portWrite(js_from_double((double)kicks[i].notify), js_from_double(16), js_from_double(kicks[i].value));
+    else outw((uint16_t)kicks[i].notify, (uint16_t)kicks[i].value);
 #endif
   }
 }

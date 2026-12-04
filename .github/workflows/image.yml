@@ -24,8 +24,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # LLVM from apt.llvm.org: Ubuntu's (18) finds the IR jsosc writes a
-      # broken module.
+      # LLVM from apt.llvm.org, a recent one, as the build is made with
+      # (Ubuntu's is 18).
       - name: Install the build's tools
         env:
           LLVM: 22
@@ -40,25 +40,17 @@ jobs:
           echo "/usr/lib/llvm-$LLVM/bin" >> "$GITHUB_PATH"
           "/usr/lib/llvm-$LLVM/bin/clang" --version
 
+      # node runs jsosc from its TypeScript.
       - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
           cache: npm
-          cache-dependency-path: kernel/package-lock.json
+          cache-dependency-path: |
+            kernel/package-lock.json
+            compiler/package-lock.json
 
       # Restored and saved apart, so that what a failed build made is kept
       # too: Limine's package above all, which takes Jinx minutes.
-      - name: Restore jsosc
-        id: jsosc
-        uses: actions/cache/restore@v6
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            compiler/target
-          key: jsosc-${{ hashFiles('compiler/Cargo.lock') }}-${{ hashFiles('compiler/src/**') }}
-          restore-keys: jsosc-${{ hashFiles('compiler/Cargo.lock') }}-
-
       # Limine is the ports' host package, which Jinx builds (in a Debian
       # image it downloads) only when there's no package of the recipes'
       # version: kernel/tools/limine.sh.
@@ -76,6 +68,10 @@ jobs:
 
       - name: Install the kernel's npm packages
         working-directory: kernel
+        run: npm ci
+
+      - name: Install jsosc's npm packages
+        working-directory: compiler
         run: npm ci
 
       # Into a file, not the job's log: node makes the pipe that is the log
@@ -112,16 +108,6 @@ jobs:
           for f in why-*; do
             echo "::error title=make failed ($f)::$(sed -e 's/%/%25/g' -e 's/\r/%0D/g' "$f" | awk '{ printf "%s%%0A", $0 }')"
           done
-
-      - name: Save jsosc
-        if: always() && steps.jsosc.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            compiler/target
-          key: ${{ steps.jsosc.outputs.cache-primary-key }}
 
       - name: Save Limine
         if: always() && steps.limine.outputs.cache-hit != 'true' && hashFiles('ports/build-x86_64/host-pkgs/limine-*.xbps') != ''

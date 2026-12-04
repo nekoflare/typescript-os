@@ -1,0 +1,169 @@
+#!/usr/bin/env node
+// jsosc: an ahead-of-time compiler from JavaScript to C.
+//
+// Usage: jsosc [--arch x86_64|aarch64|riscv64|loongarch64] [-g] [--hot FILE]
+//              [--module-id ID [--entry] [--interface FILE] [-MF FILE]]
+//              <input.js> [-o <output.c>]
+//
+// With `--module-id`, the input is one module of a program of several (ES
+// modules importing each other by relative paths, IDs being their paths
+// without `.js`, so the input is ROOT/ID.js); `--entry` marks the one the
+// program starts with. `--interface` writes the module's interface
+// (interface.ts), only if it changed; `-MF` a make depfile: the output
+// depends on ROOT/DEP.jsi, the interface of each module it imports. `-g`
+// gives the C `#line`s of the sources `<input.js>.map` names if there is
+// one (the TypeScript), else of the input.
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { lineCol, parse } from "./ast.ts";
+import { ARCHS, type Arch, archFromName } from "./arch.ts";
+import { CompileError, Compiler } from "./codegen.ts";
+import { Locator, parseSourceMap } from "./debug.ts";
+import { toText } from "./interface.ts";
+import "./stmt.ts";
+import "./expr.ts";
+import "./asm.ts";
+import "./numeric.ts";
+import "./typed.ts";
+import "./inline.ts";
+import "./purity.ts";
+
+const USAGE =
+  "usage: jsosc [--arch x86_64|aarch64|riscv64|loongarch64] [-g] [--hot FILE] [--module-id ID [--entry] [--interface FILE] [-MF FILE]] <input.js> [-o <output.c>]";
+
+function fail(message: string, code = 1): never {
+  process.stderr.write(message + "\n");
+  process.exit(code);
+}
+
+function main(argv: string[]): void {
+  const args = [...argv];
+  const take = (flag: string): string | null => {
+    const i = args.indexOf(flag);
+    if (i < 0) return null;
+    if (i + 1 >= args.length) fail(USAGE, 2);
+    const v = args[i + 1];
+    args.splice(i, 2);
+    return v;
+  };
+  const flag = (f: string): boolean => {
+    const i = args.indexOf(f);
+    if (i < 0) return false;
+    args.splice(i, 1);
+    return true;
+  };
+  let arch: Arch = "x86_64";
+  const archName = take("--arch");
+  if (archName !== null) {
+    const a = archFromName(archName);
+    if (!a) fail(`jsosc: unknown architecture \`${archName}\` (known: ${ARCHS.join(", ")})`, 2);
+    arch = a;
+  }
+  const moduleId = take("--module-id");
+  const interfaceFile = take("--interface");
+  const depfile = take("-MF");
+  const hotFile = take("--hot");
+  const output = take("-o");
+  const debug = flag("-g");
+  const entry = flag("--entry");
+  if (moduleId === null && (entry || interfaceFile !== null || depfile !== null)) fail("jsosc: --entry, --interface and -MF need --module-id", 2);
+  if (args.length !== 1 || args[0].startsWith("-")) fail(USAGE, 2);
+  const input = args[0];
+
+  let source: string;
+  try {
+    source = fs.readFileSync(input, "utf8");
+  } catch (e) {
+    fail(`jsosc: cannot read ${input}: ${(e as Error).message}`);
+  }
+
+  // The parser's errors, early errors included (redeclarations, labels,
+  // `break` targets, ...).
+  const parsed = parse(input, source);
+  if (parsed.errors.length) {
+    let out = "";
+    for (const d of parsed.errors) {
+      if (d.at === null) out += `${input}: error: ${d.message}\n`;
+      else {
+        const [line, col] = lineCol(source, d.at);
+        out += `${input}:${line}:${col}: error: ${d.message}\n`;
+      }
+    }
+    fail(out.trimEnd());
+  }
+
+  const compiler = new Compiler(source, parsed.program, arch);
+  let root = ".";
+  if (moduleId !== null) {
+    if (!input.endsWith(`${moduleId}.js`)) fail(`jsosc: module ${moduleId} must be in ROOT/${moduleId}.js (got ${input})`, 2);
+    const r = input.slice(0, input.length - `${moduleId}.js`.length);
+    root = r === "" ? "." : r;
+    compiler.asModule(moduleId, entry, root);
+  }
+  // Where the input's offsets came from (its source map's sources, if it
+  // has one), for `#line`s and for --hot's names.
+  const locate = (): [string[], Locator] => {
+    const abs = path.resolve(input);
+    const dir = path.dirname(abs);
+    const files = [abs];
+    const mapPath = `${input}.map`;
+    let text: string | null = null;
+    try {
+      text = fs.readFileSync(mapPath, "utf8");
+    } catch {
+      text = null;
+    }
+    if (text === null) return [files, Locator.plain(source)];
+    let map;
+    try {
+      map = parseSourceMap(text);
+    } catch (e) {
+      fail(`jsosc: ${mapPath}: ${(e as Error).message}`);
+    }
+    const sourceRoot = map.sourceRoot || dir;
+    for (const s of map.sources) files.push(path.resolve(sourceRoot, s));
+    return [files, Locator.mapped(source, map, map.sources.map((_, i) => i + 1))];
+  };
+  if (debug || hotFile !== null) {
+    const [files, locator] = locate();
+    if (debug) compiler.withDebug(locator, files);
+    if (hotFile !== null) {
+      let list: string;
+      try {
+        list = fs.readFileSync(hotFile, "utf8");
+      } catch (e) {
+        fail(`jsosc: cannot read ${hotFile}: ${(e as Error).message}`);
+      }
+      compiler.withHot(list, files, locator);
+    }
+  }
+
+  let compiled;
+  try {
+    compiled = compiler.compile();
+  } catch (e) {
+    if (!(e instanceof CompileError)) throw e;
+    const [line, col] = lineCol(source, e.at);
+    fail(`${input}:${line}:${col}: error: ${e.message}`);
+  }
+
+  if (interfaceFile !== null) {
+    const text = toText(compiled.interface);
+    let old: string | null = null;
+    try {
+      old = fs.readFileSync(interfaceFile, "utf8");
+    } catch {
+      old = null;
+    }
+    if (old !== text) fs.writeFileSync(interfaceFile, text);
+  }
+  if (depfile !== null) {
+    const target = output ?? "-";
+    const deps = compiled.deps.map((d) => path.join(root, `${d}.jsi`));
+    fs.writeFileSync(depfile, `${target}: ${deps.join(" ")}\n`);
+  }
+  if (output !== null) fs.writeFileSync(output, compiled.c);
+  else process.stdout.write(compiled.c);
+}
+
+main(process.argv.slice(2));

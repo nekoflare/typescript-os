@@ -31,7 +31,7 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 - [ ] Wrapper objects (`new String`, `Object(1)`) trap; `this` of primitive methods is the primitive
 - [ ] Symbol wrapper objects (`Object(sym)`)
 - [ ] BigInt: no wrapper objects (`Object(1n)`); multiplication is schoolbook and division Knuth's (no Karatsuba, no fast paths for small values: every result is a heap cell)
-- [ ] BigInt in typed code (numeric.rs): `a - b` is a number only when an operand is known not to be a BigInt (a number, or a typed array element), so arithmetic on two unknown values (`o.x * o.y`) is boxed and generic now, and a numeric `let` needs a known operand. A mixed operation's TypeError comes before the other operand's ToPrimitive in typed code (the spec converts both first)
+- [ ] BigInt in typed code (numeric.ts): `a - b` is a number only when an operand is known not to be a BigInt (a number, or a typed array element), so arithmetic on two unknown values (`o.x * o.y`) is boxed and generic now, and a numeric `let` needs a known operand. A mixed operation's TypeError comes before the other operand's ToPrimitive in typed code (the spec converts both first)
 - [ ] Date: no time zones: local time is UTC (getTimezoneOffset() is 0), and the RTC is taken as UTC, but `make run` starts QEMU with `-rtc base=localtime`, so there Date's UTC is really local time. No `Intl` (toLocale*String ignore their arguments); legacy parsing accepts less than V8's; `getYear` but no `setYear`; no NTP (an RTC that's wrong stays wrong)
 - [ ] RegExp: `\p{...}` property escapes trap; `v`-flag set operations and nested classes trap; modifiers `(?i:...)` trap; duplicate named groups (in different alternatives) are a SyntaxError; `RegExp.escape`, `compile`, the legacy `RegExp.$1`
 - [ ] RegExp case-insensitive matching only knows ASCII, Latin-1, Latin Extended-A, Greek and Cyrillic (no simple case folding tables; `kernel/runtime/src/casemap.h` has the case mappings, which `/i` without `u` could use)
@@ -81,15 +81,15 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 - [ ] Pixel loops that still don't vectorise: shadowRows and roundRectRows (ToInt32's out-of-range branch can't be if-converted, and nothing proves those values are in range: there's no floating range analysis), and anything with `continue` or big per-pixel branches
 - [ ] Optimisations: parameters (other than views), `var`s, captured variables and function results are boxed, so a value read from a typed array into a `const` is boxed unless written `a[i] >>> 0`/`| 0`; calls that aren't inlined go through argv arrays; only counted loops whose accesses are unchecked can be vectorised
 - [ ] The interpreter under jsosc: `switch` on integers, 32-bit element reads and views of typed arrays could compile to better code (codegen)
-- [ ] Modules: react-reconciler is ~38% of the kernel's code in one module, so it bounds a full build; jsosc could spread a big module's functions over several .ll files
+- [ ] Modules: react-reconciler is ~38% of the kernel's code in one module, so it bounds a full build; jsosc could spread a big module's functions over several .c files
 - [ ] Modules: esbuild calls code splitting a work in progress, with a known issue where split builds can evaluate modules in a different order (the boot log is the same as with one bundle)
-- [ ] main.o's ThinLTO codegen gets the CPU and code model through `-mllvm` (`THINLTO_FLAGS` in kernel/GNUmakefile), not from clang's flags, so a flag in CFLAGS that affects codegen doesn't reach it. Maybe jsosc should emit `target-cpu`/`target-features` attributes and the code model module flag itself
-- [ ] kernel/tests/usbtest.mjs runs on real time, ten times fast, so a timeout in the code under test is a few ms of the host's: under load (cargo test runs everything at once) a check can fail now and then. It needs a virtual clock
+- [ ] main.o's ThinLTO codegen gets the CPU and code model through `-mllvm` (`THINLTO_FLAGS` in kernel/GNUmakefile), not from clang's flags, so a flag in CFLAGS that affects codegen doesn't reach it.
+- [ ] kernel/tests/usbtest.mjs runs on real time, ten times fast, so a timeout in the code under test is a few ms of the host's: under load (compiler/tests/run.ts runs everything at once) a check can fail now and then. It needs a virtual clock
 - [ ] `kernel/tests/session.expected` has the bytes each npm package leaves in the bundle (`npm ls`), which move when esbuild renames a package's identifiers to dodge new top-level names in the kernel's own code
 
 ## Runtime
 
-- [ ] Conservative-scan risk: LLVM could keep a pointer only in a form that is neither boxed nor inside the cell (e.g. one before the start after loop strength reduction). JSC lives with this; revisit if it ever bites
+- [ ] Conservative-scan risk: the C compiler could keep a pointer only in a form that is neither boxed nor inside the cell (e.g. one before the start after loop strength reduction). JSC lives with this; revisit if it ever bites
 - [ ] Full collections sweep the whole heap eagerly (minor ones only the blocks allocated from); lazy sweeping per block if their pauses matter
 - [ ] What still allocates most (MiB per ~1 s session): React's own objects (fibers, props, `jsxProd`; ~100), new window surfaces (~35, one per window opened), objects turned into dictionaries by `delete` (~14), `Object.assign`/`Object.keys` key arrays (~15), the chess AI (~25)
 - [ ] GC cost: marking ~2 ms per collection over ~7 MiB live, and the 2x trigger means one collection per ~7 MiB allocated. Cheaper options before going incremental: a bigger heap-growth factor, allocating less (the session allocates ~200 MiB/s), or a faster mark loop (prefetching, skipping the conservative 48-bit retry for words that can't be pointers)
@@ -107,10 +107,10 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 - [ ] `toString(radix)` of non-integers (traps), `toPrecision`/`toExponential`
 - [ ] `print` writes ToString(v), so `print(-0)` gives `0` and `print([1, 2])` gives `1,2` where node's `console.log` gives `-0` and `[ 1, 2 ]`
 - [ ] V8 returns the correctly rounded square root for `x ** 0.5` where Arm pow is 1 ulp off (e.g. `(1 - 2**-53) ** 0.5`); special-case `y == 0.5` with sqrt if exact V8 agreement matters
-- [ ] Link the runtime as LLVM bitcode so operators can be inlined
+- [ ] Build the runtime with ThinLTO too, so its operators can be inlined into compiled code
 - [ ] Built-in method calls (`[].push`) hit a prototype inline cache, but through a C call (see Inline caches)
 - [ ] A class with more than 64 methods gets a dictionary prototype (MAX_SHAPED), so every method call on it misses the caches and hashes its way through `jsos_get` (the AML interpreter hit this at 68 methods: about a third of its time). Prototypes could be allowed more, or classes' prototypes kept shaped
-- [ ] A typed array's `.length` (and other prototype getters) takes the generic `jsos_get` path on every read, where compiled code can't prove the view (typed.rs); a fast path in `jsos_get_ic` for typed arrays' and arrays' length would help any byte-parsing code
+- [ ] A typed array's `.length` (and other prototype getters) takes the generic `jsos_get` path on every read, where compiled code can't prove the view (typed.ts); a fast path in `jsos_get_ic` for typed arrays' and arrays' length would help any byte-parsing code
 - [ ] Constructing a derived class goes through `jsos_super_construct`/`jsos_super_bind`/`jsos_derived_return`, several times the cost of a base class (the AML objects stopped extending `Obj` for it)
 - [ ] Thread-local accesses take two instructions: with the kernel's `*-none-elf` triple LLVM won't fold `mov %fs:0` plus an offset into one `%fs:` access (`make perf` is 3-8% slower for it)
 

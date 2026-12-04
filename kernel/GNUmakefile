@@ -4,9 +4,9 @@
 # images Limine boots the kernels from, and boots them.
 #
 # The kernel: TypeScript --tsc--> JS --esbuild--> the kernel's modules and the
-# npm packages they import, a JS file each --jsosc--> LLVM IR each --Clang,
-# ThinLTO--> one object, linked with the C (the runtime, runtime/src, and the
-# platform layer, platform/) into an ELF Limine boots.
+# npm packages they import, a JS file each --jsosc--> C each --Clang,
+# ThinLTO--> one object, linked with the other C (the runtime, runtime/src,
+# and the platform layer, platform/) into an ELF Limine boots.
 #
 #   make           the kernel, bin-$(ARCH)/jsos (its debug information in
 #                  bin-$(ARCH)/jsos.debug, which it names)
@@ -28,7 +28,8 @@
 # riscv64 doesn't build yet (the platform layer's #errors say what it needs).
 #
 # Needs Clang, LLD and LLVM's binary utilities, node and `npm install` here
-# (tsc, esbuild), cargo (jsosc), and what ./get-deps fetches.
+# (tsc, esbuild) and in ../compiler (jsosc's parser), and what ./get-deps
+# fetches.
 
 # Nuke built-in rules.
 .SUFFIXES:
@@ -58,8 +59,8 @@ ifneq ($(filter-out distclean,$(or $(value MAKECMDGOALS),all)),)
     endif
 endif
 
-# User controllable toolchain and toolchain prefix. Only Clang compiles the
-# LLVM IR that jsosc writes, so the default is LLVM's.
+# User controllable toolchain and toolchain prefix. The modules are linked
+# with ThinLTO, which takes Clang and LLD, so the default is LLVM's.
 TOOLCHAIN := llvm
 TOOLCHAIN_PREFIX :=
 ifneq ($(TOOLCHAIN),)
@@ -97,17 +98,17 @@ CPPFLAGS :=
 # User controllable linker flags. We set none by default.
 LDFLAGS :=
 
-# User controllable jsosc, and the command that builds it (cargo knows when
-# it is out of date). `cargo test` (compiler/tests/all/main.rs) gives its own,
-# and a command that does nothing.
-JSOSC := ../compiler/target/debug/jsosc
-BUILD_JSOSC := cargo build --quiet --manifest-path ../compiler/Cargo.toml
+# User controllable jsosc, which node runs from its TypeScript, and what the
+# C it writes depends on of it (its sources, the parser `npm install` put in
+# ../compiler/node_modules).
+JSOSC := node $(abspath ../compiler/src/main.ts)
+override JSOSC_DEPS := $(wildcard ../compiler/src/*.ts) ../compiler/package-lock.json
 
-# User controllable jsosc flag for debug information for the JavaScript too
-# (compiler/src/debug.rs): each function named as in the source
-# (`Mixer.fill`) and its lines, the TypeScript's through the modules' source
-# maps (tools/modules.mjs), for kprof, objdump -S and llvm-symbolizer, in
-# jsos.debug. Empty for none.
+# User controllable jsosc flag for debug information for the JavaScript too:
+# the C's `#line`s are the TypeScript's, through the modules' source maps
+# (tools/modules.mjs), and each function's C name is its name in the source
+# (`Mixer.fill`, compiler/src/cbuild.ts's mangle), for kprof, objdump -S and
+# llvm-symbolizer, in jsos.debug. Empty for none.
 JSOSC_DEBUG := -g
 
 # User controllable directory of a Windows installation's fonts: Segoe UI,
@@ -144,17 +145,21 @@ ifneq ($(BUILD_GOALS),)
     endif
     override TCH_ARCH := $(ARCH)
     override TCH_CLANG_TARGET := $(ARCH)-unknown-none-elf
-    # The oldest versions that the build works with: jsosc's IR has the
-    # memory() attribute, which LLVM 16 introduced, and LLD links it.
+    # The oldest versions that the build works with: jsosc's C uses
+    # __builtin_elementwise_sqrt, which Clang 16 introduced, and LLD links
+    # what Clang 16 makes.
     override TCH_MIN_CLANG := 16
     override TCH_MIN_LLD := 16
     override TCH_TOOLS := $(TOOLS)
     $(foreach t,$(TOOLS),$(eval override TCH_MIN_LLVM_$(t) := 16))
     override TCH_CROSS_HINT := use TOOLCHAIN=llvm
     include gmake-toolchain-helper/init.mk
-    # Only Clang compiles LLVM IR, and only LLD links it with ThinLTO.
+    # Only Clang makes ThinLTO's bitcode, and only LLD links it.
     ifneq ($(TCH_CC_IS_CLANG),1)
-        $(error The compiler $(CC) is not Clang, which compiles the LLVM IR jsosc writes: use TOOLCHAIN=llvm)
+        $(error The compiler $(CC) is not Clang, which compiles the modules for ThinLTO: use TOOLCHAIN=llvm)
+    endif
+    ifeq ($(wildcard ../compiler/node_modules/oxc-parser),)
+        $(error Please run `npm install` in ../compiler first (jsosc's parser))
     endif
     ifeq ($(findstring LLD,$(shell LC_ALL=C $(LD) --version 2>/dev/null </dev/null | head -n 1)),)
         $(error The linker $(LD) is not LLD, which links the modules with ThinLTO: use TOOLCHAIN=llvm)
@@ -214,8 +219,8 @@ override LDFLAGS += \
 # Architecture specific internal flags, and the macro that compilers define
 # for the architecture, which the toolchain helper checks for, with those of
 # the flags that pick it. THINLTO_ARCH gives ThinLTO's code generation, which
-# sees none of the compiler's flags, the CPU and the code model (jsosc's
-# functions carry noredzone and the frame pointer themselves).
+# sees none of the compiler's flags, the CPU and the code model (the
+# functions carry no red zone and the frame pointer themselves).
 ifeq ($(ARCH),x86_64)
     # The kernel is linked in the top 2 GiB (Limine's higher half): the
     # kernel code model. No red zone: interrupts land on the kernel's stack.
@@ -403,7 +408,7 @@ ifneq ($(BUILD_GOALS),)
     include gmake-toolchain-helper/records.mk
 endif
 
-# Keep the intermediate files of the pattern rules (.ll, .ll.o, ...).
+# Keep the intermediate files of the pattern rules (mods/ID.c, ...).
 .SECONDARY:
 
 .PHONY: FORCE
@@ -424,9 +429,6 @@ override JS := obj-js
 $(JS)/main.js: $(shell find src -name '*.ts' -o -name '*.tsx') tsconfig.json $(PACKAGES_BUILT)
 	rm -rf $(JS)
 	node_modules/.bin/tsc -p . --outDir $(JS)
-
-$(JSOSC): FORCE
-	$(BUILD_JSOSC)
 
 # esbuild resolves the imports, npm packages included, for jsosc, which
 # sees only ES modules importing each other by relative paths (the options
@@ -455,9 +457,11 @@ obj-$(ARCH)/packages.json: obj-$(ARCH)/meta.json tools/packages.mjs package-lock
 # parallel, and an edit recompiles only the modules whose code changed):
 # tools/modules.mjs cuts the bundle into obj-$(ARCH)/mods/ID.js, one per
 # module (an import cycle's modules share one), and lists them in
-# obj-$(ARCH)/mods.mk; jsosc compiles each to IR (`--module-id`; main is the
-# `--entry`), Clang each to ThinLTO bitcode, and the linker's ThinLTO
-# optimizes and generates code for them into main.o (THINLTO_FLAGS).
+# obj-$(ARCH)/mods.mk; jsosc compiles each to C (`--module-id`; main is the
+# `--entry`), Clang each to ThinLTO bitcode, as it does any other C (with
+# the runtime's headers: what compiled code calls is runtime/src/compiled.h),
+# and the linker's ThinLTO optimizes and generates code for them into
+# main.o (THINLTO_FLAGS).
 #
 # Rewritten whenever the bundle's inputs change; mods.mk only when the list
 # of modules does (and each ID.js only when its code does).
@@ -468,32 +472,36 @@ obj-$(ARCH)/mods.mk: $(JS)/main.js package-lock.json obj-$(ARCH)/packages.json t
 ifneq ($(KERNEL_GOALS),)
 -include obj-$(ARCH)/mods.mk
 endif
-override MOD_OBJ := $(MODULES:%=obj-$(ARCH)/mods/%.ll.o)
+override MOD_OBJ := $(MODULES:%=obj-$(ARCH)/mods/%.c.o)
 
 obj-$(ARCH)/mods/%.js: obj-$(ARCH)/mods.mk ;
 obj-$(ARCH)/mods/%.js.map: obj-$(ARCH)/mods.mk ;
 
 # Calls to another module's functions are direct where its interface says
-# they can be (compiler/src/interface.rs): jsosc writes each module's
+# they can be (compiler/src/interface.ts): jsosc writes each module's
 # interface to ID.jsi, only when it changes, and a depfile making the
-# module's IR depend on the interfaces of the modules it imports, so
+# module's C depend on the interfaces of the modules it imports, so
 # editing a function's body recompiles only its own module.
 # jsosc inlines its fast paths in loops, and throughout the functions hot.txt
 # names (the ones the top level's make perf's session spends its time in:
 # make hot); the rest of the code calls them, so that what runs once stays
 # small.
-obj-$(ARCH)/mods/%.ll: obj-$(ARCH)/mods/%.js obj-$(ARCH)/mods/%.js.map $(JSOSC) hot.txt GNUmakefile obj-$(ARCH)/JSOSC_DEBUG
+obj-$(ARCH)/mods/%.c: obj-$(ARCH)/mods/%.js obj-$(ARCH)/mods/%.js.map $(JSOSC_DEPS) hot.txt GNUmakefile obj-$(ARCH)/JSOSC_DEBUG
 	$(JSOSC) --arch $(ARCH) $(JSOSC_DEBUG) --hot hot.txt --module-id $* $(if $(filter main,$*),--entry) \
-		--interface $(@:.ll=.jsi) -MF $(@:.ll=.d) $< -o $@
+		--interface $(@:.c=.jsi) -MF $(@:.c=.jsd) $< -o $@
 
-obj-$(ARCH)/mods/%.jsi: obj-$(ARCH)/mods/%.ll ;
+obj-$(ARCH)/mods/%.jsi: obj-$(ARCH)/mods/%.c ;
 # (Before its module is compiled, a depfile is just missing: not something
 # to make through the implicit rules, which mods/%.js would match.)
-obj-$(ARCH)/mods/%.d: ;
--include $(MODULES:%=obj-$(ARCH)/mods/%.d)
+obj-$(ARCH)/mods/%.jsd: ;
+obj-$(ARCH)/mods/%.c.d: ;
+-include $(MODULES:%=obj-$(ARCH)/mods/%.jsd)
+-include $(MODULES:%=obj-$(ARCH)/mods/%.c.d)
 
-obj-$(ARCH)/mods/%.ll.o: obj-$(ARCH)/mods/%.ll GNUmakefile obj-$(ARCH)/CC obj-$(ARCH)/CFLAGS
-	$(CC) $(CFLAGS) -Wno-override-module -flto=thin -c -x ir $< -o $@
+# Their debug information is functions and lines (the TypeScript's), not
+# the C's types and variables, which would be most of jsos.debug.
+obj-$(ARCH)/mods/%.c.o: obj-$(ARCH)/mods/%.c GNUmakefile obj-$(ARCH)/CC obj-$(ARCH)/CFLAGS obj-$(ARCH)/CPPFLAGS
+	$(CC) $(CFLAGS) $(if $(filter -g%,$(CFLAGS)),-gline-tables-only) $(CPPFLAGS) -I runtime/src -flto=thin -c $< -o $@
 
 # The modules' link, by the linker itself rather than through the compiler,
 # as the flags of the final link (the linker script, --gc-sections, -static,
@@ -622,9 +630,9 @@ override TEST_KERNELS := $(filter $(TEST_KERNEL_GOALS),$(TEST_GOALS))
 .PHONY: tests $(TEST_KERNEL_GOALS) $(TEST_HOST_GOALS)
 $(TEST_KERNEL_GOALS) $(TEST_HOST_GOALS): tests
 	@:
-tests: $(if $(TEST_KERNELS),$(JSOSC) $(ENTRY_OBJ) $(BASE_OBJ) $(if $(filter posix,$(TEST_KERNELS)),$(IMAGE_OBJ)) $(LINK_DEPS))
+tests: $(if $(TEST_KERNELS),$(JSOSC_DEPS) $(ENTRY_OBJ) $(BASE_OBJ) $(if $(filter posix,$(TEST_KERNELS)),$(IMAGE_OBJ)) $(LINK_DEPS))
 	$(MAKE) -C tests $(TEST_GOALS) ARCH=$(ARCH) $(if $(TEST_KERNELS),CC='$(CC)' CFLAGS='$(CFLAGS)' LDFLAGS='$(LDFLAGS)' \
-		OBJCOPY='$(OBJCOPY)' JSOSC='$(abspath $(JSOSC))' BASE_OBJ='$(addprefix ../,$(BASE_OBJ))' \
+		OBJCOPY='$(OBJCOPY)' JSOSC='$(JSOSC)' JSOSC_DEPS='$(addprefix ../,$(JSOSC_DEPS))' BASE_OBJ='$(addprefix ../,$(BASE_OBJ))' \
 		ENTRY_OBJ='$(addprefix ../,$(ENTRY_OBJ))' IMAGE_OBJ='$(addprefix ../,$(IMAGE_OBJ))')
 
 # Remove object files and the final executables.

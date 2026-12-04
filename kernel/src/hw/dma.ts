@@ -4,15 +4,15 @@
 // freed: drivers allocate what they need when they start and reuse it.
 //
 // It's ordinary cached memory (x86's DMA is coherent), but compiled code
-// reads typed arrays inline, so LLVM may keep a value it read in a register
-// or move a store past a register write. dmaBarrier() goes between writing
+// reads typed arrays inline, so the C compiler may keep a value it read in a
+// register or move a store past a register write. dmaBarrier() goes between writing
 // a structure and telling the device (a doorbell), and in loops that wait
 // for the device to write one.
 //
 //   const ring = dmaChunk(256 * 16, 64);   // 64-byte aligned
 //   ring.w32(0, lo); ...; dmaBarrier(); doorbell.w32(0, 0);
 //   regs.w64(CRCR, ring.phys + 1);
-import { dmaAlloc, dmaBarrier as barrier } from "jsos:intrinsics";
+import { asm, dmaAlloc } from "jsos:intrinsics";
 
 const PAGE = 4096;
 const TWO_32 = 4294967296;
@@ -123,7 +123,19 @@ export function dmaChunk(
   return page.slice(off, bytes);
 }
 
-/** A full memory barrier that compiled code doesn't move loads or stores across: before ringing a device's doorbell, and in loops waiting on what it writes. */
+/**
+ * A full memory barrier that compiled code doesn't move loads or stores
+ * across: before ringing a device's doorbell, and in loops waiting on what
+ * it writes. What was written to DMA memory before it is written (seen by
+ * the device, and so by its registers) before what comes after, and what
+ * is read after it is read again from memory.
+ */
 export function dmaBarrier(): void {
-  barrier();
+  if (__JSOS_ARCH__ === "x86_64")
+    asm.volatile("mfence", { clobber: ["memory"] });
+  else if (__JSOS_ARCH__ === "aarch64")
+    asm.volatile("dsb sy", { clobber: ["memory"] });
+  else if (__JSOS_ARCH__ === "loongarch64")
+    asm.volatile("dbar 0", { clobber: ["memory"] });
+  else asm.volatile("fence iorw, iorw", { clobber: ["memory"] });
 }

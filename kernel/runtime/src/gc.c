@@ -29,12 +29,12 @@
 //  - the machine stack and the callee-saved registers, conservatively: any
 //    word that is a NaN-boxed cell pointer, a raw address anywhere inside an
 //    allocated cell, or the low 48 bits of either, keeps that cell alive
-//    (LLVM may keep only an unboxed, interior or untagged pointer in a
+//    (the C compiler may keep only an unboxed, interior or untagged pointer in a
 //    register);
 //  - the agent's thread-local block (tls.h), conservatively: the compiled
 //    program's top-level bindings and inline caches and the runtime's own
 //    per-agent variables (JSOS_AGENT) are all in it, among words that aren't
-//    jsvals (LLVM may shrink a global it only ever sets to constants, to an
+//    jsvals (the C compiler may shrink a global it only ever sets to constants, to an
 //    i1, say; C keeps counts and pointers outside the heap there). The
 //    runtime's caches that only point at cells (object.c's lookups, the
 //    intern table's `seen`) keep them alive at most until the sweep that

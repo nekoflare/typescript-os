@@ -4,13 +4,14 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 
 ## Language and compiler
 
-- The system is written in TypeScript: `tsc`, then esbuild, then `jsosc`, which compiles it ahead of time to native code. C is for the runtime and for what takes an instruction TypeScript has no way to say; no C library is vendored.
+- The system is written in TypeScript: `tsc`, then esbuild, then `jsosc`, which compiles it ahead of time to C, which is built as the rest of the kernel's C is. The instructions TypeScript needs are its own inline assembly. C is for the runtime and for what TypeScript can't do (page tables, the interrupt entry); no C library is vendored.
 - `jsosc` compiles JavaScript as it's specified (modules, strict mode), not a typed subset of it. npm packages that need nothing of Node's (freestanding ones) have to work unmodified.
 - What V8 does is right, its error messages included. node is the oracle for `tests/cases`, each of which runs on the host and as a kernel of its own, with the same output; test262 is run besides.
 - Errors the language raises are thrown, as real `Error` objects. Traps are for an exception nobody catches, features that aren't supported, and agent 0's running out of memory. A name that isn't bound is a ReferenceError when the code that uses it runs, not an error of the compiler's.
-- `jsosc` is written in Rust (self-hosting is not a goal), parses with oxc, resolves names with `oxc_semantic`, and emits LLVM IR as text (no inkwell, no llvm-sys).
+- `jsosc` is written in TypeScript, which node runs as it is (self-hosting is not a goal), parses with oxc's parser (`oxc-parser`, with its early errors), resolves names itself, and emits GNU C11 as text.
+- Inline assembly is an intrinsic, `asm` from `jsos:intrinsics`, with GNU's extended asm's meaning: operands named in the template (`%[name]`), each with GNU's constraint and a C type, and clobbers; `asm.volatile`, `asm.goto` (which gives the label it went to) and `asm.global` (file-scope asm); a `{reg}` constraint is an explicit register variable. The outputs are what the call gives back, by name.
 - The kernel is compiled a module at a time and linked with ThinLTO.
-- The kernel is built as Limine's C template builds its own: a top-level `GNUmakefile` makes the disk images and boots them, and `kernel/GNUmakefile` compiles and links the kernel, with the template's flags, output directories (`obj-ARCH/`, `bin-ARCH/`), checks of the toolchain and sources found with `find`. What it builds with besides (freestanding C headers, a compiler runtime, the Limine protocol's header, the makefiles' helper) is fetched by `kernel/get-deps`, at the template's commits. Clang is the only compiler, as it compiles jsosc's IR.
+- The kernel is built as Limine's C template builds its own: a top-level `GNUmakefile` makes the disk images and boots them, and `kernel/GNUmakefile` compiles and links the kernel, with the template's flags, output directories (`obj-ARCH/`, `bin-ARCH/`), checks of the toolchain and sources found with `find`. What it builds with besides (freestanding C headers, a compiler runtime, the Limine protocol's header, the makefiles' helper) is fetched by `kernel/get-deps`, at the template's commits. Clang is the only compiler, as the modules are linked with ThinLTO.
 - The runtime is the kernel's (`kernel/runtime/`), and so are the tests that exercise only the kernel (`kernel/tests/`: the POSIX test kernel, the scripted session's expected log, the runtime's C tests, the host's tests of the kernel's code), which have a `GNUmakefile` of their own that `kernel/GNUmakefile` makes them, and the kernels of `tests/cases`, through. `tests/` has what exercises the compiler as much as the kernel (`tests/cases`, test262).
 - Compiled code inlines its fast paths (operators, property and element access) where it's hot: in loops, and in the functions a profile of the scripted session lists (`kernel/hot.txt`, `make hot`). Elsewhere they're calls, so code that runs once stays small.
 - Baselines: x86-64, ARMv8.0-A, LA64 (loongarch64, with double-precision FP and no LSX or LASX), rv64gc. Code for one architecture is behind a direct test of `__JSOS_ARCH__`, which esbuild folds.
@@ -19,10 +20,10 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 ## Runtime
 
 - Values are NaN-boxed. Strings are UTF-16 code units, stored a byte each where all of them fit in Latin-1. Objects have shapes, and compiled code inline caches.
-- The collector is a mark-sweep one that doesn't move anything: conservative over stacks and registers, precise over the heap. It's generational by sticky mark bits: what survives a collection stays marked, a write barrier (compiled code's and the runtime's alike) remembers old cells that a cell is stored into, and a minor collection traces only what's new and what was remembered. Coroutine frames, which LLVM writes, are scanned again instead.
+- The collector is a mark-sweep one that doesn't move anything: conservative over stacks and registers, precise over the heap. It's generational by sticky mark bits: what survives a collection stays marked, a write barrier (compiled code's and the runtime's alike) remembers old cells that a cell is stored into, and a minor collection traces only what's new and what was remembered. Coroutine frames, which compiled code writes, are scanned again instead.
 - Every function, compiled or native, has the same calling convention.
 - Exceptions are setjmp and longjmp, without unwind tables. A native that has state to restore when a callback throws uses `JSOS_TRY`.
-- Async functions and generators are stackless LLVM coroutines. Promise jobs are one queue, the runtime's, in V8's order.
+- Async functions and generators are stackless coroutines: what lives across a suspension is in a frame on the heap, and a resumption goes back to where it was by a computed goto. Promise jobs are one queue, the runtime's, in V8's order.
 
 ## Agents
 
@@ -36,7 +37,7 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 ## Platform and drivers
 
 - What's specific to an architecture is in `kernel/platform/ARCH/`; the rest of the platform is generic C. Whatever booted the kernel (Limine, the Linux boot protocol), the rest of it sees one structure, `jsos_boot`.
-- Drivers are TypeScript (`kernel/src/hw/`). C does only what takes an instruction: port I/O, MSRs, page tables, the interrupt entry.
+- Drivers are TypeScript (`kernel/src/hw/`), and so are the instructions they take (port I/O, MSRs, CPUID, barriers), as inline assembly. C does only what TypeScript can't: page tables, the interrupt entry.
 - The AML interpreter is a package of its own, `acpi.js` (`packages/acpi.js/`), for npm: it knows no kernel, and gets the time, a log and the hardware its regions reach from a host the kernel implements (`kernel/src/hw/acpi/aml.ts`). Packages of the repository's own are in `packages/`, as they'd be published, and the kernel has them by `file:`.
 - The scheduler's timer on x86-64 is the local APIC's, one-shot (no TSC deadlines).
 - TypeScript never runs inside an interrupt, as the runtime isn't reentrant: the C entry records which it was, and handlers run from the event loop of the agent whose driver has the vector.

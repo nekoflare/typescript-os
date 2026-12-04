@@ -1,10 +1,12 @@
 // Coroutine frames (async.c, generator.c), shared by the async functions
-// and generators jsosc compiles to LLVM switched-resume coroutines. Internal.
+// and generators jsosc compiles to coroutines (compiler/src/cbuild.ts).
+// Internal.
 //
 // A frame is a JSOS_CELL_FRAME cell, scanned conservatively: a 3-word
-// header, then LLVM's frame, where the coroutine handle points (its first
-// word is the resume function). The header leaves LLVM's frame 16-byte
-// aligned; what its words mean is up to the kind of coroutine.
+// header, then the compiled code's frame, where the coroutine handle points
+// (its first word is the function that resumes it). The header leaves that
+// frame 16-byte aligned; what its words mean is up to the kind of
+// coroutine.
 #ifndef JSOS_CORO_H
 #define JSOS_CORO_H
 #include "builtins.h"

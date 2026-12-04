@@ -9,12 +9,11 @@
 // machine a device tree describes without either, its syscon-poweroff and
 // syscon-reboot (QEMU's loongarch64 virt).
 import {
-  halt,
+  asm,
   irqEnable,
   physRead,
   physWrite,
   print,
-  psciCall,
   timeNow,
 } from "jsos:intrinsics";
 import { acpi } from "./acpi/acpi";
@@ -71,14 +70,106 @@ function callIfThere(path: string, arg: number): void {
   if (it !== null && it.find(path) !== null) evaluate(path, [amlInt(arg)]);
 }
 
+// Stops the CPU, with interrupts off, for good.
+function halt(): never {
+  for (;;) {
+    if (__JSOS_ARCH__ === "x86_64") asm.volatile("cli\n\thlt");
+    else if (__JSOS_ARCH__ === "aarch64")
+      asm.volatile("msr daifset, #0xf\n\twfi");
+    else if (__JSOS_ARCH__ === "loongarch64")
+      // CRMD.IE off (CSRXCHG sets the mask's bits to the value's), then idle.
+      asm.volatile("csrxchg %[ie], %[mask], 0x0\n\tidle 0", {
+        inout: { ie: ["+r", "u64", 0] },
+        in: { mask: ["r", "u64", 4] },
+        clobber: ["memory"],
+      });
+  }
+}
+
 const PSCI_SYSTEM_OFF = 0x84000008;
 const PSCI_SYSTEM_RESET = 0x84000009;
+
+// A PSCI function (with no arguments) through the conduit the device
+// tree's PSCI node names (by compatible, as Linux finds it: arm,psci-1.0 or
+// arm,psci-0.2; 0.1's arm,psci alone has other function IDs and no
+// SYSTEM_OFF, so it counts as none) as its method: hvc under a hypervisor
+// such as QEMU's virt, smc to the secure firmware (Qualcomm's, the
+// Raspberry Pi's TF-A). Its w0, or -1 (NOT_SUPPORTED) without PSCI. SMCCC
+// 1.0 lets the callee clobber x4-x17.
+function psciCall(fn: number): number {
+  if (__JSOS_ARCH__ !== "aarch64") return -1;
+  const t = fdt();
+  const find = (x: FdtNode): FdtNode | null => {
+    const c = x.strings("compatible");
+    if (c.includes("arm,psci-1.0") || c.includes("arm,psci-0.2")) return x;
+    for (const child of x.children) {
+      const found = find(child);
+      if (found !== null) return found;
+    }
+    return null;
+  };
+  const node = t === null ? null : find(t.root);
+  const method = node === null ? "" : node.strings("method")[0];
+  if (method === "hvc")
+    return asm.volatile("hvc #0", {
+      inout: {
+        x0: ["+{w0}", "i32", fn],
+        x1: ["+{x1}", "u64", 0],
+        x2: ["+{x2}", "u64", 0],
+        x3: ["+{x3}", "u64", 0],
+      },
+      clobber: [
+        "x4",
+        "x5",
+        "x6",
+        "x7",
+        "x8",
+        "x9",
+        "x10",
+        "x11",
+        "x12",
+        "x13",
+        "x14",
+        "x15",
+        "x16",
+        "x17",
+        "memory",
+      ],
+    }).x0;
+  if (method === "smc")
+    return asm.volatile("smc #0", {
+      inout: {
+        x0: ["+{w0}", "i32", fn],
+        x1: ["+{x1}", "u64", 0],
+        x2: ["+{x2}", "u64", 0],
+        x3: ["+{x3}", "u64", 0],
+      },
+      clobber: [
+        "x4",
+        "x5",
+        "x6",
+        "x7",
+        "x8",
+        "x9",
+        "x10",
+        "x11",
+        "x12",
+        "x13",
+        "x14",
+        "x15",
+        "x16",
+        "x17",
+        "memory",
+      ],
+    }).x0;
+  return -1;
+}
 
 // aarch64: a PSCI call that shouldn't return; prints why it did.
 function psci(fn: number, what: string): void {
   if (__JSOS_ARCH__ !== "aarch64") return;
   irqEnable(false);
-  const r = psciCall(fn, 0, 0, 0);
+  const r = psciCall(fn);
   print(
     r === -1
       ? `psci: no ${what} (no PSCI, or not supported)`

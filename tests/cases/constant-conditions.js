@@ -1,31 +1,31 @@
 // Conditions known at compile time compile only the branch that runs:
-// portWrite is only in the kernel, so the host build of this case links
+// physWrite is only in the kernel, so the host build of this case links
 // only if none of the dead branches reference it (esbuild's --define makes
 // such tests out of `__JSOS_ARCH__ === "..."`).
-import { print, portWrite } from "jsos:intrinsics";
+import { print, physWrite } from "jsos:intrinsics";
 
-if ("x86_64" === "aarch64") portWrite(1, 0x80, 1);
+if ("x86_64" === "aarch64") physWrite(1, 0x80, 1);
 else print("if: else");
 if (true) print("if: then");
-else portWrite(1, 0x80, 1);
+else physWrite(1, 0x80, 1);
 if (!("a" !== "a")) print("if: !, !==");
-if (false) { portWrite(1, 0x80, 1); }
-if (false && portWrite(1, 0x80, 1)) portWrite(1, 0x80, 1);
-if (true || portWrite(1, 0x80, 1)) print("if: ||");
+if (false) { physWrite(1, 0x80, 1); }
+if (false && physWrite(1, 0x80, 1)) physWrite(1, 0x80, 1);
+if (true || physWrite(1, 0x80, 1)) print("if: ||");
 if (null == undefined) print("if: null == undefined");
 if (typeof null === "object" && -0 === 0 && !(NaN === NaN)) print("if: typeof, -0, NaN");
 if (`t` === "t" && void 0 === undefined) print("if: template, void");
 
-print(0 ? portWrite(1, 0x80, 1) : "?: alternate");
+print(0 ? physWrite(1, 0x80, 1) : "?: alternate");
 print("" || "||: right");
 print(null ?? "??: right");
-print("left" ?? portWrite(1, 0x80, 1));
-print(false && portWrite(1, 0x80, 1));
+print("left" ?? physWrite(1, 0x80, 1));
+print(false && physWrite(1, 0x80, 1));
 print(1 && "&&: right");
 
 switch ("aarch64") {
   case "x86_64":
-    portWrite(1, 0x80, 1);
+    physWrite(1, 0x80, 1);
     break;
   case "aarch64":
     print("switch: aarch64");
@@ -37,7 +37,7 @@ switch ("aarch64") {
 }
 switch ("other") {
   case "x86_64":
-    portWrite(1, 0x80, 1);
+    physWrite(1, 0x80, 1);
   default:
     print("switch: default");
   case "riscv64":
@@ -45,7 +45,7 @@ switch ("other") {
 }
 switch ("none") {
   case "x86_64":
-    portWrite(1, 0x80, 1);
+    physWrite(1, 0x80, 1);
 }
 print("switch: none");
 

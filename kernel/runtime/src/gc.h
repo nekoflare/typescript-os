@@ -15,8 +15,8 @@ enum jsos_cell_kind {
   JSOS_CELL_OBJECT = 5,  // JS object (object.c): `count` jsvals, all traced
   JSOS_CELL_SYMBOL = 6,  // JS Symbol (symbol.c): one jsval, its description; traced
   // `count` bytes scanned conservatively, like a stack: an async function's
-  // coroutine frame (async.c), where LLVM keeps whatever lives across an
-  // await, jsvals and raw pointers alike.
+  // coroutine frame (async.c), where compiled code keeps whatever lives
+  // across an await, jsvals and raw pointers alike.
   JSOS_CELL_FRAME = 7,
   JSOS_CELL_BIGINT = 8,  // a BigInt (bigint.h): `count` raw bytes, not traced
 };
@@ -38,14 +38,14 @@ enum jsos_cell_flags {
   // elements can be added (Object.preventExtensions); an array's or
   // arguments object's elements and length can't be deleted or redefined
   // (Object.seal); nor written (Object.freeze). Keep JSOS_CELL_FROZEN_ELEMS
-  // in sync with compiler/src/fastpath.rs (element stores check it).
+  // in sync with compiled.h (element stores check it).
   JSOS_CELL_NOT_EXTENSIBLE = 4,
   JSOS_CELL_SEALED_ELEMS = 8,
   JSOS_CELL_FROZEN_ELEMS = 16,
   // Set by the collector on a traced cell that survived a collection (an
   // old one) and isn't in the remembered set: a store of a cell into it
   // must go through jsos_gc_barrier, which puts it there (gc.c,
-  // "generations"). Keep in sync with compiler/src/fastpath.rs.
+  // "generations"). compiled.h's stores check it too.
   JSOS_CELL_OLD = 32,
   // A symbol that is a class's private name (`#x`) or brand (object.c,
   // "private names"): never among an object's keys.
@@ -53,7 +53,7 @@ enum jsos_cell_flags {
 };
 
 // Every cell starts with this header. Heap cells are 16-byte aligned.
-// Keep in sync with compiler/src/value.rs (static cells are emitted there).
+// Keep in sync with compiler/src/cbuild.ts (static cells are emitted there).
 typedef struct jsos_cell {
   uint16_t kind;
   uint16_t flags;

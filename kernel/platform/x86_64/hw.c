@@ -1,7 +1,6 @@
-// x86-64's hardware intrinsics: port I/O, MSRs, CPUID and the VMware
-// backdoor (kernel/src/hw/ uses them behind __JSOS_ARCH__ checks), its page
-// tables for mapPhys (hw.c), and what the APIC drivers tell the interrupt
-// entry.
+// x86-64's hardware: its page tables for mapPhys (hw.c), and what the APIC
+// drivers tell the interrupt entry. (Port I/O, MSRs and CPUID are inline
+// asm in TypeScript: kernel/src/hw/io.ts.)
 #include <stddef.h>
 #include <stdint.h>
 #include "../../runtime/src/jsstring.h"
@@ -17,88 +16,10 @@
 #include "../machine.h"
 #include "x86.h"
 
-static int to_width(jsval v) {
-  uint32_t w = jsos_to_uint32(v);
-  if (w != 8 && w != 16 && w != 32) jsos_trap("access width must be 8, 16 or 32");
-  return (int)w;
-}
-
-// ---------------------------------------------------------------- ports
-
-static inline void outl(uint16_t port, uint32_t v) { __asm__ volatile("outl %0, %1" ::"a"(v), "Nd"(port)); }
-static inline uint16_t inw(uint16_t port) {
-  uint16_t v;
-  __asm__ volatile("inw %1, %0" : "=a"(v) : "Nd"(port));
-  return v;
-}
-static inline uint32_t inl(uint16_t port) {
-  uint32_t v;
-  __asm__ volatile("inl %1, %0" : "=a"(v) : "Nd"(port));
-  return v;
-}
-
-// portRead(port, width): in from an I/O port (width 8, 16 or 32 bits).
-jsval jsos_intrinsic_portRead(jsval vport, jsval vwidth) {
-  uint16_t port = (uint16_t)jsos_to_uint32(vport);
-  switch (to_width(vwidth)) {
-    case 8: return js_from_double(inb(port));
-    case 16: return js_from_double(inw(port));
-    default: return js_from_double(inl(port));
-  }
-}
-
-// portWrite(port, width, value): out to an I/O port.
-jsval jsos_intrinsic_portWrite(jsval vport, jsval vwidth, jsval vvalue) {
-  uint16_t port = (uint16_t)jsos_to_uint32(vport);
-  uint32_t v = jsos_to_uint32(vvalue);
-  switch (to_width(vwidth)) {
-    case 8: outb(port, (uint8_t)v); break;
-    case 16: outw(port, (uint16_t)v); break;
-    default: outl(port, v); break;
-  }
-  return JS_UNDEFINED;
-}
-
-// ---------------------------------------------------------------- MSRs, CPUID
-
-uint64_t jsos_rdmsr(uint32_t msr) {
+static uint64_t rdmsr(uint32_t msr) {
   uint32_t lo, hi;
   __asm__ volatile("rdmsr" : "=a"(lo), "=d"(hi) : "c"(msr));
   return (uint64_t)hi << 32 | lo;
-}
-
-// msrRead(msr, high): the low (or, if `high`, the high) 32 bits of an MSR.
-jsval jsos_intrinsic_msrRead(jsval vmsr, jsval vhigh) {
-  uint64_t v = jsos_rdmsr(jsos_to_uint32(vmsr));
-  return js_from_double((double)(jsos_truthy(vhigh) ? (uint32_t)(v >> 32) : (uint32_t)v));
-}
-
-// msrWrite(msr, low, high).
-jsval jsos_intrinsic_msrWrite(jsval vmsr, jsval vlo, jsval vhi) {
-  uint32_t msr = jsos_to_uint32(vmsr), lo = jsos_to_uint32(vlo), hi = jsos_to_uint32(vhi);
-  __asm__ volatile("wrmsr" ::"c"(msr), "a"(lo), "d"(hi) : "memory");
-  return JS_UNDEFINED;
-}
-
-// cpuid(leaf, subleaf, register): eax, ebx, ecx or edx (0-3) of CPUID.
-jsval jsos_intrinsic_cpuid(jsval vleaf, jsval vsub, jsval vreg) {
-  uint32_t r[4];
-  cpuid(jsos_to_uint32(vleaf), jsos_to_uint32(vsub), r);
-  return js_from_double(r[jsos_to_uint32(vreg) & 3]);
-}
-
-// vmwareBackdoor(cmd, arg): VMware's (and QEMU's vmport's) hypercall, an
-// `in` from port 0x5658 with a magic number in eax, the command in ecx and
-// its argument in ebx; returns [eax, ebx, ecx, edx] after it (one call: a
-// command may consume data). Elsewhere the port reads as nothing.
-jsval jsos_intrinsic_vmwareBackdoor(jsval vcmd, jsval varg) {
-  uint32_t r[4];
-  __asm__ volatile("inl %%dx, %%eax"
-                   : "=a"(r[0]), "=b"(r[1]), "=c"(r[2]), "=d"(r[3])
-                   : "a"(0x564D5868u), "b"(jsos_to_uint32(varg)), "c"(jsos_to_uint32(vcmd)), "d"(0x5658u));
-  jsval a = jsos_array_new(4);
-  for (int i = 0; i < 4; i++) jsos_set(a, js_from_double(i), js_from_double(r[i]));
-  return a;
 }
 
 // ---------------------------------------------------------------- physical memory
@@ -238,14 +159,14 @@ void jsos_arch_irq_done(uint32_t vector) {
 #define PAT_VALUE 0x0007010500070406ull
 
 void jsos_arch_hw_init(void) {
-  if (jsos_rdmsr(IA32_PAT) != PAT_VALUE) {
+  if (rdmsr(IA32_PAT) != PAT_VALUE) {
     // Changing it under existing mappings: flush caches and TLB around the write.
     uint64_t cr3;
     __asm__ volatile("wbinvd; mov %%cr3, %0" : "=r"(cr3) : : "memory");
     __asm__ volatile("wrmsr" ::"c"(IA32_PAT), "a"((uint32_t)PAT_VALUE), "d"((uint32_t)(PAT_VALUE >> 32)) : "memory");
     __asm__ volatile("wbinvd; mov %0, %%cr3" ::"r"(cr3) : "memory");
   }
-  nx = jsos_rdmsr(EFER) & (1u << 11) ? PTE_NX : 0;
+  nx = rdmsr(EFER) & (1u << 11) ? PTE_NX : 0;
   uint64_t cr4;
   __asm__ volatile("mov %%cr4, %0" : "=r"(cr4));
   if (cr4 & (1u << 12)) jsos_trap("5-level paging is not supported");

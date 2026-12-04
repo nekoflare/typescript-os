@@ -28,7 +28,7 @@
 #                    packages/acpi.js/'s, each with its .prettierrc.json)
 #   make cases       boot each tests/cases/*.js's kernel: test-$(ARCH)/cases/
 #                    NAME.serial gets its serial output, NAME.status QEMU's exit
-#                    status (compiler/tests/all/boot.rs compares them with the
+#                    status (compiler/tests/run.ts compares them with the
 #                    host's)
 #   make posix       boot kernel/tests/posix's kernel, which runs programs,
 #                    and what they print in test-$(ARCH)/posix/serial
@@ -458,12 +458,12 @@ override QEMU_TEST = qemu-system-$(ARCH) $(QEMUFLAGS) -m 1G $(QEMU_TEST_DEVICES)
 
 # The scripted session, and beside it (make -j) the host's tests of the
 # filesystem drivers, the power graph, text and flexbox layout, then the
-# USB core's. test.passed says it all passed, for cargo test, whose one
-# make does other things besides (compiler/tests/all/main.rs).
+# USB core's. test.passed says it all passed, for compiler/tests/run.ts,
+# whose one make does other things besides.
 .PHONY: test test-session test-format format
 test: test-format test-session test-fs test-pwr test-font test-flex
 	@# After the session: kernel/tests/usbtest.mjs runs on real time (ten
-	@# times fast), which the busiest part of cargo test, at the start, can
+	@# times fast), which the busiest part of compiler/tests/run.ts, at the start, can
 	@# make miss (TODO.md).
 	$(MAKE) --no-print-directory test-usb
 	touch $(T)/test.passed

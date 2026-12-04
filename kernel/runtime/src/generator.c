@@ -1,5 +1,5 @@
-// Generators, the runtime's half: jsosc compiles a generator function to an
-// LLVM coroutine (compiler/src/codegen.rs, "generators"), as it does async
+// Generators, the runtime's half: jsosc compiles a generator function to a
+// coroutine (compiler/src/codegen.ts, "generators"), as it does async
 // functions. Calling one runs its parameters, makes the generator object
 // (jsos_generator_start) and suspends; next/return/throw resume it, and it
 // runs to its next yield or its end. Freestanding.

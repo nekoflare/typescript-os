@@ -1,4 +1,4 @@
-// Types for the intrinsics jsosc provides (compiler/src/codegen.rs, INTRINSICS).
+// Types for the intrinsics jsosc provides (compiler/src/codegen.ts, INTRINSICS).
 declare module "jsos:intrinsics" {
   /** Writes ToString(value) and a newline to the console (COM1 in the kernel). */
   export function print(value: unknown): void;
@@ -121,25 +121,9 @@ declare module "jsos:intrinsics" {
   };
 
   // Raw hardware (kernel/platform/hw.c), for the drivers in src/hw/. Physical
-  // addresses are numbers; 64-bit registers come in 32-bit halves.
+  // addresses are numbers; 64-bit registers come in 32-bit halves. (What
+  // takes an instruction, port I/O, MSRs, CPUID, barriers, is `asm`.)
 
-  /** `in` from an I/O port; width is 8, 16 or 32 (bits). */
-  export function portRead(port: number, width: 8 | 16 | 32): number;
-  /** `out` to an I/O port. */
-  export function portWrite(
-    port: number,
-    width: 8 | 16 | 32,
-    value: number,
-  ): void;
-  /** The low 32 bits of an MSR, or the high ones if `high`. */
-  export function msrRead(msr: number, high: boolean): number;
-  export function msrWrite(msr: number, low: number, high: number): void;
-  /** Register `reg` (0 eax, 1 ebx, 2 ecx, 3 edx) of CPUID leaf/subleaf. */
-  export function cpuid(
-    leaf: number,
-    subleaf: number,
-    reg: 0 | 1 | 2 | 3,
-  ): number;
   /**
    * Makes physical memory [addr, addr + length) accessible to physRead and
    * physWrite (device registers want `uncached`). Already mapped pages keep
@@ -206,8 +190,6 @@ declare module "jsos:intrinsics" {
     rootHi: number,
     until: number,
   ): number;
-  /** A full memory barrier, which compiled code doesn't move loads or stores across: see src/hw/dma.ts. */
-  export function dmaBarrier(): void;
   /** The ACPI RSDP's physical address (0 if the firmware has none). */
   export function acpiRsdp(): number;
   /** Runs queued promise jobs and microtasks until there are none (runtime/src/promise.c). A queueMicrotask callback's throw comes out; the rest stay queued. */
@@ -216,13 +198,6 @@ declare module "jsos:intrinsics" {
   export function takeUnhandledRejections(): unknown[];
   /** The flattened device tree blob's physical address (0 if there is none). */
   export function fdtAddress(): number;
-  /** Stops the CPU for good. */
-  export function halt(): never;
-  /** VMware's backdoor hypercall (QEMU's vmport): [eax, ebx, ecx, edx] after it. */
-  export function vmwareBackdoor(
-    command: number,
-    arg: number,
-  ): [number, number, number, number];
 
   // Interrupts (kernel/platform/irq.c records them, src/hw/irq/irq.ts dispatches).
 
@@ -244,13 +219,6 @@ declare module "jsos:intrinsics" {
   /** Enables a vector; a level-triggered line's is disabled as it's taken, until irqDone. */
   export function eiointcLine(vector: number, level: boolean): void;
   export function eiointcEnable(vector: number, on: boolean): void;
-  /** aarch64: a PSCI function through the device tree's conduit (hvc or smc): its x0, or -1 without PSCI. */
-  export function psciCall(
-    fn: number,
-    a1: number,
-    a2: number,
-    a3: number,
-  ): number;
   /** Interrupts on (sti) or off (cli). */
   export function irqEnable(on: boolean): void;
   /** The lowest of the current agent's vectors that arrived and haven't been taken, or -1. */
@@ -315,6 +283,82 @@ declare module "jsos:intrinsics" {
   export function profileStart(hz: number): void;
   /** Stops sampling and prints the counts ("profile: rip count", hex) for tools/profile.py. */
   export function profileDump(): void;
+
+  /**
+   * An operand's C type: integers (from numbers, truncated, modulo 2^n; to
+   * numbers, exact below 2^53), floats, and pointers (a number, or an
+   * ArrayBuffer's, a SharedArrayBuffer's or a view's data; to a number).
+   */
+  export type AsmType =
+    | "u8"
+    | "u16"
+    | "u32"
+    | "u64"
+    | "i8"
+    | "i16"
+    | "i32"
+    | "i64"
+    | "f32"
+    | "f64"
+    | "ptr";
+  /** An output: [constraint (`=...`), type]. */
+  export type AsmOut = readonly [constraint: string, type: AsmType];
+  /** An input (`in`), or an operand read and written (`inout`, `+...`): [constraint, type, value]. */
+  export type AsmIn = readonly [
+    constraint: string,
+    type: AsmType,
+    value: number | ArrayBufferLike | ArrayBufferView,
+  ];
+  export interface AsmOperands<
+    O extends Record<string, AsmOut>,
+    IO extends Record<string, AsmIn>,
+  > {
+    out?: O;
+    in?: Record<string, AsmIn>;
+    inout?: IO;
+    clobber?: readonly string[];
+  }
+  /** The outputs, by name. */
+  export type AsmResult<O, IO> = { [K in keyof O | keyof IO]: number };
+  /**
+   * Inline assembly, as GNU C's extended asm (compiler/src/asm.ts): the
+   * template's `%[name]`s are the operands (modifiers as GNU's: `%b[v]`),
+   * constraints and clobbers are GNU's, and the call gives the outputs by
+   * name. Everything but the inputs' values is a literal.
+   *
+   *   const { lo, hi } = asm.volatile("rdmsr", {
+   *     out: { lo: ["=a", "u32"], hi: ["=d", "u32"] },
+   *     in: { msr: ["c", "u32", msr] },
+   *   });
+   */
+  export const asm: {
+    <
+      O extends Record<string, AsmOut> = {},
+      IO extends Record<string, AsmIn> = {},
+    >(
+      template: string,
+      operands?: AsmOperands<O, IO>,
+    ): AsmResult<O, IO>;
+    /** `asm volatile`: never removed, nor moved across other volatile asm. */
+    volatile<
+      O extends Record<string, AsmOut> = {},
+      IO extends Record<string, AsmIn> = {},
+    >(
+      template: string,
+      operands?: AsmOperands<O, IO>,
+    ): AsmResult<O, IO>;
+    /** `asm goto`: the label (`%l[name]`) it went to, or undefined if it fell through. */
+    goto<const L extends string>(
+      template: string,
+      operands: {
+        in?: Record<string, AsmIn>;
+        clobber?: readonly string[];
+        labels: readonly L[];
+      },
+    ): L | undefined;
+    /** File-scope asm, as a statement at a module's top level. */
+    global(template: string): void;
+  };
 }
 
 // jpeg-js's types mention node's Buffer; the kernel never makes one (it decodes with `useTArray`).

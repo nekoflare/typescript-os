@@ -1,6 +1,6 @@
 // Host platform layer without libc: host.c's job (entry point, memory,
 // print, traps) over raw Linux system calls, for running the test cases on
-// other architectures under qemu-user (compiler/tests/all/cases.rs), where there
+// other architectures under qemu-user (compiler/tests/run.ts), where there
 // is no libc to link. aarch64, riscv64 and loongarch64 share Linux's generic syscall
 // numbers.
 #include <stddef.h>

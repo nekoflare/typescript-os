@@ -7,7 +7,7 @@
 
 JSOS_AGENT jsval jsos_global_Math;
 // Whether Math is as the runtime made it: compiled code computes Math.sqrt
-// and friends inline while it is (compiler/src/codegen/typed.rs). object.c
+// and friends inline while it is (compiler/src/typed.ts). object.c
 // clears it when anything changes the Math object.
 JSOS_AGENT uint8_t jsos_math_pristine;
 

@@ -1,13 +1,13 @@
 # JSOS
 
 An operating system written in TypeScript/JavaScript and compiled ahead of time
-to native code through LLVM IR.
+to native code through C.
 
 ## Layout
 
-- `compiler/` — `jsosc`, the JS → LLVM IR compiler (Rust, parser: oxc)
-- `kernel/runtime/src/` — the runtime the generated code links against (C; `gc.c` is the heap, `jsstring.c` the strings, `object.c` objects, arrays and properties, `function.c` calls and closures, `builtins.c` the built-in objects, `map.c` Map, Set, WeakMap and WeakSet, `exception.c` throw/try and the Error objects, `symbol.c` symbols, `iterator.c` the iterator protocol, `math.c` Math, `regexp.c` RegExp objects and matching, `number.c`/`numparse.c` number-to-string and back); `kernel/runtime/host/` its platform layer on Linux, for the compiler's tests, and `kernel/runtime/tools/` what makes its Unicode tables
-- `kernel/` — the kernel: `src/*.ts` (TypeScript, the kernel proper; npm packages it imports are bundled in by esbuild, with the host globals they expect from `src/globals.ts`; `src/fb.ts` draws on the framebuffer, with text from `src/font/` (TrueType fonts read, shaped with OpenType and bidi, and rasterized), and `src/react-fb.ts` renders React on it, laid out by `src/flexbox/`; `src/shell/` is the desktop: windows, a taskbar and apps, in React; `src/input.ts` the keyboard and mouse; `src/hw/` drivers in TypeScript: ACPI tables (and their AML, through `packages/acpi.js`), PCI over ECAM, the APICs and interrupt routing, PS/2 keyboard and mouse, vmmouse, power off, the e1000 NICs; `src/net/` the network stack over any NIC driver: Ethernet, ARP, IPv4, ICMP, UDP, TCP and a DHCP client, with packets declared through restructure; sockets for apps (`socket.ts`), and a DNS resolver and an HTTP/1.1 client on them, which the terminal's `curl` uses; `src/block/` disks (AHCI, USB), partitions and their cache; `src/fs/` the filesystem, in an agent of its own, and its drivers (tmpfs, ext2, FAT); `src/posix/` the POSIX kernel, whose programs run in user mode (with sockets over the same network stack), with `src/term/` the terminal they show; `src/wayland/` a Wayland server and compositor, whose clients' windows are the desktop's), `platform/` (Limine entry, serial, heap memory, the framebuffer's presenting, pointer and panic screen, time in C, raw port/MSR/physical memory access for the TS drivers (`hw.c`), the IDT and interrupt entry (`irq.c`)), `fonts/` (DejaVu Sans, Sans Mono and Serif; Noto Sans fallbacks for Arabic, Hebrew, Devanagari and Thai), `linker-scripts/`, `GNUmakefile` (the kernel; the test kernels through `tests/GNUmakefile`), `get-deps` (what they're built with)
+- `compiler/` — `jsosc`, the JS → C compiler (TypeScript, run by node; parser: oxc's), with inline assembly (`asm` from `jsos:intrinsics`, GNU's extended asm: `compiler/src/asm.ts`); `compiler/tests/run.ts` runs the tests
+- `kernel/runtime/src/` — the runtime the generated code links against (C; `compiled.h` is what compiled code calls, with the fast paths it inlines; `gc.c` is the heap, `jsstring.c` the strings, `object.c` objects, arrays and properties, `function.c` calls and closures, `builtins.c` the built-in objects, `map.c` Map, Set, WeakMap and WeakSet, `exception.c` throw/try and the Error objects, `symbol.c` symbols, `iterator.c` the iterator protocol, `math.c` Math, `regexp.c` RegExp objects and matching, `number.c`/`numparse.c` number-to-string and back); `kernel/runtime/host/` its platform layer on Linux, for the compiler's tests, and `kernel/runtime/tools/` what makes its Unicode tables
+- `kernel/` — the kernel: `src/*.ts` (TypeScript, the kernel proper; npm packages it imports are bundled in by esbuild, with the host globals they expect from `src/globals.ts`; `src/fb.ts` draws on the framebuffer, with text from `src/font/` (TrueType fonts read, shaped with OpenType and bidi, and rasterized), and `src/react-fb.ts` renders React on it, laid out by `src/flexbox/`; `src/shell/` is the desktop: windows, a taskbar and apps, in React; `src/input.ts` the keyboard and mouse; `src/hw/` drivers in TypeScript: ACPI tables (and their AML, through `packages/acpi.js`), PCI over ECAM, the APICs and interrupt routing, PS/2 keyboard and mouse, vmmouse, power off, the e1000 NICs; `src/net/` the network stack over any NIC driver: Ethernet, ARP, IPv4, ICMP, UDP, TCP and a DHCP client, with packets declared through restructure; sockets for apps (`socket.ts`), and a DNS resolver and an HTTP/1.1 client on them, which the terminal's `curl` uses; `src/block/` disks (AHCI, USB), partitions and their cache; `src/fs/` the filesystem, in an agent of its own, and its drivers (tmpfs, ext2, FAT); `src/posix/` the POSIX kernel, whose programs run in user mode (with sockets over the same network stack), with `src/term/` the terminal they show; `src/wayland/` a Wayland server and compositor, whose clients' windows are the desktop's), `platform/` (Limine entry, serial, heap memory, the framebuffer's presenting, pointer and panic screen, time in C, physical memory access for the TS drivers (`hw.c`), the IDT and interrupt entry (`irq.c`)), `fonts/` (DejaVu Sans, Sans Mono and Serif; Noto Sans fallbacks for Arabic, Hebrew, Devanagari and Thai), `linker-scripts/`, `GNUmakefile` (the kernel; the test kernels through `tests/GNUmakefile`), `get-deps` (what they're built with)
 - `kernel/tests/` — the kernel's own tests, with a `GNUmakefile` of their own: `session.expected` (what `make test`'s scripted session prints), `posix/` (programs, without a libc, for the POSIX kernel, which run on one of their own that has nothing else in it, in QEMU; `expected` is what they have to print), `runtime/` (C unit tests for the runtime, each defining `jsos_main`), the host's tests of the kernel's code (`fstest.mjs`, `usbtest.mjs`, `pwrtest.mjs`, `fonttest.mjs`, `flextest.mjs`) and `ftp/` (what `make serve-ftp` serves the guest's FTP client)
 - `packages/` — npm packages of our own, which know nothing of the kernel: `acpi.js`, the AML interpreter (`npm test` in it; the kernel's build builds it)
 - `GNUmakefile`, `limine.conf` — the disk images, and booting them in QEMU
@@ -16,6 +16,7 @@ to native code through LLVM IR.
 - `tests/test262.py` — runs test262 (or the directories given) through jsosc; what's known to fail is in `tests/test262.known`
 - `ports/` — the userland: GNU programs for `x86_64-tsos-gnu` and `aarch64-tsos-gnu`, built with Jinx (`ports/README.md`; `ports/ABI.md` is the interface to the kernel)
 - `tests/errors/` — programs jsosc must reject (first line: `// error LINE:COL: MESSAGE`)
+- `tests/asm/` — the inline assembly, on an x86-64 host (as `tests/cases/`)
 - `.github/workflows/image.yml` — every push's x86-64 image, without the userland (`tsos-x86_64.hdd`), as the run's artifact on GitHub; master's newest is the release `latest` too, compressed with zstd
 - `DESIGN.md` — what's decided about how the system is made; nothing deviates from it
 - `TODO.md` — everything missing, known bugs and open decisions
@@ -23,9 +24,10 @@ to native code through LLVM IR.
 ## Usage
 
     cd compiler
-    cargo run -- input.js -o out.ll
-    clang -O2 out.ll ../kernel/runtime/src/*.c ../kernel/runtime/host/host.c -o out
-    cargo test          # runs tests/cases/*.js (also on aarch64, riscv64 and loongarch64, with qemu-user), tests/modules/, tests/errors/*.js, kernel/tests/runtime/*.c, kernel/tests/posix/ and boots the kernel
+    npm install
+    node src/main.ts input.js -o out.c
+    clang -O2 -I ../kernel/runtime/src out.c ../kernel/runtime/src/*.c ../kernel/runtime/host/host.c -o out
+    node tests/run.ts   # runs tests/cases/*.js (also on aarch64, riscv64 and loongarch64, with qemu-user), tests/modules/, tests/errors/*.js, tests/asm/, kernel/tests/runtime/*.c, kernel/tests/posix/ and boots the kernel (--only and --filter pick)
 
 The kernel is built as [Limine's C template](https://github.com/Limine-Bootloader/limine-c-template) builds its own: the top-level `GNUmakefile` makes the disk image and runs it, and `kernel/GNUmakefile` compiles and links the kernel, and through `kernel/tests/GNUmakefile` the test kernels.
 
@@ -33,9 +35,9 @@ The kernel is built as [Limine's C template](https://github.com/Limine-Bootloade
 
 Any `make` command depends on GNU make (`gmake`) and is expected to be run using it. This usually means using `make` on most GNU/Linux distros, or `gmake` on other non-GNU systems.
 
-It is recommended to build this project using a standard UNIX-like system, using a Clang/LLVM toolchain capable of cross compilation: Clang, LLD and LLVM's binary utilities. Only Clang compiles the LLVM IR that jsosc writes.
+It is recommended to build this project using a standard UNIX-like system, using a Clang/LLVM toolchain capable of cross compilation: Clang, LLD and LLVM's binary utilities. The kernel's modules are linked with ThinLTO, which takes Clang and LLD.
 
-Building also requires `git`, used to fetch the kernel's dependencies (see `kernel/get-deps`), `curl`, used to download the EDK2 OVMF firmware images, cargo (jsosc), and node with `npm install` run in `kernel/` (tsc, esbuild and the npm packages the kernel uses). Limine is the ports' `host:limine`, which the first build has Jinx build in `ports/build-x86_64/` (a few minutes): that needs what Jinx needs (`ports/README.md`).
+Building also requires `git`, used to fetch the kernel's dependencies (see `kernel/get-deps`), `curl`, used to download the EDK2 OVMF firmware images, and node with `npm install` run in `kernel/` (tsc, esbuild and the npm packages the kernel uses) and in `compiler/` (jsosc's parser). Limine is the ports' `host:limine`, which the first build has Jinx build in `ports/build-x86_64/` (a few minutes): that needs what Jinx needs (`ports/README.md`).
 
 Additionally, building the disk image with `make all` requires `sgdisk` (usually from `gdisk` or `gptfdisk` packages), `mtools`, `mke2fs` (e2fsprogs 1.47.1 or later, with libarchive) and `uuidgen` (util-linux), and `make test` requires `mkfs.fat`, `fsck.fat` and `e2fsck` besides. The `run` targets and the tests require `qemu`, with KVM on an x86-64 host.
 

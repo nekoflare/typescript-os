@@ -3,8 +3,8 @@
 # (jsosc --hot; elsewhere only in loops), from the sampling profile `make
 # perf` leaves in test-x86_64/profile.txt: each JavaScript function the profile
 # has at least MIN samples in (on its own, inlined into another, or in a
-# fast path it called), as debug information names it and the base name of
-# its file, `NAME|FILE`.
+# fast path it called), by its name in the source (debug information has its
+# C name, which jsnames.py reads) and the base name of its file, `NAME|FILE`.
 # Run from kernel/ after make perf (make hot does both):
 #   python3 tools/hot.py [PROFILE] [ELF] [MIN] > hot.txt
 import bisect
@@ -12,6 +12,8 @@ import collections
 import os
 import subprocess
 import sys
+
+from jsnames import js_name
 
 KERNEL_BASE = 0xFFFFFFFF80000000
 SOURCES = (".ts", ".tsx", ".js", ".mjs", ".cjs")
@@ -37,16 +39,16 @@ def main():
     frames = {}
     for a, block in zip(uniq, out.strip("\n").split("\n\n")):
         ls = block.split("\n")
-        frames[a] = {(ls[i], os.path.basename(ls[i + 1].rsplit(":", 2)[0])) for i in range(0, len(ls) - 1, 2)}
-    # A sample in a fast path that wasn't inlined (jsosc's `jsos.*` helpers,
-    # a copy per module, without debug information) counts for its caller.
+        frames[a] = {(js_name(ls[i]), os.path.basename(ls[i + 1].rsplit(":", 2)[0])) for i in range(0, len(ls) - 1, 2)}
+    # A sample in a fast path that wasn't inlined (runtime/src/compiled.h's
+    # jsosn_* and jsosc_* functions, a copy per module) counts for its caller.
     nm = subprocess.run(["llvm-nm", "-n", "--defined-only", elf], capture_output=True, text=True, check=True).stdout
     syms = [(int(a, 16), n) for a, k, n in (l.split()[:3] for l in nm.splitlines() if len(l.split()) >= 3) if k in "tT"]
     starts = [a for a, _ in syms]
 
     def helper(a):
         i = bisect.bisect_right(starts, a) - 1
-        return i >= 0 and syms[i][1].startswith("jsos.")
+        return i >= 0 and syms[i][1].startswith(("jsosn_", "jsosc_"))
 
     def js(fs):
         return {f for f in fs if f[1].endswith(SOURCES)}

@@ -7,7 +7,7 @@
 // which ./font shapes and rasterizes), gradients, antialiased
 // rounded shapes, shadows, icons and compositing,
 // written in the number-and-typed-array style the compiler turns into tight
-// loops (compiler/src/codegen/typed.rs; the pixel loops take their buffers
+// loops (compiler/src/typed.ts; the pixel loops take their buffers
 // and numbers as parameters, and inline their color math rather than call).
 import {
   fbBackBuffer,
