@@ -286,6 +286,9 @@ export class Interpreter {
   /** Where nameSeg() found or put the segment it parsed last. */
   private segAt = 0;
   private frame: Frame = new Frame(this.root, null);
+  /** Methods' string constants, by where they are, in each table's code (and this.code's). */
+  private readonly literalsOf = new WeakMap<Uint8Array, Map<number, Str>>();
+  private literals = new Map<number, Str>();
   /** call()'s frames, by depth: see call(). */
   private readonly frames: Frame[] = [];
   /** Calls' arguments, as they're evaluated: see enter(). */
@@ -764,6 +767,12 @@ export class Interpreter {
   private setCode(code: Uint8Array): void {
     this.code = code;
     this.codeEnd = code.length;
+    let l = this.literalsOf.get(code);
+    if (l === undefined) {
+      l = new Map<number, Str>();
+      this.literalsOf.set(code, l);
+    }
+    this.literals = l;
   }
 
   /** A table loaded already, or else the host's, by signature, OEM ID and OEM table ID ("" matches any). */
@@ -1128,11 +1137,27 @@ export class Interpreter {
         return this.integer(new U64(this.dword(), lo));
       }
       case Op.StringPrefix: {
+        // In a method, made once for its place in the code (a table's
+        // top level runs once: there it's made as it's run).
+        const at = this.pc;
+        const inMethod = this.frame.method !== null;
+        if (inMethod) {
+          const known = this.literals.get(at);
+          if (known !== undefined) {
+            this.pc = at + known.s.length + 1;
+            return known;
+          }
+        }
         let s = "";
         for (let b = this.byte(); b !== 0; b = this.byte()) {
           s += String.fromCharCode(b);
         }
-        return new Str(s);
+        const str = new Str(s);
+        if (inMethod) {
+          str.literal = true;
+          this.literals.set(at, str);
+        }
+        return str;
       }
       case Op.Alias: {
         // Alias (source, alias)
@@ -1148,7 +1173,7 @@ export class Interpreter {
       }
       case Op.Name: {
         const n = this.name();
-        const v = this.term();
+        const v = own(this.term());
         this.declare(n, v);
         return UNINITIALIZED;
       }
@@ -1671,7 +1696,7 @@ export class Interpreter {
       const m = node.obj;
       const at = this.argTop;
       for (let i = 0; i < m.argCount; i++) {
-        const v = this.term();
+        const v = own(this.term());
         this.args[this.argTop++] = v;
       }
       let r: Obj;
@@ -1764,7 +1789,7 @@ export class Interpreter {
           items.push(s);
         }
       } else {
-        items.push(this.term());
+        items.push(own(this.term()));
       }
     }
     while (items.length < count) items.push(UNINITIALIZED);
@@ -1954,7 +1979,7 @@ export class Interpreter {
   }
 
   private index(): Obj {
-    let src = this.term();
+    let src = own(this.term());
     if (src.type === REFERENCE) src = this.deref(src);
     const i = U.num(this.int(this.term()));
     const t = this.target();
@@ -2700,6 +2725,15 @@ function unwind(r: PlaceRef): PlaceRef {
     r = v;
   }
   fail("a reference that refers to itself");
+}
+
+/**
+ * What can be changed in place, of `v`: a copy of a string constant (an
+ * argument, a Name's, a package's element, what Index refers into); the
+ * rest as it is. Stores copy what they store already.
+ */
+function own(v: Obj): Obj {
+  return v.type === STRING && v.literal ? new Str(v.s) : v;
 }
 
 /** Objects only a declaration makes: a store through an argument doesn't overwrite them. */

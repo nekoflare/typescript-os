@@ -88,6 +88,11 @@ export class Str {
   readonly type = STRING;
   /** A name in a package (kept as its path, resolved when used, as NT does), relative to `scope`. */
   scope: Node | null = null;
+  /**
+   * A method's string constant, made once and given each time it's run:
+   * it's copied wherever it could be changed (see the interpreter's own()).
+   */
+  literal = false;
   constructor(public s: string) {}
 }
 

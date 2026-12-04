@@ -780,3 +780,48 @@ test("a Buffer from a table is its own: writes reach neither the table nor its c
   assert.deepEqual(plain(evaluate(m.aml, "\\ONE")), [7, 2]);
   assert.deepEqual(plain(evaluate(m.aml, "\\ONE")), [7, 2]);
 });
+
+test("a method's string constant is the same each time it runs, whatever was done to it", () => {
+  // Each method reads its constant (or a character of it), and then
+  // changes it: run again, it would read what it changed.
+  const Z = int(0x5a);
+  const m = loadedWith([
+    // Through Index into the constant itself.
+    ...method("IDX", 0, [
+      ...store([Index, ...str("abc"), ...int(0), ...NONE], local(1)),
+      ...store([DerefOf, ...local(1)], local(2)),
+      ...store(Z, local(1)),
+      ...ret(local(2)),
+    ]),
+    // As an argument, stored into through a reference to it.
+    ...method("SET", 1, [
+      ...store(arg(0), local(0)),
+      ...store([RefOf, ...arg(0)], local(1)),
+      ...store(str("xyz"), local(1)),
+      ...ret(local(0)),
+    ]),
+    ...method("ARG", 0, ret([...path("SET"), ...str("abc")])),
+    // In a package a method names (a store would copy it), its element
+    // stored into through a reference to it.
+    ...method("PKG", 0, [
+      ...name("PKG0", pkgOf(str("abc"))),
+      ...store([DerefOf, Index, ...path("PKG0"), ...int(0), ...NONE], local(2)),
+      ...store([Index, ...path("PKG0"), ...int(0), ...NONE], local(1)),
+      ...store(str("xyz"), local(1)),
+      ...ret(local(2)),
+    ]),
+    // A Name a method makes, stored into.
+    ...method("NAM", 0, [
+      ...name("STR0", str("abc")),
+      ...store(path("STR0"), local(0)),
+      ...store(str("xyz"), path("STR0")),
+      ...ret(local(0)),
+    ]),
+  ]);
+  const want = { IDX: 0x61n, ARG: "abc", PKG: "abc", NAM: "abc" };
+  for (const [f, v] of Object.entries(want)) {
+    for (let i = 0; i < 2; i++) {
+      assert.equal(plain(evaluate(m.aml, `\\${f}`)), v, `${f}, run ${i + 1}`);
+    }
+  }
+});
