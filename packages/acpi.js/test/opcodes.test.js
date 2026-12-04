@@ -15,6 +15,7 @@ import {
   NONE,
   buf,
   elsee,
+  iff,
   int,
   local,
   loadedWith,
@@ -348,6 +349,19 @@ test("a name whose scope isn't there is skipped while loading", () => {
   ]);
   assert.equal(aml.loadErrors, 1);
   assert.match(log.join("\n"), /its scope doesn't exist, skipped/);
+  assert.equal(plain(evaluate(aml, "\\BAR")), 2n);
+});
+
+test("an If at load time whose predicate reads a name that isn't there is skipped, and only it", () => {
+  // An ASUS Q325's SSDT: If (SGMD != 2) { ... }, SGMD declared External
+  // and defined nowhere, then Scopes that add to devices the DSDT has.
+  const { aml, log } = loadedWith([
+    ...iff([LEqual, ...path("SGMD"), ...int(2)], name("FOO", int(1))),
+    ...name("BAR", int(2)),
+  ]);
+  assert.equal(aml.loadErrors, 1);
+  assert.match(log.join("\n"), /SGMD doesn't exist/);
+  assert.equal(aml.find("\\FOO"), null);
   assert.equal(plain(evaluate(aml, "\\BAR")), 2n);
 });
 

@@ -1525,7 +1525,9 @@ export class Interpreter {
     const n = this.name();
     const node = this.lookup(this.frame.scope, n);
     if (node === null) {
-      fail(`${nameText(n)} doesn't exist (from ${this.frame.scope.path()})`);
+      throw new NameError(
+        `${nameText(n)} doesn't exist (from ${this.frame.scope.path()})`,
+      );
     }
     if (node.obj.type === METHOD) {
       const m = node.obj;
