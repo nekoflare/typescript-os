@@ -318,3 +318,23 @@ test("decodeResourceChoices tells a _PRS's alternatives apart", () => {
     },
   );
 });
+
+test("each decodeResources() gives a list of its own, after one that threw too", () => {
+  const io = (base) => [0x47, 0x01, ...le(base, 2), ...le(base, 2), 1, 8];
+  const first = decodeResources(
+    new Uint8Array([...io(0x60), ...io(0x64), ...END]),
+  );
+  // One that throws after a resource, then a shorter one.
+  assert.throws(() =>
+    decodeResources(new Uint8Array([...io(0x70), 0x47, 0x01, 0x60])),
+  );
+  const second = decodeResources(new Uint8Array([...io(0x80), ...END]));
+  assert.deepEqual(
+    first.map((r) => r.base),
+    [0x60, 0x64],
+  );
+  assert.deepEqual(
+    second.map((r) => r.base),
+    [0x80],
+  );
+});

@@ -145,20 +145,33 @@ type Sink = {
  * apart.
  */
 export function decodeResources(b: Uint8Array): Resource[] {
-  const sink = new ListSink();
+  const sink = LIST;
+  sink.n = 0;
   walk(b, sink);
-  return sink.out;
+  // A copy of their number: an array that grew as they were pushed would
+  // have room for 17, at least.
+  const n = sink.n;
+  const out = sink.out;
+  const r: Resource[] = new Array(n);
+  for (let i = 0; i < n; i++) r[i] = out[i];
+  return r;
 }
 
-/** decodeResources()'s sink: one object, where three closures were. */
+/**
+ * decodeResources()'s sink, one for all its calls (walk() calls nothing
+ * else). What it holds stays until the next call overwrites it: at most a
+ * template's resources (the largest yet).
+ */
 class ListSink implements Sink {
   readonly out: Resource[] = [];
+  n = 0;
   push(r: Resource): void {
-    this.out.push(r);
+    this.out[this.n++] = r;
   }
   start(): void {}
   end(): void {}
 }
+const LIST = new ListSink();
 
 /** How well a dependent function suits, by compatibility or by performance. */
 export type Priority = "good" | "acceptable" | "suboptimal";
