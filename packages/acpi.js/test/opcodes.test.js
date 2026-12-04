@@ -116,6 +116,29 @@ test("Divide and Mod by zero fail", () => {
   assert.equal(returns(op(Mod, int(100), int(7), NONE)), 2n);
 });
 
+test("ConcatenateResTemplate keeps each template up to its end tag, and refuses what isn't one", () => {
+  const ConcatenateResTemplate = 0x84;
+  // IO (Decode16, 0x60, 0x60, 1, 1), an end tag, and a byte past it.
+  const io = [0x47, 0x01, 0x60, 0x00, 0x60, 0x00, 0x01, 0x01];
+  const concat = (a, b) => ret(op(ConcatenateResTemplate, a, b, NONE));
+  assert.deepEqual(value(concat(buf([...io, 0x79, 0x00, 0xff]), buf([]))), [
+    ...io,
+    0x79,
+    0x00,
+  ]);
+  // A method that returns nothing, as a Dell G3's SPIM can: an Integer 0,
+  // 8 zero bytes as a Buffer, which aren't a template.
+  assert.match(
+    failure(concat(int(0), buf([0x79, 0x00]))),
+    /a descriptor of reserved type 0/,
+  );
+  assert.match(failure(concat(buf(io), buf([0x79, 0x00]))), /no end tag/);
+  assert.match(
+    failure(concat(buf([0x86, 0x09, 0x00]), buf([0x79, 0x00]))),
+    /a descriptor runs past the end/,
+  );
+});
+
 test("Multiply wraps at the integer's width", () => {
   assert.equal(
     returns(op(Multiply, int(0x100000000), int(0x10), NONE)),

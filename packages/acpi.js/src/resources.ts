@@ -204,6 +204,42 @@ export function decodeResourceChoices(b: Uint8Array): ResourceChoices {
   return { common, alternatives };
 }
 
+/**
+ * Where a template's end tag is: what ConcatenateResTemplate keeps of it.
+ * An empty template has none (0). Throws if a descriptor runs past the end,
+ * is of a reserved small type (0 to 3), or there's no end tag, as uACPI and
+ * ACPICA refuse such a template there.
+ * @internal
+ */
+export function resourceEnd(b: Uint8Array): number {
+  let i = 0;
+  while (i < b.length) {
+    const tag = b[i];
+    let next: number;
+    if ((tag & 0x80) === 0) {
+      const type = (tag >>> 3) & 0x0f;
+      if (type === 0x0f) return i;
+      if (type < 0x04) {
+        throw new Error(
+          `resource template: a descriptor of reserved type ${type}`,
+        );
+      }
+      next = i + 1 + (tag & 7);
+    } else {
+      if (i + 3 > b.length) break;
+      next = i + 3 + u16(b, i + 1);
+    }
+    if (next > b.length) break;
+    i = next;
+  }
+  if (b.length === 0) return 0;
+  throw new Error(
+    i < b.length
+      ? "resource template: a descriptor runs past the end"
+      : "resource template: no end tag",
+  );
+}
+
 /** Decodes a template's descriptors into `sink`, up to its end tag. */
 function walk(b: Uint8Array, sink: Sink): void {
   let i = 0;

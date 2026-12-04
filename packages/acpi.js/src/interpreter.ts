@@ -95,6 +95,7 @@ import type {
   SlotRef,
 } from "./objects.js";
 import { ExtOp, FieldElement, MatchOp, Op } from "./opcodes.js";
+import { resourceEnd } from "./resources.js";
 import {
   readBufferField,
   readField,
@@ -1116,11 +1117,9 @@ export class Interpreter {
       case Op.ConcatenateResTemplate: {
         const a = this.toBuffer(this.term());
         const b = this.toBuffer(this.term());
-        // Each template's end tag (0x79 and its checksum) goes; the result gets one of its own.
-        const strip = (x: Uint8Array) =>
-          x.length >= 2 && x[x.length - 2] === 0x79 ? x.length - 2 : x.length;
-        const la = strip(a);
-        const lb = strip(b);
+        // Each template up to its end tag; the result gets one of its own.
+        const la = resourceEnd(a);
+        const lb = resourceEnd(b);
         const out = new Uint8Array(la + lb + 2);
         out.set(a.subarray(0, la), 0);
         out.set(b.subarray(0, lb), la);
