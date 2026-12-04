@@ -98,9 +98,11 @@ import { ExtOp, FieldElement, MatchOp, Op } from "./opcodes.js";
 import { resourceEnd } from "./resources.js";
 import {
   readBufferField,
+  readBufferFieldInt,
   readField,
   spaceSupported,
   writeBufferField,
+  writeBufferFieldInt,
   writeField,
 } from "./regions.js";
 import * as U from "./u64.js";
@@ -1577,8 +1579,11 @@ export class Interpreter {
         (f.region !== null && bufferSpace(f.region.space));
     } else {
       const f = o;
+      if (f.bitLength <= this.intBytes() * 8 && !f.forceBuffer) {
+        return this.integer(readBufferFieldInt(f));
+      }
       bytes = readBufferField(f);
-      buffer = f.bitLength > this.intBytes() * 8 || f.forceBuffer;
+      buffer = true;
     }
     return buffer
       ? new Buffer(bytes)
@@ -2223,6 +2228,21 @@ export class Interpreter {
    * Buffer fields and buffer indices take only the last chunk.
    */
   private convertInto(dst: Obj, v: Obj): void {
+    // An Integer into what takes it whole, or its low byte: without its bytes.
+    if (v.type === INTEGER) {
+      if (dst.type === INTEGER) {
+        dst.v = this.trunc(v.v);
+        return;
+      }
+      if (dst.type === BUFFER_FIELD) {
+        writeBufferFieldInt(dst, v.v);
+        return;
+      }
+      if (dst.type === REFERENCE && dst.kind === REF_BYTE) {
+        dst.buf.data[dst.index] = v.v.lo & 0xff;
+        return;
+      }
+    }
     const src = this.storage(v);
     switch (dst.type) {
       case INTEGER:
@@ -2252,7 +2272,7 @@ export class Interpreter {
         if (chunk === 0 || src.length === 0) return;
         const from =
           v.type === INTEGER ? 0 : Math.floor((src.length - 1) / chunk) * chunk;
-        writeBufferField(f, src.subarray(from));
+        writeBufferField(f, src, from);
         return;
       }
       case FIELD_UNIT: {

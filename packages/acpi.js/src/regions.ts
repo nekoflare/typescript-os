@@ -34,7 +34,7 @@ import type {
   PciRoute,
   Region,
 } from "./objects.js";
-import { num } from "./u64.js";
+import { num, U64 } from "./u64.js";
 
 /** What field access needs from the interpreter: the host, and integers from the namespace (_ADR, _BBN, ...). */
 export type RegionHost = {
@@ -535,12 +535,79 @@ export function readBufferField(f: BufferField): Uint8Array {
   return out;
 }
 
-/** Writes `value`'s low bitLength bits (missing ones are 0) into the buffer, as much as it holds. */
-export function writeBufferField(f: BufferField, value: Uint8Array): void {
+/**
+ * Writes the low bitLength bits of `value` from byte `from` on (missing ones
+ * are 0) into the buffer, as much as it holds.
+ */
+export function writeBufferField(
+  f: BufferField,
+  value: Uint8Array,
+  from = 0,
+): void {
   const room = f.buffer.data.length * 8 - f.bitOffset;
   const n = Math.min(f.bitLength, room);
+  if (n <= 0) return;
   // Bits the value doesn't have are zeros.
+  const have = Math.max(0, (value.length - from) * 8);
+  if (have >= n) {
+    copyBits(value, from * 8, f.buffer.data, f.bitOffset, n);
+    return;
+  }
   const src = new Uint8Array((f.bitLength + 7) >>> 3);
-  copyBits(value, 0, src, 0, Math.min(f.bitLength, value.length * 8));
-  if (n > 0) copyBits(src, 0, f.buffer.data, f.bitOffset, n);
+  copyBits(value, from * 8, src, 0, Math.min(f.bitLength, have));
+  copyBits(src, 0, f.buffer.data, f.bitOffset, n);
+}
+
+/**
+ * A buffer field of 64 bits or fewer, read as an Integer would hold it
+ * (bits past the buffer's end are 0), without the bytes in between.
+ */
+export function readBufferFieldInt(f: BufferField): U64 {
+  const data = f.buffer.data;
+  const o = f.bitOffset;
+  const n = Math.min(f.bitLength, Math.max(0, data.length * 8 - o));
+  let lo = 0;
+  let hi = 0;
+  for (let i = 0; i < n;) {
+    const bit = o + i;
+    const shift = bit & 7;
+    const take = Math.min(8 - shift, n - i);
+    const bits = (data[bit >>> 3] >>> shift) & ((1 << take) - 1);
+    if (i < 32) {
+      lo |= bits << i;
+      // What doesn't fit in the low half (i > 24 only: 32 - i is 1 to 7).
+      if (i + take > 32) hi |= bits >>> (32 - i);
+    } else {
+      hi |= bits << (i - 32);
+    }
+    i += take;
+  }
+  return new U64(hi >>> 0, lo >>> 0);
+}
+
+/**
+ * Writes an Integer into a buffer field: its low bitLength bits (0 past
+ * the 64th), as much as the buffer holds.
+ */
+export function writeBufferFieldInt(f: BufferField, v: U64): void {
+  const data = f.buffer.data;
+  const o = f.bitOffset;
+  const n = Math.min(f.bitLength, data.length * 8 - o);
+  for (let i = 0; i < n;) {
+    const bit = o + i;
+    const shift = bit & 7;
+    const take = Math.min(8 - shift, n - i);
+    let bits: number;
+    if (i >= 64) bits = 0;
+    else if (i < 32) {
+      bits = v.lo >>> i;
+      if (i + take > 32) bits |= v.hi << (32 - i);
+    } else {
+      bits = v.hi >>> (i - 32);
+    }
+    const mask = ((1 << take) - 1) << shift;
+    const at = bit >>> 3;
+    data[at] = (data[at] & ~mask) | ((bits << shift) & mask);
+    i += take;
+  }
 }

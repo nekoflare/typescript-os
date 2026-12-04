@@ -139,6 +139,76 @@ test("ConcatenateResTemplate keeps each template up to its end tag, and refuses 
   );
 });
 
+test("Integers stored into buffer fields and read from them, at every alignment", () => {
+  const CreateField = [0x5b, 0x13];
+  const created = {
+    1: 0x8d, // CreateBitField: a bit index
+    8: 0x8c, // CreateByteField, and the rest: a byte index
+    16: 0x8b,
+    32: 0x8a,
+    64: 0x8f,
+  };
+  const BYTES = 16;
+  const pattern = Array.from(
+    { length: BYTES },
+    (_, i) => (i * 37 + 0xa5) & 0xff,
+  );
+  const asBig = (bytes) =>
+    bytes.reduceRight((v, b) => (v << 8n) | BigInt(b), 0n);
+  const mask = (n) => (1n << BigInt(n)) - 1n;
+  // A generator of its own, so that a failure is the same every time.
+  let seed = 12345;
+  const next = (n) => {
+    seed = (seed * 1103515245 + 12345) % 2 ** 31;
+    return seed % n;
+  };
+  const value64 = () =>
+    (BigInt(next(2 ** 31)) << 33n) ^
+    (BigInt(next(2 ** 31)) << 2n) ^
+    BigInt(next(4));
+  for (let t = 0; t < 200; t++) {
+    // Writes: any offset and length (past 64 bits, the rest is zeros).
+    const len = 1 + next(100);
+    const off = next(BYTES * 8 - len + 1);
+    const v = value64();
+    const field = [
+      ...CreateField,
+      ...local(0),
+      ...int(off),
+      ...int(len),
+      ...path("FLD"),
+    ];
+    const got = value([
+      ...store(buf(pattern), local(0)),
+      ...field,
+      ...store(int(v), path("FLD")),
+      ...ret(local(0)),
+    ]);
+    const before = asBig(pattern);
+    const want =
+      (before & ~(mask(len) << BigInt(off))) |
+      ((v & mask(Math.min(len, 64))) << BigInt(off));
+    assert.equal(asBig(got), want, `CreateField (${off}, ${len}) = ${v}`);
+    // Reads, as Integers: a bit anywhere, the others at a byte.
+    const size = [1, 8, 16, 32, 64][next(5)];
+    const at = size === 1 ? next(BYTES * 8) : next(BYTES - size / 8 + 1);
+    const bit = size === 1 ? at : at * 8;
+    const read = value([
+      ...store(buf(pattern), local(0)),
+      created[size],
+      ...local(0),
+      ...int(at),
+      ...path("FLD"),
+      ...ret(path("FLD")),
+    ]);
+    assert.equal(
+      read,
+      (before >> BigInt(bit)) & mask(size),
+      `${size} bits at ${bit}`,
+    );
+  }
+});
+
 test("Multiply wraps at the integer's width", () => {
   assert.equal(
     returns(op(Multiply, int(0x100000000), int(0x10), NONE)),
