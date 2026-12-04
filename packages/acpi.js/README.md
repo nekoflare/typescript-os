@@ -185,22 +185,22 @@ On an AMD EPYC (Milan) with 4 CPUs, node v26.14.0 and GCC 15.2
 
 | case                        | acpi.js calls/s | uACPI calls/s | acpi.js ops/s | uACPI ops/s | acpi.js alloc/call | uACPI alloc/call |            faster |
 | --------------------------- | --------------: | ------------: | ------------: | ----------: | -----------------: | ---------------: | ----------------: |
-| arith                       |           137.6 |          48.5 |       20.64 M |      8.97 M |           4.31 MiB |         5.20 MiB | **acpi.js 2.84×** |
-| calls                       |           986.1 |         301.1 |       21.89 M |      7.29 M |          278.8 KiB |        736.0 KiB | **acpi.js 3.28×** |
-| strings                     |           876.8 |         362.5 |       16.44 M |      8.33 M |          996.7 KiB |        755.3 KiB | **acpi.js 2.42×** |
-| buffers                     |           1.1 k |         603.8 |       13.17 M |      8.95 M |          392.7 KiB |        299.8 KiB | **acpi.js 1.88×** |
-| packages                    |           8.0 k |         4.1 k |       11.85 M |      7.50 M |          103.7 KiB |         72.9 KiB | **acpi.js 1.92×** |
-| fields                      |           968.2 |         261.6 |        8.43 M |      3.06 M |          419.8 KiB |        232.7 KiB | **acpi.js 3.70×** |
-| names                       |           860.9 |         477.9 |       11.20 M |      8.13 M |          166.8 KiB |        320.3 KiB | **acpi.js 1.80×** |
-| platform: load              |           1.0 k |         343.6 |        9.39 M |      3.19 M |           1.25 MiB |         1.06 MiB | **acpi.js 2.94×** |
-| platform: load + initialize |           491.3 |         149.5 |        7.63 M |      2.50 M |           1.53 MiB |        10.99 MiB | **acpi.js 3.29×** |
-| platform: enumerate         |           1.2 k |         343.2 |        6.10 M |      1.94 M |          556.9 KiB |         5.77 MiB | **acpi.js 3.52×** |
-| platform: decode _CRS       |          15.2 k |         7.6 k |             - |           - |          340.4 KiB |         70.6 KiB | **acpi.js 2.01×** |
-| platform: \_DSM             |           4.7 k |         1.5 k |       17.90 M |      6.19 M |          137.3 KiB |         1.29 MiB | **acpi.js 3.01×** |
+| arith                       |           129.1 |          44.7 |       19.36 M |      8.28 M |           4.31 MiB |         5.20 MiB | **acpi.js 2.88×** |
+| calls                       |           984.2 |         276.6 |       21.85 M |      6.69 M |          278.6 KiB |        736.0 KiB | **acpi.js 3.56×** |
+| strings                     |           764.0 |         366.0 |       14.32 M |      8.41 M |         1000.5 KiB |        755.3 KiB | **acpi.js 2.09×** |
+| buffers                     |           1.0 k |         608.3 |       11.67 M |      9.02 M |          395.3 KiB |        299.8 KiB | **acpi.js 1.65×** |
+| packages                    |           8.4 k |         4.1 k |       12.52 M |      7.46 M |           87.8 KiB |         72.9 KiB | **acpi.js 2.04×** |
+| fields                      |           932.4 |         263.6 |        8.12 M |      3.09 M |          419.8 KiB |        232.7 KiB | **acpi.js 3.54×** |
+| names                       |           757.4 |         463.8 |        9.85 M |      7.89 M |          166.8 KiB |        320.3 KiB | **acpi.js 1.63×** |
+| platform: load              |           807.4 |         339.0 |        7.49 M |      3.15 M |         1021.7 KiB |         1.06 MiB | **acpi.js 2.38×** |
+| platform: load + initialize |           420.1 |         155.8 |        6.52 M |      2.61 M |           1.34 MiB |        10.99 MiB | **acpi.js 2.70×** |
+| platform: enumerate         |           1.2 k |         353.1 |        6.08 M |      1.99 M |          557.0 KiB |         5.77 MiB | **acpi.js 3.41×** |
+| platform: decode _CRS       |          14.5 k |         7.5 k |             - |           - |          340.4 KiB |         70.6 KiB | **acpi.js 1.92×** |
+| platform: \_DSM             |           4.3 k |         1.6 k |       16.44 M |      6.31 M |          151.0 KiB |         1.29 MiB | **acpi.js 2.71×** |
 
-acpi.js is faster in all of them, 1.8 to 3.7 times, and allocates less
-in half: arith, calls, names, and the platform's load + initialize,
-enumerate and \_DSM. uACPI allocates less in the others, where what
+acpi.js is faster in all of them, 1.6 to 3.6 times, and allocates less
+in seven: arith, calls, names, and the platform's load, load +
+initialize, enumerate and \_DSM. uACPI allocates less in the others, where what
 acpi.js makes is an object (a node, a resource, a buffer's typed array)
 that costs more than its C struct.
 
