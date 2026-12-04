@@ -13,6 +13,7 @@ import {
 import {
   DEBUG,
   NONE,
+  arg,
   buf,
   device,
   elsee,
@@ -61,6 +62,7 @@ const Load = [0x5b, 0x20];
 const Unload = [0x5b, 0x2a];
 const Revision = [0x5b, 0x30];
 const Alias = 0x06;
+const Subtract = 0x74;
 const RefOf = 0x71;
 const [MTR, MEQ, MLE, MLT, MGE, MGT] = [0, 1, 2, 3, 4, 5];
 
@@ -629,4 +631,79 @@ test("a store into one place an Integer is in leaves the others as they were", (
     ),
   ];
   assert.equal(value(body, { decls }), 6785n);
+});
+
+test("a reference to a local outlives the call it was made in", () => {
+  // Frames are used again: GETR's Local0 mustn't be OTHR's.
+  const decls = [
+    ...method("GETR", 0, [
+      ...store(int(5), local(0)),
+      ...ret([RefOf, ...local(0)]),
+    ]),
+    ...method("OTHR", 0, [...store(int(9), local(0)), ...ret(int(0))]),
+  ];
+  const body = [
+    ...store(path("GETR"), local(1)),
+    ...path("OTHR"),
+    ...ret([DerefOf, ...local(1)]),
+  ];
+  assert.equal(value(body, { decls }), 5n);
+});
+
+test("calls in calls' arguments, and recursion, get their own arguments", () => {
+  const decls = [
+    ...method("ADD2", 2, ret(op(Add, arg(0), arg(1), NONE))),
+    ...method("MUL2", 2, ret(op(Multiply, arg(0), arg(1), NONE))),
+    // FACT (n): n < 2 ? 1 : n * FACT (n - 1)
+    ...method("FACT", 1, [
+      ...iff(op(LLess, arg(0), int(2)), ret(int(1))),
+      ...ret(
+        op(
+          Multiply,
+          arg(0),
+          [...path("FACT"), ...op(Subtract, arg(0), int(1), NONE)],
+          NONE,
+        ),
+      ),
+    ]),
+  ];
+  // ADD2 (MUL2 (3, 4), ADD2 (5, MUL2 (6, 7))) + FACT (10)
+  const body = ret(
+    op(
+      Add,
+      [
+        ...path("ADD2"),
+        ...[...path("MUL2"), ...int(3), ...int(4)],
+        ...[
+          ...path("ADD2"),
+          ...int(5),
+          ...[...path("MUL2"), ...int(6), ...int(7)],
+        ],
+      ],
+      [...path("FACT"), ...int(10)],
+      NONE,
+    ),
+  );
+  assert.equal(value(body, { decls }), 59n + 3628800n);
+});
+
+test("a call whose arguments fail leaves the calls after it their own", () => {
+  const m = loadedWith([
+    ...method("ADD2", 2, ret(op(Add, arg(0), arg(1), NONE))),
+    // An argument that fails, under one that was evaluated.
+    ...method(
+      "FAIL",
+      0,
+      ret([
+        ...path("ADD2"),
+        ...int(1),
+        ...path("ADD2"),
+        ...int(2),
+        ...path("UNDF"),
+      ]),
+    ),
+    ...method("GOOD", 0, ret([...path("ADD2"), ...int(10), ...int(20)])),
+  ]);
+  assert.equal(evaluate(m.aml, "\\FAIL"), null);
+  assert.equal(plain(evaluate(m.aml, "\\GOOD")), 30n);
 });

@@ -518,6 +518,8 @@ export class Slot {
   obj: Obj = UNINITIALIZED;
   /** localRef() or argRef() of it, once made. */
   ref: LocalRef | ArgRef | null = null;
+  /** RefOf made a reference to it, which may outlive its frame. */
+  referred = false;
 }
 
 /** What a node without children has: shared, never added to (add() makes the node its own map). */

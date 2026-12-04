@@ -161,8 +161,20 @@ class Frame {
   created: Node[] | null = null;
   constructor(
     public scope: Node,
-    readonly method: Method | null,
+    public method: Method | null,
   ) {}
+
+  /**
+   * Done with, to be used again for another call: what its slots hold is
+   * let go of, and a slot RefOf referred to (which may outlive the call)
+   * isn't used again.
+   */
+  release(): void {
+    for (let i = 0; i < 8; i++) this.locals[i] = releaseSlot(this.locals[i]);
+    for (let i = 0; i < 7; i++) this.args[i] = releaseSlot(this.args[i]);
+    this.ret = UNINITIALIZED;
+    this.created = null;
+  }
 
   local(i: number): Slot {
     const s = this.locals[i];
@@ -183,6 +195,12 @@ class Frame {
     const s = i < 8 ? this.locals[i] : this.args[i - 8];
     return s === null ? UNINITIALIZED : s.obj;
   }
+}
+
+function releaseSlot(s: Slot | null): Slot | null {
+  if (s === null || s.referred) return null;
+  s.obj = UNINITIALIZED;
+  return s;
 }
 
 export class AmlError extends Error {}
@@ -250,8 +268,19 @@ export class Interpreter {
   /** code.length, kept: a typed array's length is slow to read. */
   private codeEnd = 0;
   private pc = 0;
-  private readonly segs = new Map<number, string>();
+  /**
+   * Name segments made into strings, by a hash of their four bytes: the
+   * bytes in a Uint32Array, the strings beside them. (A Map of them was
+   * keyed by numbers above 2^30, which V8 boxes: an allocation a name.)
+   */
+  private readonly segKeys = new Uint32Array(SEG_CACHE);
+  private readonly segStrings: string[] = new Array<string>(SEG_CACHE).fill("");
   private frame: Frame = new Frame(this.root, null);
+  /** call()'s frames, by depth: see call(). */
+  private readonly frames: Frame[] = [];
+  /** Calls' arguments, as they're evaluated: see enter(). */
+  private readonly args: Obj[] = [];
+  private argTop = 0;
   private depth = 0;
   /** _OSI's interfaces: whether each is supported, and for Windows's, how new it is (1: 2000). */
   private readonly osi = new Map<string, { yes: boolean; weight: number }>();
@@ -435,15 +464,17 @@ export class Interpreter {
    */
   private nameSeg(): string {
     const v = this.dword();
-    const known = this.segs.get(v);
-    if (known !== undefined) return known;
+    const h = Math.imul(v, 0x9e3779b1) >>> (32 - SEG_CACHE_BITS);
+    // The key 0 is no name's (a segment's first byte is a letter or _).
+    if (this.segKeys[h] === v && v !== 0) return this.segStrings[h];
     const s = String.fromCharCode(
       v & 0xff,
       (v >>> 8) & 0xff,
       (v >>> 16) & 0xff,
       v >>> 24,
     );
-    this.segs.set(v, s);
+    this.segKeys[h] = v;
+    this.segStrings[h] = s;
     return s;
   }
 
@@ -799,11 +830,14 @@ export class Interpreter {
       } else {
         while (this.pc < end) {
           const start = this.pc;
+          const top = this.argTop;
           try {
             const s = this.list(end, true);
             if (s === RETURN) throw LOAD_RETURN;
             if (s !== NEXT) fail("Break or Continue at load time");
           } catch (e) {
+            // Arguments a call that failed evaluated, and never took.
+            this.popArgs(top);
             if (e === LOAD_RETURN) throw e;
             this.loadErrors++;
             this.log(
@@ -843,14 +877,29 @@ export class Interpreter {
    * returns, UNINITIALIZED for nothing.
    */
   call(node: Node, args: Obj[]): Obj {
+    return this.enter(node, args, 0, args.length);
+  }
+
+  /**
+   * call() of the `n` arguments in `from` from `at` on: AML's calls give
+   * this.args, the stack they evaluated their arguments onto, which the
+   * call takes them off (an array of its own for each was an allocation).
+   */
+  private enter(node: Node, from: Obj[], at: number, n: number): Obj {
     const o = node.obj;
     if (o.type !== METHOD) return this.value(node);
     const m = o;
+    // What's left on the stack after this call, however it ends.
+    const top = from === this.args ? at : this.argTop;
     // Past seven there's nowhere to put them: a method has Arg0-Arg6.
-    if (args.length > MAX_ARGS) {
-      fail(`${node.path()}: ${args.length} arguments, past ${MAX_ARGS}`);
+    if (n > MAX_ARGS) {
+      fail(`${node.path()}: ${n} arguments, past ${MAX_ARGS}`);
     }
-    if (m.native !== null) return m.native(args);
+    if (m.native !== null) {
+      const own = from === this.args ? from.slice(at, at + n) : from;
+      this.popArgs(top);
+      return m.native(own);
+    }
     if (m.code === null) fail(`${node.path()} has no body`);
     if (m.active >= MAX_CALL_DEPTH || this.depth >= MAX_CALL_DEPTH) {
       fail(`${node.path()}: calls nested too deep`);
@@ -858,8 +907,17 @@ export class Interpreter {
     const code = this.code;
     const pc = this.pc;
     const frame = this.frame;
-    const f = new Frame(node, m);
-    for (let i = 0; i < args.length; i++) f.arg(i).obj = args[i];
+    // Frames are kept, one a depth, and used again: a call made one.
+    let f = this.frames[this.depth];
+    if (f === undefined) {
+      f = new Frame(node, m);
+      this.frames[this.depth] = f;
+    } else {
+      f.scope = node;
+      f.method = m;
+    }
+    for (let i = 0; i < n; i++) f.arg(i).obj = from[at + i];
+    this.popArgs(top);
     if (m.code !== code) this.setCode(m.code);
     this.pc = m.start;
     this.frame = f;
@@ -889,7 +947,16 @@ export class Interpreter {
       if (this.code !== code) this.setCode(code);
       this.pc = pc;
       this.frame = frame;
+      f.release();
+      this.popArgs(top);
     }
+  }
+
+  /** Takes the argument stack down to `top`, letting go of what was above it. */
+  private popArgs(top: number): void {
+    const a = this.args;
+    for (let i = top; i < this.argTop; i++) a[i] = UNINITIALIZED;
+    this.argTop = top;
   }
 
   /**
@@ -1550,21 +1617,24 @@ export class Interpreter {
     const node = this.findNameOrFail();
     if (node.obj.type === METHOD) {
       const m = node.obj;
-      const args: Obj[] = [];
-      for (let i = 0; i < m.argCount; i++) args.push(argument(this.term()));
+      const at = this.argTop;
+      for (let i = 0; i < m.argCount; i++) {
+        const v = this.term();
+        this.args[this.argTop++] = v;
+      }
       let r: Obj;
       if (this.loading()) {
         // A method that fails while loading fails only its call. (Only then
         // is there a try: under jsosc, each is a setjmp.)
         try {
-          r = this.call(node, args);
+          r = this.enter(node, this.args, at, m.argCount);
         } catch (e) {
           if (!(e instanceof Error)) throw e;
           this.loadWarning(`${node.path()} failed: ${e.message}`);
           r = UNINITIALIZED;
         }
       } else {
-        r = this.call(node, args);
+        r = this.enter(node, this.args, at, m.argCount);
       }
       return r.type === UNINIT ? this.integer(U.ZERO) : r;
     }
@@ -2505,7 +2575,11 @@ export function hardwareId(o: Obj): string {
 
 function refOf(t: Ref | null): Ref {
   if (t === null || t.kind === REF_DEBUG) fail("RefOf needs an object");
-  if (t.kind === REF_LOCAL || t.kind === REF_ARG) return slotRef(t.slot);
+  if (t.kind === REF_LOCAL || t.kind === REF_ARG) {
+    // It may outlive the call: its frame won't use the slot again.
+    t.slot.referred = true;
+    return slotRef(t.slot);
+  }
   if (t.kind === REF_BYTE || t.kind === REF_CHAR) {
     // A reference to the byte: a place of its own, holding it.
     const slot = new Slot();
@@ -2593,10 +2667,8 @@ function writtenInPlace(o: Obj): boolean {
   );
 }
 
-/** An argument as a method gets it: Integers copied, the rest shared (NT's shallow copy). */
-function argument(o: Obj): Obj {
-  return o;
-}
+const SEG_CACHE_BITS = 12;
+const SEG_CACHE = 1 << SEG_CACHE_BITS;
 
 /** True in a table of 32-bit Integers. */
 const TRUE_32 = new U64(0, 0xffffffff);
