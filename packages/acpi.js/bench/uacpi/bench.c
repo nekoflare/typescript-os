@@ -365,11 +365,11 @@ static void prepare(struct bench_case *c, double warmup_ms)
     }
     qsort(allocs, 7, sizeof(allocs[0]), compare_sizes);
     c->bytes_per_call = allocs[3];
-    {
-        uacpi_u64 before = g_uacpi_rt_ctx.opcodes_executed;
-        c->run();
-        c->opcodes_per_call = g_uacpi_rt_ctx.opcodes_executed - before;
-    }
+    // Counted from 0: the platform's load cases bring uACPI up anew, which
+    // zeroes the count, so what's there afterwards is the call's.
+    g_uacpi_rt_ctx.opcodes_executed = 0;
+    c->run();
+    c->opcodes_per_call = g_uacpi_rt_ctx.opcodes_executed;
     for (c->batch = 1;; c->batch *= 2) {
         t0 = now_ms();
         for (i = 0; i < c->batch; i++)

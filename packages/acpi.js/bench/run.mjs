@@ -13,8 +13,9 @@
 // slows them all a little rather than one a lot.
 //
 // Printed: the median; its spread (half the range of the rounds' medians, as
-// a share of it: how far another run's could be); the fastest sample; what a
-// call allocates; and garbage collections per call. V8's young generation
+// a share of it: how far another run's could be); the fastest sample; calls
+// a second, and AML opcodes a call runs and a second (by the median); what
+// a call allocates; and garbage collections per call. V8's young generation
 // has a fixed size here (the runner starts node again with it, if it
 // wasn't), so how often it collects depends on the case alone, not on what
 // ran before; and it's large enough that a call rarely spans a collection,
@@ -27,9 +28,14 @@
 // --uacpi runs uACPI's side too (bench/uacpi/build/uacpi-bench, which
 // scripts/bench-uacpi.mjs builds), after acpi.js's, with the same --time,
 // --rounds and --filter (a POSIX extended regular expression there), and
-// puts its median and what a call allocates (the bytes malloc gave) beside
-// acpi.js's. The two run one after the other, not in turns, so a machine
-// that's slower for a while favours one of them: the spreads say how much.
+// prints a table of the two side by side: calls and AML opcodes a second,
+// what a call allocates (uACPI's: the bytes malloc gave), and how many
+// times faster acpi.js is, by the medians (or "~ the same", within both
+// spreads). Each counts opcodes its own way (uACPI's count has names,
+// constants and targets too, 10 to 30% more for the same AML), so calls a
+// second are what compare. The two run one after the other, not in turns,
+// so a machine that's slower for a while favours one of them: the spreads
+// say how much.
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { PerformanceObserver, performance } from "node:perf_hooks";
@@ -154,13 +160,15 @@ function uuid(s) {
 }
 
 // A case's setup() makes what its run() uses (the call that's timed) and
-// isn't timed itself; run() returns what's checked to be non-null.
+// isn't timed itself; run() returns what's checked to be non-null. The
+// AML opcodes a call runs are counted on the interpreter setup() gives
+// (`aml`), or else on the one run() returns, if it returns one.
 const workload = (name, what) => ({
   name,
   what,
   setup() {
     const { aml, log } = loaded(tableOf(name));
-    return { log, run: () => evaluate(aml, "\\MAIN") };
+    return { aml, log, run: () => evaluate(aml, "\\MAIN") };
   },
 });
 
@@ -210,6 +218,7 @@ const cases = [
       initialize(aml);
       const nodes = devices(aml);
       return {
+        aml,
         log,
         run() {
           let n = 0;
@@ -267,6 +276,7 @@ const cases = [
         new Package([]),
       ];
       return {
+        aml,
         log,
         run() {
           let n = 0;
@@ -292,7 +302,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
 
 /** Sets a case up and warms it up: what measure() takes. */
 function prepare(c) {
-  const { run, log = [] } = c.setup();
+  const { aml, run, log = [] } = c.setup();
   const check = () => {
     if (run() == null) throw new Error(`${c.name}: failed\n${log.join("\n")}`);
   };
@@ -318,7 +328,24 @@ function prepare(c) {
     if (performance.now() - t0 >= BATCH_MS) break;
     batch *= 2;
   }
-  return { case: c, run, batch, alloc: median(allocs), rounds: [], gcs: [] };
+  let ops;
+  if (aml !== undefined) {
+    const before = aml.ops;
+    run();
+    ops = aml.ops - before;
+  } else {
+    const r = run();
+    ops = r instanceof Interpreter ? r.ops : 0;
+  }
+  return {
+    case: c,
+    run,
+    batch,
+    alloc: median(allocs),
+    ops,
+    rounds: [],
+    gcs: [],
+  };
 }
 
 /** One round of a prepared case: its samples, and the GCs while they ran. */
@@ -351,6 +378,9 @@ function result(p) {
     min: Math.min(...all),
     rounds: medians,
     calls,
+    callsPerSecond: 1000 / m,
+    opsPerCall: p.ops,
+    opsPerSecond: (p.ops * 1000) / m,
     bytesPerCall: p.alloc,
     gcPerCall: p.gcs.length / calls,
     gcMsPerCall: p.gcs.reduce((t, g) => t + g.duration, 0) / calls,
@@ -413,8 +443,31 @@ function runUacpi() {
 }
 
 const uacpi = runUacpi();
+
+/** A rate: 1.23 M/s, 456.7 k/s, 89.0 /s; "-" for none. */
+function rate(n) {
+  if (!(n > 0)) return "-";
+  if (n >= 1e6) return `${(n / 1e6).toFixed(2)} M/s`;
+  if (n >= 1e3) return `${(n / 1e3).toFixed(1)} k/s`;
+  return `${n.toFixed(1)} /s`;
+}
+
+/** Prints a table: the first column to the left, the rest to the right. */
+function table(header, rows) {
+  const widths = header.map((h, i) =>
+    Math.max(h.length, ...rows.map((r) => (r[i] ?? "").length)),
+  );
+  const line = (r) =>
+    r
+      .map((s, i) => (i === 0 ? s.padEnd(widths[i]) : s.padStart(widths[i])))
+      .join("  ");
+  console.log(line(header));
+  for (const r of rows) console.log(line(r));
+}
+
 const results = {};
 const rows = [];
+const versus = [];
 for (const p of prepared) {
   const name = p.case.name;
   const r = result(p);
@@ -424,6 +477,9 @@ for (const p of prepared) {
     time(r.median),
     `±${(r.spread * 100).toFixed(1)}%`,
     time(r.min),
+    rate(r.callsPerSecond),
+    r.opsPerCall ? String(r.opsPerCall) : "-",
+    rate(r.opsPerSecond),
     bytes(r.bytesPerCall),
     r.gcPerCall.toFixed(r.gcPerCall < 0.1 ? 3 : 1),
     time(r.gcMsPerCall),
@@ -445,18 +501,28 @@ for (const p of prepared) {
         : `${more > 0 ? "+" : "-"}${bytes(Math.abs(more))}`,
     );
   }
+  rows.push(row);
   const u = uacpi?.[name];
   if (u !== undefined) {
-    row.push(
-      time(u.median),
-      `±${(u.spread * 100).toFixed(1)}%`,
+    // How many times faster acpi.js is, by the medians; past both spreads,
+    // or it's within the noise.
+    const x = u.median / r.median;
+    const noise = Math.abs(x - 1) <= r.spread + u.spread;
+    versus.push([
+      name,
+      rate(1000 / r.median),
+      rate(1000 / u.median),
+      rate(r.opsPerSecond),
+      rate((u.opcodesPerCall * 1000) / u.median),
+      bytes(r.bytesPerCall),
       bytes(u.bytesPerCall),
-      `${(r.median / u.median).toFixed(2)}×`,
-    );
-  } else if (uacpi !== null) {
-    row.push("", "", "", "");
+      noise
+        ? "~ the same"
+        : x >= 1
+          ? `${x.toFixed(2)}× faster`
+          : `${(1 / x).toFixed(2)}× slower`,
+    ]);
   }
-  rows.push(row);
 }
 
 const header = [
@@ -464,26 +530,37 @@ const header = [
   "median",
   "spread",
   "min",
+  "calls/s",
+  "ops/call",
+  "ops/s",
   "alloc/call",
   "GCs/call",
   "GC/call",
 ];
 if (base !== null) header.push("vs. base", "alloc vs. base");
-if (uacpi !== null) {
-  header.push("uACPI", "spread", "alloc/call", "acpi.js/uACPI");
-}
-const widths = header.map((h, i) =>
-  Math.max(h.length, ...rows.map((r) => (r[i] ?? "").length)),
-);
-const line = (r) =>
-  r
-    .map((s, i) => (i === 0 ? s.padEnd(widths[i]) : s.padStart(widths[i])))
-    .join("  ");
 console.log(
-  `node ${process.version}, ${TIME_MS} ms a case in ${ROUNDS} rounds`,
+  `acpi.js on node ${process.version}, ${TIME_MS} ms a case in ${ROUNDS} rounds`,
 );
-console.log(line(header));
-for (const r of rows) console.log(line(r));
+table(header, rows);
+if (uacpi !== null) {
+  console.log();
+  console.log(
+    "acpi.js against uACPI (-O2), the same cases; ops/s by each one's own count of AML opcodes (uACPI's counts names, constants and targets too)",
+  );
+  table(
+    [
+      "case",
+      "acpi.js calls/s",
+      "uACPI calls/s",
+      "acpi.js ops/s",
+      "uACPI ops/s",
+      "acpi.js alloc",
+      "uACPI alloc",
+      "acpi.js is",
+    ],
+    versus,
+  );
+}
 
 if (opts.json) {
   writeFileSync(
