@@ -1142,7 +1142,15 @@ jsval jsos_get_ic(jsval o, jsval key, jsval *ic) {
       } else if (ic[JSOS_IC_PSLOT] != JSOS_IC_MISSING) {
         if (!(ic[JSOS_IC_PSLOT] & JSOS_IC_GETTER)) return props(p)[ic[JSOS_IC_PSLOT]];
         jsval g = slots(props(p)[ic[JSOS_IC_PSLOT] & ~JSOS_IC_GETTER])[ACC_GET];
-        return js_is_nullish(g) ? JS_UNDEFINED : jsos_call(g, o, 0, 0);
+        if (js_is_nullish(g)) return JS_UNDEFINED;
+        // A compiled getter (natives have no source) checks the stack
+        // itself; natives and a class constructor (which throws) go the
+        // long way.
+        if (js_is_function(g)) {
+          const jsos_fn_desc *d = jsos_fn_desc_of(g);
+          if (d->source && !(d->flags & JSOS_FN_CLASS)) return d->call(g, o, 0, 0);
+        }
+        return jsos_call(g, o, 0, 0);
       }
       if (slots(p)[OBJ_PROTO] == JS_NULL) return JS_UNDEFINED;
     }
