@@ -205,6 +205,7 @@ export type {
 } from "./events.js";
 export type { EcGpe } from "./ec.js";
 export { spaceName } from "./regions.js";
+export { WATCHDOG, watchdogAction } from "./wdat.js";
 export {
   mapId,
   parseBgrt,
@@ -233,6 +234,7 @@ export {
   parseSpcr,
   parseSrat,
   parseTpm2,
+  parseWdat,
   parseWsmt,
   performanceTableLength,
   rootTables,
@@ -284,6 +286,8 @@ export type {
   TimerInterrupt,
   Tpm2,
   TpmStartMethod,
+  WatchdogInstruction,
+  Wdat,
   Wsmt,
 } from "./tables.js";
 export {

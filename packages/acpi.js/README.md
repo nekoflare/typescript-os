@@ -269,7 +269,9 @@ cold?)` runs `_PSx` and keeps the power resources `_PRx` lists on while
   bytes), `parseWsmt` (what the firmware's SMM handlers promise) and
   `parseSbst` (a smart battery's warning, low and critical levels),
   `parseTpm2` (where a TPM 2.0 is, how it's started, and its event log's
-  area).
+  area), `parseWdat` (a watchdog timer and its actions' instructions,
+  which `watchdogAction(host, wdat, action, count?)` runs as Linux's
+  wdat_wdt does: `WATCHDOG` names the actions).
   Addresses are
   numbers, exact below 2^53; 64-bit registers' images and masks are
   their halves.

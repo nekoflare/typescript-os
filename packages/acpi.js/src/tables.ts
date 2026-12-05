@@ -2336,3 +2336,67 @@ export function parseTpm2(table: Uint8Array): Tpm2 {
     log,
   };
 }
+
+/** One of a WDAT's instructions: what's done to a register for one of its actions (wdat.ts has their numbers). */
+export type WatchdogInstruction = {
+  action: number;
+  /** 0: read a value, 1: read the countdown, 2: write a value, 3: write the countdown. */
+  instruction: number;
+  /** A write keeps the register's bits outside the mask (reads it first). */
+  preserve: boolean;
+  register: Register;
+  /** What a read is compared with, or a write writes (within the mask). */
+  value: number;
+  /** Which bits, from the register's bit offset. */
+  mask: number;
+};
+
+/** The WDAT: a watchdog timer, and the instructions of each of its actions. */
+export type Wdat = {
+  /** The PCI device its registers are, if they're one's (null: they aren't). */
+  pci: { segment: number; bus: number; device: number; fn: number } | null;
+  /** Milliseconds a count. */
+  period: number;
+  maxCount: number;
+  minCount: number;
+  /** It's enabled (if not, the OS isn't to use it). */
+  enabled: boolean;
+  /** It stops while the machine sleeps. */
+  stoppedInSleep: boolean;
+  /** In the table's order; an entry without a register is left out. */
+  instructions: WatchdogInstruction[];
+};
+
+/** A WDAT's bytes, read. */
+export function parseWdat(table: Uint8Array): Wdat {
+  const t = body(table);
+  const segment = t.u16(40);
+  const flags = t.u8(60);
+  const instructions: WatchdogInstruction[] = [];
+  const count = t.u32(64);
+  for (let i = 0, o = 68; i < count && o + 24 <= t.length; i++, o += 24) {
+    const register = t.gas(o + 4);
+    if (register === null) continue;
+    const ins = t.u8(o + 1);
+    instructions.push({
+      action: t.u8(o),
+      instruction: ins & 0x7f,
+      preserve: (ins & 0x80) !== 0,
+      register,
+      value: t.u32(o + 16),
+      mask: t.u32(o + 20),
+    });
+  }
+  return {
+    pci:
+      segment === 0xff || segment === 0xffff
+        ? null
+        : { segment, bus: t.u8(42), device: t.u8(43), fn: t.u8(44) },
+    period: t.u32(48),
+    maxCount: t.u32(52),
+    minCount: t.u32(56),
+    enabled: (flags & 1) !== 0,
+    stoppedInSleep: (flags & 0x80) !== 0,
+    instructions,
+  };
+}
