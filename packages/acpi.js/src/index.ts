@@ -128,7 +128,11 @@ export type {
   Special,
 } from "./objects.js";
 export { spaceName } from "./regions.js";
-export { decodeResourceChoices, decodeResources } from "./resources.js";
+export {
+  decodeResourceChoices,
+  decodeResources,
+  irqTemplate,
+} from "./resources.js";
 export type {
   Irq,
   Polarity,

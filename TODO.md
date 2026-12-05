@@ -163,7 +163,7 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 ## Hardware: ACPI, PCI, USB
 
 - [ ] acpi.js: real machines' tables are compared with uACPI's by hand (`node scripts/real-tables.mjs`, which downloads the dumps), not by `npm test`; on hardware that reads zero, so AML that depends on what registers, an EC or the global lock say isn't compared, nor anything but devices' identifying and resource objects
-- [ ] PCI interrupt links that firmware left disabled aren't programmed (choosing an IRQ from `_PRS`, acpi.js's `decodeResourceChoices`, and setting it with `_SRS`): a device behind one gets no IRQ
+- [ ] PCI interrupt links that firmware left disabled aren't programmed (choosing an IRQ from `_PRS`, acpi.js's `decodeResourceChoices`, and setting it with `_SRS`, given acpi.js's `irqTemplate` of it): a device behind one gets no IRQ
 - [ ] AML: the kernel gives acpi.js no EmbeddedControl handler (laptops' EC regions and `_Qxx` query methods), nor SMBus/IPMI/GPIO/GenericSerialBus/PCC ones (an access throws: the method fails); nor the global lock's handshake with the firmware (`acquireGlobalLock`: `\_GL` only counts)
 - [ ] AML: one thread, so Acquire always succeeds (mutexes only count), Wait on an Event that isn't signalled times out at once, and Sleep/Stall spin
 - [ ] AML: `_PRS`/`_SRS` aren't used (interrupt links stay as the firmware set them; `_CRS` and `_PRT` are read by `hw/enumerate.ts`); Notify values other than the power button's are only printed (no device check/eject, no thermal zones); no `_PRW` wake GPEs, `_TTS`, S1-S4, sleep button or RTC alarm handling (they're logged); hardware-reduced ACPI (the GED device, sleep control/status registers) has no events

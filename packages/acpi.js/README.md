@@ -136,6 +136,10 @@ reads are all ones. Handlers in `regionHandlers` replace all of that.
 - `decodeResourceChoices(bytes)`: a `_PRS`'s, with its alternatives
   (dependent functions) apart: what every choice has, and each
   alternative's resources and priorities.
+- `irqTemplate(irq)`: a resource template of one interrupt (an IRQ
+  descriptor for an `isa` one, an Extended Interrupt for a `gsi` one), for
+  `_SRS`: a PCI interrupt link is set to one its `_PRS` offers by passing
+  it, as a `Buffer`, to the link's `_SRS`.
 - `hardwareId(obj)`: a `_HID`/`_CID` as text (EISA IDs decoded: `"PNP0A03"`).
 - `describe(obj)`: an object for logs.
 - Objects (`Integer`, `Str`, `Buffer`, `Package`, `Ref`, `Method`, `Region`, ...)

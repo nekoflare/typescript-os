@@ -282,6 +282,47 @@ export function resourceEnd(b: Uint8Array): number {
   );
 }
 
+/**
+ * A template of one interrupt and an end tag: what _SRS of a PCI interrupt
+ * link (PNP0C0F) is given, once one of the interrupts its _PRS offers is
+ * chosen. An `isa` one is an IRQ descriptor, a `gsi` one an Extended
+ * Interrupt (a consumer's), as decoded: a link is set with the kind of
+ * descriptor its _PRS has. An IRQ descriptor has its flags byte always,
+ * as iasl's IRQ () writes it. Neither says it can wake the system. Throws
+ * a RangeError for an IRQ past 15 or a GSI past 32 bits.
+ */
+export function irqTemplate(irq: Irq): Uint8Array {
+  const edge = irq.trigger === "edge";
+  const low = irq.polarity === "low";
+  if (irq.type === "isa") {
+    const n = irq.irq;
+    if (!Number.isInteger(n) || n < 0 || n > 15) {
+      throw new RangeError(`an ISA IRQ is 0 to 15, not ${n}`);
+    }
+    const flags = (edge ? 1 : 0) | (low ? 8 : 0) | (irq.shared ? 0x10 : 0);
+    const mask = 1 << n;
+    return new Uint8Array([0x23, mask & 0xff, mask >>> 8, flags, 0x79, 0]);
+  }
+  const g = irq.gsi;
+  if (!Number.isInteger(g) || g < 0 || g >= TWO_32) {
+    throw new RangeError(`a GSI is 32 bits, not ${g}`);
+  }
+  const flags = 1 | (edge ? 2 : 0) | (low ? 4 : 0) | (irq.shared ? 8 : 0);
+  return new Uint8Array([
+    0x89,
+    6,
+    0,
+    flags,
+    1,
+    g & 0xff,
+    (g >>> 8) & 0xff,
+    (g >>> 16) & 0xff,
+    g >>> 24,
+    0x79,
+    0,
+  ]);
+}
+
 /** Decodes a template's descriptors into `sink`, up to its end tag. */
 function walk(b: Uint8Array, sink: Sink): void {
   // Read once: a typed array's length is slow to read.

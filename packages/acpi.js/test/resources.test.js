@@ -2,7 +2,25 @@
 // (and ACPICA's amlresrc.h) has them, each built here byte by byte.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { decodeResourceChoices, decodeResources } from "../dist/index.js";
+import {
+  Buffer,
+  decodeResourceChoices,
+  decodeResources,
+  evaluate,
+  irqTemplate,
+  u64ToNumber,
+} from "../dist/index.js";
+import {
+  arg,
+  device,
+  int,
+  loadedWith,
+  method,
+  name,
+  op,
+  path,
+  store,
+} from "./aml.js";
 
 const END = [0x79, 0x00];
 const ascii = (s) => [...s].map((c) => c.charCodeAt(0));
@@ -334,4 +352,78 @@ test("each decodeResources() gives a list of its own, after one that threw too",
     second.map((r) => r.base),
     [0x80],
   );
+});
+
+test("irqTemplate writes an interrupt as iasl compiles it, and decodes back", () => {
+  const isa = (irq, trigger, polarity, shared) => ({
+    kind: "irq",
+    type: "isa",
+    irq,
+    trigger,
+    polarity,
+    shared,
+  });
+  const gsi = (n, trigger, polarity, shared) => ({
+    kind: "irq",
+    type: "gsi",
+    gsi: n,
+    trigger,
+    polarity,
+    shared,
+  });
+  // The bytes are iasl's (20251212) of the ASL in each comment.
+  const cases = [
+    // IRQ (Level, ActiveLow, Shared) {11}
+    [isa(11, "level", "low", true), [0x23, 0x00, 0x08, 0x18, ...END]],
+    // IRQ (Edge, ActiveHigh, Exclusive) {5}
+    [isa(5, "edge", "high", false), [0x23, 0x20, 0x00, 0x01, ...END]],
+    // Interrupt (ResourceConsumer, Level, ActiveLow, Shared) {16}
+    [
+      gsi(16, "level", "low", true),
+      [0x89, 0x06, 0x00, 0x0d, 0x01, 0x10, 0x00, 0x00, 0x00, ...END],
+    ],
+    // Interrupt (ResourceConsumer, Edge, ActiveHigh, Exclusive) {0x12345678}
+    [
+      gsi(0x12345678, "edge", "high", false),
+      [0x89, 0x06, 0x00, 0x03, 0x01, 0x78, 0x56, 0x34, 0x12, ...END],
+    ],
+    [
+      gsi(0xffffffff, "edge", "low", false),
+      [0x89, 0x06, 0x00, 0x07, 0x01, 0xff, 0xff, 0xff, 0xff, ...END],
+    ],
+  ];
+  for (const [irq, bytes] of cases) {
+    assert.deepEqual([...irqTemplate(irq)], bytes);
+    assert.deepEqual(decodeResources(irqTemplate(irq)), [irq]);
+  }
+  assert.throws(() => irqTemplate(isa(16, "edge", "high", false)), RangeError);
+  assert.throws(() => irqTemplate(isa(-1, "edge", "high", false)), RangeError);
+  assert.throws(
+    () => irqTemplate(gsi(2 ** 32, "edge", "high", false)),
+    RangeError,
+  );
+});
+
+test("irqTemplate is what an interrupt link's _SRS reads its IRQ from", () => {
+  // Device (LNKA) { Name (_HID, EisaId ("PNP0C0F")) Name (CUR, 0)
+  //   Method (_SRS, 1) { CreateWordField (Arg0, 1, IRQ0) CUR = IRQ0 } }
+  const { aml } = loadedWith([
+    ...device("LNKA", [
+      ...name("CUR_", int(0)),
+      ...method("_SRS", 1, [
+        ...op(0x8b, arg(0), int(1), path("IRQ0")),
+        ...store(path("IRQ0"), path("CUR_")),
+      ]),
+    ]),
+  ]);
+  const t = irqTemplate({
+    kind: "irq",
+    type: "isa",
+    irq: 11,
+    trigger: "level",
+    polarity: "low",
+    shared: true,
+  });
+  assert.notEqual(evaluate(aml, "\\LNKA._SRS", [new Buffer(t)]), null);
+  assert.equal(u64ToNumber(evaluate(aml, "\\LNKA.CUR_").v), 1 << 11);
 });
