@@ -8,11 +8,14 @@ import {
   parseEcdt,
   parseFacs,
   parseFadt,
+  parseGtdt,
   parseHpet,
   parseIvrs,
   parseLpit,
   parseMadt,
   parseMcfg,
+  parsePcct,
+  parsePptt,
   parseRsdp,
   parseSlit,
   parseSpcr,
@@ -914,4 +917,248 @@ test("parseIvrs reads the IOMMUs' devices and the IVMDs", () => {
     },
   ]);
   assert.deepEqual(v.other, [0x51]);
+});
+
+// iasl's (20251212) templates (iasl -T GTDT, PPTT, PCCT), compiled. The
+// GTDT's has its addresses, interrupts and flags set to tell them apart,
+// and its platform timers' offset made right (0x68: the template's 0x60
+// is revision 2's, before the virtual EL2 timer's fields).
+const GTDT_HEX =
+  "47544454e800000003d14c494e41524f5254534d5645563801000000494e" +
+  "544c121225200000812a00000000000000001d000000010000001e000000" +
+  "070000001b000000000000001a000000010000000000802a000000000200" +
+  "0000680000004300000021000000006400000000822a0000000002000000" +
+  "14000000000000000000832a000000000000842a000000005b0000000300" +
+  "000000000000010000000200000001000000000000000000000000000000" +
+  "0000000000000000010000005c0000000100000001000000011c00000000" +
+  "452a000000000000442a000000005d00000007000000" +
+  "";
+const PPTT_HEX =
+  "505054547600000003b6494e54454c2054454d504c41544501000000494e" +
+  "544c12122520001800000000000000000000000000000100000000000000" +
+  "011c000080000000000000000000000000000000000000000d01000c021e" +
+  "00000000000000000000000000000000000000000000000000000000" +
+  "";
+const PCCT_HEX =
+  "50434354ae02000001eb494e54454c2054656d706c61746501000000494e" +
+  "544c12122520010000000000000000000000003e00000000000011111111" +
+  "111111112222222222222222013200033333333333333333444444444444" +
+  "4444555555555555555566666666777777778888013e0100000001000000" +
+  "000000000000000000000000000001320003444444444444444444444444" +
+  "44444444555555555555555566666666777777778888025a010000000100" +
+  "000000000000000000000000000000000132000344444444444444444444" +
+  "444444444444555555555555555566666666777777778888013200033333" +
+  "3333333333334444444444444444555555555555555503a4010000000100" +
+  "000000000000000000000000013200033333333333333333444444444444" +
+  "444455555555555555556666666677777777888888880132000333333333" +
+  "333333339999999999999999000000000000000000000000000000000132" +
+  "000333333333333333332222222222222222013200033333333333333333" +
+  "333333333333333344444444444444440132000333333333333333335555" +
+  "55555555555504a401000000010000000000000000000000000001320003" +
+  "333333333333333344444444444444445555555555555555666666667777" +
+  "777788888888013200033333333333333333999999999999999900000000" +
+  "000000000000000000000000013200033333333333333333222222222222" +
+  "222201320003333333333333333333333333333333334444444444444444" +
+  "013200033333333333333333555555555555555505600100000000000000" +
+  "000000000000000000000132000333333333333333333333333333333333" +
+  "333333333333333301320003333333333333333344444444444444440132" +
+  "0003333333333333333355555555555555550300000005000000" +
+  "";
+const hex = (s) => new Uint8Array(s.match(/../g).map((x) => parseInt(x, 16)));
+
+test("parseGtdt reads the timers, GT blocks and watchdogs (iasl's)", () => {
+  const g = parseGtdt(hex(GTDT_HEX));
+  const edge = (gsiv, polarity = "high") => ({
+    gsiv,
+    trigger: "edge",
+    polarity,
+  });
+  assert.equal(g.counterControlBase, 0x2a810000);
+  assert.equal(g.counterReadBase, 0x2a800000);
+  assert.deepEqual(g.secureEl1, edge(0x1d));
+  assert.deepEqual(g.nonSecureEl1, edge(0x1e, "low"));
+  assert.deepEqual(g.virtual, {
+    gsiv: 0x1b,
+    trigger: "level",
+    polarity: "high",
+  });
+  assert.deepEqual(g.nonSecureEl2, edge(0x1a));
+  assert.deepEqual(g.virtualEl2, edge(0x43));
+  assert.equal(g.alwaysOn, true);
+  assert.deepEqual(g.blocks, [
+    {
+      base: 0x2a820000,
+      frames: [
+        {
+          number: 0,
+          base: 0x2a830000,
+          el0Base: 0x2a840000,
+          physical: edge(0x5b, "low"),
+          virtual: edge(0),
+          secure: false,
+          alwaysOn: true,
+        },
+        {
+          number: 1,
+          base: 0,
+          el0Base: 0,
+          physical: edge(0),
+          virtual: edge(0x5c),
+          secure: true,
+          alwaysOn: false,
+        },
+      ],
+    },
+  ]);
+  assert.deepEqual(g.watchdogs, [
+    {
+      refreshFrame: 0x2a450000,
+      controlFrame: 0x2a440000,
+      interrupt: edge(0x5d, "low"),
+      secure: true,
+    },
+  ]);
+  assert.deepEqual(g.other, []);
+});
+
+test("parsePptt reads nodes and caches (iasl's, and one with all of it)", () => {
+  // The template: a node with nothing valid, a cache with only its ID, an ID structure (deprecated: other).
+  const t = parsePptt(hex(PPTT_HEX));
+  assert.deepEqual(t.nodes, [
+    {
+      offset: 36,
+      parent: null,
+      physicalPackage: false,
+      processorId: null,
+      thread: false,
+      leaf: false,
+      identical: false,
+      caches: [0],
+    },
+  ]);
+  assert.equal(t.caches.length, 1);
+  assert.equal(t.caches[0].offset, 60);
+  assert.equal(t.caches[0].id, 0x0c00010d);
+  assert.equal(t.caches[0].size, null);
+  assert.deepEqual(t.other, [2]);
+
+  // A package (at 36) with an L2 (at 104), a core (at 60) with an L1 data cache (at 132, whose next level is the L2), a thread (at 84).
+  const node = (flags, parent, id, ...caches) => [
+    0,
+    20 + 4 * caches.length,
+    0,
+    0,
+    ...le(flags, 4),
+    ...le(parent, 4),
+    ...le(id, 4),
+    ...le(caches.length, 4),
+    ...caches.flatMap((c) => le(c, 4)),
+  ];
+  const cache = (next, size, sets, assoc, attr, line, id) => [
+    1,
+    28,
+    0,
+    0,
+    ...le(0xff, 4),
+    ...le(next, 4),
+    ...le(size, 4),
+    ...le(sets, 4),
+    assoc,
+    attr,
+    ...le(line, 2),
+    ...le(id, 4),
+  ];
+  const p = parsePptt(
+    table("PPTT", 3, [
+      ...node(0b10001, 0, 0, 104), // 36: package, identical
+      ...node(0b00010, 36, 7, 132), // 60: core, ID 7
+      ...node(0b01110, 60, 9), // 84: thread, leaf, ID 9
+      ...cache(0, 0x100000, 1024, 16, 0b01010, 64, 2), // 104: L2, unified, read-write, write-back
+      ...cache(104, 0x8000, 64, 8, 0b10001, 64, 1), // 132: L1 data, write, write-through
+    ]),
+  );
+  assert.deepEqual(
+    p.nodes.map((n) => [
+      n.offset,
+      n.parent,
+      n.physicalPackage,
+      n.processorId,
+      n.thread,
+      n.leaf,
+      n.identical,
+      n.caches,
+    ]),
+    [
+      [36, null, true, null, false, false, true, [104]],
+      [60, 36, false, 7, false, false, false, [132]],
+      [84, 60, false, 9, true, true, false, []],
+    ],
+  );
+  assert.deepEqual(p.caches, [
+    {
+      offset: 104,
+      nextLevel: null,
+      size: 0x100000,
+      sets: 1024,
+      associativity: 16,
+      allocation: "read-write",
+      type: "unified",
+      writePolicy: "write-back",
+      lineSize: 64,
+      id: 2,
+    },
+    {
+      offset: 132,
+      nextLevel: 104,
+      size: 0x8000,
+      sets: 64,
+      associativity: 8,
+      allocation: "write",
+      type: "data",
+      writePolicy: "write-through",
+      lineSize: 64,
+      id: 1,
+    },
+  ]);
+});
+
+test("parsePcct reads each subspace type (iasl's)", () => {
+  const p = parsePcct(hex(PCCT_HEX));
+  assert.equal(p.sciDoorbell, true);
+  assert.deepEqual(
+    p.subspaces.map((s) => [s.index, s.type]),
+    [
+      [0, 0],
+      [1, 1],
+      [2, 2],
+      [3, 3],
+      [4, 4],
+      [5, 5],
+    ],
+  );
+  const half = (x) => ({ lo: x, hi: x });
+  const [s0, s1, s2, s3] = p.subspaces;
+  // 0x1111111111111111 is past 2^53: as near as a number gets.
+  assert.equal(s0.base, 0x1111111111111111);
+  assert.equal(s0.doorbell.register.space, 1);
+  assert.equal(s0.doorbell.register.bitWidth, 0x32);
+  assert.equal(s0.doorbell.register.accessSize, 3);
+  assert.deepEqual(s0.doorbell.preserve, half(0x44444444));
+  assert.deepEqual(s0.doorbell.set, half(0x55555555));
+  assert.equal(s0.latency, 0x66666666);
+  assert.equal(s0.maxRate, 0x77777777);
+  assert.equal(s0.minTurnaround, 0x8888);
+  assert.equal(s0.interrupt, null);
+  assert.deepEqual(s1.interrupt, { gsi: 1, polarity: "low", trigger: "level" });
+  assert.equal(s1.ack, null);
+  assert.deepEqual(s2.ack.preserve, half(0x44444444));
+  assert.equal(s3.minTurnaround, 0x88888888);
+  assert.deepEqual(s3.ack.preserve, half(0x99999999));
+  assert.deepEqual(s3.ack.set, half(0));
+  assert.deepEqual(s3.commandComplete.mask, half(0x22222222));
+  assert.deepEqual(s3.commandUpdate.preserve, half(0x33333333));
+  assert.deepEqual(s3.commandUpdate.set, half(0x44444444));
+  assert.deepEqual(s3.errorStatus.mask, half(0x55555555));
+  // Type 5 isn't read: its index and type only.
+  assert.equal(p.subspaces[5].doorbell, null);
 });

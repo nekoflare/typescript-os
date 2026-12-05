@@ -1,8 +1,9 @@
 // The static tables (ACPI 6.5, chapter 5): the RSDP, the RSDT or XSDT, the
 // FADT (as uACPI reads it, with its fixes for firmware's), the FACS, the
 // MADT (x86's APICs and Arm's GIC), MCFG, HPET, ECDT, BGRT, SRAT and
-// SLIT (NUMA), SPCR and DBG2 (consoles and debug ports), LPIT, and DMAR
-// and IVRS (Intel's and AMD's IOMMUs). Each parser takes a table's bytes,
+// SLIT (NUMA), SPCR and DBG2 (consoles and debug ports), LPIT, DMAR and
+// IVRS (Intel's and AMD's IOMMUs), GTDT and PPTT (Arm's timers, the
+// processors' topology) and PCCT. Each parser takes a table's bytes,
 // which aren't trusted: what's past the end of a table reads as 0, and an
 // entry whose length is wrong ends the list.
 import type { Register } from "./devices.js";
@@ -1308,6 +1309,332 @@ export function parseIvrs(table: Uint8Array): Ivrs {
       out.other.push(type);
     }
     o = end;
+  }
+  return out;
+}
+
+/** An Arm generic timer's interrupt: its GSIV, trigger and polarity. */
+export type TimerInterrupt = {
+  gsiv: number;
+  trigger: "level" | "edge";
+  polarity: "high" | "low";
+};
+
+function timerInterrupt(gsiv: number, flags: number): TimerInterrupt {
+  return {
+    gsiv,
+    trigger: (flags & 1) !== 0 ? "edge" : "level",
+    polarity: (flags & 2) !== 0 ? "low" : "high",
+  };
+}
+
+/** The GTDT: Arm's generic timers. */
+export type Gtdt = {
+  /** CNTControlBase and CNTReadBase (0: none, or not given). */
+  counterControlBase: number;
+  counterReadBase: number;
+  /** The processors' timers' interrupts (PPIs): secure and non-secure EL1, virtual, non-secure EL2, and (revision 3) virtual EL2 (null before, or 0). */
+  secureEl1: TimerInterrupt;
+  nonSecureEl1: TimerInterrupt;
+  virtual: TimerInterrupt;
+  nonSecureEl2: TimerInterrupt;
+  virtualEl2: TimerInterrupt | null;
+  /** The timers are always on (in every power state): the non-secure EL1 timer's flag. */
+  alwaysOn: boolean;
+  /** Memory-mapped timer blocks (CNTCTLBase), each with its frames. */
+  blocks: {
+    base: number;
+    frames: {
+      number: number;
+      /** CNTBaseN, and CNTEL0BaseN (0: none). */
+      base: number;
+      el0Base: number;
+      physical: TimerInterrupt;
+      virtual: TimerInterrupt;
+      secure: boolean;
+      alwaysOn: boolean;
+    }[];
+  }[];
+  /** SBSA generic watchdogs. */
+  watchdogs: {
+    refreshFrame: number;
+    controlFrame: number;
+    interrupt: TimerInterrupt;
+    secure: boolean;
+  }[];
+  /** The types of the platform timers that aren't read here, in their order. */
+  other: number[];
+};
+
+/** A GTDT's bytes, read. */
+export function parseGtdt(table: Uint8Array): Gtdt {
+  const t = body(table);
+  const out: Gtdt = {
+    counterControlBase: t.u64(36),
+    counterReadBase: t.u64(80),
+    secureEl1: timerInterrupt(t.u32(48), t.u32(52)),
+    nonSecureEl1: timerInterrupt(t.u32(56), t.u32(60)),
+    virtual: timerInterrupt(t.u32(64), t.u32(68)),
+    nonSecureEl2: timerInterrupt(t.u32(72), t.u32(76)),
+    virtualEl2:
+      t.u8(8) >= 3 && t.u32(96) !== 0
+        ? timerInterrupt(t.u32(96), t.u32(100))
+        : null,
+    alwaysOn: (t.u32(60) & 4) !== 0,
+    blocks: [],
+    watchdogs: [],
+    other: [],
+  };
+  const count = t.u32(88);
+  let o = t.u32(92);
+  for (let i = 0; i < count && o + 4 <= t.length; i++) {
+    const type = t.u8(o);
+    const len = t.u16(o + 1);
+    if (len < 4 || o + len > t.length) break;
+    if (type === 0 && len >= 20) {
+      const frames: Gtdt["blocks"][number]["frames"] = [];
+      const n = t.u32(o + 12);
+      const at = o + t.u32(o + 16);
+      for (let k = 0; k < n && at + 40 * (k + 1) <= o + len; k++) {
+        const f = at + 40 * k;
+        const common = t.u32(f + 36);
+        frames.push({
+          number: t.u8(f),
+          base: t.u64(f + 4),
+          el0Base: t.u64(f + 12),
+          physical: timerInterrupt(t.u32(f + 20), t.u32(f + 24)),
+          virtual: timerInterrupt(t.u32(f + 28), t.u32(f + 32)),
+          secure: (common & 1) !== 0,
+          alwaysOn: (common & 2) !== 0,
+        });
+      }
+      out.blocks.push({ base: t.u64(o + 4), frames });
+    } else if (type === 1 && len >= 28) {
+      const flags = t.u32(o + 24);
+      out.watchdogs.push({
+        refreshFrame: t.u64(o + 4),
+        controlFrame: t.u64(o + 12),
+        interrupt: timerInterrupt(t.u32(o + 20), flags),
+        secure: (flags & 4) !== 0,
+      });
+    } else {
+      out.other.push(type);
+    }
+    o += len;
+  }
+  return out;
+}
+
+/** A processor hierarchy node of the PPTT: a package, a cluster, a core or a thread. */
+export type PpttNode = {
+  /** Where it is in the table: what parents and caches are referred to by. */
+  offset: number;
+  /** Its parent's offset, or null for a root. */
+  parent: number | null;
+  physicalPackage: boolean;
+  thread: boolean;
+  /** It's a leaf: a processor (its processorId is its _UID, the MADT's). */
+  leaf: boolean;
+  /** Its children are all alike. */
+  identical: boolean;
+  /** Its ACPI processor ID (a leaf's _UID, or a container's), or null if it isn't given. */
+  processorId: number | null;
+  /** The offsets of the caches private to it. */
+  caches: number[];
+};
+
+/** A cache of the PPTT: what isn't given is null. */
+export type PpttCache = {
+  offset: number;
+  /** The next level's offset, or null. */
+  nextLevel: number | null;
+  size: number | null;
+  sets: number | null;
+  associativity: number | null;
+  allocation: "read" | "write" | "read-write" | null;
+  type: "data" | "instruction" | "unified" | null;
+  writePolicy: "write-back" | "write-through" | null;
+  lineSize: number | null;
+  /** Revision 3 on. */
+  id: number | null;
+};
+
+/** The PPTT: the processors' topology and their caches. */
+export type Pptt = { nodes: PpttNode[]; caches: PpttCache[]; other: number[] };
+
+/** A PPTT's bytes, read. */
+export function parsePptt(table: Uint8Array): Pptt {
+  const t = body(table);
+  const out: Pptt = { nodes: [], caches: [], other: [] };
+  for (let o = 36; o + 2 <= t.length;) {
+    const type = t.u8(o);
+    const len = t.u8(o + 1);
+    if (len < 2 || o + len > t.length) break;
+    if (type === 0 && len >= 20) {
+      const flags = t.u32(o + 4);
+      const parent = t.u32(o + 8);
+      const n = t.u32(o + 16);
+      const caches: number[] = [];
+      for (let k = 0; k < n && o + 20 + 4 * (k + 1) <= o + len; k++) {
+        caches.push(t.u32(o + 20 + 4 * k));
+      }
+      out.nodes.push({
+        offset: o,
+        parent: parent === 0 ? null : parent,
+        physicalPackage: (flags & 1) !== 0,
+        processorId: (flags & 2) !== 0 ? t.u32(o + 12) : null,
+        thread: (flags & 4) !== 0,
+        leaf: (flags & 8) !== 0,
+        identical: (flags & 16) !== 0,
+        caches,
+      });
+    } else if (type === 1 && len >= 24) {
+      const flags = t.u32(o + 4);
+      const attr = t.u8(o + 21);
+      const next = t.u32(o + 8);
+      const has = (bit: number) => (flags & (1 << bit)) !== 0;
+      out.caches.push({
+        offset: o,
+        nextLevel: next === 0 ? null : next,
+        size: has(0) ? t.u32(o + 12) : null,
+        sets: has(1) ? t.u32(o + 16) : null,
+        associativity: has(2) ? t.u8(o + 20) : null,
+        allocation: has(3)
+          ? (["read", "write", "read-write", "read-write"] as const)[attr & 3]
+          : null,
+        type: has(4)
+          ? (["data", "instruction", "unified", "unified"] as const)[
+              (attr >> 2) & 3
+            ]
+          : null,
+        writePolicy: has(5)
+          ? (attr & 0x10) !== 0
+            ? "write-through"
+            : "write-back"
+          : null,
+        lineSize: has(6) ? t.u16(o + 22) : null,
+        id: has(7) && len >= 28 ? t.u32(o + 24) : null,
+      });
+    } else {
+      out.other.push(type);
+    }
+    o += len;
+  }
+  return out;
+}
+
+/** A 64-bit mask, as its two halves. */
+export type Mask = { lo: number; hi: number };
+
+/** A PCC register and the masks it's written or checked with. */
+export type PccRegister = {
+  register: Register | null;
+  preserve: Mask;
+  set: Mask;
+};
+
+/** One of the PCCT's subspaces (channels): what a PCC region's subspace ID is the index of. */
+export type PccSubspace = {
+  /** Its index: the subspace ID. */
+  index: number;
+  /** 0 generic, 1 and 2 hardware-reduced, 3 and 4 extended (master, slave); other types aren't read (only their index and type are given). */
+  type: number;
+  /** The shared memory, and its length. */
+  base: number;
+  length: number;
+  /** The doorbell, rung to send a command. */
+  doorbell: PccRegister | null;
+  /** µs a command takes at most; how many it takes a minute at most (0: no limit); µs between commands at least. */
+  latency: number;
+  maxRate: number;
+  minTurnaround: number;
+  /** The platform's interrupt when a command's done (types 1-4; null for 0, or none). */
+  interrupt: {
+    gsi: number;
+    polarity: "high" | "low";
+    trigger: "level" | "edge";
+  } | null;
+  /** Types 2-4: what's written to acknowledge the interrupt. */
+  ack: PccRegister | null;
+  /** Types 3 and 4: command complete (its mask checked), command update, and error status registers. */
+  commandComplete: { register: Register | null; mask: Mask } | null;
+  commandUpdate: PccRegister | null;
+  errorStatus: { register: Register | null; mask: Mask } | null;
+};
+
+/** The PCCT: Platform Communications Channel subspaces. */
+export type Pcct = {
+  /** The platform interrupts the OS by the SCI (rather than by the subspaces' interrupts). */
+  sciDoorbell: boolean;
+  subspaces: PccSubspace[];
+};
+
+/** A PCCT's bytes, read. */
+export function parsePcct(table: Uint8Array): Pcct {
+  const t = body(table);
+  const mask = (o: number): Mask => ({ lo: t.u32(o), hi: t.u32(o + 4) });
+  const reg = (o: number): PccRegister => ({
+    register: t.gas(o),
+    preserve: mask(o + 12),
+    set: mask(o + 20),
+  });
+  const out: Pcct = { sciDoorbell: (t.u32(36) & 1) !== 0, subspaces: [] };
+  let index = 0;
+  for (let o = 48; o + 2 <= t.length; index++) {
+    const type = t.u8(o);
+    const len = t.u8(o + 1);
+    if (len < 2 || o + len > t.length) break;
+    const s: PccSubspace = {
+      index,
+      type,
+      base: 0,
+      length: 0,
+      doorbell: null,
+      latency: 0,
+      maxRate: 0,
+      minTurnaround: 0,
+      interrupt: null,
+      ack: null,
+      commandComplete: null,
+      commandUpdate: null,
+      errorStatus: null,
+    };
+    const irq = () => {
+      const gsi = t.u32(o + 2);
+      const flags = t.u8(o + 6);
+      s.interrupt =
+        gsi === 0
+          ? null
+          : {
+              gsi,
+              polarity: (flags & 1) !== 0 ? "low" : "high",
+              trigger: (flags & 2) !== 0 ? "edge" : "level",
+            };
+    };
+    if (type <= 2 && len >= 62) {
+      if (type !== 0) irq();
+      s.base = t.u64(o + 8);
+      s.length = t.u64(o + 16);
+      s.doorbell = reg(o + 24);
+      s.latency = t.u32(o + 52);
+      s.maxRate = t.u32(o + 56);
+      s.minTurnaround = t.u16(o + 60);
+      if (type === 2 && len >= 90) s.ack = reg(o + 62);
+    } else if ((type === 3 || type === 4) && len >= 164) {
+      irq();
+      s.base = t.u64(o + 8);
+      s.length = t.u32(o + 16);
+      s.doorbell = reg(o + 20);
+      s.latency = t.u32(o + 48);
+      s.maxRate = t.u32(o + 52);
+      s.minTurnaround = t.u32(o + 56);
+      s.ack = reg(o + 60);
+      s.commandComplete = { register: t.gas(o + 96), mask: mask(o + 108) };
+      s.commandUpdate = reg(o + 116);
+      s.errorStatus = { register: t.gas(o + 144), mask: mask(o + 156) };
+    }
+    out.subspaces.push(s);
+    o += len;
   }
   return out;
 }

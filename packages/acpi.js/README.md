@@ -234,8 +234,12 @@ cold?)` runs `_PSx` and keeps the power resources `_PRx` lists on while
   firmware's console and debug ports), `parseLpit` (S0ix states), and
   `parseDmar` and `parseIvrs` (Intel's and AMD's IOMMUs: their units,
   what devices each covers, I/O APICs and HPETs included, and memory to
-  map one to one). Addresses are numbers, exact below 2^53; 64-bit
-  registers' images are their halves.
+  map one to one), `parseGtdt` (Arm's generic timers: the processors'
+  timer interrupts, memory-mapped timer frames and watchdogs),
+  `parsePptt` (the processors' topology and caches) and `parsePcct` (PCC
+  subspaces, numbered as PCC regions number them). Addresses are
+  numbers, exact below 2^53; 64-bit registers' images and masks are
+  their halves.
 - `describe(obj)`: an object for logs.
 - Objects (`Integer`, `Str`, `Buffer`, `Package`, `Ref`, `Method`, `Region`, ...)
   and their type numbers (`INTEGER`, `STRING`, ..., as `ObjectType` returns them).
