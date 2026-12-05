@@ -142,6 +142,16 @@ declare module "jsos:intrinsics" {
     value: number,
   ): void;
   /**
+   * The 32 bits of physical memory at `addr` (4-byte aligned, mapped with
+   * mapPhys) replaced with `desired` if they're `expected`, atomically (the
+   * firmware's ACPI global lock): what they were.
+   */
+  export function physCompareExchange(
+    addr: number,
+    expected: number,
+    desired: number,
+  ): number;
+  /**
    * `bytes` (rounded up to whole pages) of zeroed, page-aligned, physically
    * contiguous memory for a device to read and write, and its physical
    * address; undefined if there is none (or none below 4 GiB, if

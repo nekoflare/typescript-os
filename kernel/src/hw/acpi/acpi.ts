@@ -98,6 +98,8 @@ export type Fadt = {
   resetRegister: Gas | null;
   resetValue: number;
   dsdt: number;
+  /** The FACS's address (the 32-bit one if there are both, as uACPI takes it), or 0. */
+  facs: number;
 };
 
 export type Acpi = {
@@ -279,6 +281,7 @@ function parseFadt(h: TableHeader): Fadt {
     resetRegister: has(116, 12) && bit(t.u32(112), 10) ? gas(t, 116) : null,
     resetValue: has(128, 1) ? t.u8(128) : 0,
     dsdt: xdsdt !== 0 ? xdsdt : t.u32(40),
+    facs: t.u32(36) !== 0 ? t.u32(36) : has(132, 8) ? t.u64(132) : 0,
   };
 }
 

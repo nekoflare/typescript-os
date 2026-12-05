@@ -79,6 +79,17 @@ jsval jsos_intrinsic_physWrite(jsval vaddr, jsval vwidth, jsval vvalue) {
   return JS_UNDEFINED;
 }
 
+// physCompareExchange(addr, expected, desired): the 32 bits at addr
+// (aligned, mapped: mapPhys) replaced with desired if they're expected,
+// atomically; what they were. The firmware's ACPI global lock is one.
+jsval jsos_intrinsic_physCompareExchange(jsval vaddr, jsval vexpected, jsval vdesired) {
+  uint64_t a = jsos_to_phys(vaddr);
+  if (a & 3) jsos_trap("physCompareExchange: the address must be 4-byte aligned");
+  uint32_t old = jsos_to_uint32(vexpected);
+  __atomic_compare_exchange_n((volatile uint32_t *)(a + hhdm), &old, jsos_to_uint32(vdesired), 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+  return js_from_double(old);
+}
+
 // ---------------------------------------------------------------- DMA
 //
 // Memory devices read and write themselves (rings, contexts, buffers):

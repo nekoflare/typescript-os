@@ -6,7 +6,14 @@
 // and 0xCFC); the embedded controller (the ECDT's, else the first
 // PNP0C09's) for EmbeddedControl regions, and the PCCT's subspaces for PCC
 // ones. Evaluating names afterwards: evaluate("\\_S5"), evaluateNode().
-import { mapPhys, physRead, physWrite, print, timeNow } from "jsos:intrinsics";
+import {
+  mapPhys,
+  physCompareExchange,
+  physRead,
+  physWrite,
+  print,
+  timeNow,
+} from "jsos:intrinsics";
 import {
   DEVICE,
   EmbeddedController,
@@ -30,7 +37,7 @@ import {
 } from "acpi.js";
 import type { AccessWidth, Host, Node, Obj, PciAddress, Table } from "acpi.js";
 import { acpi } from "./acpi";
-import type { TableHeader } from "./acpi";
+import type { Gas, TableHeader } from "./acpi";
 import { Phys, inb, inl, inw, outb, outl, outw } from "@/hw/io";
 
 export { hardwareId } from "acpi.js";
@@ -133,6 +140,68 @@ function pciConfig(
   return portIn(port, width);
 }
 
+// The firmware's global lock (ACPI 6.5, 5.2.10.1): the FACS's dword at 16,
+// whose bit 1 says it's owned and bit 0 that the other side waits for it.
+// Taken by setting "owned" (and "pending", if it already was); given back
+// by clearing both, and if the firmware was waiting, telling it with
+// PM1's GBL_RLS. Its letting go is waited for by trying again (the SCI's
+// GBL_STS isn't enabled), for a second at most.
+const GL_PENDING = 1;
+const GL_OWNED = 2;
+const GBL_RLS = 1 << 2;
+const GLOBAL_LOCK_MS = 1000;
+const FACS_SIGNATURE = 0x53434146; // "FACS"
+
+/** The global lock's physical address, or 0 (no FACS, or a hardware-reduced machine, which has none). */
+function globalLockAddress(): number {
+  const a = acpi();
+  const f = a === null ? null : a.fadt;
+  if (f === null || f.facs === 0 || f.hardwareReduced || f.facs % 8 !== 0)
+    return 0;
+  mapPhys(f.facs, 64, false);
+  if (physRead(f.facs, 32) !== FACS_SIGNATURE || physRead(f.facs + 4, 32) < 24)
+    return 0;
+  return f.facs + 16;
+}
+
+/** Sets "owned" (and "pending" if it was owned): whether it's ours now. */
+function tryGlobalLock(at: number): boolean {
+  for (;;) {
+    const old = physRead(at, 32);
+    const owned = (old & GL_OWNED) !== 0;
+    const v = ((old & ~3) | GL_OWNED | (owned ? GL_PENDING : 0)) >>> 0;
+    if (physCompareExchange(at, old, v) === old) return !owned;
+  }
+}
+
+function acquireGlobalLock(at: number): void {
+  const end = timeNow() + GLOBAL_LOCK_MS;
+  while (!tryGlobalLock(at)) {
+    if (timeNow() > end)
+      throw new Error("the firmware kept the global lock for a second");
+  }
+}
+
+function releaseGlobalLock(at: number): void {
+  for (;;) {
+    const old = physRead(at, 32);
+    if (physCompareExchange(at, old, (old & ~3) >>> 0) !== old) continue;
+    if ((old & GL_PENDING) === 0) return;
+    const f = acpi()?.fadt;
+    if (f)
+      for (const g of [f.pm1aControl, f.pm1bControl]) setControlBit(g, GBL_RLS);
+    return;
+  }
+}
+
+/** Writes `bit` into a PM1 control register, the rest as it reads. */
+function setControlBit(g: Gas | null, bit: number): void {
+  if (g === null) return;
+  if (g.space === "io") outw(g.address, inw(g.address) | bit);
+  else if (g.space === "memory")
+    physWrite(g.address, 16, physRead(g.address, 16) | bit);
+}
+
 function kernelHost(findTable: Host["findTable"]): Host {
   const host: Host = {
     now: () => timeNow(),
@@ -147,6 +216,11 @@ function kernelHost(findTable: Host["findTable"]): Host {
     },
     findTable,
   };
+  const lock = globalLockAddress();
+  if (lock !== 0) {
+    host.acquireGlobalLock = () => acquireGlobalLock(lock);
+    host.releaseGlobalLock = () => releaseGlobalLock(lock);
+  }
   if (__JSOS_ARCH__ === "x86_64") {
     host.readIo = portIn;
     host.writeIo = portOut;

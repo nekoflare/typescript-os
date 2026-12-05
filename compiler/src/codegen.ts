@@ -86,6 +86,7 @@ export const INTRINSICS: ReadonlyMap<string, number> = new Map([
   ["mapPhys", 3],
   ["physRead", 2],
   ["physWrite", 3],
+  ["physCompareExchange", 3],
   ["acpiRsdp", 0],
   ["fdtAddress", 0],
   ["dmaAlloc", 3],
