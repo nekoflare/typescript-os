@@ -90,7 +90,6 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 ## Runtime
 
 - [ ] Conservative-scan risk: the C compiler could keep a pointer only in a form that is neither boxed nor inside the cell (e.g. one before the start after loop strength reduction). JSC lives with this; revisit if it ever bites
-- [ ] Full collections sweep the whole heap eagerly (minor ones only the blocks allocated from); lazy sweeping per block if their pauses matter
 - [ ] What still allocates most (MiB per ~1 s session): React's own objects (fibers, props, `jsxProd`; ~100), new window surfaces (~35, one per window opened), objects turned into dictionaries by `delete` (~14), `Object.assign`/`Object.keys` key arrays (~15), the chess AI (~25)
 - [ ] GC cost: marking ~2 ms per collection over ~7 MiB live, and the 2x trigger means one collection per ~7 MiB allocated. Cheaper options before going incremental: a bigger heap-growth factor, allocating less (the session allocates ~200 MiB/s), or a faster mark loop (skipping the conservative 48-bit retry for words that can't be pointers)
 - [ ] Heap overhead: 19 MiB from the platform for 6.8 MiB live (the 2x trigger, partly-used blocks, the pool); no compaction, so long uptimes may fragment

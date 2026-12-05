@@ -93,6 +93,7 @@ typedef struct block {
   uint32_t cell_count;  // 0 while the block sits in the pool
   uint32_t cls;         // size class, or LARGE
   uint32_t touched;     // allocated from since the last collection
+  uint32_t unswept;     // its unmarked cells are dead but not yet freed (sweep_lazily)
   uint64_t marks[MARK_WORDS];
 } block;
 
@@ -240,6 +241,7 @@ static void format_block(block *b, uint32_t cls) {
   b->cell_size = class_size[cls];
   b->cell_count = (uint32_t)((BLOCK_SIZE - DATA_OFFSET) / b->cell_size);
   b->live = 0;
+  b->unswept = 0;
   __builtin_memset(b->marks, 0, sizeof b->marks);
   // Linked in reverse so allocation walks the block upwards.
   free_cell *head = 0;
@@ -312,11 +314,18 @@ void jsos_gc_cache_written(void *p, size_t bytes) {
     }
 }
 
+static size_t sweep_small_block(block *b);
+
 // The next block of class `cls` with free cells to allocate from.
 static int next_block(uint32_t cls) {
   block *b = avail[cls];
   if (b) {
     avail[cls] = b->avail;
+    // Swept now, just before its cells are allocated (sweep_lazily).
+    if (b->unswept) {
+      sweep_small_block(b);
+      b->unswept = 0;
+    }
   } else {
     if ((b = pool)) {
       pool = b->next;
@@ -591,11 +600,6 @@ static size_t sweep_small_block(block *b) {
       live += b->cell_size;
       continue;
     }
-#ifdef JSOS_GC_STRESS
-    // Poison: a dangling reference reads non-canonical "pointers" and faults.
-    if (c->header.kind != JSOS_CELL_FREE)
-      for (size_t w = sizeof(free_cell) / 8; w < b->cell_size / 8; w++) ((uint64_t *)c)[w] = 0xA5A5A5A5A5A5A5A5ull;
-#endif
     c->header.kind = JSOS_CELL_FREE;
     c->next = head;
     head = c;
@@ -603,6 +607,43 @@ static size_t sweep_small_block(block *b) {
   b->free = head;
   b->live = live;
   return live;
+}
+
+// Sweeping is lazy: a collection counts a block's live bytes by its marks,
+// and the block's dead cells are freed only when allocation takes the block
+// up (next_block), as its cells are written then anyway, rather than all at
+// once, by which time allocation has left them out of the cache. Every
+// collection first frees what's left (finish_sweeping), before it marks: the
+// conservative scan takes a cell whose kind isn't JSOS_CELL_FREE for a live
+// one.
+
+// A block's live bytes, by its marks, without reading its cells.
+static size_t marked_bytes(block *b) {
+  size_t n = 0;
+  for (size_t w = 0; w < MARK_WORDS; w++) n += (size_t)__builtin_popcountll(b->marks[w]);
+  return n * b->cell_size;
+}
+
+#ifdef JSOS_GC_STRESS
+// Dead cells' contents (not the header or a free cell's link, which the
+// lazy sweep writes) poisoned as soon as they're dead: a dangling reference
+// reads non-canonical "pointers" and faults.
+static void poison_dead(block *b) {
+  for (uint32_t i = 0; i < b->cell_count; i++) {
+    uint64_t *c = (uint64_t *)(block_data(b) + i * b->cell_size);
+    if (!is_marked(b, i) && ((jsos_cell *)c)->kind != JSOS_CELL_FREE)
+      for (size_t w = sizeof(free_cell) / 8; w < b->cell_size / 8; w++) c[w] = 0xA5A5A5A5A5A5A5A5ull;
+  }
+}
+#endif
+
+static void finish_sweeping(void) {
+  for (uint32_t cls = 0; cls < NUM_CLASSES; cls++)
+    for (block *b = class_blocks[cls]; b; b = b->next)
+      if (b->unswept) {
+        sweep_small_block(b);
+        b->unswept = 0;
+      }
 }
 
 // A full collection sweeps every block, a minor one those allocated from
@@ -617,17 +658,25 @@ static void sweep(int full) {
     avail[cls] = 0;
     block **link = &class_blocks[cls];
     for (block *b; (b = *link);) {
-      if (full || b->touched) sweep_small_block(b);
+      if (full || b->touched) {
+        b->live = marked_bytes(b);
+        b->free = 0;  // until it's swept
+        b->unswept = b->live < (size_t)b->cell_count * b->cell_size;
+#ifdef JSOS_GC_STRESS
+        if (b->unswept) poison_dead(b);
+#endif
+      }
       b->touched = 0;
       if (b->live) {
         live += b->live;
-        if (b->free) {
+        if (b->free || b->unswept) {
           b->avail = avail[cls];
           avail[cls] = b;
         }
         link = &b->next;
       } else {
         *link = b->next;
+        b->unswept = 0;
         release_block(b);
       }
     }
@@ -656,6 +705,7 @@ static void clear_marks(void) {
 
 __attribute__((noinline)) static void collect_from(uintptr_t *stack_lo, int full) {
   double t0 = jsos_platform_time_ms();
+  finish_sweeping();  // with the last collection's marks, before they change
   if (full) {
     clear_marks();
     remembered.len = 0;  // what's live is marked anew, and made old again
