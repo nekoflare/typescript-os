@@ -1173,8 +1173,9 @@ static __attribute__((noinline)) jsval get_ic_fill(jsval o, jsval key, jsval *ic
     }
     return v;
   }
-  // (Not for these: a function of the same shape has them itself.)
-  if (virtual_name(key)) return v;
+  // (Not for these, where a function could have the receiver's shape: it
+  // has them itself. Nothing with the plain objects' root's does.)
+  if (shaped_index(o, 0) != OBJ_SLOTS && virtual_name(key)) return v;
   if (!js_is_object(p)) return v;
   if (!shaped(p)) return v;
   int64_t j = find_key(p, k);
