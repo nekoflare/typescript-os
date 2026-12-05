@@ -232,6 +232,7 @@ export {
   parseSlit,
   parseSpcr,
   parseSrat,
+  parseTpm2,
   parseWsmt,
   performanceTableLength,
   rootTables,
@@ -281,6 +282,8 @@ export type {
   Srat,
   TableHeader,
   TimerInterrupt,
+  Tpm2,
+  TpmStartMethod,
   Wsmt,
 } from "./tables.js";
 export {

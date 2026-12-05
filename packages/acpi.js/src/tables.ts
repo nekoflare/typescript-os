@@ -2265,3 +2265,74 @@ export function parseSbst(table: Uint8Array): Sbst {
   const t = body(table);
   return { warning: t.u32(36), low: t.u32(40), critical: t.u32(44) };
 }
+
+/**
+ * How a TPM 2.0 is started, as Linux names the TPM2 table's values:
+ * "acpi" its _DSM, "tis" the memory-mapped FIFO (TIS, at 0xFED40000),
+ * "crb" the Command Response Buffer, "crb-acpi" a CRB its _DSM starts,
+ * "crb-smc" one an Arm SMC starts, "crb-ffa" one Arm FF-A does, "pluton"
+ * Microsoft's Pluton; another value as it is.
+ */
+export type TpmStartMethod =
+  | "acpi"
+  | "tis"
+  | "crb"
+  | "crb-acpi"
+  | "crb-smc"
+  | "crb-ffa"
+  | "pluton"
+  | number;
+
+const START_METHODS: Record<number, TpmStartMethod> = {
+  2: "acpi",
+  6: "tis",
+  7: "crb",
+  8: "crb-acpi",
+  11: "crb-smc",
+  13: "pluton",
+  15: "crb-ffa",
+};
+
+/** The TPM2 table (the TCG's): where a TPM 2.0 is and how it's started. */
+export type Tpm2 = {
+  /** 0: a client platform's, 1: a server's. */
+  platformClass: number;
+  /** Its CRB control area's address (null: none, as a TIS has none). */
+  controlArea: number | null;
+  startMethod: TpmStartMethod;
+  /** The start method's parameters, as they are (12 bytes, Pluton's 16; fewer in older tables). */
+  parameters: Uint8Array;
+  /** Pluton's: its start and reply registers' addresses (null for other methods). */
+  pluton: { start: number; reply: number } | null;
+  /** The event log's area, where the table says (null: it doesn't, or it's 0). */
+  log: { minimumLength: number; address: number } | null;
+};
+
+/** A TPM2 table's bytes, read. */
+export function parseTpm2(table: Uint8Array): Tpm2 {
+  const t = body(table);
+  const method = t.u32(48);
+  const startMethod = START_METHODS[method] ?? method;
+  // Linux's acpi_tpm2_phy: 12 bytes of parameters (Pluton's 16), then
+  // the log area's minimum length and address, where the table is that
+  // long.
+  const size = method === 13 ? 16 : 12;
+  const n = Math.max(0, Math.min(size, t.length - 52));
+  const parameters = t.b.slice(52, 52 + n);
+  const control = t.u64(40);
+  let log: Tpm2["log"] = null;
+  if (t.length >= 52 + size + 12) {
+    const minimumLength = t.u32(52 + size);
+    const address = t.u64(56 + size);
+    if (address !== 0) log = { minimumLength, address };
+  }
+  return {
+    platformClass: t.u16(36),
+    controlArea: control === 0 ? null : control,
+    startMethod,
+    parameters,
+    pluton:
+      method === 13 && n === 16 ? { start: t.u64(52), reply: t.u64(60) } : null,
+    log,
+  };
+}

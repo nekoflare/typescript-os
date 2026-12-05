@@ -267,7 +267,9 @@ cold?)` runs `_PSx` and keeps the power resources `_PRx` lists on while
   nanoseconds) and `parseS3pt` (the last S3 resume and suspend), with
   `performanceTableLength` (those two tables' length, from their first 8
   bytes), `parseWsmt` (what the firmware's SMM handlers promise) and
-  `parseSbst` (a smart battery's warning, low and critical levels).
+  `parseSbst` (a smart battery's warning, low and critical levels),
+  `parseTpm2` (where a TPM 2.0 is, how it's started, and its event log's
+  area).
   Addresses are
   numbers, exact below 2^53; 64-bit registers' images and masks are
   their halves.

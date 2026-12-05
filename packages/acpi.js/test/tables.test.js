@@ -28,6 +28,7 @@ import {
   parseSlit,
   parseSpcr,
   parseSrat,
+  parseTpm2,
   parseWsmt,
   performanceTableLength,
   rootTables,
@@ -1535,4 +1536,48 @@ test("parseWsmt and parseSbst read iasl's templates", () => {
     low: 3000,
     critical: 1000,
   });
+});
+
+test("parseTpm2: iasl's template, Pluton's parameters, and no log area", () => {
+  // iasl -T TPM2's (a server's CRB with its ACPI start method), with a
+  // control area and a log address set.
+  const crb = hex(
+    "54504d324c000000045a494e54454c2054656d706c61746501000000494e544c" +
+      "12122520010000004000d4fe00000000080000000102030405060708090a0b0c" +
+      "ffff000000e0f87b00000000",
+  );
+  assert.deepEqual(parseTpm2(crb), {
+    platformClass: 1,
+    controlArea: 0xfed40040,
+    startMethod: "crb-acpi",
+    parameters: new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]),
+    pluton: null,
+    log: { minimumLength: 0xffff, address: 0x7bf8e000 },
+  });
+  // Pluton's 16 bytes of parameters, and no room for a log area after them.
+  const pluton = table("TPM2", 5, [
+    ...le(0, 4),
+    ...le(0xfd500040, 8),
+    ...le(13, 4),
+    ...le(0xfd508000, 8),
+    ...le(0xfd508028, 8),
+  ]);
+  const p = parseTpm2(pluton);
+  assert.equal(p.startMethod, "pluton");
+  assert.deepEqual(p.pluton, { start: 0xfd508000, reply: 0xfd508028 });
+  assert.equal(p.parameters.length, 16);
+  assert.equal(p.log, null);
+  // A TIS, in an old table that ends at its start method.
+  const tis = table("TPM2", 3, [...le(0, 4), ...le(0, 8), ...le(6, 4)]);
+  assert.deepEqual(parseTpm2(tis), {
+    platformClass: 0,
+    controlArea: null,
+    startMethod: "tis",
+    parameters: new Uint8Array(0),
+    pluton: null,
+    log: null,
+  });
+  // A start method Linux has no name for.
+  const odd = table("TPM2", 4, [...le(0, 4), ...le(0, 8), ...le(9, 4)]);
+  assert.equal(parseTpm2(odd).startMethod, 9);
 });
