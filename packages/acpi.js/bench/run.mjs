@@ -6,6 +6,7 @@
 //
 //   node bench/run.mjs [--filter RE] [--time MS] [--rounds N]
 //                      [--json FILE] [--compare FILE] [--uacpi]
+//                      [--uacpi-from FILE] [--jit]
 //
 // Each case is warmed up, then timed in batches of calls long enough for the
 // clock (samples are per call), --time in all. The cases take turns, a share
@@ -36,7 +37,10 @@
 // constants and targets too, 10 to 30% more for the same AML), so calls a
 // second are what compare. The two run one after the other, not in turns,
 // so a machine that's slower for a while favours one of them: the spreads
-// say how much.
+// say how much. --uacpi-from takes uACPI's side from a file --json wrote
+// with --uacpi, instead of running it again.
+//
+// --jit sets the interpreters' jit.
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { PerformanceObserver, performance } from "node:perf_hooks";
@@ -82,6 +86,8 @@ const { values: opts } = parseArgs({
     json: { type: "string" },
     compare: { type: "string" },
     uacpi: { type: "boolean" },
+    "uacpi-from": { type: "string" },
+    jit: { type: "boolean" },
   },
 });
 const TIME_MS = Number(opts.time);
@@ -139,6 +145,7 @@ function tableOf(name) {
 function loaded(table) {
   const log = [];
   const aml = new Interpreter(host(log));
+  aml.jit = opts.jit === true;
   aml.load(table);
   if (aml.loadErrors !== 0) {
     throw new Error(`${table.oemTableId}: ${log.join("\n")}`);
@@ -425,6 +432,15 @@ for (let round = 0; round < ROUNDS; round++) {
 
 /** uACPI's results by case, from its side of the benchmarks, or null. */
 function runUacpi() {
+  const from = opts["uacpi-from"];
+  if (from !== undefined) {
+    const saved = JSON.parse(readFileSync(from, "utf8")).uacpi;
+    if (saved === undefined) {
+      console.error(`${from} has no results of uACPI's`);
+      process.exit(1);
+    }
+    return saved;
+  }
   if (!opts.uacpi) return null;
   const args = [
     fileURLToPath(new URL("./aml", import.meta.url)),
@@ -645,6 +661,7 @@ if (opts.json) {
         node: process.version,
         timeMs: TIME_MS,
         rounds: ROUNDS,
+        ...(opts.jit ? { jit: true } : {}),
         cases: results,
         ...(uacpi === null ? {} : { uacpi }),
       },

@@ -184,7 +184,8 @@ its devices, decoding their `_CRS`, `_DSM`). Each case's median time, its
 spread over the run's rounds, what a call allocates, and its garbage
 collections. To see what a change does, save a run with `--json FILE`
 before it and compare one after it with `--compare FILE`. `--filter`
-picks cases by name, `--time` and `--rounds` set how long they're timed.
+picks cases by name, `--time` and `--rounds` set how long they're timed,
+and `--jit` turns the jit on.
 The tables are compiled from `bench/asl/` (and the large DSDT generated)
 by `node scripts/bench-tables.mjs`, which needs iasl.
 
@@ -200,26 +201,32 @@ compiled ahead of time as a kernel would have it.
 ### Results
 
 On an AMD EPYC (Milan) with 4 CPUs, node v26.14.0 and GCC 15.2
-(`npm run bench -- --uacpi`, 2 s a case in 5 rounds; the numbers are in
-`bench/results.json`, which `--compare` takes):
+(`npm run bench`, 2 s a case in 5 rounds, without the jit and with it,
+`--jit`; uACPI's side is an earlier run's of `--uacpi` on the same
+machine, which `--uacpi-from` took from it). The numbers are in
+`bench/results.json` and `bench/results-jit.json` (which `--compare`
+takes), uACPI's in the first:
 
-| case                        | acpi.js calls/s | uACPI calls/s | acpi.js ops/s | uACPI ops/s | acpi.js alloc/call | uACPI alloc/call |            faster |
-| --------------------------- | --------------: | ------------: | ------------: | ----------: | -----------------: | ---------------: | ----------------: |
-| arith                       |           183.9 |          47.2 |       27.59 M |      8.73 M |           2.86 MiB |         5.20 MiB | **acpi.js 3.90×** |
-| calls                       |           1.4 k |         294.2 |       29.99 M |      7.12 M |          154.2 KiB |        736.0 KiB | **acpi.js 4.59×** |
-| strings                     |           1.1 k |         363.3 |       20.04 M |      8.35 M |          645.1 KiB |        755.3 KiB | **acpi.js 2.94×** |
-| buffers                     |           1.6 k |         582.6 |       17.61 M |      8.63 M |          282.5 KiB |        299.8 KiB | **acpi.js 2.74×** |
-| packages                    |          12.3 k |         4.0 k |       16.82 M |      7.17 M |           45.1 KiB |         72.9 KiB | **acpi.js 3.10×** |
-| fields                      |           996.8 |         245.4 |        8.68 M |      2.87 M |          123.0 KiB |        232.7 KiB | **acpi.js 4.06×** |
-| names                       |           1.2 k |         446.5 |       15.81 M |      7.60 M |          139.4 KiB |        320.3 KiB | **acpi.js 2.72×** |
-| platform: load              |           1.5 k |         325.4 |       14.33 M |      3.02 M |          964.0 KiB |         1.06 MiB | **acpi.js 4.75×** |
-| platform: load + initialize |           639.0 |         145.6 |        9.82 M |      2.43 M |           1.27 MiB |        10.99 MiB | **acpi.js 4.39×** |
-| platform: enumerate         |           1.4 k |         337.2 |        7.03 M |      1.90 M |          332.0 KiB |         5.77 MiB | **acpi.js 4.27×** |
-| platform: decode \_CRS      |          16.1 k |         7.3 k |             - |           - |          204.2 KiB |         70.6 KiB | **acpi.js 2.19×** |
-| platform: \_DSM             |           3.4 k |         1.5 k |       12.87 M |      6.19 M |          148.5 KiB |         1.29 MiB | **acpi.js 2.17×** |
+| case                        | acpi.js calls/s | with jit | uACPI calls/s | acpi.js alloc/call |  with jit | uACPI alloc/call | acpi.js faster |  with jit |
+| --------------------------- | --------------: | -------: | ------------: | -----------------: | --------: | ---------------: | -------------: | --------: |
+| arith                       |           166.6 |    258.8 |          47.2 |           2.86 MiB |  2.18 MiB |         5.20 MiB |      **3.53×** | **5.48×** |
+| calls                       |           1.2 k |    2.5 k |         294.2 |          153.5 KiB | 134.3 KiB |        736.0 KiB |      **3.97×** | **8.38×** |
+| strings                     |           824.4 |    1.2 k |         363.3 |          644.2 KiB | 625.0 KiB |        755.3 KiB |      **2.27×** | **3.33×** |
+| buffers                     |           1.2 k |    2.3 k |         582.6 |          283.2 KiB | 264.6 KiB |        299.8 KiB |      **2.03×** | **4.03×** |
+| packages                    |          12.7 k |   15.8 k |         4.0 k |           42.1 KiB |  41.7 KiB |         72.9 KiB |      **3.21×** | **3.98×** |
+| fields                      |           898.0 |    1.4 k |         245.4 |          123.1 KiB | 111.1 KiB |        232.7 KiB |      **3.66×** | **5.72×** |
+| names                       |           983.5 |    2.0 k |         446.5 |          139.5 KiB | 120.1 KiB |        320.3 KiB |      **2.20×** | **4.58×** |
+| platform: load              |           1.4 k |    1.3 k |         325.4 |          866.7 KiB | 867.5 KiB |         1.06 MiB |      **4.26×** | **3.93×** |
+| platform: load + initialize |           665.3 |    664.0 |         145.6 |           1.18 MiB |  1.18 MiB |        10.99 MiB |      **4.57×** | **4.56×** |
+| platform: enumerate         |           1.5 k |    1.4 k |         337.2 |          332.1 KiB | 332.1 KiB |         5.77 MiB |      **4.48×** | **4.13×** |
+| platform: decode \_CRS      |          14.5 k |   15.0 k |         7.3 k |          204.2 KiB | 204.2 KiB |         70.6 KiB |      **1.98×** | **2.05×** |
+| platform: \_DSM             |           4.0 k |    4.2 k |         1.5 k |          109.7 KiB | 109.7 KiB |         1.29 MiB |      **2.61×** | **2.69×** |
 
-acpi.js is faster in all of them, 2.2 to 4.8 times, and allocates less
-in all but decoding \_CRS, where what it gives is objects (an address of
+acpi.js is faster in all of them: 2 to 4.6 times as it is, and 2 to 8.4
+with the jit, which makes what runs in loops (the workloads) 1.2 to 2.1
+times as fast and leaves what a kernel does at boot as it is (it runs
+little of any method often enough to be compiled). It allocates less in
+all but decoding \_CRS, where what it gives is objects (an address of
 2^31 or more a number on the heap besides), which cost more than uACPI's
 C structs.
 
