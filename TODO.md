@@ -43,7 +43,7 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 ### Functions
 
 - [ ] Function names for computed keys; `bind` of a bound function's `instanceof`
-- [ ] Adding elements to `arguments` or assigning `arguments.length` traps
+- [ ] Adding elements to `arguments` or assigning `arguments.length` traps, and deleting `arguments.length` throws a TypeError (V8 deletes it); compiled `.length` reads (`jsosf_get_length`) take an arguments object's length slot as its length, which stops being so once these are supported
 - [ ] `Promise.try` wraps a promise its callback returns, as V8 in node 26 does; test262 has a newer change (return it as is)
 - [ ] Top-level `await` (a module's) is a compile error
 - [ ] Duplicate function declarations in one function body are an error here; in JS the last one wins
