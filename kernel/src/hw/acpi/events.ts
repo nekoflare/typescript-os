@@ -4,7 +4,8 @@
 // bits set. Like uACPI's event.c: ACPI mode is switched on (SMI_CMD), every
 // event is disabled and cleared, then the power button and the GPEs that
 // have a handler method (\_GPE._Lxx for level-triggered GPE xx, _Exx for
-// edge) are enabled. The SCI's handler runs from the event loop
+// edge) are enabled, and the embedded controller's, which runs its query
+// events' _Qxx instead. The SCI's handler runs from the event loop
 // (src/hw/irq/irq.ts): for a fixed event it clears the status bit and acts, for
 // a GPE it runs the method (an edge's status is cleared first, a level's
 // after, so it doesn't fire again at once). Methods may Notify devices; a
@@ -12,7 +13,7 @@
 import { physRead, physWrite, print } from "jsos:intrinsics";
 import { acpi } from "./acpi";
 import type { Fadt, Gas } from "./acpi";
-import { aml, evaluateNode, hardwareId } from "./aml";
+import { aml, embeddedController, evaluateNode, hardwareId } from "./aml";
 import type { Node } from "./aml";
 import { inb, inw, mapPhysRegister, outb, outw } from "@/hw/io";
 import { interruptsRunning } from "@/hw/irq/irq";
@@ -48,6 +49,8 @@ function write(g: Gas, off: number, bits: 8 | 16, v: number): void {
 type Gpe = {
   number: number;
   method: Node | null;
+  /** What runs instead of a method: the EC's query events. */
+  run?: () => void;
   edge: boolean;
   count: number;
 };
@@ -174,7 +177,15 @@ function hardwareIdOf(node: Node): string {
 
 function runGpe(g: Gpe): void {
   g.count++;
-  if (g.method !== null) evaluateNode(g.method);
+  if (g.run !== undefined) {
+    try {
+      g.run();
+    } catch (e) {
+      print(
+        `acpi: GPE ${g.number}: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
+  } else if (g.method !== null) evaluateNode(g.method);
 }
 
 // The SCI: every enabled event whose status is set.
@@ -247,6 +258,23 @@ export function startEvents(): string[] {
       gpes.set(n, { number: n, method: node, edge: name[1] === "E", count: 0 });
     }
   }
+  // The EC's GPE is its query events', instead of a method (as ACPICA's
+  // handler replaces one), and edge-triggered: its status is cleared
+  // before they're asked for.
+  const e = embeddedController();
+  if (e !== null && e.gpe !== null) {
+    const ec = e.ec;
+    gpes.set(e.gpe, {
+      number: e.gpe,
+      method: null,
+      run: () => {
+        for (const q of ec.handleEvents())
+          print(`acpi: EC query 0x${q.toString(16)}`);
+      },
+      edge: true,
+      count: 0,
+    });
+  }
   const madt = a.madt;
   const o = madt
     ? madt.overrides.find((x) => x.source === f.sciIrq)
@@ -267,7 +295,9 @@ export function startEvents(): string[] {
   for (const g of gpes.values()) {
     setGpeEnable(g.number, true);
     enabled.push(
-      `${g.edge ? "_E" : "_L"}${g.number < 16 ? "0" : ""}${g.number.toString(16).toUpperCase()}`,
+      g.run !== undefined
+        ? `EC(${g.number})`
+        : `${g.edge ? "_E" : "_L"}${g.number < 16 ? "0" : ""}${g.number.toString(16).toUpperCase()}`,
     );
   }
   // Anything that came before the line was routed.

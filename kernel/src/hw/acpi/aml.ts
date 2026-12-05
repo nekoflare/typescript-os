@@ -3,18 +3,25 @@
 // (interrupts go through the IOAPIC). Its host is the kernel's: timeNow,
 // the log, physical memory, port I/O on x86-64, and PCI's configuration
 // space through ECAM where the MCFG has it (else, on x86-64, ports 0xCF8
-// and 0xCFC). Evaluating names afterwards: evaluate("\\_S5"), evaluateNode().
+// and 0xCFC), and the embedded controller (the ECDT's, else the first
+// PNP0C09's) for EmbeddedControl regions. Evaluating names afterwards:
+// evaluate("\\_S5"), evaluateNode().
 import { mapPhys, physRead, physWrite, print, timeNow } from "jsos:intrinsics";
 import {
   DEVICE,
+  EmbeddedController,
   Interpreter,
   METHOD,
   describe,
   deviceStatus as amlDeviceStatus,
   evaluate as amlEvaluate,
   evaluateNode as amlEvaluateNode,
+  hardwareId,
   initialize,
+  installRegionHandler,
   integer,
+  parseEcdt,
+  SPACE_EC,
   sleepType as amlSleepType,
   walk,
 } from "acpi.js";
@@ -27,6 +34,8 @@ export { hardwareId } from "acpi.js";
 export type { Node, Obj } from "acpi.js";
 
 let interp: Interpreter | null = null;
+let ec: EmbeddedController | null = null;
+let ecGpe: number | null = null;
 
 export type AmlSummary = {
   tables: string[];
@@ -219,7 +228,39 @@ export function loadNamespace(
     s.bytes += t.bytes.length;
   }
   s.loadErrors += it.loadErrors;
+  // The ECDT's EC is there before the namespace is initialised, so that
+  // _INIs (and _REG) can use its regions; else the PNP0C09 device's, after.
+  ec = null;
+  ecGpe = null;
+  const ecdt =
+    it.host.readIo !== undefined && findTable !== undefined
+      ? findTable("ECDT", "", "")
+      : null;
+  if (ecdt !== null) {
+    const e = parseEcdt(ecdt.bytes);
+    ec = EmbeddedController.fromEcdt(it, e);
+    if (ec !== null) {
+      installRegionHandler(it, SPACE_EC, ec);
+      ecGpe = e.gpe;
+    }
+  }
   const init = initialize(it);
+  if (it.host.readIo !== undefined && (ec === null || ec.device === null)) {
+    const found = findEc(it);
+    if (found === null) {
+      // (The ECDT's, if there is one, without a device: no _Qxx.)
+    } else if (ec === null) {
+      ec = found;
+      installRegionHandler(it, SPACE_EC, found);
+    } else if (
+      found.commandPort === ec.commandPort &&
+      found.dataPort === ec.dataPort
+    ) {
+      // The ECDT named no device of the namespace's: the one with its ports is it.
+      ec.device = found.device;
+      ec.useGlobalLock = found.useGlobalLock;
+    }
+  }
   s.initialised = init.initialized;
   s.initErrors = init.errors;
   const pic = it.find("\\_PIC");
@@ -234,6 +275,37 @@ export function loadNamespace(
   s.ms = timeNow() - t0;
   summary = s;
   return describeAml(s);
+}
+
+/** The first PNP0C09 that's present and has its ports in its _CRS. */
+function findEc(it: Interpreter): EmbeddedController | null {
+  let found: EmbeddedController | null = null;
+  walk(it.root, (n) => {
+    if (found !== null) return false;
+    if (n.obj.type !== DEVICE) return true;
+    const hid = n.child("_HID");
+    const v = hid === undefined ? null : amlEvaluateNode(it, hid);
+    if (v === null || hardwareId(v) !== "PNP0C09") return true;
+    if ((amlDeviceStatus(it, n) & 1) === 0) return true;
+    found = EmbeddedController.fromDevice(it, n);
+    return found === null;
+  });
+  return found;
+}
+
+/**
+ * The embedded controller, if there is one, and the GPE (of the FADT's
+ * blocks) its events come on: its _GPE, else the ECDT's; null if neither
+ * names one (its events are left alone).
+ */
+export function embeddedController(): {
+  ec: EmbeddedController;
+  gpe: number | null;
+} | null {
+  if (ec === null) return null;
+  const g = ec.gpe();
+  if (g !== null) return { ec, gpe: g.block === null ? g.gpe : null };
+  return { ec, gpe: ecGpe };
 }
 
 /** For the boot log (timed: for the terminal, where it may vary). */
