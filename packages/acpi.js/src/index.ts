@@ -33,7 +33,9 @@ export {
   evaluateNode,
   initialize,
   integer,
+  prepareForSleep,
   sleepType,
+  wakeFromSleep,
 } from "./namespace.js";
 export type { InitResult } from "./namespace.js";
 export {

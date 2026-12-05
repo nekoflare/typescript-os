@@ -5,19 +5,26 @@ import { test } from "node:test";
 import {
   batteryInfo,
   batteryStatus,
+  prepareForSleep,
   routingTable,
   thermalZone,
+  u64ToNumber,
+  wakeFromSleep,
   wakeInfo,
 } from "../dist/index.js";
 import {
+  arg,
   device,
   int,
   loadedWith,
   method,
   name,
+  op,
   path,
   pkgOf,
   ret,
+  scope,
+  store,
   str,
 } from "./aml.js";
 
@@ -193,4 +200,45 @@ test("thermalZone reads the temperatures in degrees Celsius", () => {
     passive: 90,
     active: [80, 60],
   });
+});
+
+test("prepareForSleep and wakeFromSleep run _PTS, _SST and _WAK in order", () => {
+  const ADD = 0x72;
+  const MULTIPLY = 0x77;
+  // _SST appends its argument as a hex digit to SSTL.
+  const sst = method("_SST", 1, [
+    0x70,
+    ...op(ADD, op(MULTIPLY, path("\\SSTL"), int(16), [0]), arg(0), [0]),
+    ...path("\\SSTL"),
+  ]);
+  const { aml } = loadedWith([
+    ...name("_S3_", pkgOf(int(5), int(5), int(0), int(0))),
+    ...name("SSTL", int(0)),
+    ...name("PTSV", int(0)),
+    ...name("WAKV", int(0)),
+    ...method("_PTS", 1, store(arg(0), path("PTSV"))),
+    ...method("_WAK", 1, store(arg(0), path("WAKV"))),
+    ...scope("\\_SI", [...sst]),
+  ]);
+  const v = (p) => u64ToNumber(aml.find(p).obj);
+  assert.deepEqual(prepareForSleep(aml, 3), [5, 5]);
+  assert.equal(v("\\PTSV"), 3);
+  assert.equal(v("\\SSTL"), 0x3);
+  wakeFromSleep(aml, 3);
+  assert.equal(v("\\WAKV"), 3);
+  assert.equal(v("\\SSTL"), 0x321);
+  // No \_S4: not supported, nothing run.
+  assert.equal(prepareForSleep(aml, 4), null);
+  assert.equal(v("\\SSTL"), 0x321);
+  assert.throws(() => prepareForSleep(aml, 6), RangeError);
+
+  // A _PTS that fails: nothing more is run.
+  const failing = loadedWith([
+    ...name("_S5_", pkgOf(int(7), int(7), int(0), int(0))),
+    ...name("SSTL", int(0)),
+    ...method("_PTS", 1, store(path("NOPE"), path("SSTL"))),
+    ...scope("\\_SI", [...sst]),
+  ]).aml;
+  assert.equal(prepareForSleep(failing, 5), null);
+  assert.equal(u64ToNumber(failing.find("\\SSTL").obj), 0);
 });

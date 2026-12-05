@@ -130,6 +130,11 @@ reads are all ones. Handlers in `regionHandlers` replace all of that.
 - `deviceStatus(aml, node)`: `_STA`, 0xF without one; its bits are
   `STA_PRESENT`, `STA_ENABLED`, `STA_SHOWN` and `STA_FUNCTIONING`.
 - `sleepType(aml, state)`: `\_Sx`'s `[SLP_TYPa, SLP_TYPb]`, or null.
+- `prepareForSleep(aml, state)`: what's run before entering a sleep
+  state, as uACPI runs it: `\_PTS`, then `\_SI._SST`; it gives the
+  state's SLP_TYP values for the host to write, or null if the state
+  isn't supported or `\_PTS` failed. `wakeFromSleep(aml, state)`:
+  `\_SI._SST (2)`, `\_WAK`, `\_SI._SST (1)` once the system is back.
 - `decodeResources(bytes)`: a resource template (`_CRS`) as `Resource`s:
   memory and I/O ranges, bus numbers, IRQs and GSIs, DMA channels. It
   throws on a malformed one.

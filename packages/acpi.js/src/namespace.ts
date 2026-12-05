@@ -214,3 +214,48 @@ export function sleepType(
   const b = intOf(items[1]);
   return b === null ? null : [a & 0xff, b & 0xff];
 }
+
+/**
+ * Runs `path` (from the root) with the Integer `arg`, if it's there: true
+ * unless it's there and failed (which is logged).
+ */
+function runIfThere(aml: Interpreter, path: string, arg: number): boolean {
+  const n = aml.find(path);
+  return n === null || evaluateNode(aml, n, [integer(arg)]) !== null;
+}
+
+/** \_SI._SST's indicator for each sleep state: working, sleeping, sleeping with context saved, off. */
+const INDICATORS = [1, 3, 3, 3, 4, 0];
+
+/**
+ * What's run before the system enters sleep state `state` (1-5), in
+ * uACPI's order: `\_PTS (state)`, then `\_SI._SST` with the state's
+ * indicator. What's returned is sleepType()'s values for it, which the
+ * host then writes to the PM1 control registers with SLP_EN; null, with
+ * nothing run, if there's no `\_Sx` (the state isn't supported), or if
+ * `\_PTS` failed (nothing more is run then).
+ */
+export function prepareForSleep(
+  aml: Interpreter,
+  state: number,
+): [number, number] | null {
+  if (!Number.isInteger(state) || state < 1 || state > 5) {
+    throw new RangeError(`sleep state ${state}: S1 to S5 only`);
+  }
+  const types = sleepType(aml, state);
+  if (types === null) return null;
+  if (!runIfThere(aml, "\\_PTS", state)) return null;
+  runIfThere(aml, "\\_SI_._SST", INDICATORS[state]);
+  return types;
+}
+
+/**
+ * What's run once the system is back from sleep state `state`, in uACPI's
+ * order: `\_SI._SST (2)` (waking), `\_WAK (state)`, `\_SI._SST (1)`
+ * (working). Clearing WAK_STS and the GPEs are the host's.
+ */
+export function wakeFromSleep(aml: Interpreter, state: number): void {
+  runIfThere(aml, "\\_SI_._SST", 2);
+  runIfThere(aml, "\\_WAK", state);
+  runIfThere(aml, "\\_SI_._SST", 1);
+}
