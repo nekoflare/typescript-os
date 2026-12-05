@@ -793,6 +793,17 @@ static void elem_put(jsval o, uint32_t i, jsval v) {
 
 void jsos_array_init(jsval a, uint64_t i, jsval v) { elem_put(a, (uint32_t)i, v); }
 
+// Array.prototype.push's values appended to an array that can take them,
+// as jsos_set stores an array's elements (elem_put, which keeps its length):
+// 0 for anything else (not an array, not extensible, frozen).
+int jsos_array_append(jsval o, uint64_t argc, const jsval *argv) {
+  if (!js_is_object(o) || class_of(o) != JSOS_CLASS_ARRAY) return 0;
+  if (integrity(o) & (JSOS_CELL_NOT_EXTENSIBLE | JSOS_CELL_FROZEN_ELEMS)) return 0;
+  uint64_t len = slots(o)[OBJ_LENGTH];
+  for (uint64_t i = 0; i < argc; i++) elem_put(o, (uint32_t)(len + i), argv[i]);
+  return 1;
+}
+
 // An array literal of `n` elements from jsosc's constant table: JS_HOLE for
 // holes and for the elements it stores afterwards (jsos_array_init).
 jsval jsos_array_from(const jsval *table, uint64_t n) {

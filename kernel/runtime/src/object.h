@@ -160,6 +160,7 @@ jsval jsos_arguments_new(uint64_t argc, const jsval *argv);
 // An array of argv[start..argc) (rest parameters).
 jsval jsos_rest_array(uint64_t argc, const jsval *argv, uint64_t start);
 void jsos_array_init(jsval a, uint64_t i, jsval v);
+int jsos_array_append(jsval o, uint64_t argc, const jsval *argv);
 jsval jsos_array_from(const jsval *table, uint64_t n);  // jsosc's constant elements
 // A tagged template's strings array (builtins.c, GetTemplateObject).
 jsval jsos_template_object(jsval *site, struct jsos_cell *const *cooked, struct jsos_cell *const *raw, uint64_t n);

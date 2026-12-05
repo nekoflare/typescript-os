@@ -631,6 +631,7 @@ static jsval set_length(jsval o, uint64_t n) {
 }
 
 NATIVE(array_push, "push", 1) {
+  if (jsos_array_append(self, argc, argv)) return jsos_num((double)jsos_slots(self)[OBJ_LENGTH]);
   jsval o = to_object(self);
   uint64_t len = jsos_length_of(o);
   for (uint64_t i = 0; i < argc; i++) SET(o, len + i, argv[i]);
