@@ -25,19 +25,21 @@ import {
   PACKAGE,
   PROCESSOR,
   Package,
-  REFERENCE,
-  Ref,
-  STRING,
-  Str,
   decodeResourceChoices,
   decodeResources,
   eject,
   irqTemplate,
   ejectDependents,
   ost,
+  routingTable,
   u64ToNumber,
 } from "acpi.js";
-import type { Irq as AcpiIrq, Obj, Resource as AcpiResource } from "acpi.js";
+import type {
+  Irq as AcpiIrq,
+  Obj,
+  Resource as AcpiResource,
+  RouteEntry,
+} from "acpi.js";
 import {
   Device,
   addDevice,
@@ -364,27 +366,15 @@ function hostBridge(segment: number, bus: number): Device | null {
   return found;
 }
 
-const prtCache = new Map<Node, Obj[] | null>();
+const prtCache = new Map<Node, RouteEntry[] | null>();
 
-function prtOf(n: Node): Obj[] | null {
+/** A bridge's _PRT (acpi.js's routingTable(), which leaves out entries that aren't ones), read once. */
+function prtOf(n: Node): RouteEntry[] | null {
   if (prtCache.has(n)) return prtCache.get(n) ?? null;
-  const c = n.child("_PRT");
-  const v = c === undefined ? null : evaluateNode(c);
-  const entries =
-    v !== null && v.type === PACKAGE ? (v as Package).items : null;
+  const it = aml();
+  const entries = it === null ? null : routingTable(it, n);
   prtCache.set(n, entries);
   return entries;
-}
-
-/** A _PRT entry's source: the link device it names, or null for a hardwired GSI. */
-function linkNode(o: Obj, scope: Node): Node | null | undefined {
-  const it = aml();
-  if (it === null) return undefined;
-  if (o.type === INTEGER) return null;
-  if (o.type === REFERENCE) return (o as Ref).node ?? undefined;
-  if (o.type === STRING)
-    return it.find((o as Str).s, (o as Str).scope ?? scope) ?? undefined;
-  return undefined;
 }
 
 /** A link's current IRQ (its _CRS's `index`th, else its first), or null if it's disabled or has IRQ 0. */
@@ -490,23 +480,8 @@ function routeIntx(bridge: Device, dev: number, pin: number): Irq {
     const prt = b.acpi !== null ? prtOf(b.acpi) : null;
     if (prt !== null) {
       for (const e of prt) {
-        if (e.type !== PACKAGE) continue;
-        const [addr, epin, source, index] = (e as Package).items;
-        const a = integerOf(addr ?? null);
-        if (
-          a === null ||
-          Math.floor(a / 65536) !== dev ||
-          integerOf(epin ?? null) !== pin
-        )
-          continue;
-        const idx = integerOf(index ?? null) ?? 0;
-        const link =
-          source === undefined ? undefined : linkNode(source, b.acpi as Node);
-        if (link === undefined)
-          return {
-            type: "none",
-            why: `${(b.acpi as Node).path()}._PRT: a source that isn't a device`,
-          };
+        if (e.device !== dev || e.pin !== pin) continue;
+        const { link, index: idx } = e;
         // Hardwired: the index is the GSI, level-triggered, active low, shareable.
         if (link === null)
           return {
@@ -532,7 +507,7 @@ function routeIntx(bridge: Device, dev: number, pin: number): Irq {
       }
       return {
         type: "none",
-        why: `no _PRT entry for device ${dev} INT${"ABCD"[pin]}#`,
+        why: `no _PRT entry for device ${dev} INT${"ABCD"[pin]}# (or its source isn't a device)`,
       };
     }
     // No _PRT here: through a PCI-to-PCI bridge, the pin swizzles by device number.
