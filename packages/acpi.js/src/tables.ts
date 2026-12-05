@@ -3,9 +3,10 @@
 // MADT (x86's APICs and Arm's GIC), MCFG, HPET, ECDT, BGRT, SRAT and
 // SLIT (NUMA), SPCR and DBG2 (consoles and debug ports), LPIT, DMAR and
 // IVRS (Intel's and AMD's IOMMUs), GTDT, IORT and PPTT (Arm's timers,
-// I/O topology and processors' topology), PCCT and CEDT (CXL). Each parser
-// takes a table's bytes, which aren't trusted: what's past the end of a
-// table reads as 0, and an entry whose length is wrong ends the list.
+// I/O topology and processors' topology), PCCT, CEDT (CXL) and HMAT
+// (memory's latency and bandwidth). Each parser takes a table's bytes,
+// which aren't trusted: what's past the end of a table reads as 0, and an
+// entry whose length is wrong ends the list.
 import type { Register } from "./devices.js";
 
 /** Reads a table's bytes: little-endian, 0 past `length`. */
@@ -1988,4 +1989,121 @@ export function parseCedt(table: Uint8Array): Cedt {
     o += len;
   }
   return { entries };
+}
+
+/** One of the HMAT's structures. */
+export type HmatEntry =
+  | {
+      kind: "memory-domain";
+      /** A memory proximity domain, and the initiator (processor) domain attached to it, if the flags say there's one. */
+      memory: number;
+      initiator: number | null;
+    }
+  | {
+      kind: "locality";
+      /** 0: the memory, 1-3: the memory side cache of that level. */
+      hierarchy: number;
+      /** What it measures: "access", "read" or "write", latency or bandwidth. */
+      measure: "latency" | "bandwidth";
+      access: "access" | "read" | "write";
+      /** The initiator and target domains, and from each initiator (its row) to each target, the latency (picoseconds) or bandwidth (MB/s), null where there's none. */
+      initiators: number[];
+      targets: number[];
+      values: (number | null)[][];
+    }
+  | {
+      kind: "cache";
+      memory: number;
+      size: number;
+      /** How many levels there are, and which this is. */
+      levels: number;
+      level: number;
+      /** 0: none, 1: direct mapped, 2: complex. */
+      associativity: number;
+      /** 0: none, 1: write back, 2: write through. */
+      writePolicy: number;
+      lineSize: number;
+      smbiosHandles: number[];
+    }
+  | { kind: "other"; type: number };
+
+/** The HMAT: memory's latency and bandwidth between proximity domains, and memory side caches. */
+export type Hmat = { revision: number; entries: HmatEntry[] };
+
+const HMAT_ACCESS = ["access", "read", "write"] as const;
+
+/**
+ * An HMAT's bytes, read as ACPI 6.3 and later have them (revision 2; 6.2's,
+ * revision 1, had other units and flags). Latencies and bandwidths of a
+ * data type 6.5 doesn't have are given by their type only.
+ */
+export function parseHmat(table: Uint8Array): Hmat {
+  const t = body(table);
+  const entries: HmatEntry[] = [];
+  for (let o = 40; o + 8 <= t.length;) {
+    const type = t.u16(o);
+    const len = t.u32(o + 4);
+    if (len < 8 || o + len > t.length) break;
+    const end = o + len;
+    if (type === 0 && len >= 40) {
+      entries.push({
+        kind: "memory-domain",
+        memory: t.u32(o + 16),
+        initiator: t.u16(o + 8) & 1 ? t.u32(o + 12) : null,
+      });
+    } else if (type === 1 && len >= 32 && t.u8(o + 9) <= 5) {
+      const dataType = t.u8(o + 9);
+      const ni = t.u32(o + 12);
+      const nt = t.u32(o + 16);
+      const base = t.u64(o + 24);
+      const initiators: number[] = [];
+      const targets: number[] = [];
+      let p = o + 32;
+      for (let i = 0; i < ni && p + 4 <= end; i++, p += 4)
+        initiators.push(t.u32(p));
+      for (let i = 0; i < nt && p + 4 <= end; i++, p += 4)
+        targets.push(t.u32(p));
+      const values: (number | null)[][] = [];
+      for (let i = 0; i < initiators.length; i++) {
+        const row: (number | null)[] = [];
+        for (let j = 0; j < targets.length; j++, p += 2) {
+          const v = p + 2 <= end ? t.u16(p) : 0;
+          // 0 and 0xFFFF: none, as Linux reads them.
+          row.push(v === 0 || v === 0xffff ? null : v * base);
+        }
+        values.push(row);
+      }
+      entries.push({
+        kind: "locality",
+        hierarchy: t.u8(o + 8) & 0xf,
+        measure: dataType < 3 ? "latency" : "bandwidth",
+        access: HMAT_ACCESS[dataType % 3],
+        initiators,
+        targets,
+        values,
+      });
+    } else if (type === 2 && len >= 32) {
+      const a = t.u32(o + 24);
+      const handles: number[] = [];
+      const n = t.u16(o + 30);
+      for (let i = 0; i < n && o + 32 + 2 * (i + 1) <= end; i++) {
+        handles.push(t.u16(o + 32 + 2 * i));
+      }
+      entries.push({
+        kind: "cache",
+        memory: t.u32(o + 8),
+        size: t.u64(o + 16),
+        levels: a & 0xf,
+        level: (a >>> 4) & 0xf,
+        associativity: (a >>> 8) & 0xf,
+        writePolicy: (a >>> 12) & 0xf,
+        lineSize: a >>> 16,
+        smbiosHandles: handles,
+      });
+    } else {
+      entries.push({ kind: "other", type });
+    }
+    o = end;
+  }
+  return { revision: t.u8(8), entries };
 }

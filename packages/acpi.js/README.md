@@ -259,7 +259,9 @@ cold?)` runs `_PSx` and keeps the power resources `_PRx` lists on while
   ITS's device ID), `parsePptt` (the processors' topology and caches),
   `parsePcct` (PCC subspaces, numbered as PCC regions number them) and
   `parseCedt` (CXL's host bridges and fixed memory windows, with their
-  interleaving; other structures by their type only). Addresses are
+  interleaving; other structures by their type only), `parseHmat`
+  (memory proximity domains' initiators, latency in picoseconds and
+  bandwidth in MB/s between domains, and memory side caches). Addresses are
   numbers, exact below 2^53; 64-bit registers' images and masks are
   their halves.
 - `describe(obj)`: an object for logs.

@@ -11,6 +11,7 @@ import {
   parseFacs,
   parseFadt,
   parseGtdt,
+  parseHmat,
   parseHpet,
   parseIort,
   parseIvrs,
@@ -1354,4 +1355,42 @@ test("parseCedt reads iasl's template: host bridges and memory windows", () => {
     targets: [0xba5e02, 0xba5e03],
   });
   assert.deepEqual(t.entries[4].targets, [0xba5e00]);
+});
+
+// iasl -T HMAT, compiled, with initiator 1 attached to memory 2, a bandwidth of 200 units of 100 MB/s
+// from 1 to 2, and a 1 GiB memory side cache (one level, complex, write back, 64-byte lines).
+const HMAT_HEX =
+  "484d41549c0000000209494e54454c2054454d504c41544500000000494e544c" +
+  "1212252000000000000000002800000001000000010000000200000000000000" +
+  "00000000000000000000000000000000010000002a0000000003000001000000" +
+  "010000000000000064000000000000000100000002000000c800020000002200" +
+  "00000200000000000000000000400000000011124000000001004200";
+
+test("parseHmat reads iasl's template: domains, locality and a memory side cache", () => {
+  assert.deepEqual(parseHmat(hex(HMAT_HEX)), {
+    revision: 2,
+    entries: [
+      { kind: "memory-domain", memory: 2, initiator: 1 },
+      {
+        kind: "locality",
+        hierarchy: 0,
+        measure: "bandwidth",
+        access: "access",
+        initiators: [1],
+        targets: [2],
+        values: [[20000]],
+      },
+      {
+        kind: "cache",
+        memory: 2,
+        size: 0x40000000,
+        levels: 1,
+        level: 1,
+        associativity: 2,
+        writePolicy: 1,
+        lineSize: 64,
+        smbiosHandles: [0x42],
+      },
+    ],
+  });
 });
