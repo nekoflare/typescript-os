@@ -310,6 +310,8 @@ export class Interpreter {
   private readonly segNames: (Name | null)[] = new Array<Name | null>(
     SEG_CACHE,
   ).fill(null);
+  /** The segment of each of segNames: compared with one load, not three. */
+  private readonly segNameKeys = new Int32Array(SEG_CACHE);
   private frame: Frame = new Frame(this.root, null);
   /** Methods' string constants, by where they are, in each table's code (and this.code's). */
   private readonly literalsOf = new WeakMap<Uint8Array, Map<number, Str>>();
@@ -528,7 +530,8 @@ export class Interpreter {
         const key = this.nameSeg();
         const h = Math.imul(key, 0x9e3779b1) >>> (32 - SEG_CACHE_BITS);
         const known = this.segNames[h];
-        if (known !== null && known.keys[0] === key) return known;
+        if (this.segNameKeys[h] === key && known !== null) return known;
+        this.segNameKeys[h] = key;
         return (this.segNames[h] = { root: false, up: 0, keys: [key] });
       }
     }
