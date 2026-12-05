@@ -187,6 +187,7 @@ export function loadNamespace(
 ): string[] {
   const t0 = timeNow();
   const it = new Interpreter(kernelHost(findTable));
+  it.timing = true;
   interp = it;
   // What _OSI says yes to besides Windows (acpi.js says no to these until told).
   for (const f of [

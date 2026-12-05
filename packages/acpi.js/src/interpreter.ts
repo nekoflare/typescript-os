@@ -312,7 +312,13 @@ export class Interpreter {
   loopTimeoutMs = 30000;
   /** Opcodes run: each term and control statement. */
   ops = 0;
-  /** Time spent running AML (ms), Sleep and Stall left out. */
+  /**
+   * Whether busyMs is kept: it reads the host's clock twice for each call
+   * from outside (8% of initializing a table), so only when asked for.
+   * Set it before running anything.
+   */
+  timing = false;
+  /** Time spent running AML (ms), Sleep and Stall left out, while timing is set. */
   busyMs = 0;
   private running = 0;
   private runStart = 0;
@@ -801,7 +807,7 @@ export class Interpreter {
     this.pc = 36;
     this.frame = new Frame(scope, null);
     // The outermost load or call times itself.
-    if (this.running++ === 0) this.runStart = this.host.now();
+    if (this.running++ === 0 && this.timing) this.runStart = this.host.now();
     this.depth++;
     const outermost = this.segNames === null;
     if (outermost) this.segNames = new SegNames(this.codeEnd);
@@ -812,7 +818,9 @@ export class Interpreter {
     } finally {
       if (outermost) this.segNames = null;
       this.depth--;
-      if (--this.running === 0) this.busyMs += this.host.now() - this.runStart;
+      if (--this.running === 0 && this.timing) {
+        this.busyMs += this.host.now() - this.runStart;
+      }
       this.setCode(code);
       this.pc = pc;
       this.frame = frame;
@@ -1051,7 +1059,7 @@ export class Interpreter {
     this.frame = f;
     m.active++;
     this.depth++;
-    if (this.running++ === 0) this.runStart = this.host.now();
+    if (this.running++ === 0 && this.timing) this.runStart = this.host.now();
     if (m.serialized) {
       if (m.mutex === null) m.mutex = new Mutex(m.syncLevel);
       m.mutex.depth++;
@@ -1063,7 +1071,9 @@ export class Interpreter {
       if (m.mutex !== null && m.serialized) m.mutex.depth--;
       m.active--;
       this.depth--;
-      if (--this.running === 0) this.busyMs += this.host.now() - this.runStart;
+      if (--this.running === 0 && this.timing) {
+        this.busyMs += this.host.now() - this.runStart;
+      }
       const created = f.created;
       if (created !== null) {
         for (let i = created.length - 1; i >= 0; i--) {
@@ -1637,7 +1647,7 @@ export class Interpreter {
         else {
           this.spin(us / 1000);
         }
-        this.busyMs -= us / 1000;
+        if (this.timing) this.busyMs -= us / 1000;
         return UNINITIALIZED;
       }
       case ExtOp.Sleep: {
@@ -1646,7 +1656,7 @@ export class Interpreter {
         else {
           this.spin(ms);
         }
-        this.busyMs -= ms;
+        if (this.timing) this.busyMs -= ms;
         return UNINITIALIZED;
       }
       case ExtOp.Acquire: {

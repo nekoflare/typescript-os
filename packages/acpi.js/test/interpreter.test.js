@@ -259,3 +259,29 @@ test("a Method keeps its argument count, Serialized and sync level, and refuses 
   assert.throws(() => new Method(-1, false, 0), RangeError);
   assert.throws(() => new Method(0, false, 16), RangeError);
 });
+
+test("busyMs: kept only while timing is set, Sleep left out", () => {
+  // Sleep (10), Return (One).
+  const body = method("MAIN", 0, [0x5b, 0x22, 0x0a, 10, 0xa4, 0x01]);
+  const run = (timing) => {
+    let clock = 0;
+    let reads = 0;
+    const { host } = mockHost(false);
+    host.now = () => {
+      reads++;
+      return ++clock;
+    };
+    host.sleep = (ms) => {
+      clock += ms;
+    };
+    const aml = new Interpreter(host);
+    aml.timing = timing;
+    aml.load(table("DSDT", 2, body));
+    assert.equal(u64ToNumber(evaluate(aml, "\\MAIN").v), 1);
+    return { busy: aml.busyMs, reads };
+  };
+  // Without it, the clock isn't read at all.
+  assert.deepEqual(run(false), { busy: 0, reads: 0 });
+  // The load 1 ms (1 to 2), the call 11 (3 to 14) less the Sleep's 10.
+  assert.deepEqual(run(true), { busy: 2, reads: 4 });
+});

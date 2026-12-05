@@ -107,7 +107,8 @@ reads are all ones. Handlers in `regionHandlers` replace all of that.
   - `call(node, args)`: calls a method (or reads an object); throws on error.
   - `native(scope, name, argCount, fn)`: a method written in JavaScript.
   - `notify`: what's done with `Notify(node, value)`; `debugLog`: with stores to `Debug`.
-  - `root`, `tables`, `wide`, `ops` and `busyMs` (opcodes run, and the time spent).
+  - `root`, `tables`, `wide`, `ops` and `busyMs` (opcodes run, and the time spent,
+    kept only once `timing` is set: it reads the host's clock for each call).
 - `initialize(aml)`: `_REG`, `\_INI`, `\_SB._INI`, then each present device's `_INI`.
   `_REG (space, 1)` is run for each region in a space the host handles (but
   memory, I/O and tables), and for each EC without an EmbeddedControl region
