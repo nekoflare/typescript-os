@@ -674,6 +674,12 @@ export function writeField(
 
 /** A buffer field's bits, as ceil(bitLength / 8) bytes (those past the buffer's end are 0). */
 export function readBufferField(f: BufferField): Uint8Array {
+  const data = f.buffer.data;
+  const o = f.bitOffset;
+  // Whole bytes, all of them in the buffer: copied as they are.
+  if (((o | f.bitLength) & 7) === 0 && o + f.bitLength <= data.length * 8) {
+    return data.slice(o >>> 3, (o + f.bitLength) >>> 3);
+  }
   const out = new Uint8Array((f.bitLength + 7) >>> 3);
   copyBits(
     f.buffer.data,
@@ -716,6 +722,23 @@ export function readBufferFieldInt(f: BufferField): U64 {
   const data = f.buffer.data;
   const o = f.bitOffset;
   const n = Math.min(f.bitLength, Math.max(0, data.length * 8 - o));
+  if (((o | n) & 7) !== 0) return readBitsInt(data, o, n);
+  // Whole bytes (CreateByteField to CreateQWordField's): a byte at a time.
+  const at = o >>> 3;
+  const bytes = n >>> 3;
+  let lo = 0;
+  let hi = 0;
+  for (let i = bytes > 4 ? 4 : bytes; i-- > 0;) lo = (lo << 8) | data[at + i];
+  for (let i = bytes; i-- > 4;) hi = (hi << 8) | data[at + i];
+  return hi === 0 ? u64(lo >>> 0) : new U64(hi >>> 0, lo >>> 0);
+}
+
+/**
+ * readBufferFieldInt() of what isn't whole bytes: `n` bits from bit `o`.
+ * A function of its own, so that the common case is small enough to
+ * inline where it's called.
+ */
+function readBitsInt(data: Uint8Array, o: number, n: number): U64 {
   let lo = 0;
   let hi = 0;
   for (let i = 0; i < n;) {
@@ -743,6 +766,29 @@ export function writeBufferFieldInt(f: BufferField, v: U64): void {
   const data = f.buffer.data;
   const o = f.bitOffset;
   const n = Math.min(f.bitLength, data.length * 8 - o);
+  if (n <= 0) return;
+  if (((o | n) & 7) !== 0) {
+    writeBitsInt(data, o, n, v);
+    return;
+  }
+  // Whole bytes: a byte at a time, and zeros past the value's 64 bits.
+  const at = o >>> 3;
+  const bytes = n >>> 3;
+  let lo = v.lo;
+  let hi = v.hi;
+  for (let i = 0; i < bytes; i++) {
+    if (i < 4) {
+      data[at + i] = lo;
+      lo >>>= 8;
+    } else {
+      data[at + i] = hi;
+      hi >>>= 8;
+    }
+  }
+}
+
+/** writeBufferFieldInt() of what isn't whole bytes: as readBitsInt(). */
+function writeBitsInt(data: Uint8Array, o: number, n: number, v: U64): void {
   for (let i = 0; i < n;) {
     const bit = o + i;
     const shift = bit & 7;

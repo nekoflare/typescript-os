@@ -174,9 +174,13 @@ test("Integers stored into buffer fields and read from them, at every alignment"
     (BigInt(next(2 ** 31)) << 2n) ^
     BigInt(next(4));
   for (let t = 0; t < 200; t++) {
-    // Writes: any offset and length (past 64 bits, the rest is zeros).
-    const len = 1 + next(100);
-    const off = next(BYTES * 8 - len + 1);
+    // Writes: any offset and length (past 64 bits, the rest is zeros);
+    // whole bytes one time in four, which are written a byte at a time.
+    const bytes = t % 4 === 0;
+    const len = bytes ? 8 * (1 + next(12)) : 1 + next(100);
+    const off = bytes
+      ? 8 * next((BYTES * 8 - len) / 8 + 1)
+      : next(BYTES * 8 - len + 1);
     const v = value64();
     const field = [
       ...CreateField,
