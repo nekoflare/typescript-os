@@ -344,31 +344,74 @@ export type BankFieldUnit = WithFields<
 >;
 export type FieldUnit = NormalFieldUnit | IndexFieldUnit | BankFieldUnit;
 
+/** What an IndexField's or a BankField's unit has besides a layout. */
+class FieldRegisters {
+  constructor(
+    /** IndexField: the index register; BankField: the bank register. */
+    readonly select: FieldUnit,
+    /** IndexField: the data register. */
+    readonly data: FieldUnit | null,
+    /** BankField: what's written to the bank register to select this bank. */
+    readonly value: Uint8Array | null,
+  ) {}
+}
+
 /**
  * Every kind of field unit is one class, of one shape (an inline cache sees
- * one); the functions below make each with the fields its kind has.
+ * one); the functions below make each with the fields its kind has. A table
+ * has thousands, which took 15 fields of 8 bytes each in node's V8: the
+ * small numbers are one field now, and what only index and bank fields
+ * have is an object of its own. (type stays a field: on the prototype, as
+ * U64's is, reading it where objects of every type are read made field
+ * accesses 7% slower.)
  */
 class FieldUnitObject {
   readonly type = FIELD_UNIT;
   readonly bitOffset: number;
   readonly bitLength: number;
-  readonly access: number;
-  readonly lock: boolean;
-  readonly update: number;
+  /** The kind in bits 0-1, access 2-4, lock 5, update 6-7. */
+  private readonly flags: number;
+  readonly region: Region | null;
+  private readonly registers: FieldRegisters | null;
   constructor(
-    readonly kind: number,
+    kind: number,
     layout: FieldLayout,
-    readonly region: Region | null,
-    readonly index: FieldUnit | null,
-    readonly data: FieldUnit | null,
-    readonly bank: FieldUnit | null,
-    readonly bankValueBytes: Uint8Array | null,
+    region: Region | null,
+    registers: FieldRegisters | null,
   ) {
     this.bitOffset = layout.bitOffset;
     this.bitLength = layout.bitLength;
-    this.access = layout.access;
-    this.lock = layout.lock;
-    this.update = layout.update;
+    this.flags =
+      kind |
+      (layout.access << 2) |
+      (layout.lock ? 1 << 5 : 0) |
+      (layout.update << 6);
+    this.region = region;
+    this.registers = registers;
+  }
+  get kind(): number {
+    return this.flags & 3;
+  }
+  get access(): number {
+    return (this.flags >>> 2) & 7;
+  }
+  get lock(): boolean {
+    return (this.flags & (1 << 5)) !== 0;
+  }
+  get update(): number {
+    return this.flags >>> 6;
+  }
+  get index(): FieldUnit | null {
+    return this.kind === FIELD_INDEX ? this.registers!.select : null;
+  }
+  get data(): FieldUnit | null {
+    return this.kind === FIELD_INDEX ? this.registers!.data : null;
+  }
+  get bank(): FieldUnit | null {
+    return this.kind === FIELD_BANK ? this.registers!.select : null;
+  }
+  get bankValueBytes(): Uint8Array | null {
+    return this.kind === FIELD_BANK ? this.registers!.value : null;
   }
 }
 
@@ -381,10 +424,7 @@ export function normalField(
     layout,
     region,
     null,
-    null,
-    null,
-    null,
-  ) as NormalFieldUnit;
+  ) as unknown as NormalFieldUnit;
 }
 
 export function indexField(
@@ -396,11 +436,8 @@ export function indexField(
     FIELD_INDEX,
     layout,
     null,
-    index,
-    data,
-    null,
-    null,
-  ) as IndexFieldUnit;
+    new FieldRegisters(index, data, null),
+  ) as unknown as IndexFieldUnit;
 }
 
 export function bankField(
@@ -413,11 +450,8 @@ export function bankField(
     FIELD_BANK,
     layout,
     region,
-    null,
-    null,
-    bank,
-    bankValueBytes,
-  ) as BankFieldUnit;
+    new FieldRegisters(bank, null, bankValueBytes),
+  ) as unknown as BankFieldUnit;
 }
 
 export class BufferField {
