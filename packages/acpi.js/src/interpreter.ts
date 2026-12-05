@@ -1860,7 +1860,9 @@ export class Interpreter {
     }
     while (items.length < count) items.push(UNINITIALIZED);
     this.pc = end;
-    const p = new Package(items);
+    // Copied: an array that grew by push has room for 17 at least, which
+    // a package kept in the namespace would keep for good.
+    const p = new Package(items.slice());
     p.fresh = true;
     return p;
   }
