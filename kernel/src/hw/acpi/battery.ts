@@ -3,8 +3,11 @@
 // lidOpen() (on a laptop they're the EC's, mostly). Each is read at boot,
 // and again when it says it changed: a battery's Notify 0x80 is its
 // status, 0x81 its information (and whether it's there); an adapter's and
-// a lid's 0x80 is theirs. What changed is printed; powerSupplies() says
-// what there is now.
+// a lid's 0x80 is theirs, and batteries' status every 30 s besides
+// (firmware tells when they start or stop charging, not every percent),
+// as upower polls them. What a Notify changed is printed (what a poll
+// finds isn't); powerSupplies() says what there is now, and watchers hear
+// of each change.
 import { print } from "jsos:intrinsics";
 import {
   DEVICE,
@@ -17,6 +20,7 @@ import {
 } from "acpi.js";
 import type { BatteryInfo, BatteryStatus } from "acpi.js";
 import { aml, deviceStatus, evaluateNode, hardwareId } from "./aml";
+import { sleep } from "@/hw/wait";
 import type { Node } from "./aml";
 
 /** _STA's bit 4: a battery's in. */
@@ -38,6 +42,33 @@ export type PowerSupplies = {
 };
 
 const state: PowerSupplies = { batteries: [], adapters: [], lids: [] };
+const watchers = new Set<() => void>();
+/** How often batteries' status is read besides their Notifies, in milliseconds. */
+const POLL_MS = 30000;
+
+/** Calls `f` after each change; what it returns stops that. */
+export function watchPowerSupplies(f: () => void): () => void {
+  watchers.add(f);
+  return () => void watchers.delete(f);
+}
+
+function changed(): void {
+  for (const f of [...watchers]) f();
+}
+
+async function poll(): Promise<void> {
+  for (;;) {
+    await sleep(POLL_MS);
+    let any = false;
+    for (const b of state.batteries) {
+      if (!b.present) continue;
+      const before = JSON.stringify(b.status);
+      readBattery(b, false);
+      if (JSON.stringify(b.status) !== before) any = true;
+    }
+    if (any) changed();
+  }
+}
 
 /** What there is, as last read. */
 export function powerSupplies(): PowerSupplies {
@@ -137,6 +168,7 @@ export function startPowerSupplies(): string[] {
     }
     return true;
   });
+  if (state.batteries.length) void poll();
   return lines;
 }
 
@@ -151,6 +183,7 @@ export function powerSupplyNotify(node: Node, value: number): boolean {
       readBattery(b, value === 0x81);
       const after = describeBattery(b);
       if (after !== before) print(after);
+      changed();
     }
     return true;
   }
@@ -165,6 +198,7 @@ export function powerSupplyNotify(node: Node, value: number): boolean {
       a.online = online;
       // Batteries start or stop charging with it.
       for (const x of state.batteries) powerSupplyNotify(x.node, 0x80);
+      changed();
     }
     return true;
   }
@@ -175,6 +209,7 @@ export function powerSupplyNotify(node: Node, value: number): boolean {
       if (open !== l.open)
         print(`lid: ${node.path()} ${onOff(open, "open", "closed")}`);
       l.open = open;
+      changed();
     }
     return true;
   }
