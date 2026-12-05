@@ -2114,3 +2114,117 @@ export function parseHmat(table: Uint8Array): Hmat {
   }
   return { revision: t.u8(8), entries };
 }
+
+/**
+ * The FPDT: where the firmware's performance records are. They're in
+ * tables of their own, in memory the firmware keeps (each with an 8-byte
+ * header: its signature and its length, the u32 at 4), which
+ * parseFbpt() and parseS3pt() read.
+ */
+export type Fpdt = {
+  /** The Firmware Basic Boot Performance Table's address (null: none). */
+  fbpt: number | null;
+  /** The S3 Performance Table's address (null: none). */
+  s3pt: number | null;
+  /** The types of the records that aren't read here (vendors' are 0x3000 to 0x3FFF), in their order. */
+  other: number[];
+};
+
+/** An FPDT's bytes, read. */
+export function parseFpdt(table: Uint8Array): Fpdt {
+  const t = body(table);
+  const out: Fpdt = { fbpt: null, s3pt: null, other: [] };
+  for (let o = 36; o + 4 <= t.length;) {
+    const type = t.u16(o);
+    const len = t.u8(o + 2);
+    if (len < 4 || o + len > t.length) break;
+    if ((type === 0 || type === 1) && len >= 16) {
+      const a = t.u64(o + 8);
+      const at = a === 0 ? null : a;
+      if (type === 0) out.fbpt = at;
+      else out.s3pt = at;
+    } else out.other.push(type);
+    o += len;
+  }
+  return out;
+}
+
+/** A performance table's length, from its first 8 bytes (its signature, then the u32 at 4). */
+export function performanceTableLength(header: Uint8Array): number {
+  return new Bytes(header).u32(4);
+}
+
+/** The firmware's boot, in nanoseconds since the processor's reset (0: not recorded). */
+export type FirmwareBootPerformance = {
+  /** When the reset ended: the timer's start. */
+  resetEnd: number;
+  /** When the OS loader was loaded, and started (its LoadImage and StartImage). */
+  loaderLoadImage: number;
+  loaderStartImage: number;
+  /** When the loader called ExitBootServices, and when that returned. */
+  exitBootServicesEntry: number;
+  exitBootServicesExit: number;
+};
+
+/** An FBPT's bytes (FPDT's `fbpt`, as long as performanceTableLength() says), read: null if it isn't one, or has no boot record. */
+export function parseFbpt(bytes: Uint8Array): FirmwareBootPerformance | null {
+  const t = new Bytes(bytes);
+  if (t.text(0, 4) !== "FBPT") return null;
+  const end = Math.min(t.length, t.u32(4));
+  for (let o = 8; o + 4 <= end;) {
+    const type = t.u16(o);
+    const len = t.u8(o + 2);
+    if (len < 4 || o + len > end) break;
+    if (type === 2 && len >= 48) {
+      return {
+        resetEnd: t.u64(o + 8),
+        loaderLoadImage: t.u64(o + 16),
+        loaderStartImage: t.u64(o + 24),
+        exitBootServicesEntry: t.u64(o + 32),
+        exitBootServicesExit: t.u64(o + 40),
+      };
+    }
+    o += len;
+  }
+  return null;
+}
+
+/** The last resume from S3, and suspend to it, in nanoseconds (null: no such record). */
+export type S3Performance = {
+  resume: {
+    /** How many times the machine has resumed from S3 since it booted. */
+    count: number;
+    /** How long the last took, from the reset to the OS's waking vector, and their average. */
+    last: number;
+    average: number;
+  } | null;
+  suspend: {
+    /** When the OS wrote SLP_TYP, and when the firmware was about to sleep. */
+    start: number;
+    end: number;
+  } | null;
+};
+
+/** An S3PT's bytes (FPDT's `s3pt`, as long as performanceTableLength() says), read: null if it isn't one. */
+export function parseS3pt(bytes: Uint8Array): S3Performance | null {
+  const t = new Bytes(bytes);
+  if (t.text(0, 4) !== "S3PT") return null;
+  const end = Math.min(t.length, t.u32(4));
+  const out: S3Performance = { resume: null, suspend: null };
+  for (let o = 8; o + 4 <= end;) {
+    const type = t.u16(o);
+    const len = t.u8(o + 2);
+    if (len < 4 || o + len > end) break;
+    if (type === 0 && len >= 24) {
+      out.resume = {
+        count: t.u32(o + 4),
+        last: t.u64(o + 8),
+        average: t.u64(o + 16),
+      };
+    } else if (type === 1 && len >= 20) {
+      out.suspend = { start: t.u64(o + 4), end: t.u64(o + 12) };
+    }
+    o += len;
+  }
+  return out;
+}

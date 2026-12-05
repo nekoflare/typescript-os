@@ -261,7 +261,12 @@ cold?)` runs `_PSx` and keeps the power resources `_PRx` lists on while
   `parseCedt` (CXL's host bridges and fixed memory windows, with their
   interleaving; other structures by their type only), `parseHmat`
   (memory proximity domains' initiators, latency in picoseconds and
-  bandwidth in MB/s between domains, and memory side caches). Addresses are
+  bandwidth in MB/s between domains, and memory side caches), `parseFpdt`
+  (where the firmware's performance records are), `parseFbpt` (when the
+  firmware's boot ended and the loader started and left boot services, in
+  nanoseconds) and `parseS3pt` (the last S3 resume and suspend), with
+  `performanceTableLength` (those two tables' length, from their first 8
+  bytes). Addresses are
   numbers, exact below 2^53; 64-bit registers' images and masks are
   their halves.
 - `describe(obj)`: an object for logs.

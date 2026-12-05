@@ -10,6 +10,8 @@ import {
   parseEcdt,
   parseFacs,
   parseFadt,
+  parseFbpt,
+  parseFpdt,
   parseGtdt,
   parseHmat,
   parseHpet,
@@ -21,9 +23,11 @@ import {
   parsePcct,
   parsePptt,
   parseRsdp,
+  parseS3pt,
   parseSlit,
   parseSpcr,
   parseSrat,
+  performanceTableLength,
   rootTables,
   tableHeader,
 } from "../dist/index.js";
@@ -1425,4 +1429,86 @@ test("parseHmat: counts a locality structure hasn't the bytes for give no rows",
   assert.equal(h.entries[0].initiators.length, n);
   assert.equal(h.entries[0].targets.length, n);
   assert.deepEqual(h.entries[0].values, []);
+});
+
+// iasl's FPDT template (iasl -T FPDT), with its boot record's length 16
+// (the template's is 0x30) and both addresses set.
+const FPDT_HEX =
+  "465044544400000001ed494e54454c2054454d504c41544501000000494e544c" +
+  "12122520000010010000000000c0b07a00000000010010010000000000d0b07a" +
+  "00000000";
+
+/** A performance table: its signature, its length, then `records`. */
+function perfTable(sig, records) {
+  const b = [...ascii(sig, 4), ...le(8 + records.length, 4), ...records];
+  return new Uint8Array(b);
+}
+
+test("parseFpdt, parseFbpt and parseS3pt", () => {
+  assert.deepEqual(parseFpdt(hex(FPDT_HEX)), {
+    fbpt: 0x7ab0c000,
+    s3pt: 0x7ab0d000,
+    other: [],
+  });
+  // A vendor's record, and one that runs past the end: left out.
+  const vendor = [...le(0x3000, 2), 16, 1, ...le(0, 4), ...le(0x1234, 8)];
+  const past = [...le(1, 2), 16, 1, ...le(0, 4)];
+  assert.deepEqual(parseFpdt(table("FPDT", 1, [...vendor, ...past])), {
+    fbpt: null,
+    s3pt: null,
+    other: [0x3000],
+  });
+
+  // A record of the firmware's own first (type 0x1000), then the boot one.
+  const fbpt = perfTable("FBPT", [
+    ...le(0x1000, 2),
+    8,
+    1,
+    ...le(0, 4),
+    ...le(2, 2),
+    48,
+    2,
+    ...le(0, 4),
+    ...le(1_000_000, 8),
+    ...le(2_500_000_000, 8),
+    ...le(2_600_000_000, 8),
+    ...le(3_900_000_000, 8),
+    ...le(3_900_050_000, 8),
+  ]);
+  assert.equal(performanceTableLength(fbpt.subarray(0, 8)), 64);
+  assert.deepEqual(parseFbpt(fbpt), {
+    resetEnd: 1_000_000,
+    loaderLoadImage: 2_500_000_000,
+    loaderStartImage: 2_600_000_000,
+    exitBootServicesEntry: 3_900_000_000,
+    exitBootServicesExit: 3_900_050_000,
+  });
+  // Its length cut short of the boot record: there's none.
+  const short = fbpt.slice();
+  short.set(le(40, 4), 4);
+  assert.equal(parseFbpt(short), null);
+  assert.equal(parseFbpt(perfTable("S3PT", [])), null);
+
+  const s3pt = perfTable("S3PT", [
+    ...le(0, 2),
+    24,
+    1,
+    ...le(3, 4),
+    ...le(450_000_000, 8),
+    ...le(500_000_000, 8),
+    ...le(1, 2),
+    20,
+    1,
+    ...le(7_000_000_000, 8),
+    ...le(7_200_000_000, 8),
+  ]);
+  assert.deepEqual(parseS3pt(s3pt), {
+    resume: { count: 3, last: 450_000_000, average: 500_000_000 },
+    suspend: { start: 7_000_000_000, end: 7_200_000_000 },
+  });
+  assert.deepEqual(parseS3pt(perfTable("S3PT", [])), {
+    resume: null,
+    suspend: null,
+  });
+  assert.equal(parseS3pt(fbpt), null);
 });
