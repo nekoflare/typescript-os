@@ -201,6 +201,11 @@ cold?)` runs `_PSx` and keeps the power resources `_PRx` lists on while
   shape, group, color, size, ...), as a Package's Buffer, a Buffer alone
   or a Package of bytes; `dependencies(aml, node)`: `_DEP`;
   `description(aml, node)`: `_STR`; `slotNumber(aml, node)`: `_SUN`.
+- `removable(aml, node)` (`_RMV`, or an `_EJ0`); `eject(aml, node)` as
+  Linux does it (`_LCK (0)`, `_EJ0 (1)`, then whether `_STA` says it's
+  gone); `ejectDependents(aml, node)` (the devices whose `_EJD` names
+  it); `ost(aml, node, source, status, info?)` (`_OST`, how a notify was
+  handled); `dock(aml, node, docked)` (`_DCK`).
 - `powerSourceOnline(aml, node)`: an AC adapter's `_PSR`;
   `lidOpen(aml, node)`: a lid's `_LID`.
 - `thermalZone(aml, node)`: a thermal zone's temperature and trip points

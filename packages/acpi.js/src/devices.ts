@@ -7,10 +7,17 @@
 // (_PSS, _PPC, _PCT, _TSS, _TPC, _PTC, _CST, _CPC, _PSD, _TSD, _CSD), a
 // display adapter's outputs (_DOD, _DOS) and an output's brightness (_BCL,
 // _BCM, _BQC), an AC adapter's _PSR and a lid's _LID, and where a device
-// is and what it needs (_UPC, _PLD, _DEP, _STR, _SUN).
-import { evaluateNode, integer } from "./namespace.js";
+// is and what it needs (_UPC, _PLD, _DEP, _STR, _SUN), and taking it out
+// (_RMV, _LCK, _EJ0, _EJD, _OST, _DCK).
+import {
+  STA_ENABLED,
+  deviceStatus,
+  evaluateNode,
+  integer,
+} from "./namespace.js";
 import {
   BUFFER,
+  Buffer,
   INTEGER,
   Node,
   PACKAGE,
@@ -18,6 +25,7 @@ import {
   REFERENCE,
   REF_NAMED,
   STRING,
+  walk,
 } from "./objects.js";
 import type { Interpreter } from "./interpreter.js";
 import type { Obj } from "./objects.js";
@@ -1040,4 +1048,83 @@ export function description(aml: Interpreter, device: Node): string | null {
 /** A slot's user-visible number (_SUN), or null. */
 export function slotNumber(aml: Interpreter, device: Node): number | null {
   return intOf(child(aml, device, "_SUN"));
+}
+
+/** A device can be taken out (_RMV says so, or it has an _EJ0); null if neither says. */
+export function removable(aml: Interpreter, device: Node): boolean | null {
+  const rmv = intOf(child(aml, device, "_RMV"));
+  if (rmv !== null) return rmv !== 0;
+  return device.child("_EJ0") !== undefined ? true : null;
+}
+
+/** What eject() did. */
+export type EjectResult = "ejected" | "incomplete" | "failed" | "not-ejectable";
+
+/**
+ * Ejects `device` as Linux does (acpi_scan_hot_remove): _LCK (0) to unlock
+ * it if it has one, then _EJ0 (1); "ejected" if its _STA says it isn't
+ * enabled after, "incomplete" if it still is, "failed" if _EJ0 failed,
+ * "not-ejectable" without one. What depends on it (ejectDependents) is the
+ * caller's to take away first.
+ */
+export function eject(aml: Interpreter, device: Node): EjectResult {
+  const ej0 = device.child("_EJ0");
+  if (ej0 === undefined) return "not-ejectable";
+  const lck = device.child("_LCK");
+  if (lck !== undefined) evaluateNode(aml, lck, [integer(0)]);
+  if (evaluateNode(aml, ej0, [integer(1)]) === null) return "failed";
+  return (deviceStatus(aml, device) & STA_ENABLED) !== 0
+    ? "incomplete"
+    : "ejected";
+}
+
+/** The devices whose _EJD names `device`: they go when it's ejected. */
+export function ejectDependents(aml: Interpreter, device: Node): Node[] {
+  const out: Node[] = [];
+  walk(aml.root, (n) => {
+    if (n.child("_EJD") !== undefined) {
+      const v = child(aml, n, "_EJD");
+      if (v !== null && v.type === STRING && nodeOf(aml, v, n) === device) {
+        out.push(n);
+      }
+    }
+    return true;
+  });
+  return out;
+}
+
+/**
+ * Tells the firmware how a notify (`source`: its value, or 0x100-0x1FF for
+ * an OS-initiated request) was handled: _OST (source, status, info), status
+ * 0 success, 1 a failure, 2 unrecognised, 0x80-0x83 the ejection's states.
+ * True if it ran, false if it failed; null without an _OST.
+ */
+export function ost(
+  aml: Interpreter,
+  device: Node,
+  source: number,
+  status: number,
+  info: Uint8Array = new Uint8Array(0),
+): boolean | null {
+  const m = device.child("_OST");
+  if (m === undefined) return null;
+  return (
+    evaluateNode(aml, m, [
+      integer(source),
+      integer(status),
+      new Buffer(info),
+    ]) !== null
+  );
+}
+
+/** Docks (or undocks) a dock station (_DCK): true if it says it did; null without one. */
+export function dock(
+  aml: Interpreter,
+  station: Node,
+  docked: boolean,
+): boolean | null {
+  const m = station.child("_DCK");
+  if (m === undefined) return null;
+  const v = evaluateNode(aml, m, [integer(docked ? 1 : 0)]);
+  return v !== null && v.type === INTEGER && num(v) !== 0;
 }

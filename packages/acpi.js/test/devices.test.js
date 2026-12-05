@@ -1,7 +1,7 @@
 // The standard objects devices.ts reads (_PRT, _PRW, _BIX/_BIF, _BST, a
 // thermal zone's, _PSx and _PRx, _PSS, _CST, _CPC, _PSD, _CSD, _TSS,
-// _DOD, _BCL, _PSR, _LID, _UPC, _PLD, _DEP, _STR, _SUN), against a DSDT
-// assembled here.
+// _DOD, _BCL, _PSR, _LID, _UPC, _PLD, _DEP, _STR, _SUN, _EJ0, _OST,
+// _DCK), against a DSDT assembled here.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
@@ -14,14 +14,19 @@ import {
   cppc,
   dependencies,
   description,
+  dock,
+  eject,
+  ejectDependents,
   idleDependencies,
   idleStates,
   lidOpen,
+  ost,
   performance,
   performanceDependency,
   physicalLocation,
   powerSourceOnline,
   prepareForSleep,
+  removable,
   routingTable,
   setBrightness,
   setOutputSwitching,
@@ -676,4 +681,52 @@ test("_UPC, _PLD (in a Package, alone, or as Integers), _DEP, _STR, _SUN", () =>
   assert.equal(slotNumber(aml, aml.find("\\PRT1")), 4);
   assert.equal(physicalLocation(aml, aml.find("\\PRT1._UPC")), null);
   assert.equal(description(aml, aml.find("\\PRT2")), null);
+});
+
+test("removable, eject (_LCK, _EJ0, _STA), _EJD's dependents, _OST, _DCK", () => {
+  const ADD = 0x72;
+  const MULTIPLY = 0x77;
+  // LOG = LOG * 16 + code.
+  const log = (code) =>
+    store(
+      op(ADD, op(MULTIPLY, path("\\LOG_"), int(16), [0]), code, [0]),
+      path("\\LOG_"),
+    );
+  const { aml } = loadedWith([
+    ...name("LOG_", int(0)),
+    ...name("STAV", int(0xf)),
+    ...device("BAY0", [
+      ...method("_STA", 0, ret(path("\\STAV"))),
+      ...method("_LCK", 1, log(op(ADD, arg(0), int(1), [0]))), // 1: unlocked
+      ...method("_EJ0", 1, [
+        ...log(op(ADD, arg(0), int(2), [0])),
+        ...store(int(0), path("\\STAV")),
+      ]), // 3
+      // _OST (source, status, info): logs source and status.
+      ...method("_OST", 3, [...log(arg(0)), ...log(arg(1))]),
+    ]),
+    ...device("STUK", [
+      ...name("_RMV", int(1)),
+      ...method("_EJ0", 1, []), // its _STA stays 0xF
+    ]),
+    ...device("FIXD", [...name("_RMV", int(0))]),
+    ...device("DEP0", [...name("_EJD", str("\\BAY0"))]),
+    ...device("DOCK", [...method("_DCK", 1, ret(arg(0)))]),
+  ]);
+  const v = () => u64ToNumber(aml.find("\\LOG_").obj);
+  const bay = aml.find("\\BAY0");
+  assert.equal(removable(aml, bay), true);
+  assert.equal(removable(aml, aml.find("\\FIXD")), false);
+  assert.equal(removable(aml, aml.find("\\DOCK")), null);
+  assert.deepEqual(ejectDependents(aml, bay), [aml.find("\\DEP0")]);
+  assert.equal(eject(aml, bay), "ejected");
+  assert.equal(v(), 0x13);
+  assert.equal(eject(aml, aml.find("\\STUK")), "incomplete");
+  assert.equal(eject(aml, aml.find("\\FIXD")), "not-ejectable");
+  assert.equal(ost(aml, bay, 3, 0x8), true);
+  assert.equal(v(), 0x1338);
+  assert.equal(ost(aml, aml.find("\\FIXD"), 3, 0), null);
+  assert.equal(dock(aml, aml.find("\\DOCK"), true), true);
+  assert.equal(dock(aml, aml.find("\\DOCK"), false), false);
+  assert.equal(dock(aml, bay, true), null);
 });
