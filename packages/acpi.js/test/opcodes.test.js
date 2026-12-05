@@ -418,10 +418,16 @@ test("what's stored or copied to Debug is logged", () => {
 });
 
 test("External declares nothing, Revision is the interpreter's, an Else without an If is skipped", () => {
-  assert.equal(
-    value([...op(External, path("EXT0"), [0x08, 0x00]), ...ret(int(3))]),
-    3n,
-  );
+  // Every form of name: what follows each is run.
+  const externals = [
+    "EXT0",
+    "\\EXT0",
+    "^^EXT0",
+    "\\_SB.EXT0",
+    "^_SB.PCI0.EXT0",
+    "\\",
+  ].flatMap((p) => op(External, path(p), [0x08, 0x00]));
+  assert.equal(value([...externals, ...ret(int(3))]), 3n);
   assert.equal(returns(Revision), 1n);
   assert.equal(value([...elsee(ret(int(1))), ...ret(int(2))]), 2n);
 });

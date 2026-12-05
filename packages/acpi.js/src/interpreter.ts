@@ -498,6 +498,23 @@ export class Interpreter {
     return this.dword() | 0;
   }
 
+  /** Past a NameString, without making anything of it. */
+  private skipName(): void {
+    const c = this.code;
+    if (c[this.pc] === Op.RootChar) this.pc++;
+    else {
+      while (c[this.pc] === Op.ParentPrefix) this.pc++;
+    }
+    const b = this.byte();
+    if (b === Op.NullName) return;
+    let count = 1;
+    if (b === Op.DualNamePrefix) count = 2;
+    else if (b === Op.MultiNamePrefix) count = this.byte();
+    else this.pc--;
+    this.pc += 4 * count;
+    if (this.pc > this.codeEnd) fail("ran off the end of the table");
+  }
+
   private name(): Name {
     const c = this.code;
     let root = false;
@@ -1212,9 +1229,12 @@ export class Interpreter {
       }
       case Op.Scope: {
         const end = this.pkgEnd();
-        const n = this.name();
-        const node = this.lookup(this.frame.scope, n);
+        const at = this.pc;
+        const node = this.findName();
         if (node === null) {
+          // Parsed again, as a Name, for what to say of it.
+          this.pc = at;
+          const n = this.name();
           this.pc = end;
           if (!this.loading()) {
             throw new NameError(`Scope (${nameText(n)}): no such scope`);
@@ -1244,7 +1264,7 @@ export class Interpreter {
       }
       case Op.External: {
         // External (name, type, argument count): a declaration only.
-        this.name();
+        this.skipName();
         this.pc += 2;
         return UNINITIALIZED;
       }
@@ -1851,12 +1871,14 @@ export class Interpreter {
     while (this.pc < end) {
       let v: Obj;
       if (isNameLead(this.code[this.pc])) {
-        // A name: a reference to it (or the name itself, if it isn't there yet).
-        const name = this.name();
-        const node = this.lookup(this.frame.scope, name);
+        // A name: a reference to it (or the name itself, if it isn't there
+        // yet, parsed again as a Name).
+        const at = this.pc;
+        const node = this.findName();
         if (node !== null) v = namedRef(node);
         else {
-          const s = new Str(nameText(name));
+          this.pc = at;
+          const s = new Str(nameText(this.name()));
           s.scope = this.frame.scope;
           v = s;
         }
@@ -1881,7 +1903,13 @@ export class Interpreter {
     const end = this.pkgEnd();
     // While loading, a field list whose region or registers aren't there is skipped.
     const find = (): Obj | null => {
-      const node = this.lookupOrSkip(this.name());
+      const at = this.pc;
+      let node = this.findName();
+      if (node === null) {
+        // Parsed again, as a Name, for what to say of it.
+        this.pc = at;
+        node = this.lookupOrSkip(this.name());
+      }
       if (node === null) this.pc = end;
       return node === null ? null : node.obj;
     };
@@ -1940,7 +1968,7 @@ export class Interpreter {
           this.pc++;
           this.buffer();
         } else {
-          this.name();
+          this.skipName();
         }
       } else {
         const key = this.nameSeg();
