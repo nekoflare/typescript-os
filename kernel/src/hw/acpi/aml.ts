@@ -3,9 +3,9 @@
 // (interrupts go through the IOAPIC). Its host is the kernel's: timeNow,
 // the log, physical memory, port I/O on x86-64, and PCI's configuration
 // space through ECAM where the MCFG has it (else, on x86-64, ports 0xCF8
-// and 0xCFC), and the embedded controller (the ECDT's, else the first
-// PNP0C09's) for EmbeddedControl regions. Evaluating names afterwards:
-// evaluate("\\_S5"), evaluateNode().
+// and 0xCFC); the embedded controller (the ECDT's, else the first
+// PNP0C09's) for EmbeddedControl regions, and the PCCT's subspaces for PCC
+// ones. Evaluating names afterwards: evaluate("\\_S5"), evaluateNode().
 import { mapPhys, physRead, physWrite, print, timeNow } from "jsos:intrinsics";
 import {
   DEVICE,
@@ -20,8 +20,11 @@ import {
   initialize,
   installRegionHandler,
   integer,
+  PccHandler,
   parseEcdt,
+  parsePcct,
   SPACE_EC,
+  SPACE_PCC,
   sleepType as amlSleepType,
   walk,
 } from "acpi.js";
@@ -243,6 +246,15 @@ export function loadNamespace(
       installRegionHandler(it, SPACE_EC, ec);
       ecGpe = e.gpe;
     }
+  }
+  // PCC regions, through the PCCT's subspaces.
+  const pcct = findTable !== undefined ? findTable("PCCT", "", "") : null;
+  if (pcct !== null) {
+    installRegionHandler(
+      it,
+      SPACE_PCC,
+      new PccHandler(it, parsePcct(pcct.bytes)),
+    );
   }
   const init = initialize(it);
   if (it.host.readIo !== undefined && (ec === null || ec.device === null)) {
