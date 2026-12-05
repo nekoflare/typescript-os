@@ -525,7 +525,7 @@ export class Interpreter {
         const key = this.nameSeg();
         const c = this.segNames;
         if (c === null) return { root: false, up: 0, keys: [key] };
-        const h = Math.imul(key, 0x9e3779b1) >>> (32 - SEG_CACHE_BITS);
+        const h = Math.imul(key, 0x9e3779b1) >>> c.shift;
         const known = c.names[h];
         if (c.keys[h] === key && known !== null) return known;
         c.keys[h] = key;
@@ -764,7 +764,7 @@ export class Interpreter {
     if (this.running++ === 0) this.runStart = this.host.now();
     this.depth++;
     const outermost = this.segNames === null;
-    if (outermost) this.segNames = new SegNames();
+    if (outermost) this.segNames = new SegNames(this.codeEnd);
     try {
       this.body(scope, this.codeEnd);
     } catch (e) {
@@ -2949,8 +2949,10 @@ function writtenInPlace(o: Obj): boolean {
   );
 }
 
+/** The most slots SegNames has, as log2: for a table of 128 KiB or more. */
 const SEG_CACHE_BITS = 12;
-const SEG_CACHE = 1 << SEG_CACHE_BITS;
+/** The fewest, as log2. */
+const SEG_CACHE_MIN_BITS = 6;
 
 /**
  * The Names of single segments, by a hash of the segment: most names
@@ -2959,11 +2961,24 @@ const SEG_CACHE = 1 << SEG_CACHE_BITS;
  * allocation a name.)
  */
 class SegNames {
-  readonly names: (Name | null)[] = new Array<Name | null>(SEG_CACHE).fill(
-    null,
-  );
+  readonly names: (Name | null)[];
   /** The segment of each of names: compared with one load, not three. */
-  readonly keys = new Int32Array(SEG_CACHE);
+  readonly keys: Int32Array;
+  /** 32 less log2 of the slots: a hash's top bits are its slot. */
+  readonly shift: number;
+  /**
+   * Slots for a table of `bytes`: one each 32 bytes of it, a power of two
+   * from 64 to 4096. Most tables are SSDTs of a few KiB: 4096 slots for
+   * each made loading real machines' tables 10% slower.
+   */
+  constructor(bytes: number) {
+    let bits = 32 - Math.clz32(bytes >>> 5);
+    if (bits < SEG_CACHE_MIN_BITS) bits = SEG_CACHE_MIN_BITS;
+    if (bits > SEG_CACHE_BITS) bits = SEG_CACHE_BITS;
+    this.names = new Array<Name | null>(1 << bits).fill(null);
+    this.keys = new Int32Array(1 << bits);
+    this.shift = 32 - bits;
+  }
 }
 
 /** True in a table of 32-bit Integers. */
