@@ -6,6 +6,7 @@ import type { Interpreter } from "./interpreter.js";
 import { evaluateNode } from "./namespace.js";
 import {
   BUFFER,
+  DEVICE,
   INTEGER,
   Node,
   PACKAGE,
@@ -56,16 +57,22 @@ export class EmbeddedController implements RegionHandler {
     if (device !== null) this.readGlk();
   }
 
-  /** The EC an ECDT describes (null if its registers aren't I/O ports); its device is looked up if the namespace has it. */
+  /**
+   * The EC an ECDT describes (null if its registers aren't I/O ports); its
+   * device is looked up if the namespace has it, else it's null (and its
+   * _Qxx aren't found until it's set).
+   */
   static fromEcdt(aml: Interpreter, ecdt: Ecdt): EmbeddedController | null {
     if (ecdt.control === null || ecdt.data === null) return null;
     if (ecdt.control.space !== 1 || ecdt.data.space !== 1) return null;
+    // (An empty path would be the root: firmware leaves it so.)
     let device: Node | null = null;
     try {
-      device = aml.find(ecdt.path);
+      device = ecdt.path === "" ? null : aml.find(ecdt.path);
     } catch {
       device = null;
     }
+    if (device !== null && device.obj.type !== DEVICE) device = null;
     return new EmbeddedController(
       aml,
       ecdt.control.address,

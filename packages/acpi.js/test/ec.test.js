@@ -158,3 +158,27 @@ test("an EC that doesn't answer times out, and the AML fails", () => {
   assert.throws(() => e.readByte(0), /timed out/);
   assert.equal(evaluate(aml, "\\EC0_.BTST"), null);
 });
+
+test("an ECDT's EC: its device by its path, or none", () => {
+  const { aml } = table();
+  const ecdt = (path) => ({
+    control: {
+      space: 1,
+      address: 0x66,
+      bitWidth: 8,
+      bitOffset: 0,
+      accessSize: 1,
+    },
+    data: { space: 1, address: 0x62, bitWidth: 8, bitOffset: 0, accessSize: 1 },
+    uid: 0,
+    gpe: 0x17,
+    path,
+  });
+  const e = EmbeddedController.fromEcdt(aml, ecdt("\\EC0_"));
+  assert.equal(e.device, aml.find("\\EC0_"));
+  assert.deepEqual([e.commandPort, e.dataPort], [0x66, 0x62]);
+  // An empty path, one that isn't there, and one that isn't a device: none.
+  for (const p of ["", "\\NONE", "\\QHIT"]) {
+    assert.equal(EmbeddedController.fromEcdt(aml, ecdt(p)).device, null, p);
+  }
+});
