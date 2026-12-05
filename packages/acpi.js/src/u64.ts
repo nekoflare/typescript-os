@@ -89,12 +89,16 @@ export function not(a: U64): U64 {
   return new U64(~a.hi >>> 0, ~a.lo >>> 0);
 }
 
+// The constructor takes its halves modulo 2^32: a sum's carry out of the
+// top, or a difference below zero, wraps there.
+
 export function neg(a: U64): U64 {
-  return add(not(a), ONE);
+  return new U64(~a.hi + (a.lo === 0 ? 1 : 0), -a.lo);
 }
 
 export function sub(a: U64, b: U64): U64 {
-  return add(a, neg(b));
+  const lo = a.lo - b.lo;
+  return new U64(a.hi - b.hi - (lo < 0 ? 1 : 0), lo);
 }
 
 export function and(a: U64, b: U64): U64 {
@@ -121,27 +125,101 @@ export function shr(a: U64, n: number): U64 {
   return new U64(a.hi >>> n, ((a.lo >>> n) | (a.hi << (32 - n))) >>> 0);
 }
 
-/** 16-bit limbs, least significant first. */
-function limbs(a: U64): number[] {
-  return [a.lo & 0xffff, a.lo >>> 16, a.hi & 0xffff, a.hi >>> 16];
-}
-
 export function mul(a: U64, b: U64): U64 {
   if (a.hi === 0 && b.hi === 0 && a.lo < 0x200000 && b.lo < 0x200000) {
     return u64(a.lo * b.lo);
   }
-  const x = limbs(a);
-  const y = limbs(b);
-  const r = [0, 0, 0, 0];
-  for (let i = 0; i < 4; i++) {
-    let carry = 0;
-    for (let j = 0; i + j < 4; j++) {
-      const t = r[i + j] + x[i] * y[j] + carry;
-      r[i + j] = t % 65536;
-      carry = Math.floor(t / 65536);
+  // By 16-bit limbs, least significant first: a product of two is below
+  // 2^32, and a column's sum of up to four, with the carry, below 2^53.
+  const a0 = a.lo & 0xffff;
+  const a1 = a.lo >>> 16;
+  const a2 = a.hi & 0xffff;
+  const a3 = a.hi >>> 16;
+  const b0 = b.lo & 0xffff;
+  const b1 = b.lo >>> 16;
+  const b2 = b.hi & 0xffff;
+  const b3 = b.hi >>> 16;
+  let t = a0 * b0;
+  const r0 = t % 65536;
+  t = Math.floor(t / 65536) + a0 * b1 + a1 * b0;
+  const r1 = t % 65536;
+  t = Math.floor(t / 65536) + a0 * b2 + a1 * b1 + a2 * b0;
+  const r2 = t % 65536;
+  t = Math.floor(t / 65536) + a0 * b3 + a1 * b2 + a2 * b1 + a3 * b0;
+  return new U64(r2 + (t % 65536) * 65536, r0 + r1 * 65536);
+}
+
+// What divide() leaves: the quotient's halves and the remainder's,
+// unsigned. Numbers, not U64s, so that div() and mod() make only theirs.
+let qHi = 0;
+let qLo = 0;
+let rHi = 0;
+let rLo = 0;
+
+/**
+ * Sets qHi, qLo, rHi, rLo; the divisor must not be zero, and one of the
+ * operands 2^53 or more (div(), mod() and divmod() divide those below as
+ * doubles, exactly).
+ */
+function divide(a: U64, b: U64): void {
+  const ah = a.hi;
+  const al = a.lo;
+  const bh = b.hi;
+  const bl = b.lo;
+  if (bh === 0 && bl < 0x200000) {
+    // A divisor below 2^21: a 32-bit digit at a time, each step's
+    // dividend (remainder * 2^32 + digit) below 2^53.
+    qHi = Math.floor(ah / bl);
+    const t = (ah - qHi * bl) * TWO_32 + al;
+    qLo = Math.floor(t / bl);
+    rHi = 0;
+    rLo = t - qLo * bl;
+    return;
+  }
+  // A bit at a time, on the halves.
+  let qh = 0;
+  let ql = 0;
+  let rh = 0;
+  let rl = 0;
+  for (let i = 63; i >= 0; i--) {
+    // The remainder shifted out of 64 bits is past any divisor.
+    const out = rh >>> 31;
+    rh = ((rh << 1) | (rl >>> 31)) >>> 0;
+    rl = ((rl << 1) | (i >= 32 ? (ah >>> (i - 32)) & 1 : (al >>> i) & 1)) >>> 0;
+    if (out !== 0 || rh > bh || (rh === bh && rl >= bl)) {
+      const lo = rl - bl;
+      rh = (rh - bh - (lo < 0 ? 1 : 0)) >>> 0;
+      rl = lo >>> 0;
+      if (i >= 32) qh = (qh | (1 << (i - 32))) >>> 0;
+      else {
+        ql = (ql | (1 << i)) >>> 0;
+      }
     }
   }
-  return new U64((r[2] + r[3] * 65536) >>> 0, (r[0] + r[1] * 65536) >>> 0);
+  qHi = qh;
+  qLo = ql;
+  rHi = rh;
+  rLo = rl;
+}
+
+/** The quotient; the divisor must not be zero. */
+export function div(a: U64, b: U64): U64 {
+  if (a.hi < 0x200000 && b.hi < 0x200000) {
+    return u64(Math.floor(num(a) / num(b)));
+  }
+  divide(a, b);
+  return qHi === 0 && qLo < 256 ? SMALL[qLo] : new U64(qHi, qLo);
+}
+
+/** The remainder; the divisor must not be zero. */
+export function mod(a: U64, b: U64): U64 {
+  if (a.hi < 0x200000 && b.hi < 0x200000) {
+    const x = num(a);
+    const y = num(b);
+    return u64(x - Math.floor(x / y) * y);
+  }
+  divide(a, b);
+  return rHi === 0 && rLo < 256 ? SMALL[rLo] : new U64(rHi, rLo);
 }
 
 /** [quotient, remainder]; the divisor must not be zero. */
@@ -152,21 +230,11 @@ export function divmod(a: U64, b: U64): [U64, U64] {
     const q = Math.floor(x / y);
     return [u64(q), u64(x - q * y)];
   }
-  let q = ZERO;
-  let r = ZERO;
-  for (let i = 63; i >= 0; i--) {
-    r = shl(r, 1);
-    const bitSet = i >= 32 ? (a.hi >>> (i - 32)) & 1 : (a.lo >>> i) & 1;
-    if (bitSet) r = new U64(r.hi, (r.lo | 1) >>> 0);
-    if (cmp(r, b) >= 0) {
-      r = sub(r, b);
-      q =
-        i >= 32
-          ? new U64((q.hi | (1 << (i - 32))) >>> 0, q.lo)
-          : new U64(q.hi, (q.lo | (1 << i)) >>> 0);
-    }
-  }
-  return [q, r];
+  divide(a, b);
+  return [
+    qHi === 0 && qLo < 256 ? SMALL[qLo] : new U64(qHi, qLo),
+    rHi === 0 && rLo < 256 ? SMALL[rLo] : new U64(rHi, rLo),
+  ];
 }
 
 /** Bit `i` (0-63). */

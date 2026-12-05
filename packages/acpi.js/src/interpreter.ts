@@ -2235,7 +2235,7 @@ export class Interpreter {
         break;
       default:
         if (U.isZero(b)) fail("Mod by zero");
-        r = U.divmod(a, b)[1];
+        r = U.mod(a, b);
     }
     const res = this.integer(r);
     this.storeTo(res);
@@ -2983,7 +2983,7 @@ function parseInteger(s: string): U64 {
     const d = hexDigit(s.charCodeAt(i));
     if (d < 0 || d >= base) break;
     const next = U.add(U.mul(v, b), U.u64(d));
-    if (!U.eq(U.divmod(next, b)[0], v)) {
+    if (!U.eq(U.div(next, b), v)) {
       v = U.ONES;
       break;
     }
