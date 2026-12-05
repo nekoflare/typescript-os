@@ -187,6 +187,7 @@ export type {
 export { deviceData, dsm, dsmSupported, osc, uuid } from "./properties.js";
 export type { DeviceData, OscResult, PropertyValue } from "./properties.js";
 export { EmbeddedController } from "./ec.js";
+export { PccHandler, readRegister, writeRegister } from "./pcc.js";
 export {
   gedEvent,
   gedInterrupts,

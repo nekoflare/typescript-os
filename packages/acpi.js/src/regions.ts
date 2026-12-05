@@ -21,6 +21,7 @@ import {
   SPACE_FFIXEDHW,
   SPACE_IO,
   SPACE_MEMORY,
+  SPACE_PCC,
   SPACE_PCI,
   SPACE_TABLE,
   UPDATE_ONES,
@@ -310,6 +311,16 @@ function regionAccess(
       ? host.regionHandlers[r.space]
       : undefined;
   if (handler !== undefined) {
+    if (r.space === SPACE_PCC && handler.send !== undefined) {
+      const b = (r.pccBuffer ??= new Uint8Array(r.length));
+      if (write) {
+        for (let i = 0; i < bytes; i++) b[off + i] = value >>> (8 * i);
+        return 0;
+      }
+      let v = 0;
+      for (let i = bytes - 1; i >= 0; i--) v = v * 256 + b[off + i];
+      return v;
+    }
     if (write) {
       handler.write(r, num(r.offset) + off, width, value);
       return 0;
@@ -507,6 +518,35 @@ function writeUnit(
   if (f.kind === FIELD_BANK) selectBank(f, host);
   regionWrite(f.region, off, w < 4 ? w : 4, lo >>> 0, host);
   if (w === 8) regionWrite(f.region, off + 4, 4, hi >>> 0, host);
+  if (f.region.space === SPACE_PCC) pccSend(f.region, f, off, w, host);
+}
+
+/** Where a PCC region's command is (in the extended subspace's shared memory, after its signature). */
+const PCC_COMMAND = 8;
+const PCC_COMMAND_SIZE = 4;
+
+/**
+ * After a write of the unit at `off` of a PCC field (of `r`): if the field starts
+ * where the command is (8 to 11 bytes in), and this is its last unit, the
+ * buffer is sent, as uACPI sends it (pcc_write_completes_command).
+ */
+function pccSend(
+  r: Region,
+  f: FieldUnit,
+  off: number,
+  w: number,
+  rh: RegionHost,
+): void {
+  const handler =
+    rh.host.regionHandlers !== undefined
+      ? rh.host.regionHandlers[r.space]
+      : undefined;
+  if (handler === undefined || handler.send === undefined) return;
+  const first = Math.floor(f.bitOffset / (w * 8)) * w;
+  if (first < PCC_COMMAND || first >= PCC_COMMAND + PCC_COMMAND_SIZE) return;
+  const last = Math.floor((f.bitOffset + f.bitLength - 1) / (w * 8)) * w;
+  if (off !== last) return;
+  handler.send(r, (r.pccBuffer ??= new Uint8Array(r.length)));
 }
 
 /** Writes a BankField's bank value into its bank register. */

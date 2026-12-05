@@ -145,6 +145,18 @@ reads are all ones. Handlers in `regionHandlers` replace all of that.
   `handleEvents()` asks the EC for each pending event and runs its `_Qxx`.
   `_GLK` takes the global lock around each transaction; a step the EC
   doesn't take in 500 ms throws, which fails the AML that asked.
+- `PccHandler(aml, parsePcct(bytes))`: the PCC space's handler. A PCC
+  region is a buffer that fields read and write (what follows its
+  subspace's shared memory's signature, as uACPI has it); once a write to
+  its command (a field starting 8 to 11 bytes in) is done, it's copied to
+  the shared memory, the doorbell rung, the command polled for (its
+  status's "command complete", or an extended subspace's register), and
+  what came back copied into the buffer. `command(index, buffer)` sends
+  one itself. One that takes 500 times its subspace's latency (10 ms at
+  least), or that the platform says failed, throws. A host's own handler
+  gets the same by having `send(region, buffer)`. `readRegister(host,
+register)` and `writeRegister` reach a Generic Register (SystemMemory
+  or SystemIO, up to 64 bits, as `{lo, hi}`).
 - `evaluate(aml, path, args?, scope?)`, `evaluateNode(aml, node, args?)`: a value
   (references resolved), or null if it isn't there or failed (logged).
 - `deviceStatus(aml, node)`: `_STA`, 0xF without one; its bits are

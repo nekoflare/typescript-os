@@ -38,6 +38,16 @@ export interface RegionHandler {
     width: AccessWidth,
     value: number,
   ): void;
+  /**
+   * PCC alone, and instead of read() and write(): the region is a buffer
+   * (what follows the subspace's shared memory's signature) that fields
+   * read and write, and once a write to the command (a field that starts
+   * 8 to 11 bytes in) is done, send() is called with it, as uACPI calls its
+   * handler. It's to copy the buffer to the shared memory, 4 bytes in, send
+   * the command, and once it's done copy what's there back into it. The
+   * subspace is the region's offset. PccHandler is one.
+   */
+  send?(region: Region, buffer: Uint8Array): void;
 }
 
 export interface Host {

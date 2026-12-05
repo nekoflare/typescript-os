@@ -307,6 +307,8 @@ export class Region {
   disconnecting = false;
   /** It's gone (replaced, or its method returned): it can't be used anymore. */
   detached = false;
+  /** PCC, with a handler that sends: what its fields read and write. */
+  pccBuffer: Uint8Array | null = null;
   constructor(
     readonly space: number,
     readonly offset: U64,
