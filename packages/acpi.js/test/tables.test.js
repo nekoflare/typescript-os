@@ -1394,3 +1394,35 @@ test("parseHmat reads iasl's template: domains, locality and a memory side cache
     ],
   });
 });
+
+test("parseHmat: counts a locality structure hasn't the bytes for give no rows", () => {
+  // 4096 initiators and 4096 targets claimed, each list there (32 KiB), but no entries.
+  const n = 4096;
+  const lists = [];
+  for (let i = 0; i < 2 * n; i++) lists.push(...le(i, 4));
+  const len = 32 + lists.length;
+  const s = [
+    ...le(1, 2),
+    0,
+    0,
+    ...le(len, 4),
+    0,
+    3,
+    0,
+    0,
+    ...le(n, 4),
+    ...le(n, 4),
+    0,
+    0,
+    0,
+    0,
+    ...le(1, 8),
+    ...lists,
+  ];
+  const t0 = performance.now();
+  const h = parseHmat(table("HMAT", 2, [0, 0, 0, 0, ...s]));
+  assert.ok(performance.now() - t0 < 1000);
+  assert.equal(h.entries[0].initiators.length, n);
+  assert.equal(h.entries[0].targets.length, n);
+  assert.deepEqual(h.entries[0].values, []);
+});

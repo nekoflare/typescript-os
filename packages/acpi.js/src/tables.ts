@@ -2006,7 +2006,11 @@ export type HmatEntry =
       /** What it measures: "access", "read" or "write", latency or bandwidth. */
       measure: "latency" | "bandwidth";
       access: "access" | "read" | "write";
-      /** The initiator and target domains, and from each initiator (its row) to each target, the latency (picoseconds) or bandwidth (MB/s), null where there's none. */
+      /**
+       * The initiator and target domains, and from each initiator (its row)
+       * to each target, the latency (picoseconds) or bandwidth (MB/s), null
+       * where there's none; rows the structure is too short for are left out.
+       */
       initiators: number[];
       targets: number[];
       values: (number | null)[][];
@@ -2063,11 +2067,14 @@ export function parseHmat(table: Uint8Array): Hmat {
         initiators.push(t.u32(p));
       for (let i = 0; i < nt && p + 4 <= end; i++, p += 4)
         targets.push(t.u32(p));
+      // Only the rows the structure has (counts it hasn't the bytes for
+      // would make a matrix of nothing, quadratic in its length).
       const values: (number | null)[][] = [];
       for (let i = 0; i < initiators.length; i++) {
+        if (p + 2 * targets.length > end) break;
         const row: (number | null)[] = [];
         for (let j = 0; j < targets.length; j++, p += 2) {
-          const v = p + 2 <= end ? t.u16(p) : 0;
+          const v = t.u16(p);
           // 0 and 0xFFFF: none, as Linux reads them.
           row.push(v === 0 || v === 0xffff ? null : v * base);
         }
