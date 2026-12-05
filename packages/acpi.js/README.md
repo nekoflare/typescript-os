@@ -142,6 +142,14 @@ reads are all ones. Handlers in `regionHandlers` replace all of that.
   devices on I2C (address, speed), SPI (chip select, speed, mode) or a
   UART (baud rate, data and stop bits, parity, flow control, lines), each
   with the controller's path as the template names it.
+- `deviceData(aml, node)`: a device's `_DSD`: its device properties by
+  name (numbers, strings, bytes, the nodes references are to, arrays of
+  them) and its data nodes (the hierarchical data extension's), read the
+  same way; null without one.
+- `dsm(aml, node, uuid, revision, func, arg?)`: calls a device's `_DSM`;
+  `dsmSupported(aml, node, uuid, revision, funcs)` says whether it has
+  those functions, by its function 0. `uuid(text)` is a UUID's bytes, as
+  `ToUUID` makes them.
 - `irqTemplate(irq)`: a resource template of one interrupt (an IRQ
   descriptor for an `isa` one, an Extended Interrupt for a `gsi` one), for
   `_SRS`: a PCI interrupt link is set to one its `_PRS` offers by passing

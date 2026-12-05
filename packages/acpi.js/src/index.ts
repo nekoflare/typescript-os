@@ -127,6 +127,8 @@ export type {
   SlotRef,
   Special,
 } from "./objects.js";
+export { deviceData, dsm, dsmSupported, uuid } from "./properties.js";
+export type { DeviceData, PropertyValue } from "./properties.js";
 export { spaceName } from "./regions.js";
 export {
   UART_CTS,
