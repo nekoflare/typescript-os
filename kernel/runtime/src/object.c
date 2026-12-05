@@ -1301,6 +1301,13 @@ jsval jsos_get_ic(jsval o, jsval key, jsval *ic) {
 // address while it's there.
 jsos_code jsos_callee_fill(jsval f, jsval *ic, const char *what) {
   jsos_code code = jsos_callee_code(f, what);
+  // Filled once, as V8's call caches go from one callee to megamorphic:
+  // a site that calls functions of several kinds in turn (`node.eval()`
+  // over a tree of classes) would miss again at once, and rewriting it
+  // costs more than missing (measured: rewriting even one miss in 16
+  // loses all of it). One whose callee changed for good keeps calling
+  // through here.
+  if (ic[JSOS_IC_FN] != JS_HOLE) return code;
   ic[JSOS_IC_FN] = f;
   ic[JSOS_IC_CODE] = (jsval)(uintptr_t)code;
   jsos_gc_cache_written(ic + JSOS_IC_FN, 2 * sizeof(jsval));
