@@ -145,7 +145,8 @@ function pciConfig(
 // Taken by setting "owned" (and "pending", if it already was); given back
 // by clearing both, and if the firmware was waiting, telling it with
 // PM1's GBL_RLS. Its letting go is waited for by trying again (the SCI's
-// GBL_STS isn't enabled), for a second at most.
+// GBL_STS isn't enabled), for as long as Acquire says, and a second at
+// most.
 const GL_PENDING = 1;
 const GL_OWNED = 2;
 const GBL_RLS = 1 << 2;
@@ -174,12 +175,13 @@ function tryGlobalLock(at: number): boolean {
   }
 }
 
-function acquireGlobalLock(at: number): void {
-  const end = timeNow() + GLOBAL_LOCK_MS;
+/** Waits for the lock `ms` at most (a second, if that's longer): whether it's ours. */
+function acquireGlobalLock(at: number, ms: number): boolean {
+  const end = timeNow() + Math.min(ms, GLOBAL_LOCK_MS);
   while (!tryGlobalLock(at)) {
-    if (timeNow() > end)
-      throw new Error("the firmware kept the global lock for a second");
+    if (timeNow() > end) return false;
   }
+  return true;
 }
 
 function releaseGlobalLock(at: number): void {
@@ -218,7 +220,7 @@ function kernelHost(findTable: Host["findTable"]): Host {
   };
   const lock = globalLockAddress();
   if (lock !== 0) {
-    host.acquireGlobalLock = () => acquireGlobalLock(lock);
+    host.acquireGlobalLock = (ms) => acquireGlobalLock(lock, ms);
     host.releaseGlobalLock = () => releaseGlobalLock(lock);
   }
   if (__JSOS_ARCH__ === "x86_64") {

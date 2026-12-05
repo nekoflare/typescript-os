@@ -33,6 +33,7 @@ import {
   name,
   opRegion,
   int,
+  loadedWith,
   path,
   pkg,
   ret,
@@ -324,4 +325,52 @@ test("jit: a compiled method finds a name made nearer than the one it found", ()
   assert.equal(typeof aml.find("\\DEV_.GET_").obj.compiled, "function");
   aml.load(table("SSDT", 2, [...scope("\\DEV_", [...name("VAL_", int(2))])]));
   assert.equal(get(), 2);
+});
+
+test("\\_GL: Acquire's timeout goes to the host, which can say it timed out", () => {
+  const acquire = (timeout) => [
+    0x5b,
+    0x23,
+    ...path("\\_GL_"),
+    timeout & 0xff,
+    timeout >> 8,
+  ];
+  const release = [0x5b, 0x27, ...path("\\_GL_")];
+  const { aml, host } = loadedWith([
+    // Method (TRY5) { Return (Acquire (\_GL, 5)) }, and with 0xFFFF; Method (FREE) { Release (\_GL) }
+    ...method("TRY5", 0, ret(acquire(5))),
+    ...method("EVER", 0, ret(acquire(0xffff))),
+    ...method("FREE", 0, release),
+    ...opRegion("MEM_", SYSTEM_MEMORY, int(0x1000), int(4)),
+    // Field (MEM, ByteAcc, Lock, Preserve) { LKD, 8 }
+    ...field("MEM_", BYTE_ACC | 0x10, [["LKD_", 8]]),
+  ]);
+  const asked = [];
+  let give = false;
+  host.acquireGlobalLock = (ms) => {
+    asked.push(ms);
+    return give;
+  };
+  let released = 0;
+  host.releaseGlobalLock = () => released++;
+  const v = (p) => u64ToNumber(evaluate(aml, p));
+  // Not given: timed out (Ones), and not held.
+  assert.equal(v("\\TRY5"), 2 ** 64 - 1);
+  assert.deepEqual(asked, [5]);
+  evaluate(aml, "\\FREE");
+  assert.equal(released, 0);
+  // A field that says Lock: it fails.
+  assert.equal(evaluate(aml, "\\LKD_"), null);
+  assert.deepEqual(asked, [5, Infinity]);
+  // Given (true, or nothing, as hosts that can't time out return): held, once, till it's let go of.
+  give = undefined;
+  assert.equal(v("\\EVER"), 0);
+  assert.equal(v("\\TRY5"), 0);
+  assert.deepEqual(asked, [5, Infinity, Infinity]);
+  evaluate(aml, "\\FREE");
+  assert.equal(released, 0);
+  evaluate(aml, "\\FREE");
+  assert.equal(released, 1);
+  assert.equal(v("\\LKD_"), 0);
+  assert.equal(released, 2);
 });

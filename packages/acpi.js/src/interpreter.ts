@@ -2782,14 +2782,16 @@ export class Interpreter {
         return UNINITIALIZED;
       }
       case ExtOp.Acquire: {
-        // With one thread nobody else holds it, so it's acquired at once and
-        // the timeout (a word) isn't needed: false, not timed out.
+        // With one thread nobody else holds it, so it's acquired at once
+        // (false, not timed out); the timeout (a word, 0xFFFF for ever) is
+        // only for \_GL's first hold, which waits for the firmware.
         const t = this.superName();
-        this.word();
+        const timeout = this.word();
         const m = this.read(t);
         if (m.type !== MUTEX) fail(`Acquire of a ${typeName(m.type)}`);
-        this.acquire(m);
-        return this.bool(false);
+        return this.bool(
+          !this.acquire(m, timeout === 0xffff ? Infinity : timeout),
+        );
       }
       case ExtOp.Release: {
         const m = this.read(this.superName());
@@ -2983,7 +2985,7 @@ export class Interpreter {
       buffer =
         f.bitLength > this.intBytes() * 8 ||
         (f.region !== null && bufferSpace(f.region.space));
-      if (f.lock) this.acquire(this.globalLock);
+      if (f.lock) this.lockGlobal();
       try {
         if (!buffer) return this.integer(readFieldInt(f, this));
         bytes = readField(f, this);
@@ -3879,7 +3881,7 @@ export class Interpreter {
       }
       if (dst.type === FIELD_UNIT) {
         if (dst.bitLength === 0) return;
-        if (dst.lock) this.acquire(this.globalLock);
+        if (dst.lock) this.lockGlobal();
         try {
           writeFieldInt(dst, this.trunc(v.v), this);
         } finally {
@@ -3922,7 +3924,7 @@ export class Interpreter {
       case FIELD_UNIT: {
         const f = dst;
         if (f.bitLength === 0) return;
-        if (f.lock) this.acquire(this.globalLock);
+        if (f.lock) this.lockGlobal();
         try {
           const chunk = (f.bitLength + 7) >>> 3;
           for (let at = 0; at < src.length; at += chunk) {
@@ -3957,15 +3959,25 @@ export class Interpreter {
   // Mutexes. One thread: holding one only counts, but \_GL's first hold
   // takes the firmware's global lock, and its last gives it back.
 
-  private acquire(m: Mutex): void {
+  /** Holds `m`; false if it's \_GL's first hold and the host didn't get the firmware's lock in `timeoutMs`. */
+  private acquire(m: Mutex, timeoutMs = Infinity): boolean {
     if (
       m === this.globalLock &&
       m.depth === 0 &&
-      this.host.acquireGlobalLock !== undefined
+      this.host.acquireGlobalLock !== undefined &&
+      this.host.acquireGlobalLock(timeoutMs) === false
     ) {
-      this.host.acquireGlobalLock();
+      return false;
     }
     m.depth++;
+    return true;
+  }
+
+  /** \_GL around a field's access that says Lock: an error if it can't be had. */
+  private lockGlobal(): void {
+    if (!this.acquire(this.globalLock)) {
+      fail("the firmware didn't let go of the global lock");
+    }
   }
 
   private release(m: Mutex): void {

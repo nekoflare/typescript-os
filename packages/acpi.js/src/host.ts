@@ -111,9 +111,12 @@ export interface Host {
    * The firmware's global lock (FACS), taken when AML first acquires \_GL
    * (or a field that says Lock is used), given back when it lets go of it
    * (signalling the firmware if it's waiting). Without them \_GL is only
-   * counted.
+   * counted. Acquire's timeout is given (Infinity for ever, and for
+   * fields and the EC, where the host chooses how long it waits): false
+   * if the firmware didn't let go of it by then (Acquire says it timed
+   * out; a field's access fails), else it's held.
    */
-  acquireGlobalLock?(): void;
+  acquireGlobalLock?(timeoutMs: number): boolean | void;
   releaseGlobalLock?(): void;
 
   /** Fatal (type, code, argument): the firmware says something's badly wrong. Without it, it's logged; AML carries on. */
