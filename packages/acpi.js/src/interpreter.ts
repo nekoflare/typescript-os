@@ -1448,8 +1448,7 @@ export class Interpreter {
       case Op.If: {
         this.pc++;
         const thenEnd = this.pkgEnd();
-        const predicate = this.cTerm();
-        this.emit(`ops++;\nif (!U.isZero(it.int(${predicate}))) {`);
+        this.emit(`ops++;\nif (${this.cBool()}) {`);
         this.cList(thenEnd);
         this.pc = thenEnd;
         if (this.pc < end && this.code[this.pc] === Op.Else) {
@@ -1478,8 +1477,7 @@ export class Interpreter {
         );
         // Each iteration as the first: from the While on, if need be.
         this.cCheck(start, end);
-        const predicate = this.cTerm();
-        this.emit(`if (U.isZero(it.int(${predicate}))) break;\nB${l}: {`);
+        this.emit(`if (!${this.cBool()}) break;\nB${l}: {`);
         const outer = g.loop;
         g.loop = l;
         this.cList(loopEnd);
@@ -1594,38 +1592,26 @@ export class Interpreter {
         return `(ops++, it.jStepRef(${this.cSuperName()}, ${up}))`;
       }
       case Op.Divide: {
-        const a = this.cTerm();
-        const b = this.cTerm();
+        const a = this.cInt();
+        const b = this.cInt();
         const rem = this.cSuperName(true);
         const quo = this.cSuperName(true);
         const [x, y] = [g.temp(), g.temp()];
-        return `(ops++, ${x} = it.int(${a}), ${y} = it.int(${b}), it.jDivide(${x}, ${y}, ${rem}, ${quo}))`;
+        return `(ops++, ${x} = ${a}, ${y} = ${b}, it.jDivide(${x}, ${y}, ${rem}, ${quo}))`;
       }
       case Op.Not: {
-        const a = this.cTerm();
+        const a = this.cInt();
         const t = g.temp();
-        return `(ops++, ${t} = it.integer(U.not(it.int(${a}))), ${this.cStoreTo(t)}, ${t})`;
+        return `(ops++, ${t} = it.integer(U.not(${a})), ${this.cStoreTo(t)}, ${t})`;
       }
       case Op.LAnd:
-      case Op.LOr: {
-        const a = this.cTerm();
-        const b = this.cTerm();
-        const [x, y] = [g.temp(), g.temp()];
-        const how = op === Op.LAnd ? "&&" : "||";
-        return `(ops++, ${x} = !U.isZero(it.int(${a})), ${y} = !U.isZero(it.int(${b})), it.bool(${x} ${how} ${y}))`;
-      }
-      case Op.LNot: {
-        const next = this.code[this.pc];
-        if (next === Op.LEqual || next === Op.LGreater || next === Op.LLess) {
-          this.pc++;
-          return `(ops++, it.bool(!${this.cCompare(next)}))`;
-        }
-        return `(ops++, it.bool(U.isZero(it.int(${this.cTerm()}))))`;
-      }
+      case Op.LOr:
+      case Op.LNot:
       case Op.LEqual:
       case Op.LGreater:
       case Op.LLess:
-        return `(ops++, it.bool(${this.cCompare(op)}))`;
+        this.pc = start;
+        return `it.bool(${this.cBool()})`;
       case Op.DerefOf: {
         if (this.code[this.pc] !== Op.Index) {
           return `(ops++, it.jDerefOf(${this.cTerm()}))`;
@@ -1732,11 +1718,73 @@ export class Interpreter {
   /** An operator of two Integers and a target, as binary() does it: `#` and `$` in `f` are the operands. */
   private cBinary(f: string): string {
     const g = this.gen!;
-    const a = this.cTerm();
-    const b = this.cTerm();
+    const a = this.cInt();
+    const b = this.cInt();
     const [x, y, r] = [g.temp(), g.temp(), g.temp()];
     const op = f.replace("#", x).replace("$", y);
-    return `(ops++, ${x} = it.int(${a}), ${y} = it.int(${b}), ${r} = it.integer(${op}), ${this.cStoreTo(r)}, ${r})`;
+    return `(ops++, ${x} = ${a}, ${y} = ${b}, ${r} = it.integer(${op}), ${this.cStoreTo(r)}, ${r})`;
+  }
+
+  /**
+   * A term's value as an Integer, as int(term()) gives it: a constant's
+   * is itself (all of 32 bits or fewer, which integer() leaves as they are).
+   */
+  private cInt(): string {
+    const g = this.gen!;
+    switch (this.code[this.pc]) {
+      case Op.Zero:
+        this.pc++;
+        return "(ops++, U.ZERO)";
+      case Op.One:
+        this.pc++;
+        return "(ops++, U.ONE)";
+      case Op.BytePrefix:
+        this.pc++;
+        return `(ops++, K[${g.constant(U.u64(this.byte()))}])`;
+      case Op.WordPrefix:
+        this.pc++;
+        return `(ops++, K[${g.constant(U.u64(this.word()))}])`;
+      case Op.DWordPrefix:
+        this.pc++;
+        return `(ops++, K[${g.constant(U.u64(this.dword()))}])`;
+    }
+    return `it.int(${this.cTerm()})`;
+  }
+
+  /**
+   * A term's truth, as !isZero(int(term())) has it, as a boolean: a
+   * logical operator's without the Integer it would make. Both of LAnd's
+   * and LOr's operands are run, as the interpreter runs them.
+   */
+  private cBool(): string {
+    const g = this.gen!;
+    const op = this.code[this.pc];
+    switch (op) {
+      case Op.LEqual:
+      case Op.LGreater:
+      case Op.LLess:
+        this.pc++;
+        return `(ops++, ${this.cCompare(op)})`;
+      case Op.LNot: {
+        this.pc++;
+        const next = this.code[this.pc];
+        if (next === Op.LEqual || next === Op.LGreater || next === Op.LLess) {
+          this.pc++;
+          return `(ops++, !${this.cCompare(next)})`;
+        }
+        return `(ops++, U.isZero(${this.cInt()}))`;
+      }
+      case Op.LAnd:
+      case Op.LOr: {
+        this.pc++;
+        const a = this.cBool();
+        const b = this.cBool();
+        const [x, y] = [g.temp(), g.temp()];
+        const how = op === Op.LAnd ? "&&" : "||";
+        return `(ops++, ${x} = ${a}, ${y} = ${b}, ${x} ${how} ${y})`;
+      }
+    }
+    return `!U.isZero(${this.cInt()})`;
   }
 
   /** compare()'s operands, as a boolean expression. */
