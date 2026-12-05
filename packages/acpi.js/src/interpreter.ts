@@ -2815,10 +2815,16 @@ export function hardwareId(o: Obj): string {
     (((v >>> 8) & 0xff) << 16) |
     (((v >>> 16) & 0xff) << 8) |
     ((v >>> 24) & 0xff);
-  const letter = (x: number) => String.fromCharCode(0x40 + (x & 0x1f));
-  let digits = ((b >>> 0) & 0xffff).toString(16).toUpperCase();
-  while (digits.length < 4) digits = "0" + digits;
-  return letter(b >>> 26) + letter(b >>> 21) + letter(b >>> 16) + digits;
+  // One string, of character codes: toString(16) is a call into V8's runtime.
+  return String.fromCharCode(
+    0x40 + ((b >>> 26) & 0x1f),
+    0x40 + ((b >>> 21) & 0x1f),
+    0x40 + ((b >>> 16) & 0x1f),
+    U.hexChar((b >>> 12) & 15),
+    U.hexChar((b >>> 8) & 15),
+    U.hexChar((b >>> 4) & 15),
+    U.hexChar(b & 15),
+  );
 }
 
 function refOf(t: Ref | null): Ref {

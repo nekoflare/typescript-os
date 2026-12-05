@@ -244,10 +244,42 @@ export function testBit(a: U64, i: number): boolean {
 
 /** Upper-case hex digits, no prefix, no leading zeros. */
 export function hexDigits(a: U64): string {
-  if (a.hi === 0) return a.lo.toString(16).toUpperCase();
-  let lo = a.lo.toString(16);
-  while (lo.length < 8) lo = "0" + lo;
-  return (a.hi.toString(16) + lo).toUpperCase();
+  const hi = a.hi;
+  const lo = a.lo;
+  if (hi === 0) return hex8(lo, digits32(lo));
+  return hex8(hi, digits32(hi)) + hex8(lo, 8);
+}
+
+/** Hex digits a 32-bit number has, without zeros in front (0 has one). */
+function digits32(v: number): number {
+  return v === 0 ? 1 : 8 - (Math.clz32(v) >>> 2);
+}
+
+/**
+ * The character code of the upper-case hex digit `d` (0-15).
+ * @internal
+ */
+export function hexChar(d: number): number {
+  return d + (d < 10 ? 0x30 : 0x37);
+}
+
+/**
+ * The last `n` of a 32-bit number's 8 hex digits, upper case: made as
+ * character codes, as Number's toString(16) is a call into V8's runtime
+ * (and toUpperCase another string).
+ */
+function hex8(v: number, n: number): string {
+  const s = String.fromCharCode(
+    hexChar(v >>> 28),
+    hexChar((v >>> 24) & 15),
+    hexChar((v >>> 20) & 15),
+    hexChar((v >>> 16) & 15),
+    hexChar((v >>> 12) & 15),
+    hexChar((v >>> 8) & 15),
+    hexChar((v >>> 4) & 15),
+    hexChar(v & 15),
+  );
+  return n === 8 ? s : s.slice(8 - n);
 }
 
 export function decimal(a: U64): string {
