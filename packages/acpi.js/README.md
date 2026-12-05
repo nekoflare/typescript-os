@@ -125,6 +125,17 @@ reads are all ones. Handlers in `regionHandlers` replace all of that.
   memory, I/O and tables), and for each EC without an EmbeddedControl region
   of its own; regions made afterwards are connected as they're made, and a
   region that's replaced, or whose method returns, gets `_REG (space, 0)`.
+- `installRegionHandler(aml, space, handler)`: a handler for a space found
+  later (the EC's, once its device is), as if the host had had it: after
+  `initialize`, the space's regions get `_REG (space, 1)` now.
+- `EmbeddedController`: the EC's space, by its protocol over its two I/O
+  ports (the host's `readIo` and `writeIo`), as a handler to install.
+  `EmbeddedController.fromDevice(aml, node)` takes its ports from a
+  PNP0C09's `_CRS`, `fromEcdt(aml, parseEcdt(bytes))` from the ECDT (for
+  before the namespace is there). `gpe()` is its `_GPE`; once it fires,
+  `handleEvents()` asks the EC for each pending event and runs its `_Qxx`.
+  `_GLK` takes the global lock around each transaction; a step the EC
+  doesn't take in 500 ms throws, which fails the AML that asked.
 - `evaluate(aml, path, args?, scope?)`, `evaluateNode(aml, node, args?)`: a value
   (references resolved), or null if it isn't there or failed (logged).
 - `deviceStatus(aml, node)`: `_STA`, 0xF without one; its bits are

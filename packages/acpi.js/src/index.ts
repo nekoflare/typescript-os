@@ -32,6 +32,7 @@ export {
   evaluate,
   evaluateNode,
   initialize,
+  installRegionHandler,
   integer,
   prepareForSleep,
   sleepType,
@@ -172,6 +173,8 @@ export type {
 } from "./devices.js";
 export { deviceData, dsm, dsmSupported, osc, uuid } from "./properties.js";
 export type { DeviceData, OscResult, PropertyValue } from "./properties.js";
+export { EmbeddedController } from "./ec.js";
+export type { EcGpe } from "./ec.js";
 export { spaceName } from "./regions.js";
 export {
   parseBgrt,

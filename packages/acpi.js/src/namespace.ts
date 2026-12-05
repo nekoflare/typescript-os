@@ -6,6 +6,7 @@
 // children of a device that is neither present nor functioning are
 // skipped). And what's asked of it afterwards: a device's _STA, a sleep
 // state's SLP_TYP values, evaluating a name.
+import type { RegionHandler } from "./host.js";
 import { Interpreter, errorText } from "./interpreter.js";
 import {
   DEVICE,
@@ -136,6 +137,33 @@ function runRegs(aml: Interpreter): void {
     }
     if (space === SPACE_EC) runOrphanEcRegs(aml);
   }
+}
+
+/**
+ * Gives the host `handler` for the address space `space` (EmbeddedControl
+ * once the EC is found, say): as if it had been there from the start, and
+ * if initialize() has run, the space's regions are connected now (_REG
+ * (space, 1)), as uACPI's uacpi_install_address_space_handler does them;
+ * for EmbeddedControl, ECs without a region of their own too.
+ */
+export function installRegionHandler(
+  aml: Interpreter,
+  space: number,
+  handler: RegionHandler,
+): void {
+  const host = aml.host;
+  host.regionHandlers ??= {};
+  // ECs without a region are connected only the first time.
+  const had = host.regionHandlers[space] !== undefined;
+  host.regionHandlers[space] = handler;
+  if (!aml.ready || !aml.needsReg(space)) return;
+  const regions: Region[] = [];
+  walk(aml.root, (n) => {
+    if (n.obj.type === REGION && n.obj.space === space) regions.push(n.obj);
+    return true;
+  });
+  for (const r of regions) if (r.node.obj === r) aml.connect(r);
+  if (space === SPACE_EC && !had) runOrphanEcRegs(aml);
 }
 
 /**
