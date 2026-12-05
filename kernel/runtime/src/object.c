@@ -1272,9 +1272,11 @@ jsval jsos_get_ic(jsval o, jsval key, jsval *ic) {
   if (js_is_object(o)) {
     stub *s = stub_for(slots(o)[OBJ_SHAPE], slots(o)[OBJ_PROTO], key);
     if (s->shape == slots(o)[OBJ_SHAPE] && s->proto == slots(o)[OBJ_PROTO] && s->key == key) {
-      __builtin_memcpy(ic, s->ic, sizeof s->ic);
-      ic_written(ic);
-      if (cached_get(o, ic, &v)) return v;
+      // Read by the entry, which isn't copied to the site: a site that
+      // sees several kinds in turn would miss again at once. One whose
+      // objects changed kind for good is filled again after the next
+      // collection, which empties this table.
+      if (cached_get(o, s->ic, &v)) return v;
     }
   }
   v = get_ic_fill(o, key, ic);
