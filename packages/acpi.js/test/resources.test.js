@@ -64,6 +64,11 @@ test("IRQ, with and without flags", () => {
       shared: true,
     },
   ]);
+  // A mask of several: each, lowest first, bit 15 too.
+  assert.deepEqual(
+    decode([0x22, 0x09, 0x81]).map((r) => r.irq),
+    [0, 3, 8, 15],
+  );
 });
 
 test("DMA and fixed DMA", () => {

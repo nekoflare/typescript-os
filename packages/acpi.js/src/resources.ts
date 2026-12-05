@@ -304,8 +304,9 @@ function walk(b: Uint8Array, sink: Sink): void {
           // edge-triggered, active high, exclusive.
           const mask = u16(b, d);
           const flags = len >= 3 ? b[d + 2] : 1;
-          for (let n = 0; n < 16; n++) {
-            if ((mask & (1 << n)) === 0) continue;
+          // Its set bits only, lowest first: there's usually one.
+          for (let m = mask; m !== 0; m &= m - 1) {
+            const n = 31 - Math.clz32(m & -m);
             sink.push({
               kind: "irq",
               type: "isa",
