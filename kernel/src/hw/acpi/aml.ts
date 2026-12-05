@@ -36,7 +36,7 @@ import {
   walk,
 } from "acpi.js";
 import type { AccessWidth, Host, Node, Obj, PciAddress, Table } from "acpi.js";
-import { acpi } from "./acpi";
+import { acpi, tableBytes } from "./acpi";
 import type { Gas, TableHeader } from "./acpi";
 import { Phys, inb, inl, inw, outb, outl, outw } from "@/hw/io";
 
@@ -60,16 +60,13 @@ export type AmlSummary = {
 };
 let summary: AmlSummary | null = null;
 
-function tableBytes(h: TableHeader): Table {
-  const p = new Phys(h.address, h.length);
-  const bytes = new Uint8Array(h.length);
-  for (let i = 0; i < h.length; i++) bytes[i] = p.u8(i);
+function tableOf(h: TableHeader): Table {
   return {
     signature: h.signature,
     oemId: h.oem,
     oemTableId: h.oemTable,
     address: h.address,
-    bytes,
+    bytes: tableBytes(h),
   };
 }
 
@@ -255,7 +252,7 @@ export function startAml(): string[] {
   if (dsdt === undefined) return ["aml: the DSDT's checksum is wrong"];
   // The DSDT first, then the SSDTs in the order the XSDT lists them.
   const tables = [dsdt, ...headers.filter((t) => t.signature === "SSDT")].map(
-    tableBytes,
+    tableOf,
   );
   return loadNamespace(tables, (sig, oem, oemTable) => {
     const h = a.tables.find(
@@ -264,7 +261,7 @@ export function startAml(): string[] {
         (oem === "" || t.oem === oem) &&
         (oemTable === "" || t.oemTable === oemTable),
     );
-    return h === undefined ? null : tableBytes(h);
+    return h === undefined ? null : tableOf(h);
   });
 }
 

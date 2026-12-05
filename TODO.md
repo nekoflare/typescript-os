@@ -163,6 +163,7 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 ## Hardware: ACPI, PCI, USB
 
 - [ ] acpi.js: real machines' tables are compared with uACPI's by hand (`node scripts/real-tables.mjs`, which downloads the dumps), not by `npm test`; on hardware that reads zero, so AML that depends on what registers, an EC or the global lock say isn't compared, nor anything but devices' identifying and resource objects
+- [ ] Powering off a hardware-reduced machine (its FADT's sleep control register, `hw/power.ts`) has been tried only on the host, with tables of the corpus's
 - [ ] PCI interrupt links firmware left disabled are set (`hw/enumerate.ts`'s `enableLink`), but only tried on the host and on the corpus's tables with simulated registers; links that are enabled are never moved (Linux's balancing), and none is disabled (`_DIS`) or set again after a sleep
 - [ ] AML: the kernel gives acpi.js no SMBus/IPMI/GPIO/GenericSerialBus handlers (an access throws: the method fails), and its PCC one (acpi.js's `PccHandler`, polled) has run on no platform but a simulated one; the global lock (the FACS's, `aml.ts`) is polled, a second at most, and has been tried only against a simulated FACS; the EC (`aml.ts`'s `embeddedController()`) has run only against a simulated one on the host, never on a real machine; an EC whose GPE is a GPE block device's isn't serviced, and none is polled
 - [ ] AML: one thread, so Acquire always succeeds (mutexes only count), Wait on an Event that isn't signalled times out at once, and Sleep/Stall spin

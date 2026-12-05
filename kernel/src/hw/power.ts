@@ -3,7 +3,10 @@
 // the firmware what's coming, \_SI._SST(0) turns the status light off; then
 // with interrupts off, WAK_STS cleared and every event disabled, SLP_TYP is
 // written to the PM1 control registers, then SLP_TYP with SLP_EN (in two
-// writes: some firmware can't take both at once). Then QEMU's
+// writes: some firmware can't take both at once). A hardware-reduced
+// machine has no PM1: WAK_STS is cleared in its sleep status register, and
+// SLP_TYP and SLP_EN written to its sleep control register at once
+// (uACPI's enter_sleep_state_hw_reduced). Then QEMU's
 // isa-debug-exit, for tests, and a halt if nothing worked. On aarch64
 // it's PSCI's SYSTEM_OFF and SYSTEM_RESET (when there's no ACPI), and on a
 // machine a device tree describes without either, its syscon-poweroff and
@@ -55,6 +58,19 @@ function powerDown(): void {
 
 const SLP_EN = 1 << 13;
 const SLP_TYP = 7 << 10;
+// The sleep control and status registers' (hardware-reduced).
+const SLP_CNT_TYP_SHIFT = 2;
+const SLP_CNT_TYP = 7 << SLP_CNT_TYP_SHIFT;
+const SLP_CNT_EN = 1 << 5;
+const SLP_STS_WAK = 1 << 7;
+
+function write8(r: Gas, v: number): void {
+  if (r.space === "io") outb(r.address, v);
+  else if (r.space === "memory") {
+    mapPhysRegister(r.address, 1);
+    physWrite(r.address, 8, v);
+  }
+}
 
 function read16(r: Gas): number {
   return r.space === "io" ? inw(r.address) : physRead(r.address, 16);
@@ -231,7 +247,26 @@ export function powerOff(): never {
   }
   const f = a ? a.fadt : null;
   const types = sleepType(5);
-  if (f && f.pm1aControl && types !== null) {
+  if (
+    f &&
+    f.hardwareReduced &&
+    f.sleepControl &&
+    f.sleepStatus &&
+    types !== null
+  ) {
+    print(`acpi: entering S5 (SLP_TYP ${types[0]}, hardware-reduced)`);
+    callIfThere("\\_PTS", 5);
+    callIfThere("\\_SI_._SST", 0);
+    irqEnable(false);
+    write8(f.sleepStatus, SLP_STS_WAK);
+    write8(
+      f.sleepControl,
+      ((types[0] << SLP_CNT_TYP_SHIFT) & SLP_CNT_TYP) | SLP_CNT_EN,
+    );
+    const until = timeNow() + 1000;
+    while (timeNow() < until) {}
+    print("acpi: S5 didn't take");
+  } else if (f && f.pm1aControl && types !== null) {
     print(`acpi: entering S5 (SLP_TYP ${types[0]}/${types[1]})`);
     callIfThere("\\_PTS", 5);
     callIfThere("\\_SI_._SST", 0);
@@ -256,7 +291,7 @@ export function powerOff(): never {
     print("acpi: S5 didn't take");
   } else
     print(
-      `acpi: can't enter S5 (${types === null ? "no \\_S5" : "no PM1 control register"})`,
+      `acpi: can't enter S5 (${types === null ? "no \\_S5" : f?.hardwareReduced ? "no sleep control and status registers" : "no PM1 control register"})`,
     );
   if (__JSOS_ARCH__ === "x86_64") outb(0xf4, 0); // isa-debug-exit
   return halt();
