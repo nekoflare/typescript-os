@@ -203,8 +203,10 @@ cold?)` runs `_PSx` and keeps the power resources `_PRx` lists on while
   reads it: `X_` registers, else the 32-bit ports; the 32-bit FACS
   address; the revision its length says), `parseFacs`, `parseMadt`
   (x86's local APICs and x2APICs, I/O APICs, overrides and NMIs; Arm's
-  GICC, GICD, MSI frames, GICR and ITS), `parseMcfg`, `parseHpet` and
-  `parseEcdt`.
+  GICC, GICD, MSI frames, GICR and ITS), `parseMcfg`, `parseHpet`,
+  `parseEcdt`, `parseBgrt` (the boot logo), `parseSrat` and `parseSlit`
+  (NUMA domains and their distances), `parseSpcr` and `parseDbg2` (the
+  firmware's console and debug ports) and `parseLpit` (S0ix states).
 - `describe(obj)`: an object for logs.
 - Objects (`Integer`, `Str`, `Buffer`, `Package`, `Ref`, `Method`, `Region`, ...)
   and their type numbers (`INTEGER`, `STRING`, ..., as `ObjectType` returns them).

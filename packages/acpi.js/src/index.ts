@@ -174,17 +174,25 @@ export { deviceData, dsm, dsmSupported, osc, uuid } from "./properties.js";
 export type { DeviceData, OscResult, PropertyValue } from "./properties.js";
 export { spaceName } from "./regions.js";
 export {
+  parseBgrt,
+  parseDbg2,
   parseEcdt,
   parseFacs,
   parseFadt,
   parseHpet,
+  parseLpit,
   parseMadt,
   parseMcfg,
   parseRsdp,
+  parseSlit,
+  parseSpcr,
+  parseSrat,
   rootTables,
   tableHeader,
 } from "./tables.js";
 export type {
+  Bgrt,
+  DebugPort,
   EcamRange,
   Ecdt,
   Facs,
@@ -192,9 +200,12 @@ export type {
   Gicc,
   Hpet,
   IntiFlags,
+  LowPowerIdleState,
   Madt,
   MadtCpu,
   Rsdp,
+  Spcr,
+  Srat,
   TableHeader,
 } from "./tables.js";
 export {

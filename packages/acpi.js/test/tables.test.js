@@ -2,13 +2,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  parseBgrt,
+  parseDbg2,
   parseEcdt,
   parseFacs,
   parseFadt,
   parseHpet,
+  parseLpit,
   parseMadt,
   parseMcfg,
   parseRsdp,
+  parseSlit,
+  parseSpcr,
+  parseSrat,
   rootTables,
   tableHeader,
 } from "../dist/index.js";
@@ -443,4 +449,208 @@ test("parseMcfg, parseHpet and parseEcdt", () => {
     gpe: 0x16,
     path: "\\_SB.PCI0.LPCB.EC0",
   });
+});
+
+test("parseBgrt, parseSrat and parseSlit", () => {
+  const bgrt = table("BGRT", 1, [
+    ...le(1, 2),
+    0b011,
+    0,
+    ...le(0x8a000000, 8),
+    ...le(576, 4),
+    ...le(196, 4),
+  ]);
+  assert.deepEqual(parseBgrt(bgrt), {
+    version: 1,
+    displayed: true,
+    orientation: 90,
+    imageType: 0,
+    imageAddress: 0x8a000000,
+    x: 576,
+    y: 196,
+  });
+  const srat = table("SRAT", 3, [
+    ...le(1, 4),
+    ...le(0, 8),
+    0,
+    16,
+    1,
+    4,
+    ...le(1, 4),
+    0,
+    2,
+    0,
+    0,
+    ...le(7, 4), // APIC 4 in domain 0x201
+    0,
+    16,
+    0,
+    5,
+    ...le(0, 4),
+    0,
+    0,
+    0,
+    0,
+    ...le(0, 4), // disabled: left out
+    1,
+    40,
+    ...le(1, 4),
+    0,
+    0,
+    ...le(0x1_0000_0000, 8),
+    ...le(0x4000_0000, 8),
+    ...le(0, 4),
+    ...le(0b011, 4),
+    ...le(0, 8),
+    2,
+    24,
+    0,
+    0,
+    ...le(2, 4),
+    ...le(300, 4),
+    ...le(1, 4),
+    ...le(0, 4),
+    ...le(0, 4),
+    3,
+    18,
+    ...le(3, 4),
+    ...le(9, 4),
+    ...le(1, 4),
+    ...le(0, 4),
+    4,
+    12,
+    ...le(3, 4),
+    0,
+    0,
+    ...le(1, 4),
+    5,
+    32,
+    ...new Array(30).fill(0), // a generic initiator's: other
+  ]);
+  assert.deepEqual(parseSrat(srat), {
+    processors: [
+      { kind: "apic", id: 4, domain: 0x201, clockDomain: 7 },
+      { kind: "x2apic", id: 300, domain: 2, clockDomain: 0 },
+      { kind: "gicc", id: 9, domain: 3, clockDomain: 0 },
+    ],
+    memory: [
+      {
+        base: 0x1_0000_0000,
+        length: 0x4000_0000,
+        domain: 1,
+        hotPluggable: true,
+        nonVolatile: false,
+      },
+    ],
+    its: [{ id: 1, domain: 3 }],
+    other: [5],
+  });
+  const slit = table("SLIT", 1, [...le(2, 8), 10, 21, 21, 10]);
+  assert.deepEqual(parseSlit(slit), [
+    [10, 21],
+    [21, 10],
+  ]);
+  // Too short for its second row.
+  assert.deepEqual(parseSlit(table("SLIT", 1, [...le(2, 8), 10, 21, 21])), [
+    [10, 21],
+  ]);
+});
+
+test("parseSpcr, parseDbg2 and parseLpit", () => {
+  const spcr = table("SPCR", 2, [
+    0,
+    0,
+    0,
+    0,
+    ...gas(1, 8, 0, 1, 0x3f8),
+    0b11,
+    4,
+    ...le(4, 4),
+    7,
+    0,
+    1,
+    0b010,
+    2,
+    0,
+    ...le(0xffff, 2),
+    ...le(0xffff, 2),
+    0,
+    0,
+    0,
+    ...le(0, 4),
+    0,
+    ...le(0, 4),
+  ]);
+  const s = parseSpcr(spcr);
+  assert.equal(s.base.address, 0x3f8);
+  assert.equal(s.interruptType, 3);
+  assert.equal(s.irq, 4);
+  assert.equal(s.gsi, 4);
+  assert.equal(s.baudRate, 115200);
+  assert.equal(s.rtsCts && !s.dcd && !s.xonXoff, true);
+  assert.equal(s.terminalType, 2);
+  assert.equal(s.pci.vendor, 0xffff);
+  assert.equal(s.uartClock, 0); // revision 2 has none
+  // A port: its header, a register, its size, its path.
+  const port = [
+    0,
+    ...le(22 + 12 + 4 + 2, 2),
+    1,
+    ...le(2, 2),
+    ...le(38, 2),
+    ...le(0, 2),
+    ...le(0, 2),
+    ...le(0x8000, 2),
+    ...le(0, 2),
+    0,
+    0,
+    ...le(22, 2),
+    ...le(34, 2),
+    ...gas(1, 8, 0, 0, 0x3f8),
+    ...le(8, 4),
+    ...ascii(".", 2),
+  ];
+  const dbg2 = table("DBG2", 0, [
+    ...le(44, 4),
+    ...le(2, 4),
+    ...port,
+    ...port.slice(0, 10),
+  ]);
+  assert.deepEqual(parseDbg2(dbg2), [
+    {
+      type: 0x8000,
+      subtype: 0,
+      registers: [
+        { space: 1, bitWidth: 8, bitOffset: 0, accessSize: 0, address: 0x3f8 },
+      ],
+      sizes: [8],
+      path: ".",
+    },
+  ]);
+  const state = (id, flags) => [
+    ...le(0, 4),
+    ...le(56, 4),
+    ...le(id, 2),
+    0,
+    0,
+    ...le(flags, 4),
+    ...gas(0x7f, 1, 2, 0, 0x60),
+    ...le(30000, 4),
+    ...le(3000, 4),
+    ...gas(0x7f, 64, 0, 0, 0x632),
+    ...le(0, 8),
+  ];
+  const lpit = parseLpit(
+    table("LPIT", 1, [...state(0, 0), ...state(1, 1), ...state(2, 2)]),
+  );
+  assert.deepEqual(
+    lpit.map((x) => [x.id, x.counterUnavailable]),
+    [
+      [0, false],
+      [2, true],
+    ],
+  );
+  assert.equal(lpit[0].trigger.address, 0x60);
+  assert.equal(lpit[0].minimumResidency, 30000);
+  assert.equal(lpit[0].residencyCounter.address, 0x632);
 });

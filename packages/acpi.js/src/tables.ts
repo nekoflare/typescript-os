@@ -1,8 +1,9 @@
 // The static tables (ACPI 6.5, chapter 5): the RSDP, the RSDT or XSDT, the
 // FADT (as uACPI reads it, with its fixes for firmware's), the FACS, the
-// MADT (x86's APICs and Arm's GIC), MCFG, HPET and ECDT. Each parser takes
-// a table's bytes, which aren't trusted: what's past the end of a table
-// reads as 0, and an entry whose length is wrong ends the list.
+// MADT (x86's APICs and Arm's GIC), MCFG, HPET, ECDT, BGRT, SRAT and
+// SLIT (NUMA), SPCR and DBG2 (consoles and debug ports) and LPIT. Each
+// parser takes a table's bytes, which aren't trusted: what's past the end
+// of a table reads as 0, and an entry whose length is wrong ends the list.
 import type { Register } from "./devices.js";
 
 /** Reads a table's bytes: little-endian, 0 past `length`. */
@@ -621,4 +622,315 @@ export function parseEcdt(table: Uint8Array): Ecdt {
     gpe: t.u8(64),
     path: t.text(65, t.length - 65),
   };
+}
+
+/** The BGRT: the image the firmware showed while booting (its logo), and where. */
+export type Bgrt = {
+  version: number;
+  /** It's on the screen now. */
+  displayed: boolean;
+  /** How far it's turned clockwise from how it's stored: 0, 90, 180 or 270 degrees. */
+  orientation: number;
+  /** 0: a BMP. */
+  imageType: number;
+  /** Where the image's file is in memory. */
+  imageAddress: number;
+  /** Where its top left corner is on the screen. */
+  x: number;
+  y: number;
+};
+
+/** A BGRT's bytes, read. */
+export function parseBgrt(table: Uint8Array): Bgrt {
+  const t = body(table);
+  const status = t.u8(38);
+  return {
+    version: t.u16(36),
+    displayed: (status & 1) !== 0,
+    orientation: ((status >> 1) & 3) * 90,
+    imageType: t.u8(39),
+    imageAddress: t.u64(40),
+    x: t.u32(48),
+    y: t.u32(52),
+  };
+}
+
+/** The SRAT: which proximity domain (NUMA node) each processor and range of memory is in. */
+export type Srat = {
+  /** Local APICs' and x2APICs' (x86), by APIC ID; GICCs' (Arm), by _UID. */
+  processors: {
+    kind: "apic" | "x2apic" | "gicc";
+    id: number;
+    domain: number;
+    clockDomain: number;
+  }[];
+  memory: {
+    base: number;
+    length: number;
+    domain: number;
+    hotPluggable: boolean;
+    nonVolatile: boolean;
+  }[];
+  /** GIC ITSs' (Arm). */
+  its: { id: number; domain: number }[];
+  /** The types of the entries that aren't read here, in their order. */
+  other: number[];
+};
+
+/** A SRAT's bytes, read. Entries that aren't enabled are left out. */
+export function parseSrat(table: Uint8Array): Srat {
+  const t = body(table);
+  const out: Srat = { processors: [], memory: [], its: [], other: [] };
+  const MIN = [16, 40, 24, 18, 12];
+  for (let o = 48; o + 2 <= t.length;) {
+    const type = t.u8(o);
+    const len = t.u8(o + 1);
+    if (len < 2 || o + len > t.length) break;
+    if (type >= MIN.length || len < MIN[type]) {
+      out.other.push(type);
+      o += len;
+      continue;
+    }
+    switch (type) {
+      case 0:
+        if (t.u32(o + 4) & 1) {
+          out.processors.push({
+            kind: "apic",
+            id: t.u8(o + 3),
+            // Bits 0-7 here, 8-31 in the three bytes at 9.
+            domain:
+              (t.u8(o + 2) |
+                (t.u8(o + 9) << 8) |
+                (t.u8(o + 10) << 16) |
+                (t.u8(o + 11) << 24)) >>>
+              0,
+            clockDomain: t.u32(o + 12),
+          });
+        }
+        break;
+      case 1: {
+        const flags = t.u32(o + 28);
+        if (flags & 1) {
+          out.memory.push({
+            base: t.u64(o + 8),
+            length: t.u64(o + 16),
+            domain: t.u32(o + 2),
+            hotPluggable: (flags & 2) !== 0,
+            nonVolatile: (flags & 4) !== 0,
+          });
+        }
+        break;
+      }
+      case 2:
+        if (t.u32(o + 12) & 1) {
+          out.processors.push({
+            kind: "x2apic",
+            id: t.u32(o + 8),
+            domain: t.u32(o + 4),
+            clockDomain: t.u32(o + 16),
+          });
+        }
+        break;
+      case 3:
+        if (t.u32(o + 10) & 1) {
+          out.processors.push({
+            kind: "gicc",
+            id: t.u32(o + 6),
+            domain: t.u32(o + 2),
+            clockDomain: t.u32(o + 14),
+          });
+        }
+        break;
+      case 4:
+        out.its.push({ id: t.u32(o + 8), domain: t.u32(o + 2) });
+        break;
+    }
+    o += len;
+  }
+  return out;
+}
+
+/**
+ * A SLIT's bytes, read: the relative distances between proximity
+ * domains, `[from][to]` (10 is a domain's to itself; 255, unreachable).
+ * Rows the table is too short for are left out.
+ */
+export function parseSlit(table: Uint8Array): number[][] {
+  const t = body(table);
+  const n = t.u64(36);
+  const out: number[][] = [];
+  for (let i = 0; i < n && 44 + (i + 1) * n <= t.length; i++) {
+    const row: number[] = [];
+    for (let j = 0; j < n; j++) row.push(t.u8(44 + i * n + j));
+    out.push(row);
+  }
+  return out;
+}
+
+/** The SPCR: the serial port the firmware used as its console. */
+export type Spcr = {
+  /** The DBG2 serial subtype: 0 a 16550, 3 Arm's PL011, 0xE Arm's SBSA generic UART, ... */
+  interfaceType: number;
+  base: Register | null;
+  /** Bit 0: an 8259's IRQ; 1: an I/O APIC's GSI; 2: an I/O SAPIC's; 3: a GIC's; 4: a PLIC's or APLIC's. */
+  interruptType: number;
+  irq: number;
+  gsi: number;
+  /** Bits per second; 0 as the firmware left it. */
+  baudRate: number;
+  parity: number;
+  stopBits: number;
+  /** DCD, RTS/CTS, XON/XOFF. */
+  dcd: boolean;
+  rtsCts: boolean;
+  xonXoff: boolean;
+  /** 0 VT100, 1 VT100+, 2 VT-UTF8, 3 ANSI. */
+  terminalType: number;
+  /** A PCI device's, if it is one (vendor 0xFFFF: it isn't). */
+  pci: {
+    vendor: number;
+    device: number;
+    segment: number;
+    bus: number;
+    slot: number;
+    function: number;
+  };
+  /** Revision 3 on: the UART's input clock in Hz (0: unknown). */
+  uartClock: number;
+};
+
+const SPCR_BAUD: { [n: number]: number } = {
+  3: 9600,
+  4: 19200,
+  6: 57600,
+  7: 115200,
+};
+
+/** A SPCR's bytes, read. */
+export function parseSpcr(table: Uint8Array): Spcr {
+  const t = body(table);
+  const revision = t.u8(8);
+  const flow = t.u8(61);
+  // Revision 4's precise rate, where it's set, else the code's.
+  const precise = revision >= 4 ? t.u32(80) : 0;
+  return {
+    interfaceType: t.u8(36),
+    base: t.gas(40),
+    interruptType: t.u8(52),
+    irq: t.u8(53),
+    gsi: t.u32(54),
+    baudRate: precise !== 0 ? precise : (SPCR_BAUD[t.u8(58)] ?? 0),
+    parity: t.u8(59),
+    stopBits: t.u8(60),
+    dcd: (flow & 1) !== 0,
+    rtsCts: (flow & 2) !== 0,
+    xonXoff: (flow & 4) !== 0,
+    terminalType: t.u8(62),
+    pci: {
+      device: t.u16(64),
+      vendor: t.u16(66),
+      bus: t.u8(68),
+      slot: t.u8(69),
+      function: t.u8(70),
+      segment: t.u8(75),
+    },
+    uartClock: revision >= 3 ? t.u32(76) : 0,
+  };
+}
+
+/** One of the DBG2's debug ports. */
+export type DebugPort = {
+  /** 0x8000 serial, 0x8001 IEEE 1394, 0x8002 USB, 0x8003 network. */
+  type: number;
+  /** For a serial port, as SPCR's interface type; for USB, 0 XHCI, 1 EHCI. */
+  subtype: number;
+  /** Its registers. */
+  registers: Register[];
+  /** How many bytes each of them spans. */
+  sizes: number[];
+  /** Its device in the namespace ("." if it has none). */
+  path: string;
+};
+
+/** A DBG2's bytes, read. A port whose parts aren't in the table is left out. */
+export function parseDbg2(table: Uint8Array): DebugPort[] {
+  const t = body(table);
+  const out: DebugPort[] = [];
+  let o = t.u32(36);
+  const count = t.u32(40);
+  for (let i = 0; i < count && o + 22 <= t.length; i++) {
+    const len = t.u16(o + 1);
+    if (len < 22 || o + len > t.length) break;
+    const n = t.u8(o + 3);
+    const pathLen = t.u16(o + 4);
+    const pathAt = o + t.u16(o + 6);
+    const regsAt = o + t.u16(o + 18);
+    const sizesAt = o + t.u16(o + 20);
+    const end = o + len;
+    if (
+      pathAt + pathLen > end ||
+      regsAt + 12 * n > end ||
+      sizesAt + 4 * n > end
+    ) {
+      o += len;
+      continue;
+    }
+    const registers: Register[] = [];
+    const sizes: number[] = [];
+    for (let k = 0; k < n; k++) {
+      const r = t.gas(regsAt + 12 * k);
+      if (r !== null) {
+        registers.push(r);
+        sizes.push(t.u32(sizesAt + 4 * k));
+      }
+    }
+    out.push({
+      type: t.u16(o + 12),
+      subtype: t.u16(o + 14),
+      registers,
+      sizes,
+      path: t.text(pathAt, pathLen),
+    });
+    o += len;
+  }
+  return out;
+}
+
+/** One of the LPIT's low-power idle states (of the whole platform, S0ix). */
+export type LowPowerIdleState = {
+  id: number;
+  /** Its residency counter can't be read. */
+  counterUnavailable: boolean;
+  /** What's written to enter it (FFixedHW: MWAIT's hint), the least time in it that's worth it (µs), and its exit latency (µs). */
+  trigger: Register | null;
+  minimumResidency: number;
+  latency: number;
+  /** Counts the time in it, at `counterFrequency` Hz (0: the TSC's). */
+  residencyCounter: Register | null;
+  counterFrequency: number;
+};
+
+/** An LPIT's bytes, read. States marked disabled, and entries of other types, are left out. */
+export function parseLpit(table: Uint8Array): LowPowerIdleState[] {
+  const t = body(table);
+  const out: LowPowerIdleState[] = [];
+  for (let o = 36; o + 8 <= t.length;) {
+    const type = t.u32(o);
+    const len = t.u32(o + 4);
+    if (len < 8 || o + len > t.length) break;
+    const flags = t.u32(o + 12);
+    if (type === 0 && len >= 56 && (flags & 1) === 0) {
+      out.push({
+        id: t.u16(o + 8),
+        counterUnavailable: (flags & 2) !== 0,
+        trigger: t.gas(o + 16),
+        minimumResidency: t.u32(o + 28),
+        latency: t.u32(o + 32),
+        residencyCounter: t.gas(o + 36),
+        counterFrequency: t.u64(o + 48),
+      });
+    }
+    o += len;
+  }
+  return out;
 }
