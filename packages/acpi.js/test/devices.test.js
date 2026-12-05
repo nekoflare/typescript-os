@@ -1,18 +1,22 @@
 // The standard objects devices.ts reads (_PRT, _PRW, _BIX/_BIF, _BST, a
-// thermal zone's, _PSx and _PRx, _PSS, _CST, _PSR, _LID), against a DSDT
-// assembled here.
+// thermal zone's, _PSx and _PRx, _PSS, _CST, _CPC, _BCL, _PSR, _LID),
+// against a DSDT assembled here.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   DevicePower,
   batteryInfo,
   batteryStatus,
+  brightness,
+  brightnessLevels,
+  cppc,
   idleStates,
   lidOpen,
   performance,
   powerSourceOnline,
   prepareForSleep,
   routingTable,
+  setBrightness,
   thermalZone,
   u64ToNumber,
   wakeFromSleep,
@@ -445,4 +449,69 @@ test("performance reads _PSS, _PPC and _PCT; idleStates _CST", () => {
   assert.equal(powerSourceOnline(aml, aml.find("\\ADP0")), true);
   assert.equal(lidOpen(aml, aml.find("\\LID0")), false);
   assert.equal(lidOpen(aml, aml.find("\\ADP0")), null);
+});
+
+test("cppc reads _CPC by name; brightness, _BCL, _BCM and _BQC", () => {
+  const FFH = 0x7f;
+  const MEMORY = 0x00;
+  const ints = (n) => Array.from({ length: n }, (_, i) => int(100 + i));
+  const { aml } = loadedWith([
+    ...name("BRIT", int(50)),
+    ...device("CPU0", [
+      ...name(
+        "_CPC",
+        pkgOf(
+          int(23),
+          int(3),
+          register(FFH, 8, 0, 0x771, 4), // highest performance
+          ...ints(16),
+          register(MEMORY, 0, 0, 0, 0), // EPP: not supported
+          int(28), // reference performance
+          int(400),
+          int(2100),
+        ),
+      ),
+    ]),
+    ...device("CPU1", [...name("_CPC", pkgOf(int(21), int(2), ...ints(19)))]),
+    ...device("LCD0", [
+      ...name(
+        "_BCL",
+        pkgOf(int(80), int(50), int(100), int(10), int(50), int(10), int(101)),
+      ),
+      ...method("_BCM", 1, store(arg(0), path("\\BRIT"))),
+      ...method("_BQC", 0, ret(path("\\BRIT"))),
+    ]),
+  ]);
+  const c = cppc(aml, aml.find("\\CPU0"));
+  assert.equal(c.revision, 3);
+  assert.deepEqual(c.highestPerformance, {
+    space: FFH,
+    bitWidth: 8,
+    bitOffset: 0,
+    accessSize: 4,
+    address: 0x771,
+  });
+  assert.equal(c.nominalPerformance, 100);
+  assert.equal(c.autonomousActivityWindow, 115);
+  assert.equal(c.energyPerformancePreference.address, 0);
+  assert.equal(c.referencePerformance, 28);
+  assert.equal(c.lowestFrequency, 400);
+  assert.equal(c.nominalFrequency, 2100);
+  const c2 = cppc(aml, aml.find("\\CPU1"));
+  assert.equal(c2.revision, 2);
+  assert.equal(c2.referencePerformance, 118);
+  assert.equal(c2.lowestFrequency, null);
+  assert.equal(cppc(aml, aml.find("\\LCD0")), null);
+
+  const lcd = aml.find("\\LCD0");
+  assert.deepEqual(brightnessLevels(aml, lcd), {
+    ac: 80,
+    battery: 50,
+    levels: [10, 50, 100],
+  });
+  assert.equal(brightness(aml, lcd), 50);
+  assert.equal(setBrightness(aml, lcd, 10), true);
+  assert.equal(brightness(aml, lcd), 10);
+  assert.equal(setBrightness(aml, aml.find("\\CPU0"), 10), false);
+  assert.equal(brightnessLevels(aml, aml.find("\\CPU0")), null);
 });

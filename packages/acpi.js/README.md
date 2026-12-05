@@ -164,6 +164,11 @@ cold?)` runs `_PSx` and keeps the power resources `_PRx` lists on while
   the fastest it may use now (`_PPC`) and its control and status
   registers (`_PCT`); `idleStates(aml, cpu)`: its C-states (`_CST`), each
   with the register that enters it, its latency and its power.
+- `cppc(aml, cpu)`: its `_CPC` (CPPC), each entry by name, an Integer's
+  value or the register it's in.
+- `brightnessLevels(aml, node)`: a display output's `_BCL` (the levels,
+  and those for AC and battery); `brightness(aml, node)` its `_BQC`,
+  `setBrightness(aml, node, level)` its `_BCM`.
 - `powerSourceOnline(aml, node)`: an AC adapter's `_PSR`;
   `lidOpen(aml, node)`: a lid's `_LID`.
 - `thermalZone(aml, node)`: a thermal zone's temperature and trip points

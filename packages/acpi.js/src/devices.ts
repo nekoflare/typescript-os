@@ -3,9 +3,10 @@
 // system (_PRW), a battery's information and status (_BIX or _BIF, _BST),
 // a thermal zone's temperatures (_TMP and its trip points), devices'
 // power states (_PSx, and the power resources _PRx lists), processors'
-// performance and idle states (_PSS, _PPC, _PCT, _CST), an AC adapter's
-// _PSR and a lid's _LID.
-import { evaluateNode } from "./namespace.js";
+// performance and idle states (_PSS, _PPC, _PCT, _CST, _CPC), a display
+// output's brightness (_BCL, _BCM, _BQC), an AC adapter's _PSR and a
+// lid's _LID.
+import { evaluateNode, integer } from "./namespace.js";
 import {
   BUFFER,
   INTEGER,
@@ -538,4 +539,98 @@ export function powerSourceOnline(
 export function lidOpen(aml: Interpreter, lid: Node): boolean | null {
   const n = intOf(child(aml, lid, "_LID"));
   return n === null ? null : n !== 0;
+}
+
+/** _CPC's entries, in their order (ACPI 6.5, 8.4.6.1; revision 3 has all, 2 all but the frequencies). */
+const CPC_NAMES = [
+  "highestPerformance",
+  "nominalPerformance",
+  "lowestNonlinearPerformance",
+  "lowestPerformance",
+  "guaranteedPerformance",
+  "desiredPerformance",
+  "minimumPerformance",
+  "maximumPerformance",
+  "performanceReductionTolerance",
+  "timeWindow",
+  "counterWraparoundTime",
+  "referencePerformanceCounter",
+  "deliveredPerformanceCounter",
+  "performanceLimited",
+  "cppcEnable",
+  "autonomousSelectionEnable",
+  "autonomousActivityWindow",
+  "energyPerformancePreference",
+  "referencePerformance",
+  "lowestFrequency",
+  "nominalFrequency",
+] as const;
+
+/**
+ * A processor's _CPC (Collaborative Processor Performance Control): each
+ * entry an Integer's value or the register it's in, by its name; null for
+ * one the processor's revision doesn't have, or that's neither. (A
+ * SystemMemory register at address 0 is one it doesn't support.)
+ * Frequencies are in MHz.
+ */
+export type Cppc = {
+  revision: number;
+} & { [K in (typeof CPC_NAMES)[number]]: number | Register | null };
+
+/** A processor's _CPC, read: null if it has none, or it failed or isn't one. */
+export function cppc(aml: Interpreter, cpu: Node): Cppc | null {
+  const v = child(aml, cpu, "_CPC");
+  if (v === null || v.type !== PACKAGE || v.items.length < 3) return null;
+  const revision = intOf(v.items[1]);
+  if (revision === null) return null;
+  const out = { revision } as Cppc;
+  for (let i = 0; i < CPC_NAMES.length; i++) {
+    const e = v.items[2 + i];
+    out[CPC_NAMES[i]] = intOf(e) ?? registerOf(e);
+  }
+  return out;
+}
+
+/** A display output's brightness levels (_BCL), in percent. */
+export type BrightnessLevels = {
+  /** The level it's set to on AC power, and on battery. */
+  ac: number;
+  battery: number;
+  /** The levels it can be set to, ascending, each once. */
+  levels: number[];
+};
+
+/** A display output's _BCL, read: null if it has none, or it failed or has no levels. */
+export function brightnessLevels(
+  aml: Interpreter,
+  output: Node,
+): BrightnessLevels | null {
+  const v = child(aml, output, "_BCL");
+  if (v === null || v.type !== PACKAGE || v.items.length < 3) return null;
+  const ac = intOf(v.items[0]);
+  const battery = intOf(v.items[1]);
+  if (ac === null || battery === null) return null;
+  const levels: number[] = [];
+  for (const e of v.items.slice(2)) {
+    const n = intOf(e);
+    if (n !== null && n <= 100 && levels.indexOf(n) < 0) levels.push(n);
+  }
+  if (levels.length === 0) return null;
+  levels.sort((a, b) => a - b);
+  return { ac, battery, levels };
+}
+
+/** A display output's brightness now (_BQC), in percent; null if it has no _BQC, or it failed. */
+export function brightness(aml: Interpreter, output: Node): number | null {
+  return intOf(child(aml, output, "_BQC"));
+}
+
+/** Sets a display output's brightness (_BCM) to `level` percent, one of _BCL's: false if it has no _BCM, or it failed. */
+export function setBrightness(
+  aml: Interpreter,
+  output: Node,
+  level: number,
+): boolean {
+  const m = output.child("_BCM");
+  return m !== undefined && evaluateNode(aml, m, [integer(level)]) !== null;
 }
