@@ -170,6 +170,12 @@ class Frame {
     null,
     null,
   ];
+  /**
+   * The slots local() and arg() gave out in this call (Local0-7 are bits
+   * 0-7, Arg0-6 8-14): only those have anything to let go of. Whatever
+   * is stored in a slot was stored through one of them.
+   */
+  private used = 0;
   ret: Obj = UNINITIALIZED;
   /** Names this method invocation created (removed when it returns). */
   created: Node[] | null = null;
@@ -184,13 +190,20 @@ class Frame {
    * isn't used again.
    */
   release(): void {
-    for (let i = 0; i < 8; i++) this.locals[i] = releaseSlot(this.locals[i]);
-    for (let i = 0; i < 7; i++) this.args[i] = releaseSlot(this.args[i]);
+    for (let u = this.used; u !== 0; u &= u - 1) {
+      const i = 31 - Math.clz32(u & -u);
+      if (i < 8) this.locals[i] = releaseSlot(this.locals[i]);
+      else {
+        this.args[i - 8] = releaseSlot(this.args[i - 8]);
+      }
+    }
+    this.used = 0;
     this.ret = UNINITIALIZED;
     this.created = null;
   }
 
   local(i: number): Slot {
+    this.used |= 1 << i;
     const s = this.locals[i];
     if (s !== null) return s;
     const n = new Slot();
@@ -198,6 +211,7 @@ class Frame {
     return n;
   }
   arg(i: number): Slot {
+    this.used |= 1 << (i + 8);
     const s = this.args[i];
     if (s !== null) return s;
     const n = new Slot();
