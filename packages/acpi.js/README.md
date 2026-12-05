@@ -160,6 +160,10 @@ reads are all ones. Handlers in `regionHandlers` replace all of that.
   `dsmSupported(aml, node, uuid, revision, funcs)` says whether it has
   those functions, by its function 0. `uuid(text)` is a UUID's bytes, as
   `ToUUID` makes them.
+- `osc(aml, node, uuid, revision, capabilities, query?)`: asks a device's
+  `_OSC` for capabilities (a PCIe root bridge's native hotplug, AER, ...),
+  and says what it granted and whether it failed, didn't know the UUID or
+  revision, or granted less.
 - `irqTemplate(irq)`: a resource template of one interrupt (an IRQ
   descriptor for an `isa` one, an Extended Interrupt for a `gsi` one), for
   `_SRS`: a PCI interrupt link is set to one its `_PRS` offers by passing

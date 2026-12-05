@@ -1,7 +1,7 @@
 // What a device says of itself beyond its resources: _DSD's properties
 // (ACPI 6.5, 6.2.5, and the UEFI forum's "_DSD Device Properties UUID"
-// and "Hierarchical Data Extension UUID For _DSD"), and _DSM's functions,
-// which are asked for by a UUID.
+// and "Hierarchical Data Extension UUID For _DSD"); _DSM's functions and
+// _OSC's capabilities, which are asked for by a UUID.
 import { evaluateNode, integer } from "./namespace.js";
 import {
   BUFFER,
@@ -112,6 +112,71 @@ export function dsmSupported(
     if (((half >>> (f & 31)) & 1) === 0) return false;
   }
   return true;
+}
+
+/** What `_OSC` said: whether it failed, and the capabilities it gave back. */
+export type OscResult = {
+  /** It failed (bit 1 of the first DWord). */
+  failed: boolean;
+  /** It doesn't know the UUID (bit 2). */
+  unknownUuid: boolean;
+  /** It doesn't know the revision (bit 3). */
+  unknownRevision: boolean;
+  /** It gave back fewer capabilities than were asked for (bit 4). */
+  masked: boolean;
+  /** The capability DWords it gave back, after the first (each 32 bits, unsigned). */
+  capabilities: number[];
+};
+
+/**
+ * Calls `device`'s _OSC: the interface `id` (a UUID's text, or its bytes),
+ * revision `revision`, with the capability DWords `capabilities` (what
+ * follows the first, which is _OSC's own: its query bit is set if `query`,
+ * to ask what would be granted without being granted it). What it says;
+ * null if there's no _OSC, or it failed or gave back fewer DWords than it
+ * was given.
+ */
+export function osc(
+  aml: Interpreter,
+  device: Node,
+  id: string | Uint8Array,
+  revision: number,
+  capabilities: number[],
+  query = false,
+): OscResult | null {
+  const m = device.child("_OSC");
+  if (m === undefined) return null;
+  const n = capabilities.length + 1;
+  const bytes = new Uint8Array(4 * n);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(0, query ? 1 : 0, true);
+  for (let i = 0; i < capabilities.length; i++) {
+    view.setUint32(4 * (i + 1), capabilities[i] >>> 0, true);
+  }
+  const v = evaluateNode(aml, m, [
+    new Buffer(uuidBytes(id).slice()),
+    integer(revision),
+    integer(n),
+    new Buffer(bytes),
+  ]);
+  if (v === null || v.type !== BUFFER || v.data.length < 4 * n) return null;
+  const out = v.data;
+  const dword = (i: number): number =>
+    (out[4 * i] |
+      (out[4 * i + 1] << 8) |
+      (out[4 * i + 2] << 16) |
+      (out[4 * i + 3] << 24)) >>>
+    0;
+  const status = dword(0);
+  const caps: number[] = [];
+  for (let i = 1; i < n; i++) caps.push(dword(i));
+  return {
+    failed: (status & 2) !== 0,
+    unknownUuid: (status & 4) !== 0,
+    unknownRevision: (status & 8) !== 0,
+    masked: (status & 0x10) !== 0,
+    capabilities: caps,
+  };
 }
 
 /**

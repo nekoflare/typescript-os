@@ -141,8 +141,8 @@ export type {
   ThermalZone,
   WakeInfo,
 } from "./devices.js";
-export { deviceData, dsm, dsmSupported, uuid } from "./properties.js";
-export type { DeviceData, PropertyValue } from "./properties.js";
+export { deviceData, dsm, dsmSupported, osc, uuid } from "./properties.js";
+export type { DeviceData, OscResult, PropertyValue } from "./properties.js";
 export { spaceName } from "./regions.js";
 export {
   UART_CTS,

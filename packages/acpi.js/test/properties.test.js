@@ -7,6 +7,7 @@ import {
   deviceData,
   dsm,
   dsmSupported,
+  osc,
   u64ToNumber,
   uuid,
 } from "../dist/index.js";
@@ -14,6 +15,7 @@ import {
   arg,
   buf,
   device,
+  elsee,
   iff,
   int,
   loadedWith,
@@ -139,4 +141,63 @@ test("dsm calls _DSM, and dsmSupported reads its function 0", () => {
     ),
     0x20,
   );
+});
+
+// Device (PCI0) {
+//   Method (_OSC, 4) {
+//     CreateDWordField (Arg3, 0, CDW1)
+//     If (Arg0 == ToUUID (PCIE)) {
+//       CreateDWordField (Arg3, 8, CDW3)
+//       If (CDW3 != (CDW3 & 0x15)) { CDW1 |= 0x10 }   // masked
+//       CDW3 &= 0x15
+//     } Else { CDW1 |= 4 }                           // unknown UUID
+//     Return (Arg3)
+//   }
+// }
+const PCIE = "33db4d5b-1ff7-401c-9657-7441c03dd766";
+test("osc asks _OSC for capabilities and reads what it grants", () => {
+  const AND = 0x7b;
+  const OR = 0x7d;
+  const LEQUAL = 0x93;
+  const LNOT = 0x92;
+  const CREATE_DWORD_FIELD = 0x8a;
+  const { aml } = loadedWith([
+    ...device("PCI0", [
+      ...method("_OSC", 4, [
+        ...op(CREATE_DWORD_FIELD, arg(3), int(0), path("CDW1")),
+        ...iff(op(LEQUAL, arg(0), buf([...uuid(PCIE)])), [
+          ...op(CREATE_DWORD_FIELD, arg(3), int(8), path("CDW3")),
+          ...iff(
+            op(
+              LNOT,
+              op(LEQUAL, path("CDW3"), op(AND, path("CDW3"), int(0x15), [0])),
+            ),
+            op(OR, path("CDW1"), int(0x10), path("CDW1")),
+          ),
+          ...op(AND, path("CDW3"), int(0x15), path("CDW3")),
+        ]),
+        ...elsee(op(OR, path("CDW1"), int(4), path("CDW1"))),
+        ...ret(arg(3)),
+      ]),
+    ]),
+    ...device("PCI1", []),
+  ]);
+  const pci0 = aml.find("\\PCI0");
+  assert.deepEqual(osc(aml, pci0, PCIE, 1, [0x1f, 0x1d], true), {
+    failed: false,
+    unknownUuid: false,
+    unknownRevision: false,
+    masked: true,
+    capabilities: [0x1f, 0x15],
+  });
+  assert.deepEqual(osc(aml, pci0, PCIE, 1, [0x1f, 0x11]), {
+    failed: false,
+    unknownUuid: false,
+    unknownRevision: false,
+    masked: false,
+    capabilities: [0x1f, 0x11],
+  });
+  const other = osc(aml, pci0, "00000000-0000-0000-0000-000000000000", 1, [1]);
+  assert.equal(other.unknownUuid, true);
+  assert.equal(osc(aml, aml.find("\\PCI1"), PCIE, 1, [0x1f, 0x1d]), null);
 });
