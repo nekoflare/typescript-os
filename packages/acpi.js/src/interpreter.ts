@@ -1630,6 +1630,49 @@ export class Interpreter {
       }
       case Op.SizeOf:
         return `(ops++, it.jSizeOf(${this.cSuperName()}))`;
+      case Op.Concatenate: {
+        const a = this.cTerm();
+        const b = this.cTerm();
+        const [x, t] = [g.temp(), g.temp()];
+        return `(ops++, ${x} = it.derefIfRef(${a}), ${t} = it.concatOf(${x}, it.derefIfRef(${b})), ${this.cStoreTo(t)}, ${t})`;
+      }
+      case Op.Mid: {
+        const a = this.cTerm();
+        const b = this.cTerm();
+        const c = this.cTerm();
+        const [x, y, t] = [g.temp(), g.temp(), g.temp()];
+        return `(ops++, ${x} = ${a}, ${y} = U.num(it.int(${b})), ${t} = it.midOf(${x}, ${y}, U.num(it.int(${c}))), ${this.cStoreTo(t)}, ${t})`;
+      }
+      case Op.ToString: {
+        const a = this.cTerm();
+        const b = this.cTerm();
+        const [x, t] = [g.temp(), g.temp()];
+        return `(ops++, ${x} = it.toBuffer(${a}), ${t} = it.toStringOf(${x}, it.int(${b})), ${this.cStoreTo(t)}, ${t})`;
+      }
+      case Op.Match: {
+        const p = this.cTerm();
+        const op1 = this.byte();
+        const v1 = this.cTerm();
+        const op2 = this.byte();
+        const v2 = this.cTerm();
+        const s = this.cTerm();
+        const [x, y, z] = [g.temp(), g.temp(), g.temp()];
+        return `(ops++, ${x} = ${p}, ${y} = ${v1}, ${z} = ${v2}, it.matchOf(${x}, ${op1}, ${y}, ${op2}, ${z}, U.num(it.int(${s}))))`;
+      }
+      case Op.ExtOpPrefix:
+        if (this.code[this.pc] === ExtOp.CondRefOf) {
+          this.pc++;
+          const x = g.temp();
+          let ref: string;
+          if (isNameLead(this.code[this.pc])) {
+            ref = `it.jCondRefName(${this.pc})`;
+            this.skipName();
+          } else {
+            ref = `it.condRef(${this.cSuperName()})`;
+          }
+          return `(ops++, ${x} = ${ref}, it.condRefOf(${x}, ${this.cSuperName(true)}))`;
+        }
+        break;
       case Op.ToInteger: {
         const a = this.cTerm();
         const t = g.temp();
@@ -2074,7 +2117,25 @@ export class Interpreter {
     const r = this.enter(at, this.args, top, argc);
     return r.type === UNINIT ? this.integer(U.ZERO) : r;
   }
-  /** storeTo() into a local or argument (Local0-7 are 0-7, Arg0-6 8-14). @internal */
+  /** A reference to what `t` is, if it's there (CondRefOf's): null if not. @internal */
+  condRef(t: Ref | null): Ref | null {
+    if (t === null || (t.slot !== null && t.slot.obj.type === UNINIT)) {
+      return null;
+    }
+    return refOf(t);
+  }
+  /** CondRefOf's result, `ref` stored to `target` if it's there. @internal */
+  condRefOf(ref: Ref | null, target: Ref | null): Obj {
+    if (ref === null) return this.bool(false);
+    this.store(target, ref);
+    return this.bool(true);
+  }
+  /** A reference to the object the name at `at` names, as CondRefOf finds it (null if there's none). @internal */
+  jCondRefName(at: number): Ref | null {
+    this.pc = at;
+    const node = this.findName();
+    return node === null ? null : namedRef(node);
+  }
   /** DerefOf (v). @internal */
   jDerefOf(v: Obj): Obj {
     return this.derefOf(v);
@@ -2118,6 +2179,7 @@ export class Interpreter {
   jToInteger(v: Obj): U64 {
     return this.toInteger(v, true);
   }
+  /** storeTo() into a local or argument (Local0-7 are 0-7, Arg0-6 8-14). @internal */
   jSetLocal(f: Frame, i: number, v: Obj): void {
     const slot = i < 8 ? f.local(i) : f.arg(i - 8);
     if (v.type === INTEGER) {
@@ -2512,15 +2574,7 @@ export class Interpreter {
       }
       case Op.ToString: {
         const src = this.toBuffer(this.term());
-        const lim = this.int(this.term());
-        let n = src.length;
-        if (!U.eq(lim, this.ones()) && U.num(lim) < n) n = U.num(lim);
-        let s = "";
-        for (let i = 0; i < n && src[i] !== 0; i++) {
-          s += String.fromCharCode(src[i]);
-        }
-        const r = new Str(s);
-        r.fresh = true;
+        const r = this.toStringOf(src, this.int(this.term()));
         this.storeTo(r);
         return r;
       }
@@ -2550,21 +2604,14 @@ export class Interpreter {
         return UNINITIALIZED;
       case ExtOp.CondRefOf: {
         // CondRefOf (name, target): the reference if the name exists.
-        let ref: Ref | null = null;
-        const b = this.code[this.pc];
-        if (isNameLead(b)) {
+        let ref: Ref | null;
+        if (isNameLead(this.code[this.pc])) {
           const node = this.findName();
-          if (node !== null) ref = namedRef(node);
+          ref = node === null ? null : namedRef(node);
         } else {
-          const t = this.superName();
-          if (t !== null && !(t.slot !== null && t.slot.obj.type === UNINIT)) {
-            ref = refOf(t);
-          }
+          ref = this.condRef(this.superName());
         }
-        const target = this.target();
-        if (ref === null) return this.bool(false);
-        this.store(target, ref);
-        return this.bool(true);
+        return this.condRefOf(ref, this.target());
       }
       case ExtOp.CreateField: {
         const buf = this.term();
@@ -3236,7 +3283,18 @@ export class Interpreter {
     const v1 = this.term();
     const op2 = this.byte();
     const v2 = this.term();
-    const start = U.num(this.int(this.term()));
+    return this.matchOf(p, op1, v1, op2, v2, U.num(this.int(this.term())));
+  }
+
+  /** Match's result. @internal */
+  matchOf(
+    p: Obj,
+    op1: number,
+    v1: Obj,
+    op2: number,
+    v2: Obj,
+    start: number,
+  ): Obj {
     if (p.type !== PACKAGE) fail(`Match on a ${typeName(p.type)}`);
     const test = (op: number, item: Obj, v: Obj): boolean => {
       if (op === MatchOp.True) return true;
@@ -3275,7 +3333,13 @@ export class Interpreter {
   private mid(): Obj {
     const src = this.term();
     const at = U.num(this.int(this.term()));
-    const len = U.num(this.int(this.term()));
+    const r = this.midOf(src, at, U.num(this.int(this.term())));
+    this.storeTo(r);
+    return r;
+  }
+
+  /** Mid's result. @internal */
+  midOf(src: Obj, at: number, len: number): Obj {
     let r: Obj;
     if (src.type === STRING) {
       const s = src.s;
@@ -3289,7 +3353,6 @@ export class Interpreter {
       );
     }
     r.fresh = true;
-    this.storeTo(r);
     return r;
   }
 
@@ -3366,7 +3429,26 @@ export class Interpreter {
 
   private concat(): Obj {
     const a = this.derefIfRef(this.term());
-    const b = this.derefIfRef(this.term());
+    const r = this.concatOf(a, this.derefIfRef(this.term()));
+    this.storeTo(r);
+    return r;
+  }
+
+  /** ToString's result: `src`'s bytes up to `lim` or a zero. @internal */
+  toStringOf(src: Uint8Array, lim: U64): Obj {
+    let n = src.length;
+    if (!U.eq(lim, this.ones()) && U.num(lim) < n) n = U.num(lim);
+    let s = "";
+    for (let i = 0; i < n && src[i] !== 0; i++) {
+      s += String.fromCharCode(src[i]);
+    }
+    const r = new Str(s);
+    r.fresh = true;
+    return r;
+  }
+
+  /** Concatenate's result, of its operands read. @internal */
+  concatOf(a: Obj, b: Obj): Obj {
     // As uACPI (and NT) does: an Integer and what follows it as a Buffer of
     // both; a String and an Integer in hex (lower case, no zeros in front),
     // or a Buffer as ToHexString writes it.
@@ -3404,7 +3486,6 @@ export class Interpreter {
       r = new Str(ta + tb);
     }
     r.fresh = true;
-    this.storeTo(r);
     return r;
   }
 
