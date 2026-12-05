@@ -140,6 +140,28 @@ const MAX_REFERENCE_CHAIN = 65536;
 /** A parsed NameString: `\`, some `^`, then name segments, by segKey(). */
 type Name = { root: boolean; up: number; keys: number[] };
 
+/** Character codes for latin1(), reused. */
+const chars: number[] = [];
+
+/** Bytes from..end of `c` as a string, a character each. */
+function latin1(c: Uint8Array, from: number, end: number): string {
+  let s = "";
+  // V8 makes strings shorter than 13 flat. Longer ones built by += are a
+  // chain of a node per character, which stays as long as the string.
+  if (end - from < 13) {
+    for (let i = from; i < end; i++) s += String.fromCharCode(c[i]);
+    return s;
+  }
+  // fromCharCode takes its arguments on the stack: a chunk at a time.
+  for (let i = from; i < end;) {
+    const to = Math.min(end, i + 4096);
+    chars.length = 0;
+    for (; i < to; i++) chars.push(c[i]);
+    s += String.fromCharCode.apply(null, chars);
+  }
+  return s;
+}
+
 function nameText(n: Name): string {
   let s = n.root ? "\\" : "";
   for (let i = 0; i < n.up; i++) s += "^";
@@ -1198,11 +1220,16 @@ export class Interpreter {
             return known;
           }
         }
-        let s = "";
-        for (let b = this.byte(); b !== 0; b = this.byte()) {
-          s += String.fromCharCode(b);
+        // Its end found first, so it's made flat (see latin1). By a loop:
+        // Uint8Array's indexOf made loading real machines 4% slower.
+        const c = this.code;
+        let end = at;
+        while (c[end] !== 0) {
+          if (end >= c.length) fail("ran off the end of the table");
+          end++;
         }
-        const str = new Str(s);
+        this.pc = end + 1;
+        const str = new Str(latin1(c, at, end));
         if (inMethod) {
           str.literal = true;
           this.literals.set(at, str);
