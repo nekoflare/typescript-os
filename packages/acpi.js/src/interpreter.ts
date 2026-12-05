@@ -1841,28 +1841,37 @@ export class Interpreter {
     const end = this.pkgEnd();
     const count = variable ? U.num(this.int(this.term())) : this.byte();
     checkSize(count, "a Package");
-    const items: Obj[] = [];
+    // A Package's count is a byte: its array is made that long, and kept
+    // as it is unless there are more elements than it says. A VarPackage's
+    // can be as long as a Package can (MAX_SIZE): its elements are pushed,
+    // and copied into an array of their length (a pushed one has room for
+    // 17 at least, which a package kept in the namespace would keep).
+    const items: Obj[] = variable ? [] : new Array<Obj>(count);
+    let n = 0;
     while (this.pc < end) {
+      let v: Obj;
       if (isNameLead(this.code[this.pc])) {
         // A name: a reference to it (or the name itself, if it isn't there yet).
-        const n = this.name();
-        const node = this.lookup(this.frame.scope, n);
-        if (node !== null) {
-          items.push(namedRef(node));
-        } else {
-          const s = new Str(nameText(n));
+        const name = this.name();
+        const node = this.lookup(this.frame.scope, name);
+        if (node !== null) v = namedRef(node);
+        else {
+          const s = new Str(nameText(name));
           s.scope = this.frame.scope;
-          items.push(s);
+          v = s;
         }
       } else {
-        items.push(own(this.term()));
+        v = own(this.term());
       }
+      if (n < items.length) items[n] = v;
+      else {
+        items.push(v);
+      }
+      n++;
     }
-    while (items.length < count) items.push(UNINITIALIZED);
+    for (; n < count; n++) items[n] = UNINITIALIZED;
     this.pc = end;
-    // Copied: an array that grew by push has room for 17 at least, which
-    // a package kept in the namespace would keep for good.
-    const p = new Package(items.slice());
+    const p = new Package(!variable && n === count ? items : items.slice());
     p.fresh = true;
     return p;
   }
