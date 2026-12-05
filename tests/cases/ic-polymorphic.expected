@@ -1,0 +1,12 @@
+634,600,2,300,34,4,30 add,mul,num,num,add,num,mul undefined,undefined,undefined,undefined,undefined,undefined,undefined
+634,600,2,300,34,4,30 add,mul,num,num,add,num,mul undefined,undefined,undefined,undefined,undefined,undefined,undefined
+634,600,2,300,34,4,30 add,mul,num,num,add,num,mul undefined,undefined,undefined,undefined,undefined,undefined,undefined
+2,-1,2,300,3,4,-1
+TypeError
+-295,-298,2,300,3,4,-1
+-97,-100,200,300,3,4,-1 add,mul,num,num,add,num,mul
+add,mul,NUM,NUM,add,NUM,mul
+undefined,undefined,now something,now something,undefined,now something,undefined
+3,2,4,5,9
+3,2,4,5,9
+596946

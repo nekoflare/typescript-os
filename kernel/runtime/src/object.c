@@ -643,7 +643,11 @@ static JSOS_AGENT struct {
   int64_t slot;
 } lookups[LOOKUPS];
 
-void jsos_shape_lookups_clear(void) { __builtin_memset(lookups, 0, sizeof lookups); }
+static void stubs_clear(void);  // the stub cache's (jsos_get_ic)
+void jsos_shape_lookups_clear(void) {
+  __builtin_memset(lookups, 0, sizeof lookups);
+  stubs_clear();
+}
 
 static int64_t shape_find(jsval s, jsval key) {
   uint64_t n = sh(s)[SH_COUNT];
@@ -1195,30 +1199,99 @@ static __attribute__((noinline)) jsval get_ic_fill(jsval o, jsval key, jsval *ic
 // property of the prototype that it remembered and compiled code doesn't
 // read itself (a getter's, a typed array's length, a missing one), or
 // looked up.
-jsval jsos_get_ic(jsval o, jsval key, jsval *ic) {
-  if (js_is_object(o) && slots(o)[OBJ_SHAPE] == ic[JSOS_IC_PSHAPE]) {
-    jsval p = slots(o)[OBJ_PROTO];
-    if (p == ic[JSOS_IC_PROTO] && slots(p)[OBJ_SHAPE] == ic[JSOS_IC_PROTO_SHAPE]) {
-      if (ic[JSOS_IC_PSLOT] == JSOS_IC_TA_LENGTH) {
-        if (class_of(o) == JSOS_CLASS_TYPEDARRAY && typed_length_intact(slots(p)[OBJ_PROTO]))
-          return js_from_double((double)slots(o)[OBJ_LENGTH]);
-      } else if (ic[JSOS_IC_PSLOT] != JSOS_IC_MISSING) {
-        if (!(ic[JSOS_IC_PSLOT] & JSOS_IC_GETTER)) return props(p)[ic[JSOS_IC_PSLOT]];
-        jsval g = slots(props(p)[ic[JSOS_IC_PSLOT] & ~JSOS_IC_GETTER])[ACC_GET];
-        if (js_is_nullish(g)) return JS_UNDEFINED;
-        // A compiled getter (natives have no source) checks the stack
-        // itself; natives and a class constructor (which throws) go the
-        // long way.
-        if (js_is_function(g)) {
-          const jsos_fn_desc *d = jsos_fn_desc_of(g);
-          if (d->source && !(d->flags & JSOS_FN_CLASS)) return d->call(g, o, 0, 0);
-        }
-        return jsos_call(g, o, 0, 0);
+// o.key by the cache's words, when they're for o: 1, and the value in *v.
+static inline int cached_get(jsval o, const jsval *ic, jsval *v) {
+  if (!js_is_object(o)) return 0;
+  jsval shape = slots(o)[OBJ_SHAPE];
+  if (shape == ic[JSOS_IC_SHAPE]) {
+    *v = props(o)[ic[JSOS_IC_SLOT]];
+    return 1;
+  }
+  if (shape != ic[JSOS_IC_PSHAPE]) return 0;
+  jsval p = slots(o)[OBJ_PROTO];
+  if (p != ic[JSOS_IC_PROTO] || slots(p)[OBJ_SHAPE] != ic[JSOS_IC_PROTO_SHAPE]) return 0;
+  if (ic[JSOS_IC_PSLOT] == JSOS_IC_TA_LENGTH) {
+    if (class_of(o) == JSOS_CLASS_TYPEDARRAY && typed_length_intact(slots(p)[OBJ_PROTO])) {
+      *v = js_from_double((double)slots(o)[OBJ_LENGTH]);
+      return 1;
+    }
+  } else if (ic[JSOS_IC_PSLOT] != JSOS_IC_MISSING) {
+    if (!(ic[JSOS_IC_PSLOT] & JSOS_IC_GETTER)) {
+      *v = props(p)[ic[JSOS_IC_PSLOT]];
+      return 1;
+    }
+    jsval g = slots(props(p)[ic[JSOS_IC_PSLOT] & ~JSOS_IC_GETTER])[ACC_GET];
+    if (js_is_nullish(g)) {
+      *v = JS_UNDEFINED;
+      return 1;
+    }
+    // A compiled getter (natives have no source) checks the stack
+    // itself; natives and a class constructor (which throws) go the
+    // long way.
+    if (js_is_function(g)) {
+      const jsos_fn_desc *d = jsos_fn_desc_of(g);
+      if (d->source && !(d->flags & JSOS_FN_CLASS)) {
+        *v = d->call(g, o, 0, 0);
+        return 1;
       }
-      if (slots(p)[OBJ_PROTO] == JS_NULL) return JS_UNDEFINED;
+    }
+    *v = jsos_call(g, o, 0, 0);
+    return 1;
+  }
+  if (slots(p)[OBJ_PROTO] == JS_NULL) {
+    *v = JS_UNDEFINED;
+    return 1;
+  }
+  return 0;
+}
+
+// A second chance for a cache that missed, as V8's megamorphic stub cache
+// is: what caches were filled with, by the receiver's shape and prototype
+// (a shape doesn't say which: instances of two classes that add the same
+// properties share one) and the key. A site that sees receivers of a few
+// kinds (`node.eval()` over a tree of classes) misses its cache of one each
+// time the kind changes, and get_ic_fill's lookups along the chain are
+// what that cost. Each collection empties it (jsos_shape_lookups_clear),
+// as it does `lookups`, so what it holds lives no longer for it.
+#define STUBS 512
+typedef struct {
+  jsval shape, proto, key;
+  jsval ic[6];
+} stub;
+static JSOS_AGENT stub stubs[STUBS];
+static void stubs_clear(void) { __builtin_memset(stubs, 0, sizeof stubs); }
+
+static inline stub *stub_for(jsval shape, jsval proto, jsval key) {
+  uint64_t h = (shape >> 4) ^ ((proto >> 4) * 0xC2B2AE3D27D4EB4Full) ^ ((key >> 4) * 0x9E3779B97F4A7C15ull);
+  return &stubs[(h ^ (h >> 32)) & (STUBS - 1)];
+}
+
+jsval jsos_get_ic(jsval o, jsval key, jsval *ic) {
+  jsval v;
+  if (cached_get(o, ic, &v)) return v;
+  if (js_is_object(o)) {
+    stub *s = stub_for(slots(o)[OBJ_SHAPE], slots(o)[OBJ_PROTO], key);
+    if (s->shape == slots(o)[OBJ_SHAPE] && s->proto == slots(o)[OBJ_PROTO] && s->key == key) {
+      __builtin_memcpy(ic, s->ic, sizeof s->ic);
+      ic_written(ic);
+      if (cached_get(o, ic, &v)) return v;
     }
   }
-  return get_ic_fill(o, key, ic);
+  v = get_ic_fill(o, key, ic);
+  // (A getter may have run, and changed o's shape: what the cache was
+  // filled for is what's kept.)
+  if (js_is_object(o)) {
+    jsval shape = slots(o)[OBJ_SHAPE];
+    if (ic[JSOS_IC_SHAPE] == shape || ic[JSOS_IC_PSHAPE] == shape) {
+      jsval proto = slots(o)[OBJ_PROTO];
+      stub *s = stub_for(shape, proto, key);
+      s->shape = shape;
+      s->proto = proto;
+      s->key = key;
+      __builtin_memcpy(s->ic, ic, sizeof s->ic);
+    }
+  }
+  return v;
 }
 
 // jsos_callee_code(f), remembered in a method call's cache (compiled.h,
