@@ -1,8 +1,10 @@
 // The standard objects of devices that every OS reads the same way (ACPI
 // 6.5): a PCI bridge's interrupt routing (_PRT), how a device wakes the
 // system (_PRW), a battery's information and status (_BIX or _BIF, _BST),
-// a thermal zone's temperatures (_TMP and its trip points), and devices'
-// power states (_PSx, and the power resources _PRx lists).
+// a thermal zone's temperatures (_TMP and its trip points), devices'
+// power states (_PSx, and the power resources _PRx lists), processors'
+// performance and idle states (_PSS, _PPC, _PCT, _CST), an AC adapter's
+// _PSR and a lid's _LID.
 import { evaluateNode } from "./namespace.js";
 import {
   BUFFER,
@@ -390,4 +392,150 @@ export class DevicePower {
     const m = r.child(on ? "_ON_" : "_OFF");
     return m === undefined || evaluateNode(this.aml, m) !== null;
   }
+}
+
+/** A Generic Register descriptor's register (a GAS). */
+export type Register = {
+  /** Its address space (SPACE_IO, SPACE_MEMORY, SPACE_FFIXEDHW, ...). */
+  space: number;
+  bitWidth: number;
+  bitOffset: number;
+  /** 0: undefined (legacy), 1-4: byte, word, dword, qword. */
+  accessSize: number;
+  /** Exact below 2^53. */
+  address: number;
+};
+
+/**
+ * The register a Buffer's first descriptor (a Generic Register, as _CST
+ * and _PCT give them) describes, or null if it isn't one.
+ */
+function registerOf(o: Obj | undefined): Register | null {
+  if (o === undefined || o.type !== BUFFER) return null;
+  const b = o.data;
+  if (b.length < 15 || b[0] !== 0x82 || (b[1] | (b[2] << 8)) < 12) return null;
+  let lo = 0;
+  let hi = 0;
+  for (let i = 0; i < 4; i++) {
+    lo += b[7 + i] * 2 ** (8 * i);
+    hi += b[11 + i] * 2 ** (8 * i);
+  }
+  return {
+    space: b[3],
+    bitWidth: b[4],
+    bitOffset: b[5],
+    accessSize: b[6],
+    address: hi * 2 ** 32 + lo,
+  };
+}
+
+/** One of a processor's performance states (_PSS). */
+export type PerformanceState = {
+  /** MHz. */
+  frequency: number;
+  /** mW. */
+  power: number;
+  /** µs: the transition's, and how long bus masters are kept off then. */
+  latency: number;
+  busMasterLatency: number;
+  /** What's written to _PCT's control register to go to it, and read from its status register there. */
+  control: number;
+  status: number;
+};
+
+/** A processor's performance control (_PSS, _PPC, _PCT). */
+export type Performance = {
+  /** Fastest first. */
+  states: PerformanceState[];
+  /** _PPC: the fastest of them the platform lets it use now (an index; 0 if there's no _PPC). */
+  limit: number;
+  /** _PCT's control and status registers, or null (no _PCT, or not a register). */
+  control: Register | null;
+  status: Register | null;
+};
+
+/**
+ * A processor's (a Processor or an ACPI0007 device's) performance states:
+ * null if it has no _PSS, or it failed or has none. Entries that aren't
+ * six Integers are left out.
+ */
+export function performance(aml: Interpreter, cpu: Node): Performance | null {
+  const pss = child(aml, cpu, "_PSS");
+  if (pss === null || pss.type !== PACKAGE) return null;
+  const states: PerformanceState[] = [];
+  for (const e of pss.items) {
+    if (e.type !== PACKAGE || e.items.length < 6) continue;
+    const x = e.items.slice(0, 6).map(intOf);
+    if (x.some((n) => n === null)) continue;
+    const [frequency, power, latency, busMasterLatency, control, status] =
+      x as number[];
+    states.push({
+      frequency,
+      power,
+      latency,
+      busMasterLatency,
+      control,
+      status,
+    });
+  }
+  if (states.length === 0) return null;
+  const ppc = intOf(child(aml, cpu, "_PPC")) ?? 0;
+  const pct = child(aml, cpu, "_PCT");
+  const regs = pct !== null && pct.type === PACKAGE ? pct.items : [];
+  return {
+    states,
+    limit: Math.min(ppc, states.length - 1),
+    control: registerOf(regs[0]),
+    status: registerOf(regs[1]),
+  };
+}
+
+/** One of a processor's idle states (_CST). */
+export type IdleState = {
+  /** How it's entered: an I/O port read, or FFixedHW (MWAIT's hint, on x86), ... */
+  register: Register;
+  /** 1-3: C1 to C3. */
+  type: number;
+  /** µs to come out of it. */
+  latency: number;
+  /** mW in it. */
+  power: number;
+};
+
+/**
+ * A processor's idle states (_CST), shallowest first as they're listed:
+ * null if it has no _CST, or it failed. Entries that aren't a register
+ * and three Integers (type 1-3) are left out.
+ */
+export function idleStates(aml: Interpreter, cpu: Node): IdleState[] | null {
+  const cst = child(aml, cpu, "_CST");
+  if (cst === null || cst.type !== PACKAGE) return null;
+  const out: IdleState[] = [];
+  // The count, then the states.
+  for (const e of cst.items.slice(1)) {
+    if (e.type !== PACKAGE || e.items.length < 4) continue;
+    const register = registerOf(e.items[0]);
+    const type = intOf(e.items[1]);
+    const latency = intOf(e.items[2]);
+    const power = intOf(e.items[3]);
+    if (register === null || type === null || type < 1 || type > 3) continue;
+    if (latency === null || power === null) continue;
+    out.push({ register, type, latency, power });
+  }
+  return out;
+}
+
+/** An AC adapter's _PSR: whether it's online; null if there's none, or it failed. */
+export function powerSourceOnline(
+  aml: Interpreter,
+  adapter: Node,
+): boolean | null {
+  const n = intOf(child(aml, adapter, "_PSR"));
+  return n === null ? null : n !== 0;
+}
+
+/** A lid's _LID: whether it's open; null if there's none, or it failed. */
+export function lidOpen(aml: Interpreter, lid: Node): boolean | null {
+  const n = intOf(child(aml, lid, "_LID"));
+  return n === null ? null : n !== 0;
 }

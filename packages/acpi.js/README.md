@@ -160,6 +160,12 @@ cold?)` runs `_PSx` and keeps the power resources `_PRx` lists on while
   any device needs them, in Linux's order (resources on before `_PS0`;
   `_PS1`-`_PS3` before those only the old state needed go off); D3 is
   D3hot unless `cold`.
+- `performance(aml, cpu)`: a processor's performance states (`_PSS`),
+  the fastest it may use now (`_PPC`) and its control and status
+  registers (`_PCT`); `idleStates(aml, cpu)`: its C-states (`_CST`), each
+  with the register that enters it, its latency and its power.
+- `powerSourceOnline(aml, node)`: an AC adapter's `_PSR`;
+  `lidOpen(aml, node)`: a lid's `_LID`.
 - `thermalZone(aml, node)`: a thermal zone's temperature and trip points
   (`_CRT`, `_HOT`, `_PSV`, `_ACx`), in degrees Celsius.
 - `deviceData(aml, node)`: a device's `_DSD`: its device properties by

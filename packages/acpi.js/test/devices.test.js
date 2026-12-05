@@ -1,11 +1,16 @@
 // The standard objects devices.ts reads (_PRT, _PRW, _BIX/_BIF, _BST, a
-// thermal zone's, _PSx and _PRx), against a DSDT assembled here.
+// thermal zone's, _PSx and _PRx, _PSS, _CST, _PSR, _LID), against a DSDT
+// assembled here.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   DevicePower,
   batteryInfo,
   batteryStatus,
+  idleStates,
+  lidOpen,
+  performance,
+  powerSourceOnline,
   prepareForSleep,
   routingTable,
   thermalZone,
@@ -15,6 +20,7 @@ import {
 } from "../dist/index.js";
 import {
   arg,
+  buf,
   device,
   int,
   loadedWith,
@@ -303,4 +309,140 @@ test("DevicePower turns shared power resources on and off as devices change stat
   assert.equal(p.state(b), 3);
   assert.equal(p.state(aml.find("\\LOG_")), null);
   assert.throws(() => p.setState(a, 4), RangeError);
+});
+
+// ResourceTemplate () { Register (space, width, offset, address, access) }, as iasl lays it out.
+const register = (space, width, offset, address, access) => {
+  const a = [];
+  for (let i = 0; i < 8; i++)
+    a.push(Number((BigInt(address) >> BigInt(8 * i)) & 0xffn));
+  return buf([
+    0x82,
+    0x0c,
+    0x00,
+    space,
+    width,
+    offset,
+    access,
+    ...a,
+    0x79,
+    0x00,
+  ]);
+};
+
+test("performance reads _PSS, _PPC and _PCT; idleStates _CST", () => {
+  const FFH = 0x7f;
+  const IO = 0x01;
+  const { aml } = loadedWith([
+    ...device("CPU0", [
+      ...name("_HID", str("ACPI0007")),
+      ...name(
+        "_PSS",
+        pkgOf(
+          pkgOf(
+            int(3000),
+            int(35000),
+            int(10),
+            int(10),
+            int(0x1e00),
+            int(0x1e00),
+          ),
+          pkgOf(
+            int(2000),
+            int(20000),
+            int(10),
+            int(10),
+            int(0x1400),
+            int(0x1400),
+          ),
+          pkgOf(int(1), int(2)), // not one: left out
+          pkgOf(
+            int(800),
+            int(8000),
+            int(10),
+            int(10),
+            int(0x0800),
+            int(0x0800),
+          ),
+        ),
+      ),
+      ...method("_PPC", 0, ret(int(1))),
+      ...name(
+        "_PCT",
+        pkgOf(register(FFH, 0, 0, 0, 0), register(FFH, 0, 0, 0, 0)),
+      ),
+      ...name(
+        "_CST",
+        pkgOf(
+          int(3),
+          pkgOf(register(FFH, 1, 2, 0x00, 1), int(1), int(1), int(1000)),
+          pkgOf(register(IO, 8, 0, 0x1814, 0), int(2), int(150), int(500)),
+          pkgOf(register(IO, 8, 0, 0x1815, 0), int(4), int(1), int(1)), // no C4: left out
+          pkgOf(
+            register(FFH, 1, 2, 0x100000060, 3),
+            int(3),
+            int(500),
+            int(100),
+          ),
+        ),
+      ),
+    ]),
+    ...device("ADP0", [...method("_PSR", 0, ret(int(1)))]),
+    ...device("LID0", [...name("_LID", int(0))]),
+  ]);
+  const cpu = aml.find("\\CPU0");
+  const p = performance(aml, cpu);
+  assert.deepEqual(
+    p.states.map((s) => [s.frequency, s.power, s.control]),
+    [
+      [3000, 35000, 0x1e00],
+      [2000, 20000, 0x1400],
+      [800, 8000, 0x0800],
+    ],
+  );
+  assert.equal(p.limit, 1);
+  assert.equal(p.control.space, FFH);
+  assert.deepEqual(idleStates(aml, cpu), [
+    {
+      register: {
+        space: FFH,
+        bitWidth: 1,
+        bitOffset: 2,
+        accessSize: 1,
+        address: 0,
+      },
+      type: 1,
+      latency: 1,
+      power: 1000,
+    },
+    {
+      register: {
+        space: IO,
+        bitWidth: 8,
+        bitOffset: 0,
+        accessSize: 0,
+        address: 0x1814,
+      },
+      type: 2,
+      latency: 150,
+      power: 500,
+    },
+    {
+      register: {
+        space: FFH,
+        bitWidth: 1,
+        bitOffset: 2,
+        accessSize: 3,
+        address: 0x100000060,
+      },
+      type: 3,
+      latency: 500,
+      power: 100,
+    },
+  ]);
+  assert.equal(performance(aml, aml.find("\\ADP0")), null);
+  assert.equal(idleStates(aml, aml.find("\\ADP0")), null);
+  assert.equal(powerSourceOnline(aml, aml.find("\\ADP0")), true);
+  assert.equal(lidOpen(aml, aml.find("\\LID0")), false);
+  assert.equal(lidOpen(aml, aml.find("\\ADP0")), null);
 });
