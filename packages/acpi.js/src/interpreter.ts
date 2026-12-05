@@ -2337,6 +2337,7 @@ export class Interpreter {
       return x === y ? 0 : x < y ? -1 : 1;
     }
     if (a.type === BUFFER) {
+      if (b.type === BUFFER) return Buffer.compare(a, b);
       const x = a.data;
       const y = this.toBuffer(b);
       for (let i = 0; i < x.length && i < y.length; i++) {

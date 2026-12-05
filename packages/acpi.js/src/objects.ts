@@ -152,6 +152,30 @@ export class Buffer {
     return new Buffer(this.data.slice());
   }
 
+  /**
+   * -1, 0 or 1 as `a`'s bytes come before `b`'s, are the same, or after,
+   * a shorter one first where one starts the other. A pending one's are
+   * read where they are, not copied: a method's ToUUID is a Buffer
+   * that's compared once, each time it's called. @internal
+   */
+  static compare(a: Buffer, b: Buffer): number {
+    const pa = a.bytes === null ? a.pending! : null;
+    const pb = b.bytes === null ? b.pending! : null;
+    const x = pa === null ? a.bytes! : pa.code;
+    const y = pb === null ? b.bytes! : pb.code;
+    const i0 = pa === null ? 0 : pa.at;
+    const j0 = pb === null ? 0 : pb.at;
+    const m = pa === null ? x.length : pa.length;
+    const n = pb === null ? y.length : pb.length;
+    const k = m < n ? m : n;
+    for (let i = 0; i < k; i++) {
+      const u = x[i0 + i];
+      const v = y[j0 + i];
+      if (u !== v) return u < v ? -1 : 1;
+    }
+    return m === n ? 0 : m < n ? -1 : 1;
+  }
+
   private copied(): Uint8Array {
     const p = this.pending!;
     const d = p.code.slice(p.at, p.at + p.length);

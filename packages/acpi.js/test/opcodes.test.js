@@ -345,6 +345,19 @@ test("comparisons convert the second operand to the first's type", () => {
   // same as far as it goes is less.
   assert.equal(eq(buf([1, 0, 0, 0, 0, 0, 0, 0]), int(1)), ONES);
   assert.equal(returns(op(LLess, buf([1, 0]), int(1))), ONES);
+  // Buffers byte by byte, whether their bytes are still the table's (a
+  // literal's) or their own (an operator's result).
+  const less = (a, b) => returns(op(LLess, a, b));
+  const own = (bytes) =>
+    op(Concatenate, buf(bytes.slice(0, 1)), buf(bytes.slice(1)), NONE);
+  assert.equal(eq(buf([1, 2, 3]), buf([1, 2, 3])), ONES);
+  assert.equal(eq(buf([1, 2, 3]), own([1, 2, 3])), ONES);
+  assert.equal(eq(own([1, 2, 3]), buf([1, 2, 4])), 0n);
+  assert.equal(less(buf([1, 2, 3]), own([1, 3, 0])), ONES);
+  assert.equal(less(own([1, 3, 0]), buf([1, 2, 3])), 0n);
+  assert.equal(less(buf([1, 2]), buf([1, 2, 0])), ONES);
+  assert.equal(less(buf([1, 2, 0]), buf([1, 2])), 0n);
+  assert.equal(eq(buf([1, 2]), buf([1, 2, 0])), 0n);
   assert.match(
     failure(ret(op(LEqual, pkgOf(), int(1)))),
     /comparing a Package/,
