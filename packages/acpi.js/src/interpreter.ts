@@ -1979,6 +1979,14 @@ export class Interpreter {
     let bit = 0;
     // Each element's name, in turn.
     const unit: Name = { root: false, up: 0, keys: [0] };
+    // One layout for all the elements: a field unit copies what it's given.
+    const layout: { -readonly [K in keyof FieldLayout]: FieldLayout[K] } = {
+      bitOffset: 0,
+      bitLength: 0,
+      access: 0,
+      lock: false,
+      update: 0,
+    };
     while (this.pc < end) {
       const b = this.code[this.pc];
       if (b === FieldElement.Reserved) {
@@ -2012,13 +2020,12 @@ export class Interpreter {
         if ((flags & 0x0f) > ACCESS_BUFFER) {
           fail(`${keyName(key)}'s access type ${flags & 0x0f}`);
         }
-        const f = make({
-          bitOffset: bit,
-          bitLength: bits,
-          access: flags & 0x0f,
-          lock: (flags & 0x10) !== 0,
-          update: (flags >>> 5) & 3,
-        });
+        layout.bitOffset = bit;
+        layout.bitLength = bits;
+        layout.access = flags & 0x0f;
+        layout.lock = (flags & 0x10) !== 0;
+        layout.update = (flags >>> 5) & 3;
+        const f = make(layout);
         // One Name for all the elements: declare() keeps none.
         unit.keys[0] = key;
         this.declare(unit, f);
