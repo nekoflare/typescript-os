@@ -742,6 +742,18 @@ class NodeMore {
  * What few nodes have is in an object of its own: a field is 8 bytes in
  * node's V8, and a table has thousands of nodes.
  */
+/**
+ * Changes of the namespace by a hash of the key of what changed (a node
+ * made, removed or made an alias): a name none of whose segments' counts
+ * has moved is found where it was. @internal
+ */
+export const NAME_CHANGES = new Uint32Array(1024);
+
+/** A key's place in NAME_CHANGES. @internal */
+export function changeSlot(key: number): number {
+  return Math.imul(key, 0x9e3779b1) >>> 22;
+}
+
 export class Node {
   obj: Obj = UNINITIALIZED;
   /** Its first child, and the parent's next after it. */
@@ -789,6 +801,7 @@ export class Node {
     return this.more === null ? null : this.more.aliasOf;
   }
   set aliasOf(n: Node | null) {
+    NAME_CHANGES[changeSlot(this.key)]++;
     if (n !== null || this.more !== null) this.extra().aliasOf = n;
   }
 
@@ -855,6 +868,7 @@ export class Node {
 
   /** add() by segKey() of the name; `name` is needed only for a key of -1. @internal */
   addByKey(key: number, name = ""): Node {
+    NAME_CHANGES[changeSlot(key)]++;
     const n = new Node(name, this, key);
     const more = this.more;
     if (more !== null && more.index !== null) {
@@ -889,6 +903,7 @@ export class Node {
     let prev: Node | null = null;
     for (let x = p.first; x !== null; prev = x, x = x.next) {
       if (x !== this) continue;
+      NAME_CHANGES[changeSlot(this.key)]++;
       if (prev === null) p.first = this.next;
       else {
         prev.next = this.next;

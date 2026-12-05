@@ -32,8 +32,10 @@ import {
   mockHost,
   name,
   opRegion,
+  int,
   path,
   pkg,
+  ret,
   scope,
   store,
   str,
@@ -305,4 +307,21 @@ test("jit: a method called often is compiled, and does what the interpreter does
   assert.equal(compiled.sum, interpreted.sum);
   assert.equal(compiled.sum, (1100 * 1101) / 2);
   assert.equal(compiled.ops, interpreted.ops);
+});
+
+test("jit: a compiled method finds a name made nearer than the one it found", () => {
+  const m = mockHost(false);
+  const aml = new Interpreter(m.host);
+  aml.jit = true;
+  aml.load(
+    table("DSDT", 2, [
+      ...name("VAL_", int(1)),
+      ...device("DEV_", [...method("GET_", 0, ret(path("VAL_")))]),
+    ]),
+  );
+  const get = () => u64ToNumber(evaluate(aml, "\\DEV_.GET_").v);
+  for (let i = 0; i < 1100; i++) assert.equal(get(), 1);
+  assert.equal(typeof aml.find("\\DEV_.GET_").obj.compiled, "function");
+  aml.load(table("SSDT", 2, [...scope("\\DEV_", [...name("VAL_", int(2))])]));
+  assert.equal(get(), 2);
 });

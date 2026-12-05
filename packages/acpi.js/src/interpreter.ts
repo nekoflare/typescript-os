@@ -83,6 +83,8 @@ import {
   typeName,
   UNINIT,
   UNINITIALIZED,
+  NAME_CHANGES,
+  changeSlot,
 } from "./objects.js";
 import type {
   ArgRef,
@@ -166,6 +168,8 @@ class Gen {
    * (that of a method it calls; -1: data, or a method of none).
    */
   readonly sites: (Name | number)[] = [];
+  /** Names' caches: N{i}, the node, while G{i}, its segments' changes, holds. */
+  caches = 0;
   constructor(readonly method: Method) {}
   /** `x`'s index in K: an offset or a count goes into the source as a number. */
   constant(x: unknown): number {
@@ -1364,11 +1368,17 @@ export class Interpreter {
       this.cList(m.end);
       const temps = [];
       for (let i = 0; i < g.temps; i++) temps.push(`t${i}`);
+      const caches = [];
+      for (let i = 0; i < g.caches; i++) {
+        caches.push(`let N${i} = null, G${i} = -1;\n`);
+      }
       // Run from another scope (a method CopyObject put in another name),
       // its names may be other things: interpreted.
       const scope = g.constant(this.frame.scope);
       src =
-        '"use strict";\nlet E = R.E.n;\nreturn function () {\nconst f = it.frame;\n' +
+        '"use strict";\nlet E = R.E.n;\nconst C = R.C;\n' +
+        caches.join("") +
+        "return function () {\nconst f = it.frame;\n" +
         `if (f.scope !== K[${scope}]) return it.list(M.end);\nlet ops = 0` +
         temps.map((t) => `, ${t}`).join("") +
         ";\ntry {\n" +
@@ -1719,13 +1729,28 @@ export class Interpreter {
     if (node !== null && node.obj.type === METHOD && node.obj.argCount > 0) {
       const argc = node.obj.argCount;
       const [c, top] = [g.temp(), g.temp()];
-      let src = `(ops++, ${c} = it.jCallee(K[${n}], M, ${argc}), ${top} = it.argTop`;
+      let src = `(ops++, ${c} = it.jCallee(${this.cLookup(name, n)}, M, ${argc}), ${top} = it.argTop`;
       for (let i = 0; i < argc; i++) {
         src += `, it.args[it.argTop++] = R.own(${this.cTerm()})`;
       }
       return src + `, it.jInvoke(${c}, ${top}, ${argc}))`;
     }
-    return `(ops++, it.jName(K[${n}], M))`;
+    return `(ops++, it.jName(${this.cLookup(name, n)}, M))`;
+  }
+
+  /**
+   * lookupOrFail(K[n]) (`name`), from a cache of its own that holds while
+   * nothing of its segments' keys is made or removed (the scope it's
+   * looked for from is the method's, always).
+   */
+  private cLookup(name: Name, n: number): string {
+    const g = this.gen!;
+    const i = g.caches++;
+    const sum =
+      name.keys.length === 0
+        ? "0"
+        : name.keys.map((k) => `C[${changeSlot(k)}]`).join(" + ");
+    return `(${sum} === G${i} ? N${i} : (N${i} = it.lookupOrFail(K[${n}]), G${i} = ${sum}, N${i}))`;
   }
 
   /** storeTo() of the temporary `v`, as an expression. */
@@ -1779,7 +1804,8 @@ export class Interpreter {
       return "null";
     }
     if (isNameLead(b)) {
-      return `R.namedRef(it.lookupOrFail(K[${g.constant(this.name())}]))`;
+      const name = this.name();
+      return `R.namedRef(${this.cLookup(name, g.constant(name))})`;
     }
     const start = this.pc;
     if (target) this.skipTarget();
@@ -2098,16 +2124,14 @@ export class Interpreter {
    * arguments (whose call is written the same), as nameTerm() reads it.
    * @internal
    */
-  jName(n: Name, m: Method): Obj {
-    const at = this.lookupOrFail(n);
+  jName(at: Node, m: Method): Obj {
     const o = at.obj;
     if (o.type !== METHOD) return this.value(at);
     if (o.argCount !== 0) throw this.jitChanged(m, at);
     return this.jInvoke(at, this.argTop, 0);
   }
   /** A name that's a method of `argc` arguments. @internal */
-  jCallee(n: Name, m: Method, argc: number): Node {
-    const at = this.lookupOrFail(n);
+  jCallee(at: Node, m: Method, argc: number): Node {
     const o = at.obj;
     if (o.type !== METHOD || o.argCount !== argc) throw this.jitChanged(m, at);
     return at;
@@ -4146,7 +4170,15 @@ class SegNames {
 }
 
 /** What compiled methods use besides the interpreter and U64's functions (R in their source). */
-const JIT_RUNTIME = { own, localRef, argRef, namedRef, debugRef, E: KINDS };
+const JIT_RUNTIME = {
+  own,
+  localRef,
+  argRef,
+  namedRef,
+  debugRef,
+  E: KINDS,
+  C: NAME_CHANGES,
+};
 
 /** True in a table of 32-bit Integers. */
 const TRUE_32 = new U64(0, 0xffffffff);
