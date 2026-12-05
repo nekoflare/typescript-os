@@ -3,11 +3,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   mapId,
+  parseBert,
   parseBgrt,
   parseCedt,
   parseDbg2,
   parseDmar,
   parseEcdt,
+  parseErrorStatus,
   parseFacs,
   parseFadt,
   parseFbpt,
@@ -33,6 +35,7 @@ import {
   performanceTableLength,
   rootTables,
   tableHeader,
+  uuid,
 } from "../dist/index.js";
 
 const le = (v, n) => {
@@ -1580,4 +1583,122 @@ test("parseTpm2: iasl's template, Pluton's parameters, and no log area", () => {
   // A start method Linux has no name for.
   const odd = table("TPM2", 4, [...le(0, 4), ...le(0, 8), ...le(9, 4)]);
   assert.equal(parseTpm2(odd).startMethod, 9);
+});
+
+test("parseBert, and parseErrorStatus of a Generic Error Status Block", () => {
+  // iasl -T BERT's: no region.
+  const empty = hex(
+    "42455254300000000109494e54454c2054454d504c41544501000000494e544c" +
+      "12122520000000000000000000000000",
+  );
+  assert.deepEqual(parseBert(empty), { region: null });
+  assert.deepEqual(
+    parseBert(table("BERT", 1, [...le(0x8000, 4), ...le(0x6c727018, 8)])),
+    { region: { address: 0x6c727018, length: 0x8000 } },
+  );
+
+  const MEMORY = "a5bc1114-6f64-4ede-b863-3e83ed7c83b1";
+  const PCIE = "d995e954-bbc1-430f-ad91-b44dcb3c6f35";
+  const FRU = "11112222-3333-4444-5555-666677778888";
+  // A memory error's section, revision 0x300 with its FRU and timestamp
+  // (2024-03-09 13:45:07, precise), then a PCIe one's of revision 0x201,
+  // with neither, then raw data.
+  const memData = [1, 2, 3, 4, 5, 6, 7, 8];
+  const mem = [
+    ...uuid(MEMORY),
+    ...le(2, 4), // corrected
+    ...le(0x300, 2),
+    7, // FRU ID, FRU text and timestamp valid
+    0,
+    ...le(memData.length, 4),
+    ...uuid(FRU),
+    ...ascii("DIMM_A1", 20),
+    0x07,
+    0x45,
+    0x13,
+    1,
+    0x09,
+    0x03,
+    0x24,
+    0x20,
+    ...memData,
+  ];
+  const pcie = [
+    ...uuid(PCIE),
+    ...le(1, 4), // fatal
+    ...le(0x201, 2),
+    0,
+    0,
+    ...le(4, 4),
+    ...new Array(16).fill(0xee), // a FRU ID that isn't valid
+    ...ascii("", 20),
+    9,
+    9,
+    9,
+    9,
+  ];
+  const data = [...mem, ...pcie];
+  const raw = [0xaa, 0xbb, 0xcc];
+  const block = new Uint8Array([
+    ...le(1 | 2 | 8 | (2 << 4), 4), // uncorrectable, correctable, more than one of those; 2 entries
+    ...le(20 + data.length, 4),
+    ...le(raw.length, 4),
+    ...le(data.length, 4),
+    ...le(1, 4),
+    ...data,
+    ...raw,
+  ]);
+  const status = parseErrorStatus(block);
+  assert.deepEqual(status, {
+    uncorrectable: true,
+    correctable: true,
+    multipleUncorrectable: false,
+    multipleCorrectable: true,
+    severity: "fatal",
+    count: 2,
+    entries: [
+      {
+        sectionType: MEMORY,
+        severity: "corrected",
+        revision: 0x300,
+        fruId: FRU,
+        fruText: "DIMM_A1",
+        timestamp: {
+          year: 2024,
+          month: 3,
+          day: 9,
+          hour: 13,
+          minute: 45,
+          second: 7,
+          precise: true,
+        },
+        data: new Uint8Array(memData),
+      },
+      {
+        sectionType: PCIE,
+        severity: "fatal",
+        revision: 0x201,
+        fruId: null,
+        fruText: null,
+        timestamp: null,
+        data: new Uint8Array([9, 9, 9, 9]),
+      },
+    ],
+    raw: new Uint8Array(raw),
+  });
+
+  // The block cut in the second section's header: only the first.
+  const cut = parseErrorStatus(block.subarray(0, 20 + mem.length + 30));
+  assert.equal(cut.entries.length, 1);
+  assert.equal(cut.raw.length, 0);
+  // A section whose length runs past the data: its bytes up to there.
+  const long = block.slice(0, 20 + mem.length);
+  long.set(le(mem.length, 4), 12);
+  long.set(le(1000, 4), 20 + 24);
+  assert.deepEqual(
+    parseErrorStatus(long).entries[0].data,
+    new Uint8Array(memData),
+  );
+  // No error.
+  assert.equal(parseErrorStatus(new Uint8Array(20)), null);
 });

@@ -8,6 +8,7 @@
 // which aren't trusted: what's past the end of a table reads as 0, and an
 // entry whose length is wrong ends the list.
 import type { Register } from "./devices.js";
+import { uuidText } from "./properties.js";
 
 /** Reads a table's bytes: little-endian, 0 past `length`. */
 class Bytes {
@@ -2398,5 +2399,141 @@ export function parseWdat(table: Uint8Array): Wdat {
     enabled: (flags & 1) !== 0,
     stoppedInSleep: (flags & 0x80) !== 0,
     instructions,
+  };
+}
+
+/** The BERT: where the errors the firmware saw before this boot are (a Generic Error Status Block, which parseErrorStatus() reads). */
+export type Bert = {
+  /** Null if the table says none. */
+  region: { address: number; length: number } | null;
+};
+
+/** A BERT's bytes, read. */
+export function parseBert(table: Uint8Array): Bert {
+  const t = body(table);
+  const length = t.u32(36);
+  const address = t.u64(40);
+  return {
+    region: address === 0 || length === 0 ? null : { address, length },
+  };
+}
+
+/** An error's severity, as APEI and UEFI's CPER number them (another value as it is). */
+export type ErrorSeverity =
+  "recoverable" | "fatal" | "corrected" | "none" | number;
+
+const SEVERITIES: ErrorSeverity[] = [
+  "recoverable",
+  "fatal",
+  "corrected",
+  "none",
+];
+
+function severity(n: number): ErrorSeverity {
+  return SEVERITIES[n] ?? n;
+}
+
+/** When an error was recorded (CPER's timestamp, read from BCD). */
+export type ErrorTimestamp = {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+  second: number;
+  /** It's the time the error happened, not only when it was recorded. */
+  precise: boolean;
+};
+
+/** One error's section in a Generic Error Status Block. */
+export type GenericErrorData = {
+  /** What kind of error (a UEFI CPER section type's GUID: its data's form), as uuidText() writes it. */
+  sectionType: string;
+  severity: ErrorSeverity;
+  revision: number;
+  /** The field-replaceable unit's GUID and text, where they're valid. */
+  fruId: string | null;
+  fruText: string | null;
+  timestamp: ErrorTimestamp | null;
+  /** The section's own bytes, as the section type lays them out. */
+  data: Uint8Array;
+};
+
+/** A Generic Error Status Block: what BERT's region, and HEST's generic error sources, have. */
+export type GenericErrorStatus = {
+  /** There's an uncorrectable error, a correctable one, more than one of each. */
+  uncorrectable: boolean;
+  correctable: boolean;
+  multipleUncorrectable: boolean;
+  multipleCorrectable: boolean;
+  severity: ErrorSeverity;
+  /** The errors' sections, those whose bytes are there (the block's count says how many it means). */
+  entries: GenericErrorData[];
+  count: number;
+  /** Raw error data, in no form ACPI says. */
+  raw: Uint8Array;
+};
+
+/** A BCD byte's value. */
+function bcd(b: number): number {
+  return (b >> 4) * 10 + (b & 15);
+}
+
+/**
+ * A Generic Error Status Block's bytes, read: null if its status says
+ * there's no error. Sections are read as far as the block's data length
+ * and the bytes go.
+ */
+export function parseErrorStatus(bytes: Uint8Array): GenericErrorStatus | null {
+  const t = new Bytes(bytes);
+  const status = t.u32(0);
+  if ((status & 0x3fff) === 0) return null;
+  const rawOffset = t.u32(4);
+  const rawLength = t.u32(8);
+  const dataEnd = Math.min(t.length, 20 + t.u32(12));
+  const entries: GenericErrorData[] = [];
+  for (let o = 20; o + 64 <= dataEnd;) {
+    const revision = t.u16(o + 20);
+    const valid = t.u8(o + 22);
+    const header = revision >= 0x300 ? 72 : 64;
+    const len = t.u32(o + 24);
+    if (o + header > dataEnd) break;
+    const end = Math.min(dataEnd, o + header + len);
+    let timestamp: ErrorTimestamp | null = null;
+    if (header === 72 && (valid & 4) !== 0) {
+      timestamp = {
+        second: bcd(t.u8(o + 64)),
+        minute: bcd(t.u8(o + 65)),
+        hour: bcd(t.u8(o + 66)),
+        precise: (t.u8(o + 67) & 1) !== 0,
+        day: bcd(t.u8(o + 68)),
+        month: bcd(t.u8(o + 69)),
+        year: bcd(t.u8(o + 71)) * 100 + bcd(t.u8(o + 70)),
+      };
+    }
+    entries.push({
+      sectionType: uuidText(bytes, o),
+      severity: severity(t.u32(o + 16)),
+      revision,
+      fruId: (valid & 1) !== 0 ? uuidText(bytes, o + 28) : null,
+      fruText: (valid & 2) !== 0 ? t.text(o + 44, 20) : null,
+      timestamp,
+      data: bytes.slice(o + header, end),
+    });
+    o = o + header + len;
+  }
+  const rawEnd = Math.min(t.length, rawOffset + rawLength);
+  return {
+    uncorrectable: (status & 1) !== 0,
+    correctable: (status & 2) !== 0,
+    multipleUncorrectable: (status & 4) !== 0,
+    multipleCorrectable: (status & 8) !== 0,
+    severity: severity(t.u32(16)),
+    entries,
+    count: (status >>> 4) & 0x3ff,
+    raw:
+      rawLength === 0 || rawOffset >= rawEnd
+        ? new Uint8Array(0)
+        : bytes.slice(rawOffset, rawEnd),
   };
 }

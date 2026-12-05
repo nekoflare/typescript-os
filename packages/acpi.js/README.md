@@ -229,7 +229,7 @@ cold?)` runs `_PSx` and keeps the power resources `_PRx` lists on while
 - `dsm(aml, node, uuid, revision, func, arg?)`: calls a device's `_DSM`;
   `dsmSupported(aml, node, uuid, revision, funcs)` says whether it has
   those functions, by its function 0. `uuid(text)` is a UUID's bytes, as
-  `ToUUID` makes them.
+  `ToUUID` makes them, and `uuidText(bytes, at?)` the other way.
 - `osc(aml, node, uuid, revision, capabilities, query?)`: asks a device's
   `_OSC` for capabilities (a PCIe root bridge's native hotplug, AER, ...),
   and says what it granted and whether it failed, didn't know the UUID or
@@ -271,7 +271,11 @@ cold?)` runs `_PSx` and keeps the power resources `_PRx` lists on while
   `parseTpm2` (where a TPM 2.0 is, how it's started, and its event log's
   area), `parseWdat` (a watchdog timer and its actions' instructions,
   which `watchdogAction(host, wdat, action, count?)` runs as Linux's
-  wdat_wdt does: `WATCHDOG` names the actions).
+  wdat_wdt does: `WATCHDOG` names the actions), `parseBert` (where the
+  errors the firmware saw before this boot are) and `parseErrorStatus`
+  (a Generic Error Status Block, as BERT's region and HEST's generic
+  error sources have it: its errors' sections, with their UEFI CPER
+  section types, severities, FRUs and timestamps).
   Addresses are
   numbers, exact below 2^53; 64-bit registers' images and masks are
   their halves.

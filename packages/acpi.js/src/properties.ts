@@ -41,6 +41,17 @@ export function uuid(text: string): Uint8Array {
   return out;
 }
 
+/** The text of the UUID (or GUID) in 16 bytes from `at`, as uuid() reads it: lower case. */
+export function uuidText(bytes: Uint8Array, at = 0): string {
+  const order = [3, 2, 1, 0, 5, 4, 7, 6, 8, 9, 10, 11, 12, 13, 14, 15];
+  let s = "";
+  for (let i = 0; i < 16; i++) {
+    if (i === 4 || i === 6 || i === 8 || i === 10) s += "-";
+    s += (bytes[at + order[i]] ?? 0).toString(16).padStart(2, "0");
+  }
+  return s;
+}
+
 function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;

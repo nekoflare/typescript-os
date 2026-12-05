@@ -184,7 +184,14 @@ export type {
   VideoOutput,
   WakeInfo,
 } from "./devices.js";
-export { deviceData, dsm, dsmSupported, osc, uuid } from "./properties.js";
+export {
+  deviceData,
+  dsm,
+  dsmSupported,
+  osc,
+  uuid,
+  uuidText,
+} from "./properties.js";
 export type { DeviceData, OscResult, PropertyValue } from "./properties.js";
 export { EmbeddedController } from "./ec.js";
 export { PccHandler, readRegister, writeRegister } from "./pcc.js";
@@ -208,11 +215,13 @@ export { spaceName } from "./regions.js";
 export { WATCHDOG, watchdogAction } from "./wdat.js";
 export {
   mapId,
+  parseBert,
   parseBgrt,
   parseCedt,
   parseDbg2,
   parseDmar,
   parseEcdt,
+  parseErrorStatus,
   parseFacs,
   parseFadt,
   parseFbpt,
@@ -241,16 +250,21 @@ export {
   tableHeader,
 } from "./tables.js";
 export type {
+  Bert,
   Bgrt,
   DebugPort,
   DeviceScope,
   Dmar,
   EcamRange,
   Ecdt,
+  ErrorSeverity,
+  ErrorTimestamp,
   Facs,
   Fadt,
   FirmwareBootPerformance,
   Fpdt,
+  GenericErrorData,
+  GenericErrorStatus,
   Gicc,
   Gtdt,
   Cedt,
