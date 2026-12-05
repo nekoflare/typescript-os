@@ -206,7 +206,11 @@ cold?)` runs `_PSx` and keeps the power resources `_PRx` lists on while
   GICC, GICD, MSI frames, GICR and ITS), `parseMcfg`, `parseHpet`,
   `parseEcdt`, `parseBgrt` (the boot logo), `parseSrat` and `parseSlit`
   (NUMA domains and their distances), `parseSpcr` and `parseDbg2` (the
-  firmware's console and debug ports) and `parseLpit` (S0ix states).
+  firmware's console and debug ports), `parseLpit` (S0ix states), and
+  `parseDmar` and `parseIvrs` (Intel's and AMD's IOMMUs: their units,
+  what devices each covers, I/O APICs and HPETs included, and memory to
+  map one to one). Addresses are numbers, exact below 2^53; 64-bit
+  registers' images are their halves.
 - `describe(obj)`: an object for logs.
 - Objects (`Integer`, `Str`, `Buffer`, `Package`, `Ref`, `Method`, `Region`, ...)
   and their type numbers (`INTEGER`, `STRING`, ..., as `ObjectType` returns them).

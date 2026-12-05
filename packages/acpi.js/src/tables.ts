@@ -1,9 +1,10 @@
 // The static tables (ACPI 6.5, chapter 5): the RSDP, the RSDT or XSDT, the
 // FADT (as uACPI reads it, with its fixes for firmware's), the FACS, the
 // MADT (x86's APICs and Arm's GIC), MCFG, HPET, ECDT, BGRT, SRAT and
-// SLIT (NUMA), SPCR and DBG2 (consoles and debug ports) and LPIT. Each
-// parser takes a table's bytes, which aren't trusted: what's past the end
-// of a table reads as 0, and an entry whose length is wrong ends the list.
+// SLIT (NUMA), SPCR and DBG2 (consoles and debug ports), LPIT, and DMAR
+// and IVRS (Intel's and AMD's IOMMUs). Each parser takes a table's bytes,
+// which aren't trusted: what's past the end of a table reads as 0, and an
+// entry whose length is wrong ends the list.
 import type { Register } from "./devices.js";
 
 /** Reads a table's bytes: little-endian, 0 past `length`. */
@@ -208,7 +209,8 @@ export type Fadt = {
   /** Hardware-reduced machines' sleep control and status registers. */
   sleepControl: Register | null;
   sleepStatus: Register | null;
-  hypervisorVendor: number;
+  /** The hypervisor's vendor identity, as its two halves (all 64 bits are its). */
+  hypervisorVendor: { lo: number; hi: number };
 };
 
 /** The size of each revision's FADT (uACPI's fadt_version_sizes). */
@@ -293,7 +295,7 @@ export function parseFadt(table: Uint8Array): Fadt {
     resetValue: t.u8(128),
     sleepControl: t.gas(244),
     sleepStatus: t.gas(256),
-    hypervisorVendor: t.u64(268),
+    hypervisorVendor: { lo: t.u32(268), hi: t.u32(272) },
   };
 }
 
@@ -931,6 +933,381 @@ export function parseLpit(table: Uint8Array): LowPowerIdleState[] {
       });
     }
     o += len;
+  }
+  return out;
+}
+
+/** A DMAR device scope: a device a remapping structure is about. */
+export type DeviceScope = {
+  /** A PCI endpoint, a PCI bridge (and what's below it), an I/O APIC, an HPET, or an ACPI device (ANDD's number). */
+  type: "endpoint" | "bridge" | "ioapic" | "hpet" | "namespace" | number;
+  /** The I/O APIC's or HPET's ID, or the ANDD's device number. */
+  enumerationId: number;
+  /** The bus the path starts on. */
+  bus: number;
+  /** Each (device, function) down from it through bridges. */
+  path: [number, number][];
+};
+
+/** Scope types 1 to 5. */
+const SCOPE_TYPES = [
+  "endpoint",
+  "bridge",
+  "ioapic",
+  "hpet",
+  "namespace",
+] as const;
+
+function deviceScopes(t: Bytes, from: number, end: number): DeviceScope[] {
+  const out: DeviceScope[] = [];
+  for (let o = from; o + 6 <= end;) {
+    const len = t.u8(o + 1);
+    if (len < 6 || o + len > end) break;
+    const type = t.u8(o);
+    const path: [number, number][] = [];
+    for (let p = o + 6; p + 2 <= o + len; p += 2) {
+      path.push([t.u8(p), t.u8(p + 1)]);
+    }
+    out.push({
+      type: type >= 1 && type <= 5 ? SCOPE_TYPES[type - 1] : type,
+      enumerationId: t.u8(o + 4),
+      bus: t.u8(o + 5),
+      path,
+    });
+    o += len;
+  }
+  return out;
+}
+
+/** The DMAR: Intel's IOMMUs (VT-d). */
+export type Dmar = {
+  /** How many bits of address DMA can use. */
+  hostAddressWidth: number;
+  interruptRemapping: boolean;
+  /** The firmware asks that x2APIC mode not be used. */
+  x2apicOptOut: boolean;
+  dmaControlOptIn: boolean;
+  /** DRHDs: each remapping unit, its registers and what it covers (all the segment's devices that no other unit has, if `includeAll`). */
+  units: {
+    segment: number;
+    base: number;
+    includeAll: boolean;
+    scopes: DeviceScope[];
+  }[];
+  /** RMRRs: memory the scopes' devices use, to map one to one. */
+  reserved: {
+    segment: number;
+    base: number;
+    /** Its last byte's address. */
+    limit: number;
+    scopes: DeviceScope[];
+  }[];
+  /** ATSRs: root ports that may use ATS (all of the segment's, if `allPorts`). */
+  ats: { segment: number; allPorts: boolean; scopes: DeviceScope[] }[];
+  /** RHSAs: each unit's proximity domain. */
+  affinity: { base: number; domain: number }[];
+  /** ANDDs: the ACPI devices namespace scopes number. */
+  namespaceDevices: { number: number; path: string }[];
+  /** The types of the structures that aren't read here, in their order. */
+  other: number[];
+};
+
+/** A DMAR's bytes, read. */
+export function parseDmar(table: Uint8Array): Dmar {
+  const t = body(table);
+  const flags = t.u8(37);
+  const out: Dmar = {
+    hostAddressWidth: t.u8(36) + 1,
+    interruptRemapping: (flags & 1) !== 0,
+    x2apicOptOut: (flags & 2) !== 0,
+    dmaControlOptIn: (flags & 4) !== 0,
+    units: [],
+    reserved: [],
+    ats: [],
+    affinity: [],
+    namespaceDevices: [],
+    other: [],
+  };
+  const MIN = [16, 24, 8, 20, 8];
+  for (let o = 48; o + 4 <= t.length;) {
+    const type = t.u16(o);
+    const len = t.u16(o + 2);
+    if (len < 4 || o + len > t.length) break;
+    const end = o + len;
+    if (type >= MIN.length || len < MIN[type]) {
+      out.other.push(type);
+      o = end;
+      continue;
+    }
+    switch (type) {
+      case 0:
+        out.units.push({
+          segment: t.u16(o + 6),
+          base: t.u64(o + 8),
+          includeAll: (t.u8(o + 4) & 1) !== 0,
+          scopes: deviceScopes(t, o + 16, end),
+        });
+        break;
+      case 1:
+        out.reserved.push({
+          segment: t.u16(o + 6),
+          base: t.u64(o + 8),
+          limit: t.u64(o + 16),
+          scopes: deviceScopes(t, o + 24, end),
+        });
+        break;
+      case 2:
+        out.ats.push({
+          segment: t.u16(o + 6),
+          allPorts: (t.u8(o + 4) & 1) !== 0,
+          scopes: deviceScopes(t, o + 8, end),
+        });
+        break;
+      case 3:
+        out.affinity.push({ base: t.u64(o + 8), domain: t.u32(o + 16) });
+        break;
+      case 4:
+        out.namespaceDevices.push({
+          number: t.u8(o + 7),
+          path: t.text(o + 8, len - 8),
+        });
+        break;
+    }
+    o = end;
+  }
+  return out;
+}
+
+/**
+ * Devices an IVHD is about: one (`first` is `last`), a range, or all of
+ * them; their DTE settings, and the ID they alias (DMA as) if they do.
+ */
+export type IvhdDevices =
+  | {
+      kind: "devices";
+      first: number;
+      last: number;
+      settings: number;
+      alias: number | null;
+      /** Extended settings (types 0x46, 0x47). */
+      extended: number | null;
+    }
+  | { kind: "all"; settings: number }
+  /** An I/O APIC or HPET, by its ID (the MADT's or the HPET table's), and the device ID its interrupts come from. */
+  | {
+      kind: "ioapic" | "hpet";
+      handle: number;
+      device: number;
+      settings: number;
+    }
+  /** An ACPI device, by its _HID, _CID and _UID, and its device ID. */
+  | {
+      kind: "acpi";
+      device: number;
+      settings: number;
+      hid: string;
+      cid: string;
+      uid: string;
+    };
+
+/** One of the IVRS's IOMMUs (an IVHD). */
+export type Ivhd = {
+  /** 0x10, 0x11 or 0x40. */
+  type: number;
+  flags: number;
+  /** Its own PCI device's ID (bus, device and function, 16 bits). */
+  deviceId: number;
+  segment: number;
+  base: number;
+  capabilityOffset: number;
+  /** Its MSI number and unit ID, as IOMMU info says. */
+  info: number;
+  /** Type 0x10's IOMMU features; types 0x11 and 0x40's EFR register image (null for 0x10), as its two halves: feature bits, which a number can't hold all 64 of exactly. */
+  features: number;
+  efr: { lo: number; hi: number } | null;
+  devices: IvhdDevices[];
+};
+
+/** An IVMD: memory devices use, to map one to one, or to exclude. */
+export type Ivmd = {
+  /** All devices', one device's, or a range's (`first` to `last`). */
+  kind: "all" | "devices";
+  first: number;
+  last: number;
+  unity: boolean;
+  read: boolean;
+  write: boolean;
+  exclusion: boolean;
+  start: number;
+  length: number;
+};
+
+/** The IVRS: AMD's IOMMUs. */
+export type Ivrs = {
+  efrSupported: boolean;
+  virtualAddressSize: number;
+  physicalAddressSize: number;
+  guestVirtualAddressSize: number;
+  iommus: Ivhd[];
+  memory: Ivmd[];
+  /** The types of the blocks that aren't read here, in their order. */
+  other: number[];
+};
+
+/** How long an IVHD device entry is, as Linux has it: 0 for one it can't tell. */
+function ivhdEntryLength(t: Bytes, o: number): number {
+  const type = t.u8(o);
+  if (type < 0x80) return 4 << (type >> 6);
+  if (type === 0xf0) return 22 + t.u8(o + 21);
+  return 0;
+}
+
+function ivhdDevices(t: Bytes, from: number, end: number): IvhdDevices[] {
+  const out: IvhdDevices[] = [];
+  // An open range: its first ID, settings, alias, extended settings.
+  let start: {
+    first: number;
+    settings: number;
+    alias: number | null;
+    extended: number | null;
+  } | null = null;
+  for (let o = from; o < end;) {
+    const len = ivhdEntryLength(t, o);
+    if (len === 0 || o + len > end) break;
+    const type = t.u8(o);
+    const id = t.u16(o + 1);
+    const settings = t.u8(o + 3);
+    switch (type) {
+      case 1:
+        out.push({ kind: "all", settings });
+        break;
+      case 2:
+        out.push({
+          kind: "devices",
+          first: id,
+          last: id,
+          settings,
+          alias: null,
+          extended: null,
+        });
+        break;
+      case 3:
+        start = { first: id, settings, alias: null, extended: null };
+        break;
+      case 0x42:
+        out.push({
+          kind: "devices",
+          first: id,
+          last: id,
+          settings,
+          alias: t.u16(o + 5),
+          extended: null,
+        });
+        break;
+      case 0x43:
+        start = { first: id, settings, alias: t.u16(o + 5), extended: null };
+        break;
+      case 0x46:
+        out.push({
+          kind: "devices",
+          first: id,
+          last: id,
+          settings,
+          alias: null,
+          extended: t.u32(o + 4),
+        });
+        break;
+      case 0x47:
+        start = { first: id, settings, alias: null, extended: t.u32(o + 4) };
+        break;
+      case 4:
+        if (start !== null) {
+          out.push({ kind: "devices", ...start, last: id });
+          start = null;
+        }
+        break;
+      case 0x48: {
+        const variety = t.u8(o + 7);
+        if (variety === 1 || variety === 2) {
+          out.push({
+            kind: variety === 1 ? "ioapic" : "hpet",
+            handle: t.u8(o + 4),
+            device: t.u16(o + 5),
+            settings,
+          });
+        }
+        break;
+      }
+      case 0xf0:
+        out.push({
+          kind: "acpi",
+          device: id,
+          settings,
+          hid: t.text(o + 4, 8),
+          cid: t.text(o + 12, 8),
+          uid: t.text(o + 22, t.u8(o + 21)),
+        });
+        break;
+    }
+    o += len;
+  }
+  return out;
+}
+
+/** An IVRS's bytes, read. */
+export function parseIvrs(table: Uint8Array): Ivrs {
+  const t = body(table);
+  const info = t.u32(36);
+  const out: Ivrs = {
+    efrSupported: (info & 1) !== 0,
+    virtualAddressSize: (info >>> 15) & 0x7f,
+    physicalAddressSize: (info >>> 8) & 0x7f,
+    guestVirtualAddressSize: (info >>> 5) & 7,
+    iommus: [],
+    memory: [],
+    other: [],
+  };
+  for (let o = 48; o + 4 <= t.length;) {
+    const type = t.u8(o);
+    const len = t.u16(o + 2);
+    if (len < 4 || o + len > t.length) break;
+    const end = o + len;
+    if (
+      (type === 0x10 && len >= 24) ||
+      ((type === 0x11 || type === 0x40) && len >= 40)
+    ) {
+      const efr =
+        type === 0x10 ? null : { lo: t.u32(o + 24), hi: t.u32(o + 28) };
+      out.iommus.push({
+        type,
+        flags: t.u8(o + 1),
+        deviceId: t.u16(o + 4),
+        segment: t.u16(o + 16),
+        base: t.u64(o + 8),
+        capabilityOffset: t.u16(o + 6),
+        info: t.u16(o + 18),
+        features: t.u32(o + 20),
+        efr,
+        devices: ivhdDevices(t, o + (type === 0x10 ? 24 : 40), end),
+      });
+    } else if (type >= 0x20 && type <= 0x22 && len >= 32) {
+      const flags = t.u8(o + 1);
+      const id = t.u16(o + 4);
+      out.memory.push({
+        kind: type === 0x20 ? "all" : "devices",
+        first: type === 0x20 ? 0 : id,
+        last: type === 0x20 ? 0xffff : type === 0x22 ? t.u16(o + 8) : id,
+        unity: (flags & 1) !== 0,
+        read: (flags & 2) !== 0,
+        write: (flags & 4) !== 0,
+        exclusion: (flags & 8) !== 0,
+        start: t.u64(o + 16),
+        length: t.u64(o + 24),
+      });
+    } else {
+      out.other.push(type);
+    }
+    o = end;
   }
   return out;
 }

@@ -4,10 +4,12 @@ import { test } from "node:test";
 import {
   parseBgrt,
   parseDbg2,
+  parseDmar,
   parseEcdt,
   parseFacs,
   parseFadt,
   parseHpet,
+  parseIvrs,
   parseLpit,
   parseMadt,
   parseMcfg,
@@ -653,4 +655,263 @@ test("parseSpcr, parseDbg2 and parseLpit", () => {
   assert.equal(lpit[0].trigger.address, 0x60);
   assert.equal(lpit[0].minimumResidency, 30000);
   assert.equal(lpit[0].residencyCounter.address, 0x632);
+});
+
+test("parseDmar reads the remapping units, reserved memory and scopes", () => {
+  const scope = (type, id, bus, ...path) => [
+    type,
+    6 + 2 * path.length,
+    0,
+    0,
+    id,
+    bus,
+    ...path.flat(),
+  ];
+  const drhd = (flags, base, ...scopes) => {
+    const s = scopes.flat();
+    return [
+      ...le(0, 2),
+      ...le(16 + s.length, 2),
+      flags,
+      0,
+      ...le(0, 2),
+      ...le(base, 8),
+      ...s,
+    ];
+  };
+  const rmrr = [
+    ...le(1, 2),
+    ...le(24 + 8, 2),
+    0,
+    0,
+    ...le(0, 2),
+    ...le(0x8c000000, 8),
+    ...le(0x8c01ffff, 8),
+    ...scope(1, 0, 0, [20, 0]),
+  ];
+  const t = table("DMAR", 1, [
+    38,
+    0b011,
+    ...new Array(10).fill(0),
+    ...drhd(0, 0xfed90000, scope(1, 0, 0, [2, 0])),
+    ...drhd(
+      1,
+      0xfed91000,
+      scope(3, 2, 0xf0, [31, 0]),
+      scope(4, 0, 0, [31, 0]),
+      scope(2, 0, 0, [28, 0], [0, 0]),
+    ),
+    ...rmrr,
+    ...le(3, 2),
+    ...le(20, 2),
+    ...le(0, 4),
+    ...le(0xfed91000, 8),
+    ...le(1, 4),
+    ...le(4, 2),
+    ...le(8 + 10, 2),
+    0,
+    0,
+    0,
+    1,
+    ...ascii("\\_SB.I2C0", 10),
+    ...le(7, 2),
+    ...le(8, 2),
+    0,
+    0,
+    0,
+    0, // a type it doesn't know: other
+  ]);
+  const d = parseDmar(t);
+  assert.equal(d.hostAddressWidth, 39);
+  assert.equal(
+    d.interruptRemapping && d.x2apicOptOut && !d.dmaControlOptIn,
+    true,
+  );
+  assert.deepEqual(d.units, [
+    {
+      segment: 0,
+      base: 0xfed90000,
+      includeAll: false,
+      scopes: [{ type: "endpoint", enumerationId: 0, bus: 0, path: [[2, 0]] }],
+    },
+    {
+      segment: 0,
+      base: 0xfed91000,
+      includeAll: true,
+      scopes: [
+        { type: "ioapic", enumerationId: 2, bus: 0xf0, path: [[31, 0]] },
+        { type: "hpet", enumerationId: 0, bus: 0, path: [[31, 0]] },
+        {
+          type: "bridge",
+          enumerationId: 0,
+          bus: 0,
+          path: [
+            [28, 0],
+            [0, 0],
+          ],
+        },
+      ],
+    },
+  ]);
+  assert.deepEqual(d.reserved, [
+    {
+      segment: 0,
+      base: 0x8c000000,
+      limit: 0x8c01ffff,
+      scopes: [{ type: "endpoint", enumerationId: 0, bus: 0, path: [[20, 0]] }],
+    },
+  ]);
+  assert.deepEqual(d.affinity, [{ base: 0xfed91000, domain: 1 }]);
+  assert.deepEqual(d.namespaceDevices, [{ number: 1, path: "\\_SB.I2C0" }]);
+  assert.deepEqual(d.other, [7]);
+});
+
+test("parseIvrs reads the IOMMUs' devices and the IVMDs", () => {
+  const entries = [
+    3,
+    ...le(0x0008, 2),
+    0, // range start
+    4,
+    ...le(0xfffe, 2),
+    0, // range end
+    0x43,
+    ...le(0xff00, 2),
+    0,
+    0,
+    ...le(0x00a5, 2),
+    0, // aliased range start
+    4,
+    ...le(0xffff, 2),
+    0,
+    0x48,
+    ...le(0, 2),
+    0xd7,
+    0x21,
+    ...le(0x00a0, 2),
+    1, // an I/O APIC
+    0x48,
+    ...le(0, 2),
+    0,
+    0,
+    ...le(0x00a0, 2),
+    2, // an HPET
+    0xf0,
+    ...le(0x00a0, 2),
+    0x40,
+    ...ascii("AMDI0020", 8),
+    ...le(0, 8),
+    1,
+    3,
+    ...ascii("ID0", 3),
+    0x46,
+    ...le(0x10, 2),
+    0,
+    ...le(0x80000000, 4), // extended select
+    0x81,
+    0,
+    0,
+    0, // a variable one it can't size: ends the list
+    2,
+    ...le(0x20, 2),
+    0,
+  ];
+  const ivhd = [
+    0x11,
+    0xb0,
+    ...le(40 + entries.length, 2),
+    ...le(0x0002, 2),
+    ...le(0x40, 2),
+    ...le(0xfd200000, 8),
+    ...le(0, 2),
+    ...le(0, 2),
+    ...le(0, 4),
+    ...le(0x246577efa2254afan, 8),
+    ...le(0, 8),
+    ...entries,
+  ];
+  const ivmd = [
+    0x21,
+    0b0111,
+    ...le(32, 2),
+    ...le(0x00a0, 2),
+    ...le(0, 2),
+    ...le(0, 8),
+    ...le(0x9d000000, 8),
+    ...le(0x10000, 8),
+  ];
+  const t = table("IVRS", 2, [
+    ...le((64 << 15) | (48 << 8) | (2 << 5) | 1, 4),
+    ...le(0, 8),
+    ...ivhd,
+    ...ivmd,
+    0x51,
+    0,
+    ...le(8, 2),
+    0,
+    0,
+    0,
+    0,
+  ]);
+  const v = parseIvrs(t);
+  assert.equal(v.efrSupported, true);
+  assert.equal(v.virtualAddressSize, 64);
+  assert.equal(v.physicalAddressSize, 48);
+  assert.equal(v.guestVirtualAddressSize, 2);
+  assert.equal(v.iommus.length, 1);
+  const h = v.iommus[0];
+  assert.equal(h.type, 0x11);
+  assert.equal(h.deviceId, 2);
+  assert.equal(h.base, 0xfd200000);
+  assert.equal(h.capabilityOffset, 0x40);
+  assert.deepEqual(h.efr, { lo: 0xa2254afa, hi: 0x246577ef });
+  assert.deepEqual(h.devices, [
+    {
+      kind: "devices",
+      first: 8,
+      last: 0xfffe,
+      settings: 0,
+      alias: null,
+      extended: null,
+    },
+    {
+      kind: "devices",
+      first: 0xff00,
+      last: 0xffff,
+      settings: 0,
+      alias: 0xa5,
+      extended: null,
+    },
+    { kind: "ioapic", handle: 0x21, device: 0xa0, settings: 0xd7 },
+    { kind: "hpet", handle: 0, device: 0xa0, settings: 0 },
+    {
+      kind: "acpi",
+      device: 0xa0,
+      settings: 0x40,
+      hid: "AMDI0020",
+      cid: "",
+      uid: "ID0",
+    },
+    {
+      kind: "devices",
+      first: 0x10,
+      last: 0x10,
+      settings: 0,
+      alias: null,
+      extended: 0x80000000,
+    },
+  ]);
+  assert.deepEqual(v.memory, [
+    {
+      kind: "devices",
+      first: 0xa0,
+      last: 0xa0,
+      unity: true,
+      read: true,
+      write: true,
+      exclusion: false,
+      start: 0x9d000000,
+      length: 0x10000,
+    },
+  ]);
+  assert.deepEqual(v.other, [0x51]);
 });
