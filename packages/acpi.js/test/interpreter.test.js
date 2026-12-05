@@ -6,6 +6,8 @@ import {
   BUFFER,
   INTEGER,
   Interpreter,
+  METHOD,
+  Method,
   PACKAGE,
   REGION,
   decodeResources,
@@ -237,4 +239,23 @@ test("find refuses what can't be a path, call more than seven arguments", () => 
     () => aml.call(aml.find("\\FOO"), eight),
     /8 arguments, past 7/,
   );
+});
+
+test("a Method keeps its argument count, Serialized and sync level, and refuses what AML can't have", () => {
+  for (const [args, serialized, sync] of [
+    [0, false, 0],
+    [7, true, 15],
+    [3, true, 0],
+    [5, false, 9],
+  ]) {
+    const m = new Method(args, serialized, sync);
+    assert.equal(m.type, METHOD);
+    assert.deepEqual(
+      [m.argCount, m.serialized, m.syncLevel],
+      [args, serialized, sync],
+    );
+  }
+  assert.throws(() => new Method(8, false, 0), RangeError);
+  assert.throws(() => new Method(-1, false, 0), RangeError);
+  assert.throws(() => new Method(0, false, 16), RangeError);
 });

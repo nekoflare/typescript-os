@@ -177,7 +177,14 @@ export class Package {
 export type NativeMethod = (args: Obj[]) => Obj;
 
 export class Method {
-  readonly type = METHOD;
+  /** On the prototype, not in each of the many Methods (see U64's). */
+  declare readonly type: typeof METHOD;
+  /**
+   * MethodFlags, as AML has them: the argument count in bits 0-2,
+   * Serialized bit 3, the sync level in bits 4-7. One field, not three:
+   * a field is 8 bytes in node's V8, and a table has many methods.
+   */
+  private readonly flags: number;
   /** Bytecode, [start, end) of `code`, for AML methods. */
   code: Uint8Array | null = null;
   start = 0;
@@ -189,12 +196,32 @@ export class Method {
   active = 0;
   /** Where it is in the namespace: its body's scope. */
   node: Node | null = null;
-  constructor(
-    readonly argCount: number,
-    readonly serialized: boolean,
-    readonly syncLevel: number,
-  ) {}
+  /** Throws a RangeError for an argument count past 7 or a sync level past 15, which AML can't have. */
+  constructor(argCount: number, serialized: boolean, syncLevel: number) {
+    if (!(
+      argCount >= 0 &&
+      argCount <= 7 &&
+      syncLevel >= 0 &&
+      syncLevel <= 15
+    )) {
+      throw new RangeError(
+        `a method of ${argCount} arguments, sync level ${syncLevel}`,
+      );
+    }
+    this.flags = argCount | (serialized ? 8 : 0) | (syncLevel << 4);
+  }
+  get argCount(): number {
+    return this.flags & 7;
+  }
+  get serialized(): boolean {
+    return (this.flags & 8) !== 0;
+  }
+  get syncLevel(): number {
+    return this.flags >>> 4;
+  }
 }
+
+Object.defineProperty(Method.prototype, "type", { value: METHOD });
 
 export class Mutex {
   readonly type = MUTEX;
