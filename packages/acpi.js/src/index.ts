@@ -174,6 +174,30 @@ export { deviceData, dsm, dsmSupported, osc, uuid } from "./properties.js";
 export type { DeviceData, OscResult, PropertyValue } from "./properties.js";
 export { spaceName } from "./regions.js";
 export {
+  parseEcdt,
+  parseFacs,
+  parseFadt,
+  parseHpet,
+  parseMadt,
+  parseMcfg,
+  parseRsdp,
+  rootTables,
+  tableHeader,
+} from "./tables.js";
+export type {
+  EcamRange,
+  Ecdt,
+  Facs,
+  Fadt,
+  Gicc,
+  Hpet,
+  IntiFlags,
+  Madt,
+  MadtCpu,
+  Rsdp,
+  TableHeader,
+} from "./tables.js";
+export {
   UART_CTS,
   UART_DCD,
   UART_DSR,

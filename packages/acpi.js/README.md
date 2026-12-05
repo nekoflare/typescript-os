@@ -197,6 +197,14 @@ cold?)` runs `_PSx` and keeps the power resources `_PRx` lists on while
   `_SRS`: a PCI interrupt link is set to one its `_PRS` offers by passing
   it, as a `Buffer`, to the link's `_SRS`.
 - `hardwareId(obj)`: a `_HID`/`_CID` as text (EISA IDs decoded: `"PNP0A03"`).
+- The static tables, from their bytes (what's past a table's end reads
+  as 0): `tableHeader` (and whether its checksum is right), `parseRsdp`,
+  `rootTables` (an RSDT's or XSDT's addresses), `parseFadt` (as uACPI
+  reads it: `X_` registers, else the 32-bit ports; the 32-bit FACS
+  address; the revision its length says), `parseFacs`, `parseMadt`
+  (x86's local APICs and x2APICs, I/O APICs, overrides and NMIs; Arm's
+  GICC, GICD, MSI frames, GICR and ITS), `parseMcfg`, `parseHpet` and
+  `parseEcdt`.
 - `describe(obj)`: an object for logs.
 - Objects (`Integer`, `Str`, `Buffer`, `Package`, `Ref`, `Method`, `Region`, ...)
   and their type numbers (`INTEGER`, `STRING`, ..., as `ObjectType` returns them).
