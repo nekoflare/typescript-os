@@ -2076,7 +2076,21 @@ export class Interpreter {
 
   /** Stores `v` to the target that comes next in the code: store(target(), v). */
   private storeTo(v: Obj): void {
-    if (this.code[this.pc] === Op.Index) this.storeIndex(v);
+    const b = this.code[this.pc];
+    if (b >= Op.Local0 && b <= Op.Arg6 && v.type === INTEGER) {
+      // An Integer into a local or argument that holds no reference (nor
+      // a Region, which would be disconnected): what store does, without
+      // a reference to the slot. Integers are shared, never copied.
+      const i = b - Op.Local0;
+      const slot = i < 8 ? this.frame.local(i) : this.frame.arg(i - 8);
+      const cur = slot.obj.type;
+      if (cur !== REFERENCE && cur !== REGION) {
+        this.pc++;
+        slot.obj = v;
+        return;
+      }
+    }
+    if (b === Op.Index) this.storeIndex(v);
     else this.store(this.target(), v);
   }
 
