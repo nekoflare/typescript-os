@@ -529,7 +529,6 @@ export class Interpreter {
       }
     }
     const b = this.byte();
-    const keys: number[] = [];
     let count = 1;
     if (b === Op.NullName) count = 0;
     else if (b === Op.DualNamePrefix) count = 2;
@@ -549,6 +548,7 @@ export class Interpreter {
         return (c.names[h] = { root: false, up: 0, keys: [key] });
       }
     }
+    const keys: number[] = [];
     for (let i = 0; i < count; i++) keys.push(this.nameSeg());
     return { root, up, keys };
   }
