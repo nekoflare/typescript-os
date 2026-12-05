@@ -11,6 +11,7 @@ import { settleDevices } from "./hw/device";
 import { startDevices } from "./hw/enumerate";
 import { startEvents } from "./hw/acpi/events";
 import { startThermal } from "./hw/acpi/thermal";
+import { startPowerSupplies } from "./hw/acpi/battery";
 import { describeInterrupts, selfTest } from "./hw/irq/irq";
 import { startGic } from "./hw/irq/aarch64/gic";
 import { startEiointc } from "./hw/irq/loongarch64/eiointc";
@@ -76,6 +77,8 @@ if (__JSOS_ARCH__ === "x86_64" && startInterrupts()) {
 // Thermal zones: read, polled where they ask to be, and their Notifies
 // (events.ts) acted on; the machine goes off at a critical temperature.
 if (tables) for (const line of startThermal()) print(line);
+// Batteries, AC adapters and lids: read, and their Notifies printed.
+if (tables) for (const line of startPowerSupplies()) print(line);
 // The network stack takes every NIC its driver adds; DHCP configures them.
 // TCP is a protocol on it (sockets, net/socket.ts, are the apps' side).
 startNet();
