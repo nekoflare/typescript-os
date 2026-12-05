@@ -275,7 +275,11 @@ cold?)` runs `_PSx` and keeps the power resources `_PRx` lists on while
   errors the firmware saw before this boot are) and `parseErrorStatus`
   (a Generic Error Status Block, as BERT's region and HEST's generic
   error sources have it: its errors' sections, with their UEFI CPER
-  section types, severities, FRUs and timestamps).
+  section types, severities, FRUs and timestamps), `parseHest` (the
+  hardware's error sources: IA-32 machine checks and their banks, NMIs,
+  PCIe AER's root ports, endpoints and bridges, and generic sources,
+  with where their error status blocks are, how they notify, and version
+  2's read acknowledgment).
   Addresses are
   numbers, exact below 2^53; 64-bit registers' images and masks are
   their halves.

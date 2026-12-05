@@ -2537,3 +2537,230 @@ export function parseErrorStatus(bytes: Uint8Array): GenericErrorStatus | null {
         : bytes.slice(rawOffset, rawEnd),
   };
 }
+
+/** How an error source tells the OS of an error (HEST's notification structure). */
+export type HestNotify = {
+  /** 0 polled, 1 an external interrupt, 2 a local one, 3 the SCI, 4 an NMI, 5 CMCI, 6 MCE, 7 a GPIO signal, 8 SEA, 9 SEI, 10 a GSIV, 11 a software delegated exception. */
+  type: number;
+  /** Milliseconds between polls (polled sources). */
+  pollInterval: number;
+  /** The interrupt's vector, or GSIV, as the type has it. */
+  vector: number;
+  pollingThreshold: { value: number; window: number };
+  errorThreshold: { value: number; window: number };
+  /** Which of these the OS may change (bit 0 the type, 1 the poll interval, ...). */
+  configWriteEnable: number;
+};
+
+/** An IA-32 machine check bank, as HEST's machine check sources list them (28 bytes each). */
+export type HestBank = {
+  number: number;
+  clearStatusOnInit: boolean;
+  /** 0: IA-32's MCA format, 1: Intel 64's, 2: AMD64's. */
+  statusFormat: number;
+  /** The MSRs of its control, status, address and misc registers, and the control's initial value. */
+  controlRegister: number;
+  controlData: Mask;
+  statusRegister: number;
+  addressRegister: number;
+  miscRegister: number;
+};
+
+/** What every source has. firmwareFirst: the firmware handles its errors first; ghesAssist: a GHES gives more of them. */
+type HestCommon = {
+  sourceId: number;
+  enabled: boolean;
+  /** How many error records to keep ready, and the most sections one has. */
+  records: number;
+  maxSections: number;
+};
+
+/** One of a HEST's error sources. */
+export type HestSource =
+  | (HestCommon & {
+      kind: "ia32-mce" | "ia32-cmc" | "ia32-deferred";
+      firmwareFirst: boolean;
+      ghesAssist: boolean;
+      /** A machine check's IA32_MCG_CAP and IA32_MCG_CTL values (null for the others). */
+      globalCapability: Mask | null;
+      globalControl: Mask | null;
+      /** How corrected and deferred machine checks are told (null for machine checks). */
+      notify: HestNotify | null;
+      banks: HestBank[];
+    })
+  | (HestCommon & { kind: "nmi"; maxRawDataLength: number })
+  | (HestCommon & {
+      kind: "aer-root" | "aer-endpoint" | "aer-bridge";
+      firmwareFirst: boolean;
+      /** It's for every device of its kind, not the one its address says. */
+      global: boolean;
+      segment: number;
+      bus: number;
+      device: number;
+      fn: number;
+      /** What's written to the device's registers: Device Control, and AER's masks, severity and capabilities. */
+      deviceControl: number;
+      uncorrectableMask: number;
+      uncorrectableSeverity: number;
+      correctableMask: number;
+      advancedCapabilities: number;
+      /** A root port's Root Error Command (null for the others). */
+      rootErrorCommand: number | null;
+      /** A bridge's secondary side's (null for the others). */
+      secondary: {
+        uncorrectableMask: number;
+        uncorrectableSeverity: number;
+        advancedCapabilities: number;
+      } | null;
+    })
+  | (HestCommon & {
+      kind: "ghes";
+      /** The source it gives more of (null: none). */
+      relatedSourceId: number | null;
+      maxRawDataLength: number;
+      /** A register with the address of its Generic Error Status Block (parseErrorStatus()), as long as errorBlockLength. */
+      errorStatusAddress: Register | null;
+      errorBlockLength: number;
+      notify: HestNotify;
+      /** Version 2's: how the OS says it has read the block (the register read, kept by `preserve`, ORed with `write`, written back). */
+      readAck: {
+        register: Register | null;
+        preserve: Mask;
+        write: Mask;
+      } | null;
+    });
+
+/** The HEST: the hardware's error sources. */
+export type Hest = {
+  sources: HestSource[];
+  /** The type of a source that isn't read here: the ones after it aren't either (their place isn't known). */
+  other: number[];
+};
+
+/** A HEST's bytes, read. A source that runs past the end, and what follows one of an unknown type, are left out. */
+export function parseHest(table: Uint8Array): Hest {
+  const t = body(table);
+  const out: Hest = { sources: [], other: [] };
+  const mask = (o: number): Mask => ({ lo: t.u32(o), hi: t.u32(o + 4) });
+  const notify = (o: number): HestNotify => ({
+    type: t.u8(o),
+    configWriteEnable: t.u16(o + 2),
+    pollInterval: t.u32(o + 4),
+    vector: t.u32(o + 8),
+    pollingThreshold: { value: t.u32(o + 12), window: t.u32(o + 16) },
+    errorThreshold: { value: t.u32(o + 20), window: t.u32(o + 24) },
+  });
+  const banks = (o: number, n: number): HestBank[] => {
+    const list: HestBank[] = [];
+    for (let i = 0; i < n; i++, o += 28) {
+      list.push({
+        number: t.u8(o),
+        clearStatusOnInit: t.u8(o + 1) !== 0,
+        statusFormat: t.u8(o + 2),
+        controlRegister: t.u32(o + 4),
+        controlData: mask(o + 8),
+        statusRegister: t.u32(o + 16),
+        addressRegister: t.u32(o + 20),
+        miscRegister: t.u32(o + 24),
+      });
+    }
+    return list;
+  };
+  const count = t.u32(36);
+  for (let i = 0, o = 40; i < count && o + 4 <= t.length; i++) {
+    const type = t.u16(o);
+    let size: number;
+    if (type === 0) size = 40 + 28 * t.u8(o + 32);
+    else if (type === 1 || type === 11) size = 48 + 28 * t.u8(o + 44);
+    else if (type === 2) size = 20;
+    else if (type === 6) size = 48;
+    else if (type === 7) size = 44;
+    else if (type === 8) size = 56;
+    else if (type === 9) size = 64;
+    else if (type === 10) size = 92;
+    else {
+      out.other.push(type);
+      break;
+    }
+    if (o + size > t.length) break;
+    const flags = t.u8(o + 6);
+    const common: HestCommon = {
+      sourceId: t.u16(o + 2),
+      enabled: t.u8(o + 7) !== 0,
+      records: t.u32(o + 8),
+      maxSections: t.u32(o + 12),
+    };
+    if (type === 0 || type === 1 || type === 11) {
+      out.sources.push({
+        ...common,
+        kind:
+          type === 0 ? "ia32-mce" : type === 1 ? "ia32-cmc" : "ia32-deferred",
+        firmwareFirst: (flags & 1) !== 0,
+        ghesAssist: (flags & 4) !== 0,
+        globalCapability: type === 0 ? mask(o + 16) : null,
+        globalControl: type === 0 ? mask(o + 24) : null,
+        notify: type === 0 ? null : notify(o + 16),
+        banks:
+          type === 0
+            ? banks(o + 40, t.u8(o + 32))
+            : banks(o + 48, t.u8(o + 44)),
+      });
+    } else if (type === 2) {
+      // No flags or enabled byte: a reserved u32 where they'd be.
+      out.sources.push({
+        ...common,
+        enabled: true,
+        kind: "nmi",
+        maxRawDataLength: t.u32(o + 16),
+      });
+    } else if (type >= 6 && type <= 8) {
+      const where = t.u32(o + 16);
+      out.sources.push({
+        ...common,
+        kind:
+          type === 6 ? "aer-root" : type === 7 ? "aer-endpoint" : "aer-bridge",
+        firmwareFirst: (flags & 1) !== 0,
+        global: (flags & 2) !== 0,
+        segment: (where >>> 8) & 0xffff,
+        bus: where & 0xff,
+        device: t.u16(o + 20),
+        fn: t.u16(o + 22),
+        deviceControl: t.u16(o + 24),
+        uncorrectableMask: t.u32(o + 28),
+        uncorrectableSeverity: t.u32(o + 32),
+        correctableMask: t.u32(o + 36),
+        advancedCapabilities: t.u32(o + 40),
+        rootErrorCommand: type === 6 ? t.u32(o + 44) : null,
+        secondary:
+          type === 8
+            ? {
+                uncorrectableMask: t.u32(o + 44),
+                uncorrectableSeverity: t.u32(o + 48),
+                advancedCapabilities: t.u32(o + 52),
+              }
+            : null,
+      });
+    } else {
+      const related = t.u16(o + 4);
+      out.sources.push({
+        ...common,
+        kind: "ghes",
+        relatedSourceId: related === 0xffff ? null : related,
+        maxRawDataLength: t.u32(o + 16),
+        errorStatusAddress: t.gas(o + 20),
+        notify: notify(o + 32),
+        errorBlockLength: t.u32(o + 60),
+        readAck:
+          type === 10
+            ? {
+                register: t.gas(o + 64),
+                preserve: mask(o + 76),
+                write: mask(o + 84),
+              }
+            : null,
+      });
+    }
+    o += size;
+  }
+  return out;
+}

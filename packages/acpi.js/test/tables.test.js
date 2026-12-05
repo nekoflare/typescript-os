@@ -15,6 +15,7 @@ import {
   parseFbpt,
   parseFpdt,
   parseGtdt,
+  parseHest,
   parseHmat,
   parseHpet,
   parseIort,
@@ -1701,4 +1702,156 @@ test("parseBert, and parseErrorStatus of a Generic Error Status Block", () => {
   );
   // No error.
   assert.equal(parseErrorStatus(new Uint8Array(20)), null);
+});
+
+// iasl -T HEST's (its count set to the 8 sources it has), with its GHESv2's
+// error status address, NMI vector, read ack register and masks set.
+const HEST_HEX =
+  "484553547c0200000189494e54454c2054656d706c61746501000000494e544c" +
+  "1212252008000000000000000000000101000000010000000000000000000000" +
+  "0000000000000000020000000000000000000000000000000000000000000000" +
+  "0000000000000000000000000100000000000000000000000000000000000000" +
+  "000000000000000001000100000000010100000001000000001c000000000000" +
+  "0000000000000000000000000000000000000000020000000000000000000000" +
+  "0000000000000000000000000000000000000000010000000000000000000000" +
+  "0000000000000000000000000000000007000000000000010100000001000000" +
+  "0000000000000000000000000000000000000000000000000000000008000000" +
+  "0000000101000000010000000000000000000000000000000000000000000000" +
+  "000000000000000000000000000000000000000009000200ffff000101000000" +
+  "0100000000100000004000040000000000000000031c00000000000000000000" +
+  "0000000000000000000000000000000000100000090003000000000101000000" +
+  "0100000000100000004000040000000000000000041c00000000000000000000" +
+  "00000000000000000000000000000000001000000a0003000000000101000000" +
+  "01000000001000000040000418c0b07a00000000041c00000000000002000000" +
+  "0000000000000000000000000000000000100000004000041000d4fe00000000" +
+  "feffffffffffffff01000000000000000b000100000000010100000001000000" +
+  "001c000000000000000000000000000000000000000000000000000001000000" +
+  "00000000000000000000000000000000000000000000000000000000";
+
+test("parseHest reads iasl's template: every kind of source", () => {
+  const h = parseHest(hex(HEST_HEX));
+  assert.deepEqual(
+    h.sources.map((s) => [s.kind, s.sourceId, s.banks?.length]),
+    [
+      ["ia32-mce", 0, 2],
+      ["ia32-cmc", 1, 2],
+      ["aer-endpoint", 0, undefined],
+      ["aer-bridge", 0, undefined],
+      ["ghes", 2, undefined],
+      ["ghes", 3, undefined],
+      ["ghes", 3, undefined],
+      ["ia32-deferred", 1, 1],
+    ],
+  );
+  assert.deepEqual(h.other, []);
+  assert.equal(h.sources[4].relatedSourceId, null);
+  assert.equal(h.sources[4].readAck, null);
+  assert.deepEqual(h.sources[6], {
+    sourceId: 3,
+    enabled: true,
+    records: 1,
+    maxSections: 1,
+    kind: "ghes",
+    relatedSourceId: 0,
+    maxRawDataLength: 4096,
+    errorStatusAddress: {
+      space: 0,
+      bitWidth: 64,
+      bitOffset: 0,
+      accessSize: 4,
+      address: 0x7ab0c018,
+    },
+    notify: {
+      type: 4,
+      configWriteEnable: 0,
+      pollInterval: 0,
+      vector: 2,
+      pollingThreshold: { value: 0, window: 0 },
+      errorThreshold: { value: 0, window: 0 },
+    },
+    errorBlockLength: 4096,
+    readAck: {
+      register: {
+        space: 0,
+        bitWidth: 64,
+        bitOffset: 0,
+        accessSize: 4,
+        address: 0xfed40010,
+      },
+      preserve: { lo: 0xfffffffe, hi: 0xffffffff },
+      write: { lo: 1, hi: 0 },
+    },
+  });
+});
+
+test("parseHest: AER's address, NMI, an unknown type, a source cut short", () => {
+  // An AER root port's on segment 1, bus 0x80, firmware first and not
+  // global; an NMI source; then a type 3 (not ACPI's), and what's after.
+  const root = [
+    ...le(6, 2),
+    ...le(5, 2),
+    0,
+    0,
+    1,
+    1,
+    ...le(4, 4),
+    ...le(2, 4),
+    ...le((1 << 8) | 0x80, 4),
+    ...le(2, 2),
+    ...le(1, 2),
+    ...le(0x2f, 2),
+    0,
+    0,
+    ...le(0x100000, 4),
+    ...le(0x62030, 4),
+    ...le(0x2000, 4),
+    ...le(0xa0, 4),
+    ...le(7, 4),
+  ];
+  const nmi = [
+    ...le(2, 2),
+    ...le(6, 2),
+    ...le(0, 4),
+    ...le(1, 4),
+    ...le(1, 4),
+    ...le(64, 4),
+  ];
+  const unknown = [...le(3, 2), ...le(7, 2), ...new Array(36).fill(0)];
+  const h = parseHest(
+    table("HEST", 1, [...le(4, 4), ...root, ...nmi, ...unknown, ...nmi]),
+  );
+  assert.deepEqual(h.sources, [
+    {
+      sourceId: 5,
+      enabled: true,
+      records: 4,
+      maxSections: 2,
+      kind: "aer-root",
+      firmwareFirst: true,
+      global: false,
+      segment: 1,
+      bus: 0x80,
+      device: 2,
+      fn: 1,
+      deviceControl: 0x2f,
+      uncorrectableMask: 0x100000,
+      uncorrectableSeverity: 0x62030,
+      correctableMask: 0x2000,
+      advancedCapabilities: 0xa0,
+      rootErrorCommand: 7,
+      secondary: null,
+    },
+    {
+      sourceId: 6,
+      enabled: true,
+      records: 1,
+      maxSections: 1,
+      kind: "nmi",
+      maxRawDataLength: 64,
+    },
+  ]);
+  assert.deepEqual(h.other, [3]);
+  // The root port's last 4 bytes gone: nothing.
+  const cut = parseHest(table("HEST", 1, [...le(1, 4), ...root.slice(0, 44)]));
+  assert.deepEqual(cut, { sources: [], other: [] });
 });
