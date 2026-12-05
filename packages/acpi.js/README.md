@@ -196,6 +196,11 @@ cold?)` runs `_PSx` and keeps the power resources `_PRx` lists on while
 - `brightnessLevels(aml, node)`: a display output's `_BCL` (the levels,
   and those for AC and battery); `brightness(aml, node)` its `_BQC`,
   `setBrightness(aml, node, level)` its `_BCM`.
+- `usbPort(aml, node)`: a USB port's `_UPC` (connectable, connector
+  type); `physicalLocation(aml, node)`: its `_PLD` (panel, position,
+  shape, group, color, size, ...), as a Package's Buffer, a Buffer alone
+  or a Package of bytes; `dependencies(aml, node)`: `_DEP`;
+  `description(aml, node)`: `_STR`; `slotNumber(aml, node)`: `_SUN`.
 - `powerSourceOnline(aml, node)`: an AC adapter's `_PSR`;
   `lidOpen(aml, node)`: a lid's `_LID`.
 - `thermalZone(aml, node)`: a thermal zone's temperature and trip points

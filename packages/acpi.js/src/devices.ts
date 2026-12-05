@@ -6,7 +6,8 @@
 // performance, throttling and idle states and their dependency domains
 // (_PSS, _PPC, _PCT, _TSS, _TPC, _PTC, _CST, _CPC, _PSD, _TSD, _CSD), a
 // display adapter's outputs (_DOD, _DOS) and an output's brightness (_BCL,
-// _BCM, _BQC), an AC adapter's _PSR and a lid's _LID.
+// _BCM, _BQC), an AC adapter's _PSR and a lid's _LID, and where a device
+// is and what it needs (_UPC, _PLD, _DEP, _STR, _SUN).
 import { evaluateNode, integer } from "./namespace.js";
 import {
   BUFFER,
@@ -872,4 +873,171 @@ export function setOutputSwitching(
   const m = adapter.child("_DOS");
   const arg = switching | (autoBrightness ? 0 : 4);
   return m !== undefined && evaluateNode(aml, m, [integer(arg)]) !== null;
+}
+
+/** A USB port's capabilities (_UPC). */
+export type UsbPort = {
+  /** Something can be plugged into it. */
+  connectable: boolean;
+  /**
+   * Its connector: 0 Type A, 1 Mini-AB, 2 ExpressCard, 3-7 USB 3's
+   * Standard-A, Standard-B, Micro-B, Micro-AB and Power-B, 8 Type-C USB 2
+   * only, 9 Type-C with a switch, 0xA Type-C without one, 0xFF one of the
+   * machine's own (not visible, for a device built in).
+   */
+  type: number;
+};
+
+/** A USB port's _UPC, read: null if it has none, or it failed or isn't one. */
+export function usbPort(aml: Interpreter, port: Node): UsbPort | null {
+  const v = child(aml, port, "_UPC");
+  if (v === null || v.type !== PACKAGE || v.items.length < 2) return null;
+  const c = intOf(v.items[0]);
+  const t = intOf(v.items[1]);
+  if (c === null || t === null) return null;
+  return { connectable: c !== 0, type: t & 0xff };
+}
+
+/** Where a device (or its connector) is, physically (_PLD, as Linux's ACPI_PLD_GET_* read it). */
+export type PhysicalLocation = {
+  revision: number;
+  /** Its color, unless it's to be ignored (null). */
+  color: { red: number; green: number; blue: number } | null;
+  /** In millimetres (0: not given). */
+  width: number;
+  height: number;
+  userVisible: boolean;
+  /** It's on a dock, or on the lid. */
+  dock: boolean;
+  lid: boolean;
+  panel: "top" | "bottom" | "left" | "right" | "front" | "back" | "unknown";
+  vertical: "upper" | "center" | "lower";
+  horizontal: "left" | "center" | "right";
+  /** 0 round, 1 oval, 2 square, 3 and 4 vertical and horizontal rectangles, 5 and 6 vertical and horizontal trapezoids, 7 unknown, 8 chamfered. */
+  shape: number;
+  /** Its group: devices whose connectors are together, in order. */
+  groupOrientation: boolean;
+  groupToken: number;
+  groupPosition: number;
+  bay: boolean;
+  ejectable: boolean;
+  /** The OS must be asked before it's ejected. */
+  ospmEjectRequired: boolean;
+  cabinet: number;
+  cardCage: number;
+  reference: boolean;
+  /** Degrees, clockwise: 0 to 315, by 45. */
+  rotation: number;
+  order: number;
+  /** Revision 2: its offsets from the panel's origin, in millimetres (null before). */
+  verticalOffset: number | null;
+  horizontalOffset: number | null;
+};
+
+const PANELS = ["top", "bottom", "left", "right", "front", "back"] as const;
+
+/**
+ * _PLD's bytes: its Package's first Buffer; or a Buffer alone, which
+ * ACPICA wraps in a Package; or a Package of a byte each (an Integer up to
+ * 255), as some firmware writes it.
+ */
+function pldBytes(v: Obj | null): Uint8Array | null {
+  if (v === null) return null;
+  if (v.type === BUFFER) return v.data;
+  if (v.type !== PACKAGE || v.items.length === 0) return null;
+  const first = v.items[0];
+  if (first.type === BUFFER) return first.data;
+  const bytes = new Uint8Array(v.items.length);
+  for (let i = 0; i < v.items.length; i++) {
+    const n = intOf(v.items[i]);
+    if (n === null || n > 0xff) return null;
+    bytes[i] = n;
+  }
+  return bytes;
+}
+
+/**
+ * A device's _PLD, read: null if it has none, or it failed or is shorter
+ * than revision 1's 16 bytes.
+ */
+export function physicalLocation(
+  aml: Interpreter,
+  device: Node,
+): PhysicalLocation | null {
+  const d = pldBytes(child(aml, device, "_PLD"));
+  if (d === null || d.length < 16) return null;
+  const dw = (i: number): number =>
+    (d[4 * i] |
+      (d[4 * i + 1] << 8) |
+      (d[4 * i + 2] << 16) |
+      (d[4 * i + 3] << 24)) >>>
+    0;
+  const bits = (x: number, at: number, n: number): number =>
+    (x >>> at) & ((1 << n) - 1);
+  const [d0, d1, d2, d3] = [dw(0), dw(1), dw(2), dw(3)];
+  const revision = bits(d0, 0, 7);
+  const two = revision >= 2 && d.length >= 20;
+  const d4 = two ? dw(4) : 0;
+  return {
+    revision,
+    color: bits(d0, 7, 1)
+      ? null
+      : { red: bits(d0, 8, 8), green: bits(d0, 16, 8), blue: d0 >>> 24 },
+    width: bits(d1, 0, 16),
+    height: bits(d1, 16, 16),
+    userVisible: bits(d2, 0, 1) !== 0,
+    dock: bits(d2, 1, 1) !== 0,
+    lid: bits(d2, 2, 1) !== 0,
+    panel: PANELS[bits(d2, 3, 3)] ?? "unknown",
+    vertical:
+      (["upper", "center", "lower"] as const)[bits(d2, 6, 2)] ?? "center",
+    horizontal:
+      (["left", "center", "right"] as const)[bits(d2, 8, 2)] ?? "center",
+    shape: bits(d2, 10, 4),
+    groupOrientation: bits(d2, 14, 1) !== 0,
+    groupToken: bits(d2, 15, 8),
+    groupPosition: bits(d2, 23, 8),
+    bay: bits(d2, 31, 1) !== 0,
+    ejectable: bits(d3, 0, 1) !== 0,
+    ospmEjectRequired: bits(d3, 1, 1) !== 0,
+    cabinet: bits(d3, 2, 8),
+    cardCage: bits(d3, 10, 8),
+    reference: bits(d3, 18, 1) !== 0,
+    rotation: bits(d3, 19, 4) * 45,
+    order: bits(d3, 23, 5),
+    verticalOffset: two ? bits(d4, 0, 16) : null,
+    horizontalOffset: two ? bits(d4, 16, 16) : null,
+  };
+}
+
+/** The devices `device` depends on (_DEP): what's to be probed first. Null if it has none, or it failed; names of nothing are left out. */
+export function dependencies(aml: Interpreter, device: Node): Node[] | null {
+  const v = child(aml, device, "_DEP");
+  if (v === null || v.type !== PACKAGE) return null;
+  const out: Node[] = [];
+  for (const e of v.items) {
+    const n = nodeOf(aml, e, device);
+    if (n !== null && out.indexOf(n) < 0) out.push(n);
+  }
+  return out;
+}
+
+/** A device's description (_STR: UTF-16LE to its first 0), or null if it has none, or it failed. */
+export function description(aml: Interpreter, device: Node): string | null {
+  const v = child(aml, device, "_STR");
+  if (v === null) return null;
+  if (v.type === STRING) return v.s;
+  if (v.type !== BUFFER) return null;
+  let s = "";
+  for (let i = 0; i + 1 < v.data.length; i += 2) {
+    const c = v.data[i] | (v.data[i + 1] << 8);
+    if (c === 0) break;
+    s += String.fromCharCode(c);
+  }
+  return s;
+}
+
+/** A slot's user-visible number (_SUN), or null. */
+export function slotNumber(aml: Interpreter, device: Node): number | null {
+  return intOf(child(aml, device, "_SUN"));
 }

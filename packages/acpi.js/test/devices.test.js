@@ -1,6 +1,7 @@
 // The standard objects devices.ts reads (_PRT, _PRW, _BIX/_BIF, _BST, a
 // thermal zone's, _PSx and _PRx, _PSS, _CST, _CPC, _PSD, _CSD, _TSS,
-// _DOD, _BCL, _PSR, _LID), against a DSDT assembled here.
+// _DOD, _BCL, _PSR, _LID, _UPC, _PLD, _DEP, _STR, _SUN), against a DSDT
+// assembled here.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
@@ -11,26 +12,32 @@ import {
   brightness,
   brightnessLevels,
   cppc,
+  dependencies,
+  description,
   idleDependencies,
   idleStates,
   lidOpen,
   performance,
   performanceDependency,
+  physicalLocation,
   powerSourceOnline,
   prepareForSleep,
   routingTable,
   setBrightness,
   setOutputSwitching,
+  slotNumber,
   thermalZone,
   throttling,
   throttlingDependency,
   u64ToNumber,
+  usbPort,
   videoOutputs,
   wakeFromSleep,
   wakeInfo,
 } from "../dist/index.js";
 import {
   arg,
+  ascii,
   buf,
   device,
   int,
@@ -48,6 +55,8 @@ import {
 } from "./aml.js";
 
 const ONES = int(0xffffffffffffffffn);
+/** UTF-16LE. */
+const ascii16 = (s) => ascii(s).flatMap((c) => [c, 0]);
 
 function table() {
   return loadedWith([
@@ -594,4 +603,77 @@ test("dependency domains, throttling, and a display adapter's outputs", () => {
   assert.equal(u64ToNumber(aml.find("\\DOSV").obj), 5);
   assert.equal(setOutputSwitching(aml, cpu, 0), false);
   assert.equal(videoOutputs(aml, cpu), null);
+});
+
+// ToPLD (PLD_Revision = 2, PLD_Red = 0x12, PLD_Green = 0x34, PLD_Blue = 0x56,
+//   PLD_Width = 0x20, PLD_Height = 8, PLD_UserVisible = 1, PLD_Lid = 1,
+//   PLD_Panel = "BACK", PLD_VerticalPosition = "CENTER",
+//   PLD_HorizontalPosition = "RIGHT", PLD_Shape = "VERTICALRECTANGLE",
+//   PLD_GroupOrientation = 1, PLD_GroupToken = 3, PLD_GroupPosition = 5,
+//   PLD_Ejectable = 1, PLD_EjectRequired = 1, PLD_CabinetNumber = 2,
+//   PLD_CardCageNumber = 7, PLD_Reference = 1, PLD_Rotation = 2,
+//   PLD_Order = 3, PLD_VerticalOffset = 0x10, PLD_HorizontalOffset = 0x20),
+// as iasl (20251212) compiles it.
+const PLD = [
+  0x02, 0x12, 0x34, 0x56, 0x20, 0x00, 0x08, 0x00, 0x6d, 0xce, 0x81, 0x02, 0x0b,
+  0x1c, 0x94, 0x01, 0x10, 0x00, 0x20, 0x00,
+];
+
+test("_UPC, _PLD (in a Package, alone, or as Integers), _DEP, _STR, _SUN", () => {
+  const { aml } = loadedWith([
+    ...device("PRT1", [
+      ...name("_UPC", pkgOf(int(0xff), int(3), int(0), int(0))),
+      ...name("_PLD", pkgOf(buf(PLD))),
+      ...name("_STR", buf([...ascii16("USB port 1"), 0, 0])),
+      ...name("_SUN", int(4)),
+      ...name("_DEP", pkgOf(path("\\PRT2"), path("\\NONE"), path("\\PRT2"))),
+    ]),
+    ...device("PRT2", [
+      ...name("_UPC", pkgOf(int(0), int(0xff), int(0), int(0))),
+      ...name("_PLD", buf(PLD)),
+    ]),
+    ...device("PRT3", [...name("_PLD", pkgOf(...PLD.map((b) => int(b))))]),
+  ]);
+  assert.deepEqual(usbPort(aml, aml.find("\\PRT1")), {
+    connectable: true,
+    type: 3,
+  });
+  assert.deepEqual(usbPort(aml, aml.find("\\PRT2")), {
+    connectable: false,
+    type: 0xff,
+  });
+  const want = {
+    revision: 2,
+    color: { red: 0x12, green: 0x34, blue: 0x56 },
+    width: 0x20,
+    height: 8,
+    userVisible: true,
+    dock: false,
+    lid: true,
+    panel: "back",
+    vertical: "center",
+    horizontal: "right",
+    shape: 3,
+    groupOrientation: true,
+    groupToken: 3,
+    groupPosition: 5,
+    bay: false,
+    ejectable: true,
+    ospmEjectRequired: true,
+    cabinet: 2,
+    cardCage: 7,
+    reference: true,
+    rotation: 90,
+    order: 3,
+    verticalOffset: 0x10,
+    horizontalOffset: 0x20,
+  };
+  for (const p of ["\\PRT1", "\\PRT2", "\\PRT3"]) {
+    assert.deepEqual(physicalLocation(aml, aml.find(p)), want);
+  }
+  assert.deepEqual(dependencies(aml, aml.find("\\PRT1")), [aml.find("\\PRT2")]);
+  assert.equal(description(aml, aml.find("\\PRT1")), "USB port 1");
+  assert.equal(slotNumber(aml, aml.find("\\PRT1")), 4);
+  assert.equal(physicalLocation(aml, aml.find("\\PRT1._UPC")), null);
+  assert.equal(description(aml, aml.find("\\PRT2")), null);
 });
