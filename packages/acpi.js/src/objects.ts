@@ -659,6 +659,8 @@ class NodeMore {
   ref: NamedRef | null = null;
   aliasOf: Node | null = null;
   index: Map<number, Node> | null = null;
+  /** The last child, once there's an index: a node with fewer is walked to its end. */
+  last: Node | null = null;
   /** The name of a node whose key is -1 (the root's, `\`). */
   name = "";
 }
@@ -672,9 +674,8 @@ class NodeMore {
  */
 export class Node {
   obj: Obj = UNINITIALIZED;
-  /** Its first child and its last, and the parent's next after it. */
+  /** Its first child, and the parent's next after it. */
   first: Node | null = null;
-  last: Node | null = null;
   next: Node | null = null;
   private more: NodeMore | null = null;
   /** segKey() of its name. @internal */
@@ -742,8 +743,14 @@ export class Node {
 
   private indexed(): Map<number, Node> {
     const m = new Map<number, Node>();
-    for (let c = this.first; c !== null; c = c.next) m.set(c.key, c);
-    this.extra().index = m;
+    let last: Node | null = null;
+    for (let c = this.first; c !== null; c = c.next) {
+      m.set(c.key, c);
+      last = c;
+    }
+    const more = this.extra();
+    more.index = m;
+    more.last = last;
     return m;
   }
 
@@ -779,12 +786,29 @@ export class Node {
   /** add() by segKey() of the name; `name` is needed only for a key of -1. @internal */
   addByKey(key: number, name = ""): Node {
     const n = new Node(name, this, key);
-    if (this.last === null) this.first = n;
-    else {
-      this.last.next = n;
+    const more = this.more;
+    if (more !== null && more.index !== null) {
+      if (more.last === null) this.first = n;
+      else {
+        more.last.next = n;
+      }
+      more.last = n;
+      more.index.set(key, n);
+      return n;
     }
-    this.last = n;
-    if (this.index !== null) this.index.set(n.key, n);
+    if (this.first === null) {
+      this.first = n;
+      return n;
+    }
+    // Few children (else there'd be an index): walked to the last.
+    let last = this.first;
+    let count = 1;
+    while (last.next !== null) {
+      last = last.next;
+      count++;
+    }
+    last.next = n;
+    if (count >= INDEX_FROM) this.indexed();
     return n;
   }
 
@@ -799,9 +823,10 @@ export class Node {
       else {
         prev.next = this.next;
       }
-      if (p.last === this) p.last = prev;
-      if (p.index !== null && p.index.get(this.key) === this) {
-        p.index.delete(this.key);
+      const more = p.more;
+      if (more !== null && more.index !== null) {
+        if (more.last === this) more.last = prev;
+        if (more.index.get(this.key) === this) more.index.delete(this.key);
       }
       return;
     }
