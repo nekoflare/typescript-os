@@ -2305,7 +2305,7 @@ export type Tpm2 = {
   parameters: Uint8Array;
   /** Pluton's: its start and reply registers' addresses (null for other methods). */
   pluton: { start: number; reply: number } | null;
-  /** The event log's area, where the table says (null: it doesn't, or it's 0). */
+  /** The event log's area, where the table says (null: it doesn't, or its address or length is 0, which Linux takes as none). */
   log: { minimumLength: number; address: number } | null;
 };
 
@@ -2325,7 +2325,7 @@ export function parseTpm2(table: Uint8Array): Tpm2 {
   if (t.length >= 52 + size + 12) {
     const minimumLength = t.u32(52 + size);
     const address = t.u64(56 + size);
-    if (address !== 0) log = { minimumLength, address };
+    if (address !== 0 && minimumLength !== 0) log = { minimumLength, address };
   }
   return {
     platformClass: t.u16(36),
@@ -2763,4 +2763,90 @@ export function parseHest(table: Uint8Array): Hest {
     o += size;
   }
   return out;
+}
+
+/** The DBGP: Microsoft's older debug port table (DBG2 supersedes it). */
+export type Dbgp = {
+  /** 0: a full 16550, 1: a subset of one's (its registers as DBG2's 16550 subtype has them). */
+  interfaceType: number;
+  register: Register | null;
+};
+
+/** A DBGP's bytes, read. */
+export function parseDbgp(table: Uint8Array): Dbgp {
+  const t = body(table);
+  return { interfaceType: t.u8(36), register: t.gas(40) };
+}
+
+/**
+ * The TCPA: a TPM 1.2's event log (as Linux's TPM event log code reads
+ * it), and a server's TPM's interface.
+ */
+export type Tcpa = {
+  /** 0: a client platform's, 1: a server's. */
+  platformClass: number;
+  /** The log area's minimum length and address (null: none, or its address or length is 0, as Linux takes it). */
+  log: { minimumLength: number; address: number } | null;
+  /** A server's (null on a client): the spec's revision, how the TPM is reached and interrupts. */
+  server: {
+    specRevision: number;
+    deviceFlags: number;
+    interruptFlags: number;
+    gpe: number;
+    gsi: number;
+    address: Register | null;
+    configAddress: Register | null;
+    pci: { segment: number; bus: number; device: number; fn: number };
+  } | null;
+};
+
+/** A TCPA's bytes, read. */
+export function parseTcpa(table: Uint8Array): Tcpa {
+  const t = body(table);
+  const platformClass = t.u16(36);
+  const server = platformClass === 1;
+  // A client's length is 32 bits, after the class; a server's 64, after
+  // 2 reserved bytes.
+  const minimumLength = server ? t.u64(40) : t.u32(38);
+  const address = server ? t.u64(48) : t.u64(42);
+  return {
+    platformClass,
+    log:
+      address === 0 || minimumLength === 0 ? null : { minimumLength, address },
+    server: server
+      ? {
+          specRevision: t.u16(56),
+          deviceFlags: t.u8(58),
+          interruptFlags: t.u8(59),
+          gpe: t.u8(60),
+          gsi: t.u32(64),
+          address: t.gas(68),
+          configAddress: t.gas(84),
+          pci: {
+            segment: t.u8(96),
+            bus: t.u8(97),
+            device: t.u8(98),
+            fn: t.u8(99),
+          },
+        }
+      : null,
+  };
+}
+
+/** A UEFI table: data of the firmware's, of the kind its GUID says. */
+export type UefiTable = {
+  /** As uuidText() writes it. */
+  identifier: string;
+  /** From the data offset to the table's end. */
+  data: Uint8Array;
+};
+
+/** A UEFI table's bytes, read. */
+export function parseUefi(table: Uint8Array): UefiTable {
+  const t = body(table);
+  const offset = Math.max(54, t.u16(52));
+  return {
+    identifier: uuidText(table, 36),
+    data: table.slice(Math.min(offset, t.length), t.length),
+  };
 }

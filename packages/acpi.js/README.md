@@ -279,7 +279,9 @@ cold?)` runs `_PSx` and keeps the power resources `_PRx` lists on while
   hardware's error sources: IA-32 machine checks and their banks, NMIs,
   PCIe AER's root ports, endpoints and bridges, and generic sources,
   with where their error status blocks are, how they notify, and version
-  2's read acknowledgment).
+  2's read acknowledgment), `parseDbgp` (the older debug port table),
+  `parseTcpa` (a TPM 1.2's event log, and a server's TPM interface) and
+  `parseUefi` (a UEFI table's GUID and data).
   Addresses are
   numbers, exact below 2^53; 64-bit registers' images and masks are
   their halves.

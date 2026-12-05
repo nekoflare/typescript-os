@@ -7,6 +7,7 @@ import {
   parseBgrt,
   parseCedt,
   parseDbg2,
+  parseDbgp,
   parseDmar,
   parseEcdt,
   parseErrorStatus,
@@ -31,7 +32,9 @@ import {
   parseSlit,
   parseSpcr,
   parseSrat,
+  parseTcpa,
   parseTpm2,
+  parseUefi,
   parseWsmt,
   performanceTableLength,
   rootTables,
@@ -1854,4 +1857,93 @@ test("parseHest: AER's address, NMI, an unknown type, a source cut short", () =>
   // The root port's last 4 bytes gone: nothing.
   const cut = parseHest(table("HEST", 1, [...le(1, 4), ...root.slice(0, 44)]));
   assert.deepEqual(cut, { sources: [], other: [] });
+});
+
+test("parseDbgp, parseTcpa and parseUefi", () => {
+  // A 16550 subset's at port 0x3F8, as most machines' are.
+  const dbgp = table("DBGP", 1, [1, 0, 0, 0, ...gas(1, 8, 0, 1, 0x3f8)]);
+  assert.deepEqual(parseDbgp(dbgp), {
+    interfaceType: 1,
+    register: {
+      space: 1,
+      bitWidth: 8,
+      bitOffset: 0,
+      accessSize: 1,
+      address: 0x3f8,
+    },
+  });
+
+  // A client's: a 32-bit length after the class.
+  const client = table("TCPA", 2, [
+    ...le(0, 2),
+    ...le(0x10000, 4),
+    ...le(0x18fe0000, 8),
+  ]);
+  assert.deepEqual(parseTcpa(client), {
+    platformClass: 0,
+    log: { minimumLength: 0x10000, address: 0x18fe0000 },
+    server: null,
+  });
+  // A length of 0 is no log, whatever the address.
+  const none = table("TCPA", 2, [
+    ...le(0, 2),
+    ...le(0, 4),
+    ...le(0x18fe0000, 8),
+  ]);
+  assert.equal(parseTcpa(none).log, null);
+  // iasl -T TCPA's server table, with a log of 64 KiB at an address below
+  // 2^53 (the template's is above).
+  const server = hex(
+    "544350416400000002ea494e54454c2054656d706c61746580310000494e544c" +
+      "121225200100000000000100000000001100ffeedd0c0000020100000100000000" +
+      "0000000120000301000000000000000000000001200003010000000000000001" +
+      "010101",
+  );
+  assert.deepEqual(parseTcpa(server), {
+    platformClass: 1,
+    log: { minimumLength: 0x10000, address: 0xcddeeff0011 },
+    server: {
+      specRevision: 0x102,
+      deviceFlags: 0,
+      interruptFlags: 0,
+      gpe: 1,
+      gsi: 0,
+      address: {
+        space: 1,
+        bitWidth: 32,
+        bitOffset: 0,
+        accessSize: 3,
+        address: 1,
+      },
+      configAddress: {
+        space: 1,
+        bitWidth: 32,
+        bitOffset: 0,
+        accessSize: 3,
+        address: 1,
+      },
+      pci: { segment: 1, bus: 1, device: 1, fn: 1 },
+    },
+  });
+
+  // iasl -T UEFI's: its GUID as iasl shows it, and no data.
+  const uefi = hex(
+    "55454649360000000159494e54454c2054454d504c41544501000000494e544c" +
+      "12122520000102030405060708090a0b0c0d0e0f3600",
+  );
+  assert.deepEqual(parseUefi(uefi), {
+    identifier: "03020100-0504-0706-0809-0a0b0c0d0e0f",
+    data: new Uint8Array(0),
+  });
+  const withData = table("UEFI", 1, [
+    ...uuid("e2d88ec6-c69d-4cbd-9d94-db65acc5c332"),
+    ...le(54, 2),
+    1,
+    2,
+    3,
+  ]);
+  assert.deepEqual(parseUefi(withData), {
+    identifier: "e2d88ec6-c69d-4cbd-9d94-db65acc5c332",
+    data: new Uint8Array([1, 2, 3]),
+  });
 });
