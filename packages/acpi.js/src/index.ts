@@ -130,6 +130,7 @@ export type {
   Special,
 } from "./objects.js";
 export {
+  DevicePower,
   batteryInfo,
   batteryStatus,
   routingTable,

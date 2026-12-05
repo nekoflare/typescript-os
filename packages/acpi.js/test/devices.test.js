@@ -1,8 +1,9 @@
 // The standard objects devices.ts reads (_PRT, _PRW, _BIX/_BIF, _BST, a
-// thermal zone's), against a DSDT assembled here.
+// thermal zone's, _PSx and _PRx), against a DSDT assembled here.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  DevicePower,
   batteryInfo,
   batteryStatus,
   prepareForSleep,
@@ -21,6 +22,7 @@ import {
   name,
   op,
   path,
+  pkg,
   pkgOf,
   ret,
   scope,
@@ -241,4 +243,64 @@ test("prepareForSleep and wakeFromSleep run _PTS, _SST and _WAK in order", () =>
   ]).aml;
   assert.equal(prepareForSleep(failing, 5), null);
   assert.equal(u64ToNumber(failing.find("\\SSTL").obj), 0);
+});
+
+test("DevicePower turns shared power resources on and off as devices change state", () => {
+  const ADD = 0x72;
+  const MULTIPLY = 0x77;
+  // LOG = LOG * 16 + code: what ran, a hex digit each.
+  const log = (code) => [
+    0x70,
+    ...op(ADD, op(MULTIPLY, path("\\LOG_"), int(16), [0]), int(code), [0]),
+    ...path("\\LOG_"),
+  ];
+  // PowerResource (PR, 0, 0) { _STA, _ON (code on, STAT = 1), _OFF (code off, STAT = 0) }
+  const powerResource = (n, stat, on, off) => [
+    0x5b,
+    0x84,
+    ...pkg([
+      ...path(n),
+      0,
+      0,
+      0,
+      ...method("_STA", 0, ret(path(stat))),
+      ...method("_ON_", 0, [...log(on), ...store(int(1), path(stat))]),
+      ...method("_OFF", 0, [...log(off), ...store(int(0), path(stat))]),
+    ]),
+  ];
+  const dev = (n, ps0, ps3) =>
+    device(n, [
+      ...name("_PR0", pkgOf(path("\\PWR1"))),
+      ...name("_PR3", pkgOf(path("\\PWR1"))),
+      ...method("_PS0", 0, log(ps0)),
+      ...method("_PS3", 0, log(ps3)),
+    ]);
+  const { aml } = loadedWith([
+    ...name("LOG_", int(0)),
+    ...name("ST1_", int(0)),
+    ...powerResource("PWR1", "\\ST1_", 1, 2),
+    ...dev("DEVA", 3, 4),
+    ...dev("DEVB", 5, 6),
+  ]);
+  const p = new DevicePower(aml);
+  const a = aml.find("\\DEVA");
+  const b = aml.find("\\DEVB");
+  const seen = () => u64ToNumber(aml.find("\\LOG_").obj);
+  assert.deepEqual(p.resources(a, 0), [aml.find("\\PWR1")]);
+  // On before _PS0; the second device finds it on.
+  assert.equal(p.setState(a, 0), true);
+  assert.equal(seen(), 0x13);
+  assert.equal(p.setState(b, 0), true);
+  assert.equal(seen(), 0x135);
+  // D3hot keeps what _PR3 lists; D3cold lets it go, but B still has it.
+  assert.equal(p.setState(a, 3), true);
+  assert.equal(seen(), 0x1354);
+  assert.equal(p.setState(a, 3, true), true);
+  assert.equal(seen(), 0x13544);
+  // The last user lets go: _PS3 first, then off.
+  assert.equal(p.setState(b, 3, true), true);
+  assert.equal(seen(), 0x1354462);
+  assert.equal(p.state(b), 3);
+  assert.equal(p.state(aml.find("\\LOG_")), null);
+  assert.throws(() => p.setState(a, 4), RangeError);
 });

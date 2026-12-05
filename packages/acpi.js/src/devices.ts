@@ -1,7 +1,8 @@
 // The standard objects of devices that every OS reads the same way (ACPI
 // 6.5): a PCI bridge's interrupt routing (_PRT), how a device wakes the
 // system (_PRW), a battery's information and status (_BIX or _BIF, _BST),
-// a thermal zone's temperatures (_TMP and its trip points).
+// a thermal zone's temperatures (_TMP and its trip points), and devices'
+// power states (_PSx, and the power resources _PRx lists).
 import { evaluateNode } from "./namespace.js";
 import {
   BUFFER,
@@ -297,4 +298,96 @@ export function thermalZone(aml: Interpreter, zone: Node): ThermalZone {
     passive: celsius(child(aml, zone, "_PSV")),
     active,
   };
+}
+
+/**
+ * Devices' power states (D0 to D3), as an OS keeps them (ACPI 6.5, 7.3):
+ * a device goes to a state by its _PSx, and the power resources its _PRx
+ * lists are kept on while any device in a state that needs them uses
+ * them. Going to D0, the resources are turned on first, then _PS0 runs;
+ * going to D1-D3, _PSx runs first, then the resources the new state needs
+ * are turned on and those only the old one needed off (Linux's order).
+ * D3 is D3hot (what _PR3 lists stays on) unless it's `cold`, when all of
+ * the device's are let go.
+ */
+export class DevicePower {
+  /** The devices that hold each power resource on. */
+  private readonly users = new Map<Node, Set<Node>>();
+  /** What each device holds, and the state it was put in. */
+  private readonly held = new Map<Node, Node[]>();
+  private readonly states = new Map<Node, number>();
+
+  constructor(private readonly aml: Interpreter) {}
+
+  /** The power resources `device` needs in state `d` (its _PRd), as nodes. */
+  resources(device: Node, d: number): Node[] {
+    const v = child(this.aml, device, `_PR${d}`);
+    if (v === null || v.type !== PACKAGE) return [];
+    const out: Node[] = [];
+    for (const o of v.items) {
+      const n = nodeOf(this.aml, o, device);
+      if (n !== null && out.indexOf(n) < 0) out.push(n);
+    }
+    return out;
+  }
+
+  /** The state `device` was last put in here, or null. */
+  state(device: Node): number | null {
+    return this.states.get(device) ?? null;
+  }
+
+  /**
+   * Puts `device` in state `d` (0-3): false if a method failed (it's
+   * logged), which stops it there.
+   */
+  setState(device: Node, d: number, cold = false): boolean {
+    if (!Number.isInteger(d) || d < 0 || d > 3) {
+      throw new RangeError(`D${d}: D0 to D3 only`);
+    }
+    const need = d === 3 && cold ? [] : this.resources(device, d);
+    const ps = device.child(`_PS${d}`);
+    if (d === 0) {
+      if (!this.hold(device, need)) return false;
+      if (ps !== undefined && evaluateNode(this.aml, ps) === null) return false;
+    } else {
+      if (ps !== undefined && evaluateNode(this.aml, ps) === null) return false;
+      if (!this.hold(device, need)) return false;
+    }
+    this.states.set(device, d);
+    return true;
+  }
+
+  /** Makes what `device` holds `need`: those turned on first, then the rest let go. */
+  private hold(device: Node, need: Node[]): boolean {
+    const had = this.held.get(device) ?? [];
+    for (const r of need) {
+      if (had.indexOf(r) >= 0) continue;
+      let users = this.users.get(r);
+      if (users === undefined) {
+        users = new Set();
+        this.users.set(r, users);
+      }
+      if (users.size === 0 && !this.turn(r, true)) return false;
+      users.add(device);
+      had.push(r);
+      this.held.set(device, had);
+    }
+    for (let i = had.length - 1; i >= 0; i--) {
+      const r = had[i];
+      if (need.indexOf(r) >= 0) continue;
+      const users = this.users.get(r)!;
+      users.delete(device);
+      had.splice(i, 1);
+      if (users.size === 0 && !this.turn(r, false)) return false;
+    }
+    return true;
+  }
+
+  /** A power resource's _ON or _OFF, unless its _STA says it's so already. */
+  private turn(r: Node, on: boolean): boolean {
+    const sta = intOf(child(this.aml, r, "_STA"));
+    if (sta !== null && (sta & 1) === (on ? 1 : 0)) return true;
+    const m = r.child(on ? "_ON_" : "_OFF");
+    return m === undefined || evaluateNode(this.aml, m) !== null;
+  }
 }

@@ -155,6 +155,11 @@ reads are all ones. Handlers in `regionHandlers` replace all of that.
   voltage, model, serial, type; `batteryStatus(aml, node)`: its `_BST`
   (charging or discharging, rate, what's left, voltage). What a battery
   doesn't know is null.
+- `new DevicePower(aml)`: devices' power states. `setState(node, d,
+cold?)` runs `_PSx` and keeps the power resources `_PRx` lists on while
+  any device needs them, in Linux's order (resources on before `_PS0`;
+  `_PS1`-`_PS3` before those only the old state needed go off); D3 is
+  D3hot unless `cold`.
 - `thermalZone(aml, node)`: a thermal zone's temperature and trip points
   (`_CRT`, `_HOT`, `_PSV`, `_ACx`), in degrees Celsius.
 - `deviceData(aml, node)`: a device's `_DSD`: its device properties by
