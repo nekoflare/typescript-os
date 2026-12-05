@@ -3,9 +3,9 @@
 // MADT (x86's APICs and Arm's GIC), MCFG, HPET, ECDT, BGRT, SRAT and
 // SLIT (NUMA), SPCR and DBG2 (consoles and debug ports), LPIT, DMAR and
 // IVRS (Intel's and AMD's IOMMUs), GTDT, IORT and PPTT (Arm's timers,
-// I/O topology and processors' topology) and PCCT. Each parser takes a
-// table's bytes, which aren't trusted: what's past the end of a table reads
-// as 0, and an entry whose length is wrong ends the list.
+// I/O topology and processors' topology), PCCT and CEDT (CXL). Each parser
+// takes a table's bytes, which aren't trusted: what's past the end of a
+// table reads as 0, and an entry whose length is wrong ends the list.
 import type { Register } from "./devices.js";
 
 /** Reads a table's bytes: little-endian, 0 past `length`. */
@@ -1895,4 +1895,97 @@ export function mapId(
     node = byOffset.get(next.output);
   }
   return null;
+}
+
+/** One of the CEDT's structures. */
+export type CedtEntry =
+  | {
+      kind: "host-bridge";
+      /** Its host bridge's _UID. */
+      uid: number;
+      /** 0: CXL 1.1 (its RCRB), 1: CXL 2.0 or later (its component registers). */
+      version: number;
+      base: number;
+      length: number;
+    }
+  | {
+      kind: "memory-window";
+      base: number;
+      size: number;
+      /** How many ways it's interleaved, and how many bytes go to a target before the next. */
+      ways: number;
+      granularity: number;
+      /** 0: modulo, 1: XOR. */
+      arithmetic: number;
+      /** What it can be: device coherent (type 2), host-only coherent (type 3), volatile, persistent, with a fixed configuration. */
+      restrictions: {
+        deviceCoherent: boolean;
+        hostOnlyCoherent: boolean;
+        volatile: boolean;
+        persistent: boolean;
+        fixedConfig: boolean;
+      };
+      /** Its QoS throttling group. */
+      qtg: number;
+      /** The _UIDs of the host bridges it interleaves, in order. */
+      targets: number[];
+    }
+  | { kind: "other"; type: number };
+
+/** The CEDT: CXL's host bridges and fixed memory windows. */
+export type Cedt = { entries: CedtEntry[] };
+
+/** An encoded number of interleave ways (CXL's ENIW): 1, 2, 4, 8 or 16, or 3, 6 or 12; 0 if it's reserved. */
+function interleaveWays(eniw: number): number {
+  if (eniw <= 4) return 1 << eniw;
+  if (eniw >= 8 && eniw <= 10) return 3 << (eniw - 8);
+  return 0;
+}
+
+/** A CEDT's bytes, read. */
+export function parseCedt(table: Uint8Array): Cedt {
+  const t = body(table);
+  const entries: CedtEntry[] = [];
+  for (let o = 36; o + 4 <= t.length;) {
+    const type = t.u8(o);
+    const len = t.u16(o + 2);
+    if (len < 4 || o + len > t.length) break;
+    if (type === 0 && len >= 32) {
+      entries.push({
+        kind: "host-bridge",
+        uid: t.u32(o + 4),
+        version: t.u32(o + 8),
+        base: t.u64(o + 16),
+        length: t.u64(o + 24),
+      });
+    } else if (type === 1 && len >= 36) {
+      const ways = interleaveWays(t.u8(o + 24));
+      const r = t.u16(o + 32);
+      const targets: number[] = [];
+      for (let k = 0; k < ways && 36 + 4 * (k + 1) <= len; k++) {
+        targets.push(t.u32(o + 36 + 4 * k));
+      }
+      entries.push({
+        kind: "memory-window",
+        base: t.u64(o + 8),
+        size: t.u64(o + 16),
+        ways,
+        granularity: 256 * 2 ** t.u32(o + 28),
+        arithmetic: t.u8(o + 25),
+        restrictions: {
+          deviceCoherent: (r & 1) !== 0,
+          hostOnlyCoherent: (r & 2) !== 0,
+          volatile: (r & 4) !== 0,
+          persistent: (r & 8) !== 0,
+          fixedConfig: (r & 16) !== 0,
+        },
+        qtg: t.u16(o + 34),
+        targets,
+      });
+    } else {
+      entries.push({ kind: "other", type });
+    }
+    o += len;
+  }
+  return { entries };
 }

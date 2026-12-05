@@ -208,6 +208,7 @@ export { spaceName } from "./regions.js";
 export {
   mapId,
   parseBgrt,
+  parseCedt,
   parseDbg2,
   parseDmar,
   parseEcdt,
@@ -240,6 +241,8 @@ export type {
   Fadt,
   Gicc,
   Gtdt,
+  Cedt,
+  CedtEntry,
   Hpet,
   IdMapping,
   IntiFlags,

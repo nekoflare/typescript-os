@@ -4,6 +4,7 @@ import { test } from "node:test";
 import {
   mapId,
   parseBgrt,
+  parseCedt,
   parseDbg2,
   parseDmar,
   parseEcdt,
@@ -1307,4 +1308,50 @@ test("parseIort reads its nodes, and mapId follows IDs to an SMMU or an ITS", ()
   assert.deepEqual(mapId(t, NC, 0), { node: g, id: 0x40000 });
   // Past the root complex's IDs: no mapping.
   assert.equal(mapId(t, RC, 0x10000), null);
+});
+
+// iasl -T CEDT, compiled: four host bridges, and six memory windows (two interleaved two ways).
+const CEDT_HEX =
+  "434544549c0100000188494e54454c2054454d504c41544500000000494e544c" +
+  "1212252000002000005eba000000000000000000001000000000000000200000" +
+  "0000000000002000015eba000000000000000000002000000000000000200000" +
+  "0000000000002000025eba000000000000000000003000000000000000200000" +
+  "0000000000002000035eba000000000000000000004000000000000000200000" +
+  "0000000001002800000000000000000000010000000000000001000000000000" +
+  "0300000006000100005eba000100280000000000000000000001000000000000" +
+  "00010000000000000300000006000100015eba00010028000000000000000000" +
+  "000100000000000000010000000000000300000006000100025eba0001002800" +
+  "0000000000000000000100000000000000010000000000000300000006000100" +
+  "035eba0001002c00000000000000000000030000000000000001000001000000" +
+  "0300000006000100005eba00015eba0001002c00000000000000000000030000" +
+  "000000000001000001000000030000000a000100025eba00035eba00";
+
+test("parseCedt reads iasl's template: host bridges and memory windows", () => {
+  const t = parseCedt(hex(CEDT_HEX));
+  assert.equal(t.entries.length, 10);
+  assert.deepEqual(t.entries[1], {
+    kind: "host-bridge",
+    uid: 0xba5e01,
+    version: 0,
+    base: 0x2000,
+    length: 0x2000,
+  });
+  assert.deepEqual(t.entries[9], {
+    kind: "memory-window",
+    base: 0x30000000000,
+    size: 0x10000000000,
+    ways: 2,
+    granularity: 2048,
+    arithmetic: 0,
+    restrictions: {
+      deviceCoherent: false,
+      hostOnlyCoherent: true,
+      volatile: false,
+      persistent: true,
+      fixedConfig: false,
+    },
+    qtg: 1,
+    targets: [0xba5e02, 0xba5e03],
+  });
+  assert.deepEqual(t.entries[4].targets, [0xba5e00]);
 });
