@@ -123,6 +123,11 @@ const MAX_CALL_DEPTH = 256;
  * the host's memory. Firmware's are a few KiB.
  */
 const MAX_SIZE = 1 << 24;
+/**
+ * The most iterations of a While loop between reads of the clock: past
+ * loopTimeoutMs, a loop runs at most this many more.
+ */
+const MAX_CLOCK_STRIDE = 1024;
 /** Arg0-Arg6. */
 const MAX_ARGS = 7;
 /** A name segment, as a path may write it: up to four characters, padded with `_`. */
@@ -1087,14 +1092,30 @@ export class Interpreter {
           const loopEnd = this.pkgEnd();
           const predicate = this.pc;
           const start = this.host.now();
+          // The clock is read every `stride` iterations: a read costs as
+          // much as a short iteration. The stride doubles while that many
+          // take less than a millisecond, and is 1 again once they don't.
+          let last = start;
+          let stride = 1;
+          let left = 1;
           for (;;) {
             this.pc = predicate;
             if (U.isZero(this.int(this.term()))) break;
             const s = this.list(loopEnd);
             if (s === BREAK) break;
             if (s === RETURN) return s;
-            if (this.host.now() - start > this.loopTimeoutMs) {
-              fail(`a While loop ran for ${this.loopTimeoutMs} ms`);
+            if (--left === 0) {
+              const now = this.host.now();
+              if (now - start > this.loopTimeoutMs) {
+                fail(`a While loop ran for ${this.loopTimeoutMs} ms`);
+              }
+              if (now - last < 1) {
+                if (stride < MAX_CLOCK_STRIDE) stride *= 2;
+              } else {
+                stride = 1;
+              }
+              left = stride;
+              last = now;
             }
           }
           this.pc = loopEnd;
