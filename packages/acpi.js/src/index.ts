@@ -127,6 +127,20 @@ export type {
   SlotRef,
   Special,
 } from "./objects.js";
+export {
+  batteryInfo,
+  batteryStatus,
+  routingTable,
+  thermalZone,
+  wakeInfo,
+} from "./devices.js";
+export type {
+  BatteryInfo,
+  BatteryStatus,
+  RouteEntry,
+  ThermalZone,
+  WakeInfo,
+} from "./devices.js";
 export { deviceData, dsm, dsmSupported, uuid } from "./properties.js";
 export type { DeviceData, PropertyValue } from "./properties.js";
 export { spaceName } from "./regions.js";

@@ -142,6 +142,16 @@ reads are all ones. Handlers in `regionHandlers` replace all of that.
   devices on I2C (address, speed), SPI (chip select, speed, mode) or a
   UART (baud rate, data and stop bits, parity, flow control, lines), each
   with the controller's path as the template names it.
+- `routingTable(aml, bridge)`: a PCI bridge's `_PRT`: each device's
+  interrupt pins, wired to an interrupt link (and which of its
+  interrupts) or to a GSI. `wakeInfo(aml, node)`: `_PRW` (the GPE, the
+  deepest sleep state it wakes from, the power resources it needs).
+- `batteryInfo(aml, node)`: a battery's `_BIX` (or `_BIF`): capacities,
+  voltage, model, serial, type; `batteryStatus(aml, node)`: its `_BST`
+  (charging or discharging, rate, what's left, voltage). What a battery
+  doesn't know is null.
+- `thermalZone(aml, node)`: a thermal zone's temperature and trip points
+  (`_CRT`, `_HOT`, `_PSV`, `_ACx`), in degrees Celsius.
 - `deviceData(aml, node)`: a device's `_DSD`: its device properties by
   name (numbers, strings, bytes, the nodes references are to, arrays of
   them) and its data nodes (the hierarchical data extension's), read the
