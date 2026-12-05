@@ -128,6 +128,15 @@ reads are all ones. Handlers in `regionHandlers` replace all of that.
 - `installRegionHandler(aml, space, handler)`: a handler for a space found
   later (the EC's, once its device is), as if the host had had it: after
   `initialize`, the space's regions get `_REG (space, 1)` now.
+- Events: `gpeMethods(aml, scope?)`, a scope's (`\_GPE`'s, or a GPE
+  block device's) `_Lxx` and `_Exx` by GPE; `wakeDevices(aml)`, the
+  devices whose `_PRW` names a GPE (to notify when it has no method);
+  `setWake(aml, node, enable, sleepState, deviceState)`, its `_DSW` or
+  else `_PSW`. On hardware-reduced machines, `gedInterrupts(aml, node)`
+  (a Generic Event Device's interrupts) and `gpioEvents(aml, node)` (a
+  GPIO controller's `_AEI` pins), each with the method its events run, as
+  Linux finds it (`_Exx` or `_Lxx`, else `_EVT`), which `gedEvent` and
+  `gpioEvent` run.
 - `EmbeddedController`: the EC's space, by its protocol over its two I/O
   ports (the host's `readIo` and `writeIo`), as a handler to install.
   `EmbeddedController.fromDevice(aml, node)` takes its ports from a

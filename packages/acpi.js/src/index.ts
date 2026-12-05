@@ -174,6 +174,21 @@ export type {
 export { deviceData, dsm, dsmSupported, osc, uuid } from "./properties.js";
 export type { DeviceData, OscResult, PropertyValue } from "./properties.js";
 export { EmbeddedController } from "./ec.js";
+export {
+  gedEvent,
+  gedInterrupts,
+  gpeMethods,
+  gpioEvent,
+  gpioEvents,
+  setWake,
+  wakeDevices,
+} from "./events.js";
+export type {
+  GedInterrupt,
+  GpeMethod,
+  GpioEvent,
+  WakeDevice,
+} from "./events.js";
 export type { EcGpe } from "./ec.js";
 export { spaceName } from "./regions.js";
 export {
