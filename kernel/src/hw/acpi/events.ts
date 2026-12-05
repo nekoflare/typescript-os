@@ -17,6 +17,7 @@ import { aml, embeddedController, evaluateNode, hardwareId } from "./aml";
 import type { Node } from "./aml";
 import { powerSupplyNotify } from "./battery";
 import { thermalNotify } from "./thermal";
+import { acpiHotplug } from "@/hw/enumerate";
 import { inb, inw, mapPhysRegister, outb, outw } from "@/hw/io";
 import { interruptsRunning } from "@/hw/irq/irq";
 import { onGsi } from "@/hw/irq/x86_64/apic";
@@ -168,6 +169,7 @@ function notify(node: Node, value: number): void {
   if (value === 0x80 && hid === "PNP0C0C")
     return powerButton(`Notify(${node.path()})`);
   if (thermalNotify(node, value) || powerSupplyNotify(node, value)) return;
+  if (acpiHotplug(node, value)) return;
   if (otherNotify !== null) otherNotify(node, value);
 }
 

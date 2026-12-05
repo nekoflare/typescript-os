@@ -12,6 +12,7 @@
 //    _CRS; the pin swizzled across bridges without one).
 // 3. A device tree's nodes, when there's no ACPI (the way arm64 Linux
 //    picks): those with compatible strings and status okay.
+import { print } from "jsos:intrinsics";
 import { acpi } from "./acpi/acpi";
 import { aml, deviceStatus, evaluateNode, hardwareId } from "./acpi/aml";
 import type { Node } from "./acpi/aml";
@@ -29,10 +30,20 @@ import {
   STRING,
   Str,
   decodeResources,
+  eject,
+  ejectDependents,
+  ost,
   u64ToNumber,
 } from "acpi.js";
 import type { Obj, Resource as AcpiResource } from "acpi.js";
-import { Device, addDevice, allDevices, bindDrivers, root } from "./device";
+import {
+  Device,
+  addDevice,
+  allDevices,
+  bindDrivers,
+  removeDevice,
+  root,
+} from "./device";
 import { fdt, fdtInterrupts, fdtRegs } from "./fdt";
 import type { Fdt, FdtNode } from "./fdt";
 import {
@@ -172,39 +183,156 @@ function acpiName(n: Node): string {
 /** Namespace devices that only had an _ADR: placeholders for a function on their parent's bus. */
 const addressed = new Map<Device, { adr: number; dev: Device }[]>();
 
-function addAcpiDevices(parent: Device, scope: Node): number {
+function addAcpiDevices(
+  parent: Device,
+  scope: Node,
+  add: (parent: Device, dev: Device) => void = (p, d) => void p.add(d),
+): number {
   let count = 0;
   // Copied: evaluating may add names.
   for (const n of Array.from(scope.children.values())) {
     // Processor objects (ACPI 1-6.3's way of declaring CPUs) are processor devices.
     if (n.obj.type !== DEVICE && n.obj.type !== PROCESSOR) continue;
-    const sta = deviceStatus(n);
-    if ((sta & 1) === 0) {
-      // Not present, but its children may be if it's functioning.
-      if ((sta & 8) !== 0) count += addAcpiDevices(parent, n);
-      continue;
-    }
-    const ids = acpiIds(n);
-    if (n.obj.type === PROCESSOR && ids.length === 0) ids.push("ACPI0007");
-    const adr = ids.length ? null : integerOf(evalChild(n, "_ADR"));
-    const dev = new Device(
-      "acpi",
-      acpiName(n),
-      ids.length ? (acpiIdName(ids[0]) ?? ids[0]) : `${n.path()}`,
-    );
-    dev.acpi = n;
-    dev.ids = ids;
-    if (ids.length) dev.resources = currentResources(n);
-    parent.add(dev);
-    count++;
-    if (adr !== null) {
-      const list = addressed.get(parent) ?? [];
-      list.push({ adr, dev });
-      addressed.set(parent, list);
-    }
-    count += addAcpiDevices(dev, n);
+    count += addAcpiDevice(parent, n, add);
   }
   return count;
+}
+
+/** One namespace device (and what's under it), if it's present. How many were added. */
+function addAcpiDevice(
+  parent: Device,
+  n: Node,
+  add: (parent: Device, dev: Device) => void,
+): number {
+  const sta = deviceStatus(n);
+  if ((sta & 1) === 0) {
+    // Not present, but its children may be if it's functioning.
+    return (sta & 8) !== 0 ? addAcpiDevices(parent, n, add) : 0;
+  }
+  const ids = acpiIds(n);
+  if (n.obj.type === PROCESSOR && ids.length === 0) ids.push("ACPI0007");
+  const adr = ids.length ? null : integerOf(evalChild(n, "_ADR"));
+  const dev = new Device(
+    "acpi",
+    acpiName(n),
+    ids.length ? (acpiIdName(ids[0]) ?? ids[0]) : `${n.path()}`,
+  );
+  dev.acpi = n;
+  dev.ids = ids;
+  if (ids.length) dev.resources = currentResources(n);
+  add(parent, dev);
+  if (adr !== null) {
+    const list = addressed.get(parent) ?? [];
+    list.push({ adr, dev });
+    addressed.set(parent, list);
+  }
+  return 1 + addAcpiDevices(dev, n, add);
+}
+
+// ---------------------------------------------------------------- ACPI hotplug
+//
+// What a namespace device's Notify says changed, as Linux's ACPI scan
+// takes it: a bus check (0) rescans what's under the device, a device
+// check (1) the device, and an eject request (3) takes it (and what its
+// _EJD says depends on it) out of the tree, its drivers unbound, then
+// ejects it (_LCK, _EJ0); each is told to the firmware with _OST. Only
+// devices under \_SB with a _HID come and go: one with only an _ADR (a PCI
+// slot) is its bus's, and isn't rescanned (that's PCI hotplug's).
+
+const BUS_CHECK = 0;
+const DEVICE_CHECK = 1;
+const EJECT_REQUEST = 3;
+const OST_SUCCESS = 0;
+const OST_FAILURE = 1;
+const OST_EJECT_NOT_SUPPORTED = 0x80;
+const OST_EJECT_IN_PROGRESS = 0x84;
+
+/** \_SB is the tree's root (its devices are the root's), and only what's under it is enumerated. */
+function isSb(n: Node): boolean {
+  return n.parent !== null && n.parent.parent === null && n.name === "_SB_";
+}
+
+function underSb(n: Node): boolean {
+  for (let p: Node | null = n; p !== null; p = p.parent)
+    if (isSb(p)) return true;
+  return false;
+}
+
+function deviceOf(n: Node): Device | null {
+  if (isSb(n)) return root;
+  return allDevices().find((d) => d.acpi === n) ?? null;
+}
+
+/** The tree's device for the nearest of `n`'s ancestors it has, else the root. */
+function parentOf(n: Node): Device {
+  for (let p = n.parent; p !== null; p = p.parent) {
+    const d = deviceOf(p);
+    if (d !== null) return d;
+  }
+  return root;
+}
+
+/** Brings `n` (and with `subtree`, what's under it) in line with _STA: added if it's come, removed if it's gone. */
+function rescan(n: Node, subtree: boolean): void {
+  const dev = deviceOf(n);
+  const present = (deviceStatus(n) & 1) !== 0;
+  if (dev === null) {
+    if (present) {
+      const added = addAcpiDevice(
+        parentOf(n),
+        n,
+        (p, d) => void addDevice(p, d),
+      );
+      if (added)
+        print(
+          `acpi: ${n.path()} came (${added} device${added === 1 ? "" : "s"})`,
+        );
+    } else if (subtree) {
+      for (const c of Array.from(n.children.values()))
+        if (c.obj.type === DEVICE || c.obj.type === PROCESSOR) rescan(c, true);
+    }
+    return;
+  }
+  if (!present && dev !== root && dev.bus === "acpi") {
+    removeDevice(dev);
+    print(`acpi: ${n.path()} went`);
+    return;
+  }
+  if (subtree)
+    for (const c of Array.from(n.children.values()))
+      if (c.obj.type === DEVICE || c.obj.type === PROCESSOR) rescan(c, true);
+}
+
+function ejectRequest(n: Node): number {
+  const it = aml();
+  if (it === null) return OST_FAILURE;
+  if (n.child("_EJ0") === undefined) return OST_EJECT_NOT_SUPPORTED;
+  ost(it, n, EJECT_REQUEST, OST_EJECT_IN_PROGRESS);
+  for (const d of [...ejectDependents(it, n), n]) {
+    const dev = deviceOf(d);
+    if (dev !== null) removeDevice(dev);
+  }
+  const r = eject(it, n);
+  print(`acpi: ${n.path()} ejected: ${r}`);
+  return r === "ejected" ? OST_SUCCESS : OST_FAILURE;
+}
+
+/** A namespace device's bus check, device check or eject request: true if it was one (and it's been handled). */
+export function acpiHotplug(n: Node, value: number): boolean {
+  if (value !== BUS_CHECK && value !== DEVICE_CHECK && value !== EJECT_REQUEST)
+    return false;
+  if (n.obj.type !== DEVICE && n.obj.type !== PROCESSOR) return false;
+  if (!underSb(n)) return false;
+  // One with an _ADR and no _HID is its bus's (a PCI slot's): PCI hotplug's.
+  if (n.child("_HID") === undefined && n.child("_ADR") !== undefined)
+    return false;
+  const it = aml();
+  if (it === null) return false;
+  let status = OST_SUCCESS;
+  if (value === EJECT_REQUEST) status = ejectRequest(n);
+  else rescan(n, value === BUS_CHECK);
+  ost(it, n, value, status);
+  return true;
 }
 
 // ---------------------------------------------------------------- PCI
