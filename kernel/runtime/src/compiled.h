@@ -449,6 +449,26 @@ JSOSC_FAST jsval jsosf_get_elem(jsval o, jsval k) {
   return jsos_get_keyed(o, k);
 }
 
+// for...of's next value (jsos_for_of_next): an array's element in place, as
+// jsosf_get_elem reads it, while the loop walks the array itself (*pos isn't
+// JSOS_FOR_OF_SLOW: then `it` is the array); holes, the end and iterators
+// the runtime's.
+JSOSC_FAST jsval jsosf_for_of_next(jsval it, jsval next, uint64_t *pos) {
+  uint64_t i = *pos;
+  if (i != JSOS_FOR_OF_SLOW) {
+    jsval *slots = jsos_cell_values(js_as_cell(it));
+    jsval e = slots[OBJ_ELEMS];
+    if (i < slots[OBJ_LENGTH] && (e >> 48) == JS_TAG_CELL && i < js_as_cell(e)->count) {
+      jsval v = jsos_cell_values(js_as_cell(e))[i];
+      if (v != JS_HOLE) {
+        *pos = i + 1;
+        return v;
+      }
+    }
+  }
+  return jsos_for_of_next(it, next, pos);
+}
+
 JSOSC_FAST void jsosf_set_elem(jsval o, jsval k, jsval v) {
   uint64_t i, kind;
   jsval *vp;
@@ -613,6 +633,8 @@ JSOSC_OUTLINE double jsosn_fmod(double x, double y) { return jsosf_fmod(x, y); }
 JSOSC_OUTLINE void jsosn_set_elem(jsval o, jsval k, jsval v) { jsosf_set_elem(o, k, v); }
 JSOSC_OUTLINE jsval jsosn_get_ic(jsval o, jsval k, jsval *ic) { return jsosf_get_ic(o, k, ic); }
 JSOSC_OUTLINE jsval jsosn_get_length(jsval o, jsval k, jsval *ic) { return jsosf_get_length(o, k, ic); }
+// Code that runs once calls the runtime's.
+JSOSC_OUTLINE jsval jsosn_for_of_next(jsval it, jsval next, uint64_t *pos) { return jsos_for_of_next(it, next, pos); }
 JSOSC_OUTLINE jsos_code jsosn_callee_ic(jsval f, jsval *ic, const char *what) { return jsosf_callee_ic(f, ic, what); }
 JSOSC_OUTLINE void jsosn_set_ic(jsval o, jsval k, jsval v, jsval *ic) { jsosf_set_ic(o, k, v, ic); }
 

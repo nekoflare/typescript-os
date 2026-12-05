@@ -637,7 +637,7 @@ proto.forOf = function (cx, s) {
       const aw = this.awaitValue(cx, r, s);
       v = fb.value("jsval", `jsos_async_iter_value(${aw})`);
     } else {
-      v = fb.value("jsval", `jsos_for_of_next(${it}, ${next}, &${pos})`);
+      v = fb.value("jsval", `jsosf_for_of_next(${it}, ${next}, &${pos})`);
     }
     fb.cbr(`${v} == JS_HOLE`, doneL, bodyL);
     fb.block(bodyL);
