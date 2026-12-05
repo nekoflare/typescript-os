@@ -483,14 +483,14 @@ test("Integers into and out of fields of every width, update rule and alignment"
 });
 
 test("a node's children: found, in order, and removed, few of them or many", () => {
-  for (const count of [3, 8, 9, 40]) {
+  for (const count of [3, 32, 33, 80]) {
     const root = new Node("", null);
     const names = Array.from(
       { length: count },
       (_, i) => `N${String(i).padStart(3, "0")}`,
     );
     const nodes = names.map((n) => root.add(n));
-    // Found, before and after the index (past eight) is made.
+    // Found, before and after the index (past 32) is made.
     for (let i = 0; i < count; i++)
       assert.equal(root.child(names[i]), nodes[i]);
     assert.equal(root.child("NONE"), undefined);
