@@ -266,13 +266,25 @@ JSOSC_COMPARE(loose_ne, x != y)
 
 // `===`/`!==`: numbers compare as doubles; two cells (strings) go to the
 // runtime; anything else is equal exactly when the bits are.
+static inline int jsosc_str_kind(uint16_t k) { return k == JSOS_CELL_STR8 || k == JSOS_CELL_STR16; }
+// a === b and a !== b: numbers compared as doubles, cells that are the
+// same cell equal (no NaN is a cell), strings by jsos_strict_eq unless
+// that's clear without it.
 #define JSOSC_STRICT(name, test, bitstest)                                          \
   JSOSC_FAST jsval jsosf_##name(jsval a, jsval b) {                                 \
     if (jsosc_numbers(a, b)) {                                                      \
       double x = js_as_double(a), y = js_as_double(b);                              \
       return jsosc_bool(test);                                                      \
     }                                                                               \
-    if ((a >> 48) == JS_TAG_CELL && (b >> 48) == JS_TAG_CELL) return jsos_##name(a, b); \
+    if ((a >> 48) == JS_TAG_CELL && (b >> 48) == JS_TAG_CELL && a != b) {             \
+      /* Strings that differ in length, or are both interned (each the one */     \
+      /* of its contents), aren't equal; a != b. */                               \
+      jsos_cell *ca = js_as_cell(a), *cb = js_as_cell(b);                           \
+      if (jsosc_str_kind(ca->kind) && jsosc_str_kind(cb->kind) &&                    \
+          (ca->count != cb->count || (ca->flags & cb->flags & JSOS_CELL_INTERNED)))  \
+        return jsosc_bool(bitstest);                                                \
+      return jsos_##name(a, b);                                                     \
+    }                                                                               \
     return jsosc_bool(bitstest);                                                    \
   }
 JSOSC_STRICT(strict_eq, x == y, a == b)
