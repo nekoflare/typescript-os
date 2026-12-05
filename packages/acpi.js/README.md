@@ -133,6 +133,14 @@ reads are all ones. Handlers in `regionHandlers` replace all of that.
 
 One thread: mutexes and events only count, and nothing is reentrant.
 
+What a table asks for is bounded, so a broken or hostile one fails as
+AML does (an `AmlError`, which fails the method or skips what was
+loading) rather than taking the host's stack or memory: calls and
+tables' loads nest at most 256 deep, a Buffer, a String or a table that
+`Load` reads has at most 16 MiB, and a Package as many elements; a While
+loop gives up after `loopTimeoutMs` (30 seconds unless it's set). A
+method that runs long without a loop (a deep recursion) isn't stopped.
+
 ## Not supported
 
 `Unload` (refused, as NT and uACPI refuse it); address spaces other than

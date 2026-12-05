@@ -115,7 +115,14 @@ const BREAK = 1;
 const CONTINUE = 2;
 const RETURN = 3;
 
+/** Calls, and tables' loads (Load, LoadTable), nested in one another. */
 const MAX_CALL_DEPTH = 256;
+/**
+ * The most bytes a Buffer, a String or a table Load reads may have, and
+ * elements a Package: what AML asks for past it fails, rather than taking
+ * the host's memory. Firmware's are a few KiB.
+ */
+const MAX_SIZE = 1 << 24;
 /** Arg0-Arg6. */
 const MAX_ARGS = 7;
 /** A name segment, as a path may write it: up to four characters, padded with `_`. */
@@ -219,6 +226,11 @@ export function errorText(e: unknown): string {
 
 function fail(msg: string): never {
   throw new AmlError(msg);
+}
+
+/** Fails unless `n` (of `what`) is MAX_SIZE or less. */
+function checkSize(n: number, what: string): void {
+  if (n > MAX_SIZE) fail(`${what} of ${n}, past the most (${MAX_SIZE})`);
 }
 
 /** Whether a NameString starts with `b`: a prefix, or a NameSeg's lead character (`_`, A-Z). */
@@ -736,6 +748,11 @@ export class Interpreter {
     ) {
       this.wide = t.bytes[8] >= 2;
     }
+    // A table that loads itself, or another that loads it, as a method
+    // that calls itself: nested no deeper than calls are.
+    if (this.depth >= MAX_CALL_DEPTH) {
+      fail(`${t.signature}: tables loaded nested too deep`);
+    }
     this.tables.push(t);
     const code = this.code;
     const pc = this.pc;
@@ -748,11 +765,13 @@ export class Interpreter {
     this.frame = new Frame(scope, null);
     // The outermost load or call times itself.
     if (this.running++ === 0) this.runStart = this.host.now();
+    this.depth++;
     try {
       this.body(scope, this.codeEnd);
     } catch (e) {
       if (e !== LOAD_RETURN) throw e;
     } finally {
+      this.depth--;
       if (--this.running === 0) this.busyMs += this.host.now() - this.runStart;
       this.setCode(code);
       this.pc = pc;
@@ -840,6 +859,7 @@ export class Interpreter {
       if (length < 36 || length > r.length) {
         fail(`Load: a table of ${length} bytes in a region of ${r.length}`);
       }
+      checkSize(length, "Load: a table");
       bytes = new Uint8Array(length);
       for (let i = 0; i < length; i++) bytes[i] = at(i);
     } else if (src.type === BUFFER) {
@@ -1291,6 +1311,7 @@ export class Interpreter {
         // Each template up to its end tag; the result gets one of its own.
         const la = resourceEnd(a);
         const lb = resourceEnd(b);
+        checkSize(la + lb + 2, "a resource template");
         const out = new Uint8Array(la + lb + 2);
         out.set(a.subarray(0, la), 0);
         out.set(b.subarray(0, lb), la);
@@ -1770,6 +1791,7 @@ export class Interpreter {
   private buffer(): Buffer {
     const end = this.pkgEnd();
     const size = U.num(this.int(this.term()));
+    checkSize(size, "a Buffer");
     const init = end - this.pc;
     if (size <= init) {
       // All of it is in the table: copied when it's first wanted.
@@ -1789,6 +1811,7 @@ export class Interpreter {
   private pkg(variable: boolean): Package {
     const end = this.pkgEnd();
     const count = variable ? U.num(this.int(this.term())) : this.byte();
+    checkSize(count, "a Package");
     const items: Obj[] = [];
     while (this.pc < end) {
       if (isNameLead(this.code[this.pc])) {
@@ -2240,6 +2263,7 @@ export class Interpreter {
     } else if (a.type === BUFFER) {
       const x = a.data;
       const y = this.toBuffer(b);
+      checkSize(x.length + y.length, "a Buffer");
       const out = new Uint8Array(x.length + y.length);
       out.set(x, 0);
       out.set(y, x.length);
@@ -2251,7 +2275,10 @@ export class Interpreter {
         if (o.type === BUFFER) return this.explicitString(o, true);
         return `[${typeName(o.type)} Object]`;
       };
-      r = new Str(text(a) + text(b));
+      const ta = text(a);
+      const tb = text(b);
+      checkSize(ta.length + tb.length, "a String");
+      r = new Str(ta + tb);
     }
     r.fresh = true;
     this.storeTo(r);

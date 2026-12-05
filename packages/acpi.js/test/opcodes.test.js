@@ -25,6 +25,7 @@ import {
   name,
   op,
   path,
+  pkg,
   pkgOf,
   ret,
   store,
@@ -957,4 +958,55 @@ test("an operator's result stored to Index (), with Index's target and without",
     ...ret(path("BUF0")),
   ];
   assert.deepEqual(value(through, { decls }), [1, 7, 3]);
+});
+
+test("a table that loads itself stops where calls nested too deep would", () => {
+  // An SSDT whose top level is Load (\TBL0): itself, each time.
+  const self = tableBytes("SSDT", 2, [...Load, ...path("\\TBL0"), ...NONE]);
+  const m = loadedWith([
+    ...name("TBL0", buf([...self])),
+    ...method("MAIN", 0, [
+      ...Load,
+      ...path("TBL0"),
+      ...local(0),
+      ...ret(local(0)),
+    ]),
+  ]);
+  // The deepest fails; those above it go on (a load error skips only the
+  // rest of their tables), as the outermost does.
+  assert.notEqual(evaluate(m.aml, "\\MAIN"), null, m.log.join("\n"));
+  assert.ok(
+    m.log.some((l) => l.includes("tables loaded nested too deep")),
+    m.log.at(-1),
+  );
+  assert.ok(!m.log.some((l) => l.includes("call stack")), "the stack ran out");
+});
+
+test("a Buffer, Package or Concatenate past 16 MiB fails, as AML", () => {
+  const big = (n) => [0x11, ...pkg([...int(n)])];
+  const varPackage = (n) => [0x13, ...pkg([...int(n)])];
+  assert.match(
+    failure(ret(big(0xffffffffffffffffn))),
+    /a Buffer of .*, past the most/,
+  );
+  assert.match(
+    failure(ret(big(0x1000001))),
+    /a Buffer of 16777217, past the most/,
+  );
+  assert.match(
+    failure(ret(varPackage(0x1000001))),
+    /a Package of 16777217, past the most/,
+  );
+  // The most is allowed.
+  assert.equal(
+    value([...store(big(0x1000000), local(0)), ...ret([0x87, ...local(0)])]),
+    16777216n,
+  );
+  assert.match(
+    failure([
+      ...store(big(0x800001), local(0)),
+      ...ret([Concatenate, ...local(0), ...local(0), ...NONE]),
+    ]),
+    /a Buffer of 16777218, past the most/,
+  );
 });
