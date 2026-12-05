@@ -15,6 +15,7 @@ import { acpi } from "./acpi";
 import type { Fadt, Gas } from "./acpi";
 import { aml, embeddedController, evaluateNode, hardwareId } from "./aml";
 import type { Node } from "./aml";
+import { thermalNotify } from "./thermal";
 import { inb, inw, mapPhysRegister, outb, outw } from "@/hw/io";
 import { interruptsRunning } from "@/hw/irq/irq";
 import { onGsi } from "@/hw/irq/x86_64/apic";
@@ -165,6 +166,7 @@ function notify(node: Node, value: number): void {
   );
   if (value === 0x80 && hid === "PNP0C0C")
     return powerButton(`Notify(${node.path()})`);
+  if (thermalNotify(node, value)) return;
   if (otherNotify !== null) otherNotify(node, value);
 }
 
