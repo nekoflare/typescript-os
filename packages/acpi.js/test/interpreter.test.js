@@ -285,3 +285,24 @@ test("busyMs: kept only while timing is set, Sleep left out", () => {
   // The load 1 ms (1 to 2), the call 11 (3 to 14) less the Sleep's 10.
   assert.deepEqual(run(true), { busy: 2, reads: 4 });
 });
+
+test("jit: a method called often is compiled, and does what the interpreter does", () => {
+  const run = (jit) => {
+    const { aml } = loaded();
+    aml.jit = jit;
+    let sum = 0;
+    // Past JIT_AT (1000) calls.
+    for (let i = 0; i < 1100; i++) {
+      sum += u64ToNumber(evaluate(aml, "\\FOO", [integer(i)]).v);
+    }
+    const foo = aml.find("\\FOO").obj;
+    return { sum, ops: aml.ops, compiled: typeof foo.compiled === "function" };
+  };
+  const interpreted = run(false);
+  const compiled = run(true);
+  assert.equal(interpreted.compiled, false);
+  assert.equal(compiled.compiled, true);
+  assert.equal(compiled.sum, interpreted.sum);
+  assert.equal(compiled.sum, (1100 * 1101) / 2);
+  assert.equal(compiled.ops, interpreted.ops);
+});

@@ -117,6 +117,66 @@ const BREAK = 1;
 const CONTINUE = 2;
 const RETURN = 3;
 
+/**
+ * Changes to the namespace that may change how a name is parsed: a method
+ * made, removed, put in a name or taken from one, or a name made or
+ * removed where one of its scopes' parents has a method of the same name
+ * that takes arguments (which a search for it found: data, and a method
+ * of none, are parsed alike). Compiled methods count on what their names
+ * were while this doesn't change. One count for every interpreter (set(),
+ * where a method can be put in a name, doesn't know whose node it is);
+ * each counts once it's compiled a method (one compiled after a change
+ * checks its names then). `copied`: a method has been put in a name.
+ */
+const KINDS = { n: 0, copied: false };
+
+function methodKey(key: number): number {
+  return Math.imul(key, 0x9e3779b1) >>> 20;
+}
+
+/**
+ * A method is compiled once it's run JIT_AT times (each call, and each
+ * time round one of its loops) in a window of 2^JIT_WINDOW such of any
+ * method's: once it's a good part of what's run. A function the engine
+ * has just made runs slower than the interpreter until it's run enough
+ * to be optimised: compiling every method a table calls a few dozen
+ * times made initializing real machines 14% slower, and compiling each
+ * _STA that enumerating calls (once each) made it twice as slow.
+ */
+const JIT_AT = 1000;
+const JIT_WINDOW = 16;
+/** What the compiler throws for what it can't compile: the method is interpreted. */
+const NOT_COMPILED = { notCompiled: true };
+
+/** A method being compiled: what its function uses, and its source. */
+class Gen {
+  /** Constants and names: K[i] in the source. */
+  readonly k: unknown[] = [];
+  readonly lines: string[] = [];
+  temps = 0;
+  labels = 0;
+  /** The enclosing While's labels: its loop's, its body's. */
+  loop: number = -1;
+  /** The label of the TermList it's in. */
+  list: number = -1;
+  /** sites' index in K. */
+  sitesAt = -1;
+  /**
+   * What it took its names to be: each name, then its argument count
+   * (that of a method it calls; -1: data, or a method of none).
+   */
+  readonly sites: (Name | number)[] = [];
+  constructor(readonly method: Method) {}
+  /** `x`'s index in K: an offset or a count goes into the source as a number. */
+  constant(x: unknown): number {
+    this.k.push(x);
+    return this.k.length - 1;
+  }
+  temp(): string {
+    return `t${this.temps++}`;
+  }
+}
+
 /** Calls, and tables' loads (Load, LoadTable), nested in one another. */
 const MAX_CALL_DEPTH = 256;
 /**
@@ -322,6 +382,29 @@ export class Interpreter {
   busyMs = 0;
   private running = 0;
   private runStart = 0;
+  /**
+   * Whether methods are compiled to JavaScript, which the engine compiles
+   * in turn: a method called again is made a function of its own (with
+   * new Function), for what's run most. Off by default: it needs an
+   * engine that compiles code at run time, and one that lets it. What
+   * it's made of is this file's helpers, the method's offsets and indices
+   * into an array of what it uses: nothing from a table is ever code.
+   */
+  jit = false;
+  /** JIT_AT, but for tests (0: a method is compiled when it's first called). @internal */
+  jitAt = JIT_AT;
+  /**
+   * The names of its methods with arguments, by a hash of their keys: 1
+   * where there may be one. A name made elsewhere is looked for further
+   * up only if it may be one (making names is most of loading a table).
+   */
+  private readonly methodKeys = new Uint8Array(4096);
+  /** Whether it's compiled a method: then it counts changes in KINDS. */
+  private compiledAny = false;
+  /** Runs of methods (see warm()) while jit is on: what the windows count. */
+  private jitRuns = 0;
+  /** The method being compiled, and what's compiled so far. */
+  private gen: Gen | null = null;
   /** Errors that skipped more than a name (see load()). */
   private hardErrors = 0;
 
@@ -459,6 +542,8 @@ export class Interpreter {
     const n = scope.child(name) ?? scope.add(name);
     m.node = n;
     n.obj = m;
+    if (argCount > 0) this.methodKeys[methodKey(n.key)] = 1;
+    KINDS.n++;
   }
 
   // Integers.
@@ -654,6 +739,12 @@ export class Interpreter {
     }
     const node = parent.addByKey(n.keys[last]);
     node.obj = obj;
+    if (obj.type === METHOD && obj.argCount > 0) {
+      this.methodKeys[methodKey(node.key)] = 1;
+    }
+    if (this.compiledAny && this.changesKinds(parent, node.key, obj)) {
+      KINDS.n++;
+    }
     if (obj.type === METHOD) obj.node = node;
     const f = this.frame;
     if (f.method !== null) {
@@ -1065,7 +1156,10 @@ export class Interpreter {
       m.mutex.depth++;
     }
     try {
-      this.list(m.end);
+      if (this.jit) this.runCompiled(m);
+      else {
+        this.list(m.end);
+      }
       return f.ret;
     } finally {
       if (m.mutex !== null && m.serialized) m.mutex.depth--;
@@ -1077,9 +1171,13 @@ export class Interpreter {
       const created = f.created;
       if (created !== null) {
         for (let i = created.length - 1; i >= 0; i--) {
-          const o = created[i].obj;
+          const c = created[i];
+          const o = c.obj;
           if (o.type === REGION) this.disconnect(o);
-          created[i].remove();
+          if (this.compiledAny && this.changesKinds(c.parent!, c.key, o)) {
+            KINDS.n++;
+          }
+          c.remove();
         }
       }
       if (this.code !== code) this.setCode(code);
@@ -1149,6 +1247,12 @@ export class Interpreter {
             const s = this.list(loopEnd);
             if (s === BREAK) break;
             if (s === RETURN) return s;
+            if (this.jit) {
+              const m = this.frame.method;
+              if (m !== null && typeof m.compiled === "number") {
+                this.warm(m, m.compiled);
+              }
+            }
             if (--left === 0) {
               const now = this.host.now();
               if (now - start > this.loopTimeoutMs) {
@@ -1190,6 +1294,824 @@ export class Interpreter {
       if (once) break;
     }
     return NEXT;
+  }
+
+  // Compiling methods (jit).
+  //
+  // A method's body is parsed once into JavaScript that does what list()
+  // and term() would, in the same order, counting the same ops, through
+  // the same helpers. A term it has no code for of its own is run by the
+  // interpreter, from its offset: the compiler only finds where it ends,
+  // parsing it as term() would (skipTerm()). Names are resolved when
+  // they're used, as the interpreter does; but whether one is a method,
+  // and how many arguments it takes (which says where what follows it
+  // starts), is decided when it's compiled. Should that change, the call
+  // fails, and the method is interpreted from then on.
+
+  private runCompiled(m: Method): void {
+    const c = m.compiled;
+    if (typeof c === "function") {
+      c();
+      return;
+    }
+    if (c !== null) {
+      if (this.warm(m, c)) {
+        const fn = this.compileMethod(m);
+        m.compiled = fn;
+        if (fn !== null) {
+          fn();
+          return;
+        }
+      }
+    }
+    this.list(m.end);
+  }
+
+  /**
+   * Counts a run of `m` (whose compiled is `c`, a count): whether it's
+   * been run JIT_AT times in this window. The count is the window's
+   * number above 10 bits of runs in it.
+   */
+  private warm(m: Method, c: number): boolean {
+    const w = (this.jitRuns++ >>> JIT_WINDOW) & 0xfffff;
+    const n = c >>> 10 === w ? (c & 1023) + 1 : 1;
+    if (n >= this.jitAt) return true;
+    m.compiled = (w << 10) | n;
+    return false;
+  }
+
+  /** Whether a node of `o` named `key`, made in or removed from `parent`, changes what compiled methods' names are. */
+  private changesKinds(parent: Node, key: number, o: Obj): boolean {
+    if (o.type === METHOD) return true;
+    if (!KINDS.copied && this.methodKeys[methodKey(key)] === 0) return false;
+    for (let a = parent.parent; a !== null; a = a.parent) {
+      const c = a.childByKey(key);
+      if (c !== undefined) {
+        return c.obj.type === METHOD && c.obj.argCount > 0;
+      }
+    }
+    return false;
+  }
+
+  private compileMethod(m: Method): (() => number) | null {
+    const at = this.pc;
+    const outer = this.gen;
+    const g = new Gen(m);
+    this.gen = g;
+    let src: string;
+    try {
+      g.sitesAt = g.constant(g.sites);
+      this.cList(m.end);
+      const temps = [];
+      for (let i = 0; i < g.temps; i++) temps.push(`t${i}`);
+      // Run from another scope (a method CopyObject put in another name),
+      // its names may be other things: interpreted.
+      const scope = g.constant(this.frame.scope);
+      src =
+        '"use strict";\nlet E = R.E.n;\nreturn function () {\nconst f = it.frame;\n' +
+        `if (f.scope !== K[${scope}]) return it.list(M.end);\nlet ops = 0` +
+        temps.map((t) => `, ${t}`).join("") +
+        ";\ntry {\n" +
+        g.lines.join("\n") +
+        "\n} finally {\nit.ops += ops;\n}\nreturn 0;\n};";
+    } catch (e) {
+      // What can't be compiled, or doesn't parse: the interpreter runs it
+      // (and says what's wrong, if anything is).
+      if (e === NOT_COMPILED || e instanceof AmlError) return null;
+      throw e;
+    } finally {
+      this.gen = outer;
+      this.pc = at;
+    }
+    try {
+      const make = new Function("it", "K", "U", "R", "M", src) as (
+        ...a: unknown[]
+      ) => () => number;
+      const fn = make(this, g.k, U, JIT_RUNTIME, m);
+      this.compiledAny = true;
+      return fn;
+    } catch {
+      // No compiling at run time here: the interpreter, from now on.
+      this.jit = false;
+      return null;
+    }
+  }
+
+  private emit(line: string): void {
+    this.gen!.lines.push(line);
+  }
+
+  /** A TermList up to `end`, as list() runs it. */
+  private cList(end: number): void {
+    const g = this.gen!;
+    const x = g.labels++;
+    const outer = g.list;
+    g.list = x;
+    this.emit(`X${x}: {`);
+    while (this.pc < end) {
+      this.cCheck(this.pc, end);
+      this.cStatement(end);
+    }
+    this.emit("}");
+    g.list = outer;
+  }
+
+  /**
+   * Before a statement at `start`, in a list that ends at `end`: if the
+   * namespace changed so that a name the method has isn't what it was,
+   * the interpreter runs the rest of the list, and the method from then
+   * on. What the list ends with (Break, Continue, Return) is done here.
+   */
+  private cCheck(start: number, end: number): void {
+    const g = this.gen!;
+    const loop = g.loop;
+    const brk = loop < 0 ? `return ${BREAK};` : `break L${loop};`;
+    const cont = loop < 0 ? `return ${CONTINUE};` : `break B${loop};`;
+    this.emit(
+      `if (R.E.n !== E && (E = it.jRecheck(K[${g.sitesAt}], M)) < 0) {\nconst s = it.jRest(${start}, ${end});\nif (s === ${RETURN}) return s;\nif (s === ${BREAK}) ${brk}\nif (s === ${CONTINUE}) ${cont}\nbreak X${g.list};\n}`,
+    );
+  }
+
+  private cStatement(end: number): void {
+    const g = this.gen!;
+    switch (this.code[this.pc]) {
+      case Op.If: {
+        this.pc++;
+        const thenEnd = this.pkgEnd();
+        const predicate = this.cTerm();
+        this.emit(`ops++;\nif (!U.isZero(it.int(${predicate}))) {`);
+        this.cList(thenEnd);
+        this.pc = thenEnd;
+        if (this.pc < end && this.code[this.pc] === Op.Else) {
+          this.pc++;
+          const elseEnd = this.pkgEnd();
+          this.emit("} else {");
+          this.cList(elseEnd);
+          this.pc = elseEnd;
+        }
+        this.emit("}");
+        return;
+      }
+      case Op.Else:
+        this.pc++;
+        this.pc = this.pkgEnd();
+        this.emit("ops++;");
+        return;
+      case Op.While: {
+        this.pc++;
+        const start = this.pc - 1;
+        const loopEnd = this.pkgEnd();
+        const l = g.labels++;
+        // As list()'s While: the clock every `stride` iterations.
+        this.emit(
+          `ops++;\n{\nconst s${l} = it.host.now();\nlet l${l} = s${l}, d${l} = 1, c${l} = 1;\nL${l}: for (;;) {`,
+        );
+        // Each iteration as the first: from the While on, if need be.
+        this.cCheck(start, end);
+        const predicate = this.cTerm();
+        this.emit(`if (U.isZero(it.int(${predicate}))) break;\nB${l}: {`);
+        const outer = g.loop;
+        g.loop = l;
+        this.cList(loopEnd);
+        g.loop = outer;
+        this.pc = loopEnd;
+        this.emit(
+          `}\nif (--c${l} === 0) {\nconst n = it.host.now();\nif (n - s${l} > it.loopTimeoutMs) it.jTimeout();\nif (n - l${l} < 1) { if (d${l} < ${MAX_CLOCK_STRIDE}) d${l} *= 2; } else d${l} = 1;\nc${l} = d${l};\nl${l} = n;\n}\n}\n}`,
+        );
+        return;
+      }
+      case Op.Break:
+        this.pc++;
+        this.emit(
+          g.loop < 0 ? `ops++;\nreturn ${BREAK};` : `ops++;\nbreak L${g.loop};`,
+        );
+        return;
+      case Op.Continue:
+        this.pc++;
+        this.emit(
+          g.loop < 0
+            ? `ops++;\nreturn ${CONTINUE};`
+            : `ops++;\nbreak B${g.loop};`,
+        );
+        return;
+      case Op.Return: {
+        this.pc++;
+        const v = this.cTerm();
+        this.emit(`ops++;\nf.ret = it.storable(${v});\nreturn ${RETURN};`);
+        return;
+      }
+      case Op.Noop:
+      case Op.BreakPoint:
+        this.pc++;
+        return;
+    }
+    this.emit(`${this.cTerm()};`);
+  }
+
+  /** A term, as an expression that evaluates it as term() would. */
+  private cTerm(): string {
+    const g = this.gen!;
+    const start = this.pc;
+    const op = this.byte();
+    if (isNameLead(op)) {
+      this.pc--;
+      return this.cNameTerm();
+    }
+    if (op >= Op.Local0 && op <= Op.Arg6) {
+      return `(ops++, f.value(${op - Op.Local0}))`;
+    }
+    switch (op) {
+      case Op.Zero:
+        return "(ops++, U.ZERO)";
+      case Op.One:
+        return "(ops++, U.ONE)";
+      case Op.Ones:
+        return "(ops++, it.ones())";
+      // Of 32 bits at most: integer() gives them as they are.
+      case Op.BytePrefix:
+        return `(ops++, K[${g.constant(U.u64(this.byte()))}])`;
+      case Op.WordPrefix:
+        return `(ops++, K[${g.constant(U.u64(this.word()))}])`;
+      case Op.DWordPrefix:
+        return `(ops++, K[${g.constant(U.u64(this.dword()))}])`;
+      case Op.QWordPrefix: {
+        const lo = this.dword();
+        const v = new U64(this.dword(), lo);
+        return `(ops++, it.integer(K[${g.constant(v)}]))`;
+      }
+      case Op.StringPrefix: {
+        // The interpreter's constant for its place in the code.
+        this.pc = start;
+        const s = this.term();
+        this.ops--;
+        return `(ops++, K[${g.constant(s)}])`;
+      }
+      case Op.Store: {
+        const v = this.cTerm();
+        const t = g.temp();
+        return `(ops++, ${t} = ${v}, ${this.cStoreTo(t)}, ${t})`;
+      }
+      case Op.Add:
+        return this.cBinary("U.add(#, $)");
+      case Op.Subtract:
+        return this.cBinary("U.sub(#, $)");
+      case Op.Multiply:
+        return this.cBinary("U.mul(#, $)");
+      case Op.ShiftLeft:
+        return this.cBinary("U.shl(#, it.jShift($))");
+      case Op.ShiftRight:
+        return this.cBinary("U.shr(#, it.jShift($))");
+      case Op.And:
+        return this.cBinary("U.and(#, $)");
+      case Op.NAnd:
+        return this.cBinary("U.not(U.and(#, $))");
+      case Op.Or:
+        return this.cBinary("U.or(#, $)");
+      case Op.NOr:
+        return this.cBinary("U.not(U.or(#, $))");
+      case Op.XOr:
+        return this.cBinary("U.xor(#, $)");
+      case Op.Mod:
+        return this.cBinary("it.jMod(#, $)");
+      case Op.Increment:
+      case Op.Decrement: {
+        const up = op === Op.Increment;
+        const b = this.code[this.pc];
+        if (b >= Op.Local0 && b <= Op.Arg6) {
+          this.pc++;
+          return `(ops++, it.jStep(f, ${b - Op.Local0}, ${up}))`;
+        }
+        return `(ops++, it.jStepRef(${this.cSuperName()}, ${up}))`;
+      }
+      case Op.Divide: {
+        const a = this.cTerm();
+        const b = this.cTerm();
+        const rem = this.cSuperName(true);
+        const quo = this.cSuperName(true);
+        const [x, y] = [g.temp(), g.temp()];
+        return `(ops++, ${x} = it.int(${a}), ${y} = it.int(${b}), it.jDivide(${x}, ${y}, ${rem}, ${quo}))`;
+      }
+      case Op.Not: {
+        const a = this.cTerm();
+        const t = g.temp();
+        return `(ops++, ${t} = it.integer(U.not(it.int(${a}))), ${this.cStoreTo(t)}, ${t})`;
+      }
+      case Op.LAnd:
+      case Op.LOr: {
+        const a = this.cTerm();
+        const b = this.cTerm();
+        const [x, y] = [g.temp(), g.temp()];
+        const how = op === Op.LAnd ? "&&" : "||";
+        return `(ops++, ${x} = !U.isZero(it.int(${a})), ${y} = !U.isZero(it.int(${b})), it.bool(${x} ${how} ${y}))`;
+      }
+      case Op.LNot: {
+        const next = this.code[this.pc];
+        if (next === Op.LEqual || next === Op.LGreater || next === Op.LLess) {
+          this.pc++;
+          return `(ops++, it.bool(!${this.cCompare(next)}))`;
+        }
+        return `(ops++, it.bool(U.isZero(it.int(${this.cTerm()}))))`;
+      }
+      case Op.LEqual:
+      case Op.LGreater:
+      case Op.LLess:
+        return `(ops++, it.bool(${this.cCompare(op)}))`;
+    }
+    // The interpreter's, from here.
+    this.pc = start;
+    this.skipTerm();
+    return `it.jTerm(${start}, ${this.pc}, M)`;
+  }
+
+  /** An operator of two Integers and a target, as binary() does it: `#` and `$` in `f` are the operands. */
+  private cBinary(f: string): string {
+    const g = this.gen!;
+    const a = this.cTerm();
+    const b = this.cTerm();
+    const [x, y, r] = [g.temp(), g.temp(), g.temp()];
+    const op = f.replace("#", x).replace("$", y);
+    return `(ops++, ${x} = it.int(${a}), ${y} = it.int(${b}), ${r} = it.integer(${op}), ${this.cStoreTo(r)}, ${r})`;
+  }
+
+  /** compare()'s operands, as a boolean expression. */
+  private cCompare(op: number): string {
+    const a = this.cTerm();
+    const b = this.cTerm();
+    return `it.jCompare(${op}, it.derefIfRef(${a}), it.derefIfRef(${b}))`;
+  }
+
+  /** A name as a term: a method's call, or a named object's value. */
+  private cNameTerm(): string {
+    const g = this.gen!;
+    const name = this.name();
+    const node = this.lookup(this.frame.scope, name);
+    const n = g.constant(name);
+    g.sites.push(
+      name,
+      node !== null && node.obj.type === METHOD && node.obj.argCount > 0
+        ? node.obj.argCount
+        : -1,
+    );
+    // One that isn't there yet (a name the method itself makes) is taken
+    // to be data, as the interpreter would read it once it's there.
+    if (node !== null && node.obj.type === METHOD && node.obj.argCount > 0) {
+      const argc = node.obj.argCount;
+      const [c, top] = [g.temp(), g.temp()];
+      let src = `(ops++, ${c} = it.jCallee(K[${n}], M, ${argc}), ${top} = it.argTop`;
+      for (let i = 0; i < argc; i++) {
+        src += `, it.args[it.argTop++] = R.own(${this.cTerm()})`;
+      }
+      return src + `, it.jInvoke(${c}, ${top}, ${argc}))`;
+    }
+    return `(ops++, it.jName(K[${n}], M))`;
+  }
+
+  /** storeTo() of the temporary `v`, as an expression. */
+  private cStoreTo(v: string): string {
+    const b = this.code[this.pc];
+    if (b >= Op.Local0 && b <= Op.Arg6) {
+      this.pc++;
+      return `it.jSetLocal(f, ${b - Op.Local0}, ${v})`;
+    }
+    if (b === Op.NullName) {
+      this.pc++;
+      return "0";
+    }
+    if (b === Op.Index) {
+      const start = this.pc;
+      this.skipTarget();
+      return `it.jStoreTo(${start}, ${this.pc}, ${v}, M)`;
+    }
+    return `it.store(${this.cSuperName(true)}, ${v})`;
+  }
+
+  /**
+   * A target's reference (null for none, if `target`), or a SuperName's,
+   * as an expression: as target() and superName() make them.
+   */
+  private cSuperName(target = false): string {
+    const g = this.gen!;
+    const b = this.code[this.pc];
+    if (b >= Op.Local0 && b <= Op.Arg6) {
+      this.pc++;
+      const i = b - Op.Local0;
+      return i < 8
+        ? `R.localRef(f.local(${i}), ${i})`
+        : `R.argRef(f.arg(${i - 8}), ${i - 8})`;
+    }
+    if (b === Op.ExtOpPrefix && this.code[this.pc + 1] === ExtOp.Debug) {
+      this.pc += 2;
+      return "R.debugRef()";
+    }
+    if (b === Op.NullName) {
+      this.pc++;
+      return "null";
+    }
+    if (isNameLead(b)) {
+      return `R.namedRef(it.lookupOrFail(K[${g.constant(this.name())}]))`;
+    }
+    const start = this.pc;
+    if (target) this.skipTarget();
+    else {
+      this.skipSuperName();
+    }
+    return `it.jSuperName(${start}, ${this.pc}, M)`;
+  }
+
+  // Where a term ends, without running it: as term() parses it.
+
+  private skipTerm(): void {
+    const op = this.byte();
+    if (isNameLead(op)) {
+      this.pc--;
+      const name = this.name();
+      const node = this.lookup(this.frame.scope, name);
+      const argc =
+        node !== null && node.obj.type === METHOD && node.obj.argCount > 0
+          ? node.obj.argCount
+          : -1;
+      this.gen!.sites.push(name, argc);
+      for (let i = 0; i < argc; i++) this.skipTerm();
+      return;
+    }
+    if (op >= Op.Local0 && op <= Op.Arg6) return;
+    switch (op) {
+      case Op.Zero:
+      case Op.One:
+      case Op.Ones:
+        return;
+      case Op.BytePrefix:
+        this.pc += 1;
+        return;
+      case Op.WordPrefix:
+        this.pc += 2;
+        return;
+      case Op.DWordPrefix:
+        this.pc += 4;
+        return;
+      case Op.QWordPrefix:
+        this.pc += 8;
+        return;
+      case Op.StringPrefix:
+        while (this.byte() !== 0);
+        return;
+      case Op.Alias:
+        this.skipName();
+        this.skipName();
+        return;
+      case Op.Name:
+        this.skipName();
+        this.skipTerm();
+        return;
+      case Op.Scope:
+      case Op.Buffer:
+      case Op.Package:
+      case Op.VarPackage:
+      case Op.Method:
+        this.pc = this.pkgEnd();
+        return;
+      case Op.External:
+        this.skipName();
+        this.pc += 2;
+        return;
+      case Op.ExtOpPrefix:
+        this.skipExtended();
+        return;
+      case Op.Store:
+      case Op.Not:
+      case Op.FindSetLeftBit:
+      case Op.FindSetRightBit:
+      case Op.ToBuffer:
+      case Op.ToDecimalString:
+      case Op.ToHexString:
+      case Op.ToInteger:
+      case Op.CopyObject:
+        this.skipTerm();
+        this.skipTarget();
+        return;
+      case Op.RefOf:
+      case Op.Increment:
+      case Op.Decrement:
+      case Op.SizeOf:
+      case Op.ObjectType:
+        this.skipSuperName();
+        return;
+      case Op.Add:
+      case Op.Subtract:
+      case Op.Multiply:
+      case Op.ShiftLeft:
+      case Op.ShiftRight:
+      case Op.And:
+      case Op.NAnd:
+      case Op.Or:
+      case Op.NOr:
+      case Op.XOr:
+      case Op.Mod:
+      case Op.Concatenate:
+      case Op.ConcatenateResTemplate:
+      case Op.Index:
+      case Op.ToString:
+        this.skipTerm();
+        this.skipTerm();
+        this.skipTarget();
+        return;
+      case Op.Divide:
+        this.skipTerm();
+        this.skipTerm();
+        this.skipTarget();
+        this.skipTarget();
+        return;
+      case Op.Mid:
+        this.skipTerm();
+        this.skipTerm();
+        this.skipTerm();
+        this.skipTarget();
+        return;
+      case Op.DerefOf:
+        this.skipTerm();
+        return;
+      case Op.Notify:
+        this.skipSuperName();
+        this.skipTerm();
+        return;
+      case Op.Match:
+        this.skipTerm();
+        this.pc++;
+        this.skipTerm();
+        this.pc++;
+        this.skipTerm();
+        this.skipTerm();
+        return;
+      case Op.CreateDWordField:
+      case Op.CreateWordField:
+      case Op.CreateByteField:
+      case Op.CreateBitField:
+      case Op.CreateQWordField:
+        this.skipTerm();
+        this.skipTerm();
+        this.skipName();
+        return;
+      case Op.LAnd:
+      case Op.LOr:
+      case Op.LEqual:
+      case Op.LGreater:
+      case Op.LLess:
+        this.skipTerm();
+        this.skipTerm();
+        return;
+      case Op.LNot: {
+        const next = this.code[this.pc];
+        if (next === Op.LEqual || next === Op.LGreater || next === Op.LLess) {
+          this.pc++;
+          this.skipTerm();
+        }
+        this.skipTerm();
+        return;
+      }
+    }
+    throw NOT_COMPILED;
+  }
+
+  private skipExtended(): void {
+    switch (this.byte()) {
+      case ExtOp.Mutex:
+        this.skipName();
+        this.pc++;
+        return;
+      case ExtOp.Event:
+        this.skipName();
+        return;
+      case ExtOp.CondRefOf:
+        if (isNameLead(this.code[this.pc])) this.skipName();
+        else {
+          this.skipSuperName();
+        }
+        this.skipTarget();
+        return;
+      case ExtOp.CreateField:
+        this.skipTerm();
+        this.skipTerm();
+        this.skipTerm();
+        this.skipName();
+        return;
+      case ExtOp.Stall:
+      case ExtOp.Sleep:
+        this.skipTerm();
+        return;
+      case ExtOp.Acquire:
+        this.skipSuperName();
+        this.pc += 2;
+        return;
+      case ExtOp.Release:
+      case ExtOp.Signal:
+      case ExtOp.Reset:
+        this.skipSuperName();
+        return;
+      case ExtOp.Wait:
+        this.skipSuperName();
+        this.skipTerm();
+        return;
+      case ExtOp.FromBCD:
+      case ExtOp.ToBCD:
+        this.skipTerm();
+        this.skipTarget();
+        return;
+      case ExtOp.Revision:
+      case ExtOp.Debug:
+      case ExtOp.Timer:
+        return;
+      case ExtOp.Fatal:
+        this.pc += 5;
+        this.skipTerm();
+        return;
+      case ExtOp.OperationRegion:
+        this.skipName();
+        this.pc++;
+        this.skipTerm();
+        this.skipTerm();
+        return;
+      case ExtOp.DataTableRegion:
+        this.skipName();
+        this.skipTerm();
+        this.skipTerm();
+        this.skipTerm();
+        return;
+      case ExtOp.Field:
+      case ExtOp.IndexField:
+      case ExtOp.BankField:
+      case ExtOp.Device:
+      case ExtOp.ThermalZone:
+      case ExtOp.Processor:
+      case ExtOp.PowerResource:
+        this.pc = this.pkgEnd();
+        return;
+    }
+    // Load, LoadTable, Unload and the like: the method is interpreted.
+    throw NOT_COMPILED;
+  }
+
+  /** Past a target, as target() parses it. */
+  private skipTarget(): void {
+    if (this.code[this.pc] === Op.NullName) this.pc++;
+    else {
+      this.skipSuperName();
+    }
+  }
+
+  /** Past a SuperName, as superName() parses it. */
+  private skipSuperName(): void {
+    const b = this.code[this.pc];
+    if (b >= Op.Local0 && b <= Op.Arg6) this.pc++;
+    else if (b === Op.ExtOpPrefix && this.code[this.pc + 1] === ExtOp.Debug) {
+      this.pc += 2;
+    } else if (b === Op.NullName) this.pc++;
+    else if (isNameLead(b)) this.skipName();
+    else if (b === Op.DerefOf) {
+      this.pc++;
+      this.skipTerm();
+    } else {
+      this.skipTerm();
+    }
+  }
+
+  // What compiled methods call: each is what the interpreter does there.
+
+  /** The term at `start`, interpreted: it ends at `end`, or the method's compiled code is wrong. @internal */
+  jTerm(start: number, end: number, m: Method): Obj {
+    this.pc = start;
+    const v = this.term();
+    if (this.pc !== end) throw this.jitChanged(m, null);
+    return v;
+  }
+  /** The rest of a TermList, interpreted, from `start`. @internal */
+  jRest(start: number, end: number): number {
+    this.pc = start;
+    return this.list(end);
+  }
+  /**
+   * Whether the names a compiled method has are still what it took them
+   * to be: the count it's good for, or -1 (and it's interpreted from now
+   * on). @internal
+   */
+  jRecheck(sites: (Name | number)[], m: Method): number {
+    for (let i = 0; i < sites.length; i += 2) {
+      const node = this.lookup(this.frame.scope, sites[i] as Name);
+      if (node === null) continue;
+      const o = node.obj;
+      const argc = o.type === METHOD && o.argCount > 0 ? o.argCount : -1;
+      if (argc !== sites[i + 1]) {
+        m.compiled = null;
+        return -1;
+      }
+    }
+    return KINDS.n;
+  }
+  /** storeTo() of `v`, at `start`. @internal */
+  jStoreTo(start: number, end: number, v: Obj, m: Method): void {
+    this.pc = start;
+    this.storeTo(v);
+    if (this.pc !== end) throw this.jitChanged(m, null);
+  }
+  /**
+   * superName() at `start` (what's compiled as target() there isn't
+   * NullName: there the two are the same). @internal
+   */
+  jSuperName(start: number, end: number, m: Method): Ref | null {
+    this.pc = start;
+    const t = this.superName();
+    if (this.pc !== end) throw this.jitChanged(m, null);
+    return t;
+  }
+  /**
+   * A name with nothing after it that's its: data, or a method of no
+   * arguments (whose call is written the same), as nameTerm() reads it.
+   * @internal
+   */
+  jName(n: Name, m: Method): Obj {
+    const at = this.lookupOrFail(n);
+    const o = at.obj;
+    if (o.type !== METHOD) return this.value(at);
+    if (o.argCount !== 0) throw this.jitChanged(m, at);
+    return this.jInvoke(at, this.argTop, 0);
+  }
+  /** A name that's a method of `argc` arguments. @internal */
+  jCallee(n: Name, m: Method, argc: number): Node {
+    const at = this.lookupOrFail(n);
+    const o = at.obj;
+    if (o.type !== METHOD || o.argCount !== argc) throw this.jitChanged(m, at);
+    return at;
+  }
+  /** nameTerm()'s call, its arguments on the stack from `top`. @internal */
+  jInvoke(at: Node, top: number, argc: number): Obj {
+    const r = this.enter(at, this.args, top, argc);
+    return r.type === UNINIT ? this.integer(U.ZERO) : r;
+  }
+  /** storeTo() into a local or argument (Local0-7 are 0-7, Arg0-6 8-14). @internal */
+  jSetLocal(f: Frame, i: number, v: Obj): void {
+    const slot = i < 8 ? f.local(i) : f.arg(i - 8);
+    if (v.type === INTEGER) {
+      const cur = slot.obj.type;
+      if (cur !== REFERENCE && cur !== REGION) {
+        slot.obj = v;
+        return;
+      }
+    }
+    this.store(i < 8 ? localRef(slot, i) : argRef(slot, i - 8), v);
+  }
+  /** Increment (`up`) or Decrement of a local or argument. @internal */
+  jStep(f: Frame, i: number, up: boolean): Obj {
+    const slot = i < 8 ? f.local(i) : f.arg(i - 8);
+    const v = slot.obj;
+    if (v.type === INTEGER) {
+      const r = this.integer(up ? U.add(v, U.ONE) : U.sub(v, U.ONE));
+      slot.obj = r;
+      return r;
+    }
+    return this.jStepRef(i < 8 ? localRef(slot, i) : argRef(slot, i - 8), up);
+  }
+  /** Increment (`up`) or Decrement of what `t` refers to. @internal */
+  jStepRef(t: Ref | null, up: boolean): Obj {
+    const v = this.int(this.read(t));
+    const r = this.integer(up ? U.add(v, U.ONE) : U.sub(v, U.ONE));
+    this.store(t, r);
+    return r;
+  }
+  /** @internal */
+  jDivide(a: U64, b: U64, rem: Ref | null, quo: Ref | null): Obj {
+    if (U.isZero(b)) fail("Divide by zero");
+    const [q, r] = U.divmod(a, b);
+    const v = this.integer(q);
+    this.store(rem, this.integer(r));
+    this.store(quo, v);
+    return v;
+  }
+  /** @internal */
+  jMod(a: U64, b: U64): U64 {
+    if (U.isZero(b)) fail("Mod by zero");
+    return U.mod(a, b);
+  }
+  /** A shift's count. @internal */
+  jShift(b: U64): number {
+    const n = U.num(b);
+    return n > 64 ? 64 : n;
+  }
+  /** compare(), of its operands. @internal */
+  jCompare(op: number, a: Obj, b: Obj): boolean {
+    const c = this.cmpObjects(a, b);
+    return op === Op.LEqual ? c === 0 : op === Op.LGreater ? c > 0 : c < 0;
+  }
+  /** @internal */
+  jTimeout(): never {
+    fail(`a While loop ran for ${this.loopTimeoutMs} ms`);
+  }
+
+  /** What a compiled method took a name to be, it isn't (or a term didn't end where it did): it's interpreted from now on. */
+  private jitChanged(m: Method, at: Node | null): AmlError {
+    m.compiled = null;
+    const what = at === null ? "the code" : at.path();
+    return new AmlError(
+      `${what} isn't what it was when ${m.node?.path() ?? "a method"} was compiled`,
+    );
   }
 
   private int(o: Obj): U64 {
@@ -2966,8 +3888,13 @@ function get(r: PlaceRef): Obj {
 }
 
 function set(r: PlaceRef, v: Obj): void {
-  if (r.kind === REF_NAMED) r.node.obj = v;
-  else if (r.kind === REF_ELEMENT) r.pkg.items[r.index] = v;
+  if (r.kind === REF_NAMED) {
+    if (r.node.obj.type === METHOD || v.type === METHOD) {
+      if (v.type === METHOD) KINDS.copied = true;
+      KINDS.n++;
+    }
+    r.node.obj = v;
+  } else if (r.kind === REF_ELEMENT) r.pkg.items[r.index] = v;
   else {
     r.slot.obj = v;
   }
@@ -3074,6 +4001,9 @@ class SegNames {
     this.shift = 32 - bits;
   }
 }
+
+/** What compiled methods use besides the interpreter and U64's functions (R in their source). */
+const JIT_RUNTIME = { own, localRef, argRef, namedRef, debugRef, E: KINDS };
 
 /** True in a table of 32-bit Integers. */
 const TRUE_32 = new U64(0, 0xffffffff);

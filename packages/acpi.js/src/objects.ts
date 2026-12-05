@@ -220,6 +220,12 @@ export class Method {
   active = 0;
   /** Where it is in the namespace: its body's scope. */
   node: Node | null = null;
+  /**
+   * The interpreter's, when its jit is on: how many times it's been
+   * called, until it's compiled; then what it was compiled to, or null
+   * if it can't be. @internal
+   */
+  compiled: number | (() => number) | null = 0;
   /** Throws a RangeError for an argument count past 7 or a sync level past 15, which AML can't have. */
   constructor(argCount: number, serialized: boolean, syncLevel: number) {
     if (!(

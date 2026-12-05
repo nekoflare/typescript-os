@@ -41,7 +41,7 @@
   "sideEffects": false,
   "scripts": {
     "build": "tsc -p .",
-    "test": "tsc -p . && node --test test/",
+    "test": "tsc -p . && node --test test/ && node --import ./test/jit-on.mjs --test test/",
     "bench": "tsc -p . && node bench/run.mjs",
     "prepublishOnly": "npm test"
   },

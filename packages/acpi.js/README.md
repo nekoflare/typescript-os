@@ -103,6 +103,17 @@ reads are all ones. Handlers in `regionHandlers` replace all of that.
     `"3.0 _SCP Extensions"` and `"Processor Aggregator Device"` (no, until
     installed).
   - `loopTimeoutMs`: how long a `While` may run before it fails (30 s).
+  - `jit`: compile the methods that are run most to JavaScript (off unless
+    it's set). A method called often enough (32 times in 4096 calls of
+    methods) becomes a function of its own, made with `new Function`,
+    which the engine then compiles: methods with loops, and the ones
+    they call, run up to 40% faster. Its code is only the interpreter's
+    helpers and numbers (offsets, indices): nothing a table holds is made
+    code. It needs an engine that compiles code at run time and lets it
+    (not under a Content Security Policy without `unsafe-eval`; if
+    `new Function` fails, the interpreter goes on without it). A table
+    that changes what a compiled method's names are (CopyObject of a
+    method into a name, say) has the method interpreted from then on.
   - `find(path, scope?)`: a `Node` (`"\\_SB.PCI0"`, `"_STA"`, `"^FOO"`), or null.
   - `call(node, args)`: calls a method (or reads an object); throws on error.
   - `native(scope, name, argCount, fn)`: a method written in JavaScript.
