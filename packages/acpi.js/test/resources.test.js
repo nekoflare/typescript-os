@@ -4,6 +4,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   Buffer,
+  UART_CTS,
+  UART_RTS,
+  decodeConnections,
   decodeResourceChoices,
   decodeResources,
   evaluate,
@@ -426,4 +429,309 @@ test("irqTemplate is what an interrupt link's _SRS reads its IRQ from", () => {
   });
   assert.notEqual(evaluate(aml, "\\LNKA._SRS", [new Buffer(t)]), null);
   assert.equal(u64ToNumber(evaluate(aml, "\\LNKA.CUR_").v), 1 << 11);
+});
+
+// Each template is iasl's (20251212) of the ASL above it.
+const CONNECTIONS = [
+  [
+    // GpioInt (Level, ActiveLow, ExclusiveAndWake, PullUp, 0x01F4,
+    //   "\\_SB.GPI0", 0x00, ResourceConsumer, ) { 0x0012 }
+    [
+      140,
+      32,
+      0,
+      1,
+      0,
+      1,
+      0,
+      18,
+      0,
+      1,
+      0,
+      0,
+      244,
+      1,
+      23,
+      0,
+      0,
+      25,
+      0,
+      35,
+      0,
+      0,
+      0,
+      18,
+      0,
+      ...ascii("\\_SB.GPI0"),
+      0,
+      ...END,
+    ],
+    {
+      kind: "gpio-int",
+      controller: "\\_SB.GPI0",
+      pins: [0x12],
+      trigger: "level",
+      polarity: "low",
+      shared: false,
+      wake: true,
+      pull: "up",
+      debounce: 5,
+    },
+  ],
+  [
+    // GpioIo (Shared, PullNone, 0x0000, 0x00C8, IoRestrictionOutputOnly,
+    //   "\\_SB.GPI0", 0x00, ResourceConsumer, ) { 0x0003, 0x0004 }
+    [
+      140,
+      34,
+      0,
+      1,
+      1,
+      1,
+      0,
+      10,
+      0,
+      3,
+      200,
+      0,
+      0,
+      0,
+      23,
+      0,
+      0,
+      27,
+      0,
+      37,
+      0,
+      0,
+      0,
+      3,
+      0,
+      4,
+      0,
+      ...ascii("\\_SB.GPI0"),
+      0,
+      ...END,
+    ],
+    {
+      kind: "gpio-io",
+      controller: "\\_SB.GPI0",
+      pins: [3, 4],
+      restriction: "output",
+      shared: true,
+      pull: "none",
+      driveStrength: 2,
+      debounce: 0,
+    },
+  ],
+  [
+    // I2cSerialBusV2 (0x002C, ControllerInitiated, 0x00061A80,
+    //   AddressingMode7Bit, "\\_SB.PCI0.I2C1", 0x00, ResourceConsumer, ,
+    //   Exclusive, )
+    [
+      142,
+      30,
+      0,
+      2,
+      0,
+      1,
+      2,
+      0,
+      0,
+      1,
+      6,
+      0,
+      128,
+      26,
+      6,
+      0,
+      44,
+      0,
+      ...ascii("\\_SB.PCI0.I2C1"),
+      0,
+      ...END,
+    ],
+    {
+      kind: "i2c",
+      controller: "\\_SB.PCI0.I2C1",
+      address: 0x2c,
+      tenBit: false,
+      speed: 400000,
+      shared: false,
+    },
+  ],
+  [
+    // SpiSerialBusV2 (0x0001, PolarityHigh, ThreeWireMode, 0x10,
+    //   ControllerInitiated, 0x00F42400, ClockPolarityHigh, ClockPhaseSecond,
+    //   "\\_SB.PCI0.SPI1", 0x00, ResourceConsumer, , Shared, )
+    [
+      142,
+      33,
+      0,
+      2,
+      0,
+      2,
+      6,
+      3,
+      0,
+      1,
+      9,
+      0,
+      0,
+      36,
+      244,
+      0,
+      16,
+      1,
+      1,
+      1,
+      0,
+      ...ascii("\\_SB.PCI0.SPI1"),
+      0,
+      ...END,
+    ],
+    {
+      kind: "spi",
+      controller: "\\_SB.PCI0.SPI1",
+      device: 1,
+      speed: 16000000,
+      dataBits: 16,
+      clockPolarity: "high",
+      clockPhase: "second",
+      selectHigh: true,
+      threeWire: true,
+      shared: true,
+    },
+  ],
+  [
+    // UartSerialBusV2 (0x0001C200, DataBitsEight, StopBitsOne, 0xC0,
+    //   LittleEndian, ParityTypeNone, FlowControlHardware, 0x0040, 0x0080,
+    //   "\\_SB.URT0", 0x00, ResourceConsumer, , Exclusive, )
+    [
+      142,
+      29,
+      0,
+      2,
+      0,
+      3,
+      2,
+      53,
+      0,
+      1,
+      10,
+      0,
+      0,
+      194,
+      1,
+      0,
+      64,
+      0,
+      128,
+      0,
+      0,
+      192,
+      ...ascii("\\_SB.URT0"),
+      0,
+      ...END,
+    ],
+    {
+      kind: "uart",
+      controller: "\\_SB.URT0",
+      baud: 115200,
+      dataBits: 8,
+      stopBits: 1,
+      parity: "none",
+      flowControl: "hardware",
+      bigEndian: false,
+      rxFifo: 64,
+      txFifo: 128,
+      lines: UART_RTS | UART_CTS,
+      shared: false,
+    },
+  ],
+  [
+    // I2cSerialBusV2 (0x0015, ControllerInitiated, 0x000186A0,
+    //   AddressingMode10Bit, "I2C2", 0x00, ResourceConsumer, , Exclusive,
+    //   RawDataBuffer () {0x01, 0x02}): vendor data before the source.
+    [
+      142,
+      22,
+      0,
+      2,
+      0,
+      1,
+      2,
+      1,
+      0,
+      1,
+      8,
+      0,
+      160,
+      134,
+      1,
+      0,
+      21,
+      0,
+      1,
+      2,
+      ...ascii("I2C2"),
+      0,
+      ...END,
+    ],
+    {
+      kind: "i2c",
+      controller: "I2C2",
+      address: 0x15,
+      tenBit: true,
+      speed: 100000,
+      shared: false,
+    },
+  ],
+];
+
+test("decodeConnections decodes GPIO, I2C, SPI and UART descriptors", () => {
+  for (const [bytes, want] of CONNECTIONS) {
+    assert.deepEqual(decodeConnections(new Uint8Array(bytes)), [want]);
+    // They aren't Resources.
+    assert.deepEqual(decodeResources(new Uint8Array(bytes)), []);
+  }
+  // All in one template, with an IRQ among them, in their order.
+  const all = [
+    0x22,
+    0x00,
+    0x04,
+    ...CONNECTIONS.flatMap(([b]) => b.slice(0, -2)),
+    ...END,
+  ];
+  assert.deepEqual(
+    decodeConnections(new Uint8Array(all)),
+    CONNECTIONS.map(([, c]) => c),
+  );
+});
+
+test("decodeConnections refuses descriptors that don't fit", () => {
+  const gpio = CONNECTIONS[0][0];
+  const i2c = CONNECTIONS[2][0];
+  // The source past the descriptor's end.
+  const far = [...gpio];
+  far[17] = 200;
+  assert.throws(() => decodeConnections(new Uint8Array(far)), /offsets/);
+  // Too short for a GPIO descriptor.
+  assert.throws(
+    () => decodeConnections(new Uint8Array([0x8c, 3, 0, 1, 0, 1, ...END])),
+    /too few/,
+  );
+  // I2C data of 5 bytes, fewer than its 6.
+  const short = [...i2c];
+  short[10] = 5;
+  assert.throws(() => decodeConnections(new Uint8Array(short)), /too few/);
+  // Data past the descriptor's end.
+  const long = [...i2c];
+  long[10] = 100;
+  assert.throws(() => decodeConnections(new Uint8Array(long)), /past its end/);
+  // Running past the template's end.
+  assert.throws(
+    () => decodeConnections(new Uint8Array(i2c.slice(0, 20))),
+    /past the end/,
+  );
 });

@@ -129,14 +129,23 @@ export type {
 } from "./objects.js";
 export { spaceName } from "./regions.js";
 export {
+  UART_CTS,
+  UART_DCD,
+  UART_DSR,
+  UART_DTR,
+  UART_RI,
+  UART_RTS,
+  decodeConnections,
   decodeResourceChoices,
   decodeResources,
   irqTemplate,
 } from "./resources.js";
 export type {
+  Connection,
   Irq,
   Polarity,
   Priority,
+  Pull,
   Resource,
   ResourceChoice,
   ResourceChoices,

@@ -136,6 +136,12 @@ reads are all ones. Handlers in `regionHandlers` replace all of that.
 - `decodeResourceChoices(bytes)`: a `_PRS`'s, with its alternatives
   (dependent functions) apart: what every choice has, and each
   alternative's resources and priorities.
+- `decodeConnections(bytes)`: a `_CRS`'s connections to other devices,
+  which `decodeResources` leaves out: GPIO interrupts and pins (with the
+  GPIO controller, the pins, trigger and polarity, bias, debounce), and
+  devices on I2C (address, speed), SPI (chip select, speed, mode) or a
+  UART (baud rate, data and stop bits, parity, flow control, lines), each
+  with the controller's path as the template names it.
 - `irqTemplate(irq)`: a resource template of one interrupt (an IRQ
   descriptor for an `isa` one, an Extended Interrupt for a `gsi` one), for
   `_SRS`: a PCI interrupt link is set to one its `_PRS` offers by passing

@@ -1,8 +1,9 @@
 // ACPI resource templates (ACPI 6.5, 6.4): the buffers _CRS returns, decoded
 // into Resources. Small descriptors (IRQ, DMA, I/O, fixed I/O, fixed DMA)
 // and large ones (24- and 32-bit memory, fixed memory, Word/DWord/QWord/
-// Extended address spaces, Extended Interrupt). Generic registers, GPIO and
-// serial bus connections and vendor data are skipped. A _PRS's dependent
+// Extended address spaces, Extended Interrupt). GPIO and serial bus
+// connections are Connections, which decodeConnections() decodes; generic
+// registers and vendor data are skipped. A _PRS's dependent
 // functions (its alternatives) are told apart by decodeResourceChoices();
 // decodeResources() puts what's in them in one list.
 
@@ -321,6 +322,243 @@ export function irqTemplate(irq: Irq): Uint8Array {
     0x79,
     0,
   ]);
+}
+
+/** A GPIO pin's bias: as ACPI names it, or a vendor's value (0x80 and up). */
+export type Pull = "default" | "up" | "down" | "none" | number;
+
+/**
+ * A connection to another device (ACPI 6.5, 6.4.3.8): GPIO pins of a GPIO
+ * controller, or a device on a serial bus, I2C, SPI or a UART. Each names
+ * its `controller` (a GPIO or bus controller's path, as the template has
+ * it: maybe relative to the device). Times are in milliseconds, currents
+ * in milliamperes, speeds in Hz (a UART's in bits a second). `shared`: the
+ * pins or the connection are shared with other devices.
+ */
+export type Connection =
+  | {
+      kind: "gpio-int";
+      controller: string;
+      pins: number[];
+      trigger: Trigger;
+      polarity: Polarity | "both";
+      shared: boolean;
+      /** The interrupt can wake the system. */
+      wake: boolean;
+      pull: Pull;
+      debounce: number;
+    }
+  | {
+      kind: "gpio-io";
+      controller: string;
+      pins: number[];
+      /** What the pins may be used as: "preserve" is as "none", kept as it is across a reset. */
+      restriction: "none" | "input" | "output" | "preserve";
+      shared: boolean;
+      pull: Pull;
+      driveStrength: number;
+      debounce: number;
+    }
+  | {
+      kind: "i2c";
+      controller: string;
+      address: number;
+      tenBit: boolean;
+      speed: number;
+      shared: boolean;
+    }
+  | {
+      kind: "spi";
+      controller: string;
+      /** Its chip select. */
+      device: number;
+      speed: number;
+      dataBits: number;
+      clockPolarity: "low" | "high";
+      clockPhase: "first" | "second";
+      /** Its chip select is active high (else low). */
+      selectHigh: boolean;
+      threeWire: boolean;
+      shared: boolean;
+    }
+  | {
+      kind: "uart";
+      controller: string;
+      baud: number;
+      dataBits: number;
+      /** 0, 1, 1.5 or 2. */
+      stopBits: number;
+      parity: "none" | "even" | "odd" | "mark" | "space";
+      flowControl: "none" | "hardware" | "xon-xoff";
+      bigEndian: boolean;
+      rxFifo: number;
+      txFifo: number;
+      /** The lines it uses besides data: bits of UART_* (RTS, CTS, ...). */
+      lines: number;
+      shared: boolean;
+    };
+
+/** UartSerialBus's lines (Connection's `lines`). */
+export const UART_DCD = 1 << 2;
+export const UART_RI = 1 << 3;
+export const UART_DSR = 1 << 4;
+export const UART_DTR = 1 << 5;
+export const UART_CTS = 1 << 6;
+export const UART_RTS = 1 << 7;
+
+const PULLS: Pull[] = ["default", "up", "down", "none"];
+const POLARITIES: (Polarity | "both")[] = ["high", "low", "both", "high"];
+const RESTRICTIONS = ["none", "input", "output", "preserve"] as const;
+const PARITIES = ["none", "even", "odd", "mark", "space"] as const;
+const FLOW = ["none", "hardware", "xon-xoff", "none"] as const;
+const STOP_BITS = [0, 1, 1.5, 2];
+
+function malformed(what: string): never {
+  throw new Error(`resource template: ${what}`);
+}
+
+/** A resource source: a name's text from `from`, up to a 0 or `to`. */
+function sourceText(b: Uint8Array, from: number, to: number): string {
+  let s = "";
+  for (let i = from; i < to && b[i] !== 0; i++) s += String.fromCharCode(b[i]);
+  return s;
+}
+
+/**
+ * The connections in a template (_CRS's bytes): its GPIO and serial bus
+ * descriptors (I2C, SPI, UART; CSI-2's and vendors' are skipped), which
+ * decodeResources() doesn't give. Throws if a descriptor runs past the end
+ * or is too short for its type, or its offsets are past its end.
+ */
+export function decodeConnections(b: Uint8Array): Connection[] {
+  const out: Connection[] = [];
+  const end = b.length;
+  let i = 0;
+  while (i < end) {
+    const tag = b[i];
+    if ((tag & 0x80) === 0) {
+      if (((tag >>> 3) & 0x0f) === 0x0f) break; // end tag
+      i += 1 + (tag & 7);
+      continue;
+    }
+    if (i + 3 > end) malformed("a descriptor runs past the end");
+    const len = u16(b, i + 1);
+    const next = i + 3 + len;
+    if (next > end) malformed("a descriptor runs past the end");
+    const type = tag & 0x7f;
+    if (type === 0x0c) gpio(b, i, next, out);
+    else if (type === 0x0e) serialBus(b, i, next, out);
+    i = next;
+  }
+  return out;
+}
+
+/** A GPIO connection descriptor at `at`, which ends at `end`. */
+function gpio(b: Uint8Array, at: number, end: number, out: Connection[]): void {
+  if (end - at < 23) tooShort("large", 0x0c, end - at - 3);
+  const flags = u16(b, at + 7);
+  const pullByte = b[at + 9];
+  const pull = pullByte < 4 ? PULLS[pullByte] : pullByte;
+  const pinsAt = at + u16(b, at + 14);
+  const sourceAt = at + u16(b, at + 17);
+  const vendorAt = u16(b, at + 19);
+  const sourceEnd = vendorAt !== 0 ? at + vendorAt : end;
+  if (pinsAt > sourceAt || sourceAt > end || sourceEnd > end) {
+    malformed("a GPIO descriptor's offsets are past its end");
+  }
+  const pins: number[] = [];
+  for (let p = pinsAt; p + 2 <= sourceAt; p += 2) pins.push(u16(b, p));
+  const controller = sourceText(b, sourceAt, sourceEnd);
+  const shared = (flags & 8) !== 0;
+  const debounce = u16(b, at + 12) / 100;
+  if (b[at + 4] === 0) {
+    out.push({
+      kind: "gpio-int",
+      controller,
+      pins,
+      trigger: flags & 1 ? "edge" : "level",
+      polarity: POLARITIES[(flags >>> 1) & 3],
+      shared,
+      wake: (flags & 0x10) !== 0,
+      pull,
+      debounce,
+    });
+  } else if (b[at + 4] === 1) {
+    out.push({
+      kind: "gpio-io",
+      controller,
+      pins,
+      restriction: RESTRICTIONS[flags & 3],
+      shared,
+      pull,
+      driveStrength: u16(b, at + 10) / 100,
+      debounce,
+    });
+  }
+}
+
+/** A serial bus connection descriptor at `at`, which ends at `end`. */
+function serialBus(
+  b: Uint8Array,
+  at: number,
+  end: number,
+  out: Connection[],
+): void {
+  if (end - at < 12) tooShort("large", 0x0e, end - at - 3);
+  const bus = b[at + 5];
+  const shared = (b[at + 6] & 4) !== 0;
+  const flags = u16(b, at + 7);
+  const typeLength = u16(b, at + 10);
+  const d = at + 12;
+  const sourceAt = d + typeLength;
+  if (sourceAt > end)
+    malformed("a serial bus descriptor's data runs past its end");
+  // Each type's data, at least: what uACPI refuses a descriptor without.
+  const least = bus === 1 ? 6 : bus === 2 ? 9 : bus === 3 ? 10 : 0;
+  if (typeLength < least) {
+    malformed(
+      `a serial bus descriptor of type ${bus} has ${typeLength} bytes of data, too few`,
+    );
+  }
+  const controller = sourceText(b, sourceAt, end);
+  if (bus === 1) {
+    out.push({
+      kind: "i2c",
+      controller,
+      address: u16(b, d + 4),
+      tenBit: (flags & 1) !== 0,
+      speed: u32(b, d),
+      shared,
+    });
+  } else if (bus === 2) {
+    out.push({
+      kind: "spi",
+      controller,
+      device: u16(b, d + 7),
+      speed: u32(b, d),
+      dataBits: b[d + 4],
+      clockPolarity: b[d + 6] ? "high" : "low",
+      clockPhase: b[d + 5] ? "second" : "first",
+      selectHigh: (flags & 2) !== 0,
+      threeWire: (flags & 1) !== 0,
+      shared,
+    });
+  } else if (bus === 3) {
+    out.push({
+      kind: "uart",
+      controller,
+      baud: u32(b, d),
+      dataBits: 5 + ((flags >>> 4) & 7),
+      stopBits: STOP_BITS[(flags >>> 2) & 3],
+      parity: PARITIES[b[d + 8]] ?? "none",
+      flowControl: FLOW[flags & 3],
+      bigEndian: (flags & 0x80) !== 0,
+      rxFifo: u16(b, d + 4),
+      txFifo: u16(b, d + 6),
+      lines: b[d + 9],
+      shared,
+    });
+  }
 }
 
 /** Decodes a template's descriptors into `sink`, up to its end tag. */
