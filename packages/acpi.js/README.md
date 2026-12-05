@@ -164,8 +164,15 @@ cold?)` runs `_PSx` and keeps the power resources `_PRx` lists on while
   the fastest it may use now (`_PPC`) and its control and status
   registers (`_PCT`); `idleStates(aml, cpu)`: its C-states (`_CST`), each
   with the register that enters it, its latency and its power.
+- `throttling(aml, cpu)`: its throttling states (`_TSS`, `_TPC`,
+  `_PTC`). `performanceDependency`, `throttlingDependency` and
+  `idleDependencies(aml, cpu)`: the domains its P-, T- and C-states
+  change in (`_PSD`, `_TSD`, `_CSD`) and how they're coordinated.
 - `cppc(aml, cpu)`: its `_CPC` (CPPC), each entry by name, an Integer's
   value or the register it's in.
+- `videoOutputs(aml, adapter)`: a display adapter's outputs (`_DOD`),
+  each with its type and the output device it is;
+  `setOutputSwitching(aml, adapter, mode, autoBrightness?)` its `_DOS`.
 - `brightnessLevels(aml, node)`: a display output's `_BCL` (the levels,
   and those for AC and battery); `brightness(aml, node)` its `_BQC`,
   `setBrightness(aml, node, level)` its `_BCM`.

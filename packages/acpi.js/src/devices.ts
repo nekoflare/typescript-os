@@ -3,15 +3,17 @@
 // system (_PRW), a battery's information and status (_BIX or _BIF, _BST),
 // a thermal zone's temperatures (_TMP and its trip points), devices'
 // power states (_PSx, and the power resources _PRx lists), processors'
-// performance and idle states (_PSS, _PPC, _PCT, _CST, _CPC), a display
-// output's brightness (_BCL, _BCM, _BQC), an AC adapter's _PSR and a
-// lid's _LID.
+// performance, throttling and idle states and their dependency domains
+// (_PSS, _PPC, _PCT, _TSS, _TPC, _PTC, _CST, _CPC, _PSD, _TSD, _CSD), a
+// display adapter's outputs (_DOD, _DOS) and an output's brightness (_BCL,
+// _BCM, _BQC), an AC adapter's _PSR and a lid's _LID.
 import { evaluateNode, integer } from "./namespace.js";
 import {
   BUFFER,
   INTEGER,
   Node,
   PACKAGE,
+  Package,
   REFERENCE,
   REF_NAMED,
   STRING,
@@ -20,10 +22,36 @@ import type { Interpreter } from "./interpreter.js";
 import type { Obj } from "./objects.js";
 import { num } from "./u64.js";
 
-/** `node`'s child `name` evaluated, or null if it has none or it failed. */
+/**
+ * `node`'s child `name` evaluated, or null if it has none or it failed. A
+ * Package comes as a copy (two levels deep) whose elements that name an
+ * Integer are that Integer: `Package () { 5, 0, 0, 0xFC, TCNT }` has
+ * TCNT's value. A field isn't read (that's the hardware), and other
+ * references (to devices, power resources) are left as they are.
+ */
 function child(aml: Interpreter, node: Node, name: string): Obj | null {
   const c = node.child(name);
-  return c === undefined ? null : evaluateNode(aml, c);
+  if (c === undefined) return null;
+  const v = evaluateNode(aml, c);
+  return v !== null && v.type === PACKAGE ? resolved(v, 2) : v;
+}
+
+function resolved(p: Package, depth: number): Package {
+  let items: Obj[] | null = null;
+  for (let i = 0; i < p.items.length; i++) {
+    const e = p.items[i];
+    let r: Obj = e;
+    if (e.type === REFERENCE && e.kind === REF_NAMED && e.node !== null) {
+      if (e.node.obj.type === INTEGER) r = e.node.obj;
+    } else if (e.type === PACKAGE && depth > 1) {
+      r = resolved(e, depth - 1);
+    }
+    if (r !== e) {
+      items ??= p.items.slice();
+      items[i] = r;
+    }
+  }
+  return items === null ? p : new Package(items);
 }
 
 /** An Integer's value (exact below 2^53), or null. */
@@ -633,4 +661,215 @@ export function setBrightness(
 ): boolean {
   const m = output.child("_BCM");
   return m !== undefined && evaluateNode(aml, m, [integer(level)]) !== null;
+}
+
+/** How processors in a dependency domain coordinate a change of state. */
+export type Coordination = "sw-all" | "sw-any" | "hw-all";
+
+const COORDINATION: { [n: number]: Coordination } = {
+  0xfc: "sw-all",
+  0xfd: "sw-any",
+  0xfe: "hw-all",
+};
+
+/** A dependency domain (_PSD, _TSD, or one of _CSD's): the processors whose states change together. */
+export type Dependency = {
+  domain: number;
+  coordination: Coordination;
+  /** How many processors are in the domain. */
+  processors: number;
+};
+
+/**
+ * The first dependency of `cpu`'s `name` (_PSD or _TSD), or null if it
+ * has none, or it failed or isn't one (a Package of a Package of five
+ * Integers, revision 0, with a coordination type that's one).
+ */
+function dependencyOf(
+  aml: Interpreter,
+  cpu: Node,
+  name: string,
+): Dependency | null {
+  const v = child(aml, cpu, name);
+  if (v === null || v.type !== PACKAGE) return null;
+  const e = v.items[0];
+  if (e === undefined || e.type !== PACKAGE || e.items.length < 5) return null;
+  const x = e.items.slice(0, 5).map(intOf);
+  if (x[0] === null || x[0] < 5 || x[1] !== 0) return null;
+  const coordination = COORDINATION[x[3] ?? -1];
+  if (x[2] === null || coordination === undefined || x[4] === null) return null;
+  return { domain: x[2], coordination, processors: x[4] };
+}
+
+/** A processor's _PSD: the domain its performance states change in. */
+export function performanceDependency(
+  aml: Interpreter,
+  cpu: Node,
+): Dependency | null {
+  return dependencyOf(aml, cpu, "_PSD");
+}
+
+/** A processor's _TSD: the domain its throttling states change in. */
+export function throttlingDependency(
+  aml: Interpreter,
+  cpu: Node,
+): Dependency | null {
+  return dependencyOf(aml, cpu, "_TSD");
+}
+
+/**
+ * A processor's _CSD: the domains its idle states are in, each with the
+ * index (in _CST, from 1) of the state it's about. Null if it has none, or
+ * it failed; entries that aren't one are left out.
+ */
+export function idleDependencies(
+  aml: Interpreter,
+  cpu: Node,
+): (Dependency & { index: number })[] | null {
+  const v = child(aml, cpu, "_CSD");
+  if (v === null || v.type !== PACKAGE) return null;
+  const out: (Dependency & { index: number })[] = [];
+  for (const e of v.items) {
+    if (e.type !== PACKAGE || e.items.length < 6) continue;
+    const x = e.items.slice(0, 6).map(intOf);
+    if (x[0] === null || x[0] < 6 || x[1] !== 0) continue;
+    const coordination = COORDINATION[x[3] ?? -1];
+    if (x[2] === null || coordination === undefined) continue;
+    if (x[4] === null || x[5] === null) continue;
+    out.push({ domain: x[2], coordination, processors: x[4], index: x[5] });
+  }
+  return out;
+}
+
+/** One of a processor's throttling states (_TSS). */
+export type ThrottlingState = {
+  /** The share of the clock it runs at, in percent. */
+  percent: number;
+  /** mW. */
+  power: number;
+  /** µs. */
+  latency: number;
+  /** What's written to _PTC's control register to go to it, and read from its status register then. */
+  control: number;
+  status: number;
+};
+
+/** A processor's throttling control (_TSS, _TPC, _PTC). */
+export type Throttling = {
+  /** Fastest (100%) first. */
+  states: ThrottlingState[];
+  /** _TPC: the fastest of them the platform lets it use now (an index; 0 if there's no _TPC). */
+  limit: number;
+  /** _PTC's registers, or null (none: the FADT's P_BLK has them). */
+  control: Register | null;
+  status: Register | null;
+};
+
+/** A processor's throttling states: null if it has no _TSS, or it failed or has none. */
+export function throttling(aml: Interpreter, cpu: Node): Throttling | null {
+  const tss = child(aml, cpu, "_TSS");
+  if (tss === null || tss.type !== PACKAGE) return null;
+  const states: ThrottlingState[] = [];
+  for (const e of tss.items) {
+    if (e.type !== PACKAGE || e.items.length < 5) continue;
+    const x = e.items.slice(0, 5).map(intOf);
+    if (x.some((n) => n === null)) continue;
+    const [percent, power, latency, control, status] = x as number[];
+    states.push({ percent, power, latency, control, status });
+  }
+  if (states.length === 0) return null;
+  const tpc = intOf(child(aml, cpu, "_TPC")) ?? 0;
+  const ptc = child(aml, cpu, "_PTC");
+  const regs = ptc !== null && ptc.type === PACKAGE ? ptc.items : [];
+  return {
+    states,
+    limit: Math.min(tpc, states.length - 1),
+    control: registerOf(regs[0]),
+    status: registerOf(regs[1]),
+  };
+}
+
+/**
+ * What a display output is: by its _DOD ID's bits 8-11 (ACPI 6.5, B.4.2)
+ * if bit 31 says it's that scheme, else by the IDs of ACPI 2.0's
+ * (0x100 a monitor, 0x110 a panel, 0x200 a TV), as Linux reads them.
+ */
+export type OutputType =
+  "other" | "vga" | "tv" | "external-digital" | "internal-panel" | "unknown";
+
+const OUTPUT_TYPES: OutputType[] = [
+  "other",
+  "vga",
+  "tv",
+  "external-digital",
+  "internal-panel",
+];
+
+function outputType(id: number): OutputType {
+  if (id >= 0x80000000) return OUTPUT_TYPES[(id >>> 8) & 0xf] ?? "other";
+  switch (id) {
+    case 0x100:
+      return "vga";
+    case 0x110:
+      return "internal-panel";
+    case 0x200:
+      return "tv";
+  }
+  return "unknown";
+}
+
+/** One of a display adapter's outputs, as its _DOD lists it. */
+export type VideoOutput = {
+  /** _DOD's ID for it. */
+  id: number;
+  /** "unknown" for an ID of neither scheme. */
+  type: OutputType;
+  /** The output device whose _ADR is the ID (its low 12 bits, as Linux compares them), or null. */
+  node: Node | null;
+};
+
+/**
+ * A display adapter's outputs (_DOD): null if it has none, or it failed.
+ * IDs that aren't Integers are left out.
+ */
+export function videoOutputs(
+  aml: Interpreter,
+  adapter: Node,
+): VideoOutput[] | null {
+  const v = child(aml, adapter, "_DOD");
+  if (v === null || v.type !== PACKAGE) return null;
+  // The adapter's children by their _ADR's low 12 bits.
+  const byAdr = new Map<number, Node>();
+  for (const c of adapter.children.values()) {
+    if (c.child("_ADR") === undefined) continue;
+    const adr = intOf(child(aml, c, "_ADR"));
+    if (adr !== null && !byAdr.has(adr & 0xfff)) byAdr.set(adr & 0xfff, c);
+  }
+  const out: VideoOutput[] = [];
+  for (const e of v.items) {
+    const id = intOf(e);
+    if (id === null) continue;
+    const type = outputType(id);
+    out.push({ id, type, node: byAdr.get(id & 0xfff) ?? null });
+  }
+  return out;
+}
+
+/**
+ * Sets a display adapter's _DOS: what the firmware does itself when the
+ * output switch hotkey is pressed (`switching`, bits 0-1: 0 switches
+ * outputs itself, 1 leaves it to the OS and notifies it, 2 locks them),
+ * and whether it changes the brightness itself when the power source
+ * changes (`autoBrightness` false sets bit 2, the OS's to do). False if
+ * it has no _DOS, or it failed.
+ */
+export function setOutputSwitching(
+  aml: Interpreter,
+  adapter: Node,
+  switching: 0 | 1 | 2,
+  autoBrightness = true,
+): boolean {
+  const m = adapter.child("_DOS");
+  const arg = switching | (autoBrightness ? 0 : 4);
+  return m !== undefined && evaluateNode(aml, m, [integer(arg)]) !== null;
 }

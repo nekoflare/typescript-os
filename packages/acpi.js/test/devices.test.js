@@ -1,24 +1,31 @@
 // The standard objects devices.ts reads (_PRT, _PRW, _BIX/_BIF, _BST, a
-// thermal zone's, _PSx and _PRx, _PSS, _CST, _CPC, _BCL, _PSR, _LID),
-// against a DSDT assembled here.
+// thermal zone's, _PSx and _PRx, _PSS, _CST, _CPC, _PSD, _CSD, _TSS,
+// _DOD, _BCL, _PSR, _LID), against a DSDT assembled here.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   DevicePower,
+  REFERENCE,
   batteryInfo,
   batteryStatus,
   brightness,
   brightnessLevels,
   cppc,
+  idleDependencies,
   idleStates,
   lidOpen,
   performance,
+  performanceDependency,
   powerSourceOnline,
   prepareForSleep,
   routingTable,
   setBrightness,
+  setOutputSwitching,
   thermalZone,
+  throttling,
+  throttlingDependency,
   u64ToNumber,
+  videoOutputs,
   wakeFromSleep,
   wakeInfo,
 } from "../dist/index.js";
@@ -514,4 +521,77 @@ test("cppc reads _CPC by name; brightness, _BCL, _BCM and _BQC", () => {
   assert.equal(brightness(aml, lcd), 10);
   assert.equal(setBrightness(aml, aml.find("\\CPU0"), 10), false);
   assert.equal(brightnessLevels(aml, aml.find("\\CPU0")), null);
+});
+
+test("dependency domains, throttling, and a display adapter's outputs", () => {
+  const { aml } = loadedWith([
+    ...name("TCNT", int(4)),
+    ...name("DOSV", int(0xff)),
+    ...device("CPU0", [
+      // The count is a name: its Integer.
+      ...name(
+        "_PSD",
+        pkgOf(pkgOf(int(5), int(0), int(0), int(0xfc), path("\\TCNT"))),
+      ),
+      ...name("_TSD", pkgOf(pkgOf(int(5), int(0), int(1), int(0), int(4)))), // no such coordination
+      ...name(
+        "_CSD",
+        pkgOf(
+          pkgOf(int(6), int(0), int(2), int(0xfd), int(2), int(1)),
+          pkgOf(int(6), int(1), int(2), int(0xfd), int(2), int(2)), // revision 1: left out
+        ),
+      ),
+      ...name(
+        "_TSS",
+        pkgOf(
+          pkgOf(int(100), int(1000), int(0), int(0), int(0)),
+          pkgOf(int(50), int(500), int(0), int(0x1c), int(0)),
+        ),
+      ),
+      ...method("_TPC", 0, ret(int(5))),
+    ]),
+    ...device("GFX0", [
+      ...name(
+        "_DOD",
+        pkgOf(int(0x80010400), int(0x80000100), int(0x110), int(0x400)),
+      ),
+      ...method("_DOS", 1, store(arg(0), path("\\DOSV"))),
+      ...device("LCD0", [...name("_ADR", int(0x400))]),
+      ...device("CRT0", [...method("_ADR", 0, ret(int(0x100)))]),
+    ]),
+  ]);
+  const cpu = aml.find("\\CPU0");
+  assert.deepEqual(performanceDependency(aml, cpu), {
+    domain: 0,
+    coordination: "sw-all",
+    processors: 4,
+  });
+  assert.equal(throttlingDependency(aml, cpu), null);
+  assert.deepEqual(idleDependencies(aml, cpu), [
+    { domain: 2, coordination: "sw-any", processors: 2, index: 1 },
+  ]);
+  const t = throttling(aml, cpu);
+  assert.deepEqual(
+    t.states.map((s) => [s.percent, s.control]),
+    [
+      [100, 0],
+      [50, 0x1c],
+    ],
+  );
+  assert.equal(t.limit, 1); // clamped to the states there are
+  assert.equal(t.control, null);
+  // The Name of the _PSD is unchanged: its element is still a reference.
+  assert.equal(aml.find("\\CPU0._PSD").obj.items[0].items[4].type, REFERENCE);
+
+  const gfx = aml.find("\\GFX0");
+  assert.deepEqual(videoOutputs(aml, gfx), [
+    { id: 0x80010400, type: "internal-panel", node: aml.find("\\GFX0.LCD0") },
+    { id: 0x80000100, type: "vga", node: aml.find("\\GFX0.CRT0") },
+    { id: 0x110, type: "internal-panel", node: null },
+    { id: 0x400, type: "unknown", node: aml.find("\\GFX0.LCD0") },
+  ]);
+  assert.equal(setOutputSwitching(aml, gfx, 1, false), true);
+  assert.equal(u64ToNumber(aml.find("\\DOSV").obj), 5);
+  assert.equal(setOutputSwitching(aml, cpu, 0), false);
+  assert.equal(videoOutputs(aml, cpu), null);
 });
