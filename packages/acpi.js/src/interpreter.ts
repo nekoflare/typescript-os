@@ -332,7 +332,8 @@ export class Interpreter {
   private frame: Frame = new Frame(this.root, null);
   /** Methods' string constants, by where they are, in each table's code (and this.code's). */
   private readonly literalsOf = new WeakMap<Uint8Array, Map<number, Str>>();
-  private literals = new Map<number, Str>();
+  /** literalsOf's for this.code, once a method there has wanted it. */
+  private literals: Map<number, Str> | null = null;
   /** call()'s frames, by depth: see call(). */
   private readonly frames: Frame[] = [];
   /** Calls' arguments, as they're evaluated: see enter(). */
@@ -825,12 +826,19 @@ export class Interpreter {
   private setCode(code: Uint8Array): void {
     this.code = code;
     this.codeEnd = code.length;
-    let l = this.literalsOf.get(code);
+    // Found when it's first wanted: a call from outside a table sets its
+    // code, and its caller's again after, and most methods have no
+    // string constants.
+    this.literals = null;
+  }
+
+  private literalsHere(): Map<number, Str> {
+    let l = this.literalsOf.get(this.code);
     if (l === undefined) {
       l = new Map<number, Str>();
-      this.literalsOf.set(code, l);
+      this.literalsOf.set(this.code, l);
     }
-    this.literals = l;
+    return (this.literals = l);
   }
 
   /** A table loaded already, or else the host's, by signature, OEM ID and OEM table ID ("" matches any). */
@@ -1214,7 +1222,7 @@ export class Interpreter {
         const at = this.pc;
         const inMethod = this.frame.method !== null;
         if (inMethod) {
-          const known = this.literals.get(at);
+          const known = (this.literals ?? this.literalsHere()).get(at);
           if (known !== undefined) {
             this.pc = at + known.s.length + 1;
             return known;
@@ -1232,7 +1240,7 @@ export class Interpreter {
         const str = new Str(latin1(c, at, end));
         if (inMethod) {
           str.literal = true;
-          this.literals.set(at, str);
+          this.literals!.set(at, str);
         }
         return str;
       }
