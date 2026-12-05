@@ -302,16 +302,11 @@ export class Interpreter {
   private codeEnd = 0;
   private pc = 0;
   /**
-   * The Names of single segments, by a hash of the segment: most names
-   * declared are one, and Names are never changed. (A Map of them was
-   * keyed by numbers too big for V8's small integers, which it boxes: an
-   * allocation a name.)
+   * While a table loads: the Names of single segments (see SegNames).
+   * Made by the outermost load and dropped when it's done, as what it
+   * holds would stay with the namespace for good, a tenth of it.
    */
-  private readonly segNames: (Name | null)[] = new Array<Name | null>(
-    SEG_CACHE,
-  ).fill(null);
-  /** The segment of each of segNames: compared with one load, not three. */
-  private readonly segNameKeys = new Int32Array(SEG_CACHE);
+  private segNames: SegNames | null = null;
   private frame: Frame = new Frame(this.root, null);
   /** Methods' string constants, by where they are, in each table's code (and this.code's). */
   private readonly literalsOf = new WeakMap<Uint8Array, Map<number, Str>>();
@@ -528,11 +523,13 @@ export class Interpreter {
         // One plain segment: its Name, made once (or again, when another
         // segment of the same hash took its place).
         const key = this.nameSeg();
+        const c = this.segNames;
+        if (c === null) return { root: false, up: 0, keys: [key] };
         const h = Math.imul(key, 0x9e3779b1) >>> (32 - SEG_CACHE_BITS);
-        const known = this.segNames[h];
-        if (this.segNameKeys[h] === key && known !== null) return known;
-        this.segNameKeys[h] = key;
-        return (this.segNames[h] = { root: false, up: 0, keys: [key] });
+        const known = c.names[h];
+        if (c.keys[h] === key && known !== null) return known;
+        c.keys[h] = key;
+        return (c.names[h] = { root: false, up: 0, keys: [key] });
       }
     }
     for (let i = 0; i < count; i++) keys.push(this.nameSeg());
@@ -766,11 +763,14 @@ export class Interpreter {
     // The outermost load or call times itself.
     if (this.running++ === 0) this.runStart = this.host.now();
     this.depth++;
+    const outermost = this.segNames === null;
+    if (outermost) this.segNames = new SegNames();
     try {
       this.body(scope, this.codeEnd);
     } catch (e) {
       if (e !== LOAD_RETURN) throw e;
     } finally {
+      if (outermost) this.segNames = null;
       this.depth--;
       if (--this.running === 0) this.busyMs += this.host.now() - this.runStart;
       this.setCode(code);
@@ -2949,6 +2949,20 @@ function writtenInPlace(o: Obj): boolean {
 
 const SEG_CACHE_BITS = 12;
 const SEG_CACHE = 1 << SEG_CACHE_BITS;
+
+/**
+ * The Names of single segments, by a hash of the segment: most names
+ * declared are one, and Names are never changed. (A Map of them was keyed
+ * by numbers too big for V8's small integers, which it boxes: an
+ * allocation a name.)
+ */
+class SegNames {
+  readonly names: (Name | null)[] = new Array<Name | null>(SEG_CACHE).fill(
+    null,
+  );
+  /** The segment of each of names: compared with one load, not three. */
+  readonly keys = new Int32Array(SEG_CACHE);
+}
 
 /** True in a table of 32-bit Integers. */
 const TRUE_32 = new U64(0, 0xffffffff);
