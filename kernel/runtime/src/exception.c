@@ -15,10 +15,12 @@
 // throwing costs one jump, however many frames it skips.
 #include "builtins.h"
 #include "exception.h"
+#include "object.h"
 
 // ---------------------------------------------------------------- throw
 
 JSOS_AGENT jsos_handler *jsos_handler_top;
+JSOS_AGENT jsos_closer *jsos_closer_top;
 // The value being thrown, from jsos_throw until the handler takes it.
 static JSOS_AGENT jsval exception = JS_UNDEFINED;
 
@@ -56,6 +58,12 @@ _Noreturn void jsos_trap_uncaught(const char *prefix, jsval v) {
 
 _Noreturn void jsos_throw(jsval v) {
   jsos_handler *h = jsos_handler_top;
+  // Before `exception` is set: closing calls code, which may throw too.
+  while (jsos_closer_top && jsos_closer_top->handler == h) {
+    jsos_closer *c = jsos_closer_top;
+    jsos_closer_top = c->prev;
+    if (c->in_body) jsos_for_of_close_quietly(c->it, c->pos);
+  }
   if (!h) jsos_trap_uncaught("Uncaught ", v);
   exception = v;
   jsos_handler_top = h->prev;

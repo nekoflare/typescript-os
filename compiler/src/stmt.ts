@@ -1,6 +1,7 @@
 // Statements: control flow, try/catch/finally, loops (for-of and for-in
 // included), switch, declarations, and destructuring (codegen.ts).
 import { type Node } from "./ast.ts";
+import { type CType } from "./cbuild.ts";
 import {
   type Binding,
   type Exit,
@@ -617,13 +618,33 @@ proto.forOf = function (cx, s) {
     next = fb.value("jsval", nextSlot);
   }
 
-  // A handler around the loop closes the iterator when the body throws
-  // (`inBody` tells that from a throw by `next`, which mustn't close it).
-  const inBody = fb.slot("forof_in_body", "int", true);
+  // The iterator is closed when the body throws (`inBody` tells that from a
+  // throw by `next`, which mustn't close it): by a handler around the loop,
+  // or, outside coroutines (whose handlers are re-armed after each
+  // suspension), by a record jsos_throw closes it by (jsos_closer), so that
+  // the function has no jsos_setjmp for this, which would keep every
+  // variable live across it in memory.
   const outside = cx.cleanups.length;
   cx.cleanups.push(isAwait ? { k: "asyncClose", it } : { k: "close", it, pos });
-  const [h, landingL] = this.enterTry(cx);
-  cx.cleanups.push({ k: "handler", h, landing: landingL });
+  const byRecord = !isAwait && !cx.coro;
+  let inBody: string;
+  let closer = "";
+  let h = "";
+  let landingL = "";
+  if (byRecord) {
+    closer = fb.slot("closer", "jsos_closer" as CType);
+    fb.emit(`${closer}.it = ${it};`);
+    fb.emit(`${closer}.pos = &${pos};`);
+    fb.emit(`${closer}.handler = jsos_handler_top;`);
+    fb.emit(`${closer}.prev = jsos_closer_top;`);
+    fb.emit(`jsos_closer_top = &${closer};`);
+    inBody = `${closer}.in_body`;
+    cx.cleanups.push({ k: "closer", c: closer });
+  } else {
+    inBody = fb.slot("forof_in_body", "int", true);
+    [h, landingL] = this.enterTry(cx);
+    cx.cleanups.push({ k: "handler", h, landing: landingL });
+  }
   const headL = fb.label("forof_next");
   const bodyL = fb.label("forof_body");
   const doneL = fb.label("forof_done");
@@ -663,6 +684,11 @@ proto.forOf = function (cx, s) {
   }
   fb.br(headL);
   fb.block(doneL);
+  if (byRecord) {
+    fb.emit(`jsos_closer_top = ${closer}.prev;`);
+    fb.block(endL);
+    return;
+  }
   this.leaveTry(cx, h);
   fb.br(endL);
 

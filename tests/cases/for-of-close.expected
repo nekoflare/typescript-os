@@ -1,0 +1,42 @@
+body throws
+  a closed at 3
+  caught body threw
+caught in the body
+  result 3
+nested, caught between
+  inner closed at 2
+  inner closed at 2
+  result 0deep,1deep
+nested, caught outside
+  i closed at 1
+  o closed at 1
+  caught both
+next throws
+  caught a.next threw
+return throws too
+  a closed at 1
+  caught first
+break and return
+  b closed at 2
+  r closed at 4
+  result 3
+labelled
+  i closed at 2
+  i closed at 2
+  i closed at 2
+  i2 closed at 3
+  o2 closed at 1
+  result 6
+callee throws
+  a closed at 2
+  caught callee threw
+array, plain
+  caught array body
+array, with a return
+  array iterator closed
+  caught array body
+array, caught inside
+  result 16
+generator
+  generator finally
+  caught gen body

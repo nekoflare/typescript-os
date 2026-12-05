@@ -560,6 +560,8 @@ export type Cleanup =
   | { k: "finally"; i: number }
   /** Close this for-of iterator (IteratorClose): the iterator (or array) and its position slot. */
   | { k: "close"; it: string; pos: string }
+  /** A for-of loop's record (jsos_closer, in place of a handler): pop it. */
+  | { k: "closer"; c: string }
   /** Close this for-await iterator (AsyncIteratorClose: awaits return()). */
   | { k: "asyncClose"; it: string };
 
@@ -1639,6 +1641,9 @@ export class Compiler {
       switch (c.k) {
         case "handler":
           this.leaveTry(cx, c.h);
+          break;
+        case "closer":
+          cx.fb.emit(`jsos_closer_top = ${c.c}.prev;`);
           break;
         case "close":
           cx.fb.emit(`jsos_for_of_close(${c.it}, &${c.pos});`);

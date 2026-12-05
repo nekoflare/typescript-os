@@ -15,7 +15,7 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 - [ ] No `localeCompare`; no `substr` (Annex B, but npm code uses it: a call is a TypeError, "substr is not a function")
 - [ ] String concatenation copies, so `s += x` in a loop is quadratic (ropes); the built-ins that build strings use a buffer (`jsos_strbuf`)
 - [ ] Inline caches: one shape per site (no polymorphic caches), prototype hits only one level up, a getter that isn't inlined is a C call (`jsos_get_ic`), misses cached only for plain objects; `in`/`hasOwnProperty` and deleting use the generic path; the epoch is global, so defining any setter or read-only property drops every cached addition
-- [ ] A function with a `try` or a `for...of` has a `setjmp` (the for...of's to close its iterator when its body throws), and GCC keeps every variable live across one in memory throughout the function, its loops included: 10% of a decoder whose loop was before a for...of. A for...of could instead leave a record that `jsos_throw` closes the iterator by before it jumps (no setjmp)
+- [ ] A function with a `try` (or a `for...of` or `for await` in a coroutine) has a `setjmp`, and GCC keeps every variable live across one in memory throughout the function, its loops included (a for...of elsewhere leaves a `jsos_closer` instead: 7% of a small decoder)
 - [ ] No `Proxy` (Reflect is there, but nothing to forward to it from traps)
 - [ ] `defineProperty` on array elements with non-default attributes or on functions' `name`/`length` traps (so an element can't be frozen alone); arguments objects' `length` is described like an array's
 - [ ] Functions' `name` and `length` are virtual and can't be deleted or redefined; bound functions' are own properties

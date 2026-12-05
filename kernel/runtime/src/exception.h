@@ -36,9 +36,26 @@ extern JSOS_AGENT jsos_handler *jsos_handler_top;
 __attribute__((returns_twice)) int jsos_setjmp(jsos_handler *h);
 _Noreturn void jsos_longjmp(jsos_handler *h);
 
+// A for...of loop's record, in its frame (jsosc's, for loops outside
+// coroutines), in place of a handler: the loop closes its iterator when its
+// body throws, without a jsos_setjmp in the function (which would keep every
+// variable live across it in memory). jsos_throw closes the iterators of the
+// records it leaves before it jumps: those that `handler`, the innermost
+// handler when their loop started, is the one it jumps to (or none). The
+// loop pops its record itself on every other way out.
+typedef struct jsos_closer {
+  jsval it;                 // what jsos_for_of_start gave, and its position
+  uint64_t *pos;
+  uint64_t in_body;         // the body runs (a throw by `next` doesn't close it)
+  jsos_handler *handler;
+  struct jsos_closer *prev;
+} jsos_closer;
+extern JSOS_AGENT jsos_closer *jsos_closer_top;
+
 // Throws v: the innermost handler is unregistered and resumed (its
 // jsos_setjmp returns 1), or, with none left, the program traps with
-// "Uncaught <ToString(v)>".
+// "Uncaught <ToString(v)>". The for...of loops it leaves close their
+// iterators first (jsos_closer).
 _Noreturn void jsos_throw(jsval v);
 // The exception being handled (after jsos_setjmp returned 1).
 jsval jsos_caught(void);
