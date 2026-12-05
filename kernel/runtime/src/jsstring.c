@@ -357,8 +357,26 @@ JSOS_STATIC_STRING(s_null, "null");
 JSOS_STATIC_STRING(s_true, "true");
 JSOS_STATIC_STRING(s_false, "false");
 
+// The strings of the integers 0 to 255, made by the compiler: numbers made
+// strings are mostly small (keys built as `"n" + i`, indices, bytes), and
+// these need no allocation.
+#define SMALL_INT(i)                                                                           \
+  {{JSOS_CELL_STR8, JSOS_CELL_STATIC, (i) < 10 ? 1 : (i) < 100 ? 2 : 3},                        \
+   {(i) < 10 ? '0' + (i) : (i) < 100 ? '0' + (i) / 10 : '0' + (i) / 100,                       \
+    (i) < 10 ? 0 : (i) < 100 ? '0' + (i) % 10 : '0' + (i) / 10 % 10, (i) < 100 ? 0 : '0' + (i) % 10}}
+#define SMALL_INT4(i) SMALL_INT(i), SMALL_INT((i) + 1), SMALL_INT((i) + 2), SMALL_INT((i) + 3)
+#define SMALL_INT16(i) SMALL_INT4(i), SMALL_INT4((i) + 4), SMALL_INT4((i) + 8), SMALL_INT4((i) + 12)
+#define SMALL_INT64(i) SMALL_INT16(i), SMALL_INT16((i) + 16), SMALL_INT16((i) + 32), SMALL_INT16((i) + 48)
+static struct {
+  jsos_cell header;
+  char units[3];
+} __attribute__((aligned(16))) small_ints[256] = {SMALL_INT64(0), SMALL_INT64(64), SMALL_INT64(128), SMALL_INT64(192)};
+
 jsval jsos_to_string(jsval v) {
   if (js_is_number(v)) {
+    double d = js_as_double(v);
+    // -0 too: its string is "0".
+    if (d >= 0 && d < 256 && d == (double)(int)d) return js_from_cell(&small_ints[(int)d].header);
     char buf[JSOS_NUMBER_BUF];
     size_t n = jsos_number_to_string(js_as_double(v), buf);
     return jsos_string_latin1((const uint8_t *)buf, (uint32_t)n);

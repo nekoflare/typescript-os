@@ -203,6 +203,14 @@ size_t jsos_number_to_string(double x, char *buf) {
     }
     if (x == __builtin_inf()) {
       p = put_str(p, "Infinity");
+    } else if (x < 0x1p53 && x == (double)(uint64_t)x) {
+      // A whole number exact as a double: its digits are its shortest
+      // representation, and come without shortest_digits' search (a
+      // property name or an index made into a string, `"n" + i`).
+      char tmp[16];
+      int n = 0;
+      for (uint64_t v = (uint64_t)x; v; v /= 10) tmp[n++] = (char)('0' + v % 10);
+      while (n) *p++ = tmp[--n];
     } else {
       // x = DIGITS * 10^(n-k), following the spec's names.
       char d[17];
