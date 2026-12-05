@@ -43,10 +43,10 @@ static inline int extensible(jsval o) { return !(integrity(o) & JSOS_CELL_NOT_EX
 extern JSOS_AGENT jsval jsos_global_Math;
 extern JSOS_AGENT uint8_t jsos_math_pristine;
 // typed_length_intact's answer, found since %TypedArray%.prototype last changed.
-static JSOS_AGENT uint8_t typed_length_known;
+JSOS_AGENT uint8_t jsos_typed_length_known;
 static inline void changing(jsval o) {
   if (o == jsos_global_Math) jsos_math_pristine = 0;
-  if (o == jsos_proto_typed) typed_length_known = 0;
+  if (o == jsos_proto_typed) jsos_typed_length_known = 0;
 }
 
 jsval jsos_new_object(uint64_t cls, uint32_t nslots, jsval proto) {
@@ -1080,12 +1080,12 @@ static inline void ic_written(jsval *ic) { jsos_gc_cache_written(ic, 6 * sizeof(
 // read all the time (a loop's `i < b.length`).
 static int typed_length_intact(jsval p) {
   if (p != jsos_proto_typed) return 0;
-  if (typed_length_known) return 1;
+  if (jsos_typed_length_known) return 1;
   int64_t i = find_key(p, stored_key(JSOS_STR(s_length)));
   if (i < 0) return 0;
   jsval acc = prop_value(p, (uint64_t)i);
-  typed_length_known = is_accessor(acc) && slots(acc)[ACC_GET] == jsos_typed_length_getter;
-  return typed_length_known;
+  jsos_typed_length_known = is_accessor(acc) && slots(acc)[ACC_GET] == jsos_typed_length_getter;
+  return jsos_typed_length_known;
 }
 
 // Whether a lookup of `key` on o may find a property its shape doesn't

@@ -138,6 +138,9 @@ extern JSOS_AGENT jsval jsos_proto_object, jsos_proto_array, jsos_proto_function
     jsos_proto_string, jsos_proto_number, jsos_proto_boolean, jsos_proto_symbol, jsos_proto_bigint;
 // %TypedArray%.prototype and its own `length` getter (typedarray.c).
 extern JSOS_AGENT jsval jsos_proto_typed, jsos_typed_length_getter;
+// Whether %TypedArray%.prototype's `length` is still its own getter, as
+// found since it last changed (object.c: typed_length_intact).
+extern JSOS_AGENT uint8_t jsos_typed_length_known;
 void jsos_runtime_init(void);
 // An agent that's done: gives back everything its runtime got from the
 // platform (the heap, the intern and transition tables). Nothing of the

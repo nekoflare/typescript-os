@@ -537,6 +537,9 @@ proto.memberGet = function (cx, m) {
     if (inlined !== null) return inlined;
   }
   const [obj, key] = this.memberParts(cx, m);
+  // An array's or a typed array's length isn't a property of its shape, so
+  // a cache of `length` never matches theirs: jsosf_get_length reads them.
+  if (memberKind(m) === "static" && m.property.name === "length") return cx.fb.value("jsval", `jsosf_get_length(${obj}, ${key}, ${this.icGlobal()})`);
   if (memberKind(m) === "static") return this.getNamed(cx, obj, key);
   return cx.fb.value("jsval", `jsosf_get_elem(${obj}, ${key})`);
 };

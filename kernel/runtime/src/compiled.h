@@ -511,6 +511,31 @@ JSOSC_FAST jsval jsosf_get_ic(jsval o, jsval k, jsval *ic) {
   return jsos_get_ic(o, k, ic);
 }
 
+// o.length (k the key): through the cache, but an array's (or an
+// arguments object's) own, which isn't a property of its shape and so is
+// never cached, is its length slot. (It can't be redefined: always data.)
+JSOSC_FAST jsval jsosf_get_length(jsval o, jsval k, jsval *ic) {
+  if (__builtin_expect((o >> 48) == JS_TAG_CELL, 1)) {
+    jsos_cell *p = js_as_cell(o);
+    if (__builtin_expect(p->kind == JSOS_CELL_OBJECT, 1)) {
+      jsval *slots = jsos_cell_values(p);
+      if (slots[OBJ_SHAPE] == ic[JSOS_IC_SHAPE]) return jsos_cell_values(js_as_cell(slots[OBJ_PROPS]))[ic[JSOS_IC_SLOT]];
+      if (slots[OBJ_CLASS] == JSOS_CLASS_ARRAY || slots[OBJ_CLASS] == JSOS_CLASS_ARGUMENTS)
+        return js_from_double((double)slots[OBJ_LENGTH]);
+      // A typed array's, by its cache, as jsos_get_ic checks it: the
+      // receiver's shape and prototype, the prototype's shape, and the
+      // getter on %TypedArray%.prototype.
+      if (slots[OBJ_CLASS] == JSOS_CLASS_TYPEDARRAY && ic[JSOS_IC_PSLOT] == JSOS_IC_TA_LENGTH &&
+          slots[OBJ_SHAPE] == ic[JSOS_IC_PSHAPE] && slots[OBJ_PROTO] == ic[JSOS_IC_PROTO]) {
+        const jsval *ps = jsos_cell_values(js_as_cell(slots[OBJ_PROTO]));
+        if (ps[OBJ_SHAPE] == ic[JSOS_IC_PROTO_SHAPE] && ps[OBJ_PROTO] == jsos_proto_typed && jsos_typed_length_known)
+          return js_from_double((double)slots[OBJ_LENGTH]);
+      }
+    }
+  }
+  return jsos_get_ic(o, k, ic);
+}
+
 // The getter o.name would call by its cache (a prototype's accessor
 // whose shape and the receiver's it remembers), without calling it; the
 // hole otherwise. Compiled code that inlines a getter checks it's this one.
@@ -587,6 +612,7 @@ JSOSC_OUTLINE int32_t jsosn_f64_to_i32(double x) { return jsosf_f64_to_i32(x); }
 JSOSC_OUTLINE double jsosn_fmod(double x, double y) { return jsosf_fmod(x, y); }
 JSOSC_OUTLINE void jsosn_set_elem(jsval o, jsval k, jsval v) { jsosf_set_elem(o, k, v); }
 JSOSC_OUTLINE jsval jsosn_get_ic(jsval o, jsval k, jsval *ic) { return jsosf_get_ic(o, k, ic); }
+JSOSC_OUTLINE jsval jsosn_get_length(jsval o, jsval k, jsval *ic) { return jsosf_get_length(o, k, ic); }
 JSOSC_OUTLINE jsos_code jsosn_callee_ic(jsval f, jsval *ic, const char *what) { return jsosf_callee_ic(f, ic, what); }
 JSOSC_OUTLINE void jsosn_set_ic(jsval o, jsval k, jsval v, jsval *ic) { jsosf_set_ic(o, k, v, ic); }
 
