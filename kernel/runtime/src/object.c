@@ -1403,7 +1403,19 @@ jsval jsos_object_literal(jsos_cell *const *keys, const jsval *vals, uint64_t n,
 // o[k] with a key that isn't an index of an array or typed array (compiled.h).
 jsval jsos_get_keyed(jsval o, jsval k) {
   jsval v;
-  if (js_is_object(o) && js_is_string(k) && quick_get(o, stored_key(k), k, 1, &v)) return v;
+  if (js_is_object(o) && js_is_string(k)) {
+    jsval sk = stored_key(k);
+    // A string key names what `o.name` would: read by the stub cache, as
+    // that is (filling it, through a cache of its own), unless it may be
+    // an index or a number, which caches aren't for (a typed array's
+    // "Infinity" too).
+    uint32_t c0 = sk && jsos_string_length(sk) ? jsos_string_at(sk, 0) : '0';
+    if (!(c0 >= '0' && c0 <= '9') && c0 != '-' && class_of(o) != JSOS_CLASS_TYPEDARRAY) {
+      jsval ic[6] = {0};
+      return jsos_get_ic(o, sk, ic);
+    }
+    if (quick_get(o, sk, k, 1, &v)) return v;
+  }
   return jsos_get(o, k);
 }
 
