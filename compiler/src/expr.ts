@@ -638,9 +638,12 @@ proto.call = function (cx, call) {
     return fb.value("jsval", `jsos_call_spread(${f}, ${self}, ${arr}, ${what})`);
   }
   const args = this.args(cx, call.arguments);
+  const what = this.calleeText(callee);
+  // `o.push(v)`: an array's append in place (compiled.h).
+  if (callIc && args.length === 1 && callee.type === "MemberExpression" && memberKind(callee) === "static" && callee.property.name === "push")
+    return fb.value("jsval", `jsosf_push1(${f}, ${self}, ${args[0]}, ${callIc}, ${what})`);
   const [argc, argv] = this.argv(cx, args);
   if (direct) return fb.value("jsval", `${direct}(${f}, ${self}, ${argc}, ${argv})`);
-  const what = this.calleeText(callee);
   const code = fb.value("jsos_code", callIc ? `jsosf_callee_ic(${f}, ${callIc}, ${what})` : `jsos_callee_code(${f}, ${what})`);
   return fb.value("jsval", `${code}(${f}, ${self}, ${argc}, ${argv})`);
 };

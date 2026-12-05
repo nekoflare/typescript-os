@@ -580,6 +580,30 @@ JSOSC_FAST jsos_code jsosf_callee_ic(jsval f, jsval *ic, const char *what) {
   return jsos_callee_fill(f, ic, what);
 }
 
+// o.push(v), f being what o.push gave: Array.prototype.push's own append
+// in place, while its storage has room (as elem_put does it: a hole there
+// becomes v, the length grows by one), when f is that function as it was
+// made and o an array that can take it (as jsos_array_append checks);
+// otherwise the call.
+JSOSC_FAST jsval jsosf_push1(jsval f, jsval o, jsval v, jsval *ic, const char *what) {
+  if (f == jsos_array_push_fn && (o >> 48) == JS_TAG_CELL) {
+    jsos_cell *p = js_as_cell(o);
+    if (p->kind == JSOS_CELL_OBJECT && !(p->flags & (JSOS_CELL_NOT_EXTENSIBLE | JSOS_CELL_FROZEN_ELEMS))) {
+      jsval *slots = jsos_cell_values(p);
+      uint64_t len = slots[OBJ_LENGTH];
+      jsval e = slots[OBJ_ELEMS];
+      if (slots[OBJ_CLASS] == JSOS_CLASS_ARRAY && (e >> 48) == JS_TAG_CELL && len < js_as_cell(e)->count) {
+        jsos_cell_values(js_as_cell(e))[len] = v;
+        jsosc_wb(js_as_cell(e), v);
+        slots[OBJ_LENGTH] = len + 1;
+        return jsosc_double_bits((double)(len + 1));
+      }
+    }
+  }
+  jsval argv[1] = {v};
+  return jsosf_callee_ic(f, ic, what)(f, o, 1, argv);
+}
+
 JSOSC_FAST void jsosf_set_ic(jsval o, jsval k, jsval v, jsval *ic) {
   jsos_cell *q;
   jsval *vp = jsosc_ic_slot(o, ic, &q);
@@ -633,6 +657,7 @@ JSOSC_OUTLINE double jsosn_fmod(double x, double y) { return jsosf_fmod(x, y); }
 JSOSC_OUTLINE void jsosn_set_elem(jsval o, jsval k, jsval v) { jsosf_set_elem(o, k, v); }
 JSOSC_OUTLINE jsval jsosn_get_ic(jsval o, jsval k, jsval *ic) { return jsosf_get_ic(o, k, ic); }
 JSOSC_OUTLINE jsval jsosn_get_length(jsval o, jsval k, jsval *ic) { return jsosf_get_length(o, k, ic); }
+JSOSC_OUTLINE jsval jsosn_push1(jsval f, jsval o, jsval v, jsval *ic, const char *what) { return jsosf_push1(f, o, v, ic, what); }
 // Code that runs once calls the runtime's.
 JSOSC_OUTLINE jsval jsosn_for_of_next(jsval it, jsval next, uint64_t *pos) { return jsos_for_of_next(it, next, pos); }
 JSOSC_OUTLINE jsos_code jsosn_callee_ic(jsval f, jsval *ic, const char *what) { return jsosf_callee_ic(f, ic, what); }

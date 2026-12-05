@@ -630,6 +630,10 @@ static jsval set_length(jsval o, uint64_t n) {
   return len;
 }
 
+// Array.prototype.push as it was made (a root): compiled code appends in
+// place when a call's function is this one (compiled.h, jsosf_push1).
+JSOS_AGENT jsval jsos_array_push_fn;
+
 NATIVE(array_push, "push", 1) {
   if (jsos_array_append(self, argc, argv)) return jsos_num((double)jsos_slots(self)[OBJ_LENGTH]);
   jsval o = to_object(self);
@@ -1739,7 +1743,7 @@ void jsos_runtime_init(void) {
       &jsos_proto_string,    &jsos_proto_number,   &jsos_proto_boolean,  &jsos_global_Object,
       &jsos_global_Function, &jsos_global_Array,   &jsos_global_String,  &jsos_global_Number,
       &jsos_global_Boolean,  &jsos_global_Map,     &jsos_global_parseInt, &jsos_global_parseFloat,
-      &jsos_global_isNaN,    &jsos_global_isFinite,
+      &jsos_global_isNaN,    &jsos_global_isFinite, &jsos_array_push_fn,
   };
   for (size_t i = 0; i < sizeof roots / sizeof roots[0]; i++) {
     *roots[i] = JS_UNDEFINED;
@@ -1801,7 +1805,10 @@ void jsos_runtime_init(void) {
       &array_shift_desc,       &array_slice_desc,       &array_some_desc,       &array_sort_desc,
       &array_splice_desc,      &array_to_string_desc,   &array_unshift_desc,
   };
-  for (size_t i = 0; i < sizeof array_methods / sizeof array_methods[0]; i++) jsos_method(ap, array_methods[i]);
+  for (size_t i = 0; i < sizeof array_methods / sizeof array_methods[0]; i++) {
+    jsval fn = jsos_method(ap, array_methods[i]);
+    if (array_methods[i] == &array_push_desc) jsos_array_push_fn = fn;
+  }
   jsval array = jsos_global_Array = jsos_make_constructor(&array_call_desc, ap);
   jsos_method(array, &array_is_array_desc);
   jsos_method(array, &array_of_desc);
