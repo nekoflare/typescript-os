@@ -1640,6 +1640,40 @@ export class Interpreter {
       }
       case Op.SizeOf:
         return `(ops++, it.jSizeOf(${this.cSuperName()}))`;
+      case Op.ObjectType:
+        return `(ops++, it.objectType(${this.cSuperName()}))`;
+      case Op.ToBuffer: {
+        const a = this.cTerm();
+        const t = g.temp();
+        return `(ops++, ${t} = it.toBufferOf(${a}), ${this.cStoreTo(t)}, ${t})`;
+      }
+      case Op.ToDecimalString:
+      case Op.ToHexString: {
+        const a = this.cTerm();
+        const t = g.temp();
+        return `(ops++, ${t} = it.toStringIn(${a}, ${op === Op.ToHexString}), ${this.cStoreTo(t)}, ${t})`;
+      }
+      case Op.Package:
+      case Op.VarPackage: {
+        // pkg()'s: the count, then the elements, names found as they run.
+        const end = this.pkgEnd();
+        const count =
+          op === Op.VarPackage
+            ? `U.num(it.int(${this.cTerm()}))`
+            : String(this.byte());
+        const items: string[] = [];
+        while (this.pc < end) {
+          if (isNameLead(this.code[this.pc])) {
+            items.push(`it.jPkgName(${this.pc})`);
+            this.skipName();
+          } else {
+            items.push(`R.own(${this.cTerm()})`);
+          }
+        }
+        this.pc = end;
+        const c = g.temp();
+        return `(ops++, ${c} = it.jPkgCount(${count}), it.jPackage(${c}, [${items.join(", ")}]))`;
+      }
       case Op.Concatenate: {
         const a = this.cTerm();
         const b = this.cTerm();
@@ -2544,13 +2578,7 @@ export class Interpreter {
         // ObjectType: of what's at the end of the references, fields not read.
         // A reference left there is Index's into a buffer or string, whose
         // byte counts as a BufferField.
-        const t = this.superName();
-        let type = DEBUG;
-        if (t !== null && t.kind !== REF_DEBUG) {
-          const o = isPlace(t) ? get(unwind(t)) : t;
-          type = o.type === REFERENCE ? BUFFER_FIELD : o.type;
-        }
-        return this.integer(U.u64(type));
+        return this.objectType(this.superName());
       }
       case Op.LAnd:
       case Op.LOr: {
@@ -2572,22 +2600,13 @@ export class Interpreter {
       case Op.LLess:
         return this.bool(this.compare(op));
       case Op.ToBuffer: {
-        const o = this.term();
-        const bytes = this.toBuffer(o);
-        // A Buffer's own bytes are copied; a String's or Integer's are new.
-        const r = new Buffer(
-          o.type === BUFFER || o.type === REFERENCE ? bytes.slice() : bytes,
-        );
-        r.fresh = true;
+        const r = this.toBufferOf(this.term());
         this.storeTo(r);
         return r;
       }
       case Op.ToDecimalString:
       case Op.ToHexString: {
-        const r = new Str(
-          this.explicitString(this.term(), op === Op.ToHexString),
-        );
-        r.fresh = true;
+        const r = this.toStringIn(this.term(), op === Op.ToHexString);
         this.storeTo(r);
         return r;
       }
@@ -2970,19 +2989,8 @@ export class Interpreter {
     let n = 0;
     while (this.pc < end) {
       let v: Obj;
-      if (isNameLead(this.code[this.pc])) {
-        // A name: a reference to it (or the name itself, if it isn't there
-        // yet, parsed again as a Name).
-        const at = this.pc;
-        const node = this.findName();
-        if (node !== null) v = namedRef(node);
-        else {
-          this.pc = at;
-          const s = new Str(nameText(this.name()));
-          s.scope = this.frame.scope;
-          v = s;
-        }
-      } else {
+      if (isNameLead(this.code[this.pc])) v = this.jPkgName(this.pc);
+      else {
         v = own(this.term());
       }
       if (n < items.length) items[n] = v;
@@ -3320,38 +3328,36 @@ export class Interpreter {
     start: number,
   ): Obj {
     if (p.type !== PACKAGE) fail(`Match on a ${typeName(p.type)}`);
-    const test = (op: number, item: Obj, v: Obj): boolean => {
-      if (op === MatchOp.True) return true;
-      if (
-        item.type !== INTEGER &&
-        item.type !== STRING &&
-        item.type !== BUFFER
-      ) {
-        return false;
-      }
-      const c = this.cmpObjects(item, v);
-      switch (op) {
-        case MatchOp.Equal:
-          return c === 0;
-        case MatchOp.LessEqual:
-          return c <= 0;
-        case MatchOp.Less:
-          return c < 0;
-        case MatchOp.GreaterEqual:
-          return c >= 0;
-        case MatchOp.Greater:
-          return c > 0;
-      }
-      return false;
-    };
     const items = p.items;
     for (let i = start; i < items.length; i++) {
       const item = this.derefIfRef(items[i]);
-      if (test(op1, item, v1) && test(op2, item, v2)) {
+      if (this.matches(op1, item, v1) && this.matches(op2, item, v2)) {
         return this.integer(U.u64(i));
       }
     }
     return this.integer(this.ones());
+  }
+
+  /** Whether a package's element `item` is a match for Match's `op` and `v`. */
+  private matches(op: number, item: Obj, v: Obj): boolean {
+    if (op === MatchOp.True) return true;
+    if (item.type !== INTEGER && item.type !== STRING && item.type !== BUFFER) {
+      return false;
+    }
+    const c = this.cmpObjects(item, v);
+    switch (op) {
+      case MatchOp.Equal:
+        return c === 0;
+      case MatchOp.LessEqual:
+        return c <= 0;
+      case MatchOp.Less:
+        return c < 0;
+      case MatchOp.GreaterEqual:
+        return c >= 0;
+      case MatchOp.Greater:
+        return c > 0;
+    }
+    return false;
   }
 
   private mid(): Obj {
@@ -3456,6 +3462,64 @@ export class Interpreter {
     const r = this.concatOf(a, this.derefIfRef(this.term()));
     this.storeTo(r);
     return r;
+  }
+
+  /** ObjectType (t): of what's at the end of the references, fields not read. @internal */
+  objectType(t: Ref | null): Obj {
+    // A reference left there is Index's into a buffer or string, whose
+    // byte counts as a BufferField.
+    let type = DEBUG;
+    if (t !== null && t.kind !== REF_DEBUG) {
+      const o = isPlace(t) ? get(unwind(t)) : t;
+      type = o.type === REFERENCE ? BUFFER_FIELD : o.type;
+    }
+    return this.integer(U.u64(type));
+  }
+
+  /** ToBuffer (o)'s result. @internal */
+  toBufferOf(o: Obj): Obj {
+    const bytes = this.toBuffer(o);
+    // A Buffer's own bytes are copied; a String's or Integer's are new.
+    const r = new Buffer(
+      o.type === BUFFER || o.type === REFERENCE ? bytes.slice() : bytes,
+    );
+    r.fresh = true;
+    return r;
+  }
+
+  /** ToHexString (o) or ToDecimalString (o)'s result. @internal */
+  toStringIn(o: Obj, hex: boolean): Obj {
+    const r = new Str(this.explicitString(o, hex));
+    r.fresh = true;
+    return r;
+  }
+
+  /**
+   * A package's element that's a name, at `at`: a reference to it, or the
+   * name itself if it isn't there yet (parsed again as a Name). @internal
+   */
+  jPkgName(at: number): Obj {
+    this.pc = at;
+    const node = this.findName();
+    if (node !== null) return namedRef(node);
+    this.pc = at;
+    const s = new Str(nameText(this.name()));
+    s.scope = this.frame.scope;
+    return s;
+  }
+
+  /** A Package's (or VarPackage's) count, checked. @internal */
+  jPkgCount(n: number): number {
+    checkSize(n, "a Package");
+    return n;
+  }
+
+  /** A Package of `items`, made as long as `count` says if they're fewer. @internal */
+  jPackage(count: number, items: Obj[]): Package {
+    for (let n = items.length; n < count; n++) items.push(UNINITIALIZED);
+    const p = new Package(items);
+    p.fresh = true;
+    return p;
   }
 
   /** ToString's result: `src`'s bytes up to `lim` or a zero. @internal */
