@@ -2228,3 +2228,40 @@ export function parseS3pt(bytes: Uint8Array): S3Performance | null {
   }
   return out;
 }
+
+/** The WSMT: what the firmware's SMM handlers promise (Windows SMM Security Mitigations). */
+export type Wsmt = {
+  /** Its SMM communication buffers are fixed: the handlers use no others. */
+  fixedCommBuffers: boolean;
+  /** Pointers within those buffers are checked too (only with fixedCommBuffers). */
+  nestedPointerProtection: boolean;
+  /** The handlers don't let the OS's configuration of I/O, MMIO and the like be changed. */
+  systemResourceProtection: boolean;
+};
+
+/** A WSMT's bytes, read. */
+export function parseWsmt(table: Uint8Array): Wsmt {
+  const flags = body(table).u32(36);
+  return {
+    fixedCommBuffers: (flags & 1) !== 0,
+    nestedPointerProtection: (flags & 2) !== 0,
+    systemResourceProtection: (flags & 4) !== 0,
+  };
+}
+
+/**
+ * The SBST: at what the OS should warn of a smart battery's charge, and
+ * act. The spec's unit is mWh; firmware gives what it gives (0s, or
+ * Apple's 30, 20 and 10).
+ */
+export type Sbst = {
+  warning: number;
+  low: number;
+  critical: number;
+};
+
+/** An SBST's bytes, read. */
+export function parseSbst(table: Uint8Array): Sbst {
+  const t = body(table);
+  return { warning: t.u32(36), low: t.u32(40), critical: t.u32(44) };
+}

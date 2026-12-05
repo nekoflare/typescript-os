@@ -24,9 +24,11 @@ import {
   parsePptt,
   parseRsdp,
   parseS3pt,
+  parseSbst,
   parseSlit,
   parseSpcr,
   parseSrat,
+  parseWsmt,
   performanceTableLength,
   rootTables,
   tableHeader,
@@ -1511,4 +1513,26 @@ test("parseFpdt, parseFbpt and parseS3pt", () => {
     suspend: null,
   });
   assert.equal(parseS3pt(fbpt), null);
+});
+
+test("parseWsmt and parseSbst read iasl's templates", () => {
+  // iasl -T WSMT's, and iasl -T SBST's with its levels set.
+  const wsmt = hex(
+    "57534d542800000000f0494e54454c2054454d504c41544500000000494e544c" +
+      "1212252005000000",
+  );
+  assert.deepEqual(parseWsmt(wsmt), {
+    fixedCommBuffers: true,
+    nestedPointerProtection: false,
+    systemResourceProtection: true,
+  });
+  const sbst = hex(
+    "53425354300000000115494e54454c2054454d504c41544501000000494e544c" +
+      "1212252010270000b80b0000e8030000",
+  );
+  assert.deepEqual(parseSbst(sbst), {
+    warning: 10000,
+    low: 3000,
+    critical: 1000,
+  });
 });

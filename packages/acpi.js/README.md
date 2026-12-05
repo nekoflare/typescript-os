@@ -266,7 +266,9 @@ cold?)` runs `_PSx` and keeps the power resources `_PRx` lists on while
   firmware's boot ended and the loader started and left boot services, in
   nanoseconds) and `parseS3pt` (the last S3 resume and suspend), with
   `performanceTableLength` (those two tables' length, from their first 8
-  bytes). Addresses are
+  bytes), `parseWsmt` (what the firmware's SMM handlers promise) and
+  `parseSbst` (a smart battery's warning, low and critical levels).
+  Addresses are
   numbers, exact below 2^53; 64-bit registers' images and masks are
   their halves.
 - `describe(obj)`: an object for logs.
