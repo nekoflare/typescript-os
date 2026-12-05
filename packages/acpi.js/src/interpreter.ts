@@ -1616,6 +1616,25 @@ export class Interpreter {
       case Op.LGreater:
       case Op.LLess:
         return `(ops++, it.bool(${this.cCompare(op)}))`;
+      case Op.DerefOf: {
+        if (this.code[this.pc] !== Op.Index) {
+          return `(ops++, it.jDerefOf(${this.cTerm()}))`;
+        }
+        // DerefOf (Index (...)) without a target: an element, read.
+        this.pc++;
+        const a = this.cTerm();
+        const b = this.cTerm();
+        if (this.code[this.pc] !== Op.NullName) break;
+        this.pc++;
+        return `(ops++, it.jDerefIndex(${a}, ${b}))`;
+      }
+      case Op.SizeOf:
+        return `(ops++, it.jSizeOf(${this.cSuperName()}))`;
+      case Op.ToInteger: {
+        const a = this.cTerm();
+        const t = g.temp();
+        return `(ops++, ${t} = it.integer(it.jToInteger(${a})), ${this.cStoreTo(t)}, ${t})`;
+      }
     }
     // The interpreter's, from here.
     this.pc = start;
@@ -1679,6 +1698,15 @@ export class Interpreter {
     }
     if (b === Op.Index) {
       const start = this.pc;
+      // Index (a, b) without a target of its own: storeIndex().
+      this.pc++;
+      const a = this.cTerm();
+      const i = this.cTerm();
+      if (this.code[this.pc] === Op.NullName) {
+        this.pc++;
+        return `it.jStoreIndex(${a}, ${i}, ${v})`;
+      }
+      this.pc = start;
       this.skipTarget();
       return `it.jStoreTo(${start}, ${this.pc}, ${v}, M)`;
     }
@@ -2047,6 +2075,49 @@ export class Interpreter {
     return r.type === UNINIT ? this.integer(U.ZERO) : r;
   }
   /** storeTo() into a local or argument (Local0-7 are 0-7, Arg0-6 8-14). @internal */
+  /** DerefOf (v). @internal */
+  jDerefOf(v: Obj): Obj {
+    return this.derefOf(v);
+  }
+  /** DerefOf (Index (src, i)), as derefIndex() reads it. @internal */
+  jDerefIndex(src: Obj, iv: Obj): Obj {
+    src = own(src);
+    if (src.type === REFERENCE) src = this.deref(src);
+    const i = U.num(this.int(iv));
+    if (src.type === BUFFER && i < src.data.length) {
+      return this.integer(U.u64(src.data[i]));
+    }
+    if (src.type === PACKAGE && i < src.items.length) {
+      const v = src.items[i];
+      if (v.type !== REFERENCE) return v;
+    }
+    return this.deref(this.indexRef(src, i));
+  }
+  /** Store (v, Index (src, i)), as storeIndex() does it. @internal */
+  jStoreIndex(src: Obj, iv: Obj, v: Obj): void {
+    src = own(src);
+    if (src.type === REFERENCE) src = this.deref(src);
+    const i = U.num(this.int(iv));
+    if (v.type === INTEGER && src.type === BUFFER && i < src.data.length) {
+      src.data[i] = v.lo & 0xff;
+      return;
+    }
+    this.store(this.indexRef(src, i), v);
+  }
+  /** SizeOf (t). @internal */
+  jSizeOf(t: Ref | null): Obj {
+    const o = this.read(t);
+    let n = 0;
+    if (o.type === STRING) n = o.s.length;
+    else if (o.type === BUFFER) n = o.data.length;
+    else if (o.type === PACKAGE) n = o.items.length;
+    else fail(`SizeOf a ${typeName(o.type)}`);
+    return this.integer(U.u64(n));
+  }
+  /** ToInteger (v)'s value. @internal */
+  jToInteger(v: Obj): U64 {
+    return this.toInteger(v, true);
+  }
   jSetLocal(f: Frame, i: number, v: Obj): void {
     const slot = i < 8 ? f.local(i) : f.arg(i - 8);
     if (v.type === INTEGER) {
@@ -2347,17 +2418,8 @@ export class Interpreter {
         this.notify(node, U.num(v));
         return UNINITIALIZED;
       }
-      case Op.SizeOf: {
-        const o = this.read(this.superName());
-        let n = 0;
-        if (o.type === STRING) n = o.s.length;
-        else if (o.type === BUFFER) n = o.data.length;
-        else if (o.type === PACKAGE) n = o.items.length;
-        else {
-          fail(`SizeOf a ${typeName(o.type)}`);
-        }
-        return this.integer(U.u64(n));
-      }
+      case Op.SizeOf:
+        return this.jSizeOf(this.superName());
       case Op.Index:
         return this.index();
       case Op.Match:
