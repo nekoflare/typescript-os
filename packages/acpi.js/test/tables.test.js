@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  mapId,
   parseBgrt,
   parseDbg2,
   parseDmar,
@@ -10,6 +11,7 @@ import {
   parseFadt,
   parseGtdt,
   parseHpet,
+  parseIort,
   parseIvrs,
   parseLpit,
   parseMadt,
@@ -1161,4 +1163,148 @@ test("parsePcct reads each subspace type (iasl's)", () => {
   assert.deepEqual(s3.errorStatus.mask, half(0x55555555));
   // Type 5 isn't read: its index and type only.
   assert.equal(p.subspaces[5].doorbell, null);
+});
+
+test("parseIort reads its nodes, and mapId follows IDs to an SMMU or an ITS", () => {
+  // Each node: type, length, revision, identifier, then its mappings at `mapAt` (from the node).
+  const mapping = (input, count, output, ref, single) => [
+    ...le(input, 4),
+    ...le(count - 1, 4),
+    ...le(output, 4),
+    ...le(ref, 4),
+    ...le(single ? 1 : 0, 4),
+  ];
+  const node = (type, revision, data, mappings) => {
+    const n = 16 + data.length;
+    return [
+      type,
+      ...le(n + 20 * mappings.length, 2),
+      revision,
+      ...le(0, 4),
+      ...le(mappings.length, 4),
+      ...le(mappings.length ? n : 0, 4),
+      ...data,
+      ...mappings.flat(),
+    ];
+  };
+  // Offsets (after the table's 48 bytes): ITS group 48, named component 72, root complex 132, SMMUv3 188, then the PMCG and the RMR.
+  const ITS = 48;
+  const NC = 72;
+  const RC = 132;
+  const SMMU = 188;
+  const its = node(0, 1, [...le(1, 4), ...le(3, 4)], []);
+  const name = [...ascii("\\_SB.DMA0", 10), 0];
+  const nc = node(
+    1,
+    4,
+    [...le(0, 4), ...le(1, 4), 0, 0, 0, 0, 48, ...name],
+    [mapping(0, 1, 0x77, SMMU, true)],
+  );
+  const rc = node(
+    2,
+    4,
+    [...le(1, 4), 0, 0, 0, 1, ...le(1, 4), ...le(1, 4), 48, ...le(20, 2), 0],
+    [mapping(0, 0x10000, 0x10000, SMMU, false)],
+  );
+  const smmu = node(
+    4,
+    4,
+    [
+      ...le(0x2b400000, 8),
+      ...le(0b11000, 4),
+      ...le(0, 4),
+      ...le(0, 8),
+      ...le(0, 4),
+      ...le(0x5e, 4),
+      ...le(0, 4),
+      ...le(0x5f, 4),
+      ...le(0x60, 4),
+      ...le(1, 4),
+      ...le(1, 4),
+    ],
+    [
+      mapping(0x8000, 0x10000, 0x20000, ITS, false),
+      mapping(0, 1, 0x40000, ITS, true),
+    ],
+  );
+  const pmcg = node(
+    5,
+    2,
+    [...le(0x2b500000, 8), ...le(0x61, 4), ...le(SMMU, 4), ...le(0, 8)],
+    [],
+  );
+  const rmr = node(
+    6,
+    3,
+    [
+      ...le(1, 4),
+      ...le(1, 4),
+      ...le(28, 4),
+      ...le(0x80000000, 8),
+      ...le(0x10000, 8),
+      ...le(0, 4),
+    ],
+    [],
+  );
+  const nodes = [its, nc, rc, smmu, pmcg, rmr];
+  let at = 48;
+  for (const [n, want] of [
+    [its, ITS],
+    [nc, NC],
+    [rc, RC],
+    [smmu, SMMU],
+  ]) {
+    assert.equal(at, want);
+    at += n.length;
+  }
+  const PMCG = at;
+  const RMR = at + pmcg.length;
+  const t = parseIort(
+    table("IORT", 5, [
+      ...le(nodes.length, 4),
+      ...le(48, 4),
+      ...le(0, 4),
+      ...nodes.flat(),
+    ]),
+  );
+  assert.deepEqual(
+    t.nodes.map((n) => [n.offset, n.kind]),
+    [
+      [ITS, "its-group"],
+      [NC, "named-component"],
+      [RC, "root-complex"],
+      [SMMU, "smmu-v3"],
+      [PMCG, "pmcg"],
+      [RMR, "rmr"],
+    ],
+  );
+  const [g, c, r, s, p, m] = t.nodes;
+  assert.deepEqual(g.its, [3]);
+  assert.equal(c.path, "\\_SB.DMA0");
+  assert.deepEqual(c.memory, { coherent: true, hints: 0, flags: 0 });
+  assert.equal(c.addressBits, 48);
+  assert.deepEqual(c.mappings, [
+    { inputBase: 0, count: 1, outputBase: 0x77, output: SMMU, single: true },
+  ]);
+  assert.equal(r.segment, 1);
+  assert.equal(r.ats, true);
+  assert.equal(r.memory.coherent, true);
+  assert.equal(r.memory.flags, 1);
+  assert.equal(r.addressBits, 48);
+  assert.equal(r.pasidBits, 20);
+  assert.equal(s.base, 0x2b400000);
+  assert.deepEqual([s.event, s.pri, s.gerror, s.sync], [0x5e, 0, 0x5f, 0x60]);
+  assert.equal(s.domain, 1);
+  assert.equal(s.deviceIdMapping, 1);
+  assert.deepEqual([p.page0, p.overflowGsiv, p.node], [0x2b500000, 0x61, SMMU]);
+  assert.deepEqual(m.ranges, [{ base: 0x80000000, length: 0x10000 }]);
+
+  // Requester ID 0x0100 of the root complex: stream ID 0x10100, then the ITS's device ID 0x20100 - 0x8000.
+  assert.deepEqual(mapId(t, RC, 0x0100, ["smmu-v3"]), { node: s, id: 0x10100 });
+  assert.deepEqual(mapId(t, RC, 0x0100), { node: g, id: 0x28100 });
+  // The named component's single mapping: stream ID 0x77, which the SMMU maps on by its own single one.
+  assert.deepEqual(mapId(t, NC, 0, ["smmu-v3"]), { node: s, id: 0x77 });
+  assert.deepEqual(mapId(t, NC, 0), { node: g, id: 0x40000 });
+  // Past the root complex's IDs: no mapping.
+  assert.equal(mapId(t, RC, 0x10000), null);
 });

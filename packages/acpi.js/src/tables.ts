@@ -2,10 +2,10 @@
 // FADT (as uACPI reads it, with its fixes for firmware's), the FACS, the
 // MADT (x86's APICs and Arm's GIC), MCFG, HPET, ECDT, BGRT, SRAT and
 // SLIT (NUMA), SPCR and DBG2 (consoles and debug ports), LPIT, DMAR and
-// IVRS (Intel's and AMD's IOMMUs), GTDT and PPTT (Arm's timers, the
-// processors' topology) and PCCT. Each parser takes a table's bytes,
-// which aren't trusted: what's past the end of a table reads as 0, and an
-// entry whose length is wrong ends the list.
+// IVRS (Intel's and AMD's IOMMUs), GTDT, IORT and PPTT (Arm's timers,
+// I/O topology and processors' topology) and PCCT. Each parser takes a
+// table's bytes, which aren't trusted: what's past the end of a table reads
+// as 0, and an entry whose length is wrong ends the list.
 import type { Register } from "./devices.js";
 
 /** Reads a table's bytes: little-endian, 0 past `length`. */
@@ -1637,4 +1637,262 @@ export function parsePcct(table: Uint8Array): Pcct {
     o += len;
   }
   return out;
+}
+
+/** One of an IORT node's ID mappings: IDs `inputBase` to `inputBase + count - 1` are the output node's from `outputBase`. */
+export type IdMapping = {
+  inputBase: number;
+  count: number;
+  outputBase: number;
+  /** The output node's offset. */
+  output: number;
+  /** Single: the node's own ID (all of its input), not a range. */
+  single: boolean;
+};
+
+/** A device's memory access properties in the IORT. */
+export type MemoryAccess = {
+  /** Fully cache coherent (CCA). */
+  coherent: boolean;
+  /** Allocation hints, and memory access flags, as they are. */
+  hints: number;
+  flags: number;
+};
+
+/** One of the IORT's nodes. */
+export type IortNode = {
+  /** Where it is in the table: what mappings' outputs and PMCGs refer to. */
+  offset: number;
+  revision: number;
+  /** Its identifier (revision 1 of a node on; else 0). */
+  id: number;
+  mappings: IdMapping[];
+} & (
+  | { kind: "its-group"; its: number[] }
+  | {
+      kind: "named-component";
+      /** Its device's path in the namespace. */
+      path: string;
+      memory: MemoryAccess;
+      /** How many bits of address it can use (0: not given). */
+      addressBits: number;
+    }
+  | {
+      kind: "root-complex";
+      segment: number;
+      memory: MemoryAccess;
+      /** It supports ATS. */
+      ats: boolean;
+      addressBits: number;
+      pasidBits: number;
+    }
+  | {
+      kind: "smmu";
+      base: number;
+      span: number;
+      model: number;
+      flags: number;
+      /** Its global, context and PMU interrupts. */
+      global: TimerInterrupt[];
+      context: TimerInterrupt[];
+      pmu: TimerInterrupt[];
+    }
+  | {
+      kind: "smmu-v3";
+      base: number;
+      model: number;
+      flags: number;
+      /** Its event queue's, PRI queue's, global error's and sync's interrupts (0: none, or MSIs). */
+      event: number;
+      pri: number;
+      gerror: number;
+      sync: number;
+      /** Its proximity domain, if the flags say it's valid. */
+      domain: number | null;
+      /** Which of its mappings is its own (for its MSIs), if the flags say. */
+      deviceIdMapping: number | null;
+    }
+  | {
+      kind: "pmcg";
+      page0: number;
+      page1: number;
+      overflowGsiv: number;
+      /** The node it monitors' offset. */
+      node: number;
+    }
+  | {
+      kind: "rmr";
+      flags: number;
+      /** Memory to map one to one for the devices that map to it. */
+      ranges: { base: number; length: number }[];
+    }
+  | { kind: "other"; type: number }
+);
+
+/** The IORT: Arm's I/O topology (SMMUs, ITS groups and what maps to them). */
+export type Iort = { nodes: IortNode[] };
+
+/** An IORT's bytes, read. */
+export function parseIort(table: Uint8Array): Iort {
+  const t = body(table);
+  const nodes: IortNode[] = [];
+  const count = t.u32(36);
+  let o = t.u32(40);
+  for (let i = 0; i < count && o + 16 <= t.length; i++) {
+    const type = t.u8(o);
+    const len = t.u16(o + 1);
+    if (len < 16 || o + len > t.length) break;
+    const end = o + len;
+    const revision = t.u8(o + 3);
+    const mappings: IdMapping[] = [];
+    const n = t.u32(o + 8);
+    const at = o + t.u32(o + 12);
+    for (let k = 0; k < n && at + 20 * (k + 1) <= end; k++) {
+      const m = at + 20 * k;
+      mappings.push({
+        inputBase: t.u32(m),
+        count: t.u32(m + 4) + 1,
+        outputBase: t.u32(m + 8),
+        output: t.u32(m + 12),
+        single: (t.u32(m + 16) & 1) !== 0,
+      });
+    }
+    const head = { offset: o, revision, id: t.u32(o + 4), mappings };
+    const memory = (m: number): MemoryAccess => ({
+      coherent: t.u32(m) === 1,
+      hints: t.u8(m + 4),
+      flags: t.u8(m + 7),
+    });
+    const irqs = (off: number, k: number): TimerInterrupt[] => {
+      const out: TimerInterrupt[] = [];
+      for (let j = 0; j < k && o + off + 8 * (j + 1) <= end; j++) {
+        const p = o + off + 8 * j;
+        out.push(timerInterrupt(t.u32(p), t.u32(p + 4) & 1));
+      }
+      return out;
+    };
+    switch (type) {
+      case 0: {
+        const its: number[] = [];
+        const k = t.u32(o + 16);
+        for (let j = 0; j < k && o + 20 + 4 * (j + 1) <= end; j++) {
+          its.push(t.u32(o + 20 + 4 * j));
+        }
+        nodes.push({ ...head, kind: "its-group", its });
+        break;
+      }
+      case 1:
+        nodes.push({
+          ...head,
+          kind: "named-component",
+          memory: memory(o + 20),
+          addressBits: t.u8(o + 28),
+          path: t.text(o + 29, Math.max(0, Math.min(end, at) - (o + 29))),
+        });
+        break;
+      case 2:
+        nodes.push({
+          ...head,
+          kind: "root-complex",
+          memory: memory(o + 16),
+          ats: (t.u32(o + 24) & 1) !== 0,
+          segment: t.u32(o + 28),
+          addressBits: revision >= 1 ? t.u8(o + 32) : 0,
+          pasidBits: revision >= 3 ? t.u16(o + 33) & 0x1f : 0,
+        });
+        break;
+      case 3:
+        nodes.push({
+          ...head,
+          kind: "smmu",
+          base: t.u64(o + 16),
+          span: t.u64(o + 24),
+          model: t.u32(o + 32),
+          flags: t.u32(o + 36),
+          // The global interrupts are two pairs (NSgIrpt, NSgCfgIrpt).
+          global: irqs(t.u32(o + 40), 2),
+          context: irqs(t.u32(o + 48), t.u32(o + 44)),
+          pmu: irqs(t.u32(o + 56), t.u32(o + 52)),
+        });
+        break;
+      case 4: {
+        const flags = t.u32(o + 24);
+        nodes.push({
+          ...head,
+          kind: "smmu-v3",
+          base: t.u64(o + 16),
+          flags,
+          model: t.u32(o + 40),
+          event: t.u32(o + 44),
+          pri: t.u32(o + 48),
+          gerror: t.u32(o + 52),
+          sync: t.u32(o + 56),
+          domain: flags & 8 ? t.u32(o + 60) : null,
+          deviceIdMapping: flags & 16 ? t.u32(o + 64) : null,
+        });
+        break;
+      }
+      case 5:
+        nodes.push({
+          ...head,
+          kind: "pmcg",
+          page0: t.u64(o + 16),
+          overflowGsiv: t.u32(o + 24),
+          node: t.u32(o + 28),
+          page1: t.u64(o + 32),
+        });
+        break;
+      case 6: {
+        const ranges: { base: number; length: number }[] = [];
+        const k = t.u32(o + 20);
+        const r = o + t.u32(o + 24);
+        for (let j = 0; j < k && r + 20 * (j + 1) <= end; j++) {
+          ranges.push({
+            base: t.u64(r + 20 * j),
+            length: t.u64(r + 20 * j + 8),
+          });
+        }
+        nodes.push({ ...head, kind: "rmr", flags: t.u32(o + 16), ranges });
+        break;
+      }
+      default:
+        nodes.push({ ...head, kind: "other", type });
+    }
+    o = end;
+  }
+  return { nodes };
+}
+
+/**
+ * Follows `id` (a requester ID, or a named component's own: any, as its
+ * mapping is single) from the node at `from` through the IORT's mappings,
+ * as Linux's iort_node_map_id does, until a node of a kind in `to` (by
+ * default an ITS group: the device ID its MSIs carry; an SMMU's kind: its
+ * stream ID). The node and the ID there; null if a node maps no such ID,
+ * or the mappings go round (32 steps at most).
+ */
+export function mapId(
+  iort: Iort,
+  from: number,
+  id: number,
+  to: IortNode["kind"][] = ["its-group"],
+): { node: IortNode; id: number } | null {
+  const byOffset = new Map(iort.nodes.map((n) => [n.offset, n]));
+  let node = byOffset.get(from);
+  for (let step = 0; node !== undefined && step < 32; step++) {
+    if (to.indexOf(node.kind) >= 0) return { node, id };
+    let next: IdMapping | undefined;
+    for (const m of node.mappings) {
+      if (m.single || (id >= m.inputBase && id - m.inputBase < m.count)) {
+        next = m;
+        break;
+      }
+    }
+    if (next === undefined) return null;
+    id = next.single
+      ? next.outputBase
+      : next.outputBase + (id - next.inputBase);
+    node = byOffset.get(next.output);
+  }
+  return null;
 }

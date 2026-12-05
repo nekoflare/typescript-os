@@ -205,6 +205,7 @@ export type {
 export type { EcGpe } from "./ec.js";
 export { spaceName } from "./regions.js";
 export {
+  mapId,
   parseBgrt,
   parseDbg2,
   parseDmar,
@@ -213,6 +214,7 @@ export {
   parseFadt,
   parseGtdt,
   parseHpet,
+  parseIort,
   parseIvrs,
   parseLpit,
   parseMadt,
@@ -238,7 +240,10 @@ export type {
   Gicc,
   Gtdt,
   Hpet,
+  IdMapping,
   IntiFlags,
+  Iort,
+  IortNode,
   Ivhd,
   IvhdDevices,
   Ivmd,
@@ -247,6 +252,7 @@ export type {
   Madt,
   MadtCpu,
   Mask,
+  MemoryAccess,
   PccRegister,
   PccSubspace,
   Pcct,

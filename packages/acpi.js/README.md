@@ -241,7 +241,10 @@ cold?)` runs `_PSx` and keeps the power resources `_PRx` lists on while
   what devices each covers, I/O APICs and HPETs included, and memory to
   map one to one), `parseGtdt` (Arm's generic timers: the processors'
   timer interrupts, memory-mapped timer frames and watchdogs),
-  `parsePptt` (the processors' topology and caches) and `parsePcct` (PCC
+  `parseIort` (Arm's I/O topology: ITS groups, named components, root
+  complexes, SMMUs, PMCGs and RMRs, with their ID mappings, which
+  `mapId(iort, node, id, kinds?)` follows to an SMMU's stream ID or an
+  ITS's device ID), `parsePptt` (the processors' topology and caches) and `parsePcct` (PCC
   subspaces, numbered as PCC regions number them). Addresses are
   numbers, exact below 2^53; 64-bit registers' images and masks are
   their halves.
