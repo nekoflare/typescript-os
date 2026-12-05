@@ -1,7 +1,7 @@
 // Inlining calls to small top-level functions.
 //
-// A direct call (a top-level function nothing assigns, so the callee is
-// known) to a small function with plain parameters and nothing that needs a
+// A direct call (a top-level function nothing assigns, or a top-level
+// `const` of an anonymous function, so the callee is known) to a small function with plain parameters and nothing that needs a
 // frame of its own (no `this`, `arguments`, nested functions, `try`,
 // `yield` or `await`) is compiled in place: the arguments are evaluated in
 // order, the parameters become fresh bindings holding them (undefined when
@@ -174,10 +174,13 @@ proto.tryInline = function (cx, call) {
   if (callee.type !== "Identifier" || call.optional || call.arguments.some((a: Node) => a.type === "SpreadElement")) return null;
   const b = cx.resolve(callee.name, callee.start);
   if (!b || !b.sym || b.direct?.k !== "function") return null;
-  const sym = b.sym;
+  const sym = b.callee ?? b.sym;
   const f = this.inlinable.get(sym);
   if (!f) return null;
   if (!this.mayInline(cx, f, sym, call)) return null;
+  // A `const`'s function: a ReferenceError before its declaration has run.
+  // (A parameter that holds it was given it initialized.)
+  if (!b.callee && this.constFns.has(sym)) this.loadIdent(cx, callee.name, callee.start);
   const args: Val[] = call.arguments.map((a: Node) => this.texpr(cx, a));
   return this.inlineBody(cx, f, sym, args, call.arguments, null);
 };
@@ -305,11 +308,16 @@ proto.inlineBody = function (cx, f, key, args, argNodes, self) {
         pb.numeric = true;
       } else {
         writeBinding(fb, pb, this.boxVal(cx, v));
-        // A typed array with a view keeps it.
+        // A typed array with a view keeps it; a function called directly
+        // is called so here too (and inlined, if it may be).
         const a = argNodes[i];
         if (neverAssigned && a?.type === "Identifier") {
           const ab = cx.resolve(a.name, a.start);
           pb.view = ab && hasView(ab) ? ab.view : null;
+          if (ab?.direct?.k === "function") {
+            pb.direct = ab.direct;
+            pb.callee = ab.callee ?? ab.sym;
+          }
         }
       }
       pb.init = "yes";

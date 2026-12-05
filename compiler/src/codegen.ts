@@ -498,6 +498,8 @@ export interface Binding {
   sym: Sym | null;
   /** A numeric `const` initialised with an integer of these bounds (typed.ts): its slot holds an int64_t instead of a double. */
   intRange: [number, number] | null;
+  /** An inlined call's parameter that holds a known function (`direct`), never assigned: that function's symbol, for inlining calls of it (inline.ts). */
+  callee: Sym | null;
 }
 
 /** A typed array's data, length and kind, read once (typed.ts). */
@@ -528,6 +530,7 @@ export function binding(ptr: string, fields: Partial<Binding> = {}): Binding {
     intSlot: null,
     sym: null,
     intRange: null,
+    callee: null,
     ...fields,
   };
 }
@@ -842,6 +845,10 @@ export class Compiler {
    * reassigns), and its kind: functions index them through views.
    */
   moduleViews = new Map<Sym, number>();
+  /** C names chosen before they're compiled, by the function's start: a top-level `const`'s function, called directly (registerModuleBindings). */
+  presetCode = new Map<number, string>();
+  /** Top-level `const`s of functions that `inlinable` has: a call checks the binding is initialized before it's compiled in place. */
+  constFns = new Set<Sym>();
   /**
    * Top-level functions (never reassigned, of the shape inlining needs)
    * whose every return gives a number when their parameters are numbers,
@@ -1053,6 +1060,11 @@ export class Compiler {
     hoistVars(cx, program.body);
     const rest = program.body.filter((s: Node) => !topLevelFunction(s));
     this.predeclare(cx, rest, "no");
+    // (The module's `const` functions are called directly here too.)
+    for (const [name, b] of cx.top()) {
+      const m = this.moduleBindings.get(name);
+      if (m?.direct?.k === "function" && m.ptr === b.ptr) b.direct = m.direct;
+    }
     for (const stmt of program.body) {
       // Once nothing after can run, nothing more is compiled.
       if (fb.isTerminated()) break;
@@ -1336,13 +1348,47 @@ export class Compiler {
     const names: [Node, string, boolean, boolean][] = [];
     for (const stmt of program.body) for (const [id, name, constant] of lexicalNames(stmt)) names.push([id, name, constant, true]);
     for (const [id, name] of varNames(program.body)) names.push([id, name, false, false]);
+    // A `const` that is a function (not a class) is called directly, as a
+    // function declaration is: what it holds once it holds anything is
+    // that function. The call loads it first all the same, so a call
+    // before the declaration has run throws, and a closure has its
+    // environment.
+    const constFns = new Map<number, Node>();
+    for (const stmt of program.body) {
+      const decl = stmt.type === "ExportNamedDeclaration" ? stmt.declaration : stmt;
+      if (decl?.type !== "VariableDeclaration" || decl.kind !== "const") continue;
+      for (const d of decl.declarations) {
+        const init = d.init && strip(d.init);
+        if (d.id.type === "Identifier" && (init?.type === "ArrowFunctionExpression" || init?.type === "FunctionExpression")) constFns.set(d.id.start, init);
+      }
+    }
     for (const [id, name, constant, lexical] of names) {
       if (this.moduleBindings.has(name)) continue; // `var` twice (the parser rejects the other clashes)
       // Functions may run before a top-level `let` does, so they check for
       // `HOLE` at run time.
       const ptr = this.moduleGlobal(name, lexical ? HOLE : UNDEFINED);
       const sym = this.symbols.symbol(id.start);
-      this.moduleBindings.set(name, binding(ptr, { constant, init: lexical ? "unknown" : "yes", sym }));
+      const fn = constFns.get(id.start);
+      let direct: Direct | null = null;
+      if (fn) {
+        const code = mangle("js", name, String(this.nextFn++));
+        this.presetCode.set(fn.start, code);
+        direct = { k: "function", code };
+        // Inlined as a function declaration is, seen as one: an arrow's
+        // expression body is a `return` of it. (Not a named function
+        // expression, whose name is a binding of its own inside it.)
+        if (sym && !fn.id && !fn.async && !fn.generator) {
+          const body = fn.expression
+            ? { type: "BlockStatement", start: fn.body.start, end: fn.body.end, body: [{ type: "ReturnStatement", start: fn.body.start, end: fn.body.end, argument: fn.body }] }
+            : fn.body;
+          const asDecl = { ...fn, type: "FunctionExpression", expression: false, body };
+          if (this.isInlinable(asDecl)) {
+            this.inlinable.set(sym, asDecl);
+            this.constFns.add(sym);
+          }
+        }
+      }
+      this.moduleBindings.set(name, binding(ptr, { constant, init: lexical ? "unknown" : "yes", sym, direct }));
     }
   }
 
@@ -1365,7 +1411,9 @@ export class Compiler {
    */
   compileFn(parent: FnCtx | null, src: FnSrc, name: string, codeName: string | null = null): [string, Binding[]] {
     const qualified = this.qualified(name);
-    const code = codeName ?? mangle("js", qualified, String(this.nextFn++));
+    const preset = this.presetCode.get(src.start);
+    this.presetCode.delete(src.start);  // (compiled again, it's another function)
+    const code = codeName ?? preset ?? mangle("js", qualified, String(this.nextFn++));
     const fb = this.newFunction(code, "jsval", FN_PARAMS);
     const cx = FnCtx.func(fb, this.moduleBindings, nestedNamesFn(src), this.symbols);
     // Called directly from other modules (interface.ts).
