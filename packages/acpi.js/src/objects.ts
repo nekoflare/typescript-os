@@ -597,12 +597,43 @@ export class Slot {
 /** Children a node finds by searching its list, before it keeps a Map of them by name. */
 const INDEX_FROM = 8;
 
+/**
+ * A name segment as a number: its four bytes, the first lowest, as AML
+ * has them (signed, which V8 keeps as a small integer). Children are
+ * found by these: comparing two numbers is less than comparing two
+ * strings, which may be the same name made twice, and a node keeps
+ * only the number. -1 for a string that isn't four bytes (and for the
+ * bytes FF FF FF FF, which no name has).
+ * @internal
+ */
+export function segKey(name: string): number {
+  if (name.length !== 4) return -1;
+  const a = name.charCodeAt(0);
+  const b = name.charCodeAt(1);
+  const c = name.charCodeAt(2);
+  const d = name.charCodeAt(3);
+  if ((a | b | c | d) > 0xff) return -1;
+  return a | (b << 8) | (c << 16) | (d << 24);
+}
+
+/** The name segment a segKey() is of. @internal */
+export function keyName(key: number): string {
+  return String.fromCharCode(
+    key & 0xff,
+    (key >>> 8) & 0xff,
+    (key >>> 16) & 0xff,
+    key >>> 24,
+  );
+}
+
 /** What few nodes have: a node makes one when it's first given any of it. */
 class NodeMore {
   temporary = false;
   ref: NamedRef | null = null;
   aliasOf: Node | null = null;
-  index: Map<string, Node> | null = null;
+  index: Map<number, Node> | null = null;
+  /** The name of a node whose key is -1 (the root's, `\`). */
+  name = "";
 }
 
 /**
@@ -619,10 +650,21 @@ export class Node {
   last: Node | null = null;
   next: Node | null = null;
   private more: NodeMore | null = null;
+  /** segKey() of its name. @internal */
+  readonly key: number;
   constructor(
-    readonly name: string,
+    name: string,
     readonly parent: Node | null,
-  ) {}
+    key = segKey(name),
+  ) {
+    this.key = key;
+    if (key === -1) this.extra().name = name;
+  }
+
+  /** Its name segment, `PCI0` (the root's is `\`): made from its key when it's asked for. */
+  get name(): string {
+    return this.key === -1 ? this.more!.name : keyName(this.key);
+  }
 
   private extra(): NodeMore {
     return (this.more ??= new NodeMore());
@@ -652,8 +694,8 @@ export class Node {
     if (n !== null || this.more !== null) this.extra().aliasOf = n;
   }
 
-  /** The children by name, once there are more than INDEX_FROM (or children was read). */
-  private get index(): Map<string, Node> | null {
+  /** The children by key, once there are more than INDEX_FROM. */
+  private get index(): Map<number, Node> | null {
     return this.more === null ? null : this.more.index;
   }
 
@@ -664,26 +706,34 @@ export class Node {
     return up === "\\" ? "\\" + this.name : up + "." + this.name;
   }
 
-  /** The children by name, in the order they were made: a Map, kept once it's asked for. */
+  /** The children by name, in the order they were made: a Map made each time it's asked for. */
   get children(): ReadonlyMap<string, Node> {
-    return this.index ?? this.indexed();
-  }
-
-  private indexed(): Map<string, Node> {
     const m = new Map<string, Node>();
     for (let c = this.first; c !== null; c = c.next) m.set(c.name, c);
+    return m;
+  }
+
+  private indexed(): Map<number, Node> {
+    const m = new Map<number, Node>();
+    for (let c = this.first; c !== null; c = c.next) m.set(c.key, c);
     this.extra().index = m;
     return m;
   }
 
   /** A child by name: an alias's is what it's an alias of. */
   child(name: string): Node | undefined {
+    const key = segKey(name);
+    return key === -1 ? undefined : this.childByKey(key);
+  }
+
+  /** A child by segKey() of its name. @internal */
+  childByKey(key: number): Node | undefined {
     let c: Node | undefined;
-    if (this.index !== null) c = this.index.get(name);
+    if (this.index !== null) c = this.index.get(key);
     else {
       let n = 0;
       for (let x = this.first; x !== null; x = x.next) {
-        if (x.name === name) {
+        if (x.key === key) {
           c = x;
           break;
         }
@@ -696,13 +746,18 @@ export class Node {
 
   /** Makes a child, last: there mustn't be one of that name already. */
   add(name: string): Node {
-    const n = new Node(name, this);
+    return this.addByKey(segKey(name), name);
+  }
+
+  /** add() by segKey() of the name; `name` is needed only for a key of -1. @internal */
+  addByKey(key: number, name = ""): Node {
+    const n = new Node(name, this, key);
     if (this.last === null) this.first = n;
     else {
       this.last.next = n;
     }
     this.last = n;
-    if (this.index !== null) this.index.set(name, n);
+    if (this.index !== null) this.index.set(n.key, n);
     return n;
   }
 
@@ -718,8 +773,8 @@ export class Node {
         prev.next = this.next;
       }
       if (p.last === this) p.last = prev;
-      if (p.index !== null && p.index.get(this.name) === this) {
-        p.index.delete(this.name);
+      if (p.index !== null && p.index.get(this.key) === this) {
+        p.index.delete(this.key);
       }
       return;
     }

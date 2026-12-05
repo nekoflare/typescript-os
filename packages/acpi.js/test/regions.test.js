@@ -507,7 +507,7 @@ test("a node's children: found, in order, and removed, few of them or many", () 
     walk(root, (n) => (n !== root && walked.push(n.name), true));
     assert.deepEqual(walked, order, `walked, of ${count}`);
     assert.deepEqual([...root.children.keys()], order, `children, of ${count}`);
-    // The Map, once made, is kept as children change.
+    // children is as the node is now: it follows what was added and removed.
     const extra = root.add("XTRA");
     assert.equal(root.children.get("XTRA"), extra);
     extra.remove();

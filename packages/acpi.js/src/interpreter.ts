@@ -41,6 +41,7 @@ import {
   indexField,
   INTEGER,
   Integer,
+  keyName,
   localRef,
   METHOD,
   Method,
@@ -65,6 +66,7 @@ import {
   REGION,
   Region,
   Scoped,
+  segKey,
   Slot,
   slotRef,
   SPACE_FFIXEDHW,
@@ -135,13 +137,13 @@ const NAME_SEG = /^[A-Z_][A-Z0-9_]{0,3}$/;
 /** References followed before a chain of them is taken to be a cycle (stores refuse to make one). */
 const MAX_REFERENCE_CHAIN = 65536;
 
-/** A parsed NameString: `\`, some `^`, then name segments. */
-type Name = { root: boolean; up: number; segs: string[] };
+/** A parsed NameString: `\`, some `^`, then name segments, by segKey(). */
+type Name = { root: boolean; up: number; keys: number[] };
 
 function nameText(n: Name): string {
   let s = n.root ? "\\" : "";
   for (let i = 0; i < n.up; i++) s += "^";
-  return s + n.segs.join(".");
+  return s + n.keys.map(keyName).join(".");
 }
 
 /**
@@ -286,22 +288,14 @@ export class Interpreter {
   private codeEnd = 0;
   private pc = 0;
   /**
-   * Name segments made into strings, by a hash of their four bytes: the
-   * bytes in a Uint32Array, the strings beside them. (A Map of them was
+   * The Names of single segments, by a hash of the segment: most names
+   * declared are one, and Names are never changed. (A Map of them was
    * keyed by numbers too big for V8's small integers, which it boxes: an
    * allocation a name.)
-   */
-  private readonly segKeys = new Uint32Array(SEG_CACHE);
-  private readonly segStrings: string[] = new Array<string>(SEG_CACHE).fill("");
-  /**
-   * The Name of each cached segment alone, made when one is first parsed:
-   * most names declared are that, and Names are never changed.
    */
   private readonly segNames: (Name | null)[] = new Array<Name | null>(
     SEG_CACHE,
   ).fill(null);
-  /** Where nameSeg() found or put the segment it parsed last. */
-  private segAt = 0;
   private frame: Frame = new Frame(this.root, null);
   /** Methods' string constants, by where they are, in each table's code (and this.code's). */
   private readonly literalsOf = new WeakMap<Uint8Array, Map<number, Str>>();
@@ -488,26 +482,9 @@ export class Interpreter {
     return end;
   }
 
-  /**
-   * The same few hundred segments come up again and again: each is made
-   * into a string once, found by its four bytes.
-   */
-  private nameSeg(): string {
-    const v = this.dword();
-    const h = Math.imul(v, 0x9e3779b1) >>> (32 - SEG_CACHE_BITS);
-    this.segAt = h;
-    // The key 0 is no name's (a segment's first byte is a letter or _).
-    if (this.segKeys[h] === v && v !== 0) return this.segStrings[h];
-    const s = String.fromCharCode(
-      v & 0xff,
-      (v >>> 8) & 0xff,
-      (v >>> 16) & 0xff,
-      v >>> 24,
-    );
-    this.segKeys[h] = v;
-    this.segStrings[h] = s;
-    this.segNames[h] = null;
-    return s;
+  /** A NameSeg, as segKey() has it. */
+  private nameSeg(): number {
+    return this.dword() | 0;
   }
 
   private name(): Name {
@@ -524,27 +501,25 @@ export class Interpreter {
       }
     }
     const b = this.byte();
-    let segs: string[];
-    if (b === Op.NullName) {
-      segs = [];
-    } else if (b === Op.DualNamePrefix) {
-      const first = this.nameSeg();
-      segs = [first, this.nameSeg()];
-    } else if (b === Op.MultiNamePrefix) {
-      const count = this.byte();
-      segs = [];
-      for (let i = 0; i < count; i++) segs.push(this.nameSeg());
-    } else {
+    const keys: number[] = [];
+    let count = 1;
+    if (b === Op.NullName) count = 0;
+    else if (b === Op.DualNamePrefix) count = 2;
+    else if (b === Op.MultiNamePrefix) count = this.byte();
+    else {
       this.pc--;
-      const seg = this.nameSeg();
       if (!root && up === 0) {
-        // One plain segment: its Name, made once.
-        const h = this.segAt;
-        return (this.segNames[h] ??= { root: false, up: 0, segs: [seg] });
+        // One plain segment: its Name, made once (or again, when another
+        // segment of the same hash took its place).
+        const key = this.nameSeg();
+        const h = Math.imul(key, 0x9e3779b1) >>> (32 - SEG_CACHE_BITS);
+        const known = this.segNames[h];
+        if (known !== null && known.keys[0] === key) return known;
+        return (this.segNames[h] = { root: false, up: 0, keys: [key] });
       }
-      segs = [seg];
     }
-    return { root, up, segs };
+    for (let i = 0; i < count; i++) keys.push(this.nameSeg());
+    return { root, up, keys };
   }
 
   // The namespace.
@@ -554,16 +529,17 @@ export class Interpreter {
     let at: Node | null = n.root ? this.root : scope;
     for (let i = 0; i < n.up && at !== null; i++) at = at.parent;
     if (at === null) return null;
-    if (n.segs.length === 0) return at;
-    if (!n.root && n.up === 0 && n.segs.length === 1) {
+    const keys = n.keys;
+    if (keys.length === 0) return at;
+    if (!n.root && n.up === 0 && keys.length === 1) {
       for (let s: Node | null = at; s !== null; s = s.parent) {
-        const c = s.child(n.segs[0]);
+        const c = s.childByKey(keys[0]);
         if (c !== undefined) return c;
       }
       return null;
     }
-    for (const seg of n.segs) {
-      const c: Node | undefined = at.child(seg);
+    for (let i = 0; i < keys.length; i++) {
+      const c: Node | undefined = at.childByKey(keys[i]);
       if (c === undefined) return null;
       at = c;
     }
@@ -576,7 +552,7 @@ export class Interpreter {
    * throws.
    */
   find(path: string, scope: Node = this.root): Node | null {
-    const n: Name = { root: false, up: 0, segs: [] };
+    const n: Name = { root: false, up: 0, keys: [] };
     let i = 0;
     if (path[0] === "\\") {
       n.root = true;
@@ -594,7 +570,7 @@ export class Interpreter {
           fail(`"${path}" isn't a path: "${seg}" isn't a name`);
         }
         while (seg.length < 4) seg += "_";
-        n.segs.push(seg);
+        n.keys.push(segKey(seg));
       }
     }
     return this.lookup(scope, n);
@@ -603,19 +579,20 @@ export class Interpreter {
   private create(n: Name, obj: Obj): Node {
     let parent: Node | null = n.root ? this.root : this.frame.scope;
     for (let i = 0; i < n.up && parent !== null; i++) parent = parent.parent;
-    for (let i = 0; parent !== null && i < n.segs.length - 1; i++) {
-      parent = parent.child(n.segs[i]) ?? null;
+    const last = n.keys.length - 1;
+    for (let i = 0; parent !== null && i < last; i++) {
+      parent = parent.childByKey(n.keys[i]) ?? null;
     }
-    if (parent === null || n.segs.length === 0) {
+    if (parent === null || last < 0) {
       throw new NameError(
         `can't create ${nameText(n)}: its scope doesn't exist`,
       );
     }
-    const seg = n.segs[n.segs.length - 1];
-    if (parent.child(seg) !== undefined) {
-      throw new NameError(`${parent.child(seg)!.path()} already exists`);
+    const there = parent.childByKey(n.keys[last]);
+    if (there !== undefined) {
+      throw new NameError(`${there.path()} already exists`);
     }
-    const node = parent.add(seg);
+    const node = parent.addByKey(n.keys[last]);
     node.obj = obj;
     if (obj.type === METHOD) obj.node = node;
     const f = this.frame;
@@ -655,18 +632,19 @@ export class Interpreter {
     if (b === Op.DualNamePrefix) count = 2;
     else if (b === Op.MultiNamePrefix) count = this.byte();
     else this.pc--;
+    // Segments by their keys: no strings made of them.
     if (!prefixed && count === 1) {
       // One plain segment: searched for up toward the root.
-      const seg = this.nameSeg();
+      const key = this.nameSeg();
       for (let s = at; s !== null; s = s.parent) {
-        const n = s.child(seg);
+        const n = s.childByKey(key);
         if (n !== undefined) return n;
       }
       return null;
     }
     for (let i = 0; i < count; i++) {
-      const seg = this.nameSeg();
-      if (at !== null) at = at.child(seg) ?? null;
+      const key = this.nameSeg();
+      if (at !== null) at = at.childByKey(key) ?? null;
     }
     return at;
   }
@@ -1922,11 +1900,11 @@ export class Interpreter {
           this.name();
         }
       } else {
-        const seg = this.nameSeg();
+        const key = this.nameSeg();
         const bits = this.pkgLength();
         // 6 to 15 are reserved (uACPI refuses them too).
         if ((flags & 0x0f) > ACCESS_BUFFER) {
-          fail(`${seg}'s access type ${flags & 0x0f}`);
+          fail(`${keyName(key)}'s access type ${flags & 0x0f}`);
         }
         const f = make({
           bitOffset: bit,
@@ -1935,7 +1913,7 @@ export class Interpreter {
           lock: (flags & 0x10) !== 0,
           update: (flags >>> 5) & 3,
         });
-        this.declare({ root: false, up: 0, segs: [seg] }, f);
+        this.declare({ root: false, up: 0, keys: [key] }, f);
         bit += bits;
       }
     }
