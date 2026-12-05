@@ -1137,7 +1137,8 @@ export class Interpreter {
   }
 
   private int(o: Obj): U64 {
-    return this.toInteger(o, false);
+    // An Integer is its own value: the common case, without the call.
+    return o.type === INTEGER ? o : this.toInteger(o, false);
   }
 
   /** One term: a declaration (returns UNINITIALIZED) or an expression. */
@@ -1273,6 +1274,22 @@ export class Interpreter {
         return this.concat();
       case Op.Increment:
       case Op.Decrement: {
+        const b = this.code[this.pc];
+        if (b >= Op.Local0 && b <= Op.Arg6) {
+          // A local or argument that holds an Integer: replaced, as store
+          // would, without a reference to it.
+          const i = b - Op.Local0;
+          const slot = i < 8 ? this.frame.local(i) : this.frame.arg(i - 8);
+          const v = slot.obj;
+          if (v.type === INTEGER) {
+            this.pc++;
+            const r = this.integer(
+              op === Op.Increment ? U.add(v, U.ONE) : U.sub(v, U.ONE),
+            );
+            slot.obj = r;
+            return r;
+          }
+        }
         const t = this.superName();
         const v = this.int(this.read(t));
         const r = this.integer(
