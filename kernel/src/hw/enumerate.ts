@@ -29,13 +29,15 @@ import {
   Ref,
   STRING,
   Str,
+  decodeResourceChoices,
   decodeResources,
   eject,
+  irqTemplate,
   ejectDependents,
   ost,
   u64ToNumber,
 } from "acpi.js";
-import type { Obj, Resource as AcpiResource } from "acpi.js";
+import type { Irq as AcpiIrq, Obj, Resource as AcpiResource } from "acpi.js";
 import {
   Device,
   addDevice,
@@ -385,6 +387,102 @@ function linkNode(o: Obj, scope: Node): Node | null | undefined {
   return undefined;
 }
 
+/** A link's current IRQ (its _CRS's `index`th, else its first), or null if it's disabled or has IRQ 0. */
+function linkIrq(link: Node, index: number): Irq | null {
+  const irqs = currentResources(link).filter((r) => r.kind === "irq");
+  const r = irqs[index] ?? irqs[0];
+  if (r === undefined || r.kind !== "irq") return null;
+  const i = r.irq;
+  if (i.type === "none") return null;
+  if ((i.type === "isa" && i.irq === 0) || (i.type === "gsi" && i.gsi === 0))
+    return null;
+  return i;
+}
+
+// PCI interrupt links (PNP0C0F) firmware left disabled are set up as
+// Linux's pci_link.c sets them: one of the IRQs their _PRS offers, set with
+// _SRS, and _CRS read again to see it took. The one chosen is the one
+// fewest other links have (the SCI counting as one), avoiding the ISA IRQs
+// legacy devices have (0, 1, 2, 8 and 13 always, 3, 4, 6, 7, 12, 14 and 15
+// where it can); the first offered of those that are as good.
+const ISA_ALWAYS = [0, 1, 2, 8, 13];
+const ISA_TYPICAL = [3, 4, 6, 7, 12, 14, 15];
+
+let links: Node[] | null = null;
+
+/** The namespace's interrupt links. */
+function allLinks(): Node[] {
+  if (links !== null) return links;
+  const found: Node[] = [];
+  const it = aml();
+  if (it !== null)
+    walkNodes(it.root, (n) => {
+      if (n.obj.type === DEVICE && acpiIds(n).indexOf("PNP0C0F") >= 0)
+        found.push(n);
+    });
+  links = found;
+  return found;
+}
+
+function walkNodes(n: Node, f: (n: Node) => void): void {
+  f(n);
+  for (const c of Array.from(n.children.values())) walkNodes(c, f);
+}
+
+/** The IRQ (or GSI) as a number, for counting who has it. */
+function irqNumber(i: AcpiIrq): number {
+  return i.type === "isa" ? i.irq : i.gsi;
+}
+
+/** Sets a disabled link to an IRQ of its _PRS's: null if it's done, else why not. */
+function enableLink(link: Node): string | null {
+  const it = aml();
+  if (it === null) return "can't be set (no namespace)";
+  const prs = evalChild(link, "_PRS");
+  if (prs === null || prs.type !== BUFFER)
+    return "is disabled, and has no _PRS";
+  if (link.child("_SRS") === undefined) return "is disabled, and has no _SRS";
+  let offered: AcpiIrq[];
+  try {
+    const c = decodeResourceChoices((prs as Buffer).data);
+    offered = [c.common, ...c.alternatives.map((a) => a.resources)]
+      .flat()
+      .filter((r): r is AcpiIrq => r.kind === "irq");
+  } catch (e) {
+    return `has a _PRS that can't be read (${e instanceof Error ? e.message : String(e)})`;
+  }
+  offered = offered.filter((i) => irqNumber(i) !== 0);
+  if (offered.length === 0) return "is disabled, and its _PRS offers no IRQ";
+  // Who has what.
+  const users = new Map<number, number>();
+  const use = (n: number) => users.set(n, (users.get(n) ?? 0) + 1);
+  for (const l of allLinks()) {
+    if (l === link) continue;
+    const i = linkIrq(l, 0);
+    if (i !== null && i.type === "isa") use(i.irq);
+    else if (i !== null && i.type === "gsi") use(i.gsi);
+  }
+  const f = acpi()?.fadt;
+  if (f) use(f.sciIrq);
+  const penalty = (i: AcpiIrq): number => {
+    const n = irqNumber(i);
+    const isa = i.type === "isa" || n < 16;
+    let p = users.get(n) ?? 0;
+    if (isa && ISA_ALWAYS.indexOf(n) >= 0) p += 1e6;
+    else if (isa && ISA_TYPICAL.indexOf(n) >= 0) p += 1000;
+    return p;
+  };
+  let best = offered[0];
+  for (const i of offered) if (penalty(i) < penalty(best)) best = i;
+  const srs = link.child("_SRS")!;
+  if (evaluateNode(srs, [new Buffer(irqTemplate(best))]) === null)
+    return `is disabled, and its _SRS failed (IRQ ${irqNumber(best)})`;
+  print(
+    `acpi: ${link.path()} was disabled: ${best.type === "isa" ? "IRQ" : "GSI"} ${irqNumber(best)} set`,
+  );
+  return null;
+}
+
 // The interrupt `pin` (0-3: INTA#-INTD#) of device `dev` on the bus behind
 // `bridge`, by the first _PRT up the way.
 function routeIntx(bridge: Device, dev: number, pin: number): Irq {
@@ -418,16 +516,19 @@ function routeIntx(bridge: Device, dev: number, pin: number): Irq {
             polarity: "low",
             shared: true,
           };
-        const irqs = currentResources(link).filter((r) => r.kind === "irq");
-        const r = irqs[idx] ?? irqs[0];
-        if (r === undefined || r.kind !== "irq")
-          return { type: "none", why: `${link.path()} (a link) is disabled` };
-        if (
-          (r.irq.type === "isa" && r.irq.irq === 0) ||
-          (r.irq.type === "gsi" && r.irq.gsi === 0)
-        )
-          return { type: "none", why: `${link.path()} (a link) has no IRQ` };
-        return r.irq;
+        let r = linkIrq(link, idx);
+        if (r === null) {
+          const why = enableLink(link);
+          if (why !== null)
+            return { type: "none", why: `${link.path()} (a link) ${why}` };
+          r = linkIrq(link, idx);
+          if (r === null)
+            return {
+              type: "none",
+              why: `${link.path()} (a link) didn't take the IRQ _SRS set`,
+            };
+        }
+        return r;
       }
       return {
         type: "none",
