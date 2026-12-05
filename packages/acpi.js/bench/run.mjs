@@ -99,11 +99,14 @@ const GNVS = 0x200000;
 /** As many as scripts/bench-tables.mjs puts in the DSDT. */
 const PCI_DEVICES = 160;
 
+// One memory for every interpreter, as uACPI's side has it: made for each
+// load, zeroing it was a fifth of what a load took.
+const mem = new Uint8Array(0x300000);
+mem[GNVS] = 0xdf;
+mem[GNVS + 1] = 0x07;
+for (let i = 0; i < PCI_DEVICES; i++) mem[GNVS + 0x10 + i] = i % 4 ? 1 : 0;
+
 function host(log) {
-  const mem = new Uint8Array(0x300000);
-  mem[GNVS] = 0xdf;
-  mem[GNVS + 1] = 0x07;
-  for (let i = 0; i < PCI_DEVICES; i++) mem[GNVS + 0x10 + i] = i % 4 ? 1 : 0;
   return {
     now: () => performance.now(),
     log: (m) => log.push(m),
