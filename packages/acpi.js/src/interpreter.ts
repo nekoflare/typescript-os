@@ -1905,6 +1905,8 @@ export class Interpreter {
     }
     let flags = this.byte();
     let bit = 0;
+    // Each element's name, in turn.
+    const unit: Name = { root: false, up: 0, keys: [0] };
     while (this.pc < end) {
       const b = this.code[this.pc];
       if (b === FieldElement.Reserved) {
@@ -1945,7 +1947,9 @@ export class Interpreter {
           lock: (flags & 0x10) !== 0,
           update: (flags >>> 5) & 3,
         });
-        this.declare({ root: false, up: 0, keys: [key] }, f);
+        // One Name for all the elements: declare() keeps none.
+        unit.keys[0] = key;
+        this.declare(unit, f);
         bit += bits;
       }
     }
