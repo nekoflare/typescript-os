@@ -1047,20 +1047,11 @@ export class Interpreter {
   private list(end: number, once = false): number {
     while (this.pc < end) {
       const op = this.code[this.pc];
-      // The control statements: term() counts the rest.
-      if (
-        op === Op.If ||
-        op === Op.Else ||
-        op === Op.While ||
-        op === Op.Break ||
-        op === Op.Continue ||
-        op === Op.Return
-      ) {
-        this.ops++;
-      }
+      // Each case of a control statement counts it: term() counts the rest.
       switch (op) {
         case Op.If: {
           // If (predicate) {...} [Else {...}]
+          this.ops++;
           this.pc++;
           const thenEnd = this.pkgEnd();
           const taken = !U.isZero(this.int(this.term()));
@@ -1078,11 +1069,13 @@ export class Interpreter {
         }
         case Op.Else: {
           // An Else without its If: skipped.
+          this.ops++;
           this.pc++;
           this.pc = this.pkgEnd();
           break;
         }
         case Op.While: {
+          this.ops++;
           this.pc++;
           const loopEnd = this.pkgEnd();
           const predicate = this.pc;
@@ -1117,12 +1110,15 @@ export class Interpreter {
           break;
         }
         case Op.Break:
+          this.ops++;
           this.pc++;
           return BREAK;
         case Op.Continue:
+          this.ops++;
           this.pc++;
           return CONTINUE;
         case Op.Return: {
+          this.ops++;
           this.pc++;
           this.frame.ret = this.storable(this.term());
           return RETURN;
