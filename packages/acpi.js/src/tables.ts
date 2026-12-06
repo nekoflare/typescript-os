@@ -4025,3 +4025,170 @@ export function parseFidt(table: Uint8Array): Fidt | null {
     rest: table.slice(Math.min(87, end), end),
   };
 }
+
+/** An ASF alert: a sensor the alerting device polls on SMBus, and the event it sends when it changes. */
+export type AsfAlert = {
+  /** The SMBus device's address, the command that reads it, and the mask and value that mean the alert. */
+  address: number;
+  command: number;
+  mask: number;
+  value: number;
+  /** The event it raises (PET's fields): its sensor type, event type and offset, source, severity, sensor number, entity and instance. */
+  sensorType: number;
+  eventType: number;
+  eventOffset: number;
+  sourceType: number;
+  severity: number;
+  sensorNumber: number;
+  entity: number;
+  instance: number;
+};
+
+/** The ASF! table (Alert Standard Format: a management controller's alerts and remote controls). */
+export type Asf = {
+  /** What the management controller can do (type 0). */
+  info: {
+    /** The least time a watchdog reset can be set to, and the shortest polling interval (the table's units). */
+    minResetValue: number;
+    minPollInterval: number;
+    /** The system's ID, and its manufacturer's IANA enterprise number (big-endian in the table, as real ones have it; ACPICA reads it as little-endian). */
+    systemId: number;
+    manufacturerId: number;
+    /** The system's SMBus devices support ASF's SMBus protocols. */
+    smbusProtocols: boolean;
+  } | null;
+  /** The alerts (type 1): the masks that say which assert and deassert, and each. */
+  alerts: {
+    assertMask: number;
+    deassertMask: number;
+    alerts: AsfAlert[];
+  } | null;
+  /** The remote controls (type 2): what each function (0 reset, 1 power up, 2 power down, 3 power cycle) writes, to which SMBus device. */
+  remoteControls: {
+    function: number;
+    address: number;
+    command: number;
+    value: number;
+  }[];
+  /** RMCP boot options (type 3). */
+  rmcp: {
+    /** Which RMCP commands, special boot options and OEM options it supports (7 bytes). */
+    capabilities: Uint8Array;
+    completionCode: number;
+    /** The IANA enterprise number its options are for (big-endian in the table, as manufacturerId). */
+    enterpriseId: number;
+    command: number;
+    parameter: number;
+    bootOptions: number;
+    oemParameters: number;
+  } | null;
+  /** The SMBus addresses of the devices that are fixed (type 4), and the EEPROM's. */
+  addresses: { eeprom: number; devices: number[] } | null;
+  /** The types of the records that aren't read here, in their order. */
+  other: number[];
+};
+
+/**
+ * An ASF! table's bytes, read with ACPICA's layout and walked as its
+ * disassembler walks them: by each record's length, its type the low 7
+ * bits (bit 7 marks the last); a record shorter than its header, or past
+ * the table, ends them. An alert's or control's data is read as long as
+ * the record says each is, as far as the record goes.
+ */
+export function parseAsf(table: Uint8Array): Asf {
+  const t = body(table);
+  // IANA enterprise numbers are in network byte order (343: Intel).
+  const be32 = (o: number) =>
+    ((t.u8(o) << 24) |
+      (t.u8(o + 1) << 16) |
+      (t.u8(o + 2) << 8) |
+      t.u8(o + 3)) >>>
+    0;
+  const asf: Asf = {
+    info: null,
+    alerts: null,
+    remoteControls: [],
+    rmcp: null,
+    addresses: null,
+    other: [],
+  };
+  for (let o = 36; o + 4 <= t.length;) {
+    const type = t.u8(o) & 0x7f;
+    const len = t.u16(o + 2);
+    if (len < 4 || o + len > t.length) break;
+    const end = o + len;
+    if (type === 0 && len >= 16) {
+      asf.info = {
+        minResetValue: t.u8(o + 4),
+        minPollInterval: t.u8(o + 5),
+        systemId: t.u16(o + 6),
+        manufacturerId: be32(o + 8),
+        smbusProtocols: (t.u8(o + 12) & 1) !== 0,
+      };
+    } else if (type === 1 && len >= 8) {
+      const n = t.u8(o + 6);
+      const size = t.u8(o + 7);
+      const alerts: AsfAlert[] = [];
+      for (
+        let i = 0, p = o + 8;
+        i < n && size >= 12 && p + size <= end;
+        i++, p += size
+      ) {
+        alerts.push({
+          address: t.u8(p),
+          command: t.u8(p + 1),
+          mask: t.u8(p + 2),
+          value: t.u8(p + 3),
+          sensorType: t.u8(p + 4),
+          eventType: t.u8(p + 5),
+          eventOffset: t.u8(p + 6),
+          sourceType: t.u8(p + 7),
+          severity: t.u8(p + 8),
+          sensorNumber: t.u8(p + 9),
+          entity: t.u8(p + 10),
+          instance: t.u8(p + 11),
+        });
+      }
+      asf.alerts = {
+        assertMask: t.u8(o + 4),
+        deassertMask: t.u8(o + 5),
+        alerts,
+      };
+    } else if (type === 2 && len >= 8) {
+      const n = t.u8(o + 4);
+      const size = t.u8(o + 5);
+      for (
+        let i = 0, p = o + 8;
+        i < n && size >= 4 && p + size <= end;
+        i++, p += size
+      ) {
+        asf.remoteControls.push({
+          function: t.u8(p),
+          address: t.u8(p + 1),
+          command: t.u8(p + 2),
+          value: t.u8(p + 3),
+        });
+      }
+    } else if (type === 3 && len >= 23) {
+      asf.rmcp = {
+        capabilities: table.slice(o + 4, o + 11),
+        completionCode: t.u8(o + 11),
+        enterpriseId: be32(o + 12),
+        command: t.u8(o + 16),
+        parameter: t.u16(o + 17),
+        bootOptions: t.u16(o + 19),
+        oemParameters: t.u16(o + 21),
+      };
+    } else if (type === 4 && len >= 6) {
+      const n = t.u8(o + 5);
+      const devices: number[] = [];
+      for (let i = 0; i < n && o + 6 + i < end; i++)
+        devices.push(t.u8(o + 6 + i));
+      asf.addresses = { eeprom: t.u8(o + 4), devices };
+    } else {
+      asf.other.push(type);
+    }
+    o = end;
+  }
+  return asf;
+}

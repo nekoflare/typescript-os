@@ -38,6 +38,7 @@ import {
   parseMsct,
   parsePrmt,
   parseFidt,
+  parseAsf,
   parseMcfg,
   parsePcct,
   parsePptt,
@@ -3008,4 +3009,90 @@ test("parseFidt reads the $FID structure", () => {
   assert.equal(short.oemId, null);
   assert.equal(short.built.year, 2019);
   assert.equal(parseFidt(table("FIDT", 1, [1, 2, 3, 4])), null);
+});
+
+test("parseAsf reads info, alerts, remote controls, RMCP and addresses", () => {
+  const be = (n) => [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
+  const rec = (type, rest) => [type, 0, ...le(4 + rest.length, 2), ...rest];
+  const info = rec(0, [255, 255, ...le(1, 2), ...be(343), 1, 0, 0, 0]);
+  const alert = (cmd, sensor) => [
+    0x89,
+    cmd,
+    1,
+    1,
+    sensor,
+    0x6f,
+    0,
+    0x68,
+    8,
+    0x88,
+    0x17,
+    0,
+  ];
+  const alerts = rec(1, [0, 0, 2, 12, ...alert(4, 5), ...alert(5, 0x19)]);
+  const controls = rec(2, [2, 4, 0, 0, 0, 0x88, 0, 3, 1, 0x88, 0, 2]);
+  const rmcp = rec(3, [
+    0x20,
+    0x18,
+    0,
+    0,
+    0,
+    0x13,
+    0xf0,
+    0,
+    ...be(343),
+    0,
+    ...le(0, 2),
+    ...le(0x100, 2),
+    ...le(0, 2),
+  ]);
+  const addresses = rec(0x84, [0, 3, 0x5c, 0x68, 0x88]); // the last
+  const a = parseAsf(
+    table("ASF!", 0x20, [
+      ...info,
+      ...alerts,
+      ...controls,
+      ...rmcp,
+      ...addresses,
+    ]),
+  );
+  assert.deepEqual(a.info, {
+    minResetValue: 255,
+    minPollInterval: 255,
+    systemId: 1,
+    manufacturerId: 343,
+    smbusProtocols: true,
+  });
+  assert.equal(a.alerts.alerts.length, 2);
+  assert.deepEqual(a.alerts.alerts[1], {
+    address: 0x89,
+    command: 5,
+    mask: 1,
+    value: 1,
+    sensorType: 0x19,
+    eventType: 0x6f,
+    eventOffset: 0,
+    sourceType: 0x68,
+    severity: 8,
+    sensorNumber: 0x88,
+    entity: 0x17,
+    instance: 0,
+  });
+  assert.deepEqual(a.remoteControls, [
+    { function: 0, address: 0x88, command: 0, value: 3 },
+    { function: 1, address: 0x88, command: 0, value: 2 },
+  ]);
+  assert.equal(a.rmcp.enterpriseId, 343);
+  assert.equal(a.rmcp.bootOptions, 0x100);
+  assert.deepEqual(
+    a.rmcp.capabilities,
+    Uint8Array.from([0x20, 0x18, 0, 0, 0, 0x13, 0xf0]),
+  );
+  assert.deepEqual(a.addresses, { eeprom: 0, devices: [0x5c, 0x68, 0x88] });
+  assert.deepEqual(a.other, []);
+  // A record past the table ends them; alerts stop at their record's end.
+  const overrun = [...rmcp.slice(0, 3), 0xa0, ...rmcp.slice(4)];
+  assert.equal(parseAsf(table("ASF!", 0x20, [...info, ...overrun])).rmcp, null);
+  const many = rec(1, [0, 0, 9, 12, ...alert(4, 5)]); // says 9, has 1
+  assert.equal(parseAsf(table("ASF!", 0x20, many)).alerts.alerts.length, 1);
 });

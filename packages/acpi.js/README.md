@@ -364,7 +364,9 @@ node)`: Intel's DPTF tables (`_TRT`: which devices heat which zones;
   address the system can grow to), `parsePrmt` (Platform Runtime
   Mechanism modules and the firmware handlers the OS calls),
   `parseFidt` (AMI's firmware ID: BIOS tag, core and project versions,
-  build time), `parseSpcr` and `parseDbg2` (the
+  build time), `parseAsf` (Alert Standard Format: the management
+  controller's sensors and the alerts they raise, its remote reset and
+  power controls, RMCP boot options and SMBus addresses), `parseSpcr` and `parseDbg2` (the
   firmware's console and debug ports), `parseLpit` (S0ix states), and
   `parseDmar` and `parseIvrs` (Intel's and AMD's IOMMUs: their units,
   what devices each covers, I/O APICs and HPETs included, and memory to
