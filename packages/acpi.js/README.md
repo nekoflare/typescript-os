@@ -283,6 +283,10 @@ cold?)` runs `_PSx` and keeps the power resources `_PRx` lists on while
   PCIe AER's root ports, endpoints and bridges, and generic sources,
   with where their error status blocks are, how they notify, and version
   2's read acknowledgment), `parseDbgp` (the older debug port table),
+  `parseErst` and `parseEinj` (APEI's error record store and error
+  injection: their actions' instructions, read but not run),
+  `parseSpmi` (a server's IPMI controller: its interface, registers and
+  interrupt), `parseBoot` (the CMOS byte of the Simple Boot Flag),
   `parseTcpa` (a TPM 1.2's event log, and a server's TPM interface) and
   `parseUefi` (a UEFI table's GUID and data).
   Addresses are

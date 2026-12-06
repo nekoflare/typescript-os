@@ -2851,3 +2851,117 @@ export function parseUefi(table: Uint8Array): UefiTable {
     data: table.slice(Math.min(offset, t.length), t.length),
   };
 }
+
+/** The Simple Boot Flag table (BOOT): the CMOS byte the boot flags are in. */
+export type BootFlags = {
+  /** Its index in the CMOS (the RTC's), at least 0x0e. */
+  cmosIndex: number;
+};
+
+/** A BOOT table's bytes, read. */
+export function parseBoot(table: Uint8Array): BootFlags {
+  return { cmosIndex: body(table).u8(36) };
+}
+
+/** The SPMI: a server's IPMI controller (its BMC), as IPMI's specification has it. */
+export type Spmi = {
+  /** 1: KCS, 2: SMIC, 3: BT, 4: SSIF (another value as it is). */
+  interfaceType: number;
+  /** The IPMI version, in BCD (0x0200: 2.0). */
+  specVersion: number;
+  /** The GPE its SCI comes on, or null. */
+  gpe: number | null;
+  /** The GSI its interrupt comes on, or null. */
+  gsi: number | null;
+  /** Its registers' base (for SSIF, the SMBus address); null if none. */
+  register: Register | null;
+  /** The PCI function it is, if it's one; else null, and `uid` is its _UID. */
+  pci: { segment: number; bus: number; device: number; fn: number } | null;
+  uid: number | null;
+};
+
+/** An SPMI's bytes, read. */
+export function parseSpmi(table: Uint8Array): Spmi {
+  const t = body(table);
+  const interrupts = t.u8(40);
+  const isPci = (t.u8(43) & 1) !== 0;
+  return {
+    interfaceType: t.u8(36),
+    specVersion: t.u16(38),
+    gpe: (interrupts & 1) !== 0 ? t.u8(41) : null,
+    gsi: (interrupts & 2) !== 0 ? t.u32(44) : null,
+    register: t.gas(48),
+    pci: isPci
+      ? {
+          segment: t.u8(60),
+          bus: t.u8(61),
+          device: t.u8(62) & 0x1f,
+          fn: t.u8(63) & 7,
+        }
+      : null,
+    uid: isPci ? null : t.u32(60),
+  };
+}
+
+/**
+ * One of an APEI table's (ERST's, EINJ's) instructions: what an action is
+ * done by, as ACPI 6.5's 18.5 and 18.6 have it.
+ */
+export type ApeiInstruction = {
+  /** The action it's a step of (the table's own numbers). */
+  action: number;
+  /** 0: read a register, 1: read and compare, 2: write a register, 3: write a value, 4: nothing, ... */
+  instruction: number;
+  /** A write keeps the register's bits outside the mask (reads it first). */
+  preserve: boolean;
+  /** Null for an instruction without one (address 0). */
+  register: Register | null;
+  /** What's compared or written, within the mask. */
+  value: Mask;
+  /** Which bits, from the register's bit offset. */
+  mask: Mask;
+};
+
+/** Instruction entries of 32 bytes, `count` of them from `at`, as many as there are bytes for. */
+function apeiInstructions(
+  t: Bytes,
+  at: number,
+  count: number,
+): ApeiInstruction[] {
+  const out: ApeiInstruction[] = [];
+  for (let i = 0, o = at; i < count && o + 32 <= t.length; i++, o += 32) {
+    out.push({
+      action: t.u8(o),
+      instruction: t.u8(o + 1),
+      preserve: (t.u8(o + 2) & 1) !== 0,
+      register: t.gas(o + 4),
+      value: { lo: t.u32(o + 16), hi: t.u32(o + 20) },
+      mask: { lo: t.u32(o + 24), hi: t.u32(o + 28) },
+    });
+  }
+  return out;
+}
+
+/** The ERST: how error records are written to, read from and cleared from the platform's persistent store. */
+export type Erst = {
+  instructions: ApeiInstruction[];
+};
+
+/** An ERST's bytes, read. */
+export function parseErst(table: Uint8Array): Erst {
+  const t = body(table);
+  return { instructions: apeiInstructions(t, 48, t.u32(44)) };
+}
+
+/** The EINJ: how errors are injected, to test what handles them. */
+export type Einj = {
+  /** Its injection flags (none are defined yet). */
+  flags: number;
+  instructions: ApeiInstruction[];
+};
+
+/** An EINJ's bytes, read. */
+export function parseEinj(table: Uint8Array): Einj {
+  const t = body(table);
+  return { flags: t.u8(40), instructions: apeiInstructions(t, 48, t.u32(44)) };
+}

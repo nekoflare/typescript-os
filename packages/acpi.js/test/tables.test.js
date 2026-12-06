@@ -5,11 +5,14 @@ import {
   mapId,
   parseBert,
   parseBgrt,
+  parseBoot,
   parseCedt,
   parseDbg2,
   parseDbgp,
   parseDmar,
   parseEcdt,
+  parseEinj,
+  parseErst,
   parseErrorStatus,
   parseFacs,
   parseFadt,
@@ -31,6 +34,7 @@ import {
   parseSbst,
   parseSlit,
   parseSpcr,
+  parseSpmi,
   parseSrat,
   parseTcpa,
   parseTpm2,
@@ -1954,4 +1958,130 @@ test("parseDbgp, parseTcpa and parseUefi", () => {
     identifier: "e2d88ec6-c69d-4cbd-9d94-db65acc5c332",
     data: new Uint8Array([1, 2, 3]),
   });
+});
+
+test("parseBoot and parseSpmi", () => {
+  assert.deepEqual(parseBoot(table("BOOT", 1, [0x44, 0, 0, 0])), {
+    cmosIndex: 0x44,
+  });
+  // KCS at I/O 0xca2, IPMI 2.0, by a GPE (5) and a GSI (0x20), not PCI: _UID 3.
+  const spmi = [
+    1,
+    1,
+    ...le(0x200, 2),
+    3,
+    5,
+    0,
+    0,
+    ...le(0x20, 4),
+    ...gas(1, 16, 0, 1, 0xca2),
+    ...le(3, 4),
+    0,
+  ];
+  assert.deepEqual(parseSpmi(table("SPMI", 5, spmi)), {
+    interfaceType: 1,
+    specVersion: 0x200,
+    gpe: 5,
+    gsi: 0x20,
+    register: {
+      space: 1,
+      bitWidth: 16,
+      bitOffset: 0,
+      accessSize: 1,
+      address: 0xca2,
+    },
+    pci: null,
+    uid: 3,
+  });
+  // A PCI function (segment 1, bus 2, device 3, function 4), no interrupts.
+  spmi[4] = 0;
+  spmi[7] = 1;
+  spmi.splice(24, 4, 1, 2, 3, 4);
+  const pci = parseSpmi(table("SPMI", 5, spmi));
+  assert.deepEqual([pci.gpe, pci.gsi, pci.uid], [null, null, null]);
+  assert.deepEqual(pci.pci, { segment: 1, bus: 2, device: 3, fn: 4 });
+});
+
+test("parseErst and parseEinj read their instructions, 64-bit values as halves", () => {
+  const entry = (action, ins, flags, register, value, mask) => [
+    action,
+    ins,
+    flags,
+    0,
+    ...register,
+    ...le(value, 8),
+    ...le(mask, 8),
+  ];
+  const entries = [
+    entry(0, 3, 0, gas(0, 8, 0, 1, 0xe8024), 1, 0xff),
+    entry(
+      1,
+      0,
+      1,
+      gas(0, 64, 0, 4, 0xbfdd60c2),
+      0x123456789n,
+      0xffffffffffffffffn,
+    ),
+    // No register.
+    entry(2, 4, 0, gas(0, 0, 0, 0, 0), 0, 0),
+  ];
+  const erst = table("ERST", 1, [
+    ...le(48, 4),
+    0,
+    0,
+    0,
+    0,
+    ...le(4, 4),
+    ...entries.flat(),
+  ]);
+  const want = [
+    {
+      action: 0,
+      instruction: 3,
+      preserve: false,
+      register: {
+        space: 0,
+        bitWidth: 8,
+        bitOffset: 0,
+        accessSize: 1,
+        address: 0xe8024,
+      },
+      value: { lo: 1, hi: 0 },
+      mask: { lo: 0xff, hi: 0 },
+    },
+    {
+      action: 1,
+      instruction: 0,
+      preserve: true,
+      register: {
+        space: 0,
+        bitWidth: 64,
+        bitOffset: 0,
+        accessSize: 4,
+        address: 0xbfdd60c2,
+      },
+      value: { lo: 0x23456789, hi: 1 },
+      mask: { lo: 0xffffffff, hi: 0xffffffff },
+    },
+    {
+      action: 2,
+      instruction: 4,
+      preserve: false,
+      register: null,
+      value: { lo: 0, hi: 0 },
+      mask: { lo: 0, hi: 0 },
+    },
+  ];
+  // It says 4 entries; there are bytes for 3.
+  assert.deepEqual(parseErst(erst), { instructions: want });
+  const einj = table("EINJ", 1, [
+    ...le(48, 4),
+    0,
+    0,
+    0,
+    0,
+    ...le(3, 4),
+    ...entries.flat(),
+  ]);
+  assert.deepEqual(parseEinj(einj), { flags: 0, instructions: want });
 });
