@@ -39,6 +39,7 @@ import {
   proximity,
   hardwareRevision,
   subsystemId,
+  setBatteryTrip,
   setIdeTiming,
   processorsToIdle,
   resetPowerResource,
@@ -1058,4 +1059,17 @@ test("proximity (its own _PXM or an ancestor's), hardwareRevision, subsystemId",
   assert.equal(hardwareRevision(aml, d0), 3);
   assert.equal(subsystemId(aml, d0), "ABCD1234");
   assert.equal(subsystemId(aml, aml.find("\\PCI0")), null);
+});
+
+test("setBatteryTrip calls _BTP", () => {
+  const { aml } = loadedWith([
+    ...device("BAT0", [
+      ...name("TRIP", int(0)),
+      ...method("_BTP", 1, store(arg(0), path("TRIP"))),
+    ]),
+    ...device("BAT1", []),
+  ]);
+  assert.equal(setBatteryTrip(aml, aml.find("\\BAT0"), 4200), true);
+  assert.equal(aml.find("\\BAT0.TRIP").obj.lo, 4200);
+  assert.equal(setBatteryTrip(aml, aml.find("\\BAT1"), 1), false);
 });

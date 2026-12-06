@@ -282,6 +282,21 @@ export function batteryInfo(
   };
 }
 
+/**
+ * Sets a battery's trip point (_BTP): the firmware notifies the battery
+ * (0x80) when its remaining capacity crosses `capacity`, in _BIF's or
+ * _BIX's units (mWh or mAh); 0 clears it, as Linux's battery driver
+ * sets its alarm. True if it ran, false if it has no _BTP or it failed.
+ */
+export function setBatteryTrip(
+  aml: Interpreter,
+  battery: Node,
+  capacity: number,
+): boolean {
+  const m = battery.child("_BTP");
+  return m !== undefined && evaluateNode(aml, m, [integer(capacity)]) !== null;
+}
+
 /** A battery's _BST, read: null if it has none, or it failed or isn't one. */
 export function batteryStatus(
   aml: Interpreter,

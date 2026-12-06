@@ -202,7 +202,7 @@ register)` and `writeRegister` reach a Generic Register (SystemMemory
   interrupts) or to a GSI. `wakeInfo(aml, node)`: `_PRW` (the GPE, the
   deepest sleep state it wakes from, the power resources it needs).
 - `batteryInfo(aml, node)`: a battery's `_BIX` (or `_BIF`): capacities,
-  voltage, model, serial, type; `batteryStatus(aml, node)`: its `_BST`
+  voltage, model, serial, type; `setBatteryTrip(aml, node, capacity)`: its `_BTP`; `batteryStatus(aml, node)`: its `_BST`
   (charging or discharging, rate, what's left, voltage). What a battery
   doesn't know is null.
 - `new DevicePower(aml)`: devices' power states. `setState(node, d,

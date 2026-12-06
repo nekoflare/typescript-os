@@ -139,6 +139,7 @@ export {
   DevicePower,
   batteryInfo,
   batteryStatus,
+  setBatteryTrip,
   brightness,
   brightnessLevels,
   cppc,
