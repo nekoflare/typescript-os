@@ -145,6 +145,7 @@ export {
   brightnessLevels,
   cppc,
   dependencies,
+  powerConsumers,
   description,
   dosName,
   disableDevice,

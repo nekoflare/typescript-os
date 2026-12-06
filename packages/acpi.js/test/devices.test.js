@@ -42,6 +42,7 @@ import {
   setBatteryTrip,
   setDriveData,
   ambientLight,
+  powerConsumers,
   setIdeTiming,
   processorsToIdle,
   resetPowerResource,
@@ -1115,4 +1116,18 @@ test("ambientLight reads _ALI and _ALR", () => {
     illuminance: null,
     response: null,
   });
+});
+
+test("powerConsumers reads _PCL", () => {
+  const { aml } = loadedWith([
+    ...device("ADP1", [...name("_PCL", pkgOf(path("\\_SB_"), path("\\NONE")))]),
+    // As HP's: the device itself, not a Package.
+    ...device("ADP2", [...method("_PCL", 0, ret(path("\\_SB_")))]),
+  ]);
+  assert.deepEqual(powerConsumers(aml, aml.find("\\ADP1")), [
+    aml.find("\\_SB_"),
+  ]);
+  assert.deepEqual(powerConsumers(aml, aml.find("\\ADP2")), [
+    aml.find("\\_SB_"),
+  ]);
 });

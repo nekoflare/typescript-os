@@ -18,13 +18,17 @@ import {
 import {
   BUFFER,
   Buffer,
+  DEVICE,
   INTEGER,
   Node,
   PACKAGE,
+  POWER_RESOURCE,
+  PROCESSOR,
   Package,
   REFERENCE,
   REF_NAMED,
   STRING,
+  THERMAL_ZONE,
   walk,
 } from "./objects.js";
 import type { Interpreter } from "./interpreter.js";
@@ -99,6 +103,25 @@ function nodeOf(
     }
   }
   return null;
+}
+
+/** The node a Device, Processor, ThermalZone or PowerResource object is, found in the namespace; null if it's none of those or nothing has it. */
+function scopedNode(aml: Interpreter, o: Obj): Node | null {
+  if (
+    o.type !== DEVICE &&
+    o.type !== PROCESSOR &&
+    o.type !== THERMAL_ZONE &&
+    o.type !== POWER_RESOURCE
+  ) {
+    return null;
+  }
+  let found: Node | null = null;
+  walk(aml.root, (n) => {
+    if (found !== null) return false;
+    if (n.obj === o) found = n;
+    return found === null;
+  });
+  return found;
 }
 
 /** One of a _PRT's entries: where a PCI device's interrupt pin goes. */
@@ -383,7 +406,13 @@ export type ThermalZone = {
  */
 function nodeList(aml: Interpreter, node: Node, name: string): Node[] | null {
   const v = child(aml, node, name);
-  if (v === null || v.type !== PACKAGE) return null;
+  if (v === null) return null;
+  if (v.type !== PACKAGE) {
+    // A method that returns a device itself (Return (\_SB)): a list of it,
+    // as ACPICA wraps one object where a Package is due.
+    const n = nodeOf(aml, v, node) ?? scopedNode(aml, v);
+    return n === null ? null : [n];
+  }
   const out: Node[] = [];
   for (const e of v.items) {
     const n = nodeOf(aml, e, node);
@@ -1266,6 +1295,11 @@ export function physicalLocation(
     verticalOffset: two ? bits(d4, 0, 16) : null,
     horizontalOffset: two ? bits(d4, 16, 16) : null,
   };
+}
+
+/** The devices a power source (an AC adapter, a battery) powers (_PCL; often \_SB, everything), or null if it has none, or it failed; names of nothing are left out. */
+export function powerConsumers(aml: Interpreter, source: Node): Node[] | null {
+  return nodeList(aml, source, "_PCL");
 }
 
 /** The devices `device` depends on (_DEP): what's to be probed first. Null if it has none, or it failed; names of nothing are left out. */

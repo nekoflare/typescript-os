@@ -278,6 +278,7 @@ device)` calls its `_DIS`.
 - `ambientLight(aml, sensor)`: an ambient light sensor's light, in lux
   (`_ALI`), and how the platform wants the display's brightness to
   follow it (`_ALR`).
+- `powerConsumers(aml, source)`: what a power source powers (`_PCL`).
 - `sleepStateLimits(aml, device, state)`: the D-states a device may be
   in while the system is in sleep state `state` (0-4): `shallowest`
   (`_SxD`) and, to wake it, `deepestWake` (`_SxW`); 4 is D3cold.
