@@ -191,6 +191,32 @@ export function osc(
 }
 
 /**
+ * Tells a processor's firmware what the OS supports (_PDC, the
+ * Processor Driver Capabilities, which processors' _OSC replaced but
+ * Intel's firmware still uses, and Linux still calls): a Buffer of
+ * revision 1, the count of capability DWords, and them, as Intel's
+ * "Processor Vendor-Specific ACPI" has it (bit 0 SpeedStep's MSRs, bit 3
+ * SMP's _PSD, ...). True if it ran, false if it failed, null if there's no
+ * _PDC.
+ */
+export function processorCapabilities(
+  aml: Interpreter,
+  processor: Node,
+  capabilities: number[],
+): boolean | null {
+  const m = processor.child("_PDC");
+  if (m === undefined) return null;
+  const bytes = new Uint8Array(8 + 4 * capabilities.length);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(0, 1, true);
+  view.setUint32(4, capabilities.length, true);
+  for (let i = 0; i < capabilities.length; i++) {
+    view.setUint32(8 + 4 * i, capabilities[i] >>> 0, true);
+  }
+  return evaluateNode(aml, m, [new Buffer(bytes)]) !== null;
+}
+
+/**
  * A property's value: an Integer as a number (exact below 2^53), a
  * String's text, a Buffer's bytes (a copy), a reference as the node it's
  * to, a Package as an array of its elements' values; null for anything

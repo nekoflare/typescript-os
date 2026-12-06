@@ -8,6 +8,7 @@ import {
   dsm,
   dsmSupported,
   osc,
+  processorCapabilities,
   u64ToNumber,
   uuid,
 } from "../dist/index.js";
@@ -25,6 +26,7 @@ import {
   path,
   pkgOf,
   ret,
+  store,
   str,
 } from "./aml.js";
 
@@ -200,4 +202,23 @@ test("osc asks _OSC for capabilities and reads what it grants", () => {
   const other = osc(aml, pci0, "00000000-0000-0000-0000-000000000000", 1, [1]);
   assert.equal(other.unknownUuid, true);
   assert.equal(osc(aml, aml.find("\\PCI1"), PCIE, 1, [0x1f, 0x1d]), null);
+});
+
+test("processorCapabilities calls _PDC with revision 1, a count and the DWords", () => {
+  const { aml } = loadedWith([
+    ...device("CPU0", [
+      ...name("PDCB", buf(new Array(12).fill(0))),
+      ...method("_PDC", 1, store(arg(0), path("PDCB"))),
+    ]),
+    ...device("CPU1", []),
+  ]);
+  assert.equal(
+    processorCapabilities(aml, aml.find("\\CPU0"), [0x8000_0b3b]),
+    true,
+  );
+  assert.deepEqual(
+    [...aml.find("\\CPU0.PDCB").obj.data],
+    [1, 0, 0, 0, 1, 0, 0, 0, 0x3b, 0x0b, 0, 0x80],
+  );
+  assert.equal(processorCapabilities(aml, aml.find("\\CPU1"), [1]), null);
 });

@@ -209,6 +209,7 @@ export {
   dsm,
   dsmSupported,
   osc,
+  processorCapabilities,
   uuid,
   uuidText,
 } from "./properties.js";

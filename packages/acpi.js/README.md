@@ -282,6 +282,9 @@ device)` calls its `_DIS`.
   `dsmSupported(aml, node, uuid, revision, funcs)` says whether it has
   those functions, by its function 0. `uuid(text)` is a UUID's bytes, as
   `ToUUID` makes them, and `uuidText(bytes, at?)` the other way.
+- `processorCapabilities(aml, processor, capabilities)`: calls a
+  processor's `_PDC` with the OS's capability DWords (Intel's firmware
+  loads its processors' SSDTs from it).
 - `osc(aml, node, uuid, revision, capabilities, query?)`: asks a device's
   `_OSC` for capabilities (a PCIe root bridge's native hotplug, AER, ...),
   and says what it granted and whether it failed, didn't know the UUID or

@@ -95,7 +95,7 @@
   `description`, `dosName` (`_DDN`), `disableDevice` (`_DIS`), `ataTaskFiles` (`_GTF`), `processorsToIdle` (`_PUR`), `resetDevice` and `resetPowerResource` (`_RST`, `_PRR`),
   `slotNumber`, removal (`removable`, `eject`,
   `ejectDependents`, `ost`, `dock`), `deviceData` (`_DSD`), `dsm` and
-  `dsmSupported`, `osc`, `uuid` and `uuidText`.
+  `dsmSupported`, `osc`, `processorCapabilities` (`_PDC`), `uuid` and `uuidText`.
 - `setInterruptModel` (`\_PIC`), and `INTERRUPT_MODEL_PIC`, `_APIC` and
   `_SAPIC`.
 - WMI: `wmiBlocks` (`_WDG`), `wmiQuery`, `wmiSet`, `wmiMethod`,
