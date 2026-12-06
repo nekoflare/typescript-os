@@ -348,7 +348,41 @@ export type FieldLayout = {
   readonly lock: boolean;
   /** UPDATE_*: what's written to the bits of a unit outside the field. */
   readonly update: number;
+  /** What the field list said of the unit besides (AccessAs's attribute, a Connection), if it said anything. */
+  readonly attributes: FieldAttributes | null;
 };
+
+/**
+ * AccessAs's attribute and length, and the Connection, that a unit was
+ * declared under, and where its pins start: what a GeneralPurposeIO,
+ * SMBus or GenericSerialBus field's handler is told (as uACPI tells it).
+ */
+export type FieldAttributes = {
+  /**
+   * The access attribute: ATTRIB_QUICK and the others; AttribBytes,
+   * AttribRawBytes and AttribRawProcessBytes are numbered as uACPI numbers
+   * them (0x0B, 0x0E, 0x0F). 0 if there's none.
+   */
+  readonly attribute: number;
+  /** AttribBytes's, AttribRawBytes's or AttribRawProcessBytes's length, or an ExtendedAccess's. */
+  readonly accessLength: number;
+  /** The last Connection before the unit: a resource template (a Buffer, or what a name named then); null if none. */
+  readonly connection: Obj | null;
+  /** The unit's first pin, of the connection's: the bits declared since the Connection. */
+  readonly pinOffset: number;
+};
+
+/** AccessAs's attributes (FieldAttributes' attribute). */
+export const ATTRIB_QUICK = 0x02;
+export const ATTRIB_SEND_RECEIVE = 0x04;
+export const ATTRIB_BYTE = 0x06;
+export const ATTRIB_WORD = 0x08;
+export const ATTRIB_BLOCK = 0x0a;
+export const ATTRIB_BYTES = 0x0b;
+export const ATTRIB_PROCESS_CALL = 0x0c;
+export const ATTRIB_BLOCK_PROCESS_CALL = 0x0d;
+export const ATTRIB_RAW_BYTES = 0x0e;
+export const ATTRIB_RAW_PROCESS_BYTES = 0x0f;
 
 type FieldUnitFields = {
   region: Region;
@@ -383,15 +417,16 @@ export type BankFieldUnit = WithFields<
 >;
 export type FieldUnit = NormalFieldUnit | IndexFieldUnit | BankFieldUnit;
 
-/** What an IndexField's or a BankField's unit has besides a layout. */
+/** What an IndexField's or a BankField's unit has besides a layout, or a unit with attributes. */
 class FieldRegisters {
   constructor(
     /** IndexField: the index register; BankField: the bank register. */
-    readonly select: FieldUnit,
+    readonly select: FieldUnit | null,
     /** IndexField: the data register. */
     readonly data: FieldUnit | null,
     /** BankField: what's written to the bank register to select this bank. */
     readonly value: Uint8Array | null,
+    readonly attributes: FieldAttributes | null,
   ) {}
 }
 
@@ -441,16 +476,19 @@ class FieldUnitObject {
     return this.flags >>> 6;
   }
   get index(): FieldUnit | null {
-    return this.kind === FIELD_INDEX ? this.registers!.select : null;
+    return this.kind === FIELD_INDEX ? this.registers!.select! : null;
   }
   get data(): FieldUnit | null {
     return this.kind === FIELD_INDEX ? this.registers!.data : null;
   }
   get bank(): FieldUnit | null {
-    return this.kind === FIELD_BANK ? this.registers!.select : null;
+    return this.kind === FIELD_BANK ? this.registers!.select! : null;
   }
   get bankValueBytes(): Uint8Array | null {
     return this.kind === FIELD_BANK ? this.registers!.value : null;
+  }
+  get attributes(): FieldAttributes | null {
+    return this.registers === null ? null : this.registers.attributes;
   }
 }
 
@@ -462,7 +500,9 @@ export function normalField(
     FIELD_NORMAL,
     layout,
     region,
-    null,
+    layout.attributes === null
+      ? null
+      : new FieldRegisters(null, null, null, layout.attributes),
   ) as unknown as NormalFieldUnit;
 }
 
@@ -475,7 +515,7 @@ export function indexField(
     FIELD_INDEX,
     layout,
     null,
-    new FieldRegisters(index, data, null),
+    new FieldRegisters(index, data, null, layout.attributes),
   ) as unknown as IndexFieldUnit;
 }
 
@@ -489,7 +529,7 @@ export function bankField(
     FIELD_BANK,
     layout,
     region,
-    new FieldRegisters(bank, null, bankValueBytes),
+    new FieldRegisters(bank, null, bankValueBytes, layout.attributes),
   ) as unknown as BankFieldUnit;
 }
 

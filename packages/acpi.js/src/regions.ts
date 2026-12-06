@@ -6,7 +6,13 @@
 // themselves are the host's (host.ts): SystemMemory, SystemIO, PCI_Config,
 // SystemCMOS (through SystemIO's ports) and DataTableRegion, and whatever
 // spaces it has handlers for.
-import type { AccessWidth, Host, PciAddress } from "./host.js";
+import type {
+  AccessWidth,
+  GpioAccess,
+  Host,
+  PciAddress,
+  RegionHandler,
+} from "./host.js";
 import {
   DEVICE,
   ACCESS_ANY,
@@ -17,9 +23,26 @@ import {
   ACCESS_WORD,
   FIELD_BANK,
   FIELD_INDEX,
+  ATTRIB_BLOCK,
+  ATTRIB_BLOCK_PROCESS_CALL,
+  ATTRIB_BYTE,
+  ATTRIB_BYTES,
+  ATTRIB_PROCESS_CALL,
+  ATTRIB_QUICK,
+  ATTRIB_RAW_BYTES,
+  ATTRIB_RAW_PROCESS_BYTES,
+  ATTRIB_SEND_RECEIVE,
+  ATTRIB_WORD,
+  BUFFER,
   SPACE_CMOS,
   SPACE_FFIXEDHW,
+  SPACE_GPIO,
+  SPACE_GSB,
   SPACE_IO,
+  SPACE_IPMI,
+  SPACE_PRM,
+  SPACE_SMBUS,
+  STRING,
   SPACE_MEMORY,
   SPACE_PCC,
   SPACE_PCI,
@@ -36,7 +59,7 @@ import type {
   PciRoute,
   Region,
 } from "./objects.js";
-import { num, u64, U64 } from "./u64.js";
+import { fromBytes, num, toBytes, u64, U64 } from "./u64.js";
 
 /** What field access needs from the interpreter: the host, and integers from the namespace (_ADR, _BBN, ...). */
 export type RegionHost = {
@@ -327,9 +350,11 @@ function regionAccess(
       return v;
     }
     if (write) {
+      if (handler.write === undefined) noHandler(r);
       handler.write(r, num(r.offset) + off, width, value);
       return 0;
     }
+    if (handler.read === undefined) noHandler(r);
     return handler.read(r, num(r.offset) + off, width);
   }
   switch (r.space) {
@@ -682,8 +707,146 @@ function writeFieldBits(
   }
 }
 
+// The spaces whose fields a handler may take whole: SMBus, IPMI,
+// GeneralPurposeIO, GenericSerialBus, PRM (by bit), and FFixedHW.
+const WHOLE_SPACES =
+  (1 << SPACE_SMBUS) |
+  (1 << SPACE_IPMI) |
+  (1 << SPACE_GPIO) |
+  (1 << SPACE_GSB) |
+  (1 << SPACE_PRM);
+
+/**
+ * The handler of `f`'s space, if it takes the field whole rather than a
+ * unit at a time: readGpio() and writeGpio() for GeneralPurposeIO,
+ * transfer() for the others above, as uACPI's handle_special_field()
+ * takes a field (not an IndexField's, and a BankField's without selecting
+ * its bank). Null otherwise.
+ */
+export function wholeFieldHandler(
+  f: FieldUnit,
+  host: Host,
+): RegionHandler | null {
+  const r = f.region;
+  if (r === null) return null; // an IndexField's
+  const space = r.space;
+  if (
+    space !== SPACE_FFIXEDHW &&
+    (space >= 32 || ((WHOLE_SPACES >>> space) & 1) === 0)
+  ) {
+    return null;
+  }
+  const hs = host.regionHandlers;
+  const h = hs === undefined ? undefined : hs[space];
+  if (h === undefined) return null;
+  if (space === SPACE_GPIO) {
+    return h.readGpio !== undefined && h.writeGpio !== undefined ? h : null;
+  }
+  return h.transfer !== undefined ? h : null;
+}
+
+/** A field's region, settled, before a whole-field access. */
+function settled(f: FieldUnit, rh: RegionHost): Region {
+  const r = f.region!;
+  if (r.detached) throw new Error(`${r.node.path()} is gone`);
+  if (r.deferred !== null) rh.settleRegion(r);
+  return r;
+}
+
+/** A Connection's bytes: a Buffer's, or a String's; what else it is, an error. */
+function connectionBytes(f: FieldUnit): Uint8Array | null {
+  const a = f.attributes;
+  const c = a === null ? null : a.connection;
+  if (c === null) return null;
+  if (c.type === BUFFER) return c.data;
+  if (c.type === STRING) {
+    const out = new Uint8Array(c.s.length);
+    for (let i = 0; i < out.length; i++) out[i] = c.s.charCodeAt(i);
+    return out;
+  }
+  throw new Error(`a field's Connection isn't a resource template`);
+}
+
+function gpioAccess(f: FieldUnit, rh: RegionHost): GpioAccess {
+  return {
+    region: settled(f, rh),
+    connection: connectionBytes(f),
+    pinOffset: f.attributes === null ? 0 : f.attributes.pinOffset,
+    pins: f.bitLength,
+  };
+}
+
+/** The size of a message of `space`, for a field of attribute `attribute` and access length `length` (uACPI's wtr_buffer_size). */
+function messageSize(space: number, attribute: number, length: number): number {
+  if (space === SPACE_IPMI) return 66;
+  if (space === SPACE_PRM) return 26;
+  if (space === SPACE_FFIXEDHW) return 256;
+  switch (attribute) {
+    case ATTRIB_QUICK:
+      return 2;
+    case ATTRIB_SEND_RECEIVE:
+    case ATTRIB_BYTE:
+      return 3;
+    case ATTRIB_WORD:
+    case ATTRIB_PROCESS_CALL:
+      return 4;
+    case ATTRIB_BYTES:
+      return 2 + length;
+    case ATTRIB_BLOCK:
+    case ATTRIB_BLOCK_PROCESS_CALL:
+    case ATTRIB_RAW_BYTES:
+    case ATTRIB_RAW_PROCESS_BYTES:
+      return 2 + 255;
+  }
+  throw new Error(
+    `a ${spaceName(space)} field's access attribute ${attribute}`,
+  );
+}
+
+/**
+ * A message through transfer(): `src` (null for a read) cut or filled with
+ * zeros to the space's size, sent, and the reply. IPMI's and PRM's fields
+ * can't be read.
+ */
+function transferField(
+  f: FieldUnit,
+  h: RegionHandler,
+  src: Uint8Array | null,
+  rh: RegionHost,
+): Uint8Array {
+  const r = settled(f, rh);
+  if (src === null && (r.space === SPACE_IPMI || r.space === SPACE_PRM)) {
+    throw new Error(
+      `${r.node.path()}: a ${spaceName(r.space)} field can only be written`,
+    );
+  }
+  const a = f.attributes;
+  const attribute = a === null ? 0 : a.attribute;
+  const accessLength = a === null ? 0 : a.accessLength;
+  const buffer = new Uint8Array(messageSize(r.space, attribute, accessLength));
+  if (src !== null) buffer.set(src.subarray(0, buffer.length));
+  // The field's first byte, of its access width (uACPI's byte_offset).
+  const w = widthOf(f);
+  const at = Math.floor((f.bitOffset >>> 3) / w) * w;
+  h.transfer!({
+    region: r,
+    write: src !== null,
+    command: num(r.offset) + at,
+    buffer,
+    attribute,
+    accessLength,
+    connection: connectionBytes(f),
+  });
+  return buffer;
+}
+
 /** A field of as many bits as an Integer has or fewer, as one. */
 export function readFieldInt(f: FieldUnit, host: RegionHost): U64 {
+  const h = wholeFieldHandler(f, host.host);
+  if (h !== null) {
+    if (h.readGpio !== undefined) return h.readGpio(gpioAccess(f, host));
+    return fromBytes(transferField(f, h, null, host), 0, 8);
+  }
   readFieldBits(f, host);
   const hi = halves[1];
   // A small one is shared (U64s don't change).
@@ -692,11 +855,29 @@ export function readFieldInt(f: FieldUnit, host: RegionHost): U64 {
 
 /** Writes an Integer into the field: its low bitLength bits (0 past the 64th). */
 export function writeFieldInt(f: FieldUnit, v: U64, host: RegionHost): void {
+  const h = wholeFieldHandler(f, host.host);
+  if (h !== null) {
+    writeField(f, toBytes(v, 8), host);
+    return;
+  }
   writeFieldBits(f, v.lo, v.hi, host);
 }
 
-/** A field's bits, as ceil(bitLength / 8) bytes. */
+/**
+ * A field's bits, as ceil(bitLength / 8) bytes; a GeneralPurposeIO field's
+ * pins that a handler reads whole, as that many (but 8 of them at most:
+ * the rest are 0); a message's reply (its size, not the field's).
+ */
 export function readField(f: FieldUnit, host: RegionHost): Uint8Array {
+  const h = wholeFieldHandler(f, host.host);
+  if (h !== null) {
+    if (h.readGpio === undefined) return transferField(f, h, null, host);
+    const out = new Uint8Array((f.bitLength + 7) >>> 3);
+    out.set(
+      toBytes(h.readGpio(gpioAccess(f, host)), 8).subarray(0, out.length),
+    );
+    return out;
+  }
   const w = widthOf(f);
   const out = new Uint8Array((f.bitLength + 7) >>> 3);
   const unit = new Uint8Array(8);
@@ -713,12 +894,25 @@ export function readField(f: FieldUnit, host: RegionHost): Uint8Array {
   return out;
 }
 
-/** Writes `value`'s low bitLength bits (missing ones are 0) into the field. */
+/**
+ * Writes `value`'s low bitLength bits (missing ones are 0) into the field.
+ * A field a handler takes whole is given all of `value` (a GeneralPurposeIO
+ * field its first 8 bytes); a message's reply is what this gives back
+ * (null for any other field).
+ */
 export function writeField(
   f: FieldUnit,
   value: Uint8Array,
   host: RegionHost,
-): void {
+): Uint8Array | null {
+  const h = wholeFieldHandler(f, host.host);
+  if (h !== null) {
+    if (h.writeGpio === undefined) return transferField(f, h, value, host);
+    const v = new Uint8Array(8);
+    v.set(value.subarray(0, 8));
+    h.writeGpio(gpioAccess(f, host), fromBytes(v, 0, 8));
+    return null;
+  }
   const w = widthOf(f);
   const unit = new Uint8Array(8);
   eachUnit(f, host, (off, at, done, n) => {
@@ -742,6 +936,7 @@ export function writeField(
     hi = unit[4] | (unit[5] << 8) | (unit[6] << 16) | (unit[7] << 24);
     writeUnit(f, off, w, lo, hi, host);
   });
+  return null;
 }
 
 /** A buffer field's bits, as ceil(bitLength / 8) bytes (those past the buffer's end are 0). */

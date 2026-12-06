@@ -22,6 +22,9 @@
 import type { Host, Table } from "./host.js";
 import {
   ACCESS_BUFFER,
+  ATTRIB_BYTES,
+  ATTRIB_RAW_BYTES,
+  ATTRIB_RAW_PROCESS_BYTES,
   argRef,
   bankField,
   BUFFER,
@@ -110,6 +113,7 @@ import {
   writeBufferFieldInt,
   writeField,
   writeFieldInt,
+  wholeFieldHandler,
 } from "./regions.js";
 import * as U from "./u64.js";
 import { U64 } from "./u64.js";
@@ -1724,7 +1728,7 @@ export class Interpreter {
       case Op.Store: {
         const v = this.cTerm();
         const t = g.temp();
-        return `(ops++, ${t} = ${v}, ${this.cStoreTo(t)}, ${t})`;
+        return `(ops++, ${t} = ${v}, it.reply = null, ${this.cStoreTo(t)}, it.takeReply(${t}))`;
       }
       case Op.Add:
         return this.cBinary("U.add(#, $)");
@@ -2368,6 +2372,21 @@ export class Interpreter {
     }
     return KINDS.n;
   }
+  /**
+   * The reply of a message a Store sent (a field a handler takes whole:
+   * SMBus, IPMI, PRM, ...), as uACPI gives it back; otherwise `v`, what
+   * was stored. @internal
+   */
+  reply: Buffer | null = null;
+
+  /** What a Store gives back: `v`, or the reply to the message it sent. @internal */
+  takeReply(v: Obj): Obj {
+    const r = this.reply;
+    if (r === null) return v;
+    this.reply = null;
+    return r;
+  }
+
   /** storeTo() of `v`, at `start`. @internal */
   jStoreTo(start: number, end: number, v: Obj, m: Method): void {
     this.pc = start;
@@ -2661,8 +2680,9 @@ export class Interpreter {
         return this.extended(start);
       case Op.Store: {
         const v = this.term();
+        this.reply = null;
         this.storeTo(v);
-        return v;
+        return this.takeReply(v);
       }
       case Op.RefOf:
         return refOf(this.superName());
@@ -3333,33 +3353,51 @@ export class Interpreter {
       access: 0,
       lock: false,
       update: 0,
+      attributes: null,
     };
+    // AccessAs's attribute and length, the Connection and the bits since it,
+    // as uACPI keeps them (handle_create_field).
+    let attribute = 0;
+    let accessLength = 0;
+    let connection: Obj | null = null;
+    let pin = 0;
     while (this.pc < end) {
       const b = this.code[this.pc];
       if (b === FieldElement.Reserved) {
         this.pc++;
-        bit += this.pkgLength();
-      } else if (b === FieldElement.Access) {
+        const bits = this.pkgLength();
+        bit += bits;
+        pin += bits;
+      } else if (
+        b === FieldElement.Access ||
+        b === FieldElement.ExtendedAccess
+      ) {
         this.pc++;
         const type = this.byte();
-        this.byte();
+        const attrib = this.byte();
         flags = (flags & 0xf0) | (type & 0x0f);
-      } else if (b === FieldElement.ExtendedAccess) {
-        // The access length is only for GenericSerialBus, which nothing here handles.
-        this.pc++;
-        const type = this.byte();
-        this.byte();
-        this.byte();
-        flags = (flags & 0xf0) | (type & 0x0f);
+        // Bits 6-7 of the type: AttribBytes, AttribRawBytes or
+        // AttribRawProcessBytes, whose length the attribute byte is.
+        const kind = (type >>> 6) & 3;
+        if (kind !== 0) {
+          attribute = [
+            0,
+            ATTRIB_BYTES,
+            ATTRIB_RAW_BYTES,
+            ATTRIB_RAW_PROCESS_BYTES,
+          ][kind];
+          accessLength = attrib;
+        } else attribute = attrib;
+        if (b === FieldElement.ExtendedAccess) accessLength = this.byte();
       } else if (b === FieldElement.Connect) {
-        // Connection (resource or name): GPIO/serial bus connections, which nothing here handles.
         this.pc++;
         if (this.code[this.pc] === Op.Buffer) {
           this.pc++;
-          this.buffer();
+          connection = this.buffer();
         } else {
-          this.skipName();
+          connection = this.findNameOrFail().obj;
         }
+        pin = 0;
       } else {
         const key = this.nameSeg();
         const bits = this.pkgLength();
@@ -3372,11 +3410,16 @@ export class Interpreter {
         layout.access = flags & 0x0f;
         layout.lock = (flags & 0x10) !== 0;
         layout.update = (flags >>> 5) & 3;
+        layout.attributes =
+          attribute !== 0 || accessLength !== 0 || connection !== null
+            ? { attribute, accessLength, connection, pinOffset: pin }
+            : null;
         const f = make(layout);
         // One Name for all the elements: declare() keeps none.
         unit.keys[0] = key;
         this.declare(unit, f);
         bit += bits;
+        pin += bits;
       }
     }
     this.pc = end;
@@ -4101,6 +4144,23 @@ export class Interpreter {
    * Buffer fields and buffer indices take only the last chunk.
    */
   private convertInto(dst: Obj, v: Obj): void {
+    if (dst.type === FIELD_UNIT && wholeFieldHandler(dst, this.host) !== null) {
+      // A field a handler takes whole: all of the source at once, and a
+      // message's reply is what the Store gives back.
+      const src = this.storage(v);
+      if (dst.lock) this.lockGlobal();
+      try {
+        const reply = writeField(dst, src, this);
+        if (reply !== null) {
+          const b = new Buffer(reply);
+          b.fresh = true;
+          this.reply = b;
+        }
+      } finally {
+        if (dst.lock) this.release(this.globalLock);
+      }
+      return;
+    }
     // An Integer into what takes it whole, or its low byte: without its bytes.
     if (v.type === INTEGER) {
       if (dst.type === BUFFER_FIELD) {

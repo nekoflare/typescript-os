@@ -10,10 +10,12 @@
 
 export type {
   AccessWidth,
+  GpioAccess,
   Host,
   PciAddress,
   RegionHandler,
   Table,
+  Transfer,
 } from "./host.js";
 export {
   AmlError,
@@ -86,6 +88,16 @@ export {
   REF_SLOT,
   REGION,
   Region,
+  ATTRIB_BLOCK,
+  ATTRIB_BLOCK_PROCESS_CALL,
+  ATTRIB_BYTE,
+  ATTRIB_BYTES,
+  ATTRIB_PROCESS_CALL,
+  ATTRIB_QUICK,
+  ATTRIB_RAW_BYTES,
+  ATTRIB_RAW_PROCESS_BYTES,
+  ATTRIB_SEND_RECEIVE,
+  ATTRIB_WORD,
   SPACE_CMOS,
   SPACE_EC,
   SPACE_FFIXEDHW,
@@ -121,6 +133,7 @@ export type {
   CharRef,
   DebugRef,
   ElementRef,
+  FieldAttributes,
   FieldLayout,
   FieldUnit,
   IndexFieldUnit,

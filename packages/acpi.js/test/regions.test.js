@@ -3,22 +3,32 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  ATTRIB_BYTES,
+  ATTRIB_RAW_BYTES,
+  ATTRIB_WORD,
+  BUFFER,
   INTEGER,
   Integer,
   Interpreter,
   Node,
   SPACE_EC,
+  SPACE_GPIO,
+  SPACE_GSB,
+  SPACE_PRM,
+  SPACE_SMBUS,
   decodeResources,
   describe,
   evaluate,
   initialize,
   sleepType,
   U64,
+  u64,
   u64ToNumber,
   walk,
 } from "../dist/index.js";
 import {
   ANY_ACC,
+  BUFFER_ACC,
   BYTE_ACC,
   CMOS,
   DWORD_ACC,
@@ -708,4 +718,226 @@ test("a region put off settles when it's first used, before initialize()", () =>
     describe(aml.find("\\RGN0").obj),
     "OperationRegion (space 0, 0x2000, 4)",
   );
+});
+
+// A field list's elements besides names: Offset (as reserved bits), AccessAs
+// (and its extended form) and Connection.
+const reserved = (bits) => [0x00, ...pkgLength(bits)];
+const accessAs = (type, attrib) => [0x01, type, attrib];
+const extendedAccess = (type, attrib, length) => [0x03, type, attrib, length];
+const connection = (c) => [0x02, ...c];
+const bytesOf = (o) => (o.type === BUFFER ? [...o.data] : o);
+
+test("a PRM field is a message: what's stored is sent, and the Store gives the reply", () => {
+  const m = mockHost(false);
+  const sent = [];
+  m.host.regionHandlers = {
+    [SPACE_PRM]: {
+      transfer(t) {
+        sent.push({
+          ...t,
+          region: t.region.node.path(),
+          buffer: [...t.buffer],
+        });
+        t.buffer[0] = 3; // as Linux's prmt.c: the handler's GUID wasn't found
+      },
+    },
+  };
+  const aml = new Interpreter(m.host);
+  // OperationRegion (PRMR, PlatformRtMechanism, 0, 1); Field (PRMR,
+  // BufferAcc) { PRMF, 8 }; MAIN stores a 10-byte buffer to it and
+  // returns what the Store gives; READ reads it.
+  aml.load(
+    table("DSDT", 2, [
+      ...opRegion("PRMR", 0x0b, int(0), int(1)),
+      ...field("PRMR", BUFFER_ACC, [["PRMF", 8]]),
+      ...method("MAIN", 0, [
+        ...store(
+          [0x70, ...buf([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xaa]), ...path("PRMF")],
+          local(0),
+        ),
+        ...ret(local(0)),
+      ]),
+      ...method("READ", 0, ret(path("PRMF"))),
+    ]),
+  );
+  initialize(aml);
+  const reply = bytesOf(evaluate(aml, "\\MAIN"));
+  assert.equal(reply.length, 26);
+  assert.deepEqual(reply.slice(0, 11), [3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xaa]);
+  assert.equal(sent.length, 1);
+  assert.deepEqual(
+    { ...sent[0], buffer: sent[0].buffer.length },
+    {
+      region: "\\PRMR",
+      write: true,
+      command: 0,
+      buffer: 26,
+      attribute: 0,
+      accessLength: 0,
+      connection: null,
+    },
+  );
+  assert.equal(sent[0].buffer[10], 0xaa);
+  assert.equal(evaluate(aml, "\\READ"), null);
+  assert.match(m.log.at(-1), /a PlatformRtMechanism field can only be written/);
+});
+
+test("GenericSerialBus and SMBus fields: their attribute, length, connection and command", () => {
+  const m = mockHost(false);
+  const sent = [];
+  const transfer = (t) => {
+    sent.push({
+      ...t,
+      region: undefined,
+      buffer: [...t.buffer],
+      connection: t.connection && [...t.connection],
+    });
+    t.buffer[0] = 0; // the status
+    t.buffer[1] = 2; // the length
+    t.buffer[2] = 0x12;
+    t.buffer[3] = 0x34;
+  };
+  m.host.regionHandlers = {
+    [SPACE_GSB]: { transfer },
+    [SPACE_SMBUS]: { transfer },
+  };
+  const aml = new Interpreter(m.host);
+  // GenericSerialBus at 0x100: Connection (a template), Offset (0x10),
+  // AccessAs (BufferAcc, AttribBytes (4)) REG1; Connection (RES0, a
+  // name), AccessAs (BufferAcc, AttribWord) REG2. SMBus: ExtendedAccess
+  // (BufferAcc, AttribRawBytes, 7) REG3.
+  aml.load(
+    table("DSDT", 2, [
+      ...name("RES0", buf([0x8e, 2, 0, 1, 2, 0x79, 0])),
+      ...opRegion("I2CR", 0x09, int(0x100), int(0x100)),
+      ...field("I2CR", BUFFER_ACC, [
+        connection(buf([0x8e, 1, 0, 9, 0x79, 0])),
+        reserved(0x80),
+        accessAs(0x45, 4),
+        ["REG1", 8],
+        connection(path("RES0")),
+        accessAs(0x05, ATTRIB_WORD),
+        ["REG2", 8],
+      ]),
+      ...opRegion("SMBR", SMBUS, int(0), int(0x100)),
+      ...field("SMBR", BUFFER_ACC, [
+        reserved(0x18),
+        extendedAccess(0x85, 9, 7),
+        ["REG3", 8],
+      ]),
+      ...method("RD1", 0, ret(path("REG1"))),
+      ...method("WR2", 0, ret([0x70, ...int(0x5678), ...path("REG2")])),
+      ...method("RD3", 0, ret(path("REG3"))),
+    ]),
+  );
+  initialize(aml);
+  assert.deepEqual(bytesOf(evaluate(aml, "\\RD1")), [0, 2, 0x12, 0x34, 0, 0]);
+  assert.deepEqual(sent[0], {
+    region: undefined,
+    write: false,
+    command: 0x110,
+    buffer: [0, 0, 0, 0, 0, 0],
+    attribute: ATTRIB_BYTES,
+    accessLength: 4,
+    connection: [0x8e, 1, 0, 9, 0x79, 0],
+  });
+  // An Integer stored: its bytes, as the message (2 + a word).
+  assert.deepEqual(bytesOf(evaluate(aml, "\\WR2")), [0, 2, 0x12, 0x34]);
+  assert.deepEqual(sent[1], {
+    region: undefined,
+    write: true,
+    command: 0x111,
+    buffer: [0x78, 0x56, 0, 0],
+    attribute: ATTRIB_WORD,
+    // AccessAs without a length keeps the last one (as uACPI does).
+    accessLength: 4,
+    connection: [0x8e, 2, 0, 1, 2, 0x79, 0],
+  });
+  // ExtendedAccess's length replaces AttribRawBytes's.
+  assert.equal(bytesOf(evaluate(aml, "\\RD3")).length, 2 + 255);
+  assert.deepEqual(
+    { ...sent[2], buffer: sent[2].buffer.length },
+    {
+      region: undefined,
+      write: false,
+      command: 3,
+      buffer: 257,
+      attribute: ATTRIB_RAW_BYTES,
+      accessLength: 7,
+      connection: null,
+    },
+  );
+});
+
+test("GeneralPurposeIO fields are their Connection's pins, read and written whole", () => {
+  const m = mockHost(false);
+  const calls = [];
+  const pins = new Map();
+  m.host.regionHandlers = {
+    [SPACE_GPIO]: {
+      readGpio(a) {
+        calls.push(["read", a.connection[0], a.pinOffset, a.pins]);
+        return u64(pins.get(a.connection[0] * 100 + a.pinOffset) ?? 0);
+      },
+      writeGpio(a, v) {
+        calls.push([
+          "write",
+          a.connection[0],
+          a.pinOffset,
+          a.pins,
+          u64ToNumber(v),
+        ]);
+        pins.set(a.connection[0] * 100 + a.pinOffset, u64ToNumber(v));
+      },
+    },
+  };
+  const aml = new Interpreter(m.host);
+  // Two connections (their templates told apart by their first byte):
+  // PIN0 (1 pin) and PIN1 (2) of the first, a reserved pin, PIN2 (1) of
+  // the second.
+  aml.load(
+    table("DSDT", 2, [
+      ...opRegion("GPOR", 0x08, int(0), int(1)),
+      ...field("GPOR", BYTE_ACC, [
+        connection(buf([0x11, 0x79, 0])),
+        ["PIN0", 1],
+        ["PIN1", 2],
+        connection(buf([0x22, 0x79, 0])),
+        reserved(1),
+        ["PIN2", 1],
+      ]),
+      ...method("MAIN", 0, [
+        ...store(int(1), path("PIN0")),
+        ...store(int(3), path("PIN1")),
+        ...store(int(1), path("PIN2")),
+        ...ret([0x72, ...path("PIN1"), ...path("PIN2"), 0x00]), // Add
+      ]),
+    ]),
+  );
+  initialize(aml);
+  assert.equal(numberOf(evaluate(aml, "\\MAIN")), 4);
+  assert.deepEqual(calls, [
+    ["write", 0x11, 0, 1, 1],
+    ["write", 0x11, 1, 2, 3],
+    ["write", 0x22, 1, 1, 1],
+    ["read", 0x11, 1, 2],
+    ["read", 0x22, 1, 1],
+  ]);
+});
+
+test("a handler without read() and write() can't be reached but through what it has", () => {
+  const m = mockHost(false);
+  m.host.regionHandlers = { [SPACE_EC]: { transfer() {} } };
+  const aml = new Interpreter(m.host);
+  aml.load(
+    table("DSDT", 2, [
+      ...opRegion("ECOR", EMBEDDED_CONTROL, int(0), int(0x10)),
+      ...field("ECOR", BYTE_ACC, [["ECF0", 8]]),
+      ...method("MAIN", 0, ret(path("ECF0"))),
+    ]),
+  );
+  initialize(aml);
+  assert.equal(evaluate(aml, "\\MAIN"), null);
+  assert.match(m.log.at(-1), /no handler for EmbeddedControl/);
 });

@@ -96,6 +96,31 @@ is found from the root bridge (`_SEG`, `_BBN`) down, through the secondary
 buses of the bridges on the way (read at every access); where there's none,
 reads are all ones. Handlers in `regionHandlers` replace all of that.
 
+A handler in `regionHandlers` reads and writes a space a unit at a time
+(`read`, `write`), unless it takes its fields whole, as uACPI's handlers
+do:
+
+- `readGpio(access)` and `writeGpio(access, value)`, for
+  `GeneralPurposeIO`: a field is pins of its `Connection` (a `GpioIo`
+  template, which `decodeConnections` reads): `pinOffset` and `pins` say
+  which, and the value is a `U64`, the first pin its lowest bit.
+- `transfer(t)`, for `SMBus`, `GenericSerialBus`, `IPMI`,
+  `PlatformRtMechanism` (PRM) and `FFixedHW`: a field is a message. What
+  AML stores to it is `t.buffer`, cut or filled with zeros to the space's
+  size (PRM's 26 bytes: a status, an EFI status, a command and a PRM
+  handler's GUID, as Linux's `prmt.c` reads them; IPMI's 66; FFixedHW's
+  256; SMBus's and GenericSerialBus's 2 plus the access attribute's
+  data). The handler leaves its reply there, and the `Store` gives it
+  back (`Store (Store (BUFF, PRMF), BUFF)`). A read of an SMBus,
+  GenericSerialBus or FFixedHW field sends zeros and gives the reply;
+  IPMI's and PRM's can't be read. `t.command` is the region's offset
+  plus the field's, `t.attribute` and `t.accessLength` the field's
+  `AccessAs`, and `t.connection` its `Connection`.
+
+A field's `attributes` keeps what its field list said: the access
+attribute and length (`ATTRIB_*`), the last `Connection` and the field's
+first pin of it.
+
 ## The API
 
 - `new Interpreter(host)`: an empty namespace with `\_GPE`, `\_PR`, `\_SB`,

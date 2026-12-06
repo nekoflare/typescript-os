@@ -75,6 +75,12 @@
 
 ### Added
 
+- Fields a handler takes whole, as uACPI's do: `readGpio` and
+  `writeGpio` (GeneralPurposeIO's pins, by their `Connection`), and
+  `transfer` (SMBus, GenericSerialBus, IPMI, PRM and FFixedHW messages,
+  whose reply a `Store` gives back). A field's `attributes` (its
+  `AccessAs` attribute and length, its `Connection`, its first pin);
+  `ATTRIB_*`. A `RegionHandler`'s `read` and `write` are optional.
 - Static tables: `parseRsdp`, `rootTables`, `tableHeader`, `parseFadt`,
   `parseFacs`, `parseMadt` (and `parseMadtEntries`; x86's, Arm's, LoongArch's and RISC-V's entries), `parseNhlt`, `parseVfct`, `parseCrat`, `parsePhat`, `parseCsrt`, `parseWpbt`, `parseAspt`, `parseSdev`, `parseMsct`, `parsePrmt`, `parseFidt`, `parseAsf`, `parseRhct`, `parseWdrt`, `parseWddt`, `parseRimt` (and `rimtMapId`), `parseDtpr`, `parseIgdOpRegion`, `parseGsci`, `parsePtdt`, `parseBdat`, `parseRasf`, `parseWaet`, `parseMcfg`, `parseHpet`, `parseBgrt`,
   `parseSrat`, `parseSlit`, `parseSpcr`, `parseDbg2`, `parseDbgp`,
