@@ -48,6 +48,9 @@ import {
   parseBdat,
   parseWaet,
   parseDtpr,
+  parseGsci,
+  parseIgdOpRegion,
+  parsePtdt,
   parseMcfg,
   parsePcct,
   parsePptt,
@@ -3632,4 +3635,115 @@ test("parseDtpr reads TPR instances and the serialization registers", () => {
   );
   assert.deepEqual(cut.instances, [{ flags: 0, tprBases: [0xfedd1950] }]);
   assert.deepEqual(cut.serializeRequests, []);
+});
+
+test("parseIgdOpRegion reads the header, mailboxes and VBT; parseGsci its copy in a GSCI", () => {
+  const op = new Uint8Array(8192);
+  op.set(ascii("IntelGraphicsMem", 16), 0);
+  op.set(le(8192, 4), 16);
+  op.set([0, 1, 1, 2], 20); // revision 1, 2.1
+  op.set(
+    ascii("American Megatrends Inc.", 32).map((c) => c || 0x20),
+    24,
+  );
+  op.set(ascii("1800", 16), 56);
+  op.set(le(0x15, 4), 88); // ACPI, ASLE, ASLE extension
+  op.set(le(0x2400, 8), 0x300 + 186); // RVDA: past the OpRegion, relative
+  op.set(le(0x1800, 4), 0x300 + 194);
+  op.set(
+    [
+      ...ascii("$VBT EAGLELAKE", 20),
+      ...le(100, 2),
+      ...le(48, 2),
+      ...le(300, 2),
+    ],
+    0x400,
+  );
+  const r = parseIgdOpRegion(op);
+  assert.deepEqual(
+    { ...r, vbt: r.vbt.length },
+    {
+      major: 2,
+      minor: 1,
+      revision: 1,
+      size: 8192,
+      biosVersion: "American Megatrends Inc.",
+      vbiosVersion: "1800",
+      driverVersion: "",
+      mailboxes: {
+        acpi: true,
+        swsci: false,
+        asle: true,
+        asleExt: true,
+        backlight: false,
+      },
+      mailboxMask: 0x15,
+      driverModel: 0,
+      pcon: 0,
+      rawVbt: { address: 0x2400, size: 0x1800, relative: true },
+      vbt: 300,
+    },
+  );
+  assert.equal(String.fromCharCode(...r.vbt.subarray(0, 4)), "$VBT");
+  // A VBT that says it runs past its area (the ASLE extension's, here) isn't one.
+  op.set(le(0x1c00, 2), 0x400 + 24);
+  assert.equal(parseIgdOpRegion(op).vbt, null);
+  assert.equal(parseIgdOpRegion(new Uint8Array(64)), null);
+  const g = parseGsci(table("GSCI", 1, [...op]));
+  assert.equal(g.vbiosVersion, "1800");
+  assert.equal(parseGsci(table("GSCI", 1, [1, 2, 3])), null);
+});
+
+test("parsePtdt reads each component's GUID, name and version", () => {
+  const u16s = (s) =>
+    [...s].flatMap((c) => le(c.charCodeAt(0), 2)).concat([0, 0]);
+  const rec = (value, guid, name) => {
+    const n = u16s(name);
+    return [
+      ...le(0, 2),
+      ...le(48 + n.length, 2),
+      ...le(1, 2),
+      ...le(0, 2),
+      ...value,
+      ...new Array(24 - value.length).fill(0),
+      ...guid,
+      ...n,
+    ];
+  };
+  const guid = [
+    0x5d, 0xa2, 0x2b, 0xa6, 0xfc, 0xff, 0xc6, 0x4a, 0xa9, 0x0e, 0x24, 0x57,
+    0xac, 0x0e, 0x47, 0x7e,
+  ];
+  const p = parsePtdt(
+    table("PTDT", 0, [
+      ...rec([0xa9, 0x09, 0x2f, 0x00, 0x0f], guid, "ME Firmware Version"),
+      ...rec([0xff, 0xff, 0xff, 0xff, 0xff], guid, "MEBx version"),
+    ]),
+  );
+  assert.deepEqual(
+    p.records.map((r) => ({ ...r, value: r.value.length })),
+    [
+      {
+        guid: "a62ba25d-fffc-4ac6-a90e-2457ac0e477e",
+        name: "ME Firmware Version",
+        version: { major: 15, minor: 0, revision: 47, build: 2473 },
+        value: 24,
+      },
+      {
+        guid: "a62ba25d-fffc-4ac6-a90e-2457ac0e477e",
+        name: "MEBx version",
+        version: null,
+        value: 24,
+      },
+    ],
+  );
+  assert.deepEqual(parsePtdt(table("PTDT", 0, [])).records, []);
+  // A record past the table ends them.
+  const cut = rec([1], guid, "X");
+  assert.deepEqual(
+    parsePtdt(
+      table("PTDT", 0, [...cut.slice(0, 2), 0xff, 0x00, ...cut.slice(4)]),
+    ).records,
+    [],
+  );
 });

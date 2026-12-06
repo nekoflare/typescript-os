@@ -4867,3 +4867,157 @@ export function parseDtpr(table: Uint8Array): Dtpr {
     rest: Math.max(0, t.length - o),
   };
 }
+
+/** Intel's IGD OpRegion: where Intel graphics and the firmware meet (its mailboxes, and the VBT). */
+export type IgdOpRegion = {
+  /** Its version (major.minor) and revision. */
+  major: number;
+  minor: number;
+  revision: number;
+  /** Its size field as it is (8 in a 1.0 one of the corpus's, 8192 in 2.0 ones). */
+  size: number;
+  biosVersion: string;
+  vbiosVersion: string;
+  driverVersion: string;
+  /** The mailboxes it has, as Linux's i915 names them: ACPI's (1), SWSCI's (2, obsolete from 2.x), ASLE's (3), ASLE's extension (5), the backlight's (2, from 3.x). */
+  mailboxes: {
+    acpi: boolean;
+    swsci: boolean;
+    asle: boolean;
+    asleExt: boolean;
+    backlight: boolean;
+  };
+  /** The mailboxes field as it is. */
+  mailboxMask: number;
+  driverModel: number;
+  pcon: number;
+  /**
+   * The raw VBT the ASLE mailbox points to (2.0 on): a physical address in
+   * 2.0, an offset from the OpRegion in 2.1 and later (`relative`), and
+   * its size; null where it points nowhere.
+   */
+  rawVbt: { address: number; size: number; relative: boolean } | null;
+  /** The VBT in the OpRegion (at 0x400), if one's there ("$VBT", its size within its area): its bytes. */
+  vbt: Uint8Array | null;
+};
+
+/**
+ * An IGD OpRegion's bytes (what the graphics device's ASLS register
+ * points to, 8 KiB; or a GSCI's body), read as Linux's i915 reads its
+ * header, its mailboxes and its VBT: null if it doesn't start with
+ * "IntelGraphicsMem".
+ */
+export function parseIgdOpRegion(bytes: Uint8Array): IgdOpRegion | null {
+  const t = new Bytes(bytes);
+  if (t.text(0, 16) !== "IntelGraphicsMem") return null;
+  const major = t.u8(23);
+  const minor = t.u8(22);
+  const mask = t.u32(88);
+  const asle = (mask & 4) !== 0;
+  const asleExt = (mask & 16) !== 0;
+  const trim = (s: string) => s.replace(/\s+$/, "");
+  // ASLE's RVDA and RVDS (its mailbox at 0x300).
+  const rvda = t.u64(0x300 + 186);
+  const rvds = t.u32(0x300 + 194);
+  let vbt: Uint8Array | null = null;
+  const end = Math.min(bytes.length, asleExt ? 0x1c00 : 0x2000);
+  if (t.text(0x400, 4) === "$VBT") {
+    const n = t.u16(0x400 + 24);
+    if (n >= 4 && 0x400 + n <= end) vbt = bytes.slice(0x400, 0x400 + n);
+  }
+  return {
+    major,
+    minor,
+    revision: t.u8(21),
+    size: t.u32(16),
+    biosVersion: trim(t.text(24, 32)),
+    vbiosVersion: trim(t.text(56, 16)),
+    driverVersion: trim(t.text(72, 16)),
+    mailboxes: {
+      acpi: (mask & 1) !== 0,
+      swsci: (mask & 2) !== 0,
+      asle,
+      asleExt,
+      backlight: (mask & 32) !== 0,
+    },
+    mailboxMask: mask,
+    driverModel: t.u32(92),
+    pcon: t.u32(96),
+    rawVbt:
+      major >= 2 && asle && rvda !== 0 && rvds !== 0
+        ? { address: rvda, size: rvds, relative: major > 2 || minor >= 1 }
+        : null,
+    vbt,
+  };
+}
+
+/**
+ * A GSCI's bytes ("GMCH SCI": a table ACPICA knows by name alone): a copy
+ * of the IGD OpRegion after the header, in every one of the corpus's.
+ * Null if what follows the header isn't one.
+ */
+export function parseGsci(table: Uint8Array): IgdOpRegion | null {
+  const t = body(table);
+  return parseIgdOpRegion(table.subarray(36, Math.max(36, t.length)));
+}
+
+/** One of a PTDT's records: a firmware component's version. */
+export type PtdtRecord = {
+  /** The component's GUID, as uuidText() writes it, and its name ("ME Firmware Version"). */
+  guid: string;
+  name: string;
+  /**
+   * Its version, read as most records have it (a 16-bit build, then
+   * revision, minor and major); null where all five bytes are 0xFF (not
+   * there). Some records encode theirs otherwise (GOP's reads as hex
+   * digits): `value` has the bytes.
+   */
+  version: {
+    major: number;
+    minor: number;
+    revision: number;
+    build: number;
+  } | null;
+  /** The record's 24 bytes of value, as they are. */
+  value: Uint8Array;
+};
+
+/**
+ * A PTDT's bytes ("Platform Telemetry Data Table": no layout of it is
+ * published). It's read as every one of the corpus's is laid out: after
+ * the header, records of a 16-bit length (at 2), 24 bytes of value (at 8),
+ * a GUID (at 32) and a NUL-terminated UTF-16 name (at 48) to their end;
+ * one shorter than that, or past the table, ends them.
+ */
+export function parsePtdt(table: Uint8Array): { records: PtdtRecord[] } {
+  const t = body(table);
+  const records: PtdtRecord[] = [];
+  for (let o = 36; o + 48 <= t.length;) {
+    const len = t.u16(o + 2);
+    if (len < 48 || o + len > t.length) break;
+    let name = "";
+    for (let i = o + 48; i + 1 < o + len; i += 2) {
+      const c = t.u16(i);
+      if (c === 0) break;
+      name += String.fromCharCode(c);
+    }
+    const v = table.slice(o + 8, o + 32);
+    const none = v[0] & v[1] & v[2] & v[3] & v[4];
+    records.push({
+      guid: uuidText(table, o + 32),
+      name,
+      version:
+        none === 0xff
+          ? null
+          : {
+              major: v[4],
+              minor: v[3],
+              revision: v[2],
+              build: v[0] | (v[1] << 8),
+            },
+      value: v,
+    });
+    o += len;
+  }
+  return { records };
+}
