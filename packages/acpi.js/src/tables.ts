@@ -3463,3 +3463,87 @@ export function parseCrat(table: Uint8Array): Crat {
   }
   return crat;
 }
+
+/** A firmware component's version, in a PHAT. */
+export type PhatVersion = {
+  /** The component's GUID, as uuidText() writes it. */
+  component: string;
+  /** Its version, as its two halves (the producer's own form, all 64 bits of it). */
+  version: { lo: number; hi: number };
+  /** Who made it: often four ASCII characters, read little-endian (0x43544E49 "INTC"). */
+  producerId: number;
+};
+
+/** A device's health, in a PHAT. */
+export type PhatHealth = {
+  revision: number;
+  /** 0 errors found, 1 no errors, 2 unknown, 3 advisory. */
+  health: number;
+  /** Its device's GUID, as uuidText() writes it. */
+  device: string;
+  /** A UEFI device path, as text ("PciRoot(0x0)"). */
+  devicePath: string;
+  /** What the device's GUID says it is; empty if there's none. */
+  data: Uint8Array;
+};
+
+/** The PHAT (Platform Health Assessment Table). */
+export type Phat = {
+  versions: PhatVersion[];
+  health: PhatHealth[];
+  /** The types of the records that aren't read here, in their order. */
+  other: number[];
+};
+
+/**
+ * A PHAT's bytes, read with ACPICA's layout and as its disassembler
+ * reads them (a health record's path and data; a block of zeros between
+ * records skipped): a record shorter than its header, or past the table,
+ * ends them; a version record's elements stop at its end.
+ */
+export function parsePhat(table: Uint8Array): Phat {
+  const t = body(table);
+  const phat: Phat = { versions: [], health: [], other: [] };
+  for (let o = 36; o + 5 <= t.length;) {
+    const type = t.u16(o);
+    const len = t.u16(o + 2);
+    if (type === 0 && len === 0 && t.u32(o + 8) === 0) {
+      // A block of zeros, which some firmware leaves between records:
+      // skipped to the next byte that isn't, as ACPICA's disassembler does.
+      while (o < t.length && t.u8(o) === 0) o++;
+      continue;
+    }
+    if (len < 5 || o + len > t.length) break;
+    const end = o + len;
+    if (type === 0 && len >= 12) {
+      const n = t.u32(o + 8);
+      for (let k = 0, p = o + 12; k < n && p + 28 <= end; k++, p += 28) {
+        phat.versions.push({
+          component: uuidText(table, p),
+          version: { lo: t.u32(p + 16), hi: t.u32(p + 20) },
+          producerId: t.u32(p + 24),
+        });
+      }
+    } else if (type === 1 && len >= 28) {
+      const at = t.u32(o + 24);
+      const dataAt = at >= 28 && at <= len ? o + at : end;
+      let devicePath = "";
+      for (let p = o + 28; p + 2 <= dataAt; p += 2) {
+        const c = t.u16(p);
+        if (c === 0) break;
+        devicePath += String.fromCharCode(c);
+      }
+      phat.health.push({
+        revision: t.u8(o + 4),
+        health: t.u8(o + 7),
+        device: uuidText(table, o + 8),
+        devicePath,
+        data: at === 0 ? new Uint8Array(0) : table.slice(dataAt, end),
+      });
+    } else {
+      phat.other.push(type);
+    }
+    o = end;
+  }
+  return phat;
+}

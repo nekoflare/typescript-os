@@ -30,6 +30,7 @@ import {
   parseNhlt,
   parseVfct,
   parseCrat,
+  parsePhat,
   parseMcfg,
   parsePcct,
   parsePptt,
@@ -2478,4 +2479,102 @@ test("parseCrat reads compute units, memory, caches, TLBs and links", () => {
   );
   assert.equal(cut.computeUnits.length, 1);
   assert.deepEqual(cut.memory, []);
+});
+
+test("parsePhat reads versions and health, past a block of zeros", () => {
+  const guid = (x) => new Array(16).fill(x);
+  const element = (x, lo, hi) => [
+    ...guid(x),
+    ...le(lo, 4),
+    ...le(hi, 4),
+    ...ascii("INTC", 4),
+  ];
+  const versions = [
+    0,
+    0,
+    ...le(12 + 2 * 28, 2),
+    1,
+    0,
+    0,
+    0,
+    ...le(2, 4),
+    ...element(0x11, 0x00650070, 0xc),
+    ...element(0x22, 0xffffffff, 0xff),
+  ];
+  const path = [..."PciRoot(0x0)"]
+    .flatMap((c) => [c.charCodeAt(0), 0])
+    .concat([0, 0]);
+  const data = [1, 2, 3];
+  const health = [
+    1,
+    0,
+    ...le(28 + path.length + data.length, 2),
+    1,
+    0,
+    0,
+    1,
+    ...guid(0x33),
+    ...le(28 + path.length, 4),
+    ...path,
+    ...data,
+  ];
+  const noData = [
+    1,
+    0,
+    ...le(28 + 4, 2),
+    1,
+    0,
+    0,
+    3,
+    ...guid(0x44),
+    ...le(0, 4),
+    0x41,
+    0,
+    0,
+    0,
+  ];
+  const odd = [9, 0, ...le(5, 2), 0]; // a type that isn't read
+  const p = parsePhat(
+    table("PHAT", 1, [
+      ...versions,
+      ...new Array(20).fill(0),
+      ...health,
+      ...noData,
+      ...odd,
+    ]),
+  );
+  assert.deepEqual(p.versions, [
+    {
+      component: "11111111-1111-1111-1111-111111111111",
+      version: { lo: 0x00650070, hi: 0xc },
+      producerId: 0x43544e49,
+    },
+    {
+      component: "22222222-2222-2222-2222-222222222222",
+      version: { lo: 0xffffffff, hi: 0xff },
+      producerId: 0x43544e49,
+    },
+  ]);
+  assert.deepEqual(p.health, [
+    {
+      revision: 1,
+      health: 1,
+      device: "33333333-3333-3333-3333-333333333333",
+      devicePath: "PciRoot(0x0)",
+      data: Uint8Array.from(data),
+    },
+    {
+      revision: 1,
+      health: 3,
+      device: "44444444-4444-4444-4444-444444444444",
+      devicePath: "A",
+      data: new Uint8Array(0),
+    },
+  ]);
+  assert.deepEqual(p.other, [9]);
+  // A record past the table ends them.
+  assert.deepEqual(
+    parsePhat(table("PHAT", 1, [...versions, ...health.slice(0, 30)])).health,
+    [],
+  );
 });
