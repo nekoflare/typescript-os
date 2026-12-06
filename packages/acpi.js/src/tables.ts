@@ -5158,3 +5158,57 @@ export function parseSlic(table: Uint8Array): {
   }
   return { publicKey, marker };
 }
+
+/** One of an RTMA's records. */
+export type RtmaRecord = {
+  /** "_RTACPI_", "_RTUE00_", "_AUXMAC_", ... */
+  name: string;
+  /** What follows its name and length, up to the next record (or the table's end), as it is. */
+  data: Uint8Array;
+};
+
+/**
+ * An RTMA's bytes (HP's: "_HBMART_" its OEM table ID; no layout of it is
+ * published). It's read as all 12 of the corpus's are laid out: records
+ * of an 8-character name ("_" and 6 letters or digits and "_") and a
+ * NUL, a 16-bit length (to the table's end, in every one: they nest),
+ * and data whose last 16 bits count the records inside it. A name that
+ * isn't one ends them.
+ *
+ * `auxMac`, the "_AUXMAC_" record's MAC address (as "40:b0:34:..."), is
+ * its data's 6 bytes from its 20th, where its 8th byte is 1; null where
+ * that's 0 (and the address 0, in the corpus's 2 such) or there's no such
+ * record.
+ * Every one of the corpus's that's set has an HP prefix (by IEEE's
+ * registry).
+ */
+export function parseRtma(table: Uint8Array): {
+  records: RtmaRecord[];
+  auxMac: string | null;
+} {
+  const t = body(table);
+  const nameAt = (o: number): string | null => {
+    if (o + 11 > t.length || t.u8(o + 8) !== 0) return null;
+    const s = t.text(o, 8);
+    return /^_[A-Z0-9]{6}_$/.test(s) ? s : null;
+  };
+  const records: RtmaRecord[] = [];
+  let auxMac: string | null = null;
+  let o = 36;
+  let name = nameAt(o);
+  while (name !== null) {
+    // The next record: the first name after this one's header.
+    let next = o + 11;
+    while (next < t.length && nameAt(next) === null) next++;
+    const data = table.slice(o + 11, Math.min(next, t.length));
+    records.push({ name, data });
+    if (name === "_AUXMAC_" && data.length >= 25 && data[7] === 1) {
+      auxMac = [...data.subarray(19, 25)]
+        .map((b) => b.toString(16).padStart(2, "0"))
+        .join(":");
+    }
+    o = next;
+    name = nameAt(o);
+  }
+  return { records, auxMac };
+}

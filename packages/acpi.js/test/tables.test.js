@@ -54,6 +54,7 @@ import {
   parseSlic,
   parseIgdOpRegion,
   parsePtdt,
+  parseRtma,
   parseMcfg,
   parsePcct,
   parsePptt,
@@ -3853,4 +3854,55 @@ test("parseMsdm reads the product key; parseSlic the public key and the marker; 
   assert.deepEqual(parseCdit(table("CDIT", 1, [...le(2, 4), 10, 20, 20])), [
     [10, 20],
   ]);
+});
+
+test("parseRtma walks HP's named records and gives _AUXMAC_'s MAC address", () => {
+  // As the corpus's are laid out: _RTACPI_, _RTUE00_ and _AUXMAC_, each a
+  // name, a NUL, a length to the table's end, and data ending in a count.
+  const rec = (name, length, data) => [
+    ...ascii(name, 8),
+    0,
+    ...le(length, 2),
+    ...data,
+  ];
+  const acpi = [0, ...new Array(16).fill(0xff), 1, 0];
+  const ue = [0, 2, 0, 0x0b, 0xda, 0x81, 0x53, ...new Array(34).fill(0), 1, 0];
+  const aux = (set, mac) => [
+    ...new Array(7).fill(0),
+    set,
+    ...new Array(7).fill(0),
+    1,
+    0,
+    0,
+    0,
+    ...mac,
+    0,
+    0,
+  ];
+  const rtma = (set, mac) =>
+    table("RTMA", 1, [
+      ...rec("_RTACPI_", 122, acpi),
+      ...rec("_RTUE00_", 92, ue),
+      ...rec("_AUXMAC_", 38, aux(set, mac)),
+    ]);
+  const r = parseRtma(rtma(1, [0x40, 0xb0, 0x34, 0x01, 0x02, 0x03]));
+  assert.deepEqual(
+    r.records.map((x) => [x.name, x.data.length]),
+    [
+      ["_RTACPI_", 19],
+      ["_RTUE00_", 43],
+      ["_AUXMAC_", 27],
+    ],
+  );
+  assert.equal(r.auxMac, "40:b0:34:01:02:03");
+  assert.equal(parseRtma(rtma(0, [0, 0, 0, 0, 0, 0])).auxMac, null);
+  // What isn't a name ends the records.
+  assert.deepEqual(
+    parseRtma(table("RTMA", 1, [...ascii("RTACPI__", 8), 0, 0, 0])).records,
+    [],
+  );
+  assert.deepEqual(parseRtma(table("RTMA", 1, [])), {
+    records: [],
+    auxMac: null,
+  });
 });
