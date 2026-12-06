@@ -358,7 +358,7 @@ node)`: Intel's DPTF tables (`_TRT`: which devices heat which zones;
   a DMA controller's shared information, as Linux's acpi-dma reads it,
   and their interrupt, timer and DMA descriptors), `parseWpbt` (the
   binary firmware leaves for Windows to run, and its arguments),
-  `parseSpcr` and `parseDbg2` (the
+  `parseAspt` (AMD's security processor's registers), `parseSpcr` and `parseDbg2` (the
   firmware's console and debug ports), `parseLpit` (S0ix states), and
   `parseDmar` and `parseIvrs` (Intel's and AMD's IOMMUs: their units,
   what devices each covers, I/O APICs and HPETs included, and memory to

@@ -33,6 +33,7 @@ import {
   parsePhat,
   parseCsrt,
   parseWpbt,
+  parseAspt,
   parseMcfg,
   parsePcct,
   parsePptt,
@@ -2687,4 +2688,58 @@ test("parseWpbt reads the handoff and its arguments as long as they say", () => 
       .arguments,
     "1",
   );
+});
+
+test("parseAspt reads the security processor's registers", () => {
+  const entry = (type, length, rest) => [
+    ...le(type, 2),
+    ...le(length, 2),
+    ...rest,
+  ];
+  const global = entry(0, 32, [
+    ...le(0, 4),
+    ...le(0xfe000000, 8),
+    ...le(0xfe000008, 8),
+    ...le(0xfe000010, 8),
+  ]);
+  const sev = entry(1, 32, [
+    5,
+    0,
+    0,
+    0,
+    ...le(0xfe000100, 8),
+    ...le(0xfe000104, 8),
+    ...le(0xfe000108, 8),
+  ]);
+  const acpi = entry(2, 32, [
+    ...le(0, 4),
+    ...le(0xfe000200, 8),
+    ...new Array(16).fill(0),
+  ]);
+  const odd = entry(7, 4, []);
+  const a = parseAspt(
+    table("ASPT", 1, [...le(4, 4), ...global, ...sev, ...acpi, ...odd]),
+  );
+  assert.deepEqual(a, {
+    global: {
+      featureRegister: 0xfe000000,
+      interruptEnableRegister: 0xfe000008,
+      interruptStatusRegister: 0xfe000010,
+    },
+    sevMailbox: {
+      interruptId: 5,
+      commandResponseRegister: 0xfe000100,
+      commandBufferLowRegister: 0xfe000104,
+      commandBufferHighRegister: 0xfe000108,
+    },
+    acpiMailbox: { commandResponseRegister: 0xfe000200 },
+    other: [7],
+  });
+  // As real machines' are: no entries, a zero header after the count.
+  assert.deepEqual(parseAspt(table("ASPT", 1, new Array(16).fill(0))), {
+    global: null,
+    sevMailbox: null,
+    acpiMailbox: null,
+    other: [],
+  });
 });

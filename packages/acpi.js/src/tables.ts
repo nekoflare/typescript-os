@@ -3677,3 +3677,62 @@ export function parseWpbt(table: Uint8Array): Wpbt {
     arguments: args,
   };
 }
+
+/** The ASPT (AMD Secure Processor Table): where the security processor's registers are (physical addresses). */
+export type Aspt = {
+  global: {
+    featureRegister: number;
+    interruptEnableRegister: number;
+    interruptStatusRegister: number;
+  } | null;
+  sevMailbox: {
+    /** The interrupt (its bit in the enable and status registers) the mailbox raises. */
+    interruptId: number;
+    commandResponseRegister: number;
+    commandBufferLowRegister: number;
+    commandBufferHighRegister: number;
+  } | null;
+  acpiMailbox: { commandResponseRegister: number } | null;
+  /** The types of the entries that aren't read here, in their order. */
+  other: number[];
+};
+
+/**
+ * An ASPT's bytes, read with ACPICA's layout: an entry shorter than its
+ * header, or past the table, ends them; one too short for its type is
+ * counted in `other`.
+ */
+export function parseAspt(table: Uint8Array): Aspt {
+  const t = body(table);
+  const aspt: Aspt = {
+    global: null,
+    sevMailbox: null,
+    acpiMailbox: null,
+    other: [],
+  };
+  for (let o = 40; o + 4 <= t.length;) {
+    const type = t.u16(o);
+    const len = t.u16(o + 2);
+    if (len < 4 || o + len > t.length) break;
+    if (type === 0 && len >= 32) {
+      aspt.global = {
+        featureRegister: t.u64(o + 8),
+        interruptEnableRegister: t.u64(o + 16),
+        interruptStatusRegister: t.u64(o + 24),
+      };
+    } else if (type === 1 && len >= 32) {
+      aspt.sevMailbox = {
+        interruptId: t.u8(o + 4),
+        commandResponseRegister: t.u64(o + 8),
+        commandBufferLowRegister: t.u64(o + 16),
+        commandBufferHighRegister: t.u64(o + 24),
+      };
+    } else if (type === 2 && len >= 16) {
+      aspt.acpiMailbox = { commandResponseRegister: t.u64(o + 8) };
+    } else {
+      aspt.other.push(type);
+    }
+    o += len;
+  }
+  return aspt;
+}
