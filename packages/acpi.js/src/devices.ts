@@ -1391,6 +1391,34 @@ export function slotNumber(aml: Interpreter, device: Node): number | null {
   return intOf(child(aml, device, "_SUN"));
 }
 
+/**
+ * The proximity domain a device is in (_PXM, which the SRAT's and SLIT's
+ * domains are): its own, or its nearest ancestor's, as Linux's
+ * acpi_get_pxm finds it; null if none has one.
+ */
+export function proximity(aml: Interpreter, device: Node): number | null {
+  for (let n: Node | null = device; n !== null; n = n.parent) {
+    if (n.child("_PXM") === undefined) continue;
+    const v = intOf(child(aml, n, "_PXM"));
+    if (v !== null) return v;
+  }
+  return null;
+}
+
+/** A device's hardware revision (_HRV), or null. */
+export function hardwareRevision(
+  aml: Interpreter,
+  device: Node,
+): number | null {
+  return intOf(child(aml, device, "_HRV"));
+}
+
+/** A device's subsystem ID (_SUB: a String, its vendor's 4 characters and 4 hex digits), or null. */
+export function subsystemId(aml: Interpreter, device: Node): string | null {
+  const v = child(aml, device, "_SUB");
+  return v !== null && v.type === STRING ? v.s : null;
+}
+
 /** A device can be taken out (_RMV says so, or it has an _EJ0); null if neither says. */
 export function removable(aml: Interpreter, device: Node): boolean | null {
   const rmv = intOf(child(aml, device, "_RMV"));

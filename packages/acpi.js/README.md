@@ -268,6 +268,9 @@ identify)`: an IDE channel's `_GTM` (each drive's PIO and DMA cycle
   times, and flags) and `_STM` (with each drive's IDENTIFY data).
 - `ataTaskFiles(aml, drive)`: the ATA commands its `_GTF` wants sent
   to a drive after a reset or resume (7 registers each).
+- `proximity(aml, device)`: the proximity domain (NUMA node) it's in,
+  its `_PXM` or its nearest ancestor's; `hardwareRevision` (`_HRV`)
+  and `subsystemId` (`_SUB`).
 - `dosName(aml, device)`: its `_DDN` (`COM1`, say); `disableDevice(aml,
 device)` calls its `_DIS`.
 - `sleepStateLimits(aml, device, state)`: the D-states a device may be

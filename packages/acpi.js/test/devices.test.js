@@ -36,6 +36,9 @@ import {
   disableDevice,
   ataTaskFiles,
   ideTiming,
+  proximity,
+  hardwareRevision,
+  subsystemId,
   setIdeTiming,
   processorsToIdle,
   resetPowerResource,
@@ -1030,4 +1033,25 @@ test("DevicePower.current: from its power resources, then _PSC", () => {
   // _PSC alone; nothing.
   assert.equal(p.current(aml.find("\\DEVC")), 2);
   assert.equal(p.current(aml.find("\\DEVD")), null);
+});
+
+test("proximity (its own _PXM or an ancestor's), hardwareRevision, subsystemId", () => {
+  const { aml } = loadedWith([
+    ...device("PCI1", [
+      ...name("_PXM", int(1)),
+      ...device("DEV0", [
+        ...name("_HRV", int(3)),
+        ...name("_SUB", str("ABCD1234")),
+      ]),
+      ...device("DEV1", [...name("_PXM", int(2))]),
+    ]),
+    ...device("PCI0", []),
+  ]);
+  const d0 = aml.find("\\PCI1.DEV0");
+  assert.equal(proximity(aml, d0), 1);
+  assert.equal(proximity(aml, aml.find("\\PCI1.DEV1")), 2);
+  assert.equal(proximity(aml, aml.find("\\PCI0")), null);
+  assert.equal(hardwareRevision(aml, d0), 3);
+  assert.equal(subsystemId(aml, d0), "ABCD1234");
+  assert.equal(subsystemId(aml, aml.find("\\PCI0")), null);
 });
