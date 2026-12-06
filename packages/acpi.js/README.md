@@ -238,6 +238,12 @@ cold?)` runs `_PSx` and keeps the power resources `_PRx` lists on while
   handled); `dock(aml, node, docked)` (`_DCK`).
 - `powerSourceOnline(aml, node)`: an AC adapter's `_PSR`;
   `lidOpen(aml, node)`: a lid's `_LID`.
+- WMI (a PNP0C14 device's): `wmiBlocks(aml, device)` reads its `_WDG`
+  (each block's GUID, object ID or notification value, instances and
+  flags: `WMI_EXPENSIVE`, `WMI_METHOD`, `WMI_STRING`, `WMI_EVENT`), and
+  `wmiQuery`, `wmiSet`, `wmiMethod`, `wmiEnableEvent` and `wmiEventData`
+  call a block's `WQxx` (around `WCxx` for an expensive block), `WSxx`,
+  `WMxx`, `WExx` and `_WED`, as Linux's wmi driver calls them.
 - `sleepStateLimits(aml, device, state)`: the D-states a device may be
   in while the system is in sleep state `state` (0-4): `shallowest`
   (`_SxD`) and, to wake it, `deepestWake` (`_SxW`); 4 is D3cold.

@@ -224,6 +224,19 @@ export type { EcGpe } from "./ec.js";
 export { spaceName } from "./regions.js";
 export { WATCHDOG, watchdogAction } from "./wdat.js";
 export {
+  WMI_EVENT,
+  WMI_EXPENSIVE,
+  WMI_METHOD,
+  WMI_STRING,
+  wmiBlocks,
+  wmiEnableEvent,
+  wmiEventData,
+  wmiMethod,
+  wmiQuery,
+  wmiSet,
+} from "./wmi.js";
+export type { WmiBlock } from "./wmi.js";
+export {
   mapId,
   parseBert,
   parseBgrt,
