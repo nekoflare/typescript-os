@@ -3736,3 +3736,105 @@ export function parseAspt(table: Uint8Array): Aspt {
   }
   return aspt;
 }
+
+/** A device the SDEV (Secure Devices table) says is secure. */
+export type SdevDevice = {
+  /** Its handoff to an OS that isn't secure is allowed. */
+  handoffToUnsecureOs: boolean;
+  /** The vendor's data about it. */
+  vendorData: Uint8Array;
+} & (
+  | {
+      kind: "namespace";
+      /** Its path in the namespace ("\_SB.PC00.XHCI.RHUB.HS08.DCAM"). */
+      path: string;
+      /**
+       * What secures it, if the entry says there is something (an
+       * identification component, type 0, or a memory one, type 1, with
+       * its base and length), as bytes after its four-byte header; null
+       * if there's none.
+       */
+      secureComponent: {
+        type: number;
+        memory: { base: number; length: number } | null;
+        data: Uint8Array;
+      } | null;
+    }
+  | {
+      kind: "pcie";
+      segment: number;
+      startBus: number;
+      /** The devices and functions from the start bus to it. */
+      path: { device: number; function: number }[];
+    }
+);
+
+/**
+ * An SDEV's devices, with ACPICA's layout: an entry shorter than its
+ * header, or past the table, ends them; offsets are from the entry's
+ * start, and what they point past it at is left empty; entries of other
+ * types are left out.
+ */
+export function parseSdev(table: Uint8Array): SdevDevice[] {
+  const t = body(table);
+  const out: SdevDevice[] = [];
+  for (let o = 36; o + 4 <= t.length;) {
+    const type = t.u8(o);
+    const flags = t.u8(o + 1);
+    const len = t.u16(o + 2);
+    if (len < 4 || o + len > t.length) break;
+    const end = o + len;
+    // `n` bytes at `at` from the entry's start, if they're in it.
+    const part = (at: number, n: number) =>
+      at + n <= len ? table.slice(o + at, o + at + n) : new Uint8Array(0);
+    const handoffToUnsecureOs = (flags & 1) !== 0;
+    if (type === 0 && len >= 12) {
+      const id = part(t.u16(o + 4), t.u16(o + 6));
+      let path = "";
+      for (const c of id) {
+        if (c === 0) break;
+        path += String.fromCharCode(c);
+      }
+      let secureComponent: (SdevDevice & {
+        kind: "namespace";
+      })["secureComponent"] = null;
+      if ((flags & 2) !== 0 && len >= 16) {
+        const c = part(t.u16(o + 12), t.u16(o + 14));
+        if (c.length >= 4) {
+          const m = new Bytes(c);
+          secureComponent = {
+            type: c[0],
+            memory:
+              c[0] === 1 && c.length >= 24
+                ? { base: m.u64(8), length: m.u64(16) }
+                : null,
+            data: c.slice(4),
+          };
+        }
+      }
+      out.push({
+        kind: "namespace",
+        handoffToUnsecureOs,
+        path,
+        secureComponent,
+        vendorData: part(t.u16(o + 8), t.u16(o + 10)),
+      });
+    } else if (type === 1 && len >= 16) {
+      const p = part(t.u16(o + 8), t.u16(o + 10));
+      const path: { device: number; function: number }[] = [];
+      for (let k = 0; k + 2 <= p.length; k += 2) {
+        path.push({ device: p[k], function: p[k + 1] });
+      }
+      out.push({
+        kind: "pcie",
+        handoffToUnsecureOs,
+        segment: t.u16(o + 4),
+        startBus: t.u16(o + 6),
+        path,
+        vendorData: part(t.u16(o + 12), t.u16(o + 14)),
+      });
+    }
+    o = end;
+  }
+  return out;
+}

@@ -34,6 +34,7 @@ import {
   parseCsrt,
   parseWpbt,
   parseAspt,
+  parseSdev,
   parseMcfg,
   parsePcct,
   parsePptt,
@@ -2742,4 +2743,80 @@ test("parseAspt reads the security processor's registers", () => {
     acpiMailbox: null,
     other: [],
   });
+});
+
+test("parseSdev reads namespace devices, PCIe endpoints and a secure component", () => {
+  const path = [...ascii("\\_SB.PC00.XHCI.RHUB.HS08.DCAM", 29), 0];
+  // A namespace device whose handoff is allowed: its path, then 2 bytes of vendor data.
+  const ns = [
+    0,
+    1,
+    ...le(12 + path.length + 2, 2),
+    ...le(12, 2),
+    ...le(path.length, 2),
+    ...le(12 + path.length, 2),
+    ...le(2, 2),
+    ...path,
+    0xab,
+    0xcd,
+  ];
+  // A PCIe endpoint: segment 0, bus 0, device 0x14 function 0, then 1 byte of vendor data.
+  const pcie = [
+    1,
+    0,
+    ...le(16 + 2 + 1, 2),
+    ...le(0, 2),
+    ...le(0, 2),
+    ...le(16, 2),
+    ...le(2, 2),
+    ...le(18, 2),
+    ...le(1, 2),
+    0x14,
+    0,
+    0x80,
+  ];
+  // A namespace device with a memory component (at 16, 24 bytes), its path after it.
+  const mem = [
+    1,
+    0,
+    ...le(24, 2),
+    ...le(0, 4),
+    ...le(0x1000, 8),
+    ...le(0x2000, 8),
+  ];
+  const name = [...ascii("\\_SB.SDEV", 9), 0];
+  const sec = [
+    0,
+    2,
+    ...le(16 + 24 + name.length, 2),
+    ...le(40, 2),
+    ...le(name.length, 2),
+    ...le(40, 2),
+    ...le(0, 2),
+    ...le(16, 2),
+    ...le(24, 2),
+    ...mem,
+    ...name,
+  ];
+  const odd = [7, 0, ...le(4, 2)]; // another type: left out
+  const d = parseSdev(table("SDEV", 1, [...ns, ...pcie, ...sec, ...odd]));
+  assert.equal(d.length, 3);
+  assert.equal(d[0].kind, "namespace");
+  assert.equal(d[0].path, "\\_SB.PC00.XHCI.RHUB.HS08.DCAM");
+  assert.equal(d[0].handoffToUnsecureOs, true);
+  assert.equal(d[0].secureComponent, null);
+  assert.deepEqual(d[0].vendorData, Uint8Array.from([0xab, 0xcd]));
+  assert.equal(d[1].kind, "pcie");
+  assert.deepEqual(d[1].path, [{ device: 0x14, function: 0 }]);
+  assert.deepEqual(d[1].vendorData, Uint8Array.from([0x80]));
+  assert.equal(d[2].path, "\\_SB.SDEV");
+  assert.equal(d[2].secureComponent.type, 1);
+  assert.deepEqual(d[2].secureComponent.memory, {
+    base: 0x1000,
+    length: 0x2000,
+  });
+  // An offset past its entry gives nothing.
+  const bad = [...ns];
+  bad[4] = 200;
+  assert.equal(parseSdev(table("SDEV", 1, bad))[0].path, "");
 });
