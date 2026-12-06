@@ -142,6 +142,7 @@ export {
   setBatteryTrip,
   notificationThreshold,
   readRom,
+  edid,
   indicateTemperature,
   ambientLight,
   brightness,

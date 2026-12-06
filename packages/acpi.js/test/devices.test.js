@@ -43,6 +43,7 @@ import {
   setBatteryTrip,
   notificationThreshold,
   readRom,
+  edid,
   indicateTemperature,
   setDriveData,
   ambientLight,
@@ -1142,6 +1143,26 @@ test("setBatteryTrip calls _BTP", () => {
   assert.equal(setBatteryTrip(aml, aml.find("\\BAT0"), 4200), true);
   assert.equal(aml.find("\\BAT0.TRIP").obj.lo, 4200);
   assert.equal(setBatteryTrip(aml, aml.find("\\BAT1"), 1), false);
+});
+
+test("edid asks _DDC for 512 bytes down to 128, and takes a Package of one", () => {
+  const LEQUAL = 0x93;
+  const e256 = Array.from({ length: 256 }, (_, i) => i & 0xff);
+  const { aml } = loadedWith([
+    ...device("LCD0", [
+      // Only 256 bytes: _DDC (2)
+      ...method("_DDC", 1, [
+        ...iff([LEQUAL, ...arg(0), ...int(2)], ret(buf(e256))),
+        ...ret(int(0)),
+      ]),
+    ]),
+    ...device("CRT0", [...method("_DDC", 1, ret(pkgOf(buf([0, 0xff]))))]),
+    ...device("TV00", [...method("_DDC", 1, ret(buf([])))]),
+  ]);
+  assert.deepEqual(edid(aml, aml.find("\\LCD0")), Uint8Array.from(e256));
+  assert.deepEqual(edid(aml, aml.find("\\CRT0")), Uint8Array.from([0, 0xff]));
+  assert.equal(edid(aml, aml.find("\\TV00")), null);
+  assert.equal(edid(aml, aml.root), null);
 });
 
 test("readRom calls _ROM 4 KiB at a time, and stops at a short piece", () => {

@@ -228,6 +228,8 @@ cold?)` runs `_PSx` and keeps the power resources `_PRx` lists on while
   change in (`_PSD`, `_TSD`, `_CSD`) and how they're coordinated.
 - `cppc(aml, cpu)`: its `_CPC` (CPPC), each entry by name, an Integer's
   value or the register it's in.
+- `edid(aml, output)`: a display output's EDID (`_DDC`), asked for as
+  Linux asks: 512 bytes, then 384, 256 and 128.
 - `readRom(aml, adapter, offset, length)`: a display adapter's ROM (its
   video BIOS) by `_ROM`, 4 KiB at a time, up to a piece that comes back
   short.

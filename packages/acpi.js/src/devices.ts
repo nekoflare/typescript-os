@@ -428,6 +428,27 @@ function celsius(o: Obj | null): number | null {
 }
 
 /**
+ * A display output's EDID (_DDC), as Linux's video driver asks for it:
+ * 512 bytes (_DDC (4)), then 384, 256 and 128, and the first Buffer that
+ * isn't empty (or a Package of one, as some firmware gives it); null if
+ * it has no _DDC or none was one.
+ */
+export function edid(aml: Interpreter, output: Node): Uint8Array | null {
+  const m = output.child("_DDC");
+  if (m === undefined) return null;
+  for (let blocks = 4; blocks > 0; blocks--) {
+    let v = evaluateNode(aml, m, [integer(blocks)]);
+    if (v !== null && v.type === PACKAGE && v.items.length === 1) {
+      v = v.items[0];
+    }
+    if (v !== null && v.type === BUFFER && v.data.length > 0) {
+      return v.data.slice();
+    }
+  }
+  return null;
+}
+
+/**
  * `length` bytes of a display adapter's ROM (its video BIOS) from
  * `offset`, by _ROM (offset, length), asked for 4 KiB at a time, as ACPI
  * has it and as Linux's nouveau reads it where asking for more fails:
