@@ -119,7 +119,6 @@ export function parseRsdp(rsdp: Uint8Array): Rsdp | null {
   const t = new Bytes(rsdp);
   if (t.text(0, 8) !== "RSD PTR ") return null;
   const revision = t.u8(15);
-  const length = revision >= 2 ? t.u32(20) : 20;
   return {
     revision,
     oemId: t.text(9, 6),
@@ -127,7 +126,8 @@ export function parseRsdp(rsdp: Uint8Array): Rsdp | null {
     xsdt: revision >= 2 ? t.u64(24) : 0,
     checksumOk:
       t.sums(0, 20) &&
-      (revision < 2 || (length <= rsdp.length && t.sums(0, length))),
+      // Revision 2's is over its 36 bytes, whatever its length says.
+      (revision < 2 || (rsdp.length >= 36 && t.sums(0, 36))),
   };
 }
 

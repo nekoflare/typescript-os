@@ -133,6 +133,14 @@ test("parseRsdp and rootTables", () => {
     checksumOk: true,
   });
   assert.equal(parseRsdp(new Uint8Array(20)), null);
+  // Revision 2 cut at the first 20 bytes (their checksum right): the
+  // extended checksum's 36 bytes aren't there.
+  assert.equal(parseRsdp(r.slice(0, 20)).checksumOk, false);
+  // A wrong length (0) changes nothing: the checksum is over 36 bytes.
+  const wrong = r.slice();
+  wrong.set(le(0, 4), 20);
+  wrong[32] = (wrong[32] + 36) & 0xff;
+  assert.equal(parseRsdp(wrong).checksumOk, true);
   const xsdt = table("XSDT", 1, [
     ...le(0x1000, 8),
     ...le(0, 8),
