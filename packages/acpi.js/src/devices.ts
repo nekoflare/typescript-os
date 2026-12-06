@@ -428,6 +428,41 @@ function celsius(o: Obj | null): number | null {
 }
 
 /**
+ * `length` bytes of a display adapter's ROM (its video BIOS) from
+ * `offset`, by _ROM (offset, length), asked for 4 KiB at a time, as ACPI
+ * has it and as Linux's nouveau reads it where asking for more fails:
+ * what it gave, fewer bytes if a piece came back short; null if it has
+ * no _ROM, or the first piece failed or wasn't a Buffer.
+ */
+export function readRom(
+  aml: Interpreter,
+  device: Node,
+  offset: number,
+  length: number,
+): Uint8Array | null {
+  const m = device.child("_ROM");
+  if (m === undefined) return null;
+  const out = new Uint8Array(length);
+  let got = 0;
+  while (got < length) {
+    const want = Math.min(ROM_PIECE, length - got);
+    const v = evaluateNode(aml, m, [integer(offset + got), integer(want)]);
+    if (v === null || v.type !== BUFFER) {
+      if (got === 0) return null;
+      break;
+    }
+    const n = Math.min(want, v.data.length);
+    out.set(v.data.subarray(0, n), got);
+    got += n;
+    if (n < want) break;
+  }
+  return out.slice(0, got);
+}
+
+/** The most _ROM is asked for at once. */
+const ROM_PIECE = 0x1000;
+
+/**
  * How many degrees a device's temperature moves before the platform is
  * told it again (_NTT; _DTI tells it), or null if the device has no _NTT,
  * or it failed. Firmware gives it in tenths of a kelvin either as the

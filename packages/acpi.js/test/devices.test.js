@@ -42,6 +42,7 @@ import {
   subsystemId,
   setBatteryTrip,
   notificationThreshold,
+  readRom,
   indicateTemperature,
   setDriveData,
   ambientLight,
@@ -1141,6 +1142,37 @@ test("setBatteryTrip calls _BTP", () => {
   assert.equal(setBatteryTrip(aml, aml.find("\\BAT0"), 4200), true);
   assert.equal(aml.find("\\BAT0.TRIP").obj.lo, 4200);
   assert.equal(setBatteryTrip(aml, aml.find("\\BAT1"), 1), false);
+});
+
+test("readRom calls _ROM 4 KiB at a time, and stops at a short piece", () => {
+  // Buffer (6000) {...}, its first 3000 bytes given, the rest zeros.
+  const given = Array.from({ length: 3000 }, (_, i) => (i * 7) & 0xff);
+  const rom = [...given, ...new Array(3000).fill(0)];
+  const { aml } = loadedWith([
+    ...device("GFX0", [
+      ...name("ROMB", [0x11, ...pkg([...int(6000), ...given])]),
+      ...name("CALL", int(0)),
+      // Return (Mid (ROMB, Arg0, Arg1)), counting the calls
+      ...method("_ROM", 2, [
+        0x75, // Increment
+        ...path("CALL"),
+        0xa4,
+        0x9e,
+        ...path("ROMB"),
+        ...arg(0),
+        ...arg(1),
+        0x00,
+      ]),
+    ]),
+  ]);
+  const gfx = aml.find("\\GFX0");
+  assert.deepEqual(readRom(aml, gfx, 0, 0x2000), Uint8Array.from(rom));
+  assert.equal(aml.find("\\GFX0.CALL").obj.lo, 2);
+  assert.deepEqual(
+    readRom(aml, gfx, 100, 4),
+    Uint8Array.from(rom.slice(100, 104)),
+  );
+  assert.equal(readRom(aml, aml.root, 0, 16), null);
 });
 
 test("notificationThreshold reads _NTT either way, indicateTemperature calls _DTI", () => {

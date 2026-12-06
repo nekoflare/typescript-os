@@ -228,6 +228,9 @@ cold?)` runs `_PSx` and keeps the power resources `_PRx` lists on while
   change in (`_PSD`, `_TSD`, `_CSD`) and how they're coordinated.
 - `cppc(aml, cpu)`: its `_CPC` (CPPC), each entry by name, an Integer's
   value or the register it's in.
+- `readRom(aml, adapter, offset, length)`: a display adapter's ROM (its
+  video BIOS) by `_ROM`, 4 KiB at a time, up to a piece that comes back
+  short.
 - `videoOutputs(aml, adapter)`: a display adapter's outputs (`_DOD`),
   each with its type and the output device it is;
   `setOutputSwitching(aml, adapter, mode, autoBrightness?)` its `_DOS`.
