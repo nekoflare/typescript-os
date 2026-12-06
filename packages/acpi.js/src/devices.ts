@@ -807,6 +807,95 @@ export function idleStates(aml: Interpreter, cpu: Node): IdleState[] | null {
   return out;
 }
 
+/** One of a processor's or a processor container's low power idle states (_LPI). */
+export type LpiState = {
+  /** µs it's worth entering for. */
+  minResidency: number;
+  /** µs to come out of it. */
+  wakeLatency: number;
+  /** Flags bit 0: the state can be used. */
+  enabled: boolean;
+  /** The flags, all of them. */
+  flags: number;
+  /** What's lost in it, as the architecture says (on Arm, PSCI's context). */
+  archFlags: number;
+  /** The residency counter's frequency (Hz). */
+  residencyCounterFrequency: number;
+  /** The parent level's deepest state (an index, from 1; 0: none) this one lets it enter. */
+  enabledParentState: number;
+  /**
+   * How it's entered: a register (FFixedHW: on Arm, PSCI's power state; on
+   * x86, MWAIT's hint), or an Integer, which a parent level's states give,
+   * to be combined with what's entered below it.
+   */
+  entry: Register | number;
+  /** Its residency and usage counters; null where there's none (a register of zeros). */
+  residencyCounter: Register | null;
+  usageCounter: Register | null;
+  /** Its name, if it has one. */
+  name: string | null;
+};
+
+/** What a processor's or a processor container's _LPI gives. */
+export type LowPowerIdle = {
+  revision: number;
+  /** The level's ID, which states below say they let it enter by. */
+  levelId: number;
+  /** In _LPI's order (each's index is its place, from 1). */
+  states: LpiState[];
+};
+
+/** A counter's register: null if it's missing or all zeros. */
+function counterOf(o: Obj | undefined): Register | null {
+  const r = registerOf(o);
+  if (r === null) return null;
+  return r.space === 0 && r.address === 0 && r.bitWidth === 0 ? null : r;
+}
+
+/**
+ * A processor's or a processor container's (ACPI0010) low power idle
+ * states (_LPI), as Linux reads them: null if it has none, it failed, or
+ * it isn't three Integers and as many states as the third says. States
+ * that aren't a Package of at least seven elements, or whose entry isn't
+ * a register or an Integer, are left out; a minimum residency or wake
+ * latency that isn't an Integer is 10 µs, a residency counter frequency
+ * 1, the other Integers 0.
+ */
+export function lowPowerIdle(
+  aml: Interpreter,
+  node: Node,
+): LowPowerIdle | null {
+  const v = child(aml, node, "_LPI");
+  if (v === null || v.type !== PACKAGE || v.items.length < 4) return null;
+  const revision = intOf(v.items[0]);
+  const levelId = intOf(v.items[1]);
+  const count = intOf(v.items[2]);
+  if (revision === null || levelId === null || count === null) return null;
+  if (count === 0 || count !== v.items.length - 3) return null;
+  const states: LpiState[] = [];
+  for (const e of v.items.slice(3)) {
+    if (e.type !== PACKAGE || e.items.length < 7) continue;
+    const x = e.items;
+    const entry = x[6].type === INTEGER ? intOf(x[6]) : registerOf(x[6]);
+    if (entry === null) continue;
+    const flags = intOf(x[2]) ?? 0;
+    states.push({
+      minResidency: intOf(x[0]) ?? 10,
+      wakeLatency: intOf(x[1]) ?? 10,
+      enabled: (flags & 1) !== 0,
+      flags,
+      archFlags: intOf(x[3]) ?? 0,
+      residencyCounterFrequency: intOf(x[4]) ?? 1,
+      enabledParentState: intOf(x[5]) ?? 0,
+      entry,
+      residencyCounter: counterOf(x[7]),
+      usageCounter: counterOf(x[8]),
+      name: x.length > 9 && x[9].type === STRING ? x[9].s : null,
+    });
+  }
+  return { revision, levelId, states };
+}
+
 /** An AC adapter's _PSR: whether it's online; null if there's none, or it failed. */
 export function powerSourceOnline(
   aml: Interpreter,

@@ -217,6 +217,11 @@ cold?)` runs `_PSx` and keeps the power resources `_PRx` lists on while
   the fastest it may use now (`_PPC`) and the slowest (`_PDL`) and its control and status
   registers (`_PCT`); `idleStates(aml, cpu)`: its C-states (`_CST`), each
   with the register that enters it, its latency and its power.
+- `lowPowerIdle(aml, node)`: a processor's or a processor container's
+  low power idle states (`_LPI`), as Linux reads them: each's minimum
+  residency, wake latency, flags, the parent state it enables, how it's
+  entered (a register, or a parent level's Integer), its counters and
+  name.
 - `throttling(aml, cpu)`: its throttling states (`_TSS`, `_TPC`, `_TDL`,
   `_PTC`). `performanceDependency`, `throttlingDependency` and
   `idleDependencies(aml, cpu)`: the domains its P-, T- and C-states

@@ -20,6 +20,7 @@ import {
   ejectDependents,
   idleDependencies,
   idleStates,
+  lowPowerIdle,
   lidOpen,
   ost,
   performance,
@@ -409,6 +410,66 @@ const register = (space, width, offset, address, access) => {
     0x00,
   ]);
 };
+
+test("lowPowerIdle reads _LPI as Linux does", () => {
+  const FFH = 0x7f;
+  const IO = 0x01;
+  const none = register(0, 0, 0, 0, 0);
+  const state = (residency, latency, flags, parent, entry, name) =>
+    pkgOf(
+      residency,
+      latency,
+      int(flags),
+      int(0),
+      int(0),
+      int(parent),
+      entry,
+      none,
+      none,
+      ...(name === null ? [] : [str(name)]),
+    );
+  const { aml } = loadedWith([
+    ...device("CPU0", [
+      ...name(
+        "_LPI",
+        pkgOf(
+          int(0),
+          int(0),
+          int(4),
+          state(int(2), int(1), 1, 0, register(FFH, 2, 2, 0, 0), "C1"),
+          state(int(700), int(350), 1, 1, register(IO, 8, 0, 0x415, 1), "C3"),
+          // Its residency isn't an Integer: 10 µs; no name.
+          state(str("x"), int(9), 0, 0, int(0x1000000), null),
+          pkgOf(int(1), int(2)), // too short: left out
+        ),
+      ),
+    ]),
+    ...device("CPU1", [
+      ...name("_LPI", pkgOf(int(0), int(0), int(2), pkgOf())),
+    ]),
+  ]);
+  const lpi = lowPowerIdle(aml, aml.find("\\CPU0"));
+  assert.equal(lpi.levelId, 0);
+  assert.deepEqual(
+    lpi.states.map((s) => [
+      s.minResidency,
+      s.wakeLatency,
+      s.enabled,
+      s.enabledParentState,
+      typeof s.entry === "number" ? s.entry : s.entry.space,
+      s.residencyCounter,
+      s.name,
+    ]),
+    [
+      [2, 1, true, 0, FFH, null, "C1"],
+      [700, 350, true, 1, IO, null, "C3"],
+      [10, 9, false, 0, 0x1000000, null, null],
+    ],
+  );
+  // Its count isn't how many states there are.
+  assert.equal(lowPowerIdle(aml, aml.find("\\CPU1")), null);
+  assert.equal(lowPowerIdle(aml, aml.root), null);
+});
 
 test("performance reads _PSS, _PPC and _PCT; idleStates _CST", () => {
   const FFH = 0x7f;

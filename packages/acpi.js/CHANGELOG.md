@@ -90,7 +90,7 @@
   `indicateTemperature` (`_DTI`), `thermalZone` (with its cooling's
   objects) and `setCoolingPolicy`, `sleepStateLimits` (`_SxD`,
   `_SxW`), `performance` (with `_PDL`),
-  `idleStates`, `cppc`, `throttling` (with `_TDL`) and their dependencies,
+  `idleStates`, `lowPowerIdle` (`_LPI`), `cppc`, `throttling` (with `_TDL`) and their dependencies,
   `powerSourceOnline`, `lidOpen`, backlight (`brightnessLevels`,
   `brightness`, `setBrightness`), `videoOutputs` and
   `setOutputSwitching`, `outputState` and `setOutputState`, `usbPort`, `physicalLocation`, `dependencies`,
