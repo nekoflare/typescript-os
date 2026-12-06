@@ -126,7 +126,8 @@ export function parseRsdp(rsdp: Uint8Array): Rsdp | null {
     xsdt: revision >= 2 ? t.u64(24) : 0,
     checksumOk:
       t.sums(0, 20) &&
-      // Revision 2's is over its 36 bytes, whatever its length says.
+      // Revision 2's is over its 36 bytes, whatever its length says, as
+      // ACPICA's AcpiTbValidateRsdp sums it (ACPI_RSDP_XCHECKSUM_LENGTH).
       (revision < 2 || (rsdp.length >= 36 && t.sums(0, 36))),
   };
 }
