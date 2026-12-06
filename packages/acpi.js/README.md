@@ -228,6 +228,8 @@ cold?)` runs `_PSx` and keeps the power resources `_PRx` lists on while
   change in (`_PSD`, `_TSD`, `_CSD`) and how they're coordinated.
 - `cppc(aml, cpu)`: its `_CPC` (CPPC), each entry by name, an Integer's
   value or the register it's in.
+- `madtEntries(aml, device)`: a hot-pluggable processor's or I/O APIC's
+  MADT entries (`_MAT`), read as `parseMadt` reads the MADT's.
 - `hotPlugParameters(aml, bridge)`: the configuration (`_HPP`: cache
   line size, latency timer, SERR and PERR) for what's hot-plugged below
   a PCI bridge, its own or its parents' up to the root bridge, as Linux
@@ -342,7 +344,8 @@ node)`: Intel's DPTF tables (`_TRT`: which devices heat which zones;
   reads it: `X_` registers, else the 32-bit ports; the 32-bit FACS
   address; the revision its length says), `parseFacs`, `parseMadt`
   (x86's local APICs and x2APICs, I/O APICs, overrides and NMIs; Arm's
-  GICC, GICD, MSI frames, GICR and ITS), `parseMcfg`, `parseHpet`,
+  GICC, GICD, MSI frames, GICR and ITS; `parseMadtEntries` reads
+  entries alone), `parseMcfg`, `parseHpet`,
   `parseEcdt`, `parseBgrt` (the boot logo), `parseSrat` and `parseSlit`
   (NUMA domains and their distances), `parseSpcr` and `parseDbg2` (the
   firmware's console and debug ports), `parseLpit` (S0ix states), and

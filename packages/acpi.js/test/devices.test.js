@@ -46,6 +46,7 @@ import {
   edid,
   fanInfo,
   hotPlugParameters,
+  madtEntries,
   fanPerformanceStates,
   fanStatus,
   setFanLevel,
@@ -90,6 +91,7 @@ import {
   op,
   path,
   pkg,
+  le,
   pkgOf,
   ret,
   scope,
@@ -1148,6 +1150,45 @@ test("setBatteryTrip calls _BTP", () => {
   assert.equal(setBatteryTrip(aml, aml.find("\\BAT0"), 4200), true);
   assert.equal(aml.find("\\BAT0.TRIP").obj.lo, 4200);
   assert.equal(setBatteryTrip(aml, aml.find("\\BAT1"), 1), false);
+});
+
+test("madtEntries reads _MAT as the MADT's entries", () => {
+  const { aml } = loadedWith([
+    ...device("CPU8", [
+      // A Processor Local x2APIC (APIC ID 0x108, online capable, _UID 8),
+      // an I/O APIC, and an entry cut short: not read.
+      ...name(
+        "_MAT",
+        buf([
+          9,
+          16,
+          0,
+          0,
+          ...le(0x108, 4),
+          ...le(2, 4),
+          ...le(8, 4),
+          1,
+          12,
+          4,
+          0,
+          ...le(0xfec01000, 4),
+          ...le(24, 4),
+          0,
+          8,
+          1,
+        ]),
+      ),
+    ]),
+    ...device("CPU9", [...name("_MAT", int(0))]),
+  ]);
+  const m = madtEntries(aml, aml.find("\\CPU8"));
+  assert.deepEqual(m.cpus, [
+    { uid: 8, id: 0x108, enabled: false, onlineCapable: true },
+  ]);
+  assert.deepEqual(m.ioApics, [{ id: 4, address: 0xfec01000, gsiBase: 24 }]);
+  assert.deepEqual(m.other, []);
+  assert.equal(madtEntries(aml, aml.find("\\CPU9")), null);
+  assert.equal(madtEntries(aml, aml.root), null);
 });
 
 test("hotPlugParameters finds the nearest _HPP up to the root bridge", () => {

@@ -32,6 +32,7 @@ import {
   walk,
 } from "./objects.js";
 import type { Interpreter } from "./interpreter.js";
+import { parseMadtEntries, type MadtEntries } from "./tables.js";
 import type { Obj } from "./objects.js";
 import { num } from "./u64.js";
 
@@ -425,6 +426,21 @@ function nodeList(aml: Interpreter, node: Node, name: string): Node[] | null {
 function celsius(o: Obj | null): number | null {
   const n = intOf(o);
   return n === null ? null : (n - 2732) / 10;
+}
+
+/**
+ * A processor's or an I/O APIC's MADT entries (_MAT), read as the MADT's
+ * are: what it says it is where the MADT can't say it yet (it's
+ * hot-added); Linux takes the first. Null if it has no _MAT, it failed,
+ * or it isn't a Buffer of an entry's header at least.
+ */
+export function madtEntries(
+  aml: Interpreter,
+  device: Node,
+): MadtEntries | null {
+  const v = child(aml, device, "_MAT");
+  if (v === null || v.type !== BUFFER || v.data.length < 2) return null;
+  return parseMadtEntries(v.data);
 }
 
 /** What a hot-plugged PCI function's configuration is to be (_HPP). */

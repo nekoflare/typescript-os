@@ -26,6 +26,7 @@ import {
   parseIvrs,
   parseLpit,
   parseMadt,
+  parseMadtEntries,
   parseMcfg,
   parsePcct,
   parsePptt,
@@ -256,6 +257,25 @@ test("parseFacs", () => {
     version: 2,
   });
   assert.equal(parseFacs(new Uint8Array(64)), null);
+});
+
+test("parseMadt takes the Local APIC Address Override's address", () => {
+  const t = table("APIC", 5, [
+    ...le(0xfee00000, 4),
+    ...le(0, 4),
+    5,
+    12,
+    0,
+    0,
+    ...le(0x1_0000_0000, 8),
+  ]);
+  const m = parseMadt(t);
+  assert.equal(m.localApicAddress, 0x1_0000_0000);
+  assert.equal("localApicOverride" in m, false);
+  assert.equal(
+    parseMadtEntries(t.subarray(44)).localApicOverride,
+    0x1_0000_0000,
+  );
 });
 
 test("parseMadt reads APICs, overrides, NMIs and the GIC's entries", () => {

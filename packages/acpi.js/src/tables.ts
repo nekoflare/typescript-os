@@ -380,11 +380,15 @@ export type Gicc = MadtCpu & {
 };
 
 /** The MADT. */
-export type Madt = {
+export type Madt = MadtEntries & {
   /** The local APICs' address (x86), as its override has it if there is one. */
   localApicAddress: number;
   /** There are 8259s too (to mask before using the I/O APICs). */
   pcatCompat: boolean;
+};
+
+/** MADT entries, read: the MADT's, or a _MAT's. */
+export type MadtEntries = {
   cpus: MadtCpu[];
   ioApics: { id: number; address: number; gsiBase: number }[];
   /** ISA IRQ `source` arrives on `gsi`, not on the GSI of its number. */
@@ -411,14 +415,32 @@ export type Madt = {
   gicIts: { id: number; base: number }[];
   /** The types of the entries that aren't read here, in their order. */
   other: number[];
+  /** A Local APIC Address Override's address (type 5), if there's one. */
+  localApicOverride?: number;
 };
 
 /** A MADT's bytes, read. */
 export function parseMadt(table: Uint8Array): Madt {
   const t = body(table);
-  const madt: Madt = {
-    localApicAddress: t.u32(36),
+  const e = madtEntries(t, 44);
+  const { localApicOverride, ...rest } = e;
+  return {
+    localApicAddress: localApicOverride ?? t.u32(36),
     pcatCompat: (t.u32(40) & 1) !== 0,
+    ...rest,
+  };
+}
+
+/**
+ * MADT entries (as the MADT has them from offset 44, and _MAT gives them),
+ * read; what follows one that's too short or runs past the end isn't.
+ */
+export function parseMadtEntries(bytes: Uint8Array): MadtEntries {
+  return madtEntries(new Bytes(bytes), 0);
+}
+
+function madtEntries(t: Bytes, from: number): MadtEntries {
+  const madt: MadtEntries = {
     cpus: [],
     ioApics: [],
     overrides: [],
@@ -433,7 +455,7 @@ export function parseMadt(table: Uint8Array): Madt {
   };
   // The least each entry it reads takes (GICC: ACPI 5.1's).
   const MIN = [8, 12, 10, 8, 6, 12, 0, 0, 0, 16, 12, 76, 24, 24, 16, 20];
-  for (let o = 44; o + 2 <= t.length;) {
+  for (let o = from; o + 2 <= t.length;) {
     const type = t.u8(o);
     const len = t.u8(o + 1);
     if (len < 2 || o + len > t.length) break;
@@ -479,7 +501,7 @@ export function parseMadt(table: Uint8Array): Madt {
         });
         break;
       case 5:
-        madt.localApicAddress = t.u64(o + 4);
+        madt.localApicOverride = t.u64(o + 4);
         break;
       case 9: {
         const flags = t.u32(o + 8);
