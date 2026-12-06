@@ -4525,3 +4525,92 @@ export function parseRhct(table: Uint8Array): Rhct {
     other,
   };
 }
+
+/** The WDRT (Microsoft's Watchdog Resource Table): a hardware watchdog's registers. */
+export type Wdrt = {
+  /** Its control register, and the register its count is set in (null where the address is 0). */
+  control: Register | null;
+  count: Register | null;
+  /** The PCI device it is, as the table has it (0xFFFF IDs in every table of the corpus's). */
+  pciVendorId: number;
+  pciDeviceId: number;
+  pciSegment: number;
+  pciBus: number;
+  pciDevice: number;
+  pciFunction: number;
+  /** The largest count it takes, and the units of one, as the table has them. */
+  maxCount: number;
+  units: number;
+};
+
+/** A WDRT's bytes, read with ACPICA's layout. */
+export function parseWdrt(table: Uint8Array): Wdrt {
+  const t = body(table);
+  return {
+    control: t.gas(36),
+    count: t.gas(48),
+    pciDeviceId: t.u16(60),
+    pciVendorId: t.u16(62),
+    pciBus: t.u8(64),
+    pciDevice: t.u8(65),
+    pciFunction: t.u8(66),
+    pciSegment: t.u8(67),
+    maxCount: t.u16(68),
+    units: t.u8(70),
+  };
+}
+
+/** The WDDT (Intel's Watchdog Description Table: the chipset's TCO timer). */
+export type Wddt = {
+  specVersion: number;
+  tableVersion: number;
+  pciVendorId: number;
+  /** The timer's registers (null where the address is 0, as in every table of the corpus's). */
+  timer: Register | null;
+  /** The largest and smallest counts it takes, and a count's period, as the table has them. */
+  maxCount: number;
+  minCount: number;
+  period: number;
+  /** Its status: it's there, running, the OS owns it; what reset the system (a user, the watchdog, a power failure, unknown). */
+  available: boolean;
+  active: boolean;
+  osOwned: boolean;
+  userReset: boolean;
+  watchdogReset: boolean;
+  powerFailReset: boolean;
+  unknownReset: boolean;
+  /** It resets the system when it expires; it can alert. */
+  autoReset: boolean;
+  alert: boolean;
+  /** The status and capability fields as they are. */
+  status: number;
+  capability: number;
+};
+
+/** A WDDT's bytes, read with ACPICA's layout. */
+export function parseWddt(table: Uint8Array): Wddt {
+  const t = body(table);
+  const status = t.u16(60);
+  const capability = t.u16(62);
+  const bit = (x: number, n: number) => (x & (1 << n)) !== 0;
+  return {
+    specVersion: t.u16(36),
+    tableVersion: t.u16(38),
+    pciVendorId: t.u16(40),
+    timer: t.gas(42),
+    maxCount: t.u16(54),
+    minCount: t.u16(56),
+    period: t.u16(58),
+    available: bit(status, 0),
+    active: bit(status, 1),
+    osOwned: bit(status, 2),
+    userReset: bit(status, 11),
+    watchdogReset: bit(status, 12),
+    powerFailReset: bit(status, 13),
+    unknownReset: bit(status, 14),
+    autoReset: bit(capability, 0),
+    alert: bit(capability, 1),
+    status,
+    capability,
+  };
+}

@@ -40,6 +40,8 @@ import {
   parseFidt,
   parseAsf,
   parseRhct,
+  parseWdrt,
+  parseWddt,
   parseMcfg,
   parsePcct,
   parsePptt,
@@ -3336,4 +3338,88 @@ test("parseRhct gives each hart its ISA string, cache blocks and MMU", () => {
     table("RHCT", 1, [...le(0, 16), ...le(56, 4), ...isaNode.slice(0, 10)]),
   );
   assert.deepEqual([cut.harts, cut.other], [[], []]);
+});
+
+test("parseWdrt reads the watchdog's registers", () => {
+  const w = parseWdrt(
+    table("WDRT", 1, [
+      ...gas(0, 32, 0, 3, 0xfeb00000),
+      ...gas(1, 16, 0, 2, 0x46e),
+      ...le(0xffff, 2),
+      ...le(0xffff, 2),
+      0,
+      0x1f,
+      6,
+      0,
+      ...le(0x3ff, 2),
+      0,
+    ]),
+  );
+  assert.deepEqual(w, {
+    control: {
+      space: 0,
+      bitWidth: 32,
+      bitOffset: 0,
+      accessSize: 3,
+      address: 0xfeb00000,
+    },
+    count: {
+      space: 1,
+      bitWidth: 16,
+      bitOffset: 0,
+      accessSize: 2,
+      address: 0x46e,
+    },
+    pciDeviceId: 0xffff,
+    pciVendorId: 0xffff,
+    pciBus: 0,
+    pciDevice: 0x1f,
+    pciFunction: 6,
+    pciSegment: 0,
+    maxCount: 0x3ff,
+    units: 0,
+  });
+});
+
+test("parseWddt reads the TCO timer, its status and capabilities", () => {
+  const w = parseWddt(
+    table("WDDT", 1, [
+      ...le(0, 2),
+      ...le(0x100, 2),
+      ...le(0x8086, 2),
+      ...gas(1, 0xff, 0, 0, 0x460),
+      ...le(0x3f, 2),
+      ...le(4, 2),
+      ...le(600, 2),
+      ...le(1 | (1 << 2) | (1 << 12), 2),
+      ...le(3, 2),
+    ]),
+  );
+  assert.deepEqual(w, {
+    specVersion: 0,
+    tableVersion: 0x100,
+    pciVendorId: 0x8086,
+    timer: {
+      space: 1,
+      bitWidth: 0xff,
+      bitOffset: 0,
+      accessSize: 0,
+      address: 0x460,
+    },
+    maxCount: 0x3f,
+    minCount: 4,
+    period: 600,
+    available: true,
+    active: false,
+    osOwned: true,
+    userReset: false,
+    watchdogReset: true,
+    powerFailReset: false,
+    unknownReset: false,
+    autoReset: true,
+    alert: true,
+    status: 0x1005,
+    capability: 3,
+  });
+  assert.equal(parseWddt(table("WDDT", 1, new Array(28).fill(0))).timer, null);
 });

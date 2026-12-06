@@ -367,7 +367,9 @@ node)`: Intel's DPTF tables (`_TRT`: which devices heat which zones;
   Mechanism modules and the firmware handlers the OS calls),
   `parseFidt` (AMI's firmware ID: BIOS tag, core and project versions,
   build time), `parseRhct` (each RISC-V hart's ISA string, cache block
-  sizes and MMU, and the timebase), `parseAsf` (Alert Standard Format: the management
+  sizes and MMU, and the timebase), `parseWdrt` and `parseWddt` (the
+  watchdog's registers: Microsoft's table, and Intel's for the TCO timer),
+  `parseAsf` (Alert Standard Format: the management
   controller's sensors and the alerts they raise, its remote reset and
   power controls, RMCP boot options and SMBus addresses), `parseSpcr` and `parseDbg2` (the
   firmware's console and debug ports), `parseLpit` (S0ix states), and
