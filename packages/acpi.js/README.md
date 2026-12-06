@@ -255,6 +255,8 @@ commit?, defer?)` calls its `_DSS`.
   `setTadTimer` (`_TIV`, `_STV`: seconds, `TAD_DISABLED` for off),
   `tadTimerPolicy` and `setTadTimerPolicy` (`_TIP`, `_STP`),
   `tadWakeStatus` and `clearTadWakeStatus` (`_GWS`, `_CWS`).
+- `ataTaskFiles(aml, drive)`: the ATA commands its `_GTF` wants sent
+  to a drive after a reset or resume (7 registers each).
 - `dosName(aml, device)`: its `_DDN` (`COM1`, say); `disableDevice(aml,
 device)` calls its `_DIS`.
 - `sleepStateLimits(aml, device, state)`: the D-states a device may be

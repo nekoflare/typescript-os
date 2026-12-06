@@ -1208,6 +1208,45 @@ export function disableDevice(aml: Interpreter, device: Node): boolean {
   return m !== undefined && evaluateNode(aml, m) !== null;
 }
 
+/** An ATA command _GTF has the OS send a drive: its taskfile registers, in the order _GTF has them. */
+export type AtaTaskFile = {
+  features: number;
+  sectorCount: number;
+  lbaLow: number;
+  lbaMid: number;
+  lbaHigh: number;
+  device: number;
+  command: number;
+};
+
+/**
+ * The ATA commands firmware wants sent to a drive after it's reset or
+ * resumed (_GTF: 7 bytes each), as Linux's libata sends them; null if it
+ * has no _GTF, it failed, or it isn't a Buffer. Bytes past the last
+ * whole command are left out.
+ */
+export function ataTaskFiles(
+  aml: Interpreter,
+  drive: Node,
+): AtaTaskFile[] | null {
+  const v = child(aml, drive, "_GTF");
+  if (v === null || v.type !== BUFFER) return null;
+  const b = v.data;
+  const out: AtaTaskFile[] = [];
+  for (let o = 0; o + 7 <= b.length; o += 7) {
+    out.push({
+      features: b[o],
+      sectorCount: b[o + 1],
+      lbaLow: b[o + 2],
+      lbaMid: b[o + 3],
+      lbaHigh: b[o + 4],
+      device: b[o + 5],
+      command: b[o + 6],
+    });
+  }
+  return out;
+}
+
 /** A slot's user-visible number (_SUN), or null. */
 export function slotNumber(aml: Interpreter, device: Node): number | null {
   return intOf(child(aml, device, "_SUN"));

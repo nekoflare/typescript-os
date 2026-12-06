@@ -146,6 +146,7 @@ export {
   description,
   dosName,
   disableDevice,
+  ataTaskFiles,
   dock,
   eject,
   ejectDependents,
@@ -197,6 +198,7 @@ export type {
   UsbPort,
   VideoOutput,
   OutputState,
+  AtaTaskFile,
   WakeInfo,
 } from "./devices.js";
 export {

@@ -33,6 +33,7 @@ import {
   outputState,
   dosName,
   disableDevice,
+  ataTaskFiles,
   setOutputState,
   setCoolingPolicy,
   COOLING_ACTIVE,
@@ -885,4 +886,24 @@ test("dosName reads _DDN; disableDevice calls _DIS", () => {
   assert.equal(disableDevice(aml, u1), true);
   assert.equal(aml.find("\\UAR1.ENAB").obj.lo, 0);
   assert.equal(disableDevice(aml, aml.find("\\UAR2")), false);
+});
+
+test("ataTaskFiles reads _GTF", () => {
+  const { aml } = loadedWith([
+    ...device("SAT0", [
+      // SET FEATURES (0xEF), enable SATA feature 3; then a stray byte.
+      ...method("_GTF", 0, ret(buf([0x10, 3, 0, 0, 0, 0xa0, 0xef, 9]))),
+    ]),
+  ]);
+  assert.deepEqual(ataTaskFiles(aml, aml.find("\\SAT0")), [
+    {
+      features: 0x10,
+      sectorCount: 3,
+      lbaLow: 0,
+      lbaMid: 0,
+      lbaHigh: 0,
+      device: 0xa0,
+      command: 0xef,
+    },
+  ]);
 });
