@@ -427,6 +427,105 @@ function celsius(o: Obj | null): number | null {
   return n === null ? null : (n - 2732) / 10;
 }
 
+/** An ACPI 4.0 fan's capabilities (_FIF). */
+export type FanInfo = {
+  revision: number;
+  /** _FSL takes a percentage (0-100), in steps of `stepSize`; else one of _FPS's controls. */
+  fineGrainControl: boolean;
+  /** 1-9 (Linux makes 0 1, and more than 9 9). */
+  stepSize: number;
+  /** It notifies (0x80) when it's slower than it should be. */
+  lowSpeedNotification: boolean;
+};
+
+/** One of an ACPI 4.0 fan's performance states (_FPS); null where it says 0xFFFFFFFF (not given). */
+export type FanPerformanceState = {
+  /** What _FSL takes for it. */
+  control: number | null;
+  /** The active cooling trip point (_ACx's x) it's for. */
+  tripPoint: number | null;
+  /** RPM. */
+  speed: number | null;
+  noiseLevel: number | null;
+  /** mW. */
+  power: number | null;
+};
+
+/** An Integer, null if it's 0xFFFFFFFF (not given). */
+const given = (n: number): number | null => (n === 0xffffffff ? null : n);
+
+/** Integers, all of them, or null. */
+function integersOf(o: Obj | undefined, n: number): number[] | null {
+  if (o === undefined || o.type !== PACKAGE || o.items.length < n) return null;
+  const out: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const v = o.items[i];
+    if (v.type !== INTEGER) return null;
+    out.push(num(v));
+  }
+  return out;
+}
+
+/** A fan's _FIF, as Linux reads it: null if it has none, or it isn't four Integers. */
+export function fanInfo(aml: Interpreter, fan: Node): FanInfo | null {
+  const x = integersOf(child(aml, fan, "_FIF") ?? undefined, 4);
+  if (x === null) return null;
+  return {
+    revision: x[0],
+    fineGrainControl: x[1] !== 0,
+    stepSize: x[2] === 0 ? 1 : Math.min(x[2], 9),
+    lowSpeedNotification: x[3] !== 0,
+  };
+}
+
+/**
+ * A fan's performance states (_FPS), as they're listed: null if it has
+ * none, or any isn't five Integers (Linux takes none then).
+ */
+export function fanPerformanceStates(
+  aml: Interpreter,
+  fan: Node,
+): FanPerformanceState[] | null {
+  const v = child(aml, fan, "_FPS");
+  if (v === null || v.type !== PACKAGE || v.items.length < 2) return null;
+  const out: FanPerformanceState[] = [];
+  // The revision, then the states.
+  for (const e of v.items.slice(1)) {
+    const x = integersOf(e, 5);
+    if (x === null) return null;
+    out.push({
+      control: given(x[0]),
+      tripPoint: given(x[1]),
+      speed: given(x[2]),
+      noiseLevel: given(x[3]),
+      power: given(x[4]),
+    });
+  }
+  return out;
+}
+
+/** A fan's status (_FST): its control (as _FSL took it) and speed (RPM, null if not given); null if it has no _FST, or it isn't three Integers. */
+export function fanStatus(
+  aml: Interpreter,
+  fan: Node,
+): { control: number; speed: number | null } | null {
+  const v = child(aml, fan, "_FST");
+  if (v === null || v.type !== PACKAGE || v.items.length !== 3) return null;
+  const x = integersOf(v, 3);
+  if (x === null) return null;
+  return { control: x[1], speed: given(x[2]) };
+}
+
+/** Sets a fan's speed (_FSL): a percentage if its _FIF says fine grain control, else one of _FPS's controls. True if it ran, false if it has no _FSL or it failed. */
+export function setFanLevel(
+  aml: Interpreter,
+  fan: Node,
+  control: number,
+): boolean {
+  const m = fan.child("_FSL");
+  return m !== undefined && evaluateNode(aml, m, [integer(control)]) !== null;
+}
+
 /**
  * A display output's EDID (_DDC), as Linux's video driver asks for it:
  * 512 bytes (_DDC (4)), then 384, 256 and 128, and the first Buffer that

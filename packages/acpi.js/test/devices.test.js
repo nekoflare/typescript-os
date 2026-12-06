@@ -44,6 +44,10 @@ import {
   notificationThreshold,
   readRom,
   edid,
+  fanInfo,
+  fanPerformanceStates,
+  fanStatus,
+  setFanLevel,
   indicateTemperature,
   setDriveData,
   ambientLight,
@@ -1143,6 +1147,57 @@ test("setBatteryTrip calls _BTP", () => {
   assert.equal(setBatteryTrip(aml, aml.find("\\BAT0"), 4200), true);
   assert.equal(aml.find("\\BAT0.TRIP").obj.lo, 4200);
   assert.equal(setBatteryTrip(aml, aml.find("\\BAT1"), 1), false);
+});
+
+test("fanInfo (_FIF), fanPerformanceStates (_FPS), fanStatus (_FST), setFanLevel (_FSL)", () => {
+  const NONE = 0xffffffff;
+  const { aml } = loadedWith([
+    ...device("FAN0", [
+      ...name("_HID", str("PNP0C0B")),
+      ...name("LVL_", int(0)),
+      ...name("_FIF", pkgOf(int(0), int(1), int(0), int(1))),
+      ...name(
+        "_FPS",
+        pkgOf(
+          int(0),
+          pkgOf(int(100), int(NONE), int(12000), int(500), int(5000)),
+          pkgOf(int(50), int(0), int(6000), int(NONE), int(1200)),
+        ),
+      ),
+      ...method("_FST", 0, ret(pkgOf(int(0), path("LVL_"), int(NONE)))),
+      ...method("_FSL", 1, store(arg(0), path("LVL_"))),
+    ]),
+    ...device("FAN1", [
+      ...name("_FIF", pkgOf(int(0), int(0), int(12), int(0))),
+      ...name("_FPS", pkgOf(int(0), pkgOf(int(1), int(2)))),
+      ...name("_FST", pkgOf(int(0), int(1))),
+    ]),
+  ]);
+  const fan = aml.find("\\FAN0");
+  // A step size of 0 is 1, as Linux makes it; more than 9 is 9.
+  assert.deepEqual(fanInfo(aml, fan), {
+    revision: 0,
+    fineGrainControl: true,
+    stepSize: 1,
+    lowSpeedNotification: true,
+  });
+  assert.equal(fanInfo(aml, aml.find("\\FAN1")).stepSize, 9);
+  assert.deepEqual(fanPerformanceStates(aml, fan), [
+    {
+      control: 100,
+      tripPoint: null,
+      speed: 12000,
+      noiseLevel: 500,
+      power: 5000,
+    },
+    { control: 50, tripPoint: 0, speed: 6000, noiseLevel: null, power: 1200 },
+  ]);
+  assert.equal(setFanLevel(aml, fan, 40), true);
+  assert.deepEqual(fanStatus(aml, fan), { control: 40, speed: null });
+  // A state that isn't five Integers spoils them all; _FST must be three.
+  assert.equal(fanPerformanceStates(aml, aml.find("\\FAN1")), null);
+  assert.equal(fanStatus(aml, aml.find("\\FAN1")), null);
+  assert.equal(setFanLevel(aml, aml.find("\\FAN1"), 1), false);
 });
 
 test("edid asks _DDC for 512 bytes down to 128, and takes a Package of one", () => {

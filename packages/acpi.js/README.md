@@ -228,6 +228,11 @@ cold?)` runs `_PSx` and keeps the power resources `_PRx` lists on while
   change in (`_PSD`, `_TSD`, `_CSD`) and how they're coordinated.
 - `cppc(aml, cpu)`: its `_CPC` (CPPC), each entry by name, an Integer's
   value or the register it's in.
+- ACPI 4.0 fans, as Linux reads them: `fanInfo(aml, fan)` (`_FIF`:
+  fine grain control and its step), `fanPerformanceStates` (`_FPS`:
+  each state's control, trip point, RPM, noise and mW, null where it
+  says 0xFFFFFFFF), `fanStatus` (`_FST`: control and RPM) and
+  `setFanLevel(aml, fan, control)` (`_FSL`).
 - `edid(aml, output)`: a display output's EDID (`_DDC`), asked for as
   Linux asks: 512 bytes, then 384, 256 and 128.
 - `readRom(aml, adapter, offset, length)`: a display adapter's ROM (its
