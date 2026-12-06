@@ -404,3 +404,30 @@ test("a failed evaluation's log says which methods the error left", () => {
   assert.deepEqual(errorMethods(new Error("not AML's")), []);
   assert.deepEqual(errorMethods("a string"), []);
 });
+
+test("Wait on an event nobody signals times out after its timeout", () => {
+  const { aml, host, log } = loadedWith([
+    // Event (EVT0)
+    0x5b,
+    0x02,
+    ...ascii("EVT0"),
+    // Method (WAIT, 1) { Return (Wait (EVT0, Arg0)) }
+    ...method("WAIT", 1, [0xa4, 0x5b, 0x25, ...ascii("EVT0"), 0x68]),
+    // Method (SIGN) { Signal (EVT0) }
+    ...method("SIGN", 0, [0x5b, 0x24, ...ascii("EVT0")]),
+  ]);
+  const slept = [];
+  host.sleep = (ms) => slept.push(ms);
+  const wait = (ms) => u64ToNumber(evaluate(aml, "\\WAIT", [integer(ms)]).v);
+  // Timed out (nonzero), once its 50 ms have passed.
+  assert.notEqual(wait(50), 0);
+  assert.deepEqual(slept, [50]);
+  // Signalled: at once.
+  evaluate(aml, "\\SIGN");
+  assert.equal(wait(50), 0);
+  assert.deepEqual(slept, [50]);
+  // For ever would never end: it times out at once, and says so.
+  assert.notEqual(wait(0xffff), 0);
+  assert.deepEqual(slept, [50]);
+  assert.match(log.at(-1), /Wait for ever/);
+});

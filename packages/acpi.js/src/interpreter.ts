@@ -2833,14 +2833,26 @@ export class Interpreter {
       }
       case ExtOp.Wait: {
         const e = this.read(this.superName());
-        this.term();
+        const timeout = this.int(this.term());
         if (e.type !== EVENT) fail(`Wait on a ${typeName(e.type)}`);
         const ev = e;
         if (ev.count > 0) {
           ev.count--;
           return this.bool(false);
         }
-        return this.bool(true); // timed out: nothing else can signal it
+        // Nothing else can signal it, so it times out, but only once its
+        // time has passed, as it would where something could (firmware
+        // waits on events as a delay). For ever (0xFFFF or more) would
+        // never end: it times out at once.
+        const ms = U.num(timeout);
+        if (ms < 0xffff) {
+          if (this.host.sleep !== undefined) this.host.sleep(ms);
+          else this.spin(ms);
+          if (this.timing) this.busyMs -= ms;
+        } else {
+          this.log("Wait for ever on an event nothing can signal: timed out");
+        }
+        return this.bool(true);
       }
       case ExtOp.FromBCD:
       case ExtOp.ToBCD: {
