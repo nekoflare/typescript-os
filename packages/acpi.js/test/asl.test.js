@@ -164,6 +164,22 @@ test("a call of a method found nowhere takes the operands left alone after it", 
   assert.ok(lines.includes('MDBG ("x")'), lines.join("\n"));
 });
 
+test("a head's operand left alone first in its block is its call's argument", () => {
+  const aml = new Interpreter(mockHost(true));
+  // If (LEqual (UNKN (Local0), 5)) { Return (One) }
+  const ssdt = tableBytes("SSDT", 2, [
+    ...method("USE3", 0, [
+      ...iff([LEQUAL, ...path("UNKN"), ...local(0), ...int(5)], ret(int(1))),
+    ]),
+  ]);
+  const lines = body(disassemble(ssdt, { aml }));
+  assert.ok(
+    lines.includes("If (LEqual (UNKN (Local0), 0x05))"),
+    lines.join("\n"),
+  );
+  assert.ok(!lines.includes("0x05"), lines.join("\n"));
+});
+
 test("a name that isn't a method, alone after a call of a method found nowhere, is its argument", () => {
   const aml = new Interpreter(mockHost(true));
   const ssdt = tableBytes("SSDT", 2, [

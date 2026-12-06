@@ -175,6 +175,8 @@ class Disassembler {
   private unknowns: { at: number; name: string }[] = [];
   /** The statement being parsed ended with a block: what follows isn't its head's arguments. */
   private endedBlock = false;
+  /** That block's first term did nothing alone: its head's last operand, perhaps. */
+  private blockOrphan = false;
   /** The indent of the statement being parsed, for what spans lines. */
   private indent = 0;
   /** Bytes that couldn't be disassembled. */
@@ -666,6 +668,7 @@ class Disassembler {
     this.trying = trying;
     this.unknowns = [];
     this.endedBlock = false;
+    this.blockOrphan = false;
     let failure: DisasmError | null = null;
     try {
       this.statement(end, indent);
@@ -674,8 +677,10 @@ class Disassembler {
       failure = e;
     }
     const unknowns = this.unknowns;
+    // What's left alone is what follows, or a block's first term.
     const orphaned =
-      failure === null && !this.endedBlock && this.pc < end && this.orphan(end);
+      failure === null &&
+      (this.endedBlock ? this.blockOrphan : this.pc < end && this.orphan(end));
     return { failure, orphaned, unknowns };
   }
 
@@ -685,6 +690,7 @@ class Disassembler {
       trying: this.trying,
       unknowns: this.unknowns,
       endedBlock: this.endedBlock,
+      blockOrphan: this.blockOrphan,
     };
     while (this.pc < end) {
       const start = this.pc;
@@ -729,15 +735,18 @@ class Disassembler {
           grow(trying, t.unknowns);
         }
         if (found !== null) {
+          // What was found is what was parsed last: it stays.
           for (const u of found.unknowns) {
             const k = found.trying.get(u.at);
             if (k === undefined) continue;
             this.guessed.set(u.at, k);
             this.guessedByName.set(u.name, k);
           }
+          r = { failure: null, orphaned: false, unknowns: found.unknowns };
+        } else {
+          // As at first.
+          r = this.attempt(start, lines, end, indent, new Map());
         }
-        // Again, with what was found (or nothing, as at first).
-        r = this.attempt(start, lines, end, indent, found?.trying ?? new Map());
       }
       if (r.failure !== null) {
         this.failures++;
@@ -756,6 +765,7 @@ class Disassembler {
     this.trying = outer.trying;
     this.unknowns = outer.unknowns;
     this.endedBlock = outer.endedBlock;
+    this.blockOrphan = outer.blockOrphan;
   }
 
   /** Whether what's here does nothing as a statement: an argument, a local, a constant, a name that isn't a method, an operator whose result goes nowhere. */
@@ -811,13 +821,17 @@ class Disassembler {
     this.line(indent, "{");
     const saved = this.scope;
     if (inner !== null) this.scope = this.absolute(inner);
+    let first = false;
     try {
+      first = this.pc < end && this.orphan(end);
       this.statements(end, indent + 1);
     } finally {
       this.scope = saved;
     }
-    // What follows a block isn't the arguments of a call in its head.
+    // What follows a block isn't the arguments of a call in its head; its
+    // first term may be.
     this.endedBlock = true;
+    this.blockOrphan = first;
     this.line(indent, "}");
   }
 
