@@ -309,8 +309,13 @@ AML does (an `AmlError`, which fails the method or skips what was
 loading) rather than taking the host's stack or memory: calls and
 tables' loads nest at most 256 deep, a Buffer, a String or a table that
 `Load` reads has at most 16 MiB, and a Package as many elements; a While
-loop gives up after `loopTimeoutMs` (30 seconds unless it's set). A
-method that runs long without a loop (a deep recursion) isn't stopped.
+loop gives up after `loopTimeoutMs` (30 seconds unless it's set), and
+`Sleep` and `Stall` are clamped. A method that runs long without a loop
+(a deep recursion) isn't stopped. What nests in a table or is built by
+it (packages in packages, terms in terms) isn't bounded but by the
+host's stack: past it, the host's "Maximum call stack size exceeded"
+RangeError fails the method or skips what was loading, as an
+`AmlError` would.
 
 ## Not supported
 
