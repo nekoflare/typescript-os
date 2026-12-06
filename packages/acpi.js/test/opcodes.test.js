@@ -302,6 +302,26 @@ test("Match finds the first element that passes both tests, from where it starts
   );
 });
 
+test("Match converts each element to the match object's type", () => {
+  // An integer match object: "1A" is 0x1A, as LEqual (0x1A, "1A") has it.
+  const strings = pkgOf(str("10"), str("1A"));
+  assert.equal(
+    returns(op(Match, strings, [MEQ], int(0x1a), [MTR], int(0), int(0))),
+    1n,
+  );
+  // And a string one: 0x1A is "000000000000001A", not "1A".
+  const ints = pkgOf(int(0x1a), str("1A"));
+  assert.equal(
+    returns(op(Match, ints, [MEQ], str("1A"), [MTR], int(0), int(0))),
+    1n,
+  );
+  // The comparison is the element's against the match object's.
+  assert.equal(
+    returns(op(Match, strings, [MGT], int(0x10), [MTR], int(0), int(0))),
+    1n,
+  );
+});
+
 test("Concatenate of an Integer makes a Buffer of both, each the integer's width", () => {
   const bytes = (n, w) =>
     Array.from({ length: w }, (_, i) =>

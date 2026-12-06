@@ -3431,7 +3431,11 @@ export class Interpreter {
     if (item.type !== INTEGER && item.type !== STRING && item.type !== BUFFER) {
       return false;
     }
-    const c = this.cmpObjects(item, v);
+    // The element is converted to the match object's type, as ACPICA
+    // converts it (Case (Package () {"1A"}) of an integer Switch matches
+    // 0x1A), which is the order of LEqual (v, item): the comparison is
+    // that, turned round.
+    const c = -this.cmpObjects(v, item);
     switch (op) {
       case MatchOp.Equal:
         return c === 0;
