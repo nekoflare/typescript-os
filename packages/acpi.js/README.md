@@ -238,6 +238,9 @@ cold?)` runs `_PSx` and keeps the power resources `_PRx` lists on while
   handled); `dock(aml, node, docked)` (`_DCK`).
 - `powerSourceOnline(aml, node)`: an AC adapter's `_PSR`;
   `lidOpen(aml, node)`: a lid's `_LID`.
+- `sleepStateLimits(aml, device, state)`: the D-states a device may be
+  in while the system is in sleep state `state` (0-4): `shallowest`
+  (`_SxD`) and, to wake it, `deepestWake` (`_SxW`); 4 is D3cold.
 - `thermalZone(aml, node)`: a thermal zone's temperature and trip points
   (`_CRT`, `_CR3`, `_HOT`, `_PSV`, `_ACx`), in degrees Celsius, and what
   cooling it takes: the fans of each active level (`_ALx`), the devices

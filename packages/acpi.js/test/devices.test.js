@@ -29,6 +29,7 @@ import {
   removable,
   routingTable,
   setInterruptModel,
+  sleepStateLimits,
   setCoolingPolicy,
   COOLING_ACTIVE,
   COOLING_PASSIVE,
@@ -794,4 +795,35 @@ test("setInterruptModel calls \\_PIC, after which _PRT routes to GSIs", () => {
     setInterruptModel(loadedWith([]).aml, INTERRUPT_MODEL_APIC),
     null,
   );
+});
+
+test("sleepStateLimits reads _SxD and _SxW", () => {
+  const { aml } = loadedWith([
+    ...device("DEV0", [
+      ...name("_S3D", int(2)),
+      ...name("_S3W", int(3)),
+      ...name("_S4D", int(4)),
+      ...name("_S0W", int(4)),
+      // Out of range: left out.
+      ...name("_S1D", int(7)),
+    ]),
+  ]);
+  const dev = aml.find("\\DEV0");
+  assert.deepEqual(sleepStateLimits(aml, dev, 3), {
+    shallowest: 2,
+    deepestWake: 3,
+  });
+  assert.deepEqual(sleepStateLimits(aml, dev, 4), {
+    shallowest: 4,
+    deepestWake: null,
+  });
+  assert.deepEqual(sleepStateLimits(aml, dev, 0), {
+    shallowest: null,
+    deepestWake: 4,
+  });
+  assert.deepEqual(sleepStateLimits(aml, dev, 1), {
+    shallowest: null,
+    deepestWake: null,
+  });
+  assert.throws(() => sleepStateLimits(aml, dev, 5), RangeError);
 });

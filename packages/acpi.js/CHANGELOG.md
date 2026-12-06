@@ -86,7 +86,8 @@
   `parseErst`, `parseEinj`, `parseSpmi`, `parseBoot` and `parseEcdt`.
 - Standard objects: `routingTable` (`_PRT`), `wakeInfo` (`_PRW`),
   `batteryInfo` and `batteryStatus`, `thermalZone` (with its cooling's
-  objects) and `setCoolingPolicy`, `performance`,
+  objects) and `setCoolingPolicy`, `sleepStateLimits` (`_SxD`,
+  `_SxW`), `performance`,
   `idleStates`, `cppc`, `throttling` and their dependencies,
   `powerSourceOnline`, `lidOpen`, backlight (`brightnessLevels`,
   `brightness`, `setBrightness`), `videoOutputs` and

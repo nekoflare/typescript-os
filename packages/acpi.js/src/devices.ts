@@ -404,6 +404,37 @@ export function setCoolingPolicy(
   return evaluateNode(aml, m, [integer(mode)]) !== null;
 }
 
+/** What a device's D-state may be while the system is in a sleep state (sleepStateLimits()). */
+export type SleepStateLimits = {
+  /** _SxD: the shallowest D-state it may be in (0-4, 4 being D3cold, as AMD's USB4 ports give for S3); null if it doesn't say (D0). */
+  shallowest: number | null;
+  /** _SxW: the deepest D-state from which it can wake the system (0-4, 4 being D3cold); null if it doesn't say. */
+  deepestWake: number | null;
+};
+
+/**
+ * The D-states `device` may be in while the system is in sleep state
+ * `state` (0, S0 when idle, to 4): its _SxD and _SxW (S0 has only _S0W),
+ * as Linux's acpi_dev_pm_get_state reads them. An OS puts it in a state
+ * no shallower than `shallowest`, and, if it's to wake the system, no
+ * deeper than `deepestWake`. A value out of range is left out (null).
+ */
+export function sleepStateLimits(
+  aml: Interpreter,
+  device: Node,
+  state: number,
+): SleepStateLimits {
+  if (!Number.isInteger(state) || state < 0 || state > 4) {
+    throw new RangeError(`S${state}: S0 to S4 only`);
+  }
+  const d = state === 0 ? null : intOf(child(aml, device, `_S${state}D`));
+  const w = intOf(child(aml, device, `_S${state}W`));
+  return {
+    shallowest: d !== null && d <= 4 ? d : null,
+    deepestWake: w !== null && w <= 4 ? w : null,
+  };
+}
+
 /**
  * Devices' power states (D0 to D3), as an OS keeps them (ACPI 6.5, 7.3):
  * a device goes to a state by its _PSx, and the power resources its _PRx
