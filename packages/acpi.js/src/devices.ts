@@ -531,14 +531,7 @@ export class DevicePower {
 
   /** The power resources `device` needs in state `d` (its _PRd), as nodes. */
   resources(device: Node, d: number): Node[] {
-    const v = child(this.aml, device, `_PR${d}`);
-    if (v === null || v.type !== PACKAGE) return [];
-    const out: Node[] = [];
-    for (const o of v.items) {
-      const n = nodeOf(this.aml, o, device);
-      if (n !== null && out.indexOf(n) < 0) out.push(n);
-    }
-    return out;
+    return nodeList(this.aml, device, `_PR${d}`) ?? [];
   }
 
   /** The state `device` was last put in here, or null. */
