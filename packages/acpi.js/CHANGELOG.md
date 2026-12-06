@@ -92,7 +92,7 @@
   `powerSourceOnline`, `lidOpen`, backlight (`brightnessLevels`,
   `brightness`, `setBrightness`), `videoOutputs` and
   `setOutputSwitching`, `outputState` and `setOutputState`, `usbPort`, `physicalLocation`, `dependencies`,
-  `description`, `dosName` (`_DDN`), `disableDevice` (`_DIS`), `ataTaskFiles` (`_GTF`),
+  `description`, `dosName` (`_DDN`), `disableDevice` (`_DIS`), `ataTaskFiles` (`_GTF`), `processorsToIdle` (`_PUR`),
   `slotNumber`, removal (`removable`, `eject`,
   `ejectDependents`, `ost`, `dock`), `deviceData` (`_DSD`), `dsm` and
   `dsmSupported`, `osc`, `uuid` and `uuidText`.

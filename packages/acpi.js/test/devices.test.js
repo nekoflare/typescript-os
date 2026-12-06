@@ -34,6 +34,7 @@ import {
   dosName,
   disableDevice,
   ataTaskFiles,
+  processorsToIdle,
   setOutputState,
   setCoolingPolicy,
   COOLING_ACTIVE,
@@ -906,4 +907,13 @@ test("ataTaskFiles reads _GTF", () => {
       command: 0xef,
     },
   ]);
+});
+
+test("processorsToIdle reads _PUR", () => {
+  const { aml } = loadedWith([
+    ...device("PAD0", [...name("_PUR", pkgOf(int(1), int(4)))]),
+    ...device("PAD1", [...name("_PUR", pkgOf(int(2), int(4)))]),
+  ]);
+  assert.equal(processorsToIdle(aml, aml.find("\\PAD0")), 4);
+  assert.equal(processorsToIdle(aml, aml.find("\\PAD1")), null);
 });

@@ -147,6 +147,7 @@ export {
   dosName,
   disableDevice,
   ataTaskFiles,
+  processorsToIdle,
   dock,
   eject,
   ejectDependents,

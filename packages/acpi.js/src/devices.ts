@@ -1208,6 +1208,23 @@ export function disableDevice(aml: Interpreter, device: Node): boolean {
   return m !== undefined && evaluateNode(aml, m) !== null;
 }
 
+/**
+ * How many processors the processor aggregator device (ACPI000C) asks
+ * the OS to idle (_PUR: revision 1, then the count), as Linux's
+ * acpi_pad reads it after a Notify (0x80); null if it has no _PUR, it
+ * failed, or isn't that. The OS answers with _OST (ost()), with the
+ * count it idled.
+ */
+export function processorsToIdle(
+  aml: Interpreter,
+  aggregator: Node,
+): number | null {
+  const v = child(aml, aggregator, "_PUR");
+  if (v === null || v.type !== PACKAGE || v.items.length < 2) return null;
+  if (intOf(v.items[0]) !== 1) return null;
+  return intOf(v.items[1]);
+}
+
 /** An ATA command _GTF has the OS send a drive: its taskfile registers, in the order _GTF has them. */
 export type AtaTaskFile = {
   features: number;
