@@ -159,6 +159,8 @@ export {
   routingTable,
   setBrightness,
   setOutputSwitching,
+  outputState,
+  setOutputState,
   slotNumber,
   thermalZone,
   sleepStateLimits,
@@ -192,6 +194,7 @@ export type {
   ThrottlingState,
   UsbPort,
   VideoOutput,
+  OutputState,
   WakeInfo,
 } from "./devices.js";
 export {

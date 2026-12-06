@@ -223,6 +223,10 @@ cold?)` runs `_PSx` and keeps the power resources `_PRx` lists on while
 - `videoOutputs(aml, adapter)`: a display adapter's outputs (`_DOD`),
   each with its type and the output device it is;
   `setOutputSwitching(aml, adapter, mode, autoBrightness?)` its `_DOS`.
+  `outputState(aml, output)` reads an output's `_DCS` (whether it's
+  there, active, ready, working, attached) and `_DGS` (whether the
+  firmware wants it active), and `setOutputState(aml, output, active,
+commit?, defer?)` calls its `_DSS`.
 - `brightnessLevels(aml, node)`: a display output's `_BCL` (the levels,
   and those for AC and battery); `brightness(aml, node)` its `_BQC`,
   `setBrightness(aml, node, level)` its `_BCM`.

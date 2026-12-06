@@ -30,6 +30,8 @@ import {
   routingTable,
   setInterruptModel,
   sleepStateLimits,
+  outputState,
+  setOutputState,
   setCoolingPolicy,
   COOLING_ACTIVE,
   COOLING_PASSIVE,
@@ -826,4 +828,42 @@ test("sleepStateLimits reads _SxD and _SxW", () => {
     deepestWake: null,
   });
   assert.throws(() => sleepStateLimits(aml, dev, 5), RangeError);
+});
+
+test("outputState reads _DCS and _DGS; setOutputState calls _DSS", () => {
+  const { aml } = loadedWith([
+    ...device("LCD0", [
+      ...name("_DCS", int(0x1f)),
+      ...name("_DGS", int(0)),
+      ...name("DSSV", int(0)),
+      ...method("_DSS", 1, store(arg(0), path("DSSV"))),
+    ]),
+    ...device("CRT0", [...name("_DCS", int(0x1d))]),
+  ]);
+  const lcd = aml.find("\\LCD0");
+  assert.deepEqual(outputState(aml, lcd), {
+    status: {
+      exists: true,
+      active: true,
+      ready: true,
+      functional: true,
+      attached: true,
+    },
+    desired: false,
+  });
+  assert.deepEqual(outputState(aml, aml.find("\\CRT0")), {
+    status: {
+      exists: true,
+      active: false,
+      ready: true,
+      functional: true,
+      attached: true,
+    },
+    desired: null,
+  });
+  assert.equal(setOutputState(aml, lcd, true), true);
+  assert.equal(aml.find("\\LCD0.DSSV").obj.lo, 0x80000001);
+  assert.equal(setOutputState(aml, lcd, false, false, true), true);
+  assert.equal(aml.find("\\LCD0.DSSV").obj.lo, 0x40000000);
+  assert.equal(setOutputState(aml, aml.find("\\CRT0"), true), false);
 });

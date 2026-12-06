@@ -91,7 +91,7 @@
   `idleStates`, `cppc`, `throttling` and their dependencies,
   `powerSourceOnline`, `lidOpen`, backlight (`brightnessLevels`,
   `brightness`, `setBrightness`), `videoOutputs` and
-  `setOutputSwitching`, `usbPort`, `physicalLocation`, `dependencies`,
+  `setOutputSwitching`, `outputState` and `setOutputState`, `usbPort`, `physicalLocation`, `dependencies`,
   `description`, `slotNumber`, removal (`removable`, `eject`,
   `ejectDependents`, `ost`, `dock`), `deviceData` (`_DSD`), `dsm` and
   `dsmSupported`, `osc`, `uuid` and `uuidText`.

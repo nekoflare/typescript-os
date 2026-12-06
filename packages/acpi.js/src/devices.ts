@@ -978,6 +978,64 @@ export function setOutputSwitching(
   return m !== undefined && evaluateNode(aml, m, [integer(arg)]) !== null;
 }
 
+/** A display output's state (_DCS and _DGS, ACPI 6.5's B.6.6 and B.6.7). */
+export type OutputState = {
+  /** _DCS's bits: null if it has no _DCS or it failed. */
+  status: {
+    /** Bit 0: the output's connector exists. */
+    exists: boolean;
+    /** Bit 1: it's active (showing something). */
+    active: boolean;
+    /** Bit 2: it's ready to switch. */
+    ready: boolean;
+    /** Bit 3: it isn't defective. */
+    functional: boolean;
+    /** Bit 4: a display is attached. */
+    attached: boolean;
+  } | null;
+  /** _DGS: whether the firmware wants it active after the next switch (a hotkey's); null if it has no _DGS. */
+  desired: boolean | null;
+};
+
+/** An output device's state (_DCS, _DGS), as Linux's video driver reads them. */
+export function outputState(aml: Interpreter, output: Node): OutputState {
+  const dcs = intOf(child(aml, output, "_DCS"));
+  const dgs = intOf(child(aml, output, "_DGS"));
+  return {
+    status:
+      dcs === null
+        ? null
+        : {
+            exists: (dcs & 1) !== 0,
+            active: (dcs & 2) !== 0,
+            ready: (dcs & 4) !== 0,
+            functional: (dcs & 8) !== 0,
+            attached: (dcs & 16) !== 0,
+          },
+    desired: dgs === null ? null : (dgs & 1) !== 0,
+  };
+}
+
+/**
+ * Sets an output active or not (_DSS). A switch of several outputs is a
+ * call for each, `commit` on the last, when the firmware switches them
+ * all; `defer` (bit 30) has it not switch even then, as the OS switches
+ * them itself. True if it ran, false if it has no _DSS or it failed.
+ */
+export function setOutputState(
+  aml: Interpreter,
+  output: Node,
+  active: boolean,
+  commit = true,
+  defer = false,
+): boolean {
+  const m = output.child("_DSS");
+  if (m === undefined) return false;
+  const v =
+    (active ? 1 : 0) + (defer ? 0x40000000 : 0) + (commit ? 0x80000000 : 0);
+  return evaluateNode(aml, m, [integer(v)]) !== null;
+}
+
 /** A USB port's capabilities (_UPC). */
 export type UsbPort = {
   /** Something can be plugged into it. */
