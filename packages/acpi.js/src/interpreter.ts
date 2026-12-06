@@ -2808,7 +2808,8 @@ export class Interpreter {
         this.log("Unload of a table refused");
         return UNINITIALIZED;
       case ExtOp.Stall: {
-        const us = U.num(this.int(this.term()));
+        // A ByteData, as the spec has it: past it, 255, as uACPI clamps it.
+        const us = Math.min(U.num(this.int(this.term())), 255);
         if (this.host.stall !== undefined) this.host.stall(us);
         else {
           this.spin(us / 1000);
@@ -2817,7 +2818,8 @@ export class Interpreter {
         return UNINITIALIZED;
       }
       case ExtOp.Sleep: {
-        const ms = U.num(this.int(this.term()));
+        // Two seconds at most, as uACPI (after ACPICA) clamps it.
+        const ms = Math.min(U.num(this.int(this.term())), 2000);
         if (this.host.sleep !== undefined) this.host.sleep(ms);
         else {
           this.spin(ms);

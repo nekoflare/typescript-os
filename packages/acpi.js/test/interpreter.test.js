@@ -508,3 +508,30 @@ test("mutexes are held in SyncLevel order, and let go of when the evaluation end
     "Release of a mutex of SyncLevel 1 ignored: the last held is 5",
   ]);
 });
+
+test("Sleep is two seconds at most, and Stall 255 us, as uACPI clamps them", () => {
+  // Method (SLP, 1) { Sleep (Arg0) }, Method (STL, 1) { Stall (Arg0) }
+  const { aml, host } = loadedWith([
+    ...method("SLP_", 1, [0x5b, 0x22, 0x68]),
+    ...method("STL_", 1, [0x5b, 0x21, 0x68]),
+  ]);
+  const done = [];
+  host.sleep = (ms) => done.push(["sleep", ms]);
+  host.stall = (us) => done.push(["stall", us]);
+  for (const n of [10, 2000, 2001, 0xffffffff]) {
+    evaluate(aml, "\\SLP", [integer(n)]);
+  }
+  for (const n of [10, 255, 256, 100000]) {
+    evaluate(aml, "\\STL", [integer(n)]);
+  }
+  assert.deepEqual(done, [
+    ["sleep", 10],
+    ["sleep", 2000],
+    ["sleep", 2000],
+    ["sleep", 2000],
+    ["stall", 10],
+    ["stall", 255],
+    ["stall", 255],
+    ["stall", 255],
+  ]);
+});
