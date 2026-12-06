@@ -37,6 +37,7 @@ import {
   parseSdev,
   parseMsct,
   parsePrmt,
+  parseFidt,
   parseMcfg,
   parsePcct,
   parsePptt,
@@ -2947,4 +2948,64 @@ test("parsePrmt reads modules and their handlers as Linux walks them", () => {
       .modules[0].handlers.length,
     1,
   );
+});
+
+test("parseFidt reads the $FID structure", () => {
+  const fid = (size, year) => {
+    const b = [
+      ...ascii("$FID", 4),
+      4,
+      ...le(size, 2),
+      ...ascii("1AWDV09", 9),
+      ...[
+        0x8b, 0xcf, 0xf3, 0x01, 0xc6, 0xf1, 0xd6, 0x74, 0xf1, 0x5f, 0xad, 0x31,
+        0xbb, 0x93, 0x4b, 0x51,
+      ],
+      ...ascii("05", 3),
+      ...ascii("15", 3),
+      ...ascii("00", 3),
+      ...ascii("09", 3),
+      ...le(year, 2),
+      12,
+      16,
+      10,
+      53,
+      7,
+      0xff,
+      0xff,
+      ...ascii("_ASUS_", 6),
+      ...ascii("Notebook", 8),
+      ...ascii("1", 4),
+    ];
+    return [...b, ...new Array(Math.max(0, size - b.length)).fill(0xff)];
+  };
+  const f = parseFidt(table("FIDT", 1, fid(120, 2019)));
+  assert.deepEqual(
+    { ...f, rest: f.rest.length },
+    {
+      structVersion: 4,
+      size: 120,
+      biosTag: "1AWDV09",
+      firmwareGuid: "01f3cf8b-f1c6-74d6-f15f-ad31bb934b51",
+      coreVersion: "05.15",
+      projectVersion: "00.09",
+      built: {
+        year: 2019,
+        month: 12,
+        day: 16,
+        hour: 10,
+        minute: 53,
+        second: 7,
+      },
+      oemId: "_ASUS_",
+      oemTableId: "Notebook",
+      rest: 120 - 51,
+    },
+  );
+  assert.equal(parseFidt(table("FIDT", 1, fid(120, 0))).built, null);
+  // A structure too short for the OEM IDs has none.
+  const short = parseFidt(table("FIDT", 1, fid(51, 2019).slice(0, 51)));
+  assert.equal(short.oemId, null);
+  assert.equal(short.built.year, 2019);
+  assert.equal(parseFidt(table("FIDT", 1, [1, 2, 3, 4])), null);
 });

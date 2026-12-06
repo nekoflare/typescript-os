@@ -3955,3 +3955,73 @@ export function parsePrmt(table: Uint8Array): Prmt {
   }
   return { platform: t.length >= 52 ? uuidText(table, 36) : "", modules };
 }
+
+/** The FIDT (AMI's firmware ID table): which BIOS this is, and when it was built. */
+export type Fidt = {
+  /** The $FID structure's version, and its size in bytes. */
+  structVersion: number;
+  size: number;
+  /** A short BIOS identification ("1ATQO036"). */
+  biosTag: string;
+  /** The firmware's GUID, as uuidText() writes it. */
+  firmwareGuid: string;
+  /** The core's (AMI's, "05.12") and the project's ("00.36") versions, as written. */
+  coreVersion: string;
+  projectVersion: string;
+  /** When it was built; null where the table says year 0. */
+  built: {
+    year: number;
+    month: number;
+    day: number;
+    hour: number;
+    minute: number;
+    second: number;
+  } | null;
+  /**
+   * An OEM ID and OEM table ID, after two bytes past the build time,
+   * where the structure is long enough: not in the patent's layout, but
+   * what real tables have there (the table header's own in most).
+   */
+  oemId: string | null;
+  oemTableId: string | null;
+  /** The structure's bytes after its build time, whatever they are. */
+  rest: Uint8Array;
+};
+
+/**
+ * An FIDT's bytes, read as the $FID structure AMI's patent (US 10,891,139)
+ * lays out, packed, after the table's header: null if it doesn't start
+ * with "$FID". What the structure's size says it has, and the table has,
+ * is read; the rest is left empty.
+ */
+export function parseFidt(table: Uint8Array): Fidt | null {
+  const t = body(table);
+  if (t.text(36, 4) !== "$FID") return null;
+  const size = t.u16(41);
+  const end = Math.min(t.length, 36 + size);
+  const s = new Bytes(table, end);
+  const year = s.u16(80);
+  const pad = (x: string) => x.replace(/[\s\0]+$/, "");
+  return {
+    structVersion: s.u8(40),
+    size,
+    biosTag: s.text(43, 9),
+    firmwareGuid: end >= 68 ? uuidText(table, 52) : "",
+    coreVersion: `${s.text(68, 3)}.${s.text(71, 3)}`,
+    projectVersion: `${s.text(74, 3)}.${s.text(77, 3)}`,
+    built:
+      year === 0
+        ? null
+        : {
+            year,
+            month: s.u8(82),
+            day: s.u8(83),
+            hour: s.u8(84),
+            minute: s.u8(85),
+            second: s.u8(86),
+          },
+    oemId: end >= 95 ? pad(s.text(89, 6)) : null,
+    oemTableId: end >= 103 ? pad(s.text(95, 8)) : null,
+    rest: table.slice(Math.min(87, end), end),
+  };
+}
