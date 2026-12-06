@@ -106,7 +106,8 @@ reads are all ones. Handlers in `regionHandlers` replace all of that.
     `"Module Device"`, `"Processor Device"`, `"3.0 Thermal Model"`,
     `"3.0 _SCP Extensions"` and `"Processor Aggregator Device"` (no, until
     installed).
-  - `loopTimeoutMs`: how long a `While` may run before it fails (30 s).
+  - `loopTimeoutMs`: how long a `While`, or one access to a field, may run
+    before it fails (30 s).
   - `jit`: compile the methods that are run most to JavaScript (off unless
     it's set). A method called often enough (32 times in 4096 calls of
     methods) becomes a function of its own, made with `new Function`,
@@ -315,10 +316,12 @@ out after its timeout (at once, for ever's).
 What a table asks for is bounded, so a broken or hostile one fails as
 AML does (an `AmlError`, which fails the method or skips the statement
 that was loading) rather than taking the host's stack or memory: calls and
-tables' loads nest at most 256 deep, a Buffer, a String or a table that
-`Load` reads has at most 16 MiB, and a Package as many elements; a While
-loop gives up after `loopTimeoutMs` (30 seconds unless it's set), and
-`Sleep` and `Stall` are clamped. A method that runs long without a loop
+tables' loads nest at most 256 deep, a Buffer (a field's read as one
+too), a String or a table that `Load` reads has at most 16 MiB, and a
+Package as many elements; a While loop, and one access to a field (a
+huge IndexField's millions of index and data accesses), give up after
+`loopTimeoutMs` (30 seconds unless it's set), and `Sleep` and `Stall`
+are clamped. A method that runs long without a loop
 (a deep recursion) isn't stopped. What nests in a table or is built by
 it (packages in packages, terms in terms) isn't bounded but by the
 host's stack: past it, the host's "Maximum call stack size exceeded"

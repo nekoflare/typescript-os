@@ -568,3 +568,77 @@ test("SystemIO stops at port 0xFFFF", () => {
   assert.deepEqual(accesses, []);
   assert.match(log.at(-1), /I\/O port 0x10000 \(1 bytes\) is past 0xFFFF/);
 });
+
+test("an access to a huge field that runs past loopTimeoutMs fails", () => {
+  // OperationRegion (IOR0, SystemIO, 0x70, 2)
+  // Field (IOR0, ByteAcc, NoLock, Preserve) { IDX0, 8, DAT0, 8 }
+  // IndexField (IDX0, DAT0, ByteAcc, NoLock, Preserve) { BIG0, 100000 }
+  const { aml, host, log } = loadedWith([
+    ...opRegion("IOR0", SYSTEM_IO, int(0x70), int(2)),
+    ...field("IOR0", BYTE_ACC, [
+      ["IDX0", 8],
+      ["DAT0", 8],
+    ]),
+    ...[0x5b, 0x86],
+    ...pkg([
+      ...path("IDX0"),
+      ...path("DAT0"),
+      BYTE_ACC,
+      ...[..."BIG0"].map((c) => c.charCodeAt(0)),
+      // 100000 bits: a PkgLength of four bytes.
+      ...[
+        0xc0 | (100000 & 0xf),
+        (100000 >> 4) & 0xff,
+        (100000 >> 12) & 0xff,
+        100000 >> 20,
+      ],
+    ]),
+    ...method("RBIG", 0, ret(path("BIG0"))),
+  ]);
+  // A port access takes 10 us: its 12500 units' 25000 take 250 ms.
+  let t = 0;
+  host.now = () => t;
+  const out = host.writeIo;
+  host.writeIo = (p, w, v) => {
+    t += 0.01;
+    out(p, w, v);
+  };
+  aml.loopTimeoutMs = 1000;
+  const whole = evaluate(aml, "\\RBIG");
+  assert.equal(whole.data.length, 12500, log.at(-1));
+  aml.loopTimeoutMs = 50;
+  assert.equal(evaluate(aml, "\\RBIG"), null);
+  assert.match(
+    log.join("\n"),
+    /an access to a field of 100000 bits ran for 50 ms \(\d+ bits done\)/,
+  );
+});
+
+test("a field read as a Buffer past 16 MiB fails, as a Buffer that big does", () => {
+  // OperationRegion (MEM0, SystemMemory, 0, 0x2000000)
+  // Field (MEM0, ByteAcc, NoLock, Preserve) { BIG0, 0x8000008 }: 16 MiB and a byte.
+  const bits = 0x8000008;
+  const { aml, log, accesses } = loadedWith([
+    ...opRegion("MEM0", SYSTEM_MEMORY, int(0), int(0x2000000)),
+    ...[0x5b, 0x81],
+    ...pkg([
+      ...path("MEM0"),
+      BYTE_ACC,
+      ...[..."BIG0"].map((c) => c.charCodeAt(0)),
+      ...[
+        0xc0 | (bits & 0xf),
+        (bits >> 4) & 0xff,
+        (bits >> 12) & 0xff,
+        bits >> 20,
+      ],
+    ]),
+    ...method("RBIG", 0, ret(path("BIG0"))),
+  ]);
+  assert.equal(evaluate(aml, "\\RBIG"), null);
+  assert.match(
+    log.join("\n"),
+    /a Buffer of a field of 16777217, past the most/,
+  );
+  // Nothing was read.
+  assert.deepEqual(accesses, []);
+});

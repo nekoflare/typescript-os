@@ -384,7 +384,7 @@ export class Interpreter {
   loadErrors = 0;
   /** What's stored to Debug, a line each. Without a handler, the host logs it. */
   debugLog: (line: string) => void = (line) => this.log(`Debug = ${line}`);
-  /** How long a While may spin before it's taken to be stuck, and fails (ms; uACPI's default). */
+  /** How long a While, or one access to a field, may run before it's taken to be stuck, and fails (ms; uACPI's default). */
   loopTimeoutMs = 30000;
   /** Opcodes run: each term and control statement. */
   ops = 0;
@@ -3094,6 +3094,8 @@ export class Interpreter {
       if (f.lock) this.lockGlobal();
       try {
         if (!buffer) return this.integer(readFieldInt(f, this));
+        // A field's bits can be 2^28 and more: read, they're a Buffer.
+        checkSize((f.bitLength + 7) >>> 3, "a Buffer of a field");
         bytes = readField(f, this);
       } finally {
         if (f.lock) this.release(this.globalLock);

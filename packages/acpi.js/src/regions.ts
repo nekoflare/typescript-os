@@ -47,6 +47,8 @@ export type RegionHost = {
   isDevice(node: Node, ids: string[]): boolean;
   /** Whether AML has asked _OSI about Windows XP or anything newer. */
   osiXp(): boolean;
+  /** How long one access to a field may take, as a While loop may run (ms). */
+  readonly loopTimeoutMs: number;
 };
 
 const SPACE_NAMES = [
@@ -576,22 +578,41 @@ function halfOf(bytes: Uint8Array, at: number): number {
   return h;
 }
 
+/** Units of a field between two looks at the clock (eachUnit()). */
+const UNITS_A_LOOK = 1024;
+
 /**
  * Calls `each` with every unit the field takes part of, in order: its byte
  * offset, the unit's bit the part starts at, the field's bit it's of, and
- * how many bits it is.
+ * how many bits it is. An access that takes longer than a While loop may
+ * run (loopTimeoutMs) fails: a huge field (an IndexField of millions of
+ * units, a broken or hostile table's) would otherwise take minutes.
  */
 function eachUnit(
   f: FieldUnit,
+  rh: RegionHost,
   each: (off: number, at: number, done: number, n: number) => void,
 ): void {
   const w = widthOf(f);
   let off = Math.floor(f.bitOffset / (w * 8)) * w;
+  // When the first look was: a field of fewer units never reads the clock.
+  let start = -1;
+  let left = UNITS_A_LOOK;
   for (let done = 0; done < f.bitLength; off += w) {
     const at = f.bitOffset + done - off * 8;
     const n = Math.min(w * 8 - at, f.bitLength - done);
     each(off, at, done, n);
     done += n;
+    if (--left === 0) {
+      left = UNITS_A_LOOK;
+      const now = rh.host.now();
+      if (start < 0) start = now;
+      else if (now - start > rh.loopTimeoutMs) {
+        throw new Error(
+          `an access to a field of ${f.bitLength} bits ran for ${rh.loopTimeoutMs} ms (${done} bits done)`,
+        );
+      }
+    }
   }
 }
 
@@ -676,7 +697,7 @@ export function readField(f: FieldUnit, host: RegionHost): Uint8Array {
   const w = widthOf(f);
   const out = new Uint8Array((f.bitLength + 7) >>> 3);
   const unit = new Uint8Array(8);
-  eachUnit(f, (off, at, done, n) => {
+  eachUnit(f, host, (off, at, done, n) => {
     readUnit(f, off, w, host);
     const lo = halves[0];
     const hi = halves[1];
@@ -697,7 +718,7 @@ export function writeField(
 ): void {
   const w = widthOf(f);
   const unit = new Uint8Array(8);
-  eachUnit(f, (off, at, done, n) => {
+  eachUnit(f, host, (off, at, done, n) => {
     let lo = 0;
     let hi = 0;
     if (n === w * 8) {
