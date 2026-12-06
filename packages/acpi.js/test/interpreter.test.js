@@ -12,6 +12,7 @@ import {
   REGION,
   decodeResources,
   describe,
+  errorMethods,
   deviceStatus,
   evaluate,
   hardwareId,
@@ -373,4 +374,33 @@ test("\\_GL: Acquire's timeout goes to the host, which can say it timed out", ()
   assert.equal(released, 1);
   assert.equal(v("\\LKD_"), 0);
   assert.equal(released, 2);
+});
+
+test("a failed evaluation's log says which methods the error left", () => {
+  // AAA calls BBB, which calls CCC, whose DerefOf (Zero) fails.
+  const { aml, log } = loadedWith([
+    ...method("CCC_", 0, [0xa4, 0x83, 0x00]),
+    ...method("BBB_", 0, [0xa4, ...ascii("CCC_")]),
+    ...method("AAA_", 0, [0xa4, ...ascii("BBB_")]),
+  ]);
+  assert.equal(evaluate(aml, "\\AAA"), null);
+  assert.match(
+    log.at(-1),
+    /^\\AAA_ failed: .* \(in \\CCC_, called from \\BBB_\)$/,
+  );
+  // Failing in the method evaluated: no trail.
+  assert.equal(evaluate(aml, "\\CCC"), null);
+  assert.doesNotMatch(log.at(-1), /\(in /);
+  // And the trail itself, for hosts.
+  try {
+    aml.call(aml.find("\\AAA"), []);
+    assert.fail("it should throw");
+  } catch (e) {
+    assert.deepEqual(
+      errorMethods(e).map((n) => n.path()),
+      ["\\CCC_", "\\BBB_", "\\AAA_"],
+    );
+  }
+  assert.deepEqual(errorMethods(new Error("not AML's")), []);
+  assert.deepEqual(errorMethods("a string"), []);
 });

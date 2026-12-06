@@ -17,6 +17,7 @@ export type {
 } from "./host.js";
 export {
   AmlError,
+  errorMethods,
   Interpreter,
   copy,
   describe,

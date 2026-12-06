@@ -331,6 +331,18 @@ export function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+/** The methods each error thrown out of a call passed through, innermost first. */
+const trails = new WeakMap<object, Node[]>();
+
+/**
+ * The methods an exception thrown while evaluating AML passed through on
+ * its way out, the one it was thrown in first (none if it wasn't thrown
+ * in a method, or isn't an object).
+ */
+export function errorMethods(e: unknown): Node[] {
+  return (typeof e === "object" && e !== null && trails.get(e)) || [];
+}
+
 function fail(msg: string): never {
   throw new AmlError(msg);
 }
@@ -1165,6 +1177,19 @@ export class Interpreter {
         this.list(m.end);
       }
       return f.ret;
+    } catch (e) {
+      // Which methods it left (only when something's thrown: the try is
+      // there anyway).
+      if (
+        typeof e === "object" &&
+        e !== null &&
+        !(e as { loadReturn?: boolean }).loadReturn
+      ) {
+        const t = trails.get(e);
+        if (t === undefined) trails.set(e, [node]);
+        else t.push(node);
+      }
+      throw e;
     } finally {
       if (m.mutex !== null && m.serialized) m.mutex.depth--;
       m.active--;

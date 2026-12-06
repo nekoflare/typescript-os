@@ -7,7 +7,7 @@
 // skipped). And what's asked of it afterwards: a device's _STA, a sleep
 // state's SLP_TYP values, evaluating a name.
 import type { RegionHandler } from "./host.js";
-import { Interpreter, errorText } from "./interpreter.js";
+import { Interpreter, errorMethods, errorText } from "./interpreter.js";
 import {
   DEVICE,
   INTEGER,
@@ -50,9 +50,19 @@ export function evaluateNode(
     return v.type === REFERENCE && v.node !== null ? aml.value(v.node) : v;
   } catch (e) {
     if (!(e instanceof Error)) throw e;
-    aml.log(`${node.path()} failed: ${errorText(e)}`);
+    aml.log(`${node.path()} failed: ${errorText(e)}${where(e, node)}`);
     return null;
   }
+}
+
+/** Where an error evaluating `node` was thrown, for its log line: the methods below `node` it left, innermost first ("" if none). */
+function where(e: unknown, node: Node): string {
+  const trail = errorMethods(e).slice();
+  if (trail.at(-1) === node) trail.pop();
+  if (trail.length === 0) return "";
+  const shown = trail.slice(0, 8).map((n) => n.path());
+  if (trail.length > 8) shown.push("...");
+  return ` (in ${shown.join(", called from ")})`;
 }
 
 /** Evaluates `path` ("\\_S5", "_STA", "^FOO", from `scope`) as evaluateNode() does; null if it isn't there either. */

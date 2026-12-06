@@ -158,7 +158,9 @@ reads are all ones. Handlers in `regionHandlers` replace all of that.
 register)` and `writeRegister` reach a Generic Register (SystemMemory
   or SystemIO, up to 64 bits, as `{lo, hi}`).
 - `evaluate(aml, path, args?, scope?)`, `evaluateNode(aml, node, args?)`: a value
-  (references resolved), or null if it isn't there or failed (logged).
+  (references resolved), or null if it isn't there or failed (logged,
+  with the methods below it the error left: "(in \\B, called from \\A)").
+  `errorMethods(e)` is that trail of an exception, innermost first.
 - `deviceStatus(aml, node)`: `_STA`, 0xF without one; its bits are
   `STA_PRESENT`, `STA_ENABLED`, `STA_SHOWN` and `STA_FUNCTIONING`.
 - `sleepType(aml, state)`: `\_Sx`'s `[SLP_TYPa, SLP_TYPb]`, or null.
