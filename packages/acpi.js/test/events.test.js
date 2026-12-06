@@ -207,3 +207,15 @@ test("a GED's interrupts and a GPIO controller's _AEI run _Exx/_Lxx, else _EVT",
   assert.equal(v(), 0x140);
   assert.equal(gpioEvents(aml, aml.find("\\NOWK")), null);
 });
+
+test("a malformed _CRS or _AEI: no interrupts or pins (null), logged", () => {
+  // A Memory32Fixed cut after its tag and the first byte of its length.
+  const { aml, log } = loadedWith([
+    ...device("GEDX", [...name("_CRS", buf([0x86, 0x09]))]),
+    ...device("GPIX", [...name("_AEI", buf([0x8c, 0x20]))]),
+  ]);
+  assert.equal(gedInterrupts(aml, aml.find("\\GEDX")), null);
+  assert.match(log.at(-1), /^\\GEDX\._CRS: resource template: /);
+  assert.equal(gpioEvents(aml, aml.find("\\GPIX")), null);
+  assert.match(log.at(-1), /^\\GPIX\._AEI: resource template: /);
+});

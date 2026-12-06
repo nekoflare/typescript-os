@@ -232,3 +232,15 @@ test("an EC with _GLK takes the global lock through \\_GL, which AML may hold", 
   assert.equal(u64ToNumber(evaluate(aml, "\\GLRD")), 0x77);
   assert.deepEqual(asked, ["acquire", "release"]);
 });
+
+test("an EC whose _CRS is malformed isn't one (null), and that's logged", () => {
+  const { aml, log } = loadedWith([
+    ...device("EC1_", [
+      ...name("_HID", str("PNP0C09")),
+      // An I/O descriptor cut after three of its seven bytes.
+      ...name("_CRS", buf([0x47, 0x01, 0x62])),
+    ]),
+  ]);
+  assert.equal(EmbeddedController.fromDevice(aml, aml.find("\\EC1_")), null);
+  assert.match(log.at(-1), /^\\EC1_\._CRS: resource template: /);
+});

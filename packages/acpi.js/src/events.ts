@@ -4,7 +4,7 @@
 // events of hardware-reduced machines, and arming a device to wake the
 // system (_DSW, _PSW).
 import { wakeInfo } from "./devices.js";
-import type { Interpreter } from "./interpreter.js";
+import { errorText, type Interpreter } from "./interpreter.js";
 import { evaluateNode, integer } from "./namespace.js";
 import { BUFFER, DEVICE, METHOD, Node, walk } from "./objects.js";
 import { decodeConnections, decodeResources } from "./resources.js";
@@ -124,7 +124,7 @@ export type GedInterrupt = {
 /**
  * A Generic Event Device's (ACPI0013) interrupts, from its _CRS, each with
  * the method its events run, as Linux finds it. Null if it has no _CRS,
- * or it failed.
+ * or it failed or is malformed.
  */
 export function gedInterrupts(
   aml: Interpreter,
@@ -138,7 +138,9 @@ export function gedInterrupts(
   const evt =
     evtNode !== undefined && evtNode.obj.type === METHOD ? evtNode : null;
   const out: GedInterrupt[] = [];
-  for (const r of decodeResources(crs.data)) {
+  const resources = decoded(aml, c, () => decodeResources(crs.data));
+  if (resources === null) return null;
+  for (const r of resources) {
     if (r.kind !== "irq") continue;
     const gsi = r.type === "gsi" ? r.gsi : r.irq;
     out.push({
@@ -148,6 +150,16 @@ export function gedInterrupts(
     });
   }
   return out;
+}
+
+/** A resource template `node` gave, decoded; null if it's malformed (logged, as a failed evaluation is). */
+function decoded<T>(aml: Interpreter, node: Node, decode: () => T): T | null {
+  try {
+    return decode();
+  } catch (e) {
+    aml.log(`${node.path()}: ${errorText(e)}`);
+    return null;
+  }
 }
 
 /** Runs what a GED's interrupt is for: its _Exx or _Lxx, or _EVT (gsi). False if it failed, or there's nothing to run. */
@@ -171,7 +183,7 @@ export type GpioEvent = {
 /**
  * A GPIO controller's event pins: each pin of its _AEI's GpioInts, with
  * the method its events run, as Linux's acpi_gpiochip_request_interrupts
- * finds it. Null if it has no _AEI, or it failed.
+ * finds it. Null if it has no _AEI, or it failed or is malformed.
  */
 export function gpioEvents(
   aml: Interpreter,
@@ -185,7 +197,9 @@ export function gpioEvents(
   const evt =
     evtNode !== undefined && evtNode.obj.type === METHOD ? evtNode : null;
   const out: GpioEvent[] = [];
-  for (const conn of decodeConnections(aei.data)) {
+  const connections = decoded(aml, c, () => decodeConnections(aei.data));
+  if (connections === null) return null;
+  for (const conn of connections) {
     if (conn.kind !== "gpio-int") continue;
     for (const pin of conn.pins) {
       const found = eventMethod(controller, conn.trigger === "edge", pin, evt);

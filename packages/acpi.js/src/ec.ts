@@ -2,7 +2,7 @@
 // address space, by its protocol over two I/O ports (a command and status
 // port and a data port), and its query events (_Qxx).
 import type { AccessWidth, RegionHandler } from "./host.js";
-import type { Interpreter } from "./interpreter.js";
+import { errorText, type Interpreter } from "./interpreter.js";
 import { evaluateNode } from "./namespace.js";
 import {
   BUFFER,
@@ -84,14 +84,20 @@ export class EmbeddedController implements RegionHandler {
   /**
    * The EC a PNP0C09 device is, by its _CRS: its first I/O port is the
    * data register, its second the command and status register. Null if
-   * it hasn't both.
+   * it hasn't both, or its _CRS is malformed (logged).
    */
   static fromDevice(aml: Interpreter, device: Node): EmbeddedController | null {
     const c = device.child("_CRS");
     if (c === undefined) return null;
     const crs = evaluateNode(aml, c);
     if (crs === null || crs.type !== BUFFER) return null;
-    const ports = decodeResources(crs.data).filter((r) => r.kind === "io");
+    let ports;
+    try {
+      ports = decodeResources(crs.data).filter((r) => r.kind === "io");
+    } catch (e) {
+      aml.log(`${c.path()}: ${errorText(e)}`);
+      return null;
+    }
     if (ports.length < 2 || ports[0].kind !== "io" || ports[1].kind !== "io") {
       return null;
     }
