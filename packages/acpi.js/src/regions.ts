@@ -348,6 +348,14 @@ function regionAccess(
     case SPACE_IO: {
       if (host.readIo === undefined || host.writeIo === undefined) noHandler(r);
       const port = num(r.offset) + off;
+      // Ports are 16 bits: past them there's nothing, and a region that
+      // reaches there (a broken base or length) fails as under ACPICA,
+      // rather than making millions of accesses.
+      if (port + bytes > 0x10000) {
+        throw new Error(
+          `I/O port 0x${port.toString(16)} (${bytes} bytes) is past 0xFFFF (${r.node.path()})`,
+        );
+      }
       if (ioProtected(port, rh)) return 0;
       if (write) {
         host.writeIo(port, width, value);

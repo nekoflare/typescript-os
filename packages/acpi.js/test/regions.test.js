@@ -22,6 +22,7 @@ import {
   BYTE_ACC,
   CMOS,
   DWORD_ACC,
+  SYSTEM_IO,
   SYSTEM_MEMORY,
   buf,
   device,
@@ -544,4 +545,26 @@ test("a BankField selects its bank with all of its value, in a 64-bit bank regis
     ["write", 0x1004, 32, 0x11223344],
     ["read", 0x1010, 32],
   ]);
+});
+
+test("SystemIO stops at port 0xFFFF", () => {
+  // OperationRegion (IOR0, SystemIO, 0xFFF0, 0x100)
+  // Field (IOR0, ByteAcc, NoLock, Preserve) { Offset (0x0F), P0, 8, P1, 16 }
+  const { aml, accesses, log } = loadedWith([
+    ...opRegion("IOR0", SYSTEM_IO, int(0xfff0), int(0x100)),
+    ...field("IOR0", BYTE_ACC, [
+      [0x00, ...pkgLength(0x78)],
+      ["P0__", 8],
+      ["P1__", 16],
+    ]),
+    ...method("WP0_", 0, store(int(1), path("P0"))),
+    ...method("WP1_", 0, store(int(0x201), path("P1"))),
+  ]);
+  evaluate(aml, "\\WP0");
+  assert.deepEqual(accesses, [["out", 0xffff, 8, 1]]);
+  // Its first byte is 0x10000: nothing's done, and the method fails.
+  accesses.length = 0;
+  assert.equal(evaluate(aml, "\\WP1"), null);
+  assert.deepEqual(accesses, []);
+  assert.match(log.at(-1), /I\/O port 0x10000 \(1 bytes\) is past 0xFFFF/);
 });
