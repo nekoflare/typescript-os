@@ -348,7 +348,9 @@ node)`: Intel's DPTF tables (`_TRT`: which devices heat which zones;
   GICC, GICD, MSI frames, GICR and ITS; `parseMadtEntries` reads
   entries alone), `parseMcfg`, `parseHpet`,
   `parseEcdt`, `parseBgrt` (the boot logo), `parseSrat` and `parseSlit`
-  (NUMA domains and their distances), `parseSpcr` and `parseDbg2` (the
+  (NUMA domains and their distances), `parseNhlt` (Intel's audio DSP's
+  endpoints: their formats, the DSP's blobs for them, and microphone
+  arrays, counted as Linux counts them), `parseSpcr` and `parseDbg2` (the
   firmware's console and debug ports), `parseLpit` (S0ix states), and
   `parseDmar` and `parseIvrs` (Intel's and AMD's IOMMUs: their units,
   what devices each covers, I/O APICs and HPETs included, and memory to

@@ -27,6 +27,7 @@ import {
   parseLpit,
   parseMadt,
   parseMadtEntries,
+  parseNhlt,
   parseMcfg,
   parsePcct,
   parsePptt,
@@ -2104,4 +2105,197 @@ test("parseErst and parseEinj read their instructions, 64-bit values as halves",
     ...entries.flat(),
   ]);
   assert.deepEqual(parseEinj(einj), { flags: 0, instructions: want });
+});
+
+test("parseNhlt reads endpoints, formats, microphones and devices", () => {
+  const s16 = (n) => le(n & 0xffff, 2);
+  // A microphone: subcardioid, front, 33 mm left of the middle, 100 Hz to
+  // 12 kHz, working -60 to 60 degrees vertically.
+  const mic = (h) => [
+    1,
+    4,
+    ...le(0, 2),
+    ...s16(h),
+    ...s16(0),
+    20,
+    24,
+    ...s16(0),
+    ...s16(0),
+    ...s16(-60),
+    ...s16(60),
+    ...s16(-50),
+    ...s16(50),
+  ];
+  const pcm = [
+    1, 0, 0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71,
+  ];
+  const format = (channels, config) => [
+    ...le(0xfffe, 2),
+    ...le(channels, 2),
+    ...le(48000, 4),
+    ...le(48000 * 2 * channels, 4),
+    ...le(2 * channels, 2),
+    ...le(16, 2),
+    ...le(22, 2),
+    ...le(16, 2),
+    ...le((1 << channels) - 1, 4),
+    ...pcm,
+    ...le(config.length, 4),
+    ...config,
+  ];
+  const endpoint = (head, config, formats, devices) => {
+    const rest = [
+      ...le(config.length, 4),
+      ...config,
+      formats.length,
+      ...formats.flat(),
+      ...(devices === null ? [] : [devices.length, ...devices.flat()]),
+    ];
+    return [...le(4 + head.length + rest.length, 4), ...head, ...rest];
+  };
+  const dmic = endpoint(
+    // PDM, Intel's, a DMIC, capture.
+    [
+      2,
+      0,
+      ...le(0x8086, 2),
+      ...le(0xae20, 2),
+      ...le(1, 2),
+      ...le(1, 4),
+      0,
+      1,
+      0,
+    ],
+    [0, 1, 0xf, 2, ...mic(-33), ...mic(33)],
+    [format(2, [1, 2, 3]), format(4, [])],
+    null,
+  );
+  const ssp = endpoint(
+    // SSP, a codec, render, bus 2; one device.
+    [
+      3,
+      0,
+      ...le(0x8086, 2),
+      ...le(0xae34, 2),
+      ...le(1, 2),
+      ...le(0, 4),
+      4,
+      0,
+      2,
+    ],
+    [0, 0],
+    [format(2, [])],
+    [[...new Array(16).fill(0x11), 3, 5]],
+  );
+  const t = table("NHLT", 0, [2, ...dmic, ...ssp, ...le(2, 4), 0xaa, 0xbb]);
+  const n = parseNhlt(t);
+  assert.deepEqual(n.oedConfig, Uint8Array.from([0xaa, 0xbb]));
+  const [d, c] = n.endpoints;
+  assert.equal(d.linkType, 2);
+  assert.equal(d.deviceId, 0xae20);
+  assert.equal(d.direction, 1);
+  assert.equal(d.micArrayType, 0xf);
+  assert.equal(d.micCount, 2);
+  assert.deepEqual(d.microphones[0], {
+    type: 1,
+    panel: 4,
+    speakerPositionDistance: 0,
+    horizontalOffset: -33,
+    verticalOffset: 0,
+    frequencyLowBand: 100,
+    frequencyHighBand: 12000,
+    directionAngle: 0,
+    elevationAngle: 0,
+    workVerticalAngleBegin: -60,
+    workVerticalAngleEnd: 60,
+    workHorizontalAngleBegin: -50,
+    workHorizontalAngleEnd: 50,
+  });
+  assert.equal(d.microphones[1].horizontalOffset, 33);
+  assert.deepEqual(
+    d.formats.map((f) => [
+      f.channels,
+      f.sampleRate,
+      f.bitsPerSample,
+      f.channelMask,
+      f.config.length,
+    ]),
+    [
+      [2, 48000, 16, 3, 3],
+      [4, 48000, 16, 15, 0],
+    ],
+  );
+  assert.equal(d.formats[0].subformat, "00000001-0000-0010-8000-00aa00389b71");
+  assert.deepEqual(d.devices, []);
+  assert.equal(c.virtualBusId, 2);
+  assert.equal(c.deviceType, 4);
+  assert.equal(c.micArrayType, null);
+  assert.equal(c.micCount, null); // not PDM
+  assert.deepEqual(c.devices, [
+    { id: "11111111-1111-1111-1111-111111111111", instanceId: 3, portId: 5 },
+  ]);
+  // A PDM endpoint that isn't an array counts its formats' channels; one
+  // whose vendor array's length is wrong, none.
+  const plain = endpoint(
+    [
+      2,
+      0,
+      ...le(0x8086, 2),
+      ...le(0xae20, 2),
+      ...le(1, 2),
+      ...le(0, 4),
+      0,
+      1,
+      0,
+    ],
+    [0, 0],
+    [format(2, []), format(4, [])],
+    null,
+  );
+  const bad = endpoint(
+    [
+      2,
+      0,
+      ...le(0x8086, 2),
+      ...le(0xae20, 2),
+      ...le(1, 2),
+      ...le(0, 4),
+      0,
+      1,
+      0,
+    ],
+    [0, 1, 0xf, 3, ...mic(0)],
+    [],
+    null,
+  );
+  const [p, b] = parseNhlt(table("NHLT", 0, [2, ...plain, ...bad])).endpoints;
+  assert.equal(p.micCount, 4);
+  assert.equal(b.micCount, null);
+  assert.deepEqual(b.microphones, []);
+  // An endpoint that runs past the table ends the list; no OED then.
+  const cut = parseNhlt(table("NHLT", 0, [2, ...dmic, ...ssp.slice(0, 30)]));
+  assert.equal(cut.endpoints.length, 1);
+  assert.equal(cut.oedConfig, null);
+  // A format that runs past its endpoint ends the formats.
+  const long = endpoint(
+    [
+      2,
+      0,
+      ...le(0x8086, 2),
+      ...le(0xae20, 2),
+      ...le(1, 2),
+      ...le(0, 4),
+      0,
+      1,
+      0,
+    ],
+    [0, 0],
+    [format(2, [])],
+    null,
+  );
+  long[19 + 4 + 2 + 1 + 40] = 0xff; // its config's size
+  assert.deepEqual(
+    parseNhlt(table("NHLT", 0, [1, ...long])).endpoints[0].formats,
+    [],
+  );
 });

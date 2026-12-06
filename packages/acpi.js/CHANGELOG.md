@@ -76,7 +76,7 @@
 ### Added
 
 - Static tables: `parseRsdp`, `rootTables`, `tableHeader`, `parseFadt`,
-  `parseFacs`, `parseMadt`, `parseMcfg`, `parseHpet`, `parseBgrt`,
+  `parseFacs`, `parseMadt` (and `parseMadtEntries`), `parseNhlt`, `parseMcfg`, `parseHpet`, `parseBgrt`,
   `parseSrat`, `parseSlit`, `parseSpcr`, `parseDbg2`, `parseDbgp`,
   `parseLpit`, `parseDmar`, `parseIvrs`, `parseGtdt`, `parsePptt`,
   `parsePcct`, `parseIort` (and `mapId`), `parseCedt`, `parseHmat`,
@@ -92,7 +92,7 @@
   `_SxW`), `performance` (with `_PDL`),
   `idleStates`, `lowPowerIdle` (`_LPI`), `cppc`, `throttling` (with `_TDL`) and their dependencies,
   `powerSourceOnline`, `lidOpen`, backlight (`brightnessLevels`,
-  `brightness`, `setBrightness`), `readRom` (`_ROM`), `edid` (`_DDC`), `hotPlugParameters` (`_HPP`), `madtEntries` (`_MAT`) and `parseMadtEntries`, ACPI 4.0 fans (`fanInfo`, `fanPerformanceStates`, `fanStatus`, `setFanLevel`: `_FIF`, `_FPS`, `_FST`, `_FSL`), `videoOutputs` and
+  `brightness`, `setBrightness`), `readRom` (`_ROM`), `edid` (`_DDC`), `hotPlugParameters` (`_HPP`), `madtEntries` (`_MAT`), ACPI 4.0 fans (`fanInfo`, `fanPerformanceStates`, `fanStatus`, `setFanLevel`: `_FIF`, `_FPS`, `_FST`, `_FSL`), `videoOutputs` and
   `setOutputSwitching`, `outputState` and `setOutputState`, `usbPort`, `physicalLocation`, `dependencies`,
   `description`, `descriptions` (`_MLS`), `dosName` (`_DDN`), `proximity` (`_PXM`), `hardwareRevision` (`_HRV`), `subsystemId`
   (`_SUB`), `disableDevice` (`_DIS`), `ataTaskFiles` (`_GTF`), `setDriveData` (`_SDD`), `ideTiming` and `setIdeTiming` (`_GTM`, `_STM`), `processorsToIdle` (`_PUR`), `resetDevice` and `resetPowerResource` (`_RST`, `_PRR`),

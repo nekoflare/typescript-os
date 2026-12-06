@@ -2987,3 +2987,202 @@ export function parseEinj(table: Uint8Array): Einj {
   const t = body(table);
   return { flags: t.u8(40), instructions: apeiInstructions(t, 48, t.u32(44)) };
 }
+
+/** An NHLT format: a WAVEFORMATEXTENSIBLE, and its configuration for the DSP. */
+export type NhltFormat = {
+  formatTag: number;
+  channels: number;
+  sampleRate: number;
+  averageBytesPerSecond: number;
+  blockAlign: number;
+  bitsPerSample: number;
+  validBitsPerSample: number;
+  channelMask: number;
+  /** The subformat's GUID, as uuidText() writes it. */
+  subformat: string;
+  /** The blob the DSP's firmware takes for it. */
+  config: Uint8Array;
+};
+
+/** One of a vendor-defined microphone array's microphones (NHLT). */
+export type NhltMicrophone = {
+  /** 0 omnidirectional, 1 subcardioid, 2 cardioid, 3 supercardioid, 4 hypercardioid, 5 figure eight, 7 vendor-defined. */
+  type: number;
+  /** 0 top, 1 bottom, 2 left, 3 right, 4 front, 5 rear. */
+  panel: number;
+  /** mm. */
+  speakerPositionDistance: number;
+  /** mm, signed as real tables have them (-33 and 33 for a pair), though ACPICA's header says u16. */
+  horizontalOffset: number;
+  verticalOffset: number;
+  /** Hz (the table's units: 5 Hz, and 500 Hz). */
+  frequencyLowBand: number;
+  frequencyHighBand: number;
+  /** Degrees, -180 to 180. */
+  directionAngle: number;
+  elevationAngle: number;
+  workVerticalAngleBegin: number;
+  workVerticalAngleEnd: number;
+  workHorizontalAngleBegin: number;
+  workHorizontalAngleEnd: number;
+};
+
+/** An NHLT endpoint: a stream between the audio DSP and a device on one of its links. */
+export type NhltEndpoint = {
+  /** 0 HD Audio, 1 DSP, 2 PDM (digital microphones), 3 SSP (I2S), 4 SLIMbus, 5 SoundWire, 6 UAOL. */
+  linkType: number;
+  instanceId: number;
+  vendorId: number;
+  /** 0xAE20 a DMIC, 0xAE30 Bluetooth, 0xAE34 I2S. */
+  deviceId: number;
+  revisionId: number;
+  subsystemId: number;
+  /** PDM: 0, or 1 (Skylake's); SSP: 0 Bluetooth, 1 FM, 2 modem, 4 a codec. */
+  deviceType: number;
+  /** 0 render, 1 capture. */
+  direction: number;
+  virtualBusId: number;
+  /** The device's configuration (its capabilities: for a microphone array, what's below). */
+  config: Uint8Array;
+  /** A microphone array's type (config type 1): 0xA-0xE Intel's, 0xF vendor-defined; null if it isn't one. */
+  micArrayType: number | null;
+  /** A vendor-defined array's microphones, if its configuration is as long as they say. */
+  microphones: NhltMicrophone[];
+  /**
+   * How many microphones a PDM endpoint has, as Linux counts them: its
+   * array's, else its formats' most channels; null if it isn't PDM, or a
+   * vendor-defined array's configuration is malformed.
+   */
+  micCount: number | null;
+  formats: NhltFormat[];
+  /** The devices it's for, where the endpoint has room for them (later tables). */
+  devices: { id: string; instanceId: number; portId: number }[];
+};
+
+/** The NHLT: Intel's audio DSP's endpoints. */
+export type Nhlt = {
+  endpoints: NhltEndpoint[];
+  /** The OED configuration after the endpoints (Windows'), if there's one. */
+  oedConfig: Uint8Array | null;
+};
+
+const NHLT_ENDPOINT = 19;
+const NHLT_WAVE = 40;
+const NHLT_MIC = 22;
+
+/**
+ * An NHLT's bytes, read as Linux's nhlt.h walks them, but bounded: an
+ * endpoint that doesn't fit its length, or runs past the table, ends the
+ * list; a format, or the device list, that doesn't fit the endpoint ends
+ * its own.
+ */
+export function parseNhlt(table: Uint8Array): Nhlt {
+  const t = body(table);
+  const b = table.subarray(0, t.length);
+  const endpoints: NhltEndpoint[] = [];
+  const count = t.u8(36);
+  let o = 37;
+  for (let i = 0; i < count; i++) {
+    const len = t.u32(o);
+    if (len < NHLT_ENDPOINT + 4 || o + len > t.length) break;
+    const end = o + len;
+    const linkType = t.u8(o + 4);
+    let p = o + NHLT_ENDPOINT;
+    const cfgSize = t.u32(p);
+    if (p + 4 + cfgSize > end) break;
+    const config = b.slice(p + 4, p + 4 + cfgSize);
+    p += 4 + cfgSize;
+    const formats: NhltFormat[] = [];
+    const nFormats = p < end ? t.u8(p) : 0;
+    p++;
+    for (let k = 0; k < nFormats; k++) {
+      if (p + NHLT_WAVE + 4 > end) break;
+      const size = t.u32(p + NHLT_WAVE);
+      if (p + NHLT_WAVE + 4 + size > end) break;
+      formats.push({
+        formatTag: t.u16(p),
+        channels: t.u16(p + 2),
+        sampleRate: t.u32(p + 4),
+        averageBytesPerSecond: t.u32(p + 8),
+        blockAlign: t.u16(p + 12),
+        bitsPerSample: t.u16(p + 14),
+        validBitsPerSample: t.u16(p + 18),
+        channelMask: t.u32(p + 20),
+        subformat: uuidText(b, p + 24),
+        config: b.slice(p + NHLT_WAVE + 4, p + NHLT_WAVE + 4 + size),
+      });
+      p += NHLT_WAVE + 4 + size;
+    }
+    const devices: NhltEndpoint["devices"] = [];
+    if (p < end) {
+      const nDevices = t.u8(p);
+      p++;
+      for (let k = 0; k < nDevices && p + 18 <= end; k++, p += 18) {
+        devices.push({
+          id: uuidText(b, p),
+          instanceId: t.u8(p + 16),
+          portId: t.u8(p + 17),
+        });
+      }
+    }
+    const isArray = config.length >= 3 && config[1] === 1;
+    const micArrayType = isArray ? config[2] : null;
+    const microphones: NhltMicrophone[] = [];
+    const vendorOk =
+      config.length >= 4 && config.length === 4 + NHLT_MIC * config[3];
+    if (micArrayType === 0xf && vendorOk) {
+      const m = new Bytes(config);
+      const s16 = (x: number) => (m.u16(x) << 16) >> 16;
+      for (let k = 0, q = 4; k < config[3]; k++, q += NHLT_MIC) {
+        microphones.push({
+          type: m.u8(q),
+          panel: m.u8(q + 1),
+          speakerPositionDistance: m.u16(q + 2),
+          horizontalOffset: s16(q + 4),
+          verticalOffset: s16(q + 6),
+          frequencyLowBand: m.u8(q + 8) * 5,
+          frequencyHighBand: m.u8(q + 9) * 500,
+          directionAngle: s16(q + 10),
+          elevationAngle: s16(q + 12),
+          workVerticalAngleBegin: s16(q + 14),
+          workVerticalAngleEnd: s16(q + 16),
+          workHorizontalAngleBegin: s16(q + 18),
+          workHorizontalAngleEnd: s16(q + 20),
+        });
+      }
+    }
+    let micCount: number | null = null;
+    if (linkType === 2) {
+      const channels = formats.reduce((a, f) => Math.max(a, f.channels), 0);
+      if (micArrayType === null) micCount = channels;
+      else if (micArrayType === 0xa || micArrayType === 0xb) micCount = 2;
+      else if (micArrayType >= 0xc && micArrayType <= 0xe) micCount = 4;
+      else if (micArrayType === 0xf) micCount = vendorOk ? config[3] : null;
+      else micCount = channels;
+    }
+    endpoints.push({
+      linkType,
+      instanceId: t.u8(o + 5),
+      vendorId: t.u16(o + 6),
+      deviceId: t.u16(o + 8),
+      revisionId: t.u16(o + 10),
+      subsystemId: t.u32(o + 12),
+      deviceType: t.u8(o + 16),
+      direction: t.u8(o + 17),
+      virtualBusId: t.u8(o + 18),
+      config,
+      micArrayType,
+      microphones,
+      micCount,
+      formats,
+      devices,
+    });
+    o = end;
+  }
+  let oedConfig: Uint8Array | null = null;
+  if (endpoints.length === count && o + 4 <= t.length) {
+    const size = t.u32(o);
+    if (o + 4 + size <= t.length) oedConfig = b.slice(o + 4, o + 4 + size);
+  }
+  return { endpoints, oedConfig };
+}
