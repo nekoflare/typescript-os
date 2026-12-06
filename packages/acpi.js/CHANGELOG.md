@@ -1,0 +1,118 @@
+# Changelog
+
+## 0.3.0 (unreleased)
+
+### Breaking
+
+- `Integer` is the 64-bit value itself (a `U64`, with `type`), not an
+  object around one: `x.lo` and `x.hi` read it, and `x.v` still gives
+  it. `new Integer(v)` and `integer(n)` still make one. Integers never
+  change, and are shared.
+- `Obj` is a union of the object classes, narrowed by `type`, not an
+  interface; each class's `type` is its literal.
+- `Ref` and `FieldUnit` are unions of their kinds (`NamedRef`,
+  `ElementRef`, ...; `NormalFieldUnit`, `IndexFieldUnit`,
+  `BankFieldUnit`), made by functions (`namedRef(node)`, ...), not
+  classes, and a field that a kind doesn't have is `null` in its type.
+- `Buffer.data` is a getter (and setter): a table's Buffers are copied
+  when they're first wanted.
+- `Method`'s `argCount`, `serialized` and `syncLevel` are getters;
+  `Scoped` keeps a Processor's and a PowerResource's fields by name
+  (`processor`, `powerResource`), not as an array; `Region.pci` is a
+  `PciRoute`, and `pciPath` is gone.
+- `Node.name` and `Node.temporary` are getters; `Node.children` is a
+  `ReadonlyMap`.
+- An interrupt resource (`decodeResources`) is the `Irq` itself, with
+  `kind: "irq"`, not `{ kind: "irq", irq }`.
+- What was the interpreter's own is no longer in its API: `ready`,
+  `lookup`, `integer`, `toInteger`, `stringOf`, `needsReg`, `connect`,
+  `runReg`, `osiXp`, `evalInt` and `isDevice`.
+- `find()` throws for what can't be a path, and `call()` for an eighth
+  argument.
+- `busyMs` is kept only when `timing` is set.
+- `Host.acquireGlobalLock(timeoutMs)` is given a timeout, and may
+  return false for one that ran out.
+
+### Behaviour
+
+- A statement that fails while a table loads is skipped, and the rest of
+  the table loads, as under ACPICA; it skipped the rest of its scope.
+  `load()` is false only when where a statement ends can't be found,
+  and AML's `Load` of a table with an error is True.
+- Mutexes are acquired in SyncLevel order (a serialized method below the
+  SyncLevel of what's held fails), and what an evaluation holds is let
+  go of when it ends.
+- `Wait` on an Event nothing signalled times out after its timeout (at
+  once, for ever's); `Sleep` waits two seconds at most and `Stall` 255
+  microseconds, as under uACPI.
+- An access to a field that runs longer than `loopTimeoutMs` fails, as
+  a While loop does, and so does reading one as a Buffer past 16 MiB.
+- Tables' loads nest at most 256 deep, as calls did, and a Buffer,
+  String, Package or table that `Load` reads has at most 16 MiB (or as
+  many elements).
+- SystemIO accesses stop at port 0xFFFF; AnyAcc fields are accessed a
+  byte at a time, as NT accesses them.
+- `Match` converts each element to the match object's type.
+- An EC whose `_GLK` is set takes the global lock through `\_GL`, and
+  Acquire's timeout on the global lock is kept.
+- `ConcatenateResTemplate` walks its templates to their end tags;
+  `DataTableRegion` finds its table as `LoadTable` does; `hardwareId()`
+  ends an ID at a NUL.
+- A failed evaluation's log names the methods it failed in, and
+  `errorMethods(e)` gives them.
+
+### Fixed
+
+- Extended Address Space descriptors were read at the wrong offset.
+- Resource descriptors too short for their type are refused.
+- `sleepType` crashed on a reference that wasn't to a name.
+- `gedInterrupts`, `gpioEvents` and `EmbeddedController.fromDevice`
+  threw on a malformed `_CRS` or `_AEI`; they give null (and log it).
+- A revision 2 RSDP's extended checksum is over its 36 bytes, as
+  ACPICA's, whatever its length says.
+
+### Added
+
+- Static tables: `parseRsdp`, `rootTables`, `tableHeader`, `parseFadt`,
+  `parseFacs`, `parseMadt`, `parseMcfg`, `parseHpet`, `parseBgrt`,
+  `parseSrat`, `parseSlit`, `parseSpcr`, `parseDbg2`, `parseDbgp`,
+  `parseLpit`, `parseDmar`, `parseIvrs`, `parseGtdt`, `parsePptt`,
+  `parsePcct`, `parseIort` (and `mapId`), `parseCedt`, `parseHmat`,
+  `parseFpdt`, `parseFbpt`, `parseS3pt`, `parseWsmt`, `parseSbst`,
+  `parseTpm2`, `parseTcpa`, `parseUefi`, `parseWdat` (and
+  `watchdogAction`), `parseBert`, `parseErrorStatus`, `parseHest`,
+  `parseErst`, `parseEinj`, `parseSpmi`, `parseBoot` and `parseEcdt`.
+- Standard objects: `routingTable` (`_PRT`), `wakeInfo` (`_PRW`),
+  `batteryInfo` and `batteryStatus`, `thermalZone`, `performance`,
+  `idleStates`, `cppc`, `throttling` and their dependencies,
+  `powerSourceOnline`, `lidOpen`, backlight (`brightnessLevels`,
+  `brightness`, `setBrightness`), `videoOutputs` and
+  `setOutputSwitching`, `usbPort`, `physicalLocation`, `dependencies`,
+  `description`, `slotNumber`, removal (`removable`, `eject`,
+  `ejectDependents`, `ost`, `dock`), `deviceData` (`_DSD`), `dsm` and
+  `dsmSupported`, `osc`, `uuid` and `uuidText`.
+- Devices and events: `DevicePower` (D-states and shared power
+  resources), `prepareForSleep` and `wakeFromSleep`, `gpeMethods`,
+  `wakeDevices` and `setWake`, GED (`gedInterrupts`, `gedEvent`) and
+  GPIO event pins (`gpioEvents`, `gpioEvent`), `EmbeddedController`,
+  `installRegionHandler` for spaces whose handlers come late,
+  PCC regions and `PccHandler`, `readRegister` and `writeRegister`,
+  the global lock (`acquireGlobalLock`, `releaseGlobalLock`), and
+  `STA_PRESENT` and the other `_STA` bits.
+- Resources: `decodeConnections` (GPIO and serial bus connections),
+  `decodeResourceChoices` (a `_PRS`'s alternatives), `irqTemplate` (a
+  link's `_SRS`), and `Connection` in a field list.
+- `jit`: compiles the methods that are run most to JavaScript (off
+  unless set).
+
+### Performance
+
+- The interpreter allocates far less (Integers are shared, calls reuse
+  their frames, names are found without objects made for them, a
+  table's string constants and Buffers are made when they're first
+  wanted). On the README's benchmarks acpi.js is 2 to 4.6 times as fast
+  as uACPI built with `-O2`, and 2 to 8.4 with `jit`.
+
+## 0.2.0
+
+Published 2026-12-01: the first release as acpi.js.
