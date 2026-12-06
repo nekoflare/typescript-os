@@ -28,6 +28,7 @@ import {
   parseMadt,
   parseMadtEntries,
   parseNhlt,
+  parseVfct,
   parseMcfg,
   parsePcct,
   parsePptt,
@@ -2298,4 +2299,54 @@ test("parseNhlt reads endpoints, formats, microphones and devices", () => {
     parseNhlt(table("NHLT", 0, [1, ...long])).endpoints[0].formats,
     [],
   );
+});
+
+test("parseVfct walks its images to the end, leaving out empty ones", () => {
+  const header = (bus, dev, fn, device, length) => [
+    ...le(bus, 4),
+    ...le(dev, 4),
+    ...le(fn, 4),
+    ...le(0x1002, 2),
+    ...le(device, 2),
+    ...le(0x103c, 2),
+    ...le(0x8a29, 2),
+    ...le(0, 4),
+    ...le(length, 4),
+  ];
+  const rom = [0x55, 0xaa, 1, 0xeb, 0x4b];
+  const fixed = [
+    ...new Array(16).fill(0), // the table's UUID
+    ...le(0x4c, 4), // the first image
+    ...le(0, 4),
+    ...new Array(16).fill(0),
+  ];
+  const images = [
+    ...header(3, 0, 0, 0x1638, rom.length),
+    ...rom,
+    ...header(0, 0, 0, 0, 0), // empty: left out
+    ...header(4, 0, 1, 0x73ff, 2),
+    0x55,
+    0xaa,
+  ];
+  const v = parseVfct(table("VFCT", 1, [...fixed, ...images]));
+  assert.deepEqual(
+    v.map((x) => [
+      x.bus,
+      x.device,
+      x.function,
+      x.vendorId,
+      x.deviceId,
+      x.subsystemVendorId,
+      x.subsystemId,
+    ]),
+    [
+      [3, 0, 0, 0x1002, 0x1638, 0x103c, 0x8a29],
+      [4, 0, 1, 0x1002, 0x73ff, 0x103c, 0x8a29],
+    ],
+  );
+  assert.deepEqual(v[0].image, Uint8Array.from(rom));
+  // An image that runs past the table ends the walk.
+  const cut = [...fixed, ...header(3, 0, 0, 0x1638, 100), ...rom];
+  assert.deepEqual(parseVfct(table("VFCT", 1, cut)), []);
+  assert.deepEqual(parseVfct(table("VFCT", 1, [])), []);
 });

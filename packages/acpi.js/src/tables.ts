@@ -3186,3 +3186,50 @@ export function parseNhlt(table: Uint8Array): Nhlt {
   }
   return { endpoints, oedConfig };
 }
+
+/** A video BIOS image in a VFCT, and the PCI function it's for. */
+export type VfctImage = {
+  bus: number;
+  device: number;
+  function: number;
+  vendorId: number;
+  deviceId: number;
+  subsystemVendorId: number;
+  subsystemId: number;
+  revision: number;
+  /** Its bytes: a PCI expansion ROM (Linux takes one only if it starts with 0x55 0xAA). */
+  image: Uint8Array;
+};
+
+const VFCT_IMAGE_HEADER = 28;
+
+/**
+ * A VFCT's (AMD's video BIOS table's) images, walked as Linux's radeon
+ * and amdgpu walk them from the offset the table gives: one after
+ * another, until one runs past the table; empty ones are left out.
+ */
+export function parseVfct(table: Uint8Array): VfctImage[] {
+  const t = body(table);
+  const out: VfctImage[] = [];
+  if (t.length < 0x4c) return out;
+  for (let o = t.u32(0x34); o + VFCT_IMAGE_HEADER <= t.length;) {
+    const n = t.u32(o + 24);
+    const start = o + VFCT_IMAGE_HEADER;
+    if (start + n > t.length) break;
+    if (n > 0) {
+      out.push({
+        bus: t.u32(o),
+        device: t.u32(o + 4),
+        function: t.u32(o + 8),
+        vendorId: t.u16(o + 12),
+        deviceId: t.u16(o + 14),
+        subsystemVendorId: t.u16(o + 16),
+        subsystemId: t.u16(o + 18),
+        revision: t.u32(o + 20),
+        image: table.slice(start, start + n),
+      });
+    }
+    o = start + n;
+  }
+  return out;
+}

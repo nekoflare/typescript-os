@@ -350,7 +350,8 @@ node)`: Intel's DPTF tables (`_TRT`: which devices heat which zones;
   `parseEcdt`, `parseBgrt` (the boot logo), `parseSrat` and `parseSlit`
   (NUMA domains and their distances), `parseNhlt` (Intel's audio DSP's
   endpoints: their formats, the DSP's blobs for them, and microphone
-  arrays, counted as Linux counts them), `parseSpcr` and `parseDbg2` (the
+  arrays, counted as Linux counts them), `parseVfct` (AMD's video BIOS
+  images, and the PCI functions they're for), `parseSpcr` and `parseDbg2` (the
   firmware's console and debug ports), `parseLpit` (S0ix states), and
   `parseDmar` and `parseIvrs` (Intel's and AMD's IOMMUs: their units,
   what devices each covers, I/O APICs and HPETs included, and memory to
