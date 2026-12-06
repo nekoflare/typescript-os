@@ -263,6 +263,8 @@ export {
   wmiSet,
 } from "./wmi.js";
 export type { WmiBlock } from "./wmi.js";
+export { disassemble } from "./asl.js";
+export type { DisassembleOptions } from "./asl.js";
 export {
   TAD_AC_S4,
   TAD_AC_S5,

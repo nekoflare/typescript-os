@@ -364,6 +364,22 @@ node)`: Intel's DPTF tables (`_TRT`: which devices heat which zones;
   numbers, exact below 2^53; 64-bit registers' images and masks are
   their halves.
 - `describe(obj)`: an object for logs.
+- `disassemble(table, { aml? })`: a DSDT's or an SSDT's bytes as ASL
+  (ASL 1.0's syntax), which compiles to the same AML where ASL can say
+  it (not an integer encoded wider than it needs, say). A method call's
+  arguments are its method's argument count: methods are known from the
+  table, and from `aml`, an interpreter that has loaded the machine's
+  tables, given one; a call of a name found nowhere (a method `CondRefOf`
+  guards) takes the operands left alone after it, as iasl's guess does.
+  What the table declares comes before what `aml` has, as the table was
+  compiled against it. What can't be parsed is a comment of its bytes.
+  Of the DSDTs and SSDTs of every seventh machine of the corpus (1297
+  tables), compiled again by iasl (`-oa`), 872 give their bytes back and
+  382 more the same ASL; 11 differ where iasl writes an External without
+  its name, 2 are corrupt, and iasl won't compile 30: terms firmware has
+  where ASL can't put them (a Package or a constant alone, padding), a
+  `Connection` that needs its resource's macro, a name that's a keyword
+  of iasl's.
 - `walk(node, visit)`: visits a node and everything under it, parents
   first (`visit` returning false skips a node's children).
 - `typeName(type)` and `spaceName(space)`: a type's name (`"Integer"`)

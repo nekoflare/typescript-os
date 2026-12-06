@@ -116,6 +116,7 @@
 - Resources: `decodeConnections` (GPIO and serial bus connections),
   `decodeResourceChoices` (a `_PRS`'s alternatives), `irqTemplate` (a
   link's `_SRS`), and `Connection` in a field list.
+- `disassemble`: AML to ASL.
 - `jit`: compiles the methods that are run most to JavaScript (off
   unless set).
 
