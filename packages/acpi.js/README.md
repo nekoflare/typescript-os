@@ -404,7 +404,7 @@ node)`: Intel's DPTF tables (`_TRT`: which devices heat which zones;
   structure is), `parseRasf`, `parseWaet` (what an emulated machine's RTC
   and PM timer don't need), `parseIgdOpRegion` (Intel graphics'
   OpRegion: its versions, mailboxes and VBT) and `parseGsci` (a copy of
-  it in a table), `parsePtdt` (firmware components' GUIDs, names and
+  it in a table), `parseMsdm` (the Windows product key the machine was sold with), `parseSlic` (OEM Activation 2.0's public key and Windows marker; both read as FWTS and old ACPICA read them, as Microsoft publishes neither), `parseCdit` (AMD's distances between CRAT's domains, as a SLIT's), `parsePtdt` (firmware components' GUIDs, names and
   versions; read as real tables are laid out, as no layout is
   published), `parseAsf` (Alert Standard Format: the management
   controller's sensors and the alerts they raise, its remote reset and

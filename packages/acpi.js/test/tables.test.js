@@ -48,7 +48,10 @@ import {
   parseBdat,
   parseWaet,
   parseDtpr,
+  parseCdit,
   parseGsci,
+  parseMsdm,
+  parseSlic,
   parseIgdOpRegion,
   parsePtdt,
   parseMcfg,
@@ -3746,4 +3749,108 @@ test("parsePtdt reads each component's GUID, name and version", () => {
     ).records,
     [],
   );
+});
+
+test("parseMsdm reads the product key; parseSlic the public key and the marker; parseCdit the distances", () => {
+  // A made-up key, laid out as FWTS's MSDM test reads it.
+  const key = ascii("ABCDE-12345-FGHIJ-67890-KLMNO", 29);
+  const msdm = (type, length, data) =>
+    table("MSDM", 3, [
+      ...le(1, 4),
+      ...le(0, 4),
+      ...le(type, 4),
+      ...le(0, 4),
+      ...le(length, 4),
+      ...data,
+    ]);
+  assert.deepEqual(
+    { ...parseMsdm(msdm(1, 29, key)), data: undefined },
+    {
+      version: 1,
+      dataType: 1,
+      dataLength: 29,
+      data: undefined,
+      productKey: "ABCDE-12345-FGHIJ-67890-KLMNO",
+    },
+  );
+  // One nobody set: all 0xFF.
+  const unset = parseMsdm(table("MSDM", 3, new Array(49).fill(0xff)));
+  assert.equal(unset.productKey, null);
+  assert.equal(unset.dataLength, 0xffffffff);
+  assert.equal(unset.data.length, 29);
+  assert.equal(parseMsdm(msdm(2, 29, key)).productKey, null);
+  assert.equal(parseMsdm(table("MSDM", 3, [])).data.length, 0);
+
+  const modulus = Array.from({ length: 128 }, (_, i) => i);
+  const signature = Array.from({ length: 128 }, (_, i) => 255 - i);
+  const pub = [
+    ...le(0, 4),
+    ...le(156, 4),
+    6,
+    2,
+    0,
+    0,
+    ...le(0x2400, 4),
+    ...ascii("RSA1", 4),
+    ...le(1024, 4),
+    ...le(65537, 4),
+    ...modulus,
+  ];
+  const marker = [
+    ...le(1, 4),
+    ...le(182, 4),
+    ...le(0x20000, 4),
+    ...ascii("OEMID ", 6),
+    ...ascii("OEMTABLE", 8),
+    ...ascii("WINDOWS ", 8),
+    ...le(0x20001, 4),
+    ...new Array(16).fill(0),
+    ...signature,
+  ];
+  const slic = parseSlic(table("SLIC", 1, [...pub, ...marker]));
+  assert.deepEqual(
+    {
+      publicKey: { ...slic.publicKey, modulus: [...slic.publicKey.modulus] },
+      marker: { ...slic.marker, signature: [...slic.marker.signature] },
+    },
+    {
+      publicKey: {
+        keyType: 6,
+        version: 2,
+        algorithm: 0x2400,
+        magic: "RSA1",
+        bitLength: 1024,
+        exponent: 65537,
+        modulus,
+      },
+      marker: {
+        version: 0x20000,
+        oemId: "OEMID ",
+        oemTableId: "OEMTABLE",
+        windowsFlag: "WINDOWS ",
+        slicVersion: 0x20001,
+        signature,
+      },
+    },
+  );
+  // A marker whose length runs past the table ends them; all 0xFF has neither.
+  assert.deepEqual(
+    parseSlic(table("SLIC", 1, [...pub, ...marker.slice(0, 100)])).marker,
+    null,
+  );
+  assert.deepEqual(parseSlic(table("SLIC", 1, new Array(338).fill(0xff))), {
+    publicKey: null,
+    marker: null,
+  });
+
+  assert.deepEqual(parseCdit(table("CDIT", 1, [...le(1, 4), 10])), [[10]]);
+  assert.deepEqual(parseCdit(table("CDIT", 1, [...le(2, 4), 10, 20, 20, 10])), [
+    [10, 20],
+    [20, 10],
+  ]);
+  // A count the table is too short for: the rows it has.
+  assert.deepEqual(parseCdit(table("CDIT", 1, [...le(0xffffffff, 4), 10])), []);
+  assert.deepEqual(parseCdit(table("CDIT", 1, [...le(2, 4), 10, 20, 20])), [
+    [10, 20],
+  ]);
 });

@@ -5021,3 +5021,140 @@ export function parsePtdt(table: Uint8Array): { records: PtdtRecord[] } {
   }
   return { records };
 }
+
+/**
+ * A CDIT's bytes (AMD's Component Locality Distance Information Table,
+ * CRAT's companion), read as a SLIT is: the relative distances between
+ * its domains, `[from][to]`. After the header, a 32-bit count of domains
+ * and their distances, a byte each, a row a domain: every one of the
+ * corpus's is that (a domain, 10 from itself, in 41 bytes). Linux's
+ * amdkfd (kfd_crat.h) declares a 16-bit count after the 32-bit one,
+ * which none of them has room for. Rows the table is too short for are
+ * left out.
+ */
+export function parseCdit(table: Uint8Array): number[][] {
+  const t = body(table);
+  const n = t.u32(36);
+  const out: number[][] = [];
+  for (let i = 0; i < n && 40 + (i + 1) * n <= t.length; i++) {
+    const row: number[] = [];
+    for (let j = 0; j < n; j++) row.push(t.u8(40 + i * n + j));
+    out.push(row);
+  }
+  return out;
+}
+
+/** An MSDM: the Windows licence the machine was sold with. */
+export type Msdm = {
+  version: number;
+  /** What `data` is: 1 a product key (every one of the corpus's that's set). */
+  dataType: number;
+  /** The data's length as the table says it (0xFFFFFFFF in tables nobody set). */
+  dataLength: number;
+  /** The data, cut at the table's end. */
+  data: Uint8Array;
+  /** The product key (XXXXX-XXXXX-XXXXX-XXXXX-XXXXX), where the data is one; else null. */
+  productKey: string | null;
+};
+
+/**
+ * An MSDM's bytes (Microsoft Data Management: its body is "proprietary"
+ * in Microsoft's published description of the table), read as FWTS's
+ * MSDM test reads it: a version, a reserved word, the data's type, a
+ * reserved word, the data's length, and the data.
+ */
+export function parseMsdm(table: Uint8Array): Msdm {
+  const t = body(table);
+  const dataType = t.u32(44);
+  const dataLength = t.u32(52);
+  const data = table.slice(
+    Math.min(56, t.length),
+    Math.min(t.length, 56 + dataLength),
+  );
+  let key = "";
+  for (const c of data) key += String.fromCharCode(c);
+  return {
+    version: t.u32(36),
+    dataType,
+    dataLength,
+    data,
+    productKey:
+      dataType === 1 && /^([0-9A-Z]{5}-){4}[0-9A-Z]{5}$/.test(key) ? key : null,
+  };
+}
+
+/** A SLIC's OEM public key (its structure of type 0). */
+export type SlicKey = {
+  keyType: number;
+  version: number;
+  /** As Windows' CryptoAPI numbers algorithms (0x2400: RSA signatures, in every one of the corpus's). */
+  algorithm: number;
+  /** "RSA1", in all but one of the corpus's. */
+  magic: string;
+  bitLength: number;
+  exponent: number;
+  /** The modulus, as it is (bitLength / 8 bytes, little-endian, as far as the structure goes). */
+  modulus: Uint8Array;
+};
+
+/** A SLIC's Windows marker (its structure of type 1). */
+export type SlicMarker = {
+  version: number;
+  oemId: string;
+  oemTableId: string;
+  /** "WINDOWS ". */
+  windowsFlag: string;
+  /** The SLIC's version (0x20001 in most of the corpus's; 0x20002, 0x20003, 0). */
+  slicVersion: number;
+  /** The marker's signature (128 bytes), as it is. */
+  signature: Uint8Array;
+};
+
+/**
+ * A SLIC's bytes (Microsoft's Software Licensing Description Table, for
+ * OEM Activation 2.0, whose body Microsoft calls proprietary), read as
+ * ACPICA declared it until 2012 (Linux 3.4's actbl2.h): structures of a
+ * 32-bit type and length, the OEM's public key (0) and the Windows
+ * marker (1). A structure that's too short for its type, of a length
+ * under 8 or past the table, ends them (tables nobody set are all 0xFF
+ * or zeros: they have neither).
+ */
+export function parseSlic(table: Uint8Array): {
+  publicKey: SlicKey | null;
+  marker: SlicMarker | null;
+} {
+  const t = body(table);
+  let publicKey: SlicKey | null = null;
+  let marker: SlicMarker | null = null;
+  for (let o = 36; o + 8 <= t.length;) {
+    const type = t.u32(o);
+    const len = t.u32(o + 4);
+    if (len < 8 || o + len > t.length) break;
+    if (type === 0 && len >= 28 && publicKey === null) {
+      const bitLength = t.u32(o + 20);
+      publicKey = {
+        keyType: t.u8(o + 8),
+        version: t.u8(o + 9),
+        algorithm: t.u32(o + 12),
+        magic: t.text(o + 16, 4),
+        bitLength,
+        exponent: t.u32(o + 24),
+        modulus: table.slice(
+          o + 28,
+          o + 28 + Math.min(Math.ceil(bitLength / 8), len - 28),
+        ),
+      };
+    } else if (type === 1 && len >= 54 && marker === null) {
+      marker = {
+        version: t.u32(o + 8),
+        oemId: t.text(o + 12, 6),
+        oemTableId: t.text(o + 18, 8),
+        windowsFlag: t.text(o + 26, 8),
+        slicVersion: t.u32(o + 34),
+        signature: table.slice(o + 54, o + Math.min(len, 182)),
+      };
+    }
+    o += len;
+  }
+  return { publicKey, marker };
+}
