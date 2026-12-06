@@ -214,10 +214,10 @@ cold?)` runs `_PSx` and keeps the power resources `_PRx` lists on while
   got there (4 for D3cold), as Linux reads it: from which of its power
   resources are on, then `_PSC`.
 - `performance(aml, cpu)`: a processor's performance states (`_PSS`),
-  the fastest it may use now (`_PPC`) and its control and status
+  the fastest it may use now (`_PPC`) and the slowest (`_PDL`) and its control and status
   registers (`_PCT`); `idleStates(aml, cpu)`: its C-states (`_CST`), each
   with the register that enters it, its latency and its power.
-- `throttling(aml, cpu)`: its throttling states (`_TSS`, `_TPC`,
+- `throttling(aml, cpu)`: its throttling states (`_TSS`, `_TPC`, `_TDL`,
   `_PTC`). `performanceDependency`, `throttlingDependency` and
   `idleDependencies(aml, cpu)`: the domains its P-, T- and C-states
   change in (`_PSD`, `_TSD`, `_CSD`) and how they're coordinated.

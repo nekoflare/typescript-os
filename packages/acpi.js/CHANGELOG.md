@@ -87,8 +87,8 @@
 - Standard objects: `routingTable` (`_PRT`), `wakeInfo` (`_PRW`),
   `batteryInfo` and `batteryStatus`, `thermalZone` (with its cooling's
   objects) and `setCoolingPolicy`, `sleepStateLimits` (`_SxD`,
-  `_SxW`), `performance`,
-  `idleStates`, `cppc`, `throttling` and their dependencies,
+  `_SxW`), `performance` (with `_PDL`),
+  `idleStates`, `cppc`, `throttling` (with `_TDL`) and their dependencies,
   `powerSourceOnline`, `lidOpen`, backlight (`brightnessLevels`,
   `brightness`, `setBrightness`), `videoOutputs` and
   `setOutputSwitching`, `outputState` and `setOutputState`, `usbPort`, `physicalLocation`, `dependencies`,

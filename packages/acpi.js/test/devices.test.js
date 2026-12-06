@@ -438,6 +438,7 @@ test("performance reads _PSS, _PPC and _PCT; idleStates _CST", () => {
         ),
       ),
       ...method("_PPC", 0, ret(int(1))),
+      ...name("_PDL", int(2)),
       ...name(
         "_PCT",
         pkgOf(register(FFH, 0, 0, 0, 0), register(FFH, 0, 0, 0, 0)),
@@ -472,6 +473,7 @@ test("performance reads _PSS, _PPC and _PCT; idleStates _CST", () => {
     ],
   );
   assert.equal(p.limit, 1);
+  assert.equal(p.depthLimit, 2);
   assert.equal(p.control.space, FFH);
   assert.deepEqual(idleStates(aml, cpu), [
     {
@@ -609,6 +611,7 @@ test("dependency domains, throttling, and a display adapter's outputs", () => {
         ),
       ),
       ...method("_TPC", 0, ret(int(5))),
+      ...name("_TDL", int(9)),
     ]),
     ...device("GFX0", [
       ...name(
@@ -639,6 +642,7 @@ test("dependency domains, throttling, and a display adapter's outputs", () => {
     ],
   );
   assert.equal(t.limit, 1); // clamped to the states there are
+  assert.equal(t.depthLimit, 1);
   assert.equal(t.control, null);
   // The Name of the _PSD is unchanged: its element is still a reference.
   assert.equal(aml.find("\\CPU0._PSD").obj.items[0].items[4].type, REFERENCE);

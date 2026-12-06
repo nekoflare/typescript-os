@@ -616,10 +616,23 @@ export type Performance = {
   states: PerformanceState[];
   /** _PPC: the fastest of them the platform lets it use now (an index; 0 if there's no _PPC). */
   limit: number;
+  /** _PDL: the slowest of them it may use (an index), or null if there's no _PDL (any). */
+  depthLimit: number | null;
   /** _PCT's control and status registers, or null (no _PCT, or not a register). */
   control: Register | null;
   status: Register | null;
 };
+
+/** _PDL's or _TDL's index, no further than the last of `count` states; null if there's none. */
+function depthLimit(
+  aml: Interpreter,
+  cpu: Node,
+  name: string,
+  count: number,
+): number | null {
+  const v = intOf(child(aml, cpu, name));
+  return v === null ? null : Math.min(v, count - 1);
+}
 
 /**
  * A processor's (a Processor or an ACPI0007 device's) performance states:
@@ -652,6 +665,7 @@ export function performance(aml: Interpreter, cpu: Node): Performance | null {
   return {
     states,
     limit: Math.min(ppc, states.length - 1),
+    depthLimit: depthLimit(aml, cpu, "_PDL", states.length),
     control: registerOf(regs[0]),
     status: registerOf(regs[1]),
   };
@@ -898,6 +912,8 @@ export type Throttling = {
   states: ThrottlingState[];
   /** _TPC: the fastest of them the platform lets it use now (an index; 0 if there's no _TPC). */
   limit: number;
+  /** _TDL: the slowest of them it may use (an index), or null if there's no _TDL (any). */
+  depthLimit: number | null;
   /** _PTC's registers, or null (none: the FADT's P_BLK has them). */
   control: Register | null;
   status: Register | null;
@@ -922,6 +938,7 @@ export function throttling(aml: Interpreter, cpu: Node): Throttling | null {
   return {
     states,
     limit: Math.min(tpc, states.length - 1),
+    depthLimit: depthLimit(aml, cpu, "_TDL", states.length),
     control: registerOf(regs[0]),
     status: registerOf(regs[1]),
   };
