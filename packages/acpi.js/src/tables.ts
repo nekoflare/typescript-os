@@ -583,7 +583,7 @@ function madtEntries(t: Bytes, from: number): MadtEntries {
     8, 12, 10, 8, 6, 12, 0, 0, 0, 16, 12, 76, 24, 24, 16, 20, 0, 15, 23, 21, 13,
     19, 17, 14, 20, 16, 36, 36,
   ];
-  const hwId = (o: number) => t.text(o, 8).replace(/\0+$/, "");
+  const hwId = (o: number) => t.text(o, 8);
   for (let o = from; o + 2 <= t.length;) {
     const type = t.u8(o);
     const len = t.u8(o + 1);
@@ -4434,4 +4434,94 @@ export function parseAsf(table: Uint8Array): Asf {
     o = end;
   }
   return asf;
+}
+
+/** A RISC-V hart's capabilities, as the RHCT gives them. */
+export type RhctHart = {
+  /** Its _UID, which the processor's object in the namespace (and its RINTC) has. */
+  uid: number;
+  /** Its ISA string ("rv64imafdch_zicsr_..."); null if it has none. */
+  isa: string | null;
+  /**
+   * Its cache blocks' sizes in bytes, for management (Zicbom), prefetch
+   * (Zicbop) and zeroing (Zicboz): null where the table says more than
+   * 2^30, as Linux has it; the whole null where it has no CMO node.
+   */
+  cacheBlocks: {
+    management: number | null;
+    prefetch: number | null;
+    zero: number | null;
+  } | null;
+  /** Its MMU's virtual address scheme: 0 Sv39, 1 Sv48, 2 Sv57; null if it has none. */
+  mmuType: number | null;
+};
+
+/** The RHCT (RISC-V Hart Capabilities Table). */
+export type Rhct = {
+  flags: number;
+  /** The timer can't wake a hart from a suspend that loses its state. */
+  timerCannotWakeCpu: boolean;
+  /** The frequency of the `time` CSR, in Hz. */
+  timebaseFrequency: number;
+  harts: RhctHart[];
+  /** The types of the nodes that aren't read here, in their order. */
+  other: number[];
+};
+
+/**
+ * An RHCT's bytes, read: its nodes are walked from the table's offset to
+ * them by each one's length, as Linux walks them (a node shorter than its
+ * header, or past the table, ends them), and each hart's are found by the
+ * offsets its hart info node has: those of nodes the walk found.
+ */
+export function parseRhct(table: Uint8Array): Rhct {
+  const t = body(table);
+  const flags = t.u32(36);
+  const nodes = new Map<number, { type: number; length: number }>();
+  const infos: number[] = [];
+  const other: number[] = [];
+  for (let o = t.u32(52); o >= 36 && o + 6 <= t.length;) {
+    const type = t.u16(o);
+    const length = t.u16(o + 2);
+    if (length < 6 || o + length > t.length) break;
+    nodes.set(o, { type, length });
+    if (type === 0xffff) infos.push(o);
+    else if (type > 2) other.push(type);
+    o += length;
+  }
+  const size = (x: number) => (x <= 30 ? 2 ** x : null);
+  const harts = infos.map((o): RhctHart => {
+    const { length } = nodes.get(o)!;
+    const hart: RhctHart = {
+      uid: t.u32(o + 8),
+      isa: null,
+      cacheBlocks: null,
+      mmuType: null,
+    };
+    for (let i = 0, n = t.u16(o + 6); i < n && 12 + 4 * i + 4 <= length; i++) {
+      const at = t.u32(o + 12 + 4 * i);
+      const node = nodes.get(at);
+      if (!node) continue;
+      if (node.type === 0 && node.length >= 8) {
+        const n = Math.min(t.u16(at + 6), node.length - 8);
+        hart.isa = t.text(at + 8, n);
+      } else if (node.type === 1 && node.length >= 10) {
+        hart.cacheBlocks = {
+          management: size(t.u8(at + 7)),
+          prefetch: size(t.u8(at + 8)),
+          zero: size(t.u8(at + 9)),
+        };
+      } else if (node.type === 2 && node.length >= 8) {
+        hart.mmuType = t.u8(at + 7);
+      }
+    }
+    return hart;
+  });
+  return {
+    flags,
+    timerCannotWakeCpu: (flags & 1) !== 0,
+    timebaseFrequency: t.u64(40),
+    harts,
+    other,
+  };
 }

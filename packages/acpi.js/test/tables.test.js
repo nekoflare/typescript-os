@@ -39,6 +39,7 @@ import {
   parsePrmt,
   parseFidt,
   parseAsf,
+  parseRhct,
   parseMcfg,
   parsePcct,
   parsePptt,
@@ -3271,4 +3272,68 @@ test("parseMadt reads LoongArch's and RISC-V's interrupt controllers", () => {
     table("APIC", 7, [...le(0, 8), ...e(26, new Array(20).fill(0))]),
   );
   assert.deepEqual([short.aplic, short.other], [[], [26]]);
+});
+
+test("parseRhct gives each hart its ISA string, cache blocks and MMU", () => {
+  // Nodes from offset 56: an ISA string, a CMO node and an MMU node, then
+  // two harts: one with all three, one with the MMU node and an offset
+  // that isn't a node's.
+  const isa = "rv64imafdc_zicbom";
+  const isaNode = [
+    ...le(0, 2),
+    ...le(8 + isa.length + 1, 2),
+    ...le(1, 2),
+    ...le(isa.length + 1, 2),
+    ...ascii(isa, isa.length + 1),
+  ];
+  const cmo = [...le(1, 2), ...le(10, 2), ...le(1, 2), 0, 6, 31, 6];
+  const mmu = [...le(2, 2), ...le(8, 2), ...le(1, 2), 0, 1];
+  const info = (uid, offsets) => [
+    ...le(0xffff, 2),
+    ...le(12 + 4 * offsets.length, 2),
+    ...le(1, 2),
+    ...le(offsets.length, 2),
+    ...le(uid, 4),
+    ...offsets.flatMap((x) => le(x, 4)),
+  ];
+  const odd = [...le(7, 2), ...le(6, 2), ...le(1, 2)];
+  const atCmo = 56 + isaNode.length;
+  const atMmu = atCmo + cmo.length;
+  const nodes = [
+    ...isaNode,
+    ...cmo,
+    ...mmu,
+    ...info(0, [56, atCmo, atMmu]),
+    ...info(1, [atMmu, 57]),
+    ...odd,
+  ];
+  const r = parseRhct(
+    table("RHCT", 1, [
+      ...le(1, 4),
+      ...le(10_000_000, 8),
+      ...le(6, 4),
+      ...le(56, 4),
+      ...nodes,
+    ]),
+  );
+  assert.deepEqual(r, {
+    flags: 1,
+    timerCannotWakeCpu: true,
+    timebaseFrequency: 10_000_000,
+    harts: [
+      {
+        uid: 0,
+        isa,
+        cacheBlocks: { management: 64, prefetch: null, zero: 64 },
+        mmuType: 1,
+      },
+      { uid: 1, isa: null, cacheBlocks: null, mmuType: 1 },
+    ],
+    other: [7],
+  });
+  // A node past the table ends them.
+  const cut = parseRhct(
+    table("RHCT", 1, [...le(0, 16), ...le(56, 4), ...isaNode.slice(0, 10)]),
+  );
+  assert.deepEqual([cut.harts, cut.other], [[], []]);
 });
