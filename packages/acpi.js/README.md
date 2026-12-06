@@ -278,6 +278,9 @@ device)` calls its `_DIS`.
 - `ambientLight(aml, sensor)`: an ambient light sensor's light, in lux
   (`_ALI`), and how the platform wants the display's brightness to
   follow it (`_ALR`).
+- `thermalRelationships(aml, node)` and `activeRelationships(aml,
+node)`: Intel's DPTF tables (`_TRT`: which devices heat which zones;
+  `_ART`: which fans cool them, how fast at each trip point).
 - `powerConsumers(aml, source)`: what a power source powers (`_PCL`).
 - `sleepStateLimits(aml, device, state)`: the D-states a device may be
   in while the system is in sleep state `state` (0-4): `shallowest`

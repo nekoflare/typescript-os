@@ -146,6 +146,8 @@ export {
   cppc,
   dependencies,
   powerConsumers,
+  thermalRelationships,
+  activeRelationships,
   description,
   dosName,
   disableDevice,
@@ -213,6 +215,8 @@ export type {
   AtaTaskFile,
   IdeTiming,
   AmbientLight,
+  ThermalRelationship,
+  ActiveRelationship,
   WakeInfo,
 } from "./devices.js";
 export {

@@ -43,6 +43,8 @@ import {
   setDriveData,
   ambientLight,
   powerConsumers,
+  thermalRelationships,
+  activeRelationships,
   setIdeTiming,
   processorsToIdle,
   resetPowerResource,
@@ -1130,4 +1132,76 @@ test("powerConsumers reads _PCL", () => {
   assert.deepEqual(powerConsumers(aml, aml.find("\\ADP2")), [
     aml.find("\\_SB_"),
   ]);
+});
+
+test("thermalRelationships reads _TRT, activeRelationships _ART", () => {
+  const NONE = 0xffffffffffffffffn;
+  const { aml } = loadedWith([
+    ...device("CPU0", []),
+    ...device("FAN0", []),
+    ...device("TZ01", []),
+    ...device("IETM", [
+      ...name(
+        "_TRT",
+        pkgOf(
+          pkgOf(
+            path("\\CPU0"),
+            path("\\TZ01"),
+            int(10),
+            int(50),
+            int(0),
+            int(0),
+            int(0),
+            int(0),
+          ),
+          // A source that isn't there: left out.
+          pkgOf(
+            path("\\NONE"),
+            path("\\TZ01"),
+            int(10),
+            int(50),
+            int(0),
+            int(0),
+            int(0),
+            int(0),
+          ),
+        ),
+      ),
+      ...name(
+        "_ART",
+        pkgOf(
+          int(0),
+          pkgOf(
+            path("\\FAN0"),
+            path("\\TZ01"),
+            int(100),
+            int(100),
+            int(80),
+            int(50),
+            ...Array.from({ length: 7 }, () => int(NONE)),
+          ),
+        ),
+      ),
+    ]),
+  ]);
+  const ietm = aml.find("\\IETM");
+  assert.deepEqual(thermalRelationships(aml, ietm), [
+    {
+      source: aml.find("\\CPU0"),
+      target: aml.find("\\TZ01"),
+      influence: 10,
+      samplingPeriod: 50,
+    },
+  ]);
+  assert.deepEqual(activeRelationships(aml, ietm), {
+    revision: 0,
+    entries: [
+      {
+        source: aml.find("\\FAN0"),
+        target: aml.find("\\TZ01"),
+        weight: 100,
+        speeds: [100, 80, 50, null, null, null, null, null, null, null],
+      },
+    ],
+  });
 });

@@ -85,7 +85,8 @@
   `watchdogAction`), `parseBert`, `parseErrorStatus`, `parseHest`,
   `parseErst`, `parseEinj`, `parseSpmi`, `parseBoot` and `parseEcdt`.
 - Standard objects: `routingTable` (`_PRT`), `wakeInfo` (`_PRW`),
-  `batteryInfo`, `batteryStatus` and `setBatteryTrip` (`_BTP`), `ambientLight` (`_ALI`, `_ALR`), `powerConsumers` (`_PCL`), `thermalZone` (with its cooling's
+  `batteryInfo`, `batteryStatus` and `setBatteryTrip` (`_BTP`), `ambientLight` (`_ALI`, `_ALR`), `powerConsumers` (`_PCL`), `thermalRelationships` (`_TRT`) and
+  `activeRelationships` (`_ART`), `thermalZone` (with its cooling's
   objects) and `setCoolingPolicy`, `sleepStateLimits` (`_SxD`,
   `_SxW`), `performance` (with `_PDL`),
   `idleStates`, `cppc`, `throttling` (with `_TDL`) and their dependencies,

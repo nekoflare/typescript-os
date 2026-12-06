@@ -1290,6 +1290,108 @@ export function physicalLocation(
   };
 }
 
+/** One of _TRT's entries: how much a device heats a thermal sensor's zone. */
+export type ThermalRelationship = {
+  /** The device that makes the heat (a processor, say). */
+  source: Node;
+  /** The thermal zone or sensor device it reaches. */
+  target: Node;
+  /** How much (relative to the table's others). */
+  influence: number;
+  /** How often to sample the target, as the table gives it. */
+  samplingPeriod: number;
+};
+
+/** One of _ART's entries: a fan, and how fast it's to run as a zone heats. */
+export type ActiveRelationship = {
+  /** The fan (or other active cooling device). */
+  source: Node;
+  /** The zone it cools. */
+  target: Node;
+  /** How much it cools it (relative to the table's others). */
+  weight: number;
+  /** Its speed, in percent, at each of the zone's active trip points (_AC0-_AC9); null where there's none (0xFFFFFFFFFFFFFFFF). */
+  speeds: (number | null)[];
+};
+
+/** The references a table's entry starts with, as nodes; null if they aren't. */
+function entryNodes(
+  aml: Interpreter,
+  e: Obj,
+  scope: Node,
+  count: number,
+): { nodes: Node[]; ints: (number | null)[] } | null {
+  if (e.type !== PACKAGE) return null;
+  const nodes: Node[] = [];
+  for (let i = 0; i < count; i++) {
+    const n = nodeOf(aml, e.items[i], scope);
+    if (n === null) return null;
+    nodes.push(n);
+  }
+  return { nodes, ints: e.items.slice(count).map(intOf) };
+}
+
+/**
+ * A platform's thermal relationship table (_TRT, Intel's DPTF, as
+ * Linux's int340x driver reads it: 8 elements an entry): null if it has
+ * none, or it failed. Entries that aren't two references and Integers
+ * are left out.
+ */
+export function thermalRelationships(
+  aml: Interpreter,
+  node: Node,
+): ThermalRelationship[] | null {
+  const v = child(aml, node, "_TRT");
+  if (v === null || v.type !== PACKAGE) return null;
+  const out: ThermalRelationship[] = [];
+  for (const item of v.items) {
+    const e = entryNodes(aml, item, node, 2);
+    if (e === null || e.ints.length < 2) continue;
+    const [influence, samplingPeriod] = e.ints;
+    if (influence === null || samplingPeriod === null) continue;
+    out.push({
+      source: e.nodes[0],
+      target: e.nodes[1],
+      influence,
+      samplingPeriod,
+    });
+  }
+  return out;
+}
+
+/**
+ * A platform's active relationship table (_ART: its revision, then
+ * entries of two references, a weight and ten speeds, as Linux's int340x
+ * driver reads it): null if it has none, or it failed. Entries that
+ * aren't are left out.
+ */
+export function activeRelationships(
+  aml: Interpreter,
+  node: Node,
+): { revision: number; entries: ActiveRelationship[] } | null {
+  const v = child(aml, node, "_ART");
+  if (v === null || v.type !== PACKAGE) return null;
+  const revision = intOf(v.items[0]);
+  if (revision === null) return null;
+  const entries: ActiveRelationship[] = [];
+  for (const item of v.items.slice(1)) {
+    const e = entryNodes(aml, item, node, 2);
+    if (e === null || e.ints.length < 11 || e.ints[0] === null) continue;
+    const raw = item.type === PACKAGE ? item.items.slice(3, 13) : [];
+    entries.push({
+      source: e.nodes[0],
+      target: e.nodes[1],
+      weight: e.ints[0],
+      speeds: raw.map((o) =>
+        o.type === INTEGER && !(o.lo === 0xffffffff && o.hi === 0xffffffff)
+          ? num(o)
+          : null,
+      ),
+    });
+  }
+  return { revision, entries };
+}
+
 /** The devices a power source (an AC adapter, a battery) powers (_PCL; often \_SB, everything), or null if it has none, or it failed; names of nothing are left out. */
 export function powerConsumers(aml: Interpreter, source: Node): Node[] | null {
   return nodeList(aml, source, "_PCL");
