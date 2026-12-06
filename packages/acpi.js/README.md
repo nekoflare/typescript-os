@@ -143,7 +143,8 @@ reads are all ones. Handlers in `regionHandlers` replace all of that.
   PNP0C09's `_CRS`, `fromEcdt(aml, parseEcdt(bytes))` from the ECDT (for
   before the namespace is there). `gpe()` is its `_GPE`; once it fires,
   `handleEvents()` asks the EC for each pending event and runs its `_Qxx`.
-  `_GLK` takes the global lock around each transaction; a step the EC
+  `_GLK` takes the global lock around each transaction (through `\_GL`,
+  which the AML that reaches it may hold already); a step the EC
   doesn't take in 500 ms throws, which fails the AML that asked.
 - `PccHandler(aml, parsePcct(bytes))`: the PCC space's handler. A PCC
   region is a buffer that fields read and write (what follows its
@@ -298,7 +299,9 @@ Mutexes are held in SyncLevel order, as uACPI holds them: an `Acquire`
 below the SyncLevel held is refused (it times out), a `Release` out of
 order or of what isn't held is ignored (both logged), and a serialized
 method below it fails. What an evaluation leaves held, `\_GL` included,
-is let go of when it ends. A `Wait` on an event nothing signalled times
+is let go of when it ends. `aml.acquireGlobalLock(ms?)` and
+`releaseGlobalLock()` take the firmware's lock as `\_GL` does, for what
+a host does under it outside AML. A `Wait` on an event nothing signalled times
 out after its timeout (at once, for ever's).
 
 What a table asks for is bounded, so a broken or hostile one fails as

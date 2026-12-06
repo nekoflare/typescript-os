@@ -164,17 +164,15 @@ export class EmbeddedController implements RegionHandler {
   }
 
   private locked<T>(f: () => T): T {
-    const host = this.aml.host;
-    const lock = this.useGlobalLock && host.acquireGlobalLock !== undefined;
-    if (lock && host.acquireGlobalLock!(Infinity) === false) {
+    // Through \_GL, which AML that reaches the EC may hold already.
+    const lock = this.useGlobalLock;
+    if (lock && !this.aml.acquireGlobalLock()) {
       throw new Error("the firmware didn't let go of the global lock");
     }
     try {
       return f();
     } finally {
-      if (lock && host.releaseGlobalLock !== undefined) {
-        host.releaseGlobalLock();
-      }
+      if (lock) this.aml.releaseGlobalLock();
     }
   }
 

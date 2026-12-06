@@ -4105,6 +4105,23 @@ export class Interpreter {
     }
   }
 
+  /**
+   * Takes the firmware's global lock as AML's \_GL takes it, for what
+   * the host does outside AML that the lock guards (an EC's transactions,
+   * where it has _GLK): while AML (or this) holds it already, it's held
+   * again without asking the firmware, which would wait for ever on
+   * ourselves. False if the firmware didn't let go of it in `timeoutMs`.
+   * Each true is undone by a releaseGlobalLock().
+   */
+  acquireGlobalLock(timeoutMs = Infinity): boolean {
+    return this.acquire(this.globalLock, timeoutMs);
+  }
+
+  /** Undoes an acquireGlobalLock(): the last gives the firmware's lock back. */
+  releaseGlobalLock(): void {
+    this.release(this.globalLock);
+  }
+
   /** \_GL around a field's access that says Lock: an error if it can't be had. */
   private lockGlobal(): void {
     if (!this.acquire(this.globalLock)) {

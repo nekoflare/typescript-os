@@ -27,6 +27,7 @@ import {
   pkgLength,
   store,
   str,
+  table as tableOf,
 } from "./aml.js";
 
 const LEQUAL = 0x93;
@@ -181,4 +182,53 @@ test("an ECDT's EC: its device by its path, or none", () => {
   for (const p of ["", "\\NONE", "\\QHIT"]) {
     assert.equal(EmbeddedController.fromEcdt(aml, ecdt(p)).device, null, p);
   }
+});
+
+test("an EC with _GLK takes the global lock through \\_GL, which AML may hold", () => {
+  const { aml, host } = table();
+  const ec = scriptedEc();
+  host.readIo = ec.readIo;
+  host.writeIo = ec.writeIo;
+  // Firmware's lock: asking again while we own it would never be given.
+  let owned = false;
+  const asked = [];
+  host.acquireGlobalLock = () => {
+    asked.push("acquire");
+    if (owned) return false;
+    return (owned = true);
+  };
+  host.releaseGlobalLock = () => {
+    asked.push("release");
+    owned = false;
+  };
+  initialize(aml);
+  const e = EmbeddedController.fromDevice(aml, aml.find("\\EC0_"));
+  e.useGlobalLock = true;
+  installRegionHandler(aml, SPACE_EC, e);
+  ec.ram[0x10] = 0x77;
+  // A transaction alone: the lock around it.
+  asked.length = 0;
+  assert.equal(e.readByte(0x10), 0x77);
+  assert.deepEqual(asked, ["acquire", "release"]);
+  // Method (GLRD) { Acquire (\_GL, 0xFFFF); Local0 = BTST; Release (\_GL); Return (Local0) }
+  aml.load(
+    tableOf("SSDT", 2, [
+      ...method("GLRD", 0, [
+        0x5b,
+        0x23,
+        ...path("\\_GL_"),
+        0xff,
+        0xff,
+        ...store(path("\\EC0_.BTST"), [0x60]),
+        0x5b,
+        0x27,
+        ...path("\\_GL_"),
+        0xa4,
+        0x60,
+      ]),
+    ]),
+  );
+  asked.length = 0;
+  assert.equal(u64ToNumber(evaluate(aml, "\\GLRD")), 0x77);
+  assert.deepEqual(asked, ["acquire", "release"]);
 });
