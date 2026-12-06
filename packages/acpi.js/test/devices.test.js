@@ -40,6 +40,7 @@ import {
   hardwareRevision,
   subsystemId,
   setBatteryTrip,
+  setDriveData,
   setIdeTiming,
   processorsToIdle,
   resetPowerResource,
@@ -1072,4 +1073,15 @@ test("setBatteryTrip calls _BTP", () => {
   assert.equal(setBatteryTrip(aml, aml.find("\\BAT0"), 4200), true);
   assert.equal(aml.find("\\BAT0.TRIP").obj.lo, 4200);
   assert.equal(setBatteryTrip(aml, aml.find("\\BAT1"), 1), false);
+});
+
+test("setDriveData calls _SDD with 512 bytes", () => {
+  const { aml } = loadedWith([
+    ...device("SAT0", [
+      ...name("LEN_", int(0)),
+      ...method("_SDD", 1, store(op(0x87, arg(0)), path("LEN_"))),
+    ]),
+  ]);
+  assert.equal(setDriveData(aml, aml.find("\\SAT0"), new Uint8Array(10)), true);
+  assert.equal(aml.find("\\SAT0.LEN_").obj.lo, 512);
 });

@@ -266,6 +266,8 @@ commit?, defer?)` calls its `_DSS`.
 - `ideTiming(aml, channel)` and `setIdeTiming(aml, channel, timing,
 identify)`: an IDE channel's `_GTM` (each drive's PIO and DMA cycle
   times, and flags) and `_STM` (with each drive's IDENTIFY data).
+- `setDriveData(aml, drive, identify)`: gives its `_SDD` a drive's
+  IDENTIFY data, before `_GTF`.
 - `ataTaskFiles(aml, drive)`: the ATA commands its `_GTF` wants sent
   to a drive after a reset or resume (7 registers each).
 - `proximity(aml, device)`: the proximity domain (NUMA node) it's in,

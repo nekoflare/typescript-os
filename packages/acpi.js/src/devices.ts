@@ -1322,6 +1322,24 @@ export function processorsToIdle(
   return intOf(v.items[1]);
 }
 
+/**
+ * Gives a SATA drive's firmware its IDENTIFY DEVICE data (_SDD, 512
+ * bytes), before its _GTF is read, as Linux's libata does: the commands
+ * _GTF gives may depend on it. True if it ran, false if it has no _SDD or
+ * it failed.
+ */
+export function setDriveData(
+  aml: Interpreter,
+  drive: Node,
+  identify: Uint8Array,
+): boolean {
+  const m = drive.child("_SDD");
+  if (m === undefined) return false;
+  const b = new Uint8Array(512);
+  b.set(identify.subarray(0, 512));
+  return evaluateNode(aml, m, [new Buffer(b)]) !== null;
+}
+
 /** An IDE channel's timing (_GTM, and what _STM takes), as ACPI 6.5's 9.9.2 has it. */
 export type IdeTiming = {
   /** Each drive's (master, slave) PIO cycle time, in nanoseconds; 0xFFFFFFFF if it isn't supported. */

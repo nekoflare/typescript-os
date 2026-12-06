@@ -148,6 +148,7 @@ export {
   dosName,
   disableDevice,
   ataTaskFiles,
+  setDriveData,
   ideTiming,
   setIdeTiming,
   processorsToIdle,
