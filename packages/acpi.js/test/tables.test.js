@@ -29,6 +29,7 @@ import {
   parseMadtEntries,
   parseNhlt,
   parseVfct,
+  parseCrat,
   parseMcfg,
   parsePcct,
   parsePptt,
@@ -2349,4 +2350,132 @@ test("parseVfct walks its images to the end, leaving out empty ones", () => {
   const cut = [...fixed, ...header(3, 0, 0, 0x1638, 100), ...rom];
   assert.deepEqual(parseVfct(table("VFCT", 1, cut)), []);
   assert.deepEqual(parseVfct(table("VFCT", 1, [])), []);
+});
+
+test("parseCrat reads compute units, memory, caches, TLBs and links", () => {
+  const entry = (type, flags, rest, length) => {
+    const e = [type, length, 0, 0, ...le(flags, 4), ...rest];
+    return [...e, ...new Array(length - e.length).fill(0)];
+  };
+  const siblings = [...le(0, 4), 3, ...new Array(31).fill(0)];
+  const cu = entry(
+    0,
+    1 | 4, // a CPU's
+    [...le(0, 4), ...le(0, 4), ...le(8, 2), ...le(0, 2)],
+    40,
+  );
+  const mem = entry(
+    1,
+    1,
+    [...le(0, 4), ...le(0, 8), ...le(0x1_0000_0000, 8), ...le(64, 4)],
+    40,
+  );
+  const cache = entry(
+    2,
+    1 | 2 | 8,
+    [...siblings, ...le(32, 4), 1, 1, ...le(64, 2), 8, 0, ...le(1, 2)],
+    64,
+  );
+  const tlb = entry(
+    3,
+    1 | 2 | 8,
+    [...siblings, ...le(1, 4), 255, 64, 0, 0, 255, 64, 0, 0, 15, 64],
+    64,
+  );
+  const link = entry(
+    5,
+    1 | ((1 << 31) >>> 0),
+    [
+      ...le(0, 4),
+      ...le(1, 4),
+      2,
+      3,
+      ...le(0, 2),
+      ...le(10, 4),
+      ...le(20, 4),
+      ...le(1000, 4),
+      ...le(16000, 4),
+      ...le(64, 4),
+    ],
+    64,
+  );
+  link[63] = 7;
+  const off = entry(1, 0, [], 40); // not enabled: left out
+  const short = entry(2, 1, [], 16); // too short for a cache
+  const head = [...le(7, 4), ...le(1, 2), ...new Array(6).fill(0)];
+  const c = parseCrat(
+    table("CRAT", 1, [
+      ...head,
+      ...cu,
+      ...mem,
+      ...cache,
+      ...tlb,
+      ...link,
+      ...off,
+      ...short,
+    ]),
+  );
+  assert.equal(c.domains, 1);
+  assert.equal(c.computeUnits.length, 1);
+  assert.equal(c.computeUnits[0].cpu, true);
+  assert.equal(c.computeUnits[0].gpu, false);
+  assert.equal(c.computeUnits[0].cpuCores, 8);
+  assert.deepEqual(c.memory, [
+    {
+      hotPluggable: false,
+      nonVolatile: false,
+      proximityDomain: 0,
+      base: 0,
+      length: 0x1_0000_0000,
+      width: 64,
+    },
+  ]);
+  const k = c.caches[0];
+  assert.deepEqual(
+    [
+      k.data,
+      k.instruction,
+      k.cpu,
+      k.size,
+      k.level,
+      k.lineSize,
+      k.associativity,
+      k.latency,
+      k.siblingMap[0],
+    ],
+    [true, false, true, 32, 1, 64, 8, 1, 3],
+  );
+  assert.deepEqual(
+    [
+      c.tlbs[0].level,
+      c.tlbs[0].data2M,
+      c.tlbs[0].data4K,
+      c.tlbs[0].data1G,
+      c.tlbs[0].instruction4K,
+    ],
+    [1, [255, 64], [255, 64], [15, 64], [0, 0]],
+  );
+  const l = c.ioLinks[0];
+  assert.deepEqual(
+    [
+      l.from,
+      l.to,
+      l.interfaceType,
+      l.versionMajor,
+      l.bidirectional,
+      l.nonCoherent,
+      l.minimumLatency,
+      l.maximumBandwidth,
+      l.recommendedTransferSize,
+      l.weightXgmi,
+    ],
+    [0, 1, 2, 3, true, false, 10, 16000, 64, 7],
+  );
+  assert.deepEqual(c.other, [2]);
+  // An entry that runs past the table ends the list.
+  const cut = parseCrat(
+    table("CRAT", 1, [...head, ...cu, ...mem.slice(0, 20)]),
+  );
+  assert.equal(cut.computeUnits.length, 1);
+  assert.deepEqual(cut.memory, []);
 });

@@ -3233,3 +3233,233 @@ export function parseVfct(table: Uint8Array): VfctImage[] {
   }
   return out;
 }
+
+/** A CRAT compute unit: a CPU's cores, or a GPU's SIMDs, in a proximity domain. */
+export type CratComputeUnit = {
+  hotPluggable: boolean;
+  cpu: boolean;
+  gpu: boolean;
+  iommu: boolean;
+  proximityDomain: number;
+  /** Its first processor's (a CPU's APIC ID; a GPU's, its own numbering). */
+  processorIdLow: number;
+  cpuCores: number;
+  simdCores: number;
+  maxWavesPerSimd: number;
+  ioCount: number;
+  hsaCapability: number;
+  ldsSizeKiB: number;
+  wavefrontSize: number;
+  banks: number;
+  microEngineId: number;
+  arrays: number;
+  cusPerArray: number;
+  simdsPerCu: number;
+  maxSlotsScratchCu: number;
+};
+
+/** A CRAT cache or TLB's processors: a bit for each, from `processorIdLow`. */
+export type CratSiblings = {
+  processorIdLow: number;
+  /** 32 bytes, bit n of byte n >> 3 the processor `processorIdLow + n`. */
+  siblingMap: Uint8Array;
+};
+
+/** The CRAT: AMD's description of its CPUs' and GPUs' topology, for HSA (Linux's amdkfd). */
+export type Crat = {
+  /** How many proximity domains it describes. */
+  domains: number;
+  computeUnits: CratComputeUnit[];
+  memory: {
+    hotPluggable: boolean;
+    nonVolatile: boolean;
+    proximityDomain: number;
+    base: number;
+    length: number;
+    /** Its bus's width (bits). */
+    width: number;
+  }[];
+  caches: (CratSiblings & {
+    data: boolean;
+    instruction: boolean;
+    cpu: boolean;
+    simd: boolean;
+    size: number;
+    level: number;
+    linesPerTag: number;
+    lineSize: number;
+    associativity: number;
+    properties: number;
+    latency: number;
+  })[];
+  tlbs: (CratSiblings & {
+    data: boolean;
+    instruction: boolean;
+    cpu: boolean;
+    simd: boolean;
+    level: number;
+    /** Associativity and entries, data's and instructions', by page size. */
+    data2M: [number, number];
+    instruction2M: [number, number];
+    data4K: [number, number];
+    instruction4K: [number, number];
+    data1G: [number, number];
+    instruction1G: [number, number];
+  })[];
+  ccompute: (CratSiblings & { apuSize: number })[];
+  ioLinks: {
+    /** 1 HyperTransport, 2 PCI Express, 11 XGMI, ... */
+    interfaceType: number;
+    from: number;
+    to: number;
+    versionMajor: number;
+    versionMinor: number;
+    nonCoherent: boolean;
+    noAtomics32: boolean;
+    noAtomics64: boolean;
+    noPeerToPeerDma: boolean;
+    bidirectional: boolean;
+    minimumLatency: number;
+    maximumLatency: number;
+    /** MB/s. */
+    minimumBandwidth: number;
+    maximumBandwidth: number;
+    recommendedTransferSize: number;
+    weightXgmi: number;
+  }[];
+  /** The types of the entries that aren't read here (too short, or unknown), in their order. */
+  other: number[];
+};
+
+/**
+ * A CRAT's bytes, read with Linux's layout (amdkfd's kfd_crat.h) and
+ * walked as kfd_parse_crat_table walks them: an entry shorter than its
+ * header, or past the table, ends the list; one that isn't enabled is
+ * left out.
+ */
+export function parseCrat(table: Uint8Array): Crat {
+  const t = body(table);
+  const crat: Crat = {
+    domains: t.u16(40),
+    computeUnits: [],
+    memory: [],
+    caches: [],
+    tlbs: [],
+    ccompute: [],
+    ioLinks: [],
+    other: [],
+  };
+  const MIN = [40, 40, 64, 64, 64, 64];
+  const siblings = (o: number): CratSiblings => ({
+    processorIdLow: t.u32(o + 8),
+    siblingMap: table.slice(o + 12, o + 44),
+  });
+  const pair = (o: number): [number, number] => [t.u8(o), t.u8(o + 1)];
+  for (let o = 48; o + 8 <= t.length;) {
+    const type = t.u8(o);
+    const len = t.u8(o + 1);
+    if (len < 8 || o + len > t.length) break;
+    const flags = t.u32(o + 4);
+    if ((flags & 1) === 0) {
+      o += len;
+      continue;
+    }
+    if (type >= MIN.length || len < MIN[type]) {
+      crat.other.push(type);
+      o += len;
+      continue;
+    }
+    switch (type) {
+      case 0:
+        crat.computeUnits.push({
+          hotPluggable: (flags & 2) !== 0,
+          cpu: (flags & 4) !== 0,
+          gpu: (flags & 8) !== 0,
+          iommu: (flags & 0x10) !== 0,
+          proximityDomain: t.u32(o + 8),
+          processorIdLow: t.u32(o + 12),
+          cpuCores: t.u16(o + 16),
+          simdCores: t.u16(o + 18),
+          maxWavesPerSimd: t.u16(o + 20),
+          ioCount: t.u16(o + 22),
+          hsaCapability: t.u16(o + 24),
+          ldsSizeKiB: t.u16(o + 26),
+          wavefrontSize: t.u8(o + 28),
+          banks: t.u8(o + 29),
+          microEngineId: t.u16(o + 30),
+          arrays: t.u8(o + 32),
+          cusPerArray: t.u8(o + 33),
+          simdsPerCu: t.u8(o + 34),
+          maxSlotsScratchCu: t.u8(o + 35),
+        });
+        break;
+      case 1:
+        crat.memory.push({
+          hotPluggable: (flags & 2) !== 0,
+          nonVolatile: (flags & 4) !== 0,
+          proximityDomain: t.u32(o + 8),
+          base: t.u64(o + 12),
+          length: t.u64(o + 20),
+          width: t.u32(o + 28),
+        });
+        break;
+      case 2:
+        crat.caches.push({
+          ...siblings(o),
+          data: (flags & 2) !== 0,
+          instruction: (flags & 4) !== 0,
+          cpu: (flags & 8) !== 0,
+          simd: (flags & 0x10) !== 0,
+          size: t.u32(o + 44),
+          level: t.u8(o + 48),
+          linesPerTag: t.u8(o + 49),
+          lineSize: t.u16(o + 50),
+          associativity: t.u8(o + 52),
+          properties: t.u8(o + 53),
+          latency: t.u16(o + 54),
+        });
+        break;
+      case 3:
+        crat.tlbs.push({
+          ...siblings(o),
+          data: (flags & 2) !== 0,
+          instruction: (flags & 4) !== 0,
+          cpu: (flags & 8) !== 0,
+          simd: (flags & 0x10) !== 0,
+          level: t.u32(o + 44),
+          data2M: pair(o + 48),
+          instruction2M: pair(o + 50),
+          data4K: pair(o + 52),
+          instruction4K: pair(o + 54),
+          data1G: pair(o + 56),
+          instruction1G: pair(o + 58),
+        });
+        break;
+      case 4:
+        crat.ccompute.push({ ...siblings(o), apuSize: t.u32(o + 44) });
+        break;
+      case 5:
+        crat.ioLinks.push({
+          interfaceType: t.u8(o + 16),
+          from: t.u32(o + 8),
+          to: t.u32(o + 12),
+          versionMajor: t.u8(o + 17),
+          versionMinor: t.u16(o + 18),
+          nonCoherent: (flags & 2) !== 0,
+          noAtomics32: (flags & 4) !== 0,
+          noAtomics64: (flags & 8) !== 0,
+          noPeerToPeerDma: (flags & 0x10) !== 0,
+          bidirectional: flags >>> 31 === 1,
+          minimumLatency: t.u32(o + 20),
+          maximumLatency: t.u32(o + 24),
+          minimumBandwidth: t.u32(o + 28),
+          maximumBandwidth: t.u32(o + 32),
+          recommendedTransferSize: t.u32(o + 36),
+          weightXgmi: t.u8(o + 63),
+        });
+        break;
+    }
+    o += len;
+  }
+  return crat;
+}

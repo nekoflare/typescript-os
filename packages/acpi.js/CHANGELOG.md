@@ -76,7 +76,7 @@
 ### Added
 
 - Static tables: `parseRsdp`, `rootTables`, `tableHeader`, `parseFadt`,
-  `parseFacs`, `parseMadt` (and `parseMadtEntries`), `parseNhlt`, `parseVfct`, `parseMcfg`, `parseHpet`, `parseBgrt`,
+  `parseFacs`, `parseMadt` (and `parseMadtEntries`), `parseNhlt`, `parseVfct`, `parseCrat`, `parseMcfg`, `parseHpet`, `parseBgrt`,
   `parseSrat`, `parseSlit`, `parseSpcr`, `parseDbg2`, `parseDbgp`,
   `parseLpit`, `parseDmar`, `parseIvrs`, `parseGtdt`, `parsePptt`,
   `parsePcct`, `parseIort` (and `mapId`), `parseCedt`, `parseHmat`,
