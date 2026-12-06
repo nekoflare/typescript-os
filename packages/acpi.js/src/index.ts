@@ -29,6 +29,9 @@ export {
   STA_FUNCTIONING,
   STA_PRESENT,
   STA_SHOWN,
+  INTERRUPT_MODEL_APIC,
+  INTERRUPT_MODEL_PIC,
+  INTERRUPT_MODEL_SAPIC,
   deviceStatus,
   evaluate,
   evaluateNode,
@@ -36,6 +39,7 @@ export {
   installRegionHandler,
   integer,
   prepareForSleep,
+  setInterruptModel,
   sleepType,
   wakeFromSleep,
 } from "./namespace.js";

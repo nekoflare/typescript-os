@@ -174,6 +174,11 @@ register)` and `writeRegister` reach a Generic Register (SystemMemory
   `errorMethods(e)` is that trail of an exception, innermost first.
 - `deviceStatus(aml, node)`: `_STA`, 0xF without one; its bits are
   `STA_PRESENT`, `STA_ENABLED`, `STA_SHOWN` and `STA_FUNCTIONING`.
+- `setInterruptModel(aml, model)`: `\_PIC (model)` (`INTERRUPT_MODEL_PIC`,
+  `INTERRUPT_MODEL_APIC`, `INTERRUPT_MODEL_SAPIC`), which an OS calls once
+  the namespace is initialized, as Linux and uACPI do: most PCs' `_PRT`s
+  route to I/O APIC inputs only after `\_PIC (1)`, and to PIC link devices
+  before. True if it ran, false if it failed, null if there's no `\_PIC`.
 - `sleepType(aml, state)`: `\_Sx`'s `[SLP_TYPa, SLP_TYPb]`, or null.
 - `prepareForSleep(aml, state)`: what's run before entering a sleep
   state, as uACPI runs it: `\_PTS`, then `\_SI._SST`; it gives the

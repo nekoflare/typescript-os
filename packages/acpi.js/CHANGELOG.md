@@ -93,6 +93,8 @@
   `description`, `slotNumber`, removal (`removable`, `eject`,
   `ejectDependents`, `ost`, `dock`), `deviceData` (`_DSD`), `dsm` and
   `dsmSupported`, `osc`, `uuid` and `uuidText`.
+- `setInterruptModel` (`\_PIC`), and `INTERRUPT_MODEL_PIC`, `_APIC` and
+  `_SAPIC`.
 - Devices and events: `DevicePower` (D-states and shared power
   resources), `prepareForSleep` and `wakeFromSleep`, `gpeMethods`,
   `wakeDevices` and `setWake`, GED (`gedInterrupts`, `gedEvent`) and

@@ -28,6 +28,8 @@ import {
   prepareForSleep,
   removable,
   routingTable,
+  setInterruptModel,
+  INTERRUPT_MODEL_APIC,
   setBrightness,
   setOutputSwitching,
   slotNumber,
@@ -45,6 +47,7 @@ import {
   ascii,
   buf,
   device,
+  iff,
   int,
   loadedWith,
   method,
@@ -729,4 +732,38 @@ test("removable, eject (_LCK, _EJ0, _STA), _EJD's dependents, _OST, _DCK", () =>
   assert.equal(dock(aml, aml.find("\\DOCK"), true), true);
   assert.equal(dock(aml, aml.find("\\DOCK"), false), false);
   assert.equal(dock(aml, bay, true), null);
+});
+
+test("setInterruptModel calls \\_PIC, after which _PRT routes to GSIs", () => {
+  // Name (PICM, 0)  Method (_PIC, 1) { PICM = Arg0 }
+  // Device (PCI0) { Method (_PRT) {
+  //   If (PICM) { Return (Package { Package { 0x1FFFF, 0, 0, 16 } }) }
+  //   Return (Package { Package { 0x1FFFF, 0, LNKA, 0 } }) } }
+  const { aml } = loadedWith([
+    ...name("PICM", int(0)),
+    ...method("_PIC", 1, store(arg(0), path("PICM"))),
+    ...device("LNKA", []),
+    ...device("PCI0", [
+      ...method("_PRT", 0, [
+        ...iff(
+          path("PICM"),
+          ret(pkgOf(pkgOf(int(0x1ffff), int(0), int(0), int(16)))),
+        ),
+        ...ret(pkgOf(pkgOf(int(0x1ffff), int(0), path("LNKA"), int(0)))),
+      ]),
+    ]),
+  ]);
+  const pci0 = aml.find("\\PCI0");
+  assert.deepEqual(routingTable(aml, pci0), [
+    { device: 1, pin: 0, link: aml.find("\\LNKA"), index: 0 },
+  ]);
+  assert.equal(setInterruptModel(aml, INTERRUPT_MODEL_APIC), true);
+  assert.deepEqual(routingTable(aml, pci0), [
+    { device: 1, pin: 0, link: null, index: 16 },
+  ]);
+  // Without a \\_PIC: null.
+  assert.equal(
+    setInterruptModel(loadedWith([]).aml, INTERRUPT_MODEL_APIC),
+    null,
+  );
 });

@@ -227,6 +227,29 @@ export function deviceStatus(aml: Interpreter, n: Node): number {
   return v !== null && v.type === INTEGER ? U.num(v.v) : STA_DEFAULT;
 }
 
+// The interrupt models \_PIC is told of (ACPI 6.5, 5.8.1).
+export const INTERRUPT_MODEL_PIC = 0;
+export const INTERRUPT_MODEL_APIC = 1;
+export const INTERRUPT_MODEL_SAPIC = 2;
+
+/**
+ * Tells the firmware which interrupt model the OS uses: \_PIC (model)
+ * (INTERRUPT_MODEL_APIC on x86 with I/O APICs), which an OS calls once
+ * the namespace is initialized, as Linux's acpi_bus_init_irq and uACPI's
+ * uacpi_set_interrupt_model do. Firmware's _PRTs often route INTx to I/O
+ * APIC inputs only after it (else through PIC link devices), so call it
+ * before reading them. True if \_PIC ran, false if it failed (logged),
+ * null if there's none.
+ */
+export function setInterruptModel(
+  aml: Interpreter,
+  model: number,
+): boolean | null {
+  const pic = aml.find("\\_PIC");
+  if (pic === null) return null;
+  return evaluateNode(aml, pic, [integer(model)]) !== null;
+}
+
 /** \_Sx's SLP_TYPa and SLP_TYPb (uACPI's get_slp_type_for_state), or null if the state isn't supported. */
 export function sleepType(
   aml: Interpreter,
