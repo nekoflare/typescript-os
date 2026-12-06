@@ -23,6 +23,7 @@ import {
   op,
   path,
   store,
+  PIN_TEMPLATE,
 } from "./aml.js";
 
 const END = [0x79, 0x00];
@@ -707,6 +708,142 @@ test("decodeConnections decodes GPIO, I2C, SPI and UART descriptors", () => {
     decodeConnections(new Uint8Array(all)),
     CONNECTIONS.map(([, c]) => c),
   );
+});
+
+test("decodeConnections decodes pin, ClockInput and CSI-2 descriptors (iasl's bytes)", () => {
+  const gpi0 = "\\_SB.GPI0";
+  assert.deepEqual(decodeConnections(new Uint8Array(PIN_TEMPLATE)), [
+    {
+      kind: "pin-function",
+      controller: gpi0,
+      pins: [2, 3],
+      function: 0x1234,
+      pull: "up",
+      shared: false,
+    },
+    {
+      kind: "pin-function",
+      controller: gpi0,
+      pins: [16],
+      function: 5,
+      pull: "default",
+      shared: true,
+    },
+    {
+      kind: "pin-config",
+      controller: gpi0,
+      pins: [2, 3],
+      config: "bias-pull-up",
+      value: 10000,
+      shared: false,
+      consumer: true,
+    },
+    {
+      kind: "pin-config",
+      controller: gpi0,
+      pins: [7],
+      config: 0x80,
+      value: 0x12345678,
+      shared: true,
+      consumer: false,
+    },
+    { kind: "pin-group", label: "group1", pins: [2, 3], consumer: false },
+    { kind: "pin-group", label: "g2", pins: [9], consumer: false },
+    {
+      kind: "pin-group-function",
+      controller: gpi0,
+      group: "group1",
+      function: 4,
+      shared: false,
+      consumer: true,
+    },
+    {
+      kind: "pin-group-function",
+      controller: gpi0,
+      group: "g2",
+      function: 6,
+      shared: true,
+      consumer: true,
+    },
+    {
+      kind: "pin-group-config",
+      controller: gpi0,
+      group: "group1",
+      config: "slew-rate",
+      value: 1,
+      shared: false,
+      consumer: true,
+    },
+    {
+      kind: "pin-group-config",
+      controller: gpi0,
+      group: "g2",
+      config: "bias-high-impedance",
+      value: 0x1000,
+      shared: true,
+      consumer: true,
+    },
+    {
+      kind: "clock-input",
+      controller: gpi0,
+      variable: false,
+      numerator: 10000000,
+      divisor: 1,
+      scale: "Hz",
+      frequency: 10000000,
+    },
+    {
+      kind: "clock-input",
+      controller: null,
+      variable: true,
+      numerator: 50,
+      divisor: 3,
+      scale: "MHz",
+      frequency: (50 / 3) * 1e6,
+    },
+    {
+      kind: "csi2",
+      controller: gpi0,
+      phy: "d-phy",
+      localPort: 2,
+      deviceInitiated: false,
+      shared: false,
+    },
+    {
+      kind: "csi2",
+      controller: gpi0,
+      phy: 3,
+      localPort: 5,
+      deviceInitiated: true,
+      shared: false,
+    },
+  ]);
+  const END = [0x79, 0];
+  const pinFunction = PIN_TEMPLATE.slice(0, 32);
+  // Its source's offset past its end, or before its pins'.
+  for (const [i, v] of [
+    [12, 40],
+    [12, 0x10],
+  ]) {
+    const b = [...pinFunction, ...END];
+    b[i] = v;
+    assert.throws(() => decodeConnections(new Uint8Array(b)), /offsets/);
+  }
+  // A ClockInput with a reserved scale, or a divisor of 0, has no frequency.
+  const clock = [...PIN_TEMPLATE.slice(337, 350), ...END];
+  clock[4] = 7;
+  assert.equal(decodeConnections(new Uint8Array(clock))[0].frequency, null);
+  assert.equal(decodeConnections(new Uint8Array(clock))[0].scale, 3);
+  clock[4] = 1;
+  clock[6] = 0;
+  assert.equal(decodeConnections(new Uint8Array(clock))[0].frequency, null);
+  // Too short for a ClockInput, or a PinGroup.
+  for (const b of [
+    [0x93, 9, 0, 1, 0, 0, 1, 0, 1, 0, 0, 0, ...END],
+    [0x90, 10, 0, ...new Array(10).fill(0), ...END],
+  ]) {
+    assert.throws(() => decodeConnections(new Uint8Array(b)), /too few/);
+  }
 });
 
 test("decodeConnections refuses descriptors that don't fit", () => {

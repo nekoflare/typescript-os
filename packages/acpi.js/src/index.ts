@@ -494,6 +494,7 @@ export {
 } from "./resources.js";
 export type {
   Connection,
+  PinConfigType,
   Irq,
   Polarity,
   Priority,

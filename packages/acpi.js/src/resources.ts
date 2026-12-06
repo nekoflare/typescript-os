@@ -396,7 +396,101 @@ export type Connection =
       /** The lines it uses besides data: bits of UART_* (RTS, CTS, ...). */
       lines: number;
       shared: boolean;
+    }
+  | {
+      kind: "csi2";
+      controller: string;
+      /** The PHY: C-PHY or D-PHY (another type's number). */
+      phy: "c-phy" | "d-phy" | number;
+      /** Its port on the controller. */
+      localPort: number;
+      /** The device starts transfers (else the controller does). */
+      deviceInitiated: boolean;
+      shared: boolean;
+    }
+  | {
+      kind: "pin-function";
+      controller: string;
+      pins: number[];
+      /** The function (the pin controller's number) the pins are muxed to. */
+      function: number;
+      pull: Pull;
+      shared: boolean;
+    }
+  | {
+      kind: "pin-config";
+      controller: string;
+      pins: number[];
+      config: PinConfigType;
+      /** The setting's value (in the type's units: ohms of a bias, microamperes of a drive strength, ...). */
+      value: number;
+      shared: boolean;
+      /** The descriptor's ResourceConsumer bit (else it's the pin controller's own). */
+      consumer: boolean;
+    }
+  | {
+      kind: "pin-group";
+      /** The group's label, which PinGroupFunction and PinGroupConfig name it by. */
+      label: string;
+      pins: number[];
+      consumer: boolean;
+    }
+  | {
+      kind: "pin-group-function";
+      controller: string;
+      /** The label of the pin controller's PinGroup. */
+      group: string;
+      function: number;
+      shared: boolean;
+      consumer: boolean;
+    }
+  | {
+      kind: "pin-group-config";
+      controller: string;
+      group: string;
+      config: PinConfigType;
+      value: number;
+      shared: boolean;
+      consumer: boolean;
+    }
+  | {
+      kind: "clock-input";
+      /** The clock's provider, if the template names one. */
+      controller: string | null;
+      /** Its rate may change (else it's fixed). */
+      variable: boolean;
+      /**
+       * Its rate: numerator / divisor of `scale` (the reserved scale is its
+       * number, 3), and that in Hz (null where the divisor is 0, or the
+       * scale is reserved).
+       */
+      numerator: number;
+      divisor: number;
+      scale: "Hz" | "kHz" | "MHz" | number;
+      frequency: number | null;
     };
+
+/**
+ * A PinConfig's or PinGroupConfig's type, as ACPI's types are named (in
+ * Linux's pinconf words); a vendor's type (0x80 and up), or a reserved
+ * one, is its number.
+ */
+export type PinConfigType =
+  | "default"
+  | "bias-pull-up"
+  | "bias-pull-down"
+  | "bias-default"
+  | "bias-disable"
+  | "bias-high-impedance"
+  | "bias-bus-hold"
+  | "drive-open-drain"
+  | "drive-open-source"
+  | "drive-push-pull"
+  | "drive-strength"
+  | "slew-rate"
+  | "input-debounce"
+  | "input-schmitt-trigger"
+  | number;
 
 /** UartSerialBus's lines (Connection's `lines`). */
 export const UART_DCD = 1 << 2;
@@ -412,6 +506,25 @@ const RESTRICTIONS = ["none", "input", "output", "preserve"] as const;
 const PARITIES = ["none", "even", "odd", "mark", "space"] as const;
 const FLOW = ["none", "hardware", "xon-xoff", "none"] as const;
 const STOP_BITS = [0, 1, 1.5, 2];
+// ACPICA's names (AcpiGbl_PtypDecode), in Linux's pinconf words.
+const PIN_CONFIG: PinConfigType[] = [
+  "default",
+  "bias-pull-up",
+  "bias-pull-down",
+  "bias-default",
+  "bias-disable",
+  "bias-high-impedance",
+  "bias-bus-hold",
+  "drive-open-drain",
+  "drive-open-source",
+  "drive-push-pull",
+  "drive-strength",
+  "slew-rate",
+  "input-debounce",
+  "input-schmitt-trigger",
+];
+const pinConfig = (t: number): PinConfigType => PIN_CONFIG[t] ?? t;
+const CLOCK_SCALE = ["Hz", "kHz", "MHz"] as const;
 
 function malformed(what: string): never {
   throw new Error(`resource template: ${what}`);
@@ -425,9 +538,10 @@ function sourceText(b: Uint8Array, from: number, to: number): string {
 }
 
 /**
- * The connections in a template (_CRS's bytes): its GPIO and serial bus
- * descriptors (I2C, SPI, UART; CSI-2's and vendors' are skipped), which
- * decodeResources() doesn't give. Throws if a descriptor runs past the end
+ * The connections in a template (_CRS's bytes): its GPIO, serial bus (I2C,
+ * SPI, UART, CSI-2; vendors' are skipped), pin (PinFunction, PinConfig,
+ * PinGroup, PinGroupFunction, PinGroupConfig) and ClockInput descriptors,
+ * which decodeResources() doesn't give. Throws if a descriptor runs past the end
  * or is too short for its type, or its offsets are past its end.
  */
 export function decodeConnections(b: Uint8Array): Connection[] {
@@ -448,6 +562,9 @@ export function decodeConnections(b: Uint8Array): Connection[] {
     const type = tag & 0x7f;
     if (type === 0x0c) gpio(b, i, next, out);
     else if (type === 0x0e) serialBus(b, i, next, out);
+    else if (type >= 0x0d && type <= 0x12 && type !== 0x0e)
+      pin(b, i, next, out);
+    else if (type === 0x13) clockInput(b, i, next, out);
     i = next;
   }
   return out;
@@ -495,6 +612,169 @@ function gpio(b: Uint8Array, at: number, end: number, out: Connection[]): void {
       debounce,
     });
   }
+}
+
+/**
+ * The pins (16-bit) from `pinsAt` up to `stringsAt[0]`, and the strings at
+ * `stringsAt` (each to a 0, or the next's offset, or the vendor data's),
+ * all offsets from the descriptor's start at `at`; malformed if one is
+ * out of order or past `end`.
+ */
+function pinParts(
+  b: Uint8Array,
+  at: number,
+  end: number,
+  pinsAt: number | null,
+  stringsAt: number[],
+  vendorAt: number,
+): { pins: number[]; strings: string[] } {
+  const offsets = [...(pinsAt === null ? [] : [pinsAt]), ...stringsAt];
+  const stop = vendorAt !== 0 ? at + vendorAt : end;
+  for (let k = 0; k < offsets.length; k++) {
+    const here = at + offsets[k];
+    const next = k + 1 < offsets.length ? at + offsets[k + 1] : stop;
+    if (offsets[k] < 3 || here > next || next > end)
+      malformed("a pin descriptor's offsets are past its end");
+  }
+  const pins: number[] = [];
+  if (pinsAt !== null) {
+    for (let p = at + pinsAt; p + 2 <= at + stringsAt[0]; p += 2)
+      pins.push(u16(b, p));
+  }
+  const strings = stringsAt.map((s, k) =>
+    sourceText(
+      b,
+      at + s,
+      k + 1 < stringsAt.length ? at + stringsAt[k + 1] : stop,
+    ),
+  );
+  return { pins, strings };
+}
+
+/** PinFunction, PinConfig, PinGroup, PinGroupFunction or PinGroupConfig at `at`, which ends at `end`. */
+function pin(b: Uint8Array, at: number, end: number, out: Connection[]): void {
+  const type = b[at] & 0x7f;
+  // Each one's fixed fields, after its 3 bytes of header.
+  const least = { 0x0d: 15, 0x0f: 17, 0x10: 11, 0x11: 14, 0x12: 17 }[type]!;
+  if (end - at - 3 < least) tooShort("large", type, end - at - 3);
+  const flags = u16(b, at + 4);
+  const shared = (flags & 1) !== 0;
+  const consumer = (flags & 2) !== 0;
+  if (type === 0x0d) {
+    const p = pinParts(
+      b,
+      at,
+      end,
+      u16(b, at + 9),
+      [u16(b, at + 12)],
+      u16(b, at + 14),
+    );
+    const pull = b[at + 6];
+    out.push({
+      kind: "pin-function",
+      controller: p.strings[0],
+      pins: p.pins,
+      function: u16(b, at + 7),
+      pull: pull < 4 ? PULLS[pull] : pull,
+      shared,
+    });
+  } else if (type === 0x0f) {
+    const p = pinParts(
+      b,
+      at,
+      end,
+      u16(b, at + 11),
+      [u16(b, at + 14)],
+      u16(b, at + 16),
+    );
+    out.push({
+      kind: "pin-config",
+      controller: p.strings[0],
+      pins: p.pins,
+      config: pinConfig(b[at + 6]),
+      value: u32(b, at + 7),
+      shared,
+      consumer,
+    });
+  } else if (type === 0x10) {
+    const p = pinParts(
+      b,
+      at,
+      end,
+      u16(b, at + 6),
+      [u16(b, at + 8)],
+      u16(b, at + 10),
+    );
+    out.push({
+      kind: "pin-group",
+      label: p.strings[0],
+      pins: p.pins,
+      consumer: (flags & 1) !== 0,
+    });
+  } else if (type === 0x11) {
+    const p = pinParts(
+      b,
+      at,
+      end,
+      null,
+      [u16(b, at + 9), u16(b, at + 11)],
+      u16(b, at + 13),
+    );
+    out.push({
+      kind: "pin-group-function",
+      controller: p.strings[0],
+      group: p.strings[1],
+      function: u16(b, at + 6),
+      shared,
+      consumer,
+    });
+  } else {
+    const p = pinParts(
+      b,
+      at,
+      end,
+      null,
+      [u16(b, at + 12), u16(b, at + 14)],
+      u16(b, at + 16),
+    );
+    out.push({
+      kind: "pin-group-config",
+      controller: p.strings[0],
+      group: p.strings[1],
+      config: pinConfig(b[at + 6]),
+      value: u32(b, at + 7),
+      shared,
+      consumer,
+    });
+  }
+}
+
+/** A ClockInput descriptor at `at`, which ends at `end`. */
+function clockInput(
+  b: Uint8Array,
+  at: number,
+  end: number,
+  out: Connection[],
+): void {
+  if (end - at - 3 < 10) tooShort("large", 0x13, end - at - 3);
+  const flags = u16(b, at + 4);
+  const divisor = u16(b, at + 6);
+  const numerator = u32(b, at + 8);
+  const k = (flags >>> 1) & 3;
+  const scale = CLOCK_SCALE[k] ?? k;
+  const unit = [1, 1e3, 1e6][k];
+  // Its source index, then its source, if it has them.
+  const controller = end - at > 13 ? sourceText(b, at + 13, end) : "";
+  out.push({
+    kind: "clock-input",
+    controller: controller === "" ? null : controller,
+    variable: (flags & 1) !== 0,
+    numerator,
+    divisor,
+    scale,
+    frequency:
+      divisor === 0 || unit === undefined ? null : (numerator / divisor) * unit,
+  });
 }
 
 /** A serial bus connection descriptor at `at`, which ends at `end`. */
@@ -556,6 +836,16 @@ function serialBus(
       rxFifo: u16(b, d + 4),
       txFifo: u16(b, d + 6),
       lines: b[d + 9],
+      shared,
+    });
+  } else if (bus === 4) {
+    const phy = flags & 3;
+    out.push({
+      kind: "csi2",
+      controller,
+      phy: phy === 0 ? "c-phy" : phy === 1 ? "d-phy" : phy,
+      localPort: (flags >>> 2) & 0x3f,
+      deviceInitiated: (b[at + 6] & 1) !== 0,
       shared,
     });
   }

@@ -114,7 +114,8 @@
   PCC regions and `PccHandler`, `readRegister` and `writeRegister`,
   the global lock (`acquireGlobalLock`, `releaseGlobalLock`), and
   `STA_PRESENT` and the other `_STA` bits.
-- Resources: `decodeConnections` (GPIO and serial bus connections),
+- Resources: `decodeConnections` (GPIO, serial bus, CSI-2, pin and
+  ClockInput connections),
   `decodeResourceChoices` (a `_PRS`'s alternatives), `irqTemplate` (a
   link's `_SRS`), and `Connection` in a field list.
 - `disassemble`: AML to ASL, resource templates as their macros (pin,

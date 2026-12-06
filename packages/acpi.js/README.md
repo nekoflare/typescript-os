@@ -195,8 +195,12 @@ register)` and `writeRegister` reach a Generic Register (SystemMemory
   which `decodeResources` leaves out: GPIO interrupts and pins (with the
   GPIO controller, the pins, trigger and polarity, bias, debounce), and
   devices on I2C (address, speed), SPI (chip select, speed, mode) or a
-  UART (baud rate, data and stop bits, parity, flow control, lines), each
-  with the controller's path as the template names it.
+  UART (baud rate, data and stop bits, parity, flow control, lines),
+  cameras on CSI-2 (PHY, port), pin controllers' functions, settings and
+  groups (PinFunction, PinConfig, PinGroup, PinGroupFunction,
+  PinGroupConfig, with their types in Linux's pinconf words) and clocks
+  (ClockInput: fixed or variable, and its rate in Hz), each with the
+  controller's path as the template names it.
 - `routingTable(aml, bridge)`: a PCI bridge's `_PRT`: each device's
   interrupt pins, wired to an interrupt link (and which of its
   interrupts) or to a GSI. `wakeInfo(aml, node)`: `_PRW` (the GPE, the
