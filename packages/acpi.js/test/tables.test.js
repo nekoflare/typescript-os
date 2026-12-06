@@ -3096,3 +3096,179 @@ test("parseAsf reads info, alerts, remote controls, RMCP and addresses", () => {
   const many = rec(1, [0, 0, 9, 12, ...alert(4, 5)]); // says 9, has 1
   assert.equal(parseAsf(table("ASF!", 0x20, many)).alerts.alerts.length, 1);
 });
+
+test("parseMadt reads LoongArch's and RISC-V's interrupt controllers", () => {
+  const e = (type, rest) => [type, 2 + rest.length, ...rest];
+  const hw = (x) => [...ascii(x, 8)];
+  const t = table("APIC", 7, [
+    ...le(0, 4),
+    ...le(0, 4),
+    ...e(17, [1, ...le(3, 4), ...le(0x103, 4), ...le(1, 4)]),
+    ...e(18, [
+      1,
+      ...le(0x1fe01400, 8),
+      ...le(0x80, 2),
+      2,
+      3,
+      ...le(0x00ffffff, 4),
+      ...le(0xff000000, 4),
+    ]),
+    ...e(19, [
+      1,
+      ...le(0xefdfb000080, 8),
+      ...le(0x40, 2),
+      0,
+      0,
+      0,
+      0xff,
+      0,
+      0,
+      0,
+      1,
+    ]),
+    ...e(20, [1, 3, 1, ...le(0x5, 4), ...le(0x80000000, 4)]),
+    ...e(21, [1, ...le(0x2ff00000, 8), ...le(64, 4), ...le(192, 4)]),
+    ...e(22, [
+      1,
+      ...le(0x10000000, 8),
+      ...le(0x1000, 2),
+      ...le(1, 2),
+      ...le(64, 2),
+    ]),
+    ...e(23, [1, ...le(0x10002000, 8), ...le(0x1000, 2), 19]),
+    ...e(24, [
+      1,
+      0,
+      ...le(1, 4),
+      ...le(5, 8),
+      ...le(6, 4),
+      ...le(0x20000, 4),
+      ...le(0x28000000, 8),
+      ...le(0x1000, 4),
+    ]),
+    // ACPI 6.5's RINTC, without the external controller and IMSIC.
+    ...e(24, [1, 0, ...le(0, 4), ...le(7, 8), ...le(8, 4)]),
+    ...e(25, [1, 0, ...le(0, 4), ...le(255, 2), ...le(63, 2), 1, 2, 3, 24]),
+    ...e(26, [
+      1,
+      4,
+      ...le(0, 4),
+      ...hw("APLC0001"),
+      ...le(0, 2),
+      ...le(96, 2),
+      ...le(32, 4),
+      ...le(0xd000000, 8),
+      ...le(0x8000, 4),
+    ]),
+    ...e(27, [
+      1,
+      5,
+      ...hw("PLIC\0\0\0\0"),
+      ...le(96, 2),
+      ...le(7, 2),
+      ...le(0, 4),
+      ...le(0x600000, 4),
+      ...le(0xc000000, 8),
+      ...le(128, 4),
+    ]),
+  ]);
+  const m = parseMadt(t);
+  assert.deepEqual(m.corePic, [
+    { version: 1, uid: 3, id: 0x103, enabled: true, flags: 1 },
+  ]);
+  assert.deepEqual(m.lioPic, [
+    {
+      version: 1,
+      address: 0x1fe01400,
+      size: 0x80,
+      cascade: [2, 3],
+      cascadeMap: [0x00ffffff, 0xff000000],
+    },
+  ]);
+  assert.deepEqual(m.htPic, [
+    {
+      version: 1,
+      address: 0xefdfb000080,
+      size: 0x40,
+      cascade: [0, 0, 0, 0xff, 0, 0, 0, 1],
+    },
+  ]);
+  assert.deepEqual(m.eioPic, [
+    { version: 1, cascade: 3, node: 1, nodeMap: { lo: 5, hi: 0x80000000 } },
+  ]);
+  assert.deepEqual(m.msiPic, [
+    { version: 1, address: 0x2ff00000, start: 64, count: 192 },
+  ]);
+  assert.deepEqual(m.bioPic, [
+    { version: 1, address: 0x10000000, size: 0x1000, id: 1, gsiBase: 64 },
+  ]);
+  assert.deepEqual(m.lpcPic, [
+    { version: 1, address: 0x10002000, size: 0x1000, cascade: 19 },
+  ]);
+  assert.deepEqual(m.rintc, [
+    {
+      version: 1,
+      uid: 6,
+      id: 5,
+      enabled: true,
+      flags: 1,
+      externalInterruptController: 0x20000,
+      imsicAddress: 0x28000000,
+      imsicSize: 0x1000,
+    },
+    {
+      version: 1,
+      uid: 8,
+      id: 7,
+      enabled: false,
+      flags: 0,
+      externalInterruptController: null,
+      imsicAddress: null,
+      imsicSize: null,
+    },
+  ]);
+  assert.deepEqual(m.imsic, [
+    {
+      version: 1,
+      flags: 0,
+      interruptIds: 255,
+      guestInterruptIds: 63,
+      guestIndexBits: 1,
+      hartIndexBits: 2,
+      groupIndexBits: 3,
+      groupIndexShift: 24,
+    },
+  ]);
+  assert.deepEqual(m.aplic, [
+    {
+      version: 1,
+      id: 4,
+      flags: 0,
+      hardwareId: "APLC0001",
+      idcs: 0,
+      sources: 96,
+      gsiBase: 32,
+      address: 0xd000000,
+      size: 0x8000,
+    },
+  ]);
+  assert.deepEqual(m.plic, [
+    {
+      version: 1,
+      id: 5,
+      hardwareId: "PLIC",
+      sources: 96,
+      maxPriority: 7,
+      flags: 0,
+      size: 0x600000,
+      address: 0xc000000,
+      gsiBase: 128,
+    },
+  ]);
+  assert.deepEqual(m.other, []);
+  // An entry shorter than its layout isn't read.
+  const short = parseMadt(
+    table("APIC", 7, [...le(0, 8), ...e(26, new Array(20).fill(0))]),
+  );
+  assert.deepEqual([short.aplic, short.other], [[], [26]]);
+});

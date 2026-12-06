@@ -379,6 +379,38 @@ export type Gicc = MadtCpu & {
   efficiencyClass: number;
 };
 
+/** A LoongArch core's interrupt controller (CORE_PIC): one per CPU. */
+export type CorePic = {
+  version: number;
+  /** Its _UID, which the processor's object in the namespace has. */
+  uid: number;
+  /** Its physical core ID. */
+  id: number;
+  enabled: boolean;
+  /** The entry's flags as they are (bit 0 is `enabled`). */
+  flags: number;
+};
+
+/** A RISC-V hart's interrupt controller (RINTC): one per hart. */
+export type Rintc = {
+  version: number;
+  /** Its _UID, which the processor's object in the namespace has. */
+  uid: number;
+  /** Its hart ID. */
+  id: number;
+  enabled: boolean;
+  /** The entry's flags as they are (bit 0 is `enabled`). */
+  flags: number;
+  /**
+   * Which PLIC's or APLIC's context it takes interrupts from, and its
+   * IMSIC's interrupt files (0 where there's none); null in an entry
+   * too short to have them.
+   */
+  externalInterruptController: number | null;
+  imsicAddress: number | null;
+  imsicSize: number | null;
+};
+
 /** The MADT. */
 export type Madt = MadtEntries & {
   /** The local APICs' address (x86), as its override has it if there is one. */
@@ -413,6 +445,87 @@ export type MadtEntries = {
   }[];
   gicr: { base: number; length: number }[];
   gicIts: { id: number; base: number }[];
+  /** LoongArch's: each core's controller, and the legacy I/O, HyperTransport, extended I/O, MSI, bridge I/O and LPC ones. */
+  corePic: CorePic[];
+  lioPic: {
+    version: number;
+    address: number;
+    size: number;
+    /** The core interrupts its two outputs cascade to, and which of its inputs go to each. */
+    cascade: [number, number];
+    cascadeMap: [number, number];
+  }[];
+  htPic: {
+    version: number;
+    address: number;
+    size: number;
+    cascade: number[];
+  }[];
+  eioPic: {
+    version: number;
+    cascade: number;
+    /** The node it's on, and the nodes it routes to. */
+    node: number;
+    nodeMap: Mask;
+  }[];
+  msiPic: {
+    version: number;
+    /** Where MSIs are written, and the vectors (`start`, `count` of them) they may raise. */
+    address: number;
+    start: number;
+    count: number;
+  }[];
+  bioPic: {
+    version: number;
+    address: number;
+    size: number;
+    id: number;
+    gsiBase: number;
+  }[];
+  lpcPic: {
+    version: number;
+    address: number;
+    size: number;
+    cascade: number;
+  }[];
+  /** RISC-V's: each hart's controller, and the IMSICs, APLICs and PLICs. */
+  rintc: Rintc[];
+  imsic: {
+    version: number;
+    flags: number;
+    /** How many interrupt identities a supervisor's and a guest's interrupt files have. */
+    interruptIds: number;
+    guestInterruptIds: number;
+    /** How an IMSIC's address is made of its guest, hart and group indices. */
+    guestIndexBits: number;
+    hartIndexBits: number;
+    groupIndexBits: number;
+    groupIndexShift: number;
+  }[];
+  aplic: {
+    version: number;
+    id: number;
+    flags: number;
+    /** Its _HID-like hardware ID ("" where it's zeros). */
+    hardwareId: string;
+    /** How many interrupt delivery controls (0: it delivers by MSI) and sources it has. */
+    idcs: number;
+    sources: number;
+    gsiBase: number;
+    address: number;
+    size: number;
+  }[];
+  plic: {
+    version: number;
+    id: number;
+    hardwareId: string;
+    sources: number;
+    maxPriority: number;
+    flags: number;
+    size: number;
+    address: number;
+    gsiBase: number;
+  }[];
   /** The types of the entries that aren't read here, in their order. */
   other: number[];
   /** A Local APIC Address Override's address (type 5), if there's one. */
@@ -451,10 +564,26 @@ function madtEntries(t: Bytes, from: number): MadtEntries {
     gicMsiFrames: [],
     gicr: [],
     gicIts: [],
+    corePic: [],
+    lioPic: [],
+    htPic: [],
+    eioPic: [],
+    msiPic: [],
+    bioPic: [],
+    lpcPic: [],
+    rintc: [],
+    imsic: [],
+    aplic: [],
+    plic: [],
     other: [],
   };
-  // The least each entry it reads takes (GICC: ACPI 5.1's).
-  const MIN = [8, 12, 10, 8, 6, 12, 0, 0, 0, 16, 12, 76, 24, 24, 16, 20];
+  // The least each entry it reads takes (GICC: ACPI 5.1's; RINTC: without
+  // its external controller and IMSIC).
+  const MIN = [
+    8, 12, 10, 8, 6, 12, 0, 0, 0, 16, 12, 76, 24, 24, 16, 20, 0, 15, 23, 21, 13,
+    19, 17, 14, 20, 16, 36, 36,
+  ];
+  const hwId = (o: number) => t.text(o, 8).replace(/\0+$/, "");
   for (let o = from; o + 2 <= t.length;) {
     const type = t.u8(o);
     const len = t.u8(o + 1);
@@ -561,6 +690,120 @@ function madtEntries(t: Bytes, from: number): MadtEntries {
         break;
       case 15:
         madt.gicIts.push({ id: t.u32(o + 4), base: t.u64(o + 8) });
+        break;
+      case 17: {
+        const flags = t.u32(o + 11);
+        madt.corePic.push({
+          version: t.u8(o + 2),
+          uid: t.u32(o + 3),
+          id: t.u32(o + 7),
+          enabled: (flags & 1) !== 0,
+          flags,
+        });
+        break;
+      }
+      case 18:
+        madt.lioPic.push({
+          version: t.u8(o + 2),
+          address: t.u64(o + 3),
+          size: t.u16(o + 11),
+          cascade: [t.u8(o + 13), t.u8(o + 14)],
+          cascadeMap: [t.u32(o + 15), t.u32(o + 19)],
+        });
+        break;
+      case 19:
+        madt.htPic.push({
+          version: t.u8(o + 2),
+          address: t.u64(o + 3),
+          size: t.u16(o + 11),
+          cascade: Array.from({ length: 8 }, (_, i) => t.u8(o + 13 + i)),
+        });
+        break;
+      case 20:
+        madt.eioPic.push({
+          version: t.u8(o + 2),
+          cascade: t.u8(o + 3),
+          node: t.u8(o + 4),
+          nodeMap: { lo: t.u32(o + 5), hi: t.u32(o + 9) },
+        });
+        break;
+      case 21:
+        madt.msiPic.push({
+          version: t.u8(o + 2),
+          address: t.u64(o + 3),
+          start: t.u32(o + 11),
+          count: t.u32(o + 15),
+        });
+        break;
+      case 22:
+        madt.bioPic.push({
+          version: t.u8(o + 2),
+          address: t.u64(o + 3),
+          size: t.u16(o + 11),
+          id: t.u16(o + 13),
+          gsiBase: t.u16(o + 15),
+        });
+        break;
+      case 23:
+        madt.lpcPic.push({
+          version: t.u8(o + 2),
+          address: t.u64(o + 3),
+          size: t.u16(o + 11),
+          cascade: t.u8(o + 13),
+        });
+        break;
+      case 24: {
+        const flags = t.u32(o + 4);
+        const full = len >= 36;
+        madt.rintc.push({
+          version: t.u8(o + 2),
+          uid: t.u32(o + 16),
+          id: t.u64(o + 8),
+          enabled: (flags & 1) !== 0,
+          flags,
+          externalInterruptController: full ? t.u32(o + 20) : null,
+          imsicAddress: full ? t.u64(o + 24) : null,
+          imsicSize: full ? t.u32(o + 32) : null,
+        });
+        break;
+      }
+      case 25:
+        madt.imsic.push({
+          version: t.u8(o + 2),
+          flags: t.u32(o + 4),
+          interruptIds: t.u16(o + 8),
+          guestInterruptIds: t.u16(o + 10),
+          guestIndexBits: t.u8(o + 12),
+          hartIndexBits: t.u8(o + 13),
+          groupIndexBits: t.u8(o + 14),
+          groupIndexShift: t.u8(o + 15),
+        });
+        break;
+      case 26:
+        madt.aplic.push({
+          version: t.u8(o + 2),
+          id: t.u8(o + 3),
+          flags: t.u32(o + 4),
+          hardwareId: hwId(o + 8),
+          idcs: t.u16(o + 16),
+          sources: t.u16(o + 18),
+          gsiBase: t.u32(o + 20),
+          address: t.u64(o + 24),
+          size: t.u32(o + 32),
+        });
+        break;
+      case 27:
+        madt.plic.push({
+          version: t.u8(o + 2),
+          id: t.u8(o + 3),
+          hardwareId: hwId(o + 4),
+          sources: t.u16(o + 12),
+          maxPriority: t.u16(o + 14),
+          flags: t.u32(o + 16),
+          size: t.u32(o + 20),
+          address: t.u64(o + 24),
+          gsiBase: t.u32(o + 32),
+        });
         break;
     }
     o += len;

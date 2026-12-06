@@ -385,6 +385,8 @@ export type {
   GenericErrorData,
   GenericErrorStatus,
   Gicc,
+  CorePic,
+  Rintc,
   Gtdt,
   Hest,
   HestBank,

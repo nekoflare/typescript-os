@@ -345,7 +345,9 @@ node)`: Intel's DPTF tables (`_TRT`: which devices heat which zones;
   reads it: `X_` registers, else the 32-bit ports; the 32-bit FACS
   address; the revision its length says), `parseFacs`, `parseMadt`
   (x86's local APICs and x2APICs, I/O APICs, overrides and NMIs; Arm's
-  GICC, GICD, MSI frames, GICR and ITS; `parseMadtEntries` reads
+  GICC, GICD, MSI frames, GICR and ITS; LoongArch's core, legacy I/O,
+  HyperTransport, extended I/O, MSI, bridge I/O and LPC interrupt
+  controllers; RISC-V's RINTC, IMSIC, APLIC and PLIC; `parseMadtEntries` reads
   entries alone), `parseMcfg`, `parseHpet`,
   `parseEcdt`, `parseBgrt` (the boot logo), `parseSrat` and `parseSlit`
   (NUMA domains and their distances), `parseNhlt` (Intel's audio DSP's
