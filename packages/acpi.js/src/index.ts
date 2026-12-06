@@ -149,6 +149,7 @@ export {
   thermalRelationships,
   activeRelationships,
   description,
+  descriptions,
   dosName,
   disableDevice,
   ataTaskFiles,

@@ -237,7 +237,8 @@ commit?, defer?)` calls its `_DSS`.
   type); `physicalLocation(aml, node)`: its `_PLD` (panel, position,
   shape, group, color, size, ...), as a Package's Buffer, a Buffer alone
   or a Package of bytes; `dependencies(aml, node)`: `_DEP`;
-  `description(aml, node)`: `_STR`; `slotNumber(aml, node)`: `_SUN`.
+  `description(aml, node)`: `_STR`; `descriptions(aml, node)`: `_MLS`,
+  its descriptions by language; `slotNumber(aml, node)`: `_SUN`.
 - `removable(aml, node)` (`_RMV`, or an `_EJ0`); `eject(aml, node)` as
   Linux does it (`_LCK (0)`, `_EJ0 (1)`, then whether `_STA` says it's
   gone); `ejectDependents(aml, node)` (the devices whose `_EJD` names

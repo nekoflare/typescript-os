@@ -1402,10 +1402,9 @@ export function dependencies(aml: Interpreter, device: Node): Node[] | null {
   return nodeList(aml, device, "_DEP");
 }
 
-/** A device's description (_STR: UTF-16LE to its first 0), or null if it has none, or it failed. */
-export function description(aml: Interpreter, device: Node): string | null {
-  const v = child(aml, device, "_STR");
-  if (v === null) return null;
+/** A Buffer's UTF-16LE text to its first 0, or a String's; null for anything else. */
+function utf16Of(v: Obj | null | undefined): string | null {
+  if (v == null) return null;
   if (v.type === STRING) return v.s;
   if (v.type !== BUFFER) return null;
   let s = "";
@@ -1415,6 +1414,32 @@ export function description(aml: Interpreter, device: Node): string | null {
     s += String.fromCharCode(c);
   }
   return s;
+}
+
+/** A device's description (_STR: UTF-16LE to its first 0), or null if it has none, or it failed. */
+export function description(aml: Interpreter, device: Node): string | null {
+  return utf16Of(child(aml, device, "_STR"));
+}
+
+/**
+ * A device's descriptions in each language (_MLS: Packages of a
+ * language's ISO 639 code, "en" say, and the text, UTF-16LE), or null if
+ * it has none, or it failed. Entries that aren't are left out.
+ */
+export function descriptions(
+  aml: Interpreter,
+  device: Node,
+): { language: string; text: string }[] | null {
+  const v = child(aml, device, "_MLS");
+  if (v === null || v.type !== PACKAGE) return null;
+  const out: { language: string; text: string }[] = [];
+  for (const e of v.items) {
+    if (e.type !== PACKAGE || e.items.length < 2) continue;
+    const language = e.items[0].type === STRING ? e.items[0].s : null;
+    const text = utf16Of(e.items[1]);
+    if (language !== null && text !== null) out.push({ language, text });
+  }
+  return out;
 }
 
 /** A device's DOS device name (_DDN: "COM1", "LPT1", or, as firmware uses it too, any name; "" is common), or null if it has none, it failed, or it isn't a String. */

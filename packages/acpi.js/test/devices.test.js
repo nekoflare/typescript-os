@@ -44,6 +44,7 @@ import {
   ambientLight,
   powerConsumers,
   thermalRelationships,
+  descriptions,
   activeRelationships,
   setIdeTiming,
   processorsToIdle,
@@ -1204,4 +1205,25 @@ test("thermalRelationships reads _TRT, activeRelationships _ART", () => {
       },
     ],
   });
+});
+
+test("descriptions reads _MLS", () => {
+  const utf16 = (t) =>
+    [...t].flatMap((c) => [c.charCodeAt(0), 0]).concat([0, 0]);
+  const { aml } = loadedWith([
+    ...device("DEV0", [
+      ...name(
+        "_MLS",
+        pkgOf(
+          pkgOf(str("en"), buf(utf16("Fan"))),
+          pkgOf(str("de"), buf(utf16("Lüfter"))),
+          int(3),
+        ),
+      ),
+    ]),
+  ]);
+  assert.deepEqual(descriptions(aml, aml.find("\\DEV0")), [
+    { language: "en", text: "Fan" },
+    { language: "de", text: "Lüfter" },
+  ]);
 });
