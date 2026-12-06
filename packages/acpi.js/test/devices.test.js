@@ -45,6 +45,7 @@ import {
   readRom,
   edid,
   fanInfo,
+  hotPlugParameters,
   fanPerformanceStates,
   fanStatus,
   setFanLevel,
@@ -1147,6 +1148,37 @@ test("setBatteryTrip calls _BTP", () => {
   assert.equal(setBatteryTrip(aml, aml.find("\\BAT0"), 4200), true);
   assert.equal(aml.find("\\BAT0.TRIP").obj.lo, 4200);
   assert.equal(setBatteryTrip(aml, aml.find("\\BAT1"), 1), false);
+});
+
+test("hotPlugParameters finds the nearest _HPP up to the root bridge", () => {
+  const { aml } = loadedWith([
+    ...name("_HPP", pkgOf(int(1), int(1), int(1), int(1))), // above the root: not reached
+    ...device("PCI0", [
+      ...name("_HID", str("PNP0A08")),
+      ...name("_HPP", pkgOf(int(8), int(0x40), int(1), int(0))),
+      ...device("RP01", [
+        ...name("_HPP", pkgOf(int(16), int(0), int(0), int(1))),
+        ...device("PXSX", []),
+      ]),
+      ...device("RP02", [
+        // Not four Integers: passed over
+        ...name("_HPP", pkgOf(int(1), int(2))),
+        ...device("PXSX", []),
+      ]),
+    ]),
+    ...device("PCI1", [...name("_HID", str("PNP0A03"))]),
+  ]);
+  assert.deepEqual(hotPlugParameters(aml, aml.find("\\PCI0.RP01.PXSX")), {
+    cacheLineSize: 16,
+    latencyTimer: 0,
+    enableSerr: false,
+    enablePerr: true,
+  });
+  assert.equal(
+    hotPlugParameters(aml, aml.find("\\PCI0.RP02.PXSX")).cacheLineSize,
+    8,
+  );
+  assert.equal(hotPlugParameters(aml, aml.find("\\PCI1")), null);
 });
 
 test("fanInfo (_FIF), fanPerformanceStates (_FPS), fanStatus (_FST), setFanLevel (_FSL)", () => {

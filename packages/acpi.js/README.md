@@ -228,6 +228,10 @@ cold?)` runs `_PSx` and keeps the power resources `_PRx` lists on while
   change in (`_PSD`, `_TSD`, `_CSD`) and how they're coordinated.
 - `cppc(aml, cpu)`: its `_CPC` (CPPC), each entry by name, an Integer's
   value or the register it's in.
+- `hotPlugParameters(aml, bridge)`: the configuration (`_HPP`: cache
+  line size, latency timer, SERR and PERR) for what's hot-plugged below
+  a PCI bridge, its own or its parents' up to the root bridge, as Linux
+  finds it.
 - ACPI 4.0 fans, as Linux reads them: `fanInfo(aml, fan)` (`_FIF`:
   fine grain control and its step), `fanPerformanceStates` (`_FPS`:
   each state's control, trip point, RPM, noise and mW, null where it

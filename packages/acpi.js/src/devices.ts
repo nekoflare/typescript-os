@@ -427,6 +427,44 @@ function celsius(o: Obj | null): number | null {
   return n === null ? null : (n - 2732) / 10;
 }
 
+/** What a hot-plugged PCI function's configuration is to be (_HPP). */
+export type HotPlugParameters = {
+  /** In dwords (PCI's Cache Line Size register). */
+  cacheLineSize: number;
+  latencyTimer: number;
+  enableSerr: boolean;
+  enablePerr: boolean;
+};
+
+/**
+ * The hot-plug parameters (_HPP) for what's below a PCI bridge, as Linux
+ * finds them: the bridge's own, else its parents', up to the root bridge
+ * (PNP0A03 or PNP0A08), passing over one that fails or isn't four
+ * Integers; null if there's none.
+ */
+export function hotPlugParameters(
+  aml: Interpreter,
+  bridge: Node,
+): HotPlugParameters | null {
+  for (let n: Node | null = bridge; n !== null; n = n.parent) {
+    const v = n.child("_HPP") === undefined ? null : child(aml, n, "_HPP");
+    const x =
+      v !== null && v.type === PACKAGE && v.items.length === 4
+        ? integersOf(v, 4)
+        : null;
+    if (x !== null) {
+      return {
+        cacheLineSize: x[0],
+        latencyTimer: x[1],
+        enableSerr: x[2] !== 0,
+        enablePerr: x[3] !== 0,
+      };
+    }
+    if (aml.isDevice(n, ["PNP0A03", "PNP0A08"])) break;
+  }
+  return null;
+}
+
 /** An ACPI 4.0 fan's capabilities (_FIF). */
 export type FanInfo = {
   revision: number;
