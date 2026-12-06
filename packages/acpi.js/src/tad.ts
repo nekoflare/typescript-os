@@ -1,4 +1,4 @@
-// The Time and Alarm device (ACPI000E, ACPI 6.5's 9.18): a real-time
+// The Time and Alarm device (ACPI000E): a real-time
 // clock the firmware keeps, and two wake timers, one for when the machine
 // is on AC power and one for when it's on its battery (DC), as Linux's
 // acpi-tad driver uses them.
@@ -156,7 +156,7 @@ export function setTadTimer(
   return intCall(aml, device, "_STV", [timer, seconds]) === 0;
 }
 
-/** A timer's expired-timer wake policy (_TIP: seconds, or TAD_DISABLED, as ACPI 6.5's 9.18.5 has them), or null. */
+/** A timer's expired-timer wake policy (_TIP: seconds, or TAD_DISABLED), or null. */
 export function tadTimerPolicy(
   aml: Interpreter,
   device: Node,

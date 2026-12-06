@@ -389,7 +389,7 @@ export type ThermalZone = {
   criticalSleeping: number | null;
   /** _PSL: the processors (and other devices) passive cooling slows. */
   passiveDevices: Node[] | null;
-  /** _TC1 and _TC2: passive cooling's constants, as ACPI 6.5's 11.1.5.1 has them. */
+  /** _TC1 and _TC2: passive cooling's constants. */
   tc1: number | null;
   tc2: number | null;
   /** _TSP: how often passive cooling looks at the temperature (ms). */
@@ -1097,7 +1097,7 @@ export function setOutputSwitching(
   return m !== undefined && evaluateNode(aml, m, [integer(arg)]) !== null;
 }
 
-/** A display output's state (_DCS and _DGS, ACPI 6.5's B.6.6 and B.6.7). */
+/** A display output's state (_DCS and _DGS, the video extensions' objects). */
 export type OutputState = {
   /** _DCS's bits: null if it has no _DCS or it failed. */
   status: {
@@ -1525,7 +1525,7 @@ export function setDriveData(
   return evaluateNode(aml, m, [new Buffer(b)]) !== null;
 }
 
-/** An IDE channel's timing (_GTM, and what _STM takes), as ACPI 6.5's 9.9.2 has it. */
+/** An IDE channel's timing (_GTM, and what _STM takes). */
 export type IdeTiming = {
   /** Each drive's (master, slave) PIO cycle time, in nanoseconds; 0xFFFFFFFF if it isn't supported. */
   pio: [number, number];
