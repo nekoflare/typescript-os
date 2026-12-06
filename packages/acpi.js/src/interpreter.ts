@@ -14,8 +14,8 @@
 // replaced. Integers are 32 bits wide if the DSDT is of revision 1, 64
 // otherwise.
 //
-// While a table loads, a name that exists already or can't be found skips
-// only what declares or uses it, and a method that fails only its call.
+// While a table loads, a statement that fails is skipped, and the rest of
+// the table loads, as ACPICA does (uACPI gives up on the table).
 //
 // What it needs of the machine is the host's (host.ts): the time, a log,
 // and what operation regions reach.
@@ -421,7 +421,7 @@ export class Interpreter {
   private jitRuns = 0;
   /** The method being compiled, and what's compiled so far. */
   private gen: Gen | null = null;
-  /** Errors that skipped more than a name (see load()). */
+  /** Errors that skipped the rest of a scope (see load()). */
   private hardErrors = 0;
 
   private code: Uint8Array = new Uint8Array(0);
@@ -883,9 +883,10 @@ export class Interpreter {
    * Runs a definition block's top level (DSDT, SSDT): what it declares joins
    * the namespace (at `scope`, the root unless LoadTable says otherwise). The
    * DSDT goes first: its revision decides how wide integers are. A name
-   * that's there already or missing skips what it's in, a method that fails
-   * its call; another error skips the rest of the scope it's in (each logged,
-   * and counted in loadErrors), and makes load() return false. A Return ends
+   * that's there already or missing skips what it's in; any other error the
+   * statement it's in (each logged, and counted in loadErrors), as ACPICA's
+   * do. If where that statement ends can't be found, the rest of the scope
+   * it's in is skipped, and load() returns false. A Return ends
    * the table. load() throws only if the table can't be read.
    */
   load(t: Table, scope: Node = this.root): boolean {
@@ -1067,8 +1068,72 @@ export class Interpreter {
   }
 
   /**
+   * A statement at `start` failed while loading: it's logged and skipped,
+   * and the next one runs, as ACPICA drops what fails at a table's
+   * module level. If where it ends can't be found (its bytes are broken),
+   * the rest of the list, up to `end`, is skipped, and load() fails.
+   */
+  private loadError(e: unknown, start: number, end: number, top: number): void {
+    // Arguments a call that failed evaluated, and never took.
+    this.popArgs(top);
+    if (e === LOAD_RETURN) throw e;
+    this.loadErrors++;
+    this.log(
+      `load error in ${this.frame.scope.path()} at ${start}: ${errorText(e)}`,
+    );
+    const next = this.statementEnd(start, end);
+    if (next < 0) {
+      this.hardErrors++;
+      this.pc = end;
+    } else {
+      this.pc = next;
+    }
+  }
+
+  /** Where the statement at `start` ends, as list() parses it, without running it: -1 if that can't be found. */
+  private statementEnd(start: number, end: number): number {
+    const pc = this.pc;
+    this.pc = start;
+    try {
+      const op = this.code[start];
+      if (op === Op.If || op === Op.While || op === Op.Else) {
+        this.pc++;
+        this.pc = this.pkgEnd();
+        if (op === Op.If && this.pc < end && this.code[this.pc] === Op.Else) {
+          this.pc++;
+          this.pc = this.pkgEnd();
+        }
+      } else if (op === Op.Noop || op === Op.BreakPoint) {
+        this.pc++;
+      } else {
+        this.skipTerm();
+      }
+      return this.pc > start && this.pc <= end ? this.pc : -1;
+    } catch {
+      return -1;
+    } finally {
+      this.pc = pc;
+    }
+  }
+
+  /** list() while loading: a statement that fails is skipped (loadError()), and the next one runs. */
+  private loadList(end: number): number {
+    while (this.pc < end) {
+      const start = this.pc;
+      const top = this.argTop;
+      try {
+        const s = this.list(end, true);
+        if (s !== NEXT) return s;
+      } catch (e) {
+        this.loadError(e, start, end, top);
+      }
+    }
+    return NEXT;
+  }
+
+  /**
    * A scope's body (a table's top level, Scope, Device, ...). While loading,
-   * an error skips the rest of the body it's in, not the whole table.
+   * a statement that fails is skipped, not the rest of the table.
    */
   private body(scope: Node, end: number): void {
     const saved = this.frame.scope;
@@ -1086,31 +1151,7 @@ export class Interpreter {
             if (s === RETURN) throw LOAD_RETURN;
             if (s !== NEXT) fail("Break or Continue at load time");
           } catch (e) {
-            // Arguments a call that failed evaluated, and never took.
-            this.popArgs(top);
-            if (e === LOAD_RETURN) throw e;
-            this.loadErrors++;
-            this.log(
-              `load error in ${scope.path()} at ${start}: ${errorText(e)}`,
-            );
-            // A name that's missing or there already in an If or While skips
-            // it (and its Else); anything else, the rest of the scope.
-            const op = this.code[start];
-            if (e instanceof NameError && (op === Op.If || op === Op.While)) {
-              this.pc = start + 1;
-              this.pc = this.pkgEnd();
-              if (
-                op === Op.If &&
-                this.pc < end &&
-                this.code[this.pc] === Op.Else
-              ) {
-                this.pc++;
-                this.pc = this.pkgEnd();
-              }
-            } else {
-              this.hardErrors++;
-              this.pc = end;
-            }
+            this.loadError(e, start, end, top);
           }
         }
       }
@@ -1243,6 +1284,11 @@ export class Interpreter {
     this.argTop = top;
   }
 
+  /** An If's, Else's or While's body: list(), or loadList() while loading. */
+  private inList(end: number): number {
+    return this.frame.method === null ? this.loadList(end) : this.list(end);
+  }
+
   /**
    * A TermList up to `end`: NEXT, or how control left it (Break, Continue,
    * Return). `once`: just one term (the load-time loop's step).
@@ -1259,12 +1305,12 @@ export class Interpreter {
           const thenEnd = this.pkgEnd();
           const taken = !U.isZero(this.int(this.term()));
           let s = NEXT;
-          if (taken) s = this.list(thenEnd);
+          if (taken) s = this.inList(thenEnd);
           this.pc = thenEnd;
           if (this.pc < end && this.code[this.pc] === Op.Else) {
             this.pc++;
             const elseEnd = this.pkgEnd();
-            if (!taken && s === NEXT) s = this.list(elseEnd);
+            if (!taken && s === NEXT) s = this.inList(elseEnd);
             this.pc = elseEnd;
           }
           if (s !== NEXT) return s;
@@ -1292,7 +1338,7 @@ export class Interpreter {
           for (;;) {
             this.pc = predicate;
             if (U.isZero(this.int(this.term()))) break;
-            const s = this.list(loopEnd);
+            const s = this.inList(loopEnd);
             if (s === BREAK) break;
             if (s === RETURN) return s;
             if (this.jit) {
@@ -1953,7 +1999,8 @@ export class Interpreter {
         node !== null && node.obj.type === METHOD && node.obj.argCount > 0
           ? node.obj.argCount
           : -1;
-      this.gen!.sites.push(name, argc);
+      // Only when compiling (statementEnd() skips without).
+      this.gen?.sites.push(name, argc);
       for (let i = 0; i < argc; i++) this.skipTerm();
       return;
     }

@@ -173,6 +173,44 @@ function runnerHost(dsdtBytes, log) {
   return { host, dsdt, ssdt };
 }
 
+// Cases that tell a table's load failed by a Load or LoadTable that gives
+// False when a statement of the table failed: uACPI's rule. acpi.js has
+// ACPICA's, which skips the statement and loads the rest, so the Load is
+// True, and what \MAIN returns differs. Each is what ACPICA's rule makes
+// of it; `check` is what the case is about, checked otherwise.
+const loads10 = (aml) =>
+  assert.deepEqual(
+    ["\\NUMB", "\\NUMA"].map((n) => aml.find(n).obj.lo),
+    [10, 10],
+  );
+const ACPICA_LOADS = {
+  // 7 cyclic stores, each skipped (the Load is True: Ones), and the one
+  // that isn't cyclic loaded (0): -7.
+  // None was made: PKG0's elements are still Integers.
+  "package-reference-cycle.aml": {
+    value: -7n,
+    check: (aml) =>
+      assert.deepEqual(
+        aml.find("\\PKG0").obj.items.map((o) => o.type),
+        [INTEGER, INTEGER],
+      ),
+  },
+  // The table loaded again, its bad store skipped: True.
+  "read-from-deleted-field.aml": { value: -1n },
+  // Load (CYCR) is True: 1. The store that would have made a cycle was
+  // refused, and REG0 is still a region.
+  "reference-cycle-via-reg.aml": {
+    value: 1n,
+    check: (aml) => assert.equal(aml.find("\\EC0_.REG0").obj.type, 10),
+  },
+  // All 10 nested loads are True, the deepest too (its bad store skipped),
+  // so NUMA is 10, not 9: \MAIN says so (0x11223344).
+  "table-loading-2.aml": { value: 0x11223344n, check: loads10 },
+  "table-loading-3.aml": { value: 0x11223344n, check: loads10 },
+  // The bogus Loads fail, and only they are skipped: what follows runs.
+  "table-loading-5.aml": { value: 1n },
+};
+
 for (const c of cases) {
   test(`uACPI: ${c.name} (${c.file})`, () => {
     const lines = [];
@@ -203,7 +241,13 @@ for (const c of cases) {
     } catch (e) {
       assert.fail(`\\MAIN failed: ${e.message}\n${why()}`);
     }
-    if (c.type === "int") {
+    const acpica = ACPICA_LOADS[c.file];
+    if (acpica !== undefined) {
+      assert.equal(ret.type, INTEGER);
+      const got = (BigInt(ret.v.hi) << 32n) | BigInt(ret.v.lo);
+      assert.equal(got, BigInt.asUintN(64, acpica.value), why());
+      acpica.check?.(aml);
+    } else if (c.type === "int") {
       assert.equal(typeName(ret.type), "Integer", `${describe(ret)}\n${why()}`);
       assert.equal(ret.type, INTEGER);
       const got = (BigInt(ret.v.hi) << 32n) | BigInt(ret.v.lo);

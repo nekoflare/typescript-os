@@ -21,6 +21,7 @@ import {
   int,
   local,
   loadedWith,
+  mockHost,
   method,
   name,
   op,
@@ -1003,6 +1004,41 @@ test("an operator's result stored to Index (), with Index's target and without",
   assert.deepEqual(value(through, { decls }), [1, 7, 3]);
 });
 
+test("a statement that fails while loading is skipped, and only it, as ACPICA does", () => {
+  // CreateDWordField (BUF0, 4, FLD0): past the end of a 2-byte buffer.
+  const bad = [0x8a, ...path("BUF0"), ...int(4), ...path("FLD0")];
+  const body = [
+    ...name("BUF0", buf([0, 0])),
+    ...device("DEV0", [...bad, ...name("BAR0", int(2))]),
+    ...iff(int(1), [...bad, ...name("BAR1", int(3))]),
+    ...name("BAR2", int(4)),
+  ];
+  const m = mockHost(true);
+  const aml = new Interpreter(m.host);
+  // The table loads: what failed was skipped.
+  assert.equal(aml.load(table("DSDT", 2, body)), true);
+  assert.equal(aml.loadErrors, 2, m.log.join("\n"));
+  assert.equal(aml.find("\\FLD0"), null);
+  assert.equal(aml.find("\\DEV0.FLD0"), null);
+  assert.equal(plain(evaluate(aml, "\\DEV0.BAR0")), 2n);
+  assert.equal(plain(evaluate(aml, "\\BAR1")), 3n);
+  assert.equal(plain(evaluate(aml, "\\BAR2")), 4n);
+});
+
+test("a load error where the statement's end can't be found skips the rest of its scope, and fails the load", () => {
+  // 0x02 is no opcode: where what it starts ends isn't known.
+  const body = [
+    ...device("DEV0", [0x02, ...name("BAR0", int(2))]),
+    ...name("BAR1", int(3)),
+  ];
+  const m = mockHost(true);
+  const aml = new Interpreter(m.host);
+  assert.equal(aml.load(table("DSDT", 2, body)), false);
+  assert.equal(aml.loadErrors, 1, m.log.join("\n"));
+  assert.equal(aml.find("\\DEV0.BAR0"), null);
+  assert.equal(plain(evaluate(aml, "\\BAR1")), 3n);
+});
+
 test("a table that loads itself stops where calls nested too deep would", () => {
   // An SSDT whose top level is Load (\TBL0): itself, each time.
   const self = tableBytes("SSDT", 2, [...Load, ...path("\\TBL0"), ...NONE]);
@@ -1016,7 +1052,7 @@ test("a table that loads itself stops where calls nested too deep would", () => 
     ]),
   ]);
   // The deepest fails; those above it go on (a load error skips only the
-  // rest of their tables), as the outermost does.
+  // statement it's in), as the outermost does.
   assert.notEqual(evaluate(m.aml, "\\MAIN"), null, m.log.join("\n"));
   assert.ok(
     m.log.some((l) => l.includes("tables loaded nested too deep")),

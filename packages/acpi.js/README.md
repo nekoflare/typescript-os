@@ -17,9 +17,10 @@ references followed to the end (a name holding one is an alias), fields
 never replaced, arguments passed as NT passes them, `\_OSI` answering as
 Windows does, `_REG` run as uACPI runs it, the I/O ports and PCI header
 registers NT keeps from AML kept from it, integers 32 bits wide when the
-DSDT is of revision 1. While a table loads, a name that's there already or
-missing skips only what declares or uses it, and a method that fails only
-its call.
+DSDT is of revision 1. While a table loads, a statement that fails (a name
+that's there already or missing, a method that fails, any other error) is
+skipped, and the rest of the table loads, as under ACPICA (uACPI gives
+up on the table).
 
 ## Use
 
@@ -95,8 +96,11 @@ reads are all ones. Handlers in `regionHandlers` replace all of that.
 - `new Interpreter(host)`: an empty namespace with `\_GPE`, `\_PR`, `\_SB`,
   `\_SI`, `\_TZ`, `\_GL`, `\_OS`, `\_REV` and `\_OSI`.
   - `load(table)`: runs a definition block's top level. Errors are counted
-    in `loadErrors`; one that isn't about a name skips the rest of the
-    scope it's in, and makes `load` return false.
+    in `loadErrors`, and skip only the statement they're in (in an `If`'s
+    or a `While`'s body too), as ACPICA's do. If where that statement
+    ends can't be found (its bytes are broken), the rest of the scope
+    it's in is skipped, and `load` returns false; else it's true, and so
+    is AML's `Load` of the table.
   - `installInterface(name)`, `uninstallInterface(name)`: what `\_OSI` says
     yes to. It knows the Windows versions (yes) and the features
     `"Module Device"`, `"Processor Device"`, `"3.0 Thermal Model"`,
@@ -309,8 +313,8 @@ a host does under it outside AML. A `Wait` on an event nothing signalled times
 out after its timeout (at once, for ever's).
 
 What a table asks for is bounded, so a broken or hostile one fails as
-AML does (an `AmlError`, which fails the method or skips what was
-loading) rather than taking the host's stack or memory: calls and
+AML does (an `AmlError`, which fails the method or skips the statement
+that was loading) rather than taking the host's stack or memory: calls and
 tables' loads nest at most 256 deep, a Buffer, a String or a table that
 `Load` reads has at most 16 MiB, and a Package as many elements; a While
 loop gives up after `loopTimeoutMs` (30 seconds unless it's set), and
@@ -318,7 +322,7 @@ loop gives up after `loopTimeoutMs` (30 seconds unless it's set), and
 (a deep recursion) isn't stopped. What nests in a table or is built by
 it (packages in packages, terms in terms) isn't bounded but by the
 host's stack: past it, the host's "Maximum call stack size exceeded"
-RangeError fails the method or skips what was loading, as an
+RangeError fails the method or skips the statement that was loading, as an
 `AmlError` would.
 
 ## Not supported
