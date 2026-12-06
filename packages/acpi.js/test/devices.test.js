@@ -29,6 +29,9 @@ import {
   removable,
   routingTable,
   setInterruptModel,
+  setCoolingPolicy,
+  COOLING_ACTIVE,
+  COOLING_PASSIVE,
   INTERRUPT_MODEL_APIC,
   setBrightness,
   setOutputSwitching,
@@ -154,6 +157,15 @@ function table() {
       ...name("_PSV", int(3632)),
       ...name("_AC0", int(3532)),
       ...name("_AC1", int(3332)),
+      // Fans for _AC0 only.
+      ...name("_AL0", pkgOf(path("\\PUBS"))),
+      ...name("_PSL", pkgOf(path("\\LNKA"), path("\\GPEB"))),
+      ...name("_TC1", int(2)),
+      ...name("_TC2", int(5)),
+      ...name("_TSP", int(50)),
+      ...name("_TZP", int(0)),
+      ...name("SCPM", int(9)),
+      ...method("_SCP", 1, store(arg(0), path("SCPM"))),
     ]),
   ]);
 }
@@ -235,7 +247,23 @@ test("thermalZone reads the temperatures in degrees Celsius", () => {
     hot: null,
     passive: 90,
     active: [80, 60],
+    activeDevices: [[aml.find("\\PUBS")], null],
+    criticalSleeping: null,
+    passiveDevices: [aml.find("\\LNKA"), aml.find("\\GPEB")],
+    tc1: 2,
+    tc2: 5,
+    passiveSamplingMs: 5000,
+    pollingMs: 0,
+    devices: null,
   });
+});
+
+test("setCoolingPolicy calls _SCP", () => {
+  const { aml } = table();
+  const zone = aml.find("\\TZ00");
+  assert.equal(setCoolingPolicy(aml, zone, COOLING_PASSIVE), true);
+  assert.equal(aml.find("\\TZ00.SCPM").obj.lo, 1);
+  assert.equal(setCoolingPolicy(aml, aml.find("\\PUBS"), COOLING_ACTIVE), null);
 });
 
 test("prepareForSleep and wakeFromSleep run _PTS, _SST and _WAK in order", () => {

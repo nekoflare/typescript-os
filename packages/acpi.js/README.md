@@ -239,7 +239,12 @@ cold?)` runs `_PSx` and keeps the power resources `_PRx` lists on while
 - `powerSourceOnline(aml, node)`: an AC adapter's `_PSR`;
   `lidOpen(aml, node)`: a lid's `_LID`.
 - `thermalZone(aml, node)`: a thermal zone's temperature and trip points
-  (`_CRT`, `_HOT`, `_PSV`, `_ACx`), in degrees Celsius.
+  (`_CRT`, `_CR3`, `_HOT`, `_PSV`, `_ACx`), in degrees Celsius, and what
+  cooling it takes: the fans of each active level (`_ALx`), the devices
+  passive cooling slows (`_PSL`) and its constants (`_TC1`, `_TC2`,
+  `_TSP`), how often to poll it (`_TZP`) and its devices (`_TZD`).
+  `setCoolingPolicy(aml, zone, COOLING_ACTIVE or COOLING_PASSIVE)` calls
+  its `_SCP`.
 - `deviceData(aml, node)`: a device's `_DSD`: its device properties by
   name (numbers, strings, bytes, the nodes references are to, arrays of
   them) and its data nodes (the hierarchical data extension's), read the

@@ -314,7 +314,37 @@ export type ThermalZone = {
   passive: number | null;
   /** _AC0, _AC1, ...: each active cooling level (fans) starts at its, hottest first. */
   active: number[];
+  /** _AL0, _AL1, ...: the devices (fans) each active level turns on, as `active`; null for a level without its _ALx. */
+  activeDevices: (Node[] | null)[];
+  /** _CR3: the system wakes from S3 to shut down at it. */
+  criticalSleeping: number | null;
+  /** _PSL: the processors (and other devices) passive cooling slows. */
+  passiveDevices: Node[] | null;
+  /** _TC1 and _TC2: passive cooling's constants, as ACPI 6.5's 11.1.5.1 has them. */
+  tc1: number | null;
+  tc2: number | null;
+  /** _TSP: how often passive cooling looks at the temperature (ms). */
+  passiveSamplingMs: number | null;
+  /** _TZP: how often to poll the temperature (ms); 0: it notifies, no polling. */
+  pollingMs: number | null;
+  /** _TZD: the devices whose temperature it is. */
+  devices: Node[] | null;
 };
+
+/**
+ * The nodes a package `node`'s `name` gives refers to (each once, those
+ * that aren't left out), or null if it has none, or it isn't a package.
+ */
+function nodeList(aml: Interpreter, node: Node, name: string): Node[] | null {
+  const v = child(aml, node, name);
+  if (v === null || v.type !== PACKAGE) return null;
+  const out: Node[] = [];
+  for (const e of v.items) {
+    const n = nodeOf(aml, e, node);
+    if (n !== null && out.indexOf(n) < 0) out.push(n);
+  }
+  return out;
+}
 
 /** Tenths of a kelvin, as a thermal zone gives them, in degrees Celsius. */
 function celsius(o: Obj | null): number | null {
@@ -325,19 +355,53 @@ function celsius(o: Obj | null): number | null {
 /** A thermal zone's temperature and trip points, each evaluated. */
 export function thermalZone(aml: Interpreter, zone: Node): ThermalZone {
   const active: number[] = [];
+  const activeDevices: (Node[] | null)[] = [];
   for (let i = 0; i < 10; i++) {
     if (zone.child(`_AC${i}`) === undefined) break;
     const t = celsius(child(aml, zone, `_AC${i}`));
     if (t === null) break;
     active.push(t);
+    activeDevices.push(nodeList(aml, zone, `_AL${i}`));
   }
+  // Tenths of a second, in milliseconds.
+  const ms = (name: string): number | null => {
+    const n = intOf(child(aml, zone, name));
+    return n === null ? null : n * 100;
+  };
   return {
     temperature: celsius(child(aml, zone, "_TMP")),
     critical: celsius(child(aml, zone, "_CRT")),
     hot: celsius(child(aml, zone, "_HOT")),
     passive: celsius(child(aml, zone, "_PSV")),
     active,
+    activeDevices,
+    criticalSleeping: celsius(child(aml, zone, "_CR3")),
+    passiveDevices: nodeList(aml, zone, "_PSL"),
+    tc1: intOf(child(aml, zone, "_TC1")),
+    tc2: intOf(child(aml, zone, "_TC2")),
+    passiveSamplingMs: ms("_TSP"),
+    pollingMs: ms("_TZP"),
+    devices: nodeList(aml, zone, "_TZD"),
   };
+}
+
+export const COOLING_ACTIVE = 0;
+export const COOLING_PASSIVE = 1;
+
+/**
+ * Tells a thermal zone which cooling the OS prefers (_SCP: COOLING_ACTIVE,
+ * fans first, or COOLING_PASSIVE, slowing first), as Linux's thermal
+ * driver does; its trip points may change. True if _SCP ran, false if it
+ * failed, null if the zone has none.
+ */
+export function setCoolingPolicy(
+  aml: Interpreter,
+  zone: Node,
+  mode: number,
+): boolean | null {
+  const m = zone.child("_SCP");
+  if (m === undefined) return null;
+  return evaluateNode(aml, m, [integer(mode)]) !== null;
 }
 
 /**
@@ -1020,14 +1084,7 @@ export function physicalLocation(
 
 /** The devices `device` depends on (_DEP): what's to be probed first. Null if it has none, or it failed; names of nothing are left out. */
 export function dependencies(aml: Interpreter, device: Node): Node[] | null {
-  const v = child(aml, device, "_DEP");
-  if (v === null || v.type !== PACKAGE) return null;
-  const out: Node[] = [];
-  for (const e of v.items) {
-    const n = nodeOf(aml, e, device);
-    if (n !== null && out.indexOf(n) < 0) out.push(n);
-  }
-  return out;
+  return nodeList(aml, device, "_DEP");
 }
 
 /** A device's description (_STR: UTF-16LE to its first 0), or null if it has none, or it failed. */
