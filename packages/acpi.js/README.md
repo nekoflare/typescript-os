@@ -428,10 +428,10 @@ node)`: Intel's DPTF tables (`_TRT`: which devices heat which zones;
   What the table declares comes before what `aml` has, as the table was
   compiled against it. A Buffer that's a resource template is a
   `ResourceTemplate` of its macros (`IO`, `Interrupt`, `GpioInt`,
-  `I2cSerialBusV2`, ...), and a field's `Connection` its macro, where
-  iasl compiles them to the same bytes; pin and clock descriptors and
-  CSI-2 buses stay Buffers. What can't be parsed is a comment of its
-  bytes.
+  `I2cSerialBusV2`, `PinFunction`, `PinGroupConfig`, `ClockInput`,
+  `Csi2Bus`, ...), and a field's `Connection` its macro, where
+  iasl compiles them to the same bytes. What can't be parsed is a comment
+  of its bytes.
   Of the DSDTs and SSDTs of every seventh machine of the corpus (1297
   tables), compiled again by iasl (`-oa`), 873 give their bytes back and
   383 more the same ASL; 11 differ where iasl writes an External without

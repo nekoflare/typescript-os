@@ -1,6 +1,7 @@
 // Resource templates for the disassembler: a Buffer that's a list of
 // resource descriptors, written as ASL's ResourceTemplate and its macros
-// (IO, Interrupt, I2cSerialBusV2, ...) in ACPICA's disassembler's words.
+// (IO, Interrupt, I2cSerialBusV2, PinFunction, ClockInput, ...) in
+// ACPICA's disassembler's words.
 // Each descriptor is decoded, then encoded again as iasl encodes its
 // macro; a template is written as one only if every descriptor comes back
 // byte for byte (reserved bits clear, lengths and offsets where iasl puts
@@ -92,6 +93,8 @@ const PT = [
   "ParityTypeMark",
   "ParityTypeSpace",
 ];
+const CLOCK_MODE = ["Fixed", "Variable"];
+const CLOCK_SCALE = ["Hz", "KHz", "MHz"];
 /** Register's address spaces, as ASL names them. */
 const SPACE: Record<number, string> = {
   0x00: "SystemMemory",
@@ -147,11 +150,16 @@ const h16 = (b: Uint8Array, o: number): string =>
     .padStart(8, "0") +
   u32(b, o).toString(16).toUpperCase().padStart(8, "0");
 
-/** A NUL-terminated string at `o`, before `end`; null if there's no NUL there. */
+/**
+ * A NUL-terminated string at `o`, before `end`; null if there's no NUL
+ * there, or it has a byte past ASCII, which no ASL string literal makes
+ * (iasl takes no escape of one).
+ */
 function cstr(b: Uint8Array, o: number, end: number): string | null {
   let s = "";
   for (let i = o; i < end; i++) {
     if (b[i] === 0) return s;
+    if (b[i] > 0x7f) return null;
     s += String.fromCharCode(b[i]);
   }
   return null;
@@ -188,6 +196,18 @@ function optionalSource(
     bytes: new Out().u8(index).str(s).b,
   };
 }
+
+/**
+ * GpioInt's, GpioIo's and PinFunction's pull configuration: a keyword, or
+ * a constant of 0x80 to 0xFF (iasl's PinConfigByte); null for the
+ * reserved values between, which no ASL makes.
+ */
+const pull = (config: number): string | null =>
+  config <= 3 ? PPC[config] : config >= 0x80 ? h2(config) : null;
+
+/** PinConfig's and PinGroupConfig's type: 0x00 to 0x0D, or 0x80 to 0xFF, as iasl takes them; null otherwise. */
+const configType = (type: number): string | null =>
+  type <= 0x0d || type >= 0x80 ? h2(type) : null;
 
 /** A macro's line: its name and arguments (empty ones too). */
 const macro = (name: string, args: string[]): string =>
@@ -444,7 +464,8 @@ function gpio(b: Uint8Array, o: number, len: number): Decoded | null {
   const vendor = b.subarray(o + vendorOffset, o + vendorOffset + vendorLength);
   const consumer = flags & 1;
   const shr = (intFlags >> 3) & 3;
-  const ppc = pinConfig <= 3 ? PPC[pinConfig] : h2(pinConfig);
+  const ppc = pull(pinConfig);
+  if (ppc === null) return null;
   let head: string[];
   let encodedInt: number;
   if (type === 0) {
@@ -492,7 +513,278 @@ function gpio(b: Uint8Array, o: number, len: number): Decoded | null {
   };
 }
 
-/** I2C, SPI and UART buses, V1 or V2. */
+/**
+ * The pieces after a pin descriptor's fixed fields, each at the offset
+ * the descriptor gives (from its start), in iasl's order and each right
+ * after the last: a pin list (`pins` at `pinsAt`), strings (each with its
+ * NUL; the first at `stringsAt`), then the vendor data to the end. Null
+ * if they aren't laid out so, or a string is empty.
+ */
+function pinParts(
+  b: Uint8Array,
+  o: number,
+  end: number,
+  stringsAt: number[],
+  vendorAt: number,
+  vendorLength: number,
+  pinsAt: number | null,
+): { pins: number[]; strings: string[]; vendor: Uint8Array } | null {
+  const pins: number[] = [];
+  if (pinsAt !== null) {
+    if (stringsAt[0] < pinsAt || (stringsAt[0] - pinsAt) & 1) return null;
+    for (let p = pinsAt; p < stringsAt[0]; p += 2) pins.push(u16(b, o + p));
+    if (pins.length === 0) return null;
+  }
+  const strings: string[] = [];
+  for (let i = 0; i < stringsAt.length; i++) {
+    const next = i + 1 < stringsAt.length ? stringsAt[i + 1] : vendorAt;
+    const str = cstr(b, o + stringsAt[i], o + next);
+    if (str === null || str === "" || stringsAt[i] + str.length + 1 !== next)
+      return null;
+    strings.push(str);
+  }
+  if (o + vendorAt + vendorLength !== end) return null;
+  return { pins, strings, vendor: b.subarray(o + vendorAt, end) };
+}
+
+/** PinFunction, PinConfig, PinGroup, PinGroupFunction and PinGroupConfig. */
+function pin(
+  tag: number,
+  b: Uint8Array,
+  o: number,
+  len: number,
+): Decoded | null {
+  const d = o + 3;
+  const end = o + 3 + len;
+  if (len < 11 || b[d] !== 1) return null;
+  const flags = u16(b, d + 1);
+  const shared = flags & 1;
+  const consumer = (flags >> 1) & 1;
+  const pins = (p: number[]) => `{${p.map((x) => h4(x)).join(", ")}}`;
+  const out = new Out().u8(tag).u16(0).u8(1);
+  switch (tag) {
+    case 0x8d: {
+      // PinFunction: its flags have the sharing alone.
+      if (len < 15) return null;
+      const config = b[d + 3];
+      const fn = u16(b, d + 4);
+      const index = b[d + 8];
+      const p = pinParts(
+        b,
+        o,
+        end,
+        [u16(b, d + 9)],
+        u16(b, d + 11),
+        u16(b, d + 13),
+        u16(b, d + 6),
+      );
+      const ppc = pull(config);
+      if (p === null || ppc === null || u16(b, d + 6) !== 18) return null;
+      const [source] = p.strings;
+      out.u16(shared).u8(config).u16(fn).u16(18).u8(index);
+      const at = 18 + p.pins.length * 2;
+      out
+        .u16(at)
+        .u16(at + source.length + 1)
+        .u16(p.vendor.length);
+      for (const x of p.pins) out.u16(x);
+      out.str(source).bytes(p.vendor);
+      return {
+        lines: [
+          macro("PinFunction", [
+            SHR[shared],
+            ppc,
+            h4(fn),
+            quote(source),
+            h2(index),
+            CONSUME[1],
+            "",
+            rawData(p.vendor),
+          ]),
+          pins(p.pins),
+        ],
+        bytes: sized(out.b),
+      };
+    }
+    case 0x8f: {
+      // PinConfig
+      if (len < 17) return null;
+      const type = b[d + 3];
+      const value = u32(b, d + 4);
+      const index = b[d + 10];
+      const p = pinParts(
+        b,
+        o,
+        end,
+        [u16(b, d + 11)],
+        u16(b, d + 13),
+        u16(b, d + 15),
+        u16(b, d + 8),
+      );
+      const typeText = configType(type);
+      if (p === null || typeText === null || u16(b, d + 8) !== 20) return null;
+      const [source] = p.strings;
+      out
+        .u16(shared | (consumer << 1))
+        .u8(type)
+        .u32(value)
+        .u16(20)
+        .u8(index);
+      const at = 20 + p.pins.length * 2;
+      out
+        .u16(at)
+        .u16(at + source.length + 1)
+        .u16(p.vendor.length);
+      for (const x of p.pins) out.u16(x);
+      out.str(source).bytes(p.vendor);
+      return {
+        lines: [
+          macro("PinConfig", [
+            SHR[shared],
+            typeText,
+            h8(value),
+            quote(source),
+            h2(index),
+            CONSUME[consumer],
+            "",
+            rawData(p.vendor),
+          ]),
+          pins(p.pins),
+        ],
+        bytes: sized(out.b),
+      };
+    }
+    case 0x90: {
+      // PinGroup: its flags have whether it's consumed alone.
+      const p = pinParts(
+        b,
+        o,
+        end,
+        [u16(b, d + 5)],
+        u16(b, d + 7),
+        u16(b, d + 9),
+        u16(b, d + 3),
+      );
+      if (p === null || u16(b, d + 3) !== 14) return null;
+      const [label] = p.strings;
+      const at = 14 + p.pins.length * 2;
+      out
+        .u16(flags & 1)
+        .u16(14)
+        .u16(at)
+        .u16(at + label.length + 1)
+        .u16(p.vendor.length);
+      for (const x of p.pins) out.u16(x);
+      out.str(label).bytes(p.vendor);
+      return {
+        lines: [
+          macro("PinGroup", [
+            quote(label),
+            CONSUME[flags & 1],
+            "",
+            rawData(p.vendor),
+          ]),
+          pins(p.pins),
+        ],
+        bytes: sized(out.b),
+      };
+    }
+    case 0x91:
+    case 0x92: {
+      // PinGroupFunction, PinGroupConfig: a source, then its group's label.
+      const config = tag === 0x92;
+      const at = config ? d + 9 : d + 6;
+      if (len < (config ? 17 : 14)) return null;
+      const index = b[at - 1];
+      const head = config ? 20 : 17;
+      const p = pinParts(
+        b,
+        o,
+        end,
+        [u16(b, at), u16(b, at + 2)],
+        u16(b, at + 4),
+        u16(b, at + 6),
+        null,
+      );
+      if (p === null || u16(b, at) !== head) return null;
+      const [source, label] = p.strings;
+      out.u16(shared | (consumer << 1));
+      let args: string[];
+      if (config) {
+        const type = b[d + 3];
+        const value = u32(b, d + 4);
+        const typeText = configType(type);
+        if (typeText === null) return null;
+        out.u8(type).u32(value);
+        args = [SHR[shared], typeText, h8(value)];
+      } else {
+        const fn = u16(b, d + 3);
+        out.u16(fn);
+        args = [SHR[shared], h4(fn)];
+      }
+      const labelAt = head + source.length + 1;
+      out
+        .u8(index)
+        .u16(head)
+        .u16(labelAt)
+        .u16(labelAt + label.length + 1)
+        .u16(p.vendor.length);
+      out.str(source).str(label).bytes(p.vendor);
+      return {
+        lines: [
+          macro(config ? "PinGroupConfig" : "PinGroupFunction", [
+            ...args,
+            quote(source),
+            h2(index),
+            quote(label),
+            CONSUME[consumer],
+            "",
+            rawData(p.vendor),
+          ]),
+        ],
+        bytes: sized(out.b),
+      };
+    }
+  }
+  return null;
+}
+
+/** ClockInput: its source index is there whether or not its source is. */
+function clockInput(b: Uint8Array, o: number, len: number): Decoded | null {
+  const d = o + 3;
+  if (len < 10 || b[d] !== 1) return null;
+  const flags = u16(b, d + 1);
+  const mode = flags & 1;
+  const scale = (flags >> 1) & 3;
+  if (scale >= CLOCK_SCALE.length) return null;
+  const divisor = u16(b, d + 3);
+  const numerator = u32(b, d + 5);
+  const index = b[d + 9];
+  let source: string | null = null;
+  if (len > 10) {
+    source = cstr(b, d + 10, d + len);
+    if (source === null || source === "" || 10 + source.length + 1 !== len)
+      return null;
+  } else if (index !== 0) return null;
+  const out = new Out()
+    .u8(0x93)
+    .u16(0)
+    .u8(1)
+    .u16(mode | (scale << 1));
+  out.u16(divisor).u32(numerator).u8(index);
+  if (source !== null) out.str(source);
+  const args = [
+    h8(numerator),
+    h4(divisor),
+    CLOCK_SCALE[scale],
+    CLOCK_MODE[mode],
+  ];
+  if (source === null) args.push("");
+  else args.push(quote(source), h2(index));
+  return { lines: [macro("ClockInput", args)], bytes: sized(out.b) };
+}
+
+/** I2C, SPI and UART buses, V1 or V2, and CSI-2's. */
 function serialBus(b: Uint8Array, o: number, len: number): Decoded | null {
   const d = o + 3;
   if (len < 9) return null;
@@ -503,7 +795,7 @@ function serialBus(b: Uint8Array, o: number, len: number): Decoded | null {
   const specific = u16(b, d + 4);
   const typeRevision = b[d + 6];
   const dataLength = u16(b, d + 7);
-  const minData = { 1: 6, 2: 9, 3: 10 }[type];
+  const minData = { 1: 6, 2: 9, 3: 10, 4: 0 }[type];
   if (
     minData === undefined ||
     (revision !== 1 && revision !== 2) ||
@@ -517,6 +809,8 @@ function serialBus(b: Uint8Array, o: number, len: number): Decoded | null {
   const consumer = (flags >> 1) & 1;
   const shared = (flags >> 2) & 1;
   if (!v2 && shared) return null;
+  // CSI-2's has no V2.
+  if (type === 4 && v2) return null;
   const t = o + 12;
   const vendor = b.subarray(t + minData, t + dataLength);
   const source = cstr(b, o + 12 + dataLength, o + 3 + len);
@@ -563,6 +857,13 @@ function serialBus(b: Uint8Array, o: number, len: number): Decoded | null {
     encodedFlags |= slave;
     encodedSpecific = wm | (dp << 1);
     typeData.u32(speed).u8(bits).u8(phase).u8(polarity).u16(select);
+  } else if (type === 4) {
+    const phy = specific & 3;
+    const port = (specific >> 2) & 0x3f;
+    name = "Csi2Bus";
+    head = [SM[slave], h2(phy), h2(port)];
+    encodedFlags |= slave;
+    encodedSpecific = phy | (port << 2);
   } else {
     const baud = u32(b, t);
     const rx = u16(b, t + 4);
@@ -724,6 +1025,14 @@ function large(
       return gpio(b, o, len);
     case 0x8e:
       return serialBus(b, o, len);
+    case 0x8d:
+    case 0x8f:
+    case 0x90:
+    case 0x91:
+    case 0x92:
+      return pin(tag, b, o, len);
+    case 0x93:
+      return clockInput(b, o, len);
   }
   return null;
 }
