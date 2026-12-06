@@ -345,8 +345,19 @@ device)` calls its `_DIS`.
   numbers, exact below 2^53; 64-bit registers' images and masks are
   their halves.
 - `describe(obj)`: an object for logs.
+- `walk(node, visit)`: visits a node and everything under it, parents
+  first (`visit` returning false skips a node's children).
+- `typeName(type)` and `spaceName(space)`: a type's name (`"Integer"`)
+  and an address space's (`"SystemMemory"`), for messages.
+- `copy(obj)`: a copy that shares nothing mutable with it (a Package's
+  elements copied too); `namedRef(node)`: a reference to a name, as
+  `RefOf` makes one.
 - Objects (`Integer`, `Str`, `Buffer`, `Package`, `Ref`, `Method`, `Region`, ...)
   and their type numbers (`INTEGER`, `STRING`, ..., as `ObjectType` returns them).
+  Constants come in families named by their prefix: address spaces
+  (`SPACE_*`), fields' access and update rules (`ACCESS_*`, `UPDATE_*`,
+  `FIELD_*`), references' kinds (`REF_*`), serial lines (`UART_*`) and
+  the Time and Alarm device's capabilities (`TAD_*`).
   Integers are `U64`s: `u64(n)` makes one, `u64ToNumber(v)` reads one, and
   `integer(n)` is an `Integer` to pass as an argument.
 
