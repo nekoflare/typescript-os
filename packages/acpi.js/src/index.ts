@@ -172,6 +172,7 @@ export {
   dock,
   eject,
   ejectDependents,
+  ejectionList,
   idleDependencies,
   idleStates,
   lowPowerIdle,

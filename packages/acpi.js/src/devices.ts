@@ -2013,6 +2013,14 @@ export function eject(aml: Interpreter, device: Node): EjectResult {
     : "ejected";
 }
 
+/**
+ * The devices ejected with `device` (_EDL), as it lists them: null if it
+ * has no _EDL, or it failed. References that name nothing are left out.
+ */
+export function ejectionList(aml: Interpreter, device: Node): Node[] | null {
+  return nodeList(aml, device, "_EDL");
+}
+
 /** The devices whose _EJD names `device`: they go when it's ejected. */
 export function ejectDependents(aml: Interpreter, device: Node): Node[] {
   const out: Node[] = [];

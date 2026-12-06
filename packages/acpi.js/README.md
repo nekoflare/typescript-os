@@ -263,7 +263,8 @@ commit?, defer?)` calls its `_DSS`.
 - `removable(aml, node)` (`_RMV`, or an `_EJ0`); `eject(aml, node)` as
   Linux does it (`_LCK (0)`, `_EJ0 (1)`, then whether `_STA` says it's
   gone); `ejectDependents(aml, node)` (the devices whose `_EJD` names
-  it); `ost(aml, node, source, status, info?)` (`_OST`, how a notify was
+  it); `ejectionList(aml, node)` (the devices its `_EDL` says are
+  ejected with it); `ost(aml, node, source, status, info?)` (`_OST`, how a notify was
   handled); `dock(aml, node, docked)` (`_DCK`).
 - `powerSourceOnline(aml, node)`: an AC adapter's `_PSR`;
   `lidOpen(aml, node)`: a lid's `_LID`.

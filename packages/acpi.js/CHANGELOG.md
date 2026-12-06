@@ -97,7 +97,7 @@
   `description`, `descriptions` (`_MLS`), `dosName` (`_DDN`), `proximity` (`_PXM`), `hardwareRevision` (`_HRV`), `subsystemId`
   (`_SUB`), `disableDevice` (`_DIS`), `ataTaskFiles` (`_GTF`), `setDriveData` (`_SDD`), `ideTiming` and `setIdeTiming` (`_GTM`, `_STM`), `processorsToIdle` (`_PUR`), `resetDevice` and `resetPowerResource` (`_RST`, `_PRR`),
   `slotNumber`, removal (`removable`, `eject`,
-  `ejectDependents`, `ost`, `dock`), `deviceData` (`_DSD`), `dsm` and
+  `ejectDependents`, `ejectionList` (`_EDL`), `ost`, `dock`), `deviceData` (`_DSD`), `dsm` and
   `dsmSupported`, `osc`, `processorCapabilities` (`_PDC`), `uuid` and `uuidText`.
 - `setInterruptModel` (`\_PIC`), and `INTERRUPT_MODEL_PIC`, `_APIC` and
   `_SAPIC`.

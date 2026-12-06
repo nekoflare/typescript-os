@@ -18,6 +18,7 @@ import {
   dock,
   eject,
   ejectDependents,
+  ejectionList,
   idleDependencies,
   idleStates,
   lowPowerIdle,
@@ -812,7 +813,7 @@ test("_UPC, _PLD (in a Package, alone, or as Integers), _DEP, _STR, _SUN", () =>
   assert.equal(description(aml, aml.find("\\PRT2")), null);
 });
 
-test("removable, eject (_LCK, _EJ0, _STA), _EJD's dependents, _OST, _DCK", () => {
+test("removable, eject (_LCK, _EJ0, _STA), _EJD's dependents, _EDL, _OST, _DCK", () => {
   const ADD = 0x72;
   const MULTIPLY = 0x77;
   // LOG = LOG * 16 + code.
@@ -840,7 +841,11 @@ test("removable, eject (_LCK, _EJ0, _STA), _EJD's dependents, _OST, _DCK", () =>
     ]),
     ...device("FIXD", [...name("_RMV", int(0))]),
     ...device("DEP0", [...name("_EJD", str("\\BAY0"))]),
-    ...device("DOCK", [...method("_DCK", 1, ret(arg(0)))]),
+    ...device("DOCK", [
+      ...method("_DCK", 1, ret(arg(0))),
+      // \NONE names nothing: left out.
+      ...name("_EDL", pkgOf(path("\\BAY0"), path("\\NONE"), path("DEP0"))),
+    ]),
   ]);
   const v = () => u64ToNumber(aml.find("\\LOG_").obj);
   const bay = aml.find("\\BAY0");
@@ -848,6 +853,11 @@ test("removable, eject (_LCK, _EJ0, _STA), _EJD's dependents, _OST, _DCK", () =>
   assert.equal(removable(aml, aml.find("\\FIXD")), false);
   assert.equal(removable(aml, aml.find("\\DOCK")), null);
   assert.deepEqual(ejectDependents(aml, bay), [aml.find("\\DEP0")]);
+  assert.deepEqual(ejectionList(aml, aml.find("\\DOCK")), [
+    bay,
+    aml.find("\\DEP0"),
+  ]);
+  assert.equal(ejectionList(aml, bay), null);
   assert.equal(eject(aml, bay), "ejected");
   assert.equal(v(), 0x13);
   assert.equal(eject(aml, aml.find("\\STUK")), "incomplete");
