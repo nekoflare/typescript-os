@@ -102,7 +102,8 @@
   `wmiEnableEvent` and `wmiEventData`.
 - The Time and Alarm device: `tadCapabilities`, `tadTime` and
   `setTadTime`, its timers' values, policies and wake status.
-- Devices and events: `DevicePower` (D-states and shared power
+- Devices and events: `DevicePower` (D-states, the state a device is
+  in, from its resources and `_PSC`, and shared power
   resources), `prepareForSleep` and `wakeFromSleep`, `gpeMethods`,
   `wakeDevices` and `setWake`, GED (`gedInterrupts`, `gedEvent`) and
   GPIO event pins (`gpioEvents`, `gpioEvent`), `EmbeddedController`,

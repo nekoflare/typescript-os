@@ -472,6 +472,40 @@ export class DevicePower {
   }
 
   /**
+   * The state `device` is in, as the firmware says, whoever put it there
+   * (Linux's acpi_device_get_power): 0-3, or 4 for D3cold. If it has power
+   * resources (a _PR0), it's the shallowest state whose resources (a
+   * _PRx that lists some) are all on, D3cold if none's are (D3hot
+   * without a _PR3); then its _PSC, where it says
+   * a deeper one (resources other devices share can be on though it's
+   * off). Null if it has neither, or they failed.
+   */
+  current(device: Node): number | null {
+    let d: number | null = null;
+    if (device.child("_PR0") !== undefined) {
+      // None's on: D3cold if it has a _PR3 (it can be), else D3hot.
+      d = device.child("_PR3") !== undefined ? 4 : 3;
+      for (let i = 0; i <= 3; i++) {
+        const rs = this.resources(device, i);
+        if (rs.length === 0) continue;
+        let on = true;
+        for (const r of rs) {
+          const sta = intOf(child(this.aml, r, "_STA"));
+          if (sta === null) return null;
+          if ((sta & 1) === 0) on = false;
+        }
+        if (on) {
+          d = i;
+          break;
+        }
+      }
+    }
+    const psc = intOf(child(this.aml, device, "_PSC"));
+    if (psc !== null && psc <= 3 && (d === null || psc > d)) d = psc;
+    return d;
+  }
+
+  /**
    * Puts `device` in state `d` (0-3): false if a method failed (it's
    * logged), which stops it there.
    */

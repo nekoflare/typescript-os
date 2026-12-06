@@ -210,6 +210,9 @@ cold?)` runs `_PSx` and keeps the power resources `_PRx` lists on while
   any device needs them, in Linux's order (resources on before `_PS0`;
   `_PS1`-`_PS3` before those only the old state needed go off); D3 is
   D3hot unless `cold`.
+  `current(node)` is the state the firmware says it's in, however it
+  got there (4 for D3cold), as Linux reads it: from which of its power
+  resources are on, then `_PSC`.
 - `performance(aml, cpu)`: a processor's performance states (`_PSS`),
   the fastest it may use now (`_PPC`) and its control and status
   registers (`_PCT`); `idleStates(aml, cpu)`: its C-states (`_CST`), each

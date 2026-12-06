@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   DevicePower,
+  integer,
   REFERENCE,
   batteryInfo,
   batteryStatus,
@@ -982,4 +983,51 @@ test("ideTiming reads _GTM; setIdeTiming calls _STM", () => {
   );
   // A store into a Buffer keeps its size: the first two bytes.
   assert.deepEqual([...aml.find("\\IDE0.ID1B").obj.data], [0x40, 0]);
+});
+
+test("DevicePower.current: from its power resources, then _PSC", () => {
+  // PowerResource (n) { _STA: the value of `stat` }
+  const pr = (n, stat) => [
+    0x5b,
+    0x84,
+    ...pkg([...path(n), 0, 0, 0, ...method("_STA", 0, ret(path(stat)))]),
+  ];
+  const { aml } = loadedWith([
+    ...name("STA0", int(0)),
+    ...name("STA3", int(1)),
+    ...pr("PRD0", "\\STA0"),
+    ...pr("PRD3", "\\STA3"),
+    ...name("PSCV", int(0)),
+    ...device("DEVA", [
+      ...name("_PR0", pkgOf(path("\\PRD0"), path("\\PRD3"))),
+      ...name("_PR3", pkgOf(path("\\PRD3"))),
+      ...method("_PSC", 0, ret(path("\\PSCV"))),
+    ]),
+    ...device("DEVB", [...name("_PR0", pkgOf(path("\\PRD0")))]),
+    ...device("DEVC", [...name("_PSC", int(2))]),
+    ...device("DEVD", []),
+  ]);
+  const p = new DevicePower(aml);
+  const set = (n, v) => {
+    aml.find("\\" + n).obj = integer(v);
+  };
+  const a = aml.find("\\DEVA");
+  const b = aml.find("\\DEVB");
+  // PRD0 is off, PRD3 on: D3hot, which _PSC (0) doesn't make shallower.
+  assert.equal(p.current(a), 3);
+  set("STA0", 1);
+  assert.equal(p.current(a), 0);
+  assert.equal(p.current(b), 0);
+  // _PSC says it's deeper than its (shared) resources are.
+  set("PSCV", 1);
+  assert.equal(p.current(a), 1);
+  // Everything off: D3cold, as it has a _PR3; without one, D3hot.
+  set("STA0", 0);
+  set("STA3", 0);
+  set("PSCV", 0);
+  assert.equal(p.current(a), 4);
+  assert.equal(p.current(b), 3);
+  // _PSC alone; nothing.
+  assert.equal(p.current(aml.find("\\DEVC")), 2);
+  assert.equal(p.current(aml.find("\\DEVD")), null);
 });
