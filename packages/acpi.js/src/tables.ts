@@ -3645,3 +3645,35 @@ export function parseCsrt(table: Uint8Array): CsrtGroup[] {
   }
   return out;
 }
+
+/** The WPBT (Windows Platform Binary Table): a binary the firmware leaves in memory for Windows to run. */
+export type Wpbt = {
+  /** The binary's size and physical address. */
+  handoffSize: number;
+  handoffAddress: number;
+  /** 1: a PE image, as the table's specification has it. */
+  layout: number;
+  /** 1: a native application. */
+  type: number;
+  /** Its command line (UTF-16 in the table), "" if there's none. */
+  arguments: string;
+};
+
+/** A WPBT's bytes, read with ACPICA's layout; the arguments stop at the table's end or a NUL. */
+export function parseWpbt(table: Uint8Array): Wpbt {
+  const t = body(table);
+  const n = t.u16(50);
+  let args = "";
+  for (let p = 52; p + 2 <= Math.min(t.length, 52 + n); p += 2) {
+    const c = t.u16(p);
+    if (c === 0) break;
+    args += String.fromCharCode(c);
+  }
+  return {
+    handoffSize: t.u32(36),
+    handoffAddress: t.u64(40),
+    layout: t.u8(48),
+    type: t.u8(49),
+    arguments: args,
+  };
+}

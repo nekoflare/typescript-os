@@ -32,6 +32,7 @@ import {
   parseCrat,
   parsePhat,
   parseCsrt,
+  parseWpbt,
   parseMcfg,
   parsePcct,
   parsePptt,
@@ -2660,4 +2661,30 @@ test("parseCsrt reads groups, a DMA controller's shared info and descriptors", (
   const bad = group(dma, [descriptor(3, 1, "SPI ")]);
   bad[24 + 28] = 40; // its length
   assert.deepEqual(parseCsrt(table("CSRT", 0, bad))[0].descriptors, []);
+});
+
+test("parseWpbt reads the handoff and its arguments as long as they say", () => {
+  const head = [...le(0xc953f0, 4), ...le(0x749ac036, 8), 1, 1];
+  const utf16 = (x) => [...x].flatMap((c) => [c.charCodeAt(0), 0]);
+  assert.deepEqual(
+    parseWpbt(table("WPBT", 1, [...head, ...le(8, 2), ...utf16("-q\0x")])),
+    {
+      handoffSize: 0xc953f0,
+      handoffAddress: 0x749ac036,
+      layout: 1,
+      type: 1,
+      arguments: "-q",
+    },
+  );
+  // Bytes after the length it gives aren't its arguments.
+  assert.equal(
+    parseWpbt(table("WPBT", 1, [...head, ...le(0, 2), ...utf16("junk")]))
+      .arguments,
+    "",
+  );
+  assert.equal(
+    parseWpbt(table("WPBT", 1, [...head, ...le(4, 2), ...utf16("1"), 0, 0]))
+      .arguments,
+    "1",
+  );
 });
