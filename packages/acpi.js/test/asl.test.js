@@ -34,6 +34,9 @@ const ADD = 0x72;
 const LEQUAL = 0x93;
 const LNOT = 0x92;
 
+/** A string's bytes and its NUL. */
+const cstr = (s) => [...Array.from(s, (c) => c.charCodeAt(0)), 0];
+
 /** The block's lines inside DefinitionBlock's braces, trimmed. */
 const body = (asl) =>
   asl
@@ -202,6 +205,77 @@ test("iasl's If (Zero) of Externals is left for iasl to make again", () => {
   );
   assert.equal(lines[0], "External (\\EXT1, MethodObj)    // 1 Arguments");
   assert.equal(lines[1], "If (Zero)");
+});
+
+test("a Buffer that's a resource template is written as one, if iasl would compile it to the same bytes", () => {
+  // iasl's bytes for an I2cSerialBusV2, a GpioInt, an Interrupt and a QWordMemory.
+  // prettier-ignore
+  const template = [
+    0x8e, 0x19, 0x00, 0x02, 0x00, 0x01, 0x02, 0x00, 0x00, 0x01, 0x06, 0x00,
+    0x80, 0x1a, 0x06, 0x00, 0x15, 0x00, ...cstr("\\_SB.I2C1"),
+    0x8c, 0x20, 0x00, 0x01, 0x00, 0x01, 0x00, 0x12, 0x00, 0x01, 0x00, 0x00,
+    0x00, 0x00, 0x17, 0x00, 0x00, 0x19, 0x00, 0x23, 0x00, 0x00, 0x00, 0x12,
+    0x00, ...cstr("\\_SB.GPI0"),
+    0x89, 0x06, 0x00, 0x09, 0x01, 0x14, 0x00, 0x00, 0x00,
+    0x8a, 0x2b, 0x00, 0x00, 0x0c, 0x03, ...new Array(8).fill(0),
+    0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+    0xff, 0xff, 0xff, 0xff, 0x01, 0x00, 0x00, 0x00, ...new Array(8).fill(0),
+    0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+    0x79, 0x00,
+  ];
+  const asl = disassemble(
+    tableBytes("SSDT", 2, [...name("RT3_", buf(template))]),
+  );
+  assert.deepEqual(body(asl), [
+    "Name (RT3_, ResourceTemplate ()",
+    "{",
+    'I2cSerialBusV2 (0x0015, ControllerInitiated, 0x00061A80, AddressingMode7Bit, "\\\\_SB.I2C1", 0x00, ResourceConsumer, , Exclusive, )',
+    'GpioInt (Level, ActiveLow, ExclusiveAndWake, PullUp, 0x0000, "\\\\_SB.GPI0", 0x00, ResourceConsumer, , )',
+    "{0x0012}",
+    "Interrupt (ResourceConsumer, Level, ActiveHigh, Shared, , , )",
+    "{0x00000014}",
+    "QWordMemory (ResourceProducer, PosDecode, MinFixed, MaxFixed, Cacheable, ReadWrite, 0x0000000000000000, 0x0000000100000000, 0x00000001FFFFFFFF, 0x0000000000000000, 0x0000000100000000, , , , AddressRangeMemory, TypeStatic)",
+    "})",
+  ]);
+  // A reserved bit set (IO's information byte), or an end tag's checksum
+  // that isn't zero: iasl couldn't make them, so they stay Buffers.
+  const io = [0x47, 0x03, 0x60, 0x00, 0x60, 0x00, 0x01, 0x01];
+  for (const b of [
+    [...io, 0x79, 0x00],
+    [0x47, 0x01, 0x60, 0x00, 0x60, 0x00, 0x01, 0x01, 0x79, 0x12],
+  ]) {
+    const lines = body(
+      disassemble(tableBytes("SSDT", 2, [...name("RT4_", buf(b))])),
+    );
+    assert.ok(lines[0].startsWith("Name (RT4_, Buffer (0x0A) {0x47"), lines[0]);
+  }
+});
+
+test("a field's Connection that's one descriptor is its macro", () => {
+  // iasl's bytes for GpioIo (Exclusive, PullDefault, 0, 0, IoRestrictionNone, "\\_SB.GPI0", 0, ResourceConsumer, , ) {3}
+  // prettier-ignore
+  const gpioIo = [
+    0x8c, 0x20, 0x00, 0x01, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x17, 0x00, 0x00, 0x19, 0x00, 0x23, 0x00, 0x00, 0x00, 0x03,
+    0x00, ...cstr("\\_SB.GPI0"),
+  ];
+  const lines = body(
+    disassemble(
+      tableBytes("SSDT", 2, [
+        ...opRegion("GSB0", 0x09, int(0), int(0x100)),
+        ...field("GSB0", 0x05, [
+          [0x02, ...buf(gpioIo)],
+          ["FLD3", 8],
+        ]),
+      ]),
+    ),
+  );
+  assert.ok(
+    lines.includes(
+      'Connection (GpioIo (Exclusive, PullDefault, 0x0000, 0x0000, IoRestrictionNone, "\\\\_SB.GPI0", 0x00, ResourceConsumer, , ) {0x0003}),',
+    ),
+    lines.join("\n"),
+  );
 });
 
 test("what can't be parsed is a comment of its bytes, and the rest of its block is skipped", () => {

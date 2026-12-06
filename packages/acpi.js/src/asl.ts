@@ -15,6 +15,7 @@
 // interpreter's namespace, given one: one that has loaded every table, so
 // a call into another table parses too. A name that's no method found takes
 // no arguments.
+import { resourceMacro, resourceTemplate } from "./aslres.js";
 import type { Interpreter } from "./interpreter.js";
 import { METHOD, Node } from "./objects.js";
 
@@ -174,6 +175,8 @@ class Disassembler {
   private unknowns: { at: number; name: string }[] = [];
   /** The statement being parsed ended with a block: what follows isn't its head's arguments. */
   private endedBlock = false;
+  /** The indent of the statement being parsed, for what spans lines. */
+  private indent = 0;
   /** Bytes that couldn't be disassembled. */
   failures = 0;
 
@@ -578,10 +581,42 @@ class Disassembler {
     return this.superName(end);
   }
 
-  private buffer(limit: number): string {
+  /** A Buffer's ASL; a resource template's, or a field's Connection's macro (`connection`), where iasl would compile it to the same bytes. */
+  private buffer(limit: number, connection = false): string {
     const end = this.pkgEnd(limit);
+    const sizeAt = this.pc;
     const size = this.term(end);
     const bytes = this.b.subarray(this.pc, end);
+    // A resource template, if its size is its bytes' (as ACPICA checks).
+    const n = bytes.length;
+    const sb = this.b.subarray(sizeAt, this.pc);
+    let declared = -1;
+    if (sb.length === 2 && sb[0] === 0x0a) declared = sb[1];
+    else if (sb.length === 3 && sb[0] === 0x0b) declared = sb[1] | (sb[2] << 8);
+    else if (sb.length === 5 && sb[0] === 0x0c) {
+      declared = (sb[1] | (sb[2] << 8) | (sb[3] << 16) | (sb[4] << 24)) >>> 0;
+    }
+    if (declared === n) {
+      if (connection) {
+        const m = resourceMacro(bytes);
+        if (m !== null) {
+          this.pc = end;
+          return m;
+        }
+      }
+      const lines = connection ? null : resourceTemplate(bytes);
+      if (lines !== null) {
+        this.pc = end;
+        const pad = "    ".repeat(this.indent);
+        return (
+          lines[0] +
+          lines
+            .slice(1)
+            .map((l) => "\n" + pad + l)
+            .join("")
+        );
+      }
+    }
     this.pc = end;
     if (bytes.length === 0) return `Buffer (${size}) {}`;
     const items: string[] = [];
@@ -787,6 +822,7 @@ class Disassembler {
   }
 
   private statement(limit: number, indent: number): void {
+    this.indent = indent;
     const op = this.b[this.pc];
     switch (op) {
       case 0x06: {
@@ -1049,7 +1085,7 @@ class Disassembler {
         this.pc++;
         if (this.b[this.pc] === 0x11) {
           this.pc++;
-          items.push(`Connection (${this.buffer(end)})`);
+          items.push(`Connection (${this.buffer(end, true)})`);
         } else {
           items.push(`Connection (${nameText(this.nameString())})`);
         }

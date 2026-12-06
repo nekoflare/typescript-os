@@ -372,14 +372,18 @@ node)`: Intel's DPTF tables (`_TRT`: which devices heat which zones;
   tables, given one; a call of a name found nowhere (a method `CondRefOf`
   guards) takes the operands left alone after it, as iasl's guess does.
   What the table declares comes before what `aml` has, as the table was
-  compiled against it. What can't be parsed is a comment of its bytes.
+  compiled against it. A Buffer that's a resource template is a
+  `ResourceTemplate` of its macros (`IO`, `Interrupt`, `GpioInt`,
+  `I2cSerialBusV2`, ...), and a field's `Connection` its macro, where
+  iasl compiles them to the same bytes; pin and clock descriptors and
+  CSI-2 buses stay Buffers. What can't be parsed is a comment of its
+  bytes.
   Of the DSDTs and SSDTs of every seventh machine of the corpus (1297
-  tables), compiled again by iasl (`-oa`), 872 give their bytes back and
-  382 more the same ASL; 11 differ where iasl writes an External without
-  its name, 2 are corrupt, and iasl won't compile 30: terms firmware has
+  tables), compiled again by iasl (`-oa`), 873 give their bytes back and
+  383 more the same ASL; 11 differ where iasl writes an External without
+  its name, 2 are corrupt, and iasl won't compile 28: terms firmware has
   where ASL can't put them (a Package or a constant alone, padding), a
-  `Connection` that needs its resource's macro, a name that's a keyword
-  of iasl's.
+  name that's a keyword of iasl's.
 - `walk(node, visit)`: visits a node and everything under it, parents
   first (`visit` returning false skips a node's children).
 - `typeName(type)` and `spaceName(space)`: a type's name (`"Integer"`)
