@@ -4614,3 +4614,176 @@ export function parseWddt(table: Uint8Array): Wddt {
     capability,
   };
 }
+
+/** One of a RIMT node's ID mappings: `count` IDs from `inputBase` go to `outputBase` on, at the IOMMU node at `output`. */
+export type RimtMapping = {
+  inputBase: number;
+  /**
+   * How many IDs, as the RIMT's specification has it: the count, not the
+   * count less one as IORT's is (Linux's rimt_id_map takes one more ID
+   * than this, and iasl's template, 0xFFFF for 16 bits of requester ID,
+   * reads like IORT's).
+   */
+  count: number;
+  outputBase: number;
+  /** The IOMMU node's offset in the table (0: none). */
+  output: number;
+  /** The device needs ATS, PRI enabled to work. */
+  atsRequired: boolean;
+  priRequired: boolean;
+};
+
+/** A RISC-V IOMMU's wired interrupt. */
+export type RimtInterrupt = {
+  gsi: number;
+  level: boolean;
+  activeHigh: boolean;
+};
+
+/** One of the RIMT's nodes. */
+export type RimtNode = {
+  /** Where it is in the table: what mappings' outputs refer to. */
+  offset: number;
+  revision: number;
+  id: number;
+  mappings: RimtMapping[];
+} & (
+  | {
+      kind: "iommu";
+      /** Its _HID-like hardware ID ("RSCV0004"). */
+      hardwareId: string;
+      /** Its registers' base. */
+      base: number;
+      /** It's a PCIe device (at `segment` and `bdf`: bus << 8 | device << 3 | function), not a platform one. */
+      pcie: boolean;
+      segment: number;
+      bdf: number;
+      /** Its proximity domain, if the flags say it's valid. */
+      domain: number | null;
+      interrupts: RimtInterrupt[];
+    }
+  | {
+      kind: "root-complex";
+      segment: number;
+      /** It supports ATS, PRI. */
+      ats: boolean;
+      pri: boolean;
+    }
+  | {
+      kind: "platform-device";
+      /** Its device's path in the namespace. */
+      path: string;
+    }
+  | { kind: "other"; type: number }
+);
+
+/** The RIMT: RISC-V's IOMMUs, and which devices' IDs map to which. */
+export type Rimt = { nodes: RimtNode[] };
+
+/**
+ * A RIMT's bytes, read with the RIMT specification's layout: its nodes
+ * from the table's offset to them, by each one's length (one shorter than
+ * its header, or past the table, ends them); a node's mappings and
+ * interrupts as far as the node goes.
+ */
+export function parseRimt(table: Uint8Array): Rimt {
+  const t = body(table);
+  const nodes: RimtNode[] = [];
+  const count = t.u32(36);
+  let o = t.u32(40);
+  for (let i = 0; i < count && o >= 36 && o + 8 <= t.length; i++) {
+    const type = t.u8(o);
+    const len = t.u16(o + 2);
+    if (len < 8 || o + len > t.length) break;
+    const end = o + len;
+    const mappings = (at: number, n: number): RimtMapping[] => {
+      const out: RimtMapping[] = [];
+      for (let k = 0; k < n && o + at + 20 * (k + 1) <= end; k++) {
+        const m = o + at + 20 * k;
+        const flags = t.u32(m + 16);
+        out.push({
+          inputBase: t.u32(m),
+          count: t.u32(m + 4),
+          outputBase: t.u32(m + 8),
+          output: t.u32(m + 12),
+          atsRequired: (flags & 1) !== 0,
+          priRequired: (flags & 2) !== 0,
+        });
+      }
+      return out;
+    };
+    const head = { offset: o, revision: t.u8(o + 1), id: t.u16(o + 6) };
+    if (type === 0 && len >= 40) {
+      const flags = t.u32(o + 24);
+      const interrupts: RimtInterrupt[] = [];
+      const at = o + t.u16(o + 38);
+      for (
+        let k = 0, n = t.u16(o + 36);
+        k < n && at + 8 * (k + 1) <= end;
+        k++
+      ) {
+        const f = t.u32(at + 8 * k + 4);
+        interrupts.push({
+          gsi: t.u32(at + 8 * k),
+          level: (f & 1) !== 0,
+          activeHigh: (f & 2) !== 0,
+        });
+      }
+      nodes.push({
+        ...head,
+        mappings: [],
+        kind: "iommu",
+        hardwareId: t.text(o + 8, 8),
+        base: t.u64(o + 16),
+        pcie: (flags & 1) !== 0,
+        segment: t.u16(o + 32),
+        bdf: t.u16(o + 34),
+        domain: flags & 2 ? t.u32(o + 28) : null,
+        interrupts,
+      });
+    } else if (type === 1 && len >= 20) {
+      const flags = t.u32(o + 8);
+      nodes.push({
+        ...head,
+        mappings: mappings(t.u16(o + 16), t.u16(o + 18)),
+        kind: "root-complex",
+        segment: t.u16(o + 14),
+        ats: (flags & 1) !== 0,
+        pri: (flags & 2) !== 0,
+      });
+    } else if (type === 2 && len >= 12) {
+      nodes.push({
+        ...head,
+        mappings: mappings(t.u16(o + 8), t.u16(o + 10)),
+        kind: "platform-device",
+        path: t.text(o + 12, end - (o + 12)),
+      });
+    } else {
+      nodes.push({ ...head, mappings: [], kind: "other", type });
+    }
+    o = end;
+  }
+  return { nodes };
+}
+
+/**
+ * The IOMMU the device at node `from` (a root complex's, for a requester
+ * ID, or a platform device's) is behind, and the ID it has there: by the
+ * first of the node's mappings whose range has `id`. Null if none has, or
+ * it maps to no IOMMU node.
+ */
+export function rimtMapId(
+  rimt: Rimt,
+  from: number,
+  id: number,
+): { node: RimtNode & { kind: "iommu" }; id: number } | null {
+  const node = rimt.nodes.find((n) => n.offset === from);
+  if (!node) return null;
+  for (const m of node.mappings) {
+    if (id < m.inputBase || id - m.inputBase >= m.count) continue;
+    const out = rimt.nodes.find((n) => n.offset === m.output);
+    if (!out || out.kind !== "iommu") return null;
+    return { node: out, id: m.outputBase + (id - m.inputBase) };
+  }
+  return null;
+}

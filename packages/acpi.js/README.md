@@ -369,7 +369,8 @@ node)`: Intel's DPTF tables (`_TRT`: which devices heat which zones;
   build time), `parseRhct` (each RISC-V hart's ISA string, cache block
   sizes and MMU, and the timebase), `parseWdrt` and `parseWddt` (the
   watchdog's registers: Microsoft's table, and Intel's for the TCO timer),
-  `parseAsf` (Alert Standard Format: the management
+  `parseRimt` (RISC-V's IOMMUs and which devices are behind them; `rimtMapId`
+  maps a device's ID to its IOMMU's), `parseAsf` (Alert Standard Format: the management
   controller's sensors and the alerts they raise, its remote reset and
   power controls, RMCP boot options and SMBus addresses), `parseSpcr` and `parseDbg2` (the
   firmware's console and debug ports), `parseLpit` (S0ix states), and

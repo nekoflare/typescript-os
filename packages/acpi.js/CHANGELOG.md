@@ -76,7 +76,7 @@
 ### Added
 
 - Static tables: `parseRsdp`, `rootTables`, `tableHeader`, `parseFadt`,
-  `parseFacs`, `parseMadt` (and `parseMadtEntries`; x86's, Arm's, LoongArch's and RISC-V's entries), `parseNhlt`, `parseVfct`, `parseCrat`, `parsePhat`, `parseCsrt`, `parseWpbt`, `parseAspt`, `parseSdev`, `parseMsct`, `parsePrmt`, `parseFidt`, `parseAsf`, `parseRhct`, `parseWdrt`, `parseWddt`, `parseMcfg`, `parseHpet`, `parseBgrt`,
+  `parseFacs`, `parseMadt` (and `parseMadtEntries`; x86's, Arm's, LoongArch's and RISC-V's entries), `parseNhlt`, `parseVfct`, `parseCrat`, `parsePhat`, `parseCsrt`, `parseWpbt`, `parseAspt`, `parseSdev`, `parseMsct`, `parsePrmt`, `parseFidt`, `parseAsf`, `parseRhct`, `parseWdrt`, `parseWddt`, `parseRimt` (and `rimtMapId`), `parseMcfg`, `parseHpet`, `parseBgrt`,
   `parseSrat`, `parseSlit`, `parseSpcr`, `parseDbg2`, `parseDbgp`,
   `parseLpit`, `parseDmar`, `parseIvrs`, `parseGtdt`, `parsePptt`,
   `parsePcct`, `parseIort` (and `mapId`), `parseCedt`, `parseHmat`,

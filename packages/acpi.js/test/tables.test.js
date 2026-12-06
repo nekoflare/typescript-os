@@ -42,6 +42,8 @@ import {
   parseRhct,
   parseWdrt,
   parseWddt,
+  parseRimt,
+  rimtMapId,
   parseMcfg,
   parsePcct,
   parsePptt,
@@ -3422,4 +3424,138 @@ test("parseWddt reads the TCO timer, its status and capabilities", () => {
     capability: 3,
   });
   assert.equal(parseWddt(table("WDDT", 1, new Array(28).fill(0))).timer, null);
+});
+
+test("parseRimt reads IOMMUs, root complexes and platform devices; rimtMapId maps", () => {
+  const map = (a, n, b, out, f) => [
+    ...le(a, 4),
+    ...le(n, 4),
+    ...le(b, 4),
+    ...le(out, 4),
+    ...le(f, 4),
+  ];
+  // An IOMMU at 48 with two wires, a root complex at 104, a platform
+  // device at 144 (its name padded to 4 bytes before its mappings).
+  const iommu = [
+    0,
+    1,
+    ...le(56, 2),
+    0,
+    0,
+    ...le(7, 2),
+    ...ascii("RSCV0004", 8),
+    ...le(0x3010000, 8),
+    ...le(3, 4),
+    ...le(2, 4),
+    ...le(1, 2),
+    ...le(0x0108, 2),
+    ...le(2, 2),
+    ...le(40, 2),
+    ...le(32, 4),
+    ...le(3, 4),
+    ...le(33, 4),
+    ...le(0, 4),
+  ];
+  const rc = [
+    1,
+    1,
+    ...le(40, 2),
+    0,
+    0,
+    ...le(8, 2),
+    ...le(3, 4),
+    ...le(0, 2),
+    ...le(1, 2),
+    ...le(20, 2),
+    ...le(1, 2),
+    ...map(0, 0x10000, 0x100, 48, 1),
+  ];
+  const plat = [
+    2,
+    1,
+    ...le(64, 2),
+    0,
+    0,
+    ...le(9, 2),
+    ...le(24, 2),
+    ...le(2, 2),
+    ...ascii("\\_SB.DEV0", 12),
+    ...map(0, 1, 0x200, 48, 2),
+    ...map(5, 2, 0x300, 48, 0),
+  ];
+  const r = parseRimt(
+    table("RIMT", 1, [
+      ...le(3, 4),
+      ...le(48, 4),
+      ...le(0, 4),
+      ...iommu,
+      ...rc,
+      ...plat,
+    ]),
+  );
+  assert.deepEqual(r.nodes[0], {
+    offset: 48,
+    revision: 1,
+    id: 7,
+    mappings: [],
+    kind: "iommu",
+    hardwareId: "RSCV0004",
+    base: 0x3010000,
+    pcie: true,
+    segment: 1,
+    bdf: 0x108,
+    domain: 2,
+    interrupts: [
+      { gsi: 32, level: true, activeHigh: true },
+      { gsi: 33, level: false, activeHigh: false },
+    ],
+  });
+  assert.deepEqual(r.nodes[1], {
+    offset: 104,
+    revision: 1,
+    id: 8,
+    kind: "root-complex",
+    segment: 1,
+    ats: true,
+    pri: true,
+    mappings: [
+      {
+        inputBase: 0,
+        count: 0x10000,
+        outputBase: 0x100,
+        output: 48,
+        atsRequired: true,
+        priRequired: false,
+      },
+    ],
+  });
+  assert.equal(r.nodes[2].kind, "platform-device");
+  assert.equal(r.nodes[2].path, "\\_SB.DEV0");
+  assert.deepEqual(
+    r.nodes[2].mappings.map((m) => [
+      m.inputBase,
+      m.count,
+      m.outputBase,
+      m.priRequired,
+    ]),
+    [
+      [0, 1, 0x200, true],
+      [5, 2, 0x300, false],
+    ],
+  );
+  assert.equal(rimtMapId(r, 104, 0x0108).id, 0x208);
+  assert.equal(rimtMapId(r, 104, 0x0108).node.offset, 48);
+  assert.equal(rimtMapId(r, 144, 6).id, 0x301);
+  assert.equal(rimtMapId(r, 144, 7), null); // past 5 and 6
+  assert.equal(rimtMapId(r, 48, 0), null); // an IOMMU maps nothing
+  // A node past the table ends them.
+  const cut = parseRimt(
+    table("RIMT", 1, [
+      ...le(3, 4),
+      ...le(48, 4),
+      ...le(0, 4),
+      ...iommu.slice(0, 30),
+    ]),
+  );
+  assert.deepEqual(cut.nodes, []);
 });
