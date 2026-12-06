@@ -1025,6 +1025,40 @@ test("a statement that fails while loading is skipped, and only it, as ACPICA do
   assert.equal(plain(evaluate(aml, "\\BAR2")), 4n);
 });
 
+test("a Load, LoadTable or Unload that fails while loading is skipped, and only it", () => {
+  const body = [
+    ...name("TINY", buf([1, 2, 3])),
+    // Load (TINY, Local0): a buffer too small for a table.
+    ...device("DEV0", [
+      ...Load,
+      ...path("TINY"),
+      ...local(0),
+      ...name("BAR0", int(2)),
+    ]),
+    // LoadTable (1, "", "", "", "", 0): its signature isn't a string.
+    ...device("DEV1", [
+      ...[0x5b, 0x1f],
+      ...int(1),
+      ...str(""),
+      ...str(""),
+      ...str(""),
+      ...str(""),
+      ...int(0),
+      ...name("BAR1", int(3)),
+    ]),
+    // Return (1/0) at the top level: Divide (1, 0) fails.
+    ...[0xa4, 0x78, ...int(1), ...int(0), ...NONE, ...NONE],
+    ...name("BAR2", int(4)),
+  ];
+  const m = mockHost(true);
+  const aml = new Interpreter(m.host);
+  assert.equal(aml.load(table("DSDT", 2, body)), true, m.log.join("\n"));
+  assert.equal(aml.loadErrors, 3, m.log.join("\n"));
+  assert.equal(plain(evaluate(aml, "\\DEV0.BAR0")), 2n);
+  assert.equal(plain(evaluate(aml, "\\DEV1.BAR1")), 3n);
+  assert.equal(plain(evaluate(aml, "\\BAR2")), 4n);
+});
+
 test("a load error where the statement's end can't be found skips the rest of its scope, and fails the load", () => {
   // 0x02 is no opcode: where what it starts ends isn't known.
   const body = [

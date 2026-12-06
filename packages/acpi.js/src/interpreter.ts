@@ -421,6 +421,8 @@ export class Interpreter {
   private jitRuns = 0;
   /** The method being compiled, and what's compiled so far. */
   private gen: Gen | null = null;
+  /** statementEnd() is skipping: skipTerm() passes Load, LoadTable and Unload too, which the jit leaves to the interpreter. */
+  private skippingStatement = false;
   /** Errors that skipped the rest of a scope (see load()). */
   private hardErrors = 0;
 
@@ -1103,15 +1105,26 @@ export class Interpreter {
           this.pc++;
           this.pc = this.pkgEnd();
         }
-      } else if (op === Op.Noop || op === Op.BreakPoint) {
+      } else if (
+        op === Op.Noop ||
+        op === Op.BreakPoint ||
+        op === Op.Break ||
+        op === Op.Continue
+      ) {
         this.pc++;
+      } else if (op === Op.Return) {
+        this.pc++;
+        this.skippingStatement = true;
+        this.skipTerm();
       } else {
+        this.skippingStatement = true;
         this.skipTerm();
       }
       return this.pc > start && this.pc <= end ? this.pc : -1;
     } catch {
       return -1;
     } finally {
+      this.skippingStatement = false;
       this.pc = pc;
     }
   }
@@ -2215,6 +2228,21 @@ export class Interpreter {
       case ExtOp.PowerResource:
         this.pc = this.pkgEnd();
         return;
+    }
+    if (this.skippingStatement) {
+      this.pc--;
+      switch (this.byte()) {
+        case ExtOp.Load:
+          this.skipTerm();
+          this.skipTarget();
+          return;
+        case ExtOp.LoadTable:
+          for (let i = 0; i < 6; i++) this.skipTerm();
+          return;
+        case ExtOp.Unload:
+          this.skipSuperName();
+          return;
+      }
     }
     // Load, LoadTable, Unload and the like: the method is interpreted.
     throw NOT_COMPILED;
