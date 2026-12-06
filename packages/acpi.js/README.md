@@ -354,7 +354,9 @@ node)`: Intel's DPTF tables (`_TRT`: which devices heat which zones;
   images, and the PCI functions they're for), `parseCrat` (AMD's CPU
   and GPU topology for HSA: compute units, memory, caches, TLBs and
   links, as Linux's amdkfd reads it), `parsePhat` (firmware components'
-  versions and devices' health), `parseSpcr` and `parseDbg2` (the
+  versions and devices' health), `parseCsrt` (vendors' resource groups:
+  a DMA controller's shared information, as Linux's acpi-dma reads it,
+  and their interrupt, timer and DMA descriptors), `parseSpcr` and `parseDbg2` (the
   firmware's console and debug ports), `parseLpit` (S0ix states), and
   `parseDmar` and `parseIvrs` (Intel's and AMD's IOMMUs: their units,
   what devices each covers, I/O APICs and HPETs included, and memory to

@@ -3547,3 +3547,101 @@ export function parsePhat(table: Uint8Array): Phat {
   }
   return phat;
 }
+
+/** A CSRT resource group: a vendor's device (a DMA controller, timers, an interrupt controller) and its resources. */
+export type CsrtGroup = {
+  /** Four ASCII characters, read little-endian ("INTL"), as `vendor` gives them. */
+  vendorId: number;
+  vendor: string;
+  subvendorId: number;
+  deviceId: number;
+  subdeviceId: number;
+  revision: number;
+  /** The group's shared information, in its vendor's form. */
+  sharedInfo: Uint8Array;
+  /**
+   * The shared information read as a DMA controller's, as Linux's
+   * acpi-dma reads it (only where it's that long, 28 bytes); else null.
+   */
+  dma: {
+    majorVersion: number;
+    minorVersion: number;
+    mmioBase: number;
+    gsi: number;
+    polarity: number;
+    mode: number;
+    channels: number;
+    addressWidth: number;
+    baseRequestLine: number;
+    handshakeSignals: number;
+    maxBlockSize: number;
+  } | null;
+  descriptors: {
+    /** 1 interrupt, 2 timer, 3 DMA. */
+    type: number;
+    /** Interrupt: 0 a line, 1 a controller; timer: 0; DMA: 0 a channel, 1 a controller. */
+    subtype: number;
+    uid: number;
+    /** What follows the descriptor's header. */
+    data: Uint8Array;
+  }[];
+};
+
+/**
+ * A CSRT's resource groups, with ACPICA's layout, walked as Linux's
+ * acpi-dma walks them: a group shorter than its header, or past the
+ * table, ends them; a descriptor that doesn't fit its group ends its
+ * group's.
+ */
+export function parseCsrt(table: Uint8Array): CsrtGroup[] {
+  const t = body(table);
+  const out: CsrtGroup[] = [];
+  for (let o = 36; o + 24 <= t.length;) {
+    const len = t.u32(o);
+    if (len < 24 || o + len > t.length) break;
+    const end = o + len;
+    const shared = t.u32(o + 20);
+    if (o + 24 + shared > end) break;
+    const s = o + 24;
+    const descriptors: CsrtGroup["descriptors"] = [];
+    for (let p = s + shared; p + 12 <= end;) {
+      const n = t.u32(p);
+      if (n < 12 || p + n > end) break;
+      descriptors.push({
+        type: t.u16(p + 4),
+        subtype: t.u16(p + 6),
+        uid: t.u32(p + 8),
+        data: table.slice(p + 12, p + n),
+      });
+      p += n;
+    }
+    out.push({
+      vendorId: t.u32(o + 4),
+      vendor: t.text(o + 4, 4),
+      subvendorId: t.u32(o + 8),
+      deviceId: t.u16(o + 12),
+      subdeviceId: t.u16(o + 14),
+      revision: t.u16(o + 16),
+      sharedInfo: table.slice(s, s + shared),
+      dma:
+        shared === 28
+          ? {
+              majorVersion: t.u16(s),
+              minorVersion: t.u16(s + 2),
+              mmioBase: t.u64(s + 4),
+              gsi: t.u32(s + 12),
+              polarity: t.u8(s + 16),
+              mode: t.u8(s + 17),
+              channels: t.u8(s + 18),
+              addressWidth: t.u8(s + 19),
+              baseRequestLine: t.u16(s + 20),
+              handshakeSignals: t.u16(s + 22),
+              maxBlockSize: t.u32(s + 24),
+            }
+          : null,
+      descriptors,
+    });
+    o = end;
+  }
+  return out;
+}

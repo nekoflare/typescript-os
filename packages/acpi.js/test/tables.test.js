@@ -31,6 +31,7 @@ import {
   parseVfct,
   parseCrat,
   parsePhat,
+  parseCsrt,
   parseMcfg,
   parsePcct,
   parsePptt,
@@ -2577,4 +2578,86 @@ test("parsePhat reads versions and health, past a block of zeros", () => {
     parsePhat(table("PHAT", 1, [...versions, ...health.slice(0, 30)])).health,
     [],
   );
+});
+
+test("parseCsrt reads groups, a DMA controller's shared info and descriptors", () => {
+  const descriptor = (type, subtype, uid, data = []) => [
+    ...le(12 + data.length, 4),
+    ...le(type, 2),
+    ...le(subtype, 2),
+    ...ascii(uid, 4),
+    ...data,
+  ];
+  const group = (shared, descriptors) => {
+    const rest = [...shared, ...descriptors.flat()];
+    return [
+      ...le(24 + rest.length, 4),
+      ...ascii("INTL", 4),
+      ...le(0, 4),
+      ...le(0x9c60, 2),
+      ...le(0, 2),
+      ...le(2, 2),
+      ...le(0, 2),
+      ...le(shared.length, 4),
+      ...rest,
+    ];
+  };
+  const dma = [
+    ...le(1, 2),
+    ...le(0, 2),
+    ...le(0x90938000, 4),
+    ...le(0, 4),
+    ...le(42, 4),
+    2,
+    0,
+    6,
+    32,
+    ...le(0, 2),
+    ...le(16, 2),
+    ...le(0xfff, 4),
+  ];
+  const g1 = group(dma, [
+    descriptor(3, 1, "SPI "),
+    descriptor(3, 0, "CHA0"),
+    descriptor(2, 0, "TMR0", [7, 8]),
+  ]);
+  const g2 = group([1, 2, 3], [descriptor(1, 0, "IRQ0")]);
+  const c = parseCsrt(table("CSRT", 0, [...g1, ...g2]));
+  assert.equal(c.length, 2);
+  assert.equal(c[0].vendor, "INTL");
+  assert.equal(c[0].deviceId, 0x9c60);
+  assert.equal(c[0].revision, 2);
+  assert.deepEqual(c[0].dma, {
+    majorVersion: 1,
+    minorVersion: 0,
+    mmioBase: 0x90938000,
+    gsi: 42,
+    polarity: 2,
+    mode: 0,
+    channels: 6,
+    addressWidth: 32,
+    baseRequestLine: 0,
+    handshakeSignals: 16,
+    maxBlockSize: 0xfff,
+  });
+  assert.deepEqual(
+    c[0].descriptors.map((d) => [d.type, d.subtype, d.uid, [...d.data]]),
+    [
+      [3, 1, 0x20495053, []],
+      [3, 0, 0x30414843, []],
+      [2, 0, 0x30524d54, [7, 8]],
+    ],
+  );
+  // Shared info that isn't a DMA controller's 28 bytes: kept, not read.
+  assert.equal(c[1].dma, null);
+  assert.deepEqual(c[1].sharedInfo, Uint8Array.from([1, 2, 3]));
+  assert.equal(c[1].descriptors[0].type, 1);
+  // A group past the table ends them; a descriptor past its group ends its group's.
+  assert.equal(
+    parseCsrt(table("CSRT", 0, [...g1, ...g2.slice(0, 30)])).length,
+    1,
+  );
+  const bad = group(dma, [descriptor(3, 1, "SPI ")]);
+  bad[24 + 28] = 40; // its length
+  assert.deepEqual(parseCsrt(table("CSRT", 0, bad))[0].descriptors, []);
 });
