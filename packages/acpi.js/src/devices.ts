@@ -282,6 +282,37 @@ export function batteryInfo(
   };
 }
 
+/** An ambient light sensor's (ACPI0008's) reading and response curve. */
+export type AmbientLight = {
+  /** _ALI: the light, in lux; null if there's no _ALI, it failed, or isn't an Integer. */
+  illuminance: number | null;
+  /**
+   * _ALR: how much the display's brightness is to change (a percentage of
+   * its normal, 100) at each light level (lux), as the platform wants
+   * it; null if there's none. Entries that aren't two Integers are left
+   * out.
+   */
+  response: { adjustment: number; illuminance: number }[] | null;
+};
+
+/** An ambient light sensor's _ALI and _ALR, read. */
+export function ambientLight(aml: Interpreter, sensor: Node): AmbientLight {
+  const alr = child(aml, sensor, "_ALR");
+  let response: AmbientLight["response"] = null;
+  if (alr !== null && alr.type === PACKAGE) {
+    response = [];
+    for (const e of alr.items) {
+      if (e.type !== PACKAGE || e.items.length < 2) continue;
+      const adjustment = intOf(e.items[0]);
+      const illuminance = intOf(e.items[1]);
+      if (adjustment !== null && illuminance !== null) {
+        response.push({ adjustment, illuminance });
+      }
+    }
+  }
+  return { illuminance: intOf(child(aml, sensor, "_ALI")), response };
+}
+
 /**
  * Sets a battery's trip point (_BTP): the firmware notifies the battery
  * (0x80) when its remaining capacity crosses `capacity`, in _BIF's or

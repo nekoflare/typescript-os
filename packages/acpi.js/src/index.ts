@@ -140,6 +140,7 @@ export {
   batteryInfo,
   batteryStatus,
   setBatteryTrip,
+  ambientLight,
   brightness,
   brightnessLevels,
   cppc,
@@ -210,6 +211,7 @@ export type {
   OutputState,
   AtaTaskFile,
   IdeTiming,
+  AmbientLight,
   WakeInfo,
 } from "./devices.js";
 export {

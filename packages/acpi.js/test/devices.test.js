@@ -41,6 +41,7 @@ import {
   subsystemId,
   setBatteryTrip,
   setDriveData,
+  ambientLight,
   setIdeTiming,
   processorsToIdle,
   resetPowerResource,
@@ -1084,4 +1085,34 @@ test("setDriveData calls _SDD with 512 bytes", () => {
   ]);
   assert.equal(setDriveData(aml, aml.find("\\SAT0"), new Uint8Array(10)), true);
   assert.equal(aml.find("\\SAT0.LEN_").obj.lo, 512);
+});
+
+test("ambientLight reads _ALI and _ALR", () => {
+  const { aml } = loadedWith([
+    ...device("ALS0", [
+      ...name("_ALI", int(320)),
+      ...name(
+        "_ALR",
+        pkgOf(
+          pkgOf(int(70), int(0)),
+          pkgOf(int(100), int(300)),
+          int(5),
+          pkgOf(int(150), int(1000)),
+        ),
+      ),
+    ]),
+    ...device("ALS1", []),
+  ]);
+  assert.deepEqual(ambientLight(aml, aml.find("\\ALS0")), {
+    illuminance: 320,
+    response: [
+      { adjustment: 70, illuminance: 0 },
+      { adjustment: 100, illuminance: 300 },
+      { adjustment: 150, illuminance: 1000 },
+    ],
+  });
+  assert.deepEqual(ambientLight(aml, aml.find("\\ALS1")), {
+    illuminance: null,
+    response: null,
+  });
 });
