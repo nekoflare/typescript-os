@@ -294,6 +294,12 @@ cold?)` runs `_PSx` and keeps the power resources `_PRx` lists on while
   `integer(n)` is an `Integer` to pass as an argument.
 
 One thread: mutexes and events only count, and nothing is reentrant.
+Mutexes are held in SyncLevel order, as uACPI holds them: an `Acquire`
+below the SyncLevel held is refused (it times out), a `Release` out of
+order or of what isn't held is ignored (both logged), and a serialized
+method below it fails. What an evaluation leaves held, `\_GL` included,
+is let go of when it ends. A `Wait` on an event nothing signalled times
+out after its timeout (at once, for ever's).
 
 What a table asks for is bounded, so a broken or hostile one fails as
 AML does (an `AmlError`, which fails the method or skips what was

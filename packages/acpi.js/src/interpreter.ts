@@ -445,6 +445,13 @@ export class Interpreter {
   private readonly args: Obj[] = [];
   private argTop = 0;
   private depth = 0;
+  /**
+   * The mutexes held by Acquire and serialized methods, in the order they
+   * were first held; the outermost evaluation's end lets go of them all.
+   */
+  private readonly held: Mutex[] = [];
+  /** The SyncLevel now: the last held mutex's, or a serialized method's. */
+  private syncLevel = 0;
   /** _OSI's interfaces: whether each is supported, and for Windows's, how new it is (1: 2000). */
   private readonly osi = new Map<string, { yes: boolean; weight: number }>();
   /** \_GL: holding it holds the firmware's global lock (the host's acquireGlobalLock). */
@@ -924,7 +931,7 @@ export class Interpreter {
       if (e !== LOAD_RETURN) throw e;
     } finally {
       if (outermost) this.segNames = null;
-      this.depth--;
+      if (--this.depth === 0) this.endHolds();
       if (--this.running === 0 && this.timing) {
         this.busyMs += this.host.now() - this.runStart;
       }
@@ -1147,6 +1154,14 @@ export class Interpreter {
     if (m.active >= MAX_CALL_DEPTH || this.depth >= MAX_CALL_DEPTH) {
       fail(`${node.path()}: calls nested too deep`);
     }
+    // A serialized method takes its mutex: one below what's held already
+    // is out of order (uACPI and ACPICA refuse it too).
+    if (m.serialized && this.syncLevel > m.syncLevel) {
+      fail(
+        `${node.path()}: SyncLevel ${m.syncLevel} is below the ${this.syncLevel} of what's held`,
+      );
+    }
+    const syncLevel = this.syncLevel;
     const code = this.code;
     const pc = this.pc;
     const frame = this.frame;
@@ -1169,7 +1184,8 @@ export class Interpreter {
     if (this.running++ === 0 && this.timing) this.runStart = this.host.now();
     if (m.serialized) {
       if (m.mutex === null) m.mutex = new Mutex(m.syncLevel);
-      m.mutex.depth++;
+      if (m.mutex.depth++ === 0) this.held.push(m.mutex);
+      this.syncLevel = m.syncLevel;
     }
     try {
       if (this.jit) this.runCompiled(m);
@@ -1191,9 +1207,12 @@ export class Interpreter {
       }
       throw e;
     } finally {
-      if (m.mutex !== null && m.serialized) m.mutex.depth--;
+      if (m.mutex !== null && m.serialized) {
+        if (--m.mutex.depth === 0) this.letGo(m.mutex);
+        this.syncLevel = syncLevel;
+      }
       m.active--;
-      this.depth--;
+      if (--this.depth === 0) this.endHolds();
       if (--this.running === 0 && this.timing) {
         this.busyMs += this.host.now() - this.runStart;
       }
@@ -2808,20 +2827,21 @@ export class Interpreter {
       }
       case ExtOp.Acquire: {
         // With one thread nobody else holds it, so it's acquired at once
-        // (false, not timed out); the timeout (a word, 0xFFFF for ever) is
-        // only for \_GL's first hold, which waits for the firmware.
+        // (false, not timed out) unless it's out of order (acquireOp());
+        // the timeout (a word, 0xFFFF for ever) is only for \_GL's first
+        // hold, which waits for the firmware.
         const t = this.superName();
         const timeout = this.word();
         const m = this.read(t);
         if (m.type !== MUTEX) fail(`Acquire of a ${typeName(m.type)}`);
         return this.bool(
-          !this.acquire(m, timeout === 0xffff ? Infinity : timeout),
+          !this.acquireOp(m, timeout === 0xffff ? Infinity : timeout),
         );
       }
       case ExtOp.Release: {
         const m = this.read(this.superName());
         if (m.type !== MUTEX) fail(`Release of a ${typeName(m.type)}`);
-        this.release(m);
+        this.releaseOp(m);
         return UNINITIALIZED;
       }
       case ExtOp.Signal:
@@ -4012,6 +4032,77 @@ export class Interpreter {
     }
     m.depth++;
     return true;
+  }
+
+  /**
+   * Acquire: false if it timed out. One whose SyncLevel is below the
+   * current one is out of order, and is refused (as a timeout), as uACPI
+   * refuses it.
+   */
+  private acquireOp(m: Mutex, timeoutMs: number): boolean {
+    if (this.syncLevel > m.syncLevel) {
+      this.log(
+        `Acquire of a mutex of SyncLevel ${m.syncLevel} refused: ${this.syncLevel} is held`,
+      );
+      return false;
+    }
+    if (m.depth > 0) {
+      m.depth++;
+      return true;
+    }
+    if (!this.acquire(m, timeoutMs)) return false;
+    this.held.push(m);
+    this.syncLevel = m.syncLevel;
+    return true;
+  }
+
+  /**
+   * Release: of what isn't held, or out of order (another SyncLevel than
+   * the last held's), it's ignored, as uACPI ignores it.
+   */
+  private releaseOp(m: Mutex): void {
+    const last = this.held.at(-1);
+    if (m.depth === 0 || last === undefined) {
+      this.log("Release of a mutex that isn't held ignored");
+      return;
+    }
+    if (last.syncLevel !== m.syncLevel) {
+      this.log(
+        `Release of a mutex of SyncLevel ${m.syncLevel} ignored: the last held is ${last.syncLevel}`,
+      );
+      return;
+    }
+    if (m.depth > 1) {
+      m.depth--;
+      return;
+    }
+    this.release(m);
+    this.letGo(m);
+  }
+
+  /** Takes `m`, no longer held, from the held; the SyncLevel is the last held's again. */
+  private letGo(m: Mutex): void {
+    const i = this.held.lastIndexOf(m);
+    if (i >= 0) this.held.splice(i, 1);
+    this.syncLevel = this.held.at(-1)?.syncLevel ?? 0;
+  }
+
+  /**
+   * The outermost evaluation (a call, or a table's load) has ended: what it
+   * left held, after an error or not, is let go of, \_GL's firmware lock
+   * included.
+   */
+  private endHolds(): void {
+    this.syncLevel = 0;
+    if (this.held.length === 0) return;
+    this.log(`${this.held.length} mutex(es) left held, released`);
+    while (this.held.length > 0) {
+      const m = this.held.pop()!;
+      if (m.depth > 0) {
+        m.depth = 1;
+        this.release(m);
+      }
+    }
   }
 
   /** \_GL around a field's access that says Lock: an error if it can't be had. */

@@ -342,6 +342,13 @@ test("\\_GL: Acquire's timeout goes to the host, which can say it timed out", ()
     ...method("TRY5", 0, ret(acquire(5))),
     ...method("EVER", 0, ret(acquire(0xffff))),
     ...method("FREE", 0, release),
+    // Method (TWO_) { Acquire (\_GL, 0xFFFF); Acquire (\_GL, 5); Release (\_GL); Return (Zero) }
+    ...method("TWO_", 0, [
+      ...acquire(0xffff),
+      ...acquire(5),
+      ...release,
+      ...ret(int(0)),
+    ]),
     ...opRegion("MEM_", SYSTEM_MEMORY, int(0x1000), int(4)),
     // Field (MEM, ByteAcc, Lock, Preserve) { LKD, 8 }
     ...field("MEM_", BYTE_ACC | 0x10, [["LKD_", 8]]),
@@ -363,17 +370,21 @@ test("\\_GL: Acquire's timeout goes to the host, which can say it timed out", ()
   // A field that says Lock: it fails.
   assert.equal(evaluate(aml, "\\LKD_"), null);
   assert.deepEqual(asked, [5, Infinity]);
-  // Given (true, or nothing, as hosts that can't time out return): held, once, till it's let go of.
+  // Given (true, or nothing, as hosts that can't time out return): held
+  // till it's let go of, or the evaluation ends.
   give = undefined;
   assert.equal(v("\\EVER"), 0);
-  assert.equal(v("\\TRY5"), 0);
   assert.deepEqual(asked, [5, Infinity, Infinity]);
-  evaluate(aml, "\\FREE");
-  assert.equal(released, 0);
-  evaluate(aml, "\\FREE");
   assert.equal(released, 1);
-  assert.equal(v("\\LKD_"), 0);
+  // Held twice, let go of once: the host's asked and told once.
+  assert.equal(v("\\TWO"), 0);
+  assert.deepEqual(asked, [5, Infinity, Infinity, Infinity]);
   assert.equal(released, 2);
+  // Not held: Release does nothing.
+  evaluate(aml, "\\FREE");
+  assert.equal(released, 2);
+  assert.equal(v("\\LKD_"), 0);
+  assert.equal(released, 3);
 });
 
 test("a failed evaluation's log says which methods the error left", () => {
@@ -430,4 +441,70 @@ test("Wait on an event nobody signals times out after its timeout", () => {
   assert.notEqual(wait(0xffff), 0);
   assert.deepEqual(slept, [50]);
   assert.match(log.at(-1), /Wait for ever/);
+});
+
+test("mutexes are held in SyncLevel order, and let go of when the evaluation ends", () => {
+  const mutex = (n, level) => [0x5b, 0x01, ...ascii(n), level];
+  const acquire = (n) => [0x5b, 0x23, ...n, 0xff, 0xff];
+  const release = (n) => [0x5b, 0x27, ...n];
+  const M1 = ascii("MTX1");
+  const M5 = ascii("MTX5");
+  const GL = [0x5c, ...ascii("_GL_")];
+  const { aml, host, log } = loadedWith([
+    ...mutex("MTX1", 1),
+    ...mutex("MTX5", 5),
+    // Method (ORD0) { Acquire (MTX5); Local0 = Acquire (MTX1); Release (MTX5); Return (Local0) }
+    ...method("ORD0", 0, [
+      ...acquire(M5),
+      0x70,
+      ...acquire(M1),
+      0x60,
+      ...release(M5),
+      0xa4,
+      0x60,
+    ]),
+    // Method (REL0) { Acquire (MTX1); Acquire (MTX5); Release (MTX1); Release (MTX5); Release (MTX1) }
+    ...method("REL0", 0, [
+      ...acquire(M1),
+      ...acquire(M5),
+      ...release(M1),
+      ...release(M5),
+      ...release(M1),
+    ]),
+    // Method (GLE0) { Acquire (\_GL); Return (DerefOf (Zero)) }
+    ...method("GLE0", 0, [...acquire(GL), 0xa4, 0x83, 0x00]),
+    // Method (SER1, 0, Serialized, 1) {}
+    ...method("SER1", 0x18, []),
+    // Method (CAL5) { Acquire (MTX5); SER1 () }
+    ...method("CAL5", 0, [...acquire(M5), ...ascii("SER1")]),
+  ]);
+  let locked = 0;
+  host.acquireGlobalLock = () => (locked++, true);
+  host.releaseGlobalLock = () => locked--;
+  // Below what's held: refused, as a timeout.
+  assert.notEqual(u64ToNumber(evaluate(aml, "\\ORD0").v), 0);
+  assert.match(log.join("\n"), /SyncLevel 1 refused: 5 is held/);
+  // Out of order: ignored; in order, let go of.
+  log.length = 0;
+  assert.notEqual(evaluate(aml, "\\REL0"), null);
+  assert.deepEqual(log, [
+    "Release of a mutex of SyncLevel 1 ignored: the last held is 5",
+  ]);
+  // Left held by an error: let go of at the end, the firmware's lock too.
+  assert.equal(evaluate(aml, "\\GLE0"), null);
+  assert.equal(locked, 0);
+  assert.match(log.join("\n"), /1 mutex\(es\) left held, released/);
+  // A serialized method below what's held is an error.
+  log.length = 0;
+  assert.equal(evaluate(aml, "\\CAL5"), null);
+  assert.match(
+    log.join("\n"),
+    /\\SER1: SyncLevel 1 is below the 5 of what's held/,
+  );
+  // And MTX5 isn't held after it: REL0 gets MTX1, as before.
+  log.length = 0;
+  assert.notEqual(evaluate(aml, "\\REL0"), null);
+  assert.deepEqual(log, [
+    "Release of a mutex of SyncLevel 1 ignored: the last held is 5",
+  ]);
 });
