@@ -3838,3 +3838,50 @@ export function parseSdev(table: Uint8Array): SdevDevice[] {
   }
   return out;
 }
+
+/** The MSCT (Maximum System Characteristics Table): the most the system can grow to. */
+export type Msct = {
+  maxProximityDomains: number;
+  maxClockDomains: number;
+  /** The highest physical address. */
+  maxAddress: number;
+  /** The most each range of proximity domains can have. */
+  domains: {
+    revision: number;
+    /** The first and last proximity domains it's about. */
+    start: number;
+    end: number;
+    /** Processors. */
+    processorCapacity: number;
+    /** Bytes. */
+    memoryCapacity: number;
+  }[];
+};
+
+/**
+ * An MSCT's bytes, read with ACPICA's layout: the domains from the offset
+ * the table gives to its end; one shorter than its 22 bytes, or past the
+ * table, ends them.
+ */
+export function parseMsct(table: Uint8Array): Msct {
+  const t = body(table);
+  const domains: Msct["domains"] = [];
+  for (let o = t.u32(36); o >= 56 && o + 22 <= t.length;) {
+    const len = t.u8(o + 1);
+    if (len < 22 || o + len > t.length) break;
+    domains.push({
+      revision: t.u8(o),
+      start: t.u32(o + 2),
+      end: t.u32(o + 6),
+      processorCapacity: t.u32(o + 10),
+      memoryCapacity: t.u64(o + 14),
+    });
+    o += len;
+  }
+  return {
+    maxProximityDomains: t.u32(40),
+    maxClockDomains: t.u32(44),
+    maxAddress: t.u64(48),
+    domains,
+  };
+}

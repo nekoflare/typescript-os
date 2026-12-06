@@ -35,6 +35,7 @@ import {
   parseWpbt,
   parseAspt,
   parseSdev,
+  parseMsct,
   parseMcfg,
   parsePcct,
   parsePptt,
@@ -2819,4 +2820,61 @@ test("parseSdev reads namespace devices, PCIe endpoints and a secure component",
   const bad = [...ns];
   bad[4] = 200;
   assert.equal(parseSdev(table("SDEV", 1, bad))[0].path, "");
+});
+
+test("parseMsct reads the maximums and each domain range's", () => {
+  const range = (start, end, cpus, memory) => [
+    1,
+    22,
+    ...le(start, 4),
+    ...le(end, 4),
+    ...le(cpus, 4),
+    ...le(memory, 8),
+  ];
+  const head = [
+    ...le(56, 4),
+    ...le(3, 4),
+    ...le(0, 4),
+    ...le(0xfffffffffff, 8),
+  ];
+  const m = parseMsct(
+    table("MSCT", 1, [
+      ...head,
+      ...range(0, 3, 48, 0xfffffffffff),
+      ...range(0, 0, 0, 0),
+    ]),
+  );
+  assert.deepEqual(m, {
+    maxProximityDomains: 3,
+    maxClockDomains: 0,
+    maxAddress: 0xfffffffffff,
+    domains: [
+      {
+        revision: 1,
+        start: 0,
+        end: 3,
+        processorCapacity: 48,
+        memoryCapacity: 0xfffffffffff,
+      },
+      {
+        revision: 1,
+        start: 0,
+        end: 0,
+        processorCapacity: 0,
+        memoryCapacity: 0,
+      },
+    ],
+  });
+  // A range past the table ends them; an offset into the header gives none.
+  assert.equal(
+    parseMsct(table("MSCT", 1, [...head, ...range(0, 3, 48, 1).slice(0, 10)]))
+      .domains.length,
+    0,
+  );
+  const into = [...head];
+  into[0] = 36;
+  assert.deepEqual(
+    parseMsct(table("MSCT", 1, [...into, ...range(0, 3, 48, 1)])).domains,
+    [],
+  );
 });
