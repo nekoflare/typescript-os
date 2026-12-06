@@ -36,6 +36,7 @@ import {
   parseAspt,
   parseSdev,
   parseMsct,
+  parsePrmt,
   parseMcfg,
   parsePcct,
   parsePptt,
@@ -2876,5 +2877,74 @@ test("parseMsct reads the maximums and each domain range's", () => {
   assert.deepEqual(
     parseMsct(table("MSCT", 1, [...into, ...range(0, 3, 48, 1)])).domains,
     [],
+  );
+});
+
+test("parsePrmt reads modules and their handlers as Linux walks them", () => {
+  const guid = (x) => new Array(16).fill(x);
+  const handler = (g, address, data, param) => [
+    ...le(0, 2),
+    ...le(44, 2),
+    ...guid(g),
+    ...le(address, 8),
+    ...le(data, 8),
+    ...le(param, 8),
+  ];
+  const module = (g, handlers) => [
+    ...le(0, 2),
+    ...le(38 + 44 * handlers.length, 2),
+    ...guid(g),
+    ...le(1, 2),
+    ...le(0, 2),
+    ...le(handlers.length, 2),
+    ...le(38, 4),
+    ...le(0, 8),
+    ...handlers.flat(),
+  ];
+  const head = [...guid(0xd7), ...le(60, 4), ...le(2, 4)];
+  const m1 = module(0x50, [
+    handler(0x77, 0x7215437c, 0, 0x71eef998),
+    handler(0x54, 0x721543e4, 0, 0x71eef998),
+  ]);
+  const m2 = module(0x7a, [handler(0x1d, 0x7205644c, 0x71e2c018, 0x71e2bd18)]);
+  const p = parsePrmt(table("PRMT", 0, [...head, ...m1, ...m2]));
+  assert.equal(p.platform, "d7d7d7d7-d7d7-d7d7-d7d7-d7d7d7d7d7d7");
+  assert.deepEqual(
+    p.modules.map((m) => [
+      m.guid.slice(0, 2),
+      m.majorRevision,
+      m.mmioList,
+      m.handlers.map((h) => [
+        h.guid.slice(0, 2),
+        h.address,
+        h.staticDataBuffer,
+        h.acpiParameterBuffer,
+      ]),
+    ]),
+    [
+      [
+        "50",
+        1,
+        0,
+        [
+          ["77", 0x7215437c, 0, 0x71eef998],
+          ["54", 0x721543e4, 0, 0x71eef998],
+        ],
+      ],
+      ["7a", 1, 0, [["1d", 0x7205644c, 0x71e2c018, 0x71e2bd18]]],
+    ],
+  );
+  // A module past the table ends them; handlers stop where the table does.
+  assert.equal(
+    parsePrmt(table("PRMT", 0, [...head, ...m1, ...m2.slice(0, 20)])).modules
+      .length,
+    1,
+  );
+  const short = [...m1];
+  short[2] = 38 + 44; // the module's length counts one handler; its count says two
+  assert.equal(
+    parsePrmt(table("PRMT", 0, [...head, ...short.slice(0, 38 + 44)]))
+      .modules[0].handlers.length,
+    1,
   );
 });

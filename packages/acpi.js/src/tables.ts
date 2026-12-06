@@ -3885,3 +3885,73 @@ export function parseMsct(table: Uint8Array): Msct {
     domains,
   };
 }
+
+/** A PRM (Platform Runtime Mechanism) handler: firmware code the OS calls (by its GUID), with its buffers' physical addresses. */
+export type PrmtHandler = {
+  revision: number;
+  /** As uuidText() writes it. */
+  guid: string;
+  address: number;
+  staticDataBuffer: number;
+  acpiParameterBuffer: number;
+};
+
+/** The PRMT (Platform Runtime Mechanism Table). */
+export type Prmt = {
+  /** The platform's GUID, as uuidText() writes it. */
+  platform: string;
+  modules: {
+    revision: number;
+    guid: string;
+    majorRevision: number;
+    minorRevision: number;
+    /** The physical address of the module's list of MMIO ranges (0: none). */
+    mmioList: number;
+    handlers: PrmtHandler[];
+  }[];
+};
+
+const PRMT_MODULE = 38;
+const PRMT_HANDLER = 44;
+
+/**
+ * A PRMT's bytes, read with ACPICA's layout and walked as Linux's prmt.c
+ * walks them: modules one after another from the header's end, by their
+ * length (one shorter than its fixed part, or past the table, ends
+ * them); each's handlers from its offset, one after another, as many as
+ * fit in the table.
+ */
+export function parsePrmt(table: Uint8Array): Prmt {
+  const t = body(table);
+  const count = t.u32(56);
+  const modules: Prmt["modules"] = [];
+  for (let o = 60, k = 0; k < count && o + PRMT_MODULE <= t.length; k++) {
+    const len = t.u16(o + 2);
+    if (len < PRMT_MODULE || o + len > t.length) break;
+    const handlers: PrmtHandler[] = [];
+    const n = t.u16(o + 24);
+    for (
+      let i = 0, h = o + t.u32(o + 26);
+      i < n && h + PRMT_HANDLER <= t.length;
+      i++, h += PRMT_HANDLER
+    ) {
+      handlers.push({
+        revision: t.u16(h),
+        guid: uuidText(table, h + 4),
+        address: t.u64(h + 20),
+        staticDataBuffer: t.u64(h + 28),
+        acpiParameterBuffer: t.u64(h + 36),
+      });
+    }
+    modules.push({
+      revision: t.u16(o),
+      guid: uuidText(table, o + 4),
+      majorRevision: t.u16(o + 20),
+      minorRevision: t.u16(o + 22),
+      mmioList: t.u64(o + 30),
+      handlers,
+    });
+    o += len;
+  }
+  return { platform: t.length >= 52 ? uuidText(table, 36) : "", modules };
+}

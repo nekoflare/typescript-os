@@ -361,7 +361,9 @@ node)`: Intel's DPTF tables (`_TRT`: which devices heat which zones;
   `parseAspt` (AMD's security processor's registers), `parseSdev` (the
   devices that are secure, by namespace path or PCIe path), `parseMsct`
   (the most proximity domains, clock domains, processors, memory and
-  address the system can grow to), `parseSpcr` and `parseDbg2` (the
+  address the system can grow to), `parsePrmt` (Platform Runtime
+  Mechanism modules and the firmware handlers the OS calls),
+  `parseSpcr` and `parseDbg2` (the
   firmware's console and debug ports), `parseLpit` (S0ix states), and
   `parseDmar` and `parseIvrs` (Intel's and AMD's IOMMUs: their units,
   what devices each covers, I/O APICs and HPETs included, and memory to
