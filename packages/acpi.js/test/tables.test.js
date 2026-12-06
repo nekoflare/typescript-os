@@ -44,6 +44,10 @@ import {
   parseWddt,
   parseRimt,
   rimtMapId,
+  parseRasf,
+  parseBdat,
+  parseWaet,
+  parseDtpr,
   parseMcfg,
   parsePcct,
   parsePptt,
@@ -3558,4 +3562,74 @@ test("parseRimt reads IOMMUs, root complexes and platform devices; rimtMapId map
     ]),
   );
   assert.deepEqual(cut.nodes, []);
+});
+
+test("parseRasf, parseBdat and parseWaet read their fields", () => {
+  const id = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2];
+  assert.deepEqual(
+    parseRasf(table("RASF", 1, id)).channelId,
+    Uint8Array.from(id),
+  );
+  assert.deepEqual(
+    parseBdat(table("BDAT", 1, gas(0, 0, 0, 0, 0x7afb4000))).data,
+    {
+      space: 0,
+      bitWidth: 0,
+      bitOffset: 0,
+      accessSize: 0,
+      address: 0x7afb4000,
+    },
+  );
+  assert.equal(parseBdat(table("BDAT", 1, [])).data, null);
+  assert.deepEqual(parseWaet(table("WAET", 1, le(2, 4))), {
+    rtcNoAck: false,
+    pmTimerOneRead: true,
+    flags: 2,
+  });
+  assert.deepEqual(parseWaet(table("WAET", 1, le(3, 4))), {
+    rtcNoAck: true,
+    pmTimerOneRead: true,
+    flags: 3,
+  });
+});
+
+test("parseDtpr reads TPR instances and the serialization registers", () => {
+  const d = parseDtpr(
+    table("DTPR", 1, [
+      ...le(0, 4),
+      ...le(2, 4),
+      ...le(0, 4),
+      ...le(2, 4),
+      ...le(0xfedd1950, 8),
+      ...le(0xfedd1980, 8),
+      ...le(1, 4),
+      ...le(2, 4),
+      ...le(0xfedd1a50, 8),
+      ...le(0xfedd1a80, 8),
+      ...le(2, 4),
+      ...le(0xd8e9e3e0, 8),
+      ...le(0xd8e693e0, 8),
+    ]),
+  );
+  assert.deepEqual(d, {
+    flags: 0,
+    instances: [
+      { flags: 0, tprBases: [0xfedd1950, 0xfedd1980] },
+      { flags: 1, tprBases: [0xfedd1a50, 0xfedd1a80] },
+    ],
+    serializeRequests: [0xd8e9e3e0, 0xd8e693e0],
+    rest: 0,
+  });
+  // Counts past the table are followed only as far as it goes.
+  const cut = parseDtpr(
+    table("DTPR", 1, [
+      ...le(0, 4),
+      ...le(9, 4),
+      ...le(0, 4),
+      ...le(99, 4),
+      ...le(0xfedd1950, 8),
+    ]),
+  );
+  assert.deepEqual(cut.instances, [{ flags: 0, tprBases: [0xfedd1950] }]);
+  assert.deepEqual(cut.serializeRequests, []);
 });

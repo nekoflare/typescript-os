@@ -4787,3 +4787,83 @@ export function rimtMapId(
   }
   return null;
 }
+
+/** The RASF (RAS features): the identifier of its platform communication channel, as the table has it (12 bytes). */
+export type Rasf = { channelId: Uint8Array };
+
+/** A RASF's bytes, read. */
+export function parseRasf(table: Uint8Array): Rasf {
+  const t = body(table);
+  return { channelId: table.slice(36, Math.min(48, t.length)) };
+}
+
+/** The BDAT (BIOS Data ACPI Table): where the firmware's BIOS data structure (memory training's results) is. */
+export type Bdat = { data: Register | null };
+
+/** A BDAT's bytes, read. */
+export function parseBdat(table: Uint8Array): Bdat {
+  return { data: body(table).gas(36) };
+}
+
+/** The WAET (Windows ACPI Emulated Devices Table): what an emulated machine's devices don't need. */
+export type Waet = {
+  /** Its RTC needs no interrupt acknowledged (ACPICA: "RTC requires no int acknowledge"). */
+  rtcNoAck: boolean;
+  /** Its PM timer needs one read only (ACPICA: "PM timer requires only one read"). */
+  pmTimerOneRead: boolean;
+  flags: number;
+};
+
+/** A WAET's bytes, read. */
+export function parseWaet(table: Uint8Array): Waet {
+  const flags = body(table).u32(36);
+  return {
+    rtcNoAck: (flags & 1) !== 0,
+    pmTimerOneRead: (flags & 2) !== 0,
+    flags,
+  };
+}
+
+/** The DTPR (Intel TXT's DMA Protection Ranges). */
+export type Dtpr = {
+  flags: number;
+  /** Each instance's flags, and the addresses of its TPRs' base registers. */
+  instances: { flags: number; tprBases: number[] }[];
+  /** The addresses of the serialization request registers (to write before a TPR changes). */
+  serializeRequests: number[];
+  /** Bytes the table has past what it says it has (0 in every one of the corpus's). */
+  rest: number;
+};
+
+/**
+ * A DTPR's bytes, read as ACPICA's disassembler walks them: its instances,
+ * each with its TPRs' bases, then the serialization request registers;
+ * a count is followed only as far as the table goes.
+ */
+export function parseDtpr(table: Uint8Array): Dtpr {
+  const t = body(table);
+  const instances: Dtpr["instances"] = [];
+  let o = 44;
+  for (let i = 0, n = t.u32(40); i < n && o + 8 <= t.length; i++) {
+    const tprBases: number[] = [];
+    const k = t.u32(o + 4);
+    const flags = t.u32(o);
+    o += 8;
+    for (let j = 0; j < k && o + 8 <= t.length; j++, o += 8)
+      tprBases.push(t.u64(o));
+    instances.push({ flags, tprBases });
+  }
+  const serializeRequests: number[] = [];
+  if (o + 4 <= t.length) {
+    const n = t.u32(o);
+    o += 4;
+    for (let j = 0; j < n && o + 8 <= t.length; j++, o += 8)
+      serializeRequests.push(t.u64(o));
+  }
+  return {
+    flags: t.u32(36),
+    instances,
+    serializeRequests,
+    rest: Math.max(0, t.length - o),
+  };
+}

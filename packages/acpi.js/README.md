@@ -370,7 +370,10 @@ node)`: Intel's DPTF tables (`_TRT`: which devices heat which zones;
   sizes and MMU, and the timebase), `parseWdrt` and `parseWddt` (the
   watchdog's registers: Microsoft's table, and Intel's for the TCO timer),
   `parseRimt` (RISC-V's IOMMUs and which devices are behind them; `rimtMapId`
-  maps a device's ID to its IOMMU's), `parseAsf` (Alert Standard Format: the management
+  maps a device's ID to its IOMMU's), `parseDtpr` (Intel TXT's DMA
+  protection ranges' registers), `parseBdat` (where the BIOS data
+  structure is), `parseRasf`, `parseWaet` (what an emulated machine's RTC
+  and PM timer don't need), `parseAsf` (Alert Standard Format: the management
   controller's sensors and the alerts they raise, its remote reset and
   power controls, RMCP boot options and SMBus addresses), `parseSpcr` and `parseDbg2` (the
   firmware's console and debug ports), `parseLpit` (S0ix states), and
