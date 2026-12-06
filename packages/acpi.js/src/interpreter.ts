@@ -4730,6 +4730,9 @@ export function describe(o: Obj, depth = 0): string {
       return `Method (${o.argCount} arguments)`;
     case REGION: {
       const r = o;
+      if (r.deferred !== null) {
+        return `OperationRegion (space ${r.space}, its address and length not evaluated yet)`;
+      }
       return `OperationRegion (space ${r.space}, 0x${U.hexDigits(r.offset)}, ${r.length})`;
     }
     case FIELD_UNIT:

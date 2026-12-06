@@ -696,8 +696,16 @@ test("a region put off settles when it's first used, before initialize()", () =>
   );
   // Used before XBAS is there: the access fails, and it's still put off.
   assert.equal(evaluate(aml, "\\RFLD"), null);
+  assert.equal(
+    describe(aml.find("\\RGN0").obj),
+    "OperationRegion (space 0, its address and length not evaluated yet)",
+  );
   aml.load(table("SSDT", 2, name("XBAS", int(0x2000))));
   m.memory.set(0x2000, 7);
   assert.equal(u64ToNumber(evaluate(aml, "\\RFLD")), 7);
   assert.equal(u64ToNumber(aml.find("\\RGN0").obj.offset), 0x2000);
+  assert.equal(
+    describe(aml.find("\\RGN0").obj),
+    "OperationRegion (space 0, 0x2000, 4)",
+  );
 });
