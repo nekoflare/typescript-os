@@ -244,6 +244,13 @@ cold?)` runs `_PSx` and keeps the power resources `_PRx` lists on while
   `wmiQuery`, `wmiSet`, `wmiMethod`, `wmiEnableEvent` and `wmiEventData`
   call a block's `WQxx` (around `WCxx` for an expensive block), `WSxx`,
   `WMxx`, `WExx` and `_WED`, as Linux's wmi driver calls them.
+- The Time and Alarm device (ACPI000E's): `tadCapabilities` (`_GCP`:
+  `TAD_AC_WAKE`, `TAD_REAL_TIME`, ...), `tadTime` and `setTadTime`
+  (`_GRT`, `_SRT`: a `TadTime`, its time zone in minutes from UTC), and
+  for each timer (`TAD_TIMER_AC`, `TAD_TIMER_DC`) `tadTimerValue` and
+  `setTadTimer` (`_TIV`, `_STV`: seconds, `TAD_DISABLED` for off),
+  `tadTimerPolicy` and `setTadTimerPolicy` (`_TIP`, `_STP`),
+  `tadWakeStatus` and `clearTadWakeStatus` (`_GWS`, `_CWS`).
 - `sleepStateLimits(aml, device, state)`: the D-states a device may be
   in while the system is in sleep state `state` (0-4): `shallowest`
   (`_SxD`) and, to wake it, `deepestWake` (`_SxW`); 4 is D3cold.

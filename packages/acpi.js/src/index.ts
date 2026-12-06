@@ -237,6 +237,30 @@ export {
 } from "./wmi.js";
 export type { WmiBlock } from "./wmi.js";
 export {
+  TAD_AC_S4,
+  TAD_AC_S5,
+  TAD_AC_WAKE,
+  TAD_DC_S4,
+  TAD_DC_S5,
+  TAD_DC_WAKE,
+  TAD_DISABLED,
+  TAD_MILLISECONDS,
+  TAD_REAL_TIME,
+  TAD_TIMER_AC,
+  TAD_TIMER_DC,
+  TAD_WAKE_STATUS,
+  clearTadWakeStatus,
+  setTadTime,
+  setTadTimer,
+  setTadTimerPolicy,
+  tadCapabilities,
+  tadTime,
+  tadTimerPolicy,
+  tadTimerValue,
+  tadWakeStatus,
+} from "./tad.js";
+export type { TadTime } from "./tad.js";
+export {
   mapId,
   parseBert,
   parseBgrt,

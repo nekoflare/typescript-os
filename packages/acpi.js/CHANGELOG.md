@@ -99,6 +99,8 @@
   `_SAPIC`.
 - WMI: `wmiBlocks` (`_WDG`), `wmiQuery`, `wmiSet`, `wmiMethod`,
   `wmiEnableEvent` and `wmiEventData`.
+- The Time and Alarm device: `tadCapabilities`, `tadTime` and
+  `setTadTime`, its timers' values, policies and wake status.
 - Devices and events: `DevicePower` (D-states and shared power
   resources), `prepareForSleep` and `wakeFromSleep`, `gpeMethods`,
   `wakeDevices` and `setWake`, GED (`gedInterrupts`, `gedEvent`) and
