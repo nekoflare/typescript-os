@@ -255,6 +255,8 @@ commit?, defer?)` calls its `_DSS`.
   `setTadTimer` (`_TIV`, `_STV`: seconds, `TAD_DISABLED` for off),
   `tadTimerPolicy` and `setTadTimerPolicy` (`_TIP`, `_STP`),
   `tadWakeStatus` and `clearTadWakeStatus` (`_GWS`, `_CWS`).
+- `dosName(aml, device)`: its `_DDN` (`COM1`, say); `disableDevice(aml,
+device)` calls its `_DIS`.
 - `sleepStateLimits(aml, device, state)`: the D-states a device may be
   in while the system is in sleep state `state` (0-4): `shallowest`
   (`_SxD`) and, to wake it, `deepestWake` (`_SxW`); 4 is D3cold.

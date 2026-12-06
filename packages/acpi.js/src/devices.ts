@@ -1191,6 +1191,23 @@ export function description(aml: Interpreter, device: Node): string | null {
   return s;
 }
 
+/** A device's DOS device name (_DDN: "COM1", "LPT1", or, as firmware uses it too, any name; "" is common), or null if it has none, it failed, or it isn't a String. */
+export function dosName(aml: Interpreter, device: Node): string | null {
+  const v = child(aml, device, "_DDN");
+  return v !== null && v.type === STRING ? v.s : null;
+}
+
+/**
+ * Disables a device (_DIS): it stops decoding its resources, as an OS
+ * does to an interrupt link it's about to route, or to a device whose
+ * resources it takes back. True if it ran, false if it has no _DIS or
+ * it failed.
+ */
+export function disableDevice(aml: Interpreter, device: Node): boolean {
+  const m = device.child("_DIS");
+  return m !== undefined && evaluateNode(aml, m) !== null;
+}
+
 /** A slot's user-visible number (_SUN), or null. */
 export function slotNumber(aml: Interpreter, device: Node): number | null {
   return intOf(child(aml, device, "_SUN"));

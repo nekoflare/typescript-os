@@ -144,6 +144,8 @@ export {
   cppc,
   dependencies,
   description,
+  dosName,
+  disableDevice,
   dock,
   eject,
   ejectDependents,

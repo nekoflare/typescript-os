@@ -92,7 +92,8 @@
   `powerSourceOnline`, `lidOpen`, backlight (`brightnessLevels`,
   `brightness`, `setBrightness`), `videoOutputs` and
   `setOutputSwitching`, `outputState` and `setOutputState`, `usbPort`, `physicalLocation`, `dependencies`,
-  `description`, `slotNumber`, removal (`removable`, `eject`,
+  `description`, `dosName` (`_DDN`), `disableDevice` (`_DIS`),
+  `slotNumber`, removal (`removable`, `eject`,
   `ejectDependents`, `ost`, `dock`), `deviceData` (`_DSD`), `dsm` and
   `dsmSupported`, `osc`, `uuid` and `uuidText`.
 - `setInterruptModel` (`\_PIC`), and `INTERRUPT_MODEL_PIC`, `_APIC` and

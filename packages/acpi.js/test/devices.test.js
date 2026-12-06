@@ -31,6 +31,8 @@ import {
   setInterruptModel,
   sleepStateLimits,
   outputState,
+  dosName,
+  disableDevice,
   setOutputState,
   setCoolingPolicy,
   COOLING_ACTIVE,
@@ -866,4 +868,21 @@ test("outputState reads _DCS and _DGS; setOutputState calls _DSS", () => {
   assert.equal(setOutputState(aml, lcd, false, false, true), true);
   assert.equal(aml.find("\\LCD0.DSSV").obj.lo, 0x40000000);
   assert.equal(setOutputState(aml, aml.find("\\CRT0"), true), false);
+});
+
+test("dosName reads _DDN; disableDevice calls _DIS", () => {
+  const { aml } = loadedWith([
+    ...device("UAR1", [
+      ...name("_DDN", str("COM1")),
+      ...name("ENAB", int(1)),
+      ...method("_DIS", 0, store(int(0), path("ENAB"))),
+    ]),
+    ...device("UAR2", [...name("_DDN", int(2))]),
+  ]);
+  const u1 = aml.find("\\UAR1");
+  assert.equal(dosName(aml, u1), "COM1");
+  assert.equal(dosName(aml, aml.find("\\UAR2")), null);
+  assert.equal(disableDevice(aml, u1), true);
+  assert.equal(aml.find("\\UAR1.ENAB").obj.lo, 0);
+  assert.equal(disableDevice(aml, aml.find("\\UAR2")), false);
 });
