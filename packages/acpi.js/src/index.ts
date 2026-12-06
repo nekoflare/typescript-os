@@ -140,6 +140,8 @@ export {
   batteryInfo,
   batteryStatus,
   setBatteryTrip,
+  notificationThreshold,
+  indicateTemperature,
   ambientLight,
   brightness,
   brightnessLevels,

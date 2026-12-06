@@ -427,6 +427,39 @@ function celsius(o: Obj | null): number | null {
   return n === null ? null : (n - 2732) / 10;
 }
 
+/**
+ * How many degrees a device's temperature moves before the platform is
+ * told it again (_NTT; _DTI tells it), or null if the device has no _NTT,
+ * or it failed. Firmware gives it in tenths of a kelvin either as the
+ * change itself (50: 5 degrees) or, as most do, as 0 °C plus the change
+ * (2782: 5 degrees); both are read.
+ */
+export function notificationThreshold(
+  aml: Interpreter,
+  device: Node,
+): number | null {
+  const n = intOf(child(aml, device, "_NTT"));
+  if (n === null) return null;
+  return (n >= 2732 ? n - 2732 : n) / 10;
+}
+
+/**
+ * Tells the platform a device's temperature (_DTI), in degrees Celsius
+ * (given to it in tenths of a kelvin). True if it ran, false if the device
+ * has no _DTI or it failed.
+ */
+export function indicateTemperature(
+  aml: Interpreter,
+  device: Node,
+  celsius: number,
+): boolean {
+  const m = device.child("_DTI");
+  return (
+    m !== undefined &&
+    evaluateNode(aml, m, [integer(Math.round(celsius * 10) + 2732)]) !== null
+  );
+}
+
 /** A thermal zone's temperature and trip points, each evaluated. */
 export function thermalZone(aml: Interpreter, zone: Node): ThermalZone {
   const active: number[] = [];

@@ -282,6 +282,10 @@ device)` calls its `_DIS`.
 - `thermalRelationships(aml, node)` and `activeRelationships(aml,
 node)`: Intel's DPTF tables (`_TRT`: which devices heat which zones;
   `_ART`: which fans cool them, how fast at each trip point).
+- `notificationThreshold(aml, device)`: how many degrees a device's
+  temperature moves before the platform is told it again (`_NTT`, which
+  firmware gives as the change in tenths of a kelvin, or as 0 °C plus
+  it); `indicateTemperature(aml, device, celsius)` tells it (`_DTI`).
 - `powerConsumers(aml, source)`: what a power source powers (`_PCL`).
 - `sleepStateLimits(aml, device, state)`: the D-states a device may be
   in while the system is in sleep state `state` (0-4): `shallowest`

@@ -40,6 +40,8 @@ import {
   hardwareRevision,
   subsystemId,
   setBatteryTrip,
+  notificationThreshold,
+  indicateTemperature,
   setDriveData,
   ambientLight,
   powerConsumers,
@@ -1078,6 +1080,24 @@ test("setBatteryTrip calls _BTP", () => {
   assert.equal(setBatteryTrip(aml, aml.find("\\BAT0"), 4200), true);
   assert.equal(aml.find("\\BAT0.TRIP").obj.lo, 4200);
   assert.equal(setBatteryTrip(aml, aml.find("\\BAT1"), 1), false);
+});
+
+test("notificationThreshold reads _NTT either way, indicateTemperature calls _DTI", () => {
+  const { aml } = loadedWith([
+    ...device("WRLS", [
+      ...name("LSTM", int(0)),
+      ...method("_NTT", 0, ret(int(0x0ade))),
+      ...method("_DTI", 1, store(arg(0), path("LSTM"))),
+    ]),
+    ...device("TSR0", [...method("_NTT", 0, ret(int(50)))]),
+  ]);
+  const wrls = aml.find("\\WRLS");
+  assert.equal(notificationThreshold(aml, wrls), 5);
+  assert.equal(notificationThreshold(aml, aml.find("\\TSR0")), 5);
+  assert.equal(indicateTemperature(aml, wrls, 41.5), true);
+  assert.equal(aml.find("\\WRLS.LSTM").obj.lo, 3147);
+  assert.equal(indicateTemperature(aml, aml.find("\\TSR0"), 20), false);
+  assert.equal(notificationThreshold(aml, aml.root), null);
 });
 
 test("setDriveData calls _SDD with 512 bytes", () => {
