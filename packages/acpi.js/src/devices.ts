@@ -1208,6 +1208,37 @@ export function disableDevice(aml: Interpreter, device: Node): boolean {
   return m !== undefined && evaluateNode(aml, m) !== null;
 }
 
+/** The power resource whose _RST resets `device` (_PRR), or null if it has none, it failed, or it doesn't name one. */
+export function resetPowerResource(
+  aml: Interpreter,
+  device: Node,
+): Node | null {
+  const r = nodeList(aml, device, "_PRR");
+  return r !== null && r.length > 0 ? r[0] : null;
+}
+
+/**
+ * Resets a device: by its own _RST (a function-level reset, of it
+ * alone) if it has one, else by the _RST of its _PRR's power resource
+ * (a platform-level reset, of every device that shares it): "device" or
+ * "power resource" for which it did, null if it can't be reset or the
+ * reset failed. Everything that shares a power resource has to be
+ * quiesced before it's reset.
+ */
+export function resetDevice(
+  aml: Interpreter,
+  device: Node,
+): "device" | "power resource" | null {
+  const own = device.child("_RST");
+  if (own !== undefined) {
+    return evaluateNode(aml, own) !== null ? "device" : null;
+  }
+  const pr = resetPowerResource(aml, device);
+  const rst = pr?.child("_RST");
+  if (rst === undefined) return null;
+  return evaluateNode(aml, rst) !== null ? "power resource" : null;
+}
+
 /**
  * How many processors the processor aggregator device (ACPI000C) asks
  * the OS to idle (_PUR: revision 1, then the count), as Linux's

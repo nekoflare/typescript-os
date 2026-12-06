@@ -148,6 +148,8 @@ export {
   disableDevice,
   ataTaskFiles,
   processorsToIdle,
+  resetPowerResource,
+  resetDevice,
   dock,
   eject,
   ejectDependents,

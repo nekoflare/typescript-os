@@ -255,6 +255,9 @@ commit?, defer?)` calls its `_DSS`.
   `setTadTimer` (`_TIV`, `_STV`: seconds, `TAD_DISABLED` for off),
   `tadTimerPolicy` and `setTadTimerPolicy` (`_TIP`, `_STP`),
   `tadWakeStatus` and `clearTadWakeStatus` (`_GWS`, `_CWS`).
+- `resetDevice(aml, device)`: resets a device by its own `_RST`, or by
+  the `_RST` of its `_PRR`'s power resource (`resetPowerResource`),
+  which resets everything that shares it.
 - `processorsToIdle(aml, aggregator)`: how many processors the processor
   aggregator (ACPI000C) asks to be idled (`_PUR`).
 - `ataTaskFiles(aml, drive)`: the ATA commands its `_GTF` wants sent

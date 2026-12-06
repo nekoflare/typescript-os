@@ -35,6 +35,8 @@ import {
   disableDevice,
   ataTaskFiles,
   processorsToIdle,
+  resetPowerResource,
+  resetDevice,
   setOutputState,
   setCoolingPolicy,
   COOLING_ACTIVE,
@@ -916,4 +918,29 @@ test("processorsToIdle reads _PUR", () => {
   ]);
   assert.equal(processorsToIdle(aml, aml.find("\\PAD0")), 4);
   assert.equal(processorsToIdle(aml, aml.find("\\PAD1")), null);
+});
+
+test("resetDevice: its own _RST, else its _PRR's", () => {
+  const { aml } = loadedWith([
+    ...name("RSTS", int(0)),
+    // PowerResource (PRST, 0, 0) { _RST: RSTS = 2 }
+    0x5b,
+    0x84,
+    ...pkg([
+      ...path("PRST"),
+      0,
+      0,
+      0,
+      ...method("_RST", 0, store(int(2), path("\\RSTS"))),
+    ]),
+    ...device("FLR0", [...method("_RST", 0, store(int(1), path("\\RSTS")))]),
+    ...device("PLR0", [...name("_PRR", pkgOf(path("\\PRST")))]),
+    ...device("NONE", []),
+  ]);
+  assert.equal(resetDevice(aml, aml.find("\\FLR0")), "device");
+  assert.equal(aml.find("\\RSTS").obj.lo, 1);
+  assert.equal(resetPowerResource(aml, aml.find("\\PLR0")), aml.find("\\PRST"));
+  assert.equal(resetDevice(aml, aml.find("\\PLR0")), "power resource");
+  assert.equal(aml.find("\\RSTS").obj.lo, 2);
+  assert.equal(resetDevice(aml, aml.find("\\NONE")), null);
 });
