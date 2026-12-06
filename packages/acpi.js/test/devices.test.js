@@ -34,6 +34,8 @@ import {
   dosName,
   disableDevice,
   ataTaskFiles,
+  ideTiming,
+  setIdeTiming,
   processorsToIdle,
   resetPowerResource,
   resetDevice,
@@ -943,4 +945,41 @@ test("resetDevice: its own _RST, else its _PRR's", () => {
   assert.equal(resetDevice(aml, aml.find("\\PLR0")), "power resource");
   assert.equal(aml.find("\\RSTS").obj.lo, 2);
   assert.equal(resetDevice(aml, aml.find("\\NONE")), null);
+});
+
+test("ideTiming reads _GTM; setIdeTiming calls _STM", () => {
+  const dw = (n) => [n & 0xff, (n >> 8) & 0xff, (n >> 16) & 0xff, n >>> 24];
+  const { aml } = loadedWith([
+    ...device("IDE0", [
+      ...name(
+        "GTMB",
+        buf([
+          ...dw(120),
+          ...dw(20),
+          ...dw(600),
+          ...dw(0xffffffff),
+          ...dw(0x11),
+        ]),
+      ),
+      ...method("_GTM", 0, ret(path("GTMB"))),
+      ...name("STMB", buf(new Array(20).fill(0))),
+      ...name("ID1B", buf([0, 0])),
+      ...method("_STM", 3, [
+        ...store(arg(0), path("STMB")),
+        ...store(arg(2), path("ID1B")),
+      ]),
+    ]),
+  ]);
+  const ide = aml.find("\\IDE0");
+  const t = ideTiming(aml, ide);
+  assert.deepEqual(t, { pio: [120, 600], dma: [20, 0xffffffff], flags: 0x11 });
+  const id1 = new Uint8Array(512);
+  id1[0] = 0x40;
+  assert.equal(setIdeTiming(aml, ide, t, [null, id1]), true);
+  assert.deepEqual(
+    [...aml.find("\\IDE0.STMB").obj.data],
+    [...aml.find("\\IDE0.GTMB").obj.data],
+  );
+  // A store into a Buffer keeps its size: the first two bytes.
+  assert.deepEqual([...aml.find("\\IDE0.ID1B").obj.data], [0x40, 0]);
 });

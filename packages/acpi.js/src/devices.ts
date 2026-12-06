@@ -1256,6 +1256,63 @@ export function processorsToIdle(
   return intOf(v.items[1]);
 }
 
+/** An IDE channel's timing (_GTM, and what _STM takes), as ACPI 6.5's 9.9.2 has it. */
+export type IdeTiming = {
+  /** Each drive's (master, slave) PIO cycle time, in nanoseconds; 0xFFFFFFFF if it isn't supported. */
+  pio: [number, number];
+  /** Each drive's DMA cycle time, in nanoseconds; 0xFFFFFFFF if it isn't supported. */
+  dma: [number, number];
+  /** Bit 0 drive 0 uses UDMA, 1 drive 0's IORDY, 2 drive 1 UDMA, 3 drive 1's IORDY, 4 the channel's timing is independent. */
+  flags: number;
+};
+
+const dwordAt = (b: Uint8Array, o: number): number =>
+  (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
+
+/** An IDE channel's timing (_GTM: 5 DWords), as Linux's pata_acpi reads it; null if it has none, it failed, or gave fewer than 20 bytes. */
+export function ideTiming(aml: Interpreter, channel: Node): IdeTiming | null {
+  const v = child(aml, channel, "_GTM");
+  if (v === null || v.type !== BUFFER || v.data.length < 20) return null;
+  const b = v.data;
+  return {
+    pio: [dwordAt(b, 0), dwordAt(b, 8)],
+    dma: [dwordAt(b, 4), dwordAt(b, 12)],
+    flags: dwordAt(b, 16),
+  };
+}
+
+/**
+ * Sets an IDE channel's timing (_STM), with each drive's IDENTIFY DEVICE
+ * data (512 bytes, or null for no drive there; the firmware reads what
+ * it supports from it): true if it ran, false if it has no _STM or it
+ * failed.
+ */
+export function setIdeTiming(
+  aml: Interpreter,
+  channel: Node,
+  t: IdeTiming,
+  identify: [Uint8Array | null, Uint8Array | null],
+): boolean {
+  const m = channel.child("_STM");
+  if (m === undefined) return false;
+  const b = new Uint8Array(20);
+  const view = new DataView(b.buffer);
+  view.setUint32(0, t.pio[0] >>> 0, true);
+  view.setUint32(4, t.dma[0] >>> 0, true);
+  view.setUint32(8, t.pio[1] >>> 0, true);
+  view.setUint32(12, t.dma[1] >>> 0, true);
+  view.setUint32(16, t.flags >>> 0, true);
+  const id = (d: Uint8Array | null): Buffer => {
+    const out = new Uint8Array(512);
+    if (d !== null) out.set(d.subarray(0, 512));
+    return new Buffer(out);
+  };
+  return (
+    evaluateNode(aml, m, [new Buffer(b), id(identify[0]), id(identify[1])]) !==
+    null
+  );
+}
+
 /** An ATA command _GTF has the OS send a drive: its taskfile registers, in the order _GTF has them. */
 export type AtaTaskFile = {
   features: number;

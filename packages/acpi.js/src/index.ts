@@ -147,6 +147,8 @@ export {
   dosName,
   disableDevice,
   ataTaskFiles,
+  ideTiming,
+  setIdeTiming,
   processorsToIdle,
   resetPowerResource,
   resetDevice,
@@ -202,6 +204,7 @@ export type {
   VideoOutput,
   OutputState,
   AtaTaskFile,
+  IdeTiming,
   WakeInfo,
 } from "./devices.js";
 export {
