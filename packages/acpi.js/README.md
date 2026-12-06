@@ -12,7 +12,9 @@ log, and the memory, I/O ports and PCI configuration space that operation
 regions reach) it gets from a `Host` that you write for your kernel.
 
 Its semantics follow uACPI's (and so NT's), and it passes uACPI's own test
-cases (`test/uacpi/`): stores to named objects keeping their type and size,
+cases (`test/uacpi/`) but six, which tell that a table failed to load by
+its `Load` being False, where acpi.js loads the rest of it, as below:
+stores to named objects keeping their type and size,
 references followed to the end (a name holding one is an alias), fields
 never replaced, arguments passed as NT passes them, `\_OSI` answering as
 Windows does, `_REG` run as uACPI runs it, the I/O ports and PCI header
@@ -340,7 +342,10 @@ those above unless the host handles them.
 
 `npm test`: the package's own, and uACPI's test cases, compiled
 (`test/uacpi/`, made by `node scripts/uacpi-cases.mjs`, which needs git,
-python3, iasl and acpiexec) and run as uACPI's test runner runs them.
+python3, iasl and acpiexec) and run as uACPI's test runner runs them;
+six expect what ACPICA's way of loading makes of them (a `Load` that's
+True), and check what they're about otherwise (no reference cycle made,
+for one).
 
 `node scripts/real-tables.mjs` runs 662 real machines' tables
 ([linuxhw/ACPI](https://github.com/linuxhw/ACPI)'s acpidumps, which it
