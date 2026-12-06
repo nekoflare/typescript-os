@@ -20,7 +20,10 @@ registers NT keeps from AML kept from it, integers 32 bits wide when the
 DSDT is of revision 1. While a table loads, a statement that fails (a name
 that's there already or missing, a method that fails, any other error) is
 skipped, and the rest of the table loads, as under ACPICA (uACPI gives
-up on the table).
+up on the table). An `OperationRegion` whose address or length names
+what a later table has is made all the same, and they're evaluated when
+the namespace is initialized (or the region is first used), where ACPICA
+evaluates every region's.
 
 ## Use
 

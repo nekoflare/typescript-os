@@ -38,7 +38,9 @@
 - A statement that fails while a table loads is skipped, and the rest of
   the table loads, as under ACPICA; it skipped the rest of its scope.
   `load()` is false only when where a statement ends can't be found,
-  and AML's `Load` of a table with an error is True.
+  and AML's `Load` of a table with an error is True. An
+  `OperationRegion` whose address or length names a later table's object
+  is made, and they're evaluated by `initialize()` or on its first use.
 - Mutexes are acquired in SyncLevel order (a serialized method below the
   SyncLevel of what's held fails), and what an evaluation holds is let
   go of when it ends.

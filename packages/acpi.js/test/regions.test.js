@@ -642,3 +642,62 @@ test("a field read as a Buffer past 16 MiB fails, as a Buffer that big does", ()
   // Nothing was read.
   assert.deepEqual(accesses, []);
 });
+
+test("a region whose address names a later table's object is evaluated when the namespace is initialized", () => {
+  // DSDT: OperationRegion (RGN0, SystemMemory, XBAS + 0x10, 4)
+  //       Field (RGN0, DWordAcc, NoLock, Preserve) { FLD0, 32 }
+  //       OperationRegion (RGN1, SystemMemory, NOPE, 4)
+  //       Method (RFLD) { Return (FLD0) }
+  // SSDT: Name (XBAS, 0x1000)
+  const m = mockHost(true);
+  const aml = new Interpreter(m.host);
+  assert.equal(
+    aml.load(
+      table("DSDT", 2, [
+        ...opRegion(
+          "RGN0",
+          SYSTEM_MEMORY,
+          [0x72, ...path("XBAS"), ...int(0x10), 0x00],
+          int(4),
+        ),
+        ...field("RGN0", DWORD_ACC, [["FLD0", 32]]),
+        ...opRegion("RGN1", SYSTEM_MEMORY, path("NOPE"), int(4)),
+        ...method("RFLD", 0, ret(path("FLD0"))),
+      ]),
+    ),
+    true,
+  );
+  // Nothing was skipped: the regions are there, their address put off.
+  assert.equal(aml.loadErrors, 0, m.log.join("\n"));
+  assert.equal(aml.find("\\RGN0").obj.type, 10);
+  assert.notEqual(aml.find("\\FLD0"), null);
+  aml.load(table("SSDT", 2, name("XBAS", int(0x1000))));
+  initialize(aml);
+  const r = aml.find("\\RGN0").obj;
+  assert.deepEqual([u64ToNumber(r.offset), r.length], [0x1010, 4]);
+  m.memory.set(0x1010, 0x12345678);
+  assert.equal(u64ToNumber(evaluate(aml, "\\RFLD")), 0x12345678);
+  // NOPE is never there: said once, at initialize().
+  assert.match(
+    m.log.join("\n"),
+    /\\RGN1: its address and length can't be evaluated: NOPE doesn't exist/,
+  );
+});
+
+test("a region put off settles when it's first used, before initialize()", () => {
+  const m = mockHost(true);
+  const aml = new Interpreter(m.host);
+  aml.load(
+    table("DSDT", 2, [
+      ...opRegion("RGN0", SYSTEM_MEMORY, path("XBAS"), int(4)),
+      ...field("RGN0", DWORD_ACC, [["FLD0", 32]]),
+      ...method("RFLD", 0, ret(path("FLD0"))),
+    ]),
+  );
+  // Used before XBAS is there: the access fails, and it's still put off.
+  assert.equal(evaluate(aml, "\\RFLD"), null);
+  aml.load(table("SSDT", 2, name("XBAS", int(0x2000))));
+  m.memory.set(0x2000, 7);
+  assert.equal(u64ToNumber(evaluate(aml, "\\RFLD")), 7);
+  assert.equal(u64ToNumber(aml.find("\\RGN0").obj.offset), 0x2000);
+});

@@ -49,6 +49,8 @@ export type RegionHost = {
   osiXp(): boolean;
   /** How long one access to a field may take, as a While loop may run (ms). */
   readonly loopTimeoutMs: number;
+  /** Evaluates a region's address and length, if they were put off (Region.deferred); throws if they can't be. */
+  settleRegion(r: Region): void;
 };
 
 const SPACE_NAMES = [
@@ -301,6 +303,7 @@ function regionAccess(
   rh: RegionHost,
 ): number {
   if (r.detached) throw new Error(`${r.node.path()} is gone`);
+  if (r.deferred !== null) rh.settleRegion(r);
   if (off + bytes > r.length) {
     throw new Error(
       `access at ${off} (${bytes} bytes) is past the end of ${r.node.path()} (${r.length} bytes)`,

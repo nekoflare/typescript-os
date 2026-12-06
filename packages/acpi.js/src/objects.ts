@@ -309,10 +309,17 @@ export class Region {
   detached = false;
   /** PCC, with a handler that sends: what its fields read and write. */
   pccBuffer: Uint8Array | null = null;
+  /**
+   * Its address and length weren't there yet when its table loaded (they
+   * name something a later table has): where they are, evaluated when the
+   * namespace is initialized or the region is first used, as ACPICA
+   * evaluates them. Until then, offset and length are 0. @internal
+   */
+  deferred: { code: Uint8Array; pc: number; scope: Node } | null = null;
   constructor(
     readonly space: number,
-    readonly offset: U64,
-    readonly length: number,
+    public offset: U64,
+    public length: number,
     readonly node: Node,
   ) {}
 }

@@ -85,6 +85,7 @@ export function integer(n: number): Integer {
 export function initialize(aml: Interpreter): InitResult {
   const r: InitResult = { initialized: 0, errors: 0 };
   aml.ready = true;
+  aml.settleRegions();
   const run = (n: Node, args: Obj[]): boolean => {
     const v = evaluateNode(aml, n, args);
     if (v === null) r.errors++;

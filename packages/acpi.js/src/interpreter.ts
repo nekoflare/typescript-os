@@ -421,6 +421,8 @@ export class Interpreter {
   private jitRuns = 0;
   /** The method being compiled, and what's compiled so far. */
   private gen: Gen | null = null;
+  /** Regions whose address and length were put off (Region.deferred). */
+  private deferredRegions: Region[] = [];
   /** statementEnd() is skipping: skipTerm() passes Load, LoadTable and Unload too, which the jit leaves to the interpreter. */
   private skippingStatement = false;
   /** Errors that skipped the rest of a scope (see load()). */
@@ -1015,6 +1017,7 @@ export class Interpreter {
     if (src.type === REGION) {
       const r = src;
       if (r.space !== SPACE_MEMORY) fail("Load: the region isn't SystemMemory");
+      this.settleRegion(r);
       if (r.length < 36) {
         fail(`Load: the region is too small (${r.length} bytes)`);
       }
@@ -1126,6 +1129,67 @@ export class Interpreter {
     } finally {
       this.skippingStatement = false;
       this.pc = pc;
+    }
+  }
+
+  /** Where `n` terms from `at` end, as term() parses them, without running them. */
+  private termsEnd(at: number, n: number): number {
+    const pc = this.pc;
+    this.pc = at;
+    this.skippingStatement = true;
+    try {
+      for (let i = 0; i < n; i++) this.skipTerm();
+      return this.pc;
+    } finally {
+      this.skippingStatement = false;
+      this.pc = pc;
+    }
+  }
+
+  /**
+   * A region's address and length, if they were put off while its table
+   * loaded: evaluated now, where they were, as that table's top level
+   * would have. Throws if they still can't be (the access fails). @internal
+   */
+  settleRegion(r: Region): void {
+    const d = r.deferred;
+    if (d === null) return;
+    const code = this.code;
+    const pc = this.pc;
+    const frame = this.frame;
+    const top = this.argTop;
+    this.setCode(d.code);
+    this.pc = d.pc;
+    this.frame = new Frame(d.scope, null);
+    try {
+      const offset = this.int(this.term());
+      const length = U.num(this.int(this.term()));
+      r.offset = offset;
+      r.length = length;
+      r.deferred = null;
+    } catch (e) {
+      this.popArgs(top);
+      throw new AmlError(
+        `${r.node.path()}: its address and length can't be evaluated: ${errorText(e)}`,
+      );
+    } finally {
+      this.setCode(code);
+      this.pc = pc;
+      this.frame = frame;
+    }
+  }
+
+  /** Every region put off, settled (initialize()'s first step): one that can't be is logged, and fails when it's used. @internal */
+  settleRegions(): void {
+    const regions = this.deferredRegions;
+    this.deferredRegions = [];
+    for (const r of regions) {
+      if (r.node.obj !== r) continue;
+      try {
+        this.settleRegion(r);
+      } catch (e) {
+        this.log(errorText(e));
+      }
     }
   }
 
@@ -2996,11 +3060,35 @@ export class Interpreter {
       case ExtOp.OperationRegion: {
         const n = this.name();
         const space = this.byte();
-        const offset = this.int(this.term());
-        const length = U.num(this.int(this.term()));
+        const at = this.pc;
+        const top = this.argTop;
+        let offset = U.ZERO;
+        let length = 0;
+        let deferred = false;
+        try {
+          offset = this.int(this.term());
+          length = U.num(this.int(this.term()));
+        } catch (e) {
+          // While loading, an address or length that names what isn't
+          // there yet (a later table's) is put off until the namespace
+          // is initialized, as ACPICA puts every region's off.
+          if (!(e instanceof NameError) || !this.loading()) throw e;
+          this.popArgs(top);
+          try {
+            this.pc = this.termsEnd(at, 2);
+          } catch {
+            throw e;
+          }
+          deferred = true;
+        }
         const node = this.declare(n, UNINITIALIZED);
         if (node !== null) {
           const r = new Region(space, offset, length, node);
+          if (deferred) {
+            r.deferred = { code: this.code, pc: at, scope: this.frame.scope };
+            // initialize() settles those it finds; later ones settle when used.
+            if (!this.ready) this.deferredRegions.push(r);
+          }
           node.obj = r;
           if (this.ready) this.connect(r);
         }
