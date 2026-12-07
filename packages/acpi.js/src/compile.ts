@@ -35,6 +35,7 @@ import {
   fail,
 } from "./aslparse.js";
 import { compileDataTable } from "./dttables.js";
+import { parseSyntax } from "./aslsyntax.js";
 import {
   type IncludeReader,
   type Origin,
@@ -444,6 +445,8 @@ type Entry = {
   body?: (Term | null)[];
   /** Whether it returns a value on some paths and none on others (iasl's OP_METHOD_SOME_NO_RETVAL). */
   someNoValue?: boolean;
+  /** Where a method's body ends: iasl knows what it returns once its method analysis is past there. */
+  end?: Pos;
   /** Its type, as ACPICA names it (Device, Method, Mutex, Region, ...); "Data" for a Name of an Integer, String or Buffer. */
   type?: string;
   /** Whether the table defines it (after an External of it, too). */
@@ -509,6 +512,8 @@ class Compiler {
   private method: MethodState | null = null;
   /** iasl's warnings and remarks, as they're found. */
   private readonly found: AslWarning[] = [];
+  /** How many Whiles (and Switches, iasl's Whiles) enclose what's compiled. */
+  private loops = 0;
   /** The errors, as they're found: iasl goes on past them, and so does this. */
   readonly errors: AslError[] = [];
   /** Whether the table's being declared (iasl's load) or compiled: its errors come first on a line. */
@@ -530,7 +535,30 @@ class Compiler {
    */
   sortedErrors(): AslError[] {
     const rank = (e: AslError) => this.ranks.get(e) ?? PASS_XREF;
-    return [...this.errors].sort((a, b) => rank(a) - rank(b));
+    // Nor the method analysis's past where it stopped (see warnings).
+    const stop = this.methodWalkStop;
+    const errors =
+      stop === null
+        ? this.errors
+        : this.errors.filter(
+            (e) =>
+              (rank(e) !== PASS_METHOD ||
+                e.line < stop.line ||
+                (e.line === stop.line && e.column <= stop.column)) &&
+              this.walkPast(this.afterWalk.get(e)),
+          );
+    return [...errors].sort((a, b) => rank(a) - rank(b));
+  }
+
+  /** Whether e is one of iasl's parse's errors. */
+  isSyntaxError(e: AslError): boolean {
+    return this.ranks.get(e) === PASS_PARSE;
+  }
+
+  /** A syntax error of iasl's parser's, which comes first on its line. */
+  syntaxError(e: AslError): void {
+    this.errors.push(e);
+    this.ranks.set(e, PASS_PARSE);
   }
 
   /** An error that the compilation goes on past, as iasl does. */
@@ -568,9 +596,10 @@ class Compiler {
     if (stop === null) return this.found;
     return this.found.filter(
       (w) =>
-        !METHOD_WALK_WARNINGS.has(w.id) ||
-        w.line < stop.line ||
-        (w.line === stop.line && w.column <= stop.column),
+        (!METHOD_WALK_WARNINGS.has(w.id) ||
+          w.line < stop.line ||
+          (w.line === stop.line && w.column <= stop.column)) &&
+        this.walkPast(this.afterWalk.get(w)),
     );
   }
   /** The table's own Switch temporaries (Switches outside methods). */
@@ -1168,6 +1197,7 @@ class Compiler {
           if (e.defined === true) {
             e.args = count !== null && count.k === "int" ? count.v.lo & 7 : 0;
             e.noValue = !returnsValue(t.body ?? []);
+            e.end = t.k === "call" ? (t.end ?? t.at) : undefined;
             e.body = t.body ?? [];
             const r = returnCounts(t.body ?? []);
             e.someNoValue = r.withValue > 0 && r.noValue > 0;
@@ -1597,8 +1627,26 @@ class Compiler {
       return x.v;
     };
     text(a[0], "the AML file name", 1 << 16);
-    const signature = text(a[1], "the signature", 4);
-    if (signature.length !== 4) fail(a[1]!.at, "the signature is 4 characters");
+    // iasl's checks (OpnDoDefinitionBlock): its length, and that its
+    // characters (and the NUL after a shorter one) are letters and digits.
+    const written = text(a[1], "the signature", 1 << 16);
+    if (this.check) {
+      const at = a[1]!.at;
+      if (written.length !== 4)
+        this.report(
+          at,
+          "Invalid Table Signature (Length must be exactly 4 characters)",
+        );
+      for (let i = 0; i < Math.min(4, written.length + 1); i++) {
+        const c = String.fromCharCode(written[i] ?? 0);
+        if (!/^[A-Za-z0-9]$/.test(c))
+          this.report(
+            at,
+            "Invalid Table Signature (Contains non-alphanumeric characters)",
+          );
+      }
+    }
+    const signature = [0, 1, 2, 3].map((i) => written[i] ?? 0);
     // Only a DSDT is known to be loaded at the root: iasl shortens names in
     // it alone (TrDoDefinitionBlock).
     this.optimizeNames =
@@ -1831,6 +1879,7 @@ class Compiler {
    * of its semantic analysis), unless it's folded to a constant.
    */
   private checkStatement(t: Term, unused: boolean): void {
+    if (t.k === "error") return;
     const data = (what: string): never =>
       fail(t.at, `${what} is data, not a statement`);
     if (t.k === "int" || t.k === "str") data("A constant");
@@ -1852,10 +1901,13 @@ class Compiler {
     const targets = RESULT_TARGETS[n];
     const args = x.k === "call" ? (x.args ?? []) : [];
     const none = (i: number) => (args[i] ?? null) === null;
+    // ASL+'s `!=`, `<=` and `>=` aren't checked, as iasl has it.
+    if (t.k === "op" && (t.op === "!=" || t.op === "<=" || t.op === ">="))
+      return;
     if (
       targets === undefined ? RESULT_ONLY.has(n) : targets.every((i) => none(i))
     )
-      fail(t.at, "Result is not used, operator has no effect");
+      this.report(t.at, "Result is not used, operator has no effect");
   }
 
   /** If, its ElseIfs (an Else's If) and its Else, from `i` in the chain. */
@@ -1891,6 +1943,7 @@ class Compiler {
 
   /** A term in a term list: a declaration, a statement or an expression. */
   private statement(t: Term): Bytes {
+    if (t.k === "error") return [0xa3];
     if (t.k !== "call" && t.k !== "id") return this.termArg(t);
     const n = lower(t.name);
     const a = t.k === "call" ? (t.args ?? []) : [];
@@ -2156,7 +2209,15 @@ class Compiler {
       case "while": {
         if (a.length !== 1 || a[0] === null)
           fail(t.at, "While takes a predicate");
-        return [0xa2, ...pkg([...this.termArg(a[0]!), ...this.block(t)], t.at)];
+        this.loops++;
+        try {
+          return [
+            0xa2,
+            ...pkg([...this.termArg(a[0]!), ...this.block(t)], t.at),
+          ];
+        } finally {
+          this.loops--;
+        }
       }
       case "switch":
         // Outside a method, iasl's TrDoSwitch takes the DefinitionBlock
@@ -2171,14 +2232,21 @@ class Compiler {
             "remark",
           );
         }
-        return this.switch(t);
+        // A While, to iasl.
+        this.loops++;
+        try {
+          return this.switch(t);
+        } finally {
+          this.loops--;
+        }
       case "case":
       case "default":
         return fail(t.at, `${t.name} outside a Switch`);
       case "break":
-        return [0xa5];
       case "continue":
-        return [0x9f];
+        if (this.loops === 0 && this.check)
+          this.report(t.at, "No enclosing While statement");
+        return [n === "break" ? 0xa5 : 0x9f];
       case "noop":
         return [0xa3];
       case "breakpoint":
@@ -2186,6 +2254,8 @@ class Compiler {
       case "return": {
         const x = arg(0);
         const seg = this.method?.seg;
+        // Outside a method, iasl's method analysis stops, without a word.
+        if (!this.inMethod) this.methodWalkStop ??= t.at;
         // A value from a reserved method that returns none (but Zero,
         // which is Return ()'s).
         if (seg !== undefined && x !== null && !isId(x, "zero")) {
@@ -2200,10 +2270,16 @@ class Compiler {
               `Reserved method should not return a value (${shownName(this.method!.text!)})`,
             );
         }
-        if (x !== null && seg !== undefined)
+        // Return () returns Zero, which iasl checks too.
+        if (seg !== undefined)
           this.quietly(() => {
             const p = predefined(seg);
-            const v = p !== null && p[1] !== "" ? this.foldTerm(x) : null;
+            const v =
+              p === null || p[1] === ""
+                ? null
+                : x === null
+                  ? ({ k: "id", name: "Zero", at: t.at } as Term)
+                  : this.foldTerm(x);
             if (v !== null && isLiteral(v))
               checkPredefined(seg, this.checked(v), this.tooLarge);
           });
@@ -2601,6 +2677,8 @@ class Compiler {
         bit += bits;
         continue;
       }
+      // What iasl's parser recovered from is no unit, to its field walk.
+      if (x.k === "error") continue;
       if (x.k !== "call") return fail(x.at, "a field unit expected");
       const n = lower(x.name);
       const a = x.args ?? [];
@@ -3012,6 +3090,7 @@ class Compiler {
   /** An operand's Btype, as iasl's AnGetBtype has it; null where it isn't checked (a method's call, a name it can't type). */
   private operandBtype(t: Term): number | null {
     t = this.lowerOps(t);
+    if (t.k === "error") return 0;
     if (t.k === "int") return BTYPE_INTEGER;
     if (t.k === "str") return BTYPE_STRING;
     if (t.k === "call") {
@@ -3188,14 +3267,39 @@ class Compiler {
   private checkReturnsValue(t: Term & { k: "call" }): void {
     const p = parsePath(t.name, t.at);
     const k = this.lookup(p, this.scope, true);
-    if (k !== null && this.ns.get(k)?.noValue === true)
-      fail(t.at, `Called method returns no value (${shownPath(k)})`);
-    if (k !== null && this.ns.get(k)?.someNoValue === true)
+    // Reported, and the compilation goes on (what it's stored to is set);
+    // given only if iasl's method analysis gets past the method's end,
+    // where it marks the method so.
+    const e = k === null ? undefined : this.ns.get(k);
+    if (e?.noValue === true && this.check) {
+      this.report(t.at, `Called method returns no value (${shownPath(k!)})`);
+      this.afterWalk.set(this.errors[this.errors.length - 1], e.end ?? t.at);
+    }
+    if (e?.someNoValue === true) {
       this.warning(
         t.at,
         3122,
-        `Called method may not always return a value (${shownPath(k)})`,
+        `Called method may not always return a value (${shownPath(k!)})`,
       );
+      this.afterWalk.set(this.found[this.found.length - 1], e.end ?? t.at);
+    }
+  }
+
+  /**
+   * Errors and warnings that iasl gives only if its method analysis gets
+   * past where (a method's end, where it marks what the method returns).
+   */
+  private readonly afterWalk = new Map<object, Pos>();
+
+  /** Whether iasl's method analysis gets past at. */
+  private walkPast(at: Pos | undefined): boolean {
+    const stop = this.methodWalkStop;
+    return (
+      at === undefined ||
+      stop === null ||
+      at.line < stop.line ||
+      (at.line === stop.line && at.column < stop.column)
+    );
   }
 
   /** CondRefOf's name, which iasl doesn't shorten. */
@@ -3210,8 +3314,7 @@ class Compiler {
   }
 
   /** A Package's or VarPackage's element: a name is a reference to it, not a call. */
-  private element(t: Term | null): Bytes {
-    if (t === null) return fail(this.at, "an empty element in a Package");
+  private element(t: Term): Bytes {
     if (t.k === "id" && !this.isConstantKeyword(t.name))
       return this.name(t.name, t.at);
     return this.termArg(t);
@@ -3296,7 +3399,8 @@ class Compiler {
   }
 
   private packageOf(t: Extract<Term, { k: "call" }>, variable: boolean): Bytes {
-    const list = t.body ?? [];
+    // An empty place between commas is nothing, to iasl.
+    const list = (t.body ?? []).filter((x): x is Term => x !== null);
     const elements: Bytes = [];
     for (const x of list) append(elements, this.element(x));
     let count = (t.args ?? [])[0] ?? null;
@@ -3574,6 +3678,9 @@ class Compiler {
       }
       case "call":
         return this.call(t);
+      case "error":
+        // A Noop, to iasl, which has no value.
+        return [0xa3];
     }
     return fail(t.at, "an expression expected");
   }
@@ -3667,6 +3774,8 @@ class Compiler {
       fail(t.at, "Zero isn't a target: leave it out");
     if (t.k === "id") return this.simple(t.name, t.at, false, role);
     if (t.k === "call") return this.call(t);
+    // What iasl recovered from: a Noop, which its type check refuses.
+    if (t.k === "error") return [0xa3];
     return fail(t.at, "a name expected");
   }
 
@@ -3907,6 +4016,9 @@ class Compiler {
         ];
       }
     }
+    // Timer () is Timer, to iasl's grammar.
+    if (lower(t.name) === "timer" && a.length === 0 && t.body === null)
+      return this.simple(t.name, t.at, false);
     if (this.isConstantKeyword(t.name))
       return fail(t.at, `${t.name} takes no arguments`);
     if (t.body !== null)
@@ -4107,6 +4219,9 @@ class Compiler {
 
 /** A descriptor, or StartDependentFn's group, in a ResourceTemplate. */
 function resourceTemplateItem(x: Term, ctx: ResourceContext): Bytes {
+  // What iasl's parser recovered from is no descriptor, to its resource
+  // walk.
+  if (x.k === "error") return [];
   if (x.k === "call") {
     const n = lower(x.name);
     if (n === "startdependentfn" || n === "startdependentfnnopri") {
@@ -4406,11 +4521,13 @@ const SCOPE_TYPES = new Set([
 ]);
 
 /** iasl's passes, in their order, as far as their errors are told apart. */
+const PASS_PARSE = -1;
 const PASS_FOLD = 0;
 const PASS_LOAD = 1;
 const PASS_XREF = 2;
 const PASS_METHOD = 3;
 const PASS_TYPE = 4;
+const PASS_OTHER = 5;
 
 /** The pass of iasl's that gives an error of the code generator's, by its message. */
 function passOf(reason: string): number {
@@ -4418,12 +4535,16 @@ function passOf(reason: string): number {
     return PASS_FOLD;
   if (
     reason.startsWith("Method local variable is not initialized") ||
-    reason.startsWith("Method argument is not initialized")
+    reason.startsWith("Method argument is not initialized") ||
+    reason === "No enclosing While statement"
   )
     return PASS_METHOD;
+  if (reason === "Result is not used, operator has no effect")
+    return PASS_OTHER;
   if (
     reason.startsWith("Invalid type") ||
-    reason.startsWith("Internal compiler error")
+    reason.startsWith("Internal compiler error") ||
+    reason.startsWith("Called method returns no value")
   )
     return PASS_TYPE;
   return PASS_XREF;
@@ -5169,6 +5290,8 @@ export function compile(
 ): Uint8Array {
   let origins: Origin[] | null = null;
   let compiler: Compiler | null = null;
+  // iasl's error once its parser has found syntax errors: it has no line.
+  let aborting: AslError | null = null;
   const warnings: AslWarning[] = [];
   // A data table's source, as iasl tells it from ASL's.
   const dataTable = !/DEFINITIONBLOCK/i.test(source);
@@ -5181,8 +5304,24 @@ export function compile(
     if (dataTable) return compileDataTable(source, options, warnings);
     compiler = new Compiler(options);
     const c = compiler;
-    const terms = new Parser(source, (at, id, reason) =>
-      c.lexWarning(at, id, reason),
+    // iasl's parse: its syntax errors, and what it recovered from them,
+    // which it goes on to compile, as far as it had a tree.
+    const syntax = parseSyntax(source);
+    const broken = syntax.errors.some((e) => e.syntax);
+    for (const e of syntax.errors)
+      c.syntaxError(new AslError(e.reason, e.line, e.column));
+    if (broken) {
+      aborting = new AslError(
+        "Compiler aborting due to parser-detected syntax error(s)",
+        0,
+        0,
+      );
+    }
+    if (syntax.tree === null) throw c.errors[0] ?? aborting;
+    const terms = new Parser(
+      broken ? source.slice(0, syntax.tree.end) : source,
+      (at, id, reason) => c.lexWarning(at, id, reason),
+      broken ? syntax : null,
     ).file();
     if (terms.length !== 1) {
       return fail(
@@ -5192,13 +5331,22 @@ export function compile(
     }
     const aml = compiler.definitionBlock(terms[0], options);
     compiler.unreferencedRemarks();
-    if (compiler.errors.length > 0) throw compiler.errors[0];
+    const errors = compiler.sortedErrors();
+    if (errors.length > 0) throw errors[0];
     return aml;
   } catch (e) {
     if (!(e instanceof AslError)) throw e;
     // Those the compiler went on past, and this.
     const all = compiler === null ? [e] : compiler.sortedErrors();
     if (!all.includes(e)) all.push(e);
+    // iasl logs it once it's parsed (its errors come first here), and
+    // counts it toward the 201 it stops at.
+    if (aborting !== null)
+      all.splice(
+        all.filter((x) => compiler?.isSyntaxError(x)).length,
+        0,
+        aborting,
+      );
     const errors = e.errors.length > 1 ? e.errors : all;
     // Where each is in what was preprocessed: the line it came from.
     throw byLine(

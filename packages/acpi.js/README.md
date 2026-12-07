@@ -503,33 +503,33 @@ false` its `-on`. Externals go in
   `errors`: every error the compilation found, as iasl lists them (by
   line, and on a line in the order of iasl's passes; it's the first; no
   more than the 201 iasl stops at). As iasl does, it goes on past an
-  error to the next, to the end of the source; but for a syntax error,
-  the first of which ends it. Some of iasl's checks are made, with its
-  messages: a NameSeg alone that spells a keyword of iasl's lexer (`OR`,
-  `Mod`, `If`, ...; not `IO`, `DMA`, `IRQ` or `For`), which iasl can't
-  read as a name, a `Stall` of more than 255 (once folded), a `Load` of
-  anything but a name, `Debug` read as a value, a `Field`'s or
-  `BankField`'s unit that's past the end of its region or whose access
-  is (where the region's length is a literal), an access wider than the
-  region, an `EmbeddedControl`, `SystemCMOS` or `GeneralPurposeIo` field
-  without `ByteAcc` or an `SMBus`, `IPMI` or `GenericSerialBus` one
-  without `BufferAcc`, a region of a literal 0 bytes, a backwards
-  `Offset`, a name that doesn't exist (but in `CondRefOf`), a call (with
-  parentheses) of what isn't a method, a reference outside a method, or
-  in the method that declares it, to what's declared after it (but a
-  `Package`'s element, and a named object's operands but a `Field`'s
-  region), a method's call with as many arguments as it doesn't take (an
-  External method's first call says how many), a name declared twice, a
-  declaration in a scope that doesn't exist yet (an External's path
-  makes its scopes), a `Scope` of an object that doesn't (a NameSeg
-  alone is found toward the root, as AML finds it; it's made, as iasl
-  makes it, with what's declared in it), a
-  `Package` with more elements than its count (a `Buffer` with more
-  bytes than a number gives it is as long as they are, as iasl has it),
-  a statement that's data, a local or a name without parentheses, an
-  operator whose result goes nowhere (no target, where a method, an `If`
-  or a `Case` throws it away; as iasl, but for what's folded away), a
-  `Zero` for a target, a call whose value is used of a method none of
+  error to the next, to the end of the source. Syntax is iasl's own
+  grammar's: its bison tables, which `scripts/asl-grammar.mjs` makes
+  from ACPICA's source (with m4 and bison), recover from each syntax
+  error as iasl's parser does, and what was recovered is checked as iasl
+  checks it, with iasl's "Compiler aborting due to parser-detected
+  syntax error(s)" after the syntax errors. Some of iasl's checks are
+  made, with its messages: a `Stall` of more than 255 (once folded), a
+  `Field`'s or `BankField`'s unit that's past the end of its region or
+  whose access is (where the region's length is a literal), an access
+  wider than the region, an `EmbeddedControl`, `SystemCMOS` or
+  `GeneralPurposeIo` field without `ByteAcc` or an `SMBus`, `IPMI` or
+  `GenericSerialBus` one without `BufferAcc`, a region of a literal 0
+  bytes, a backwards `Offset`, a name that doesn't exist (but in
+  `CondRefOf`), a call (with parentheses) of what isn't a method, a
+  reference outside a method, or in the method that declares it, to
+  what's declared after it (but a `Package`'s element, and a named
+  object's operands but a `Field`'s region), a method's call with as
+  many arguments as it doesn't take (an External method's first call
+  says how many), a name declared twice, a declaration in a scope that
+  doesn't exist yet (an External's path makes its scopes), a `Scope` of
+  an object that doesn't (a NameSeg alone is found toward the root, as
+  AML finds it; it's made, as iasl makes it, with what's declared in
+  it), a `Package` with more elements than its count (a `Buffer` with
+  more bytes than a number gives it is as long as they are, as iasl has
+  it), an operator whose result goes nowhere (no target, where a method,
+  an `If` or a `Case` throws it away; as iasl, but for what's folded
+  away), a call whose value is used of a method none of
   whose `Return`s has one, a `Case` whose value one before it has (as iasl
   compares them: literals only), a reference (an `External`'s too) to
   an object of another method's, which exists only while that one runs,

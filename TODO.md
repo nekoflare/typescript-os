@@ -163,7 +163,9 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 ## Hardware: ACPI, PCI, USB
 
 - [ ] acpi.js: no parser for vendors' tables whose fields nothing names: Lenovo's BATB (a GUID, two addresses and a size) and POAT, AMI's OEMB ("POST data") and ASRock's AAFT (records naming UEFI variables), 62, 29, 17 and 23 of the corpus's machines; no layout of them is published
-- [ ] acpi.js: `compile` stops at an ASL source's first syntax error; iasl's parser recovers from each and reports them all, and goes on to check names and types
+- [ ] acpi.js: `compile` refuses `;`, which iasl's grammar takes after a term (`Noop; Local0 = 1;`)
+- [ ] acpi.js: `compile` still has checks that iasl's grammar now makes first (a statement that's data or a bare name, a NameSeg that spells a keyword, `Zero` for a target, `Debug` read as a value, a `Load` of anything but a name, a `Name`'s value that isn't data); take them out
+- [ ] acpi.js: an error at an operator iasl makes only once it has read what follows (`ToPLD`, a bare `Return`) can be a line off iasl's; one corner of a `Scope` of a path that doesn't exist reports differently from iasl
 - [ ] acpi.js: real machines' tables are compared with uACPI's by hand (`node scripts/real-tables.mjs`, which downloads the dumps), not by `npm test`; on hardware that reads zero, so AML that depends on what registers, an EC or the global lock say isn't compared, nor anything but devices' identifying and resource objects
 - [ ] Powering off a hardware-reduced machine (its FADT's sleep control register, `hw/power.ts`) has been tried only on the host, with tables of the corpus's
 - [ ] PCI interrupt links firmware left disabled are set (`hw/enumerate.ts`'s `enableLink`), but only tried on the host and on the corpus's tables with simulated registers; links that are enabled are never moved (Linux's balancing), and none is disabled (`_DIS`) or set again after a sleep

@@ -113,10 +113,12 @@ test("errors say what and where", () => {
   const block = (body) =>
     `DefinitionBlock ("", "SSDT", 2, "O", "T", 1)\n{\n${body}\n}`;
   assert.deepEqual(where(block("    Name (X, 1")).slice(0, 2), [4, 1]);
-  assert.deepEqual(where(block("    Name (TOOLONG, 1)")).slice(0, 2), [3, 11]);
+  // iasl's lexer reads TOOL and ONG: the error's at ONG.
+  assert.deepEqual(where(block("    Name (TOOLONG, 1)")).slice(0, 2), [3, 15]);
+  // A Case outside a Switch is one of iasl's grammar's.
   assert.match(
     where(block("    Method (M) { Case (1) {} }"))[2],
-    /Case outside a Switch/,
+    /syntax error/,
   );
   assert.match(
     where(block("    Name (P, Package (1) {1, 2})"))[2],
@@ -143,7 +145,10 @@ test("errors say what and where", () => {
     where("Name (X, 1)")[2],
     /does not appear to be an ASL or data table/,
   );
-  assert.match(where(block('    Name (X, "unterminated)'))[2], /doesn't end/);
+  assert.match(
+    where(block('    Name (X, "unterminated)'))[2],
+    /Premature end-of-file reached/,
+  );
 });
 
 test("a Switch outside a method has its temporary at the table's start", () => {
@@ -182,7 +187,10 @@ test("terms nested too deeply are an AslError, not a stack overflow", () => {
   ])
     assert.throws(
       () => compile(block(x)),
-      (e) => e instanceof AslError && /nested too deeply/.test(e.message),
+      // Bison's stack's limit, as iasl's, or this compiler's own.
+      (e) =>
+        e instanceof AslError &&
+        /nested too deeply|memory exhausted/.test(e.message),
     );
   compile(block("(".repeat(900) + "1" + ")".repeat(900)));
 });
@@ -325,10 +333,7 @@ test("the preprocessor's errors say which file, and where", () => {
   assert.equal(error("#if 1 / 0\n#endif"), "3:1: a division by zero in #if");
   assert.equal(error("#ifdef A"), "3:1: #if without #endif");
   assert.equal(error("#error stop"), "3:1: #error stop");
-  assert.equal(
-    error("#line 100\nName (A, ))"),
-    '100:11: ")" isn\'t where a term can be',
-  );
+  assert.equal(error("#line 100\nName (A, ))"), "100:10: syntax error");
   assert.equal(
     error("#define F(a, b) a\nName (A, F (1))"),
     "4:10: F takes 2 arguments, not 1",
@@ -545,7 +550,7 @@ test("compile folds conversions and strings as iasl does, with 32-bit integers b
     ["Method (M) { Local0 = 1 / 0 }", "AE_AML_DIVIDE_BY_ZERO"],
     ["Name (X, (3 != 3))", "Non-reducible expression"],
     ["Name (X, Index (Package () {1, 2}, 1))", "Non-reducible expression"],
-    ["Name (X, Arg0)", "Name's value is data"],
+    ["Name (X, Arg0)", "syntax error"],
   ])
     assert.throws(
       () => compile(block(body)),
@@ -779,11 +784,11 @@ test("compile refuses what iasl refuses as a statement: data, names, results tha
   const method = (body) =>
     `DefinitionBlock ("", "SSDT", 2, "O", "T", 1) { Name (FOO, 1) Method (M) {} Method (N, 1) { Local0 = 1\n${body}\n} }`;
   for (const [body, reason] of [
-    ["Zero", "Zero is data, not a statement"],
-    ["0x04", "A constant is data, not a statement"],
-    ["Local0", "Local0 is data, not a statement"],
-    ["Package () {}", "Package is data, not a statement"],
-    ["FOO", "FOO is a name, not a statement (a method's call has parentheses)"],
+    ["Zero", "syntax error"],
+    ["0x04", "syntax error"],
+    ["Local0", "syntax error"],
+    ["Package () {}", "syntax error"],
+    ["FOO", "syntax error"],
     ["Add (Local0, 1)", "Result is not used, operator has no effect"],
     ["Local0 + 1", "Result is not used, operator has no effect"],
     [
@@ -796,9 +801,9 @@ test("compile refuses what iasl refuses as a statement: data, names, results tha
     ],
     ["Divide (Local0, 2)", "Result is not used, operator has no effect"],
     ["Timer", "Result is not used, operator has no effect"],
-    ["Add (Local0, 1, Zero)", "Zero isn't a target: leave it out"],
-    ["Store (1, Zero)", "Zero isn't a target: leave it out"],
-    ["Local1 = Not (Local0, Zero)", "Zero isn't a target: leave it out"],
+    ["Add (Local0, 1, Zero)", "syntax error"],
+    ["Store (1, Zero)", "syntax error"],
+    ["Local1 = Not (Local0, Zero)", "syntax error"],
   ])
     assert.throws(
       () => compile(method(body)),
@@ -1148,7 +1153,7 @@ test("compile refuses a NameSeg alone that iasl's lexer takes for a keyword", ()
   for (const body of ["Name (OR, 1)", "Name (mod, 1)", "Device (IF) {}"])
     assert.throws(
       () => compile(block(body)),
-      (e) => e instanceof AslError && /is a keyword, not a name/.test(e.reason),
+      (e) => e instanceof AslError && e.reason.startsWith("syntax error"),
       body,
     );
   // With a prefix, in a path, padded, or IO, DMA, IRQ and For: names.
@@ -1215,7 +1220,7 @@ test("compile checks Stall's time, Ones's width and Load's object as iasl", () =
     ["Method (N) { Stall (0x80 + 0x80) }", "Time parameter too long (255 max)"],
     ["Method (M, Ones) {}", "Constant out of range (0xFF, allowable: 0x0-0x7)"],
     ["Mutex (MX, Ones)", "SyncLevel must be in the range 0-15"],
-    ["Method (N) { Load (Local0, Local2) }", "Load's object is a name"],
+    ["Method (N) { Load (Local0, Local2) }", "syntax error"],
     [
       "Method (N) { Local0 = (NB [0] >= 1) }",
       "Invalid type ([Reference] found, LLess operator requires [Integer|String|Buffer])",
@@ -1345,8 +1350,8 @@ test("compile's messages for names not found and Debug are iasl's", () => {
       'Name (X, EISAID ("PNP0A0G"))',
       'EISAID string must be of the form "UUUXXXX" (3 uppercase, 4 hex digits) (PNP0A0G)',
     ],
-    ["Method (N) { If (Debug) {} }", "Debug isn't a value (a TermArg)"],
-    ["Method (N) { Return (Debug) }", "Debug isn't a value (a TermArg)"],
+    ["Method (N) { If (Debug) {} }", "syntax error and premature End-Of-File"],
+    ["Method (N) { Return (Debug) }", "syntax error"],
   ])
     assert.throws(
       () => compile(block(body)),

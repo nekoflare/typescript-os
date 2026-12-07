@@ -6,6 +6,7 @@
 import { U64 } from "./u64.js";
 
 /** Where something is in the source: its line and column, from 1. */
+import { BARE } from "./aslgrammar.js";
 export type Pos = { line: number; column: number };
 
 /** The deepest terms may nest (iasl has its parser's stack; real tables nest a few dozen deep). */
@@ -75,13 +76,17 @@ export type Term =
     }
   /** An ASL 2.0 operator: binary, unary (`!`, `~`), postfix (`++`, `--`), compound assignment. */
   | { k: "op"; op: string; a: Term; b: Term | null; at: Pos }
-  | { k: "index"; a: Term; i: Term; at: Pos };
+  | { k: "index"; a: Term; i: Term; at: Pos }
+  /** What iasl's parser recovered from a syntax error at: a Noop to it. */
+  | { k: "error"; at: Pos };
 
 type Token =
   | { t: "int"; v: U64; at: Pos }
   | { t: "str"; v: number[]; at: Pos }
   | { t: "id"; v: string; at: Pos }
   | { t: "punct"; v: string; at: Pos }
+  /** A repair's error node: a Noop, alone. */
+  | { t: "error"; at: Pos }
   | { t: "end"; at: Pos };
 
 const PUNCT = [
@@ -169,46 +174,79 @@ const isIdStart = (c: string): boolean =>
 const isIdPart = (c: string): boolean => isIdStart(c) || isDigit(c);
 
 /** ASL's integer constant: decimal, hex (0x), or octal (a leading 0). */
-function constant(text: string, at: Pos): U64 {
+/**
+ * An integer constant as iasl's lexer converts it (UtDoConstant, with
+ * AcpiUtStrtoul64): `0x` hex, a leading 0 octal, else decimal; at a
+ * character that isn't a digit, or a digit past 64 bits, the value so far,
+ * and the error iasl reports (but goes on past).
+ */
+export function iaslConstant(text: string): { v: U64; error: string | null } {
   let base = 10;
-  let digits = text;
+  let i = 0;
   if (/^0[xX]/.test(text)) {
     base = 16;
-    digits = text.slice(2);
-  } else if (text.length > 1 && text[0] === "0") {
+    i = 2;
+  } else if (text[0] === "0") {
     base = 8;
-    digits = text.slice(1);
+    i = 1;
   }
-  if (digits === "") fail(at, `an integer "${text}"`);
+  const kind = base === 16 ? "Hex" : base === 8 ? "Octal" : "Decimal";
   // 16 bits a limb, the lowest first.
   const limbs = [0, 0, 0, 0];
-  for (const c of digits) {
-    const d = parseInt(c, base);
-    if (Number.isNaN(d)) fail(at, `an integer "${text}"`);
+  let error: string | null = null;
+  for (; i < text.length; i++) {
+    const d = parseInt(text[i], base);
+    if (Number.isNaN(d)) {
+      error = `Invalid character in ${base === 8 ? "an" : "a"} ${kind} constant`;
+      break;
+    }
+    const next = [...limbs];
     let carry = d;
-    for (let i = 0; i < 4; i++) {
-      const x = limbs[i] * base + carry;
-      limbs[i] = x & 0xffff;
+    for (let k = 0; k < 4; k++) {
+      const x = next[k] * base + carry;
+      next[k] = x & 0xffff;
       carry = Math.floor(x / 65536);
     }
-    if (carry !== 0) fail(at, `"${text}" is wider than 64 bits`);
+    if (carry !== 0) {
+      error = `Overflow during ASCII ${kind.toLowerCase()}-to-binary conversion`;
+      break;
+    }
+    limbs.splice(0, 4, ...next);
   }
-  return new U64(
-    (limbs[2] | (limbs[3] << 16)) >>> 0,
-    (limbs[0] | (limbs[1] << 16)) >>> 0,
-  );
+  return {
+    v: new U64(
+      (limbs[2] | (limbs[3] << 16)) >>> 0,
+      (limbs[0] | (limbs[1] << 16)) >>> 0,
+    ),
+    error:
+      error === null ? null : ` ${error} while converting to 64-bit integer`,
+  };
 }
 
 /** Where the lexer gives iasl's warnings of what it reads. */
 export type LexWarning = (at: Pos, id: number, reason: string) => void;
 
+/**
+ * What iasl's recovery from syntax errors made of a source (parseSyntax's):
+ * spans that are error nodes, which iasl compiles as `Noop`s, and tokens it
+ * threw away. Both by offset, in order.
+ */
+export type Repair = {
+  nodes: readonly { start: number; end: number }[];
+  dropped: readonly { start: number; end: number }[];
+};
+
 class Lexer {
   private i = 0;
   private line = 1;
   private col = 1;
+  /** The next of repair's nodes and dropped tokens. */
+  private node = 0;
+  private drop = 0;
   constructor(
     private readonly s: string,
     private readonly warn: LexWarning | null = null,
+    private readonly repair: Repair | null = null,
   ) {}
 
   private pos(): Pos {
@@ -227,9 +265,18 @@ class Lexer {
     }
   }
 
-  /** Spaces and comments. */
+  /** Spaces and comments, and the tokens a repair drops. */
   private skip(): void {
     for (;;) {
+      const r = this.repair;
+      if (r !== null) {
+        while (r.dropped[this.drop]?.end <= this.i) this.drop++;
+        const d = r.dropped[this.drop];
+        if (d !== undefined && d.start <= this.i) {
+          this.advance(d.end - this.i);
+          continue;
+        }
+      }
       const c = this.s[this.i];
       if (c === " " || c === "\t" || c === "\r" || c === "\n" || c === "\f") {
         this.advance();
@@ -260,6 +307,7 @@ class Lexer {
       t.t === "int" ||
       t.t === "str" ||
       t.t === "id" ||
+      t.t === "error" ||
       (t.t === "punct" &&
         (t.v === ")" || t.v === "]" || t.v === "++" || t.v === "--"));
     return t;
@@ -272,14 +320,22 @@ class Lexer {
   private token(): Token {
     this.skip();
     const at = this.pos();
+    // An error node of a repair's is a Noop, as iasl has it (aslmap.c).
+    const node = this.repair?.nodes[this.node];
+    if (node !== undefined && node.start <= this.i) {
+      this.node++;
+      this.advance(Math.max(0, node.end - this.i));
+      return { t: "error", at };
+    }
     if (this.i >= this.s.length) return { t: "end", at };
     const c = this.s[this.i];
     if (isDigit(c)) {
+      // As iasl's lexer has it: digits and letters (its errors are its).
       let j = this.i;
-      while (j < this.s.length && isIdPart(this.s[j])) j++;
+      while (j < this.s.length && isIdPart(this.s[j]) && this.s[j] !== "_") j++;
       const text = this.s.slice(this.i, j);
       this.advance(j - this.i);
-      return { t: "int", v: constant(text, at), at };
+      return { t: "int", v: iaslConstant(text).v, at };
     }
     if (c === '"') return this.string(at);
     // `^` is a name's (`^^FOO`, as flex's longest match has it) where a
@@ -398,8 +454,12 @@ export class Parser {
   private readonly lexer: Lexer;
   private tok: Token;
 
-  constructor(source: string, warn: LexWarning | null = null) {
-    this.lexer = new Lexer(source, warn);
+  constructor(
+    source: string,
+    warn: LexWarning | null = null,
+    repair: Repair | null = null,
+  ) {
+    this.lexer = new Lexer(source, warn, repair);
     this.tok = this.lexer.next();
   }
 
@@ -602,12 +662,19 @@ export class Parser {
     }
     if (t.t === "id") {
       this.take();
+      // A keyword iasl's grammar never gives arguments isn't given any
+      // (`Local0` before a parenthesis on the next line).
+      if (BARE.has(t.v.toLowerCase())) return { k: "id", name: t.v, at: t.at };
       const args = this.isPunct("(") ? this.args() : null;
       const body = this.isPunct("{") ? this.list() : null;
       if (args === null && body === null)
         return { k: "id", name: t.v, at: t.at };
       if (body === null) return { k: "call", name: t.v, args, body, at: t.at };
       return { k: "call", name: t.v, args, body, at: t.at, end: this.listEnd };
+    }
+    if (t.t === "error") {
+      this.take();
+      return { k: "error", at: t.at };
     }
     if (t.t === "end") return fail(t.at, "the source ends too soon");
     return fail(t.at, `"${t.v}" isn't where a term can be`);
