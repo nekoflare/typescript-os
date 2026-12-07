@@ -114,6 +114,9 @@ const ACCESS = [
   "bufferacc",
 ];
 const UPDATE = ["preserve", "writeasones", "writeaszeros"];
+/** An access type's width in bytes, as iasl takes it for its checks. */
+const ACCESS_BYTES = [1, 1, 2, 4, 8, 1];
+
 const SPACES: Record<string, number> = {
   systemmemory: 0,
   systemio: 1,
@@ -288,7 +291,7 @@ function lengthSize(value: number, at: Pos): number {
   if (value <= 0xfff - 2) return 2;
   if (value <= 0xfffff - 3) return 3;
   if (value <= 0xfffffff - 4) return 4;
-  return fail(at, "a package too long to encode");
+  return fail(at, "Package length too long to encode");
 }
 
 /** A PkgLength and what it measures. */
@@ -395,6 +398,9 @@ type Entry = {
   external: External | null;
   /** A resource descriptor's name: its tags, by name, in its template. */
   tags?: Map<string, Tag>;
+  /** An OperationRegion's space, and its length as iasl keeps it (a
+   * literal's low 32 bits, or 0xFFFFFFFF), for its fields' checks. */
+  region?: { space: number; length: number };
 };
 
 type External = {
@@ -579,7 +585,7 @@ class Compiler {
       !this.inCondRefOf &&
       this.lookup(p, this.scope, true) === null
     )
-      fail(at, `Object does not exist (${text})`);
+      fail(at, this.notFound(p, text));
     if (this.check) this.checkOwner(p, text, at);
     if (this.optimizeNames && !this.inCondRefOf) {
       const target = this.lookup(p, this.scope, true);
@@ -629,6 +635,22 @@ class Compiler {
   }
 
   /** The node a name finds from `scope` (AcpiNsLookup): searching toward the root if it's one NameSeg and `search` says. */
+  /** iasl's message for a name that isn't found (XfNamespaceLocateBegin). */
+  private notFound(p: Path, text: string): string {
+    if (!p.root && p.up === 0 && p.segs.length === 1) {
+      // A NameSeg: whether there's one anywhere at all.
+      const seg = p.segs[0];
+      for (const key of this.ns.keys())
+        if (key.endsWith("." + seg) || key === "\\" + seg)
+          return `Object is not accessible from this scope (${seg})`;
+      return `Object does not exist (${seg})`;
+    }
+    if (p.root) return `Object does not exist (${text})`;
+    return text.length === 4
+      ? `Object not found or not accessible from current scope (${text})`
+      : `One or more objects within the Pathname do not exist (${text})`;
+  }
+
   private lookup(p: Path, scope: string[], search: boolean): string | null {
     const nodes = this.nodeSet();
     if (search && !p.root && p.up === 0 && p.segs.length === 1) {
@@ -1198,6 +1220,19 @@ class Compiler {
       case "alias": {
         const src = need(0, "a source");
         if (src.k !== "id") return fail(src.at, "a name expected");
+        // iasl's load pass looks for what it names, with messages of its own.
+        if (
+          this.check &&
+          this.lookup(parsePath(src.name, src.at), this.scope, true) === null
+        ) {
+          const shown = shownName(src.name);
+          fail(
+            src.at,
+            shown.length === 4
+              ? `Object not found or not accessible from current scope (${shown})`
+              : `One or more objects within the Pathname do not exist (${shown})`,
+          );
+        }
         return [0x06, ...this.name(src.name, src.at), ...defName(1)];
       }
       case "scope":
@@ -1273,13 +1308,32 @@ class Compiler {
         if (space.k === "id" && SPACES[lower(space.name)] !== undefined)
           s = SPACES[lower(space.name)];
         else s = this.number(space, "the address space", 0xff);
+        const name = defName(0);
+        // iasl knows a length that's a literal (not Zero, One or Ones, nor
+        // what folds), and refuses one of 0 of a space ACPI defines.
+        const length = need(3, "a length");
+        if (this.check && length.k === "int") {
+          if (isZero(this.truncate(length.v)) && s < 12)
+            fail(t.at, "Operation Region declared with zero length");
+        }
+        const x = a[0]!;
+        if (x.k === "id") {
+          const e = this.ns.get(
+            this.key(this.absolute(parsePath(x.name, x.at))),
+          );
+          if (e !== undefined)
+            e.region = {
+              space: s,
+              length: length.k === "int" ? length.v.lo : 0xffffffff,
+            };
+        }
         return [
           0x5b,
           0x80,
-          ...defName(0),
+          ...name,
           s,
           ...this.termArg(need(2, "an offset")),
-          ...this.termArg(need(3, "a length")),
+          ...this.termArg(length),
         ];
       }
       case "datatableregion":
@@ -1541,6 +1595,24 @@ class Compiler {
   private field(t: Term, n: string, a: (Term | null)[]): Bytes {
     if (t.k !== "call" || t.body === null)
       return fail(t.at, `${t.k === "call" ? t.name : ""} needs its list`);
+    // iasl finds a backwards Offset before it looks names up.
+    if (this.check) {
+      let bit = 0;
+      const list = t.body;
+      for (let k = 0; k < list.length; k++) {
+        const x = list[k];
+        if (x === null || x.k === "id") {
+          const w = list[k + 1] ?? null;
+          if (w !== null && w.k === "int" && w.v.hi === 0) bit += w.v.lo;
+          k++;
+        } else if (x.k === "call" && lower(x.name) === "offset") {
+          const b = (x.args ?? [])[0] ?? null;
+          if (b === null || b.k !== "int" || b.v.hi !== 0) continue;
+          if (b.v.lo * 8 < bit) fail(b.at, "Invalid backwards offset");
+          bit = b.v.lo * 8;
+        }
+      }
+    }
     let head: Bytes;
     let i: number;
     const nameAt = (k: number): Bytes => {
@@ -1570,7 +1642,28 @@ class Compiler {
     }
     const update = this.keyword(a[i + 2] ?? null, UPDATE, "an update rule", 0);
     const flags = access | (lock << 4) | (update << 5);
-    const list = this.fieldList(t.body);
+    // iasl checks a Field's or BankField's region (not an IndexField's):
+    // its length against the access, its space's access, and that each
+    // unit fits, where the length is a literal (XfNamespaceLocateBegin).
+    let regionBits = 0;
+    const r = a[0] ?? null;
+    if (this.check && n !== "indexfield" && r !== null && r.k === "id") {
+      const key = this.lookup(parsePath(r.name, r.at), this.scope, true);
+      const region = key === null ? undefined : this.ns.get(key)?.region;
+      if (region !== undefined) {
+        const min = ACCESS_BYTES[access];
+        if (region.length !== 0 && region.length < min)
+          fail(r.at, "Access width is greater than region size");
+        // EmbeddedControl, SystemCMOS and GeneralPurposeIo; SMBus, IPMI
+        // and GenericSerialBus.
+        if ([3, 5, 8].includes(region.space) && access !== 1)
+          fail(r.at, "Host Operation Region requires ByteAcc access");
+        if ([4, 7, 9].includes(region.space) && access !== 5)
+          fail(r.at, "Host Operation Region requires BufferAcc access");
+        regionBits = (region.length * 8) % 2 ** 32;
+      }
+    }
+    const list = this.fieldList(t.body, regionBits, access);
     const op = n === "field" ? 0x81 : n === "indexfield" ? 0x86 : 0x87;
     return [0x5b, op, ...pkg([...head, flags, ...list], t.at)];
   }
@@ -1588,7 +1681,7 @@ class Compiler {
     return k;
   }
 
-  private fieldList(list: (Term | null)[]): Bytes {
+  private fieldList(list: (Term | null)[], regionBits = 0, access = 0): Bytes {
     const out: Bytes = [];
     let bit = 0;
     for (let i = 0; i < list.length; i++) {
@@ -1610,6 +1703,18 @@ class Compiler {
             fail(x.at, "a field's name is one NameSeg");
           append(out, pathBytes(p));
           append(out, fieldLength(bits, w.at));
+          if (regionBits !== 0) {
+            // XfCheckFieldRange.
+            const end = bit + bits;
+            const width = ACCESS_BYTES[access] * 8;
+            if (end > regionBits)
+              fail(x.at, "Field Unit extends beyond region limit");
+            if (Math.ceil(end / width) * width > regionBits)
+              fail(
+                x.at,
+                "Access width of Field Unit extends beyond region limit",
+              );
+          }
         }
         bit += bits;
         continue;
@@ -1620,12 +1725,13 @@ class Compiler {
       if (n === "offset") {
         const byte = this.number(a[0] ?? null, "Offset's byte", 0xfffffff);
         const bits = byte * 8 - bit;
-        if (bits < 0) fail(x.at, "an Offset behind what's already there");
+        if (bits < 0) fail(a[0]!.at, "Invalid backwards offset");
         // Even of no bits, as iasl has it.
         out.push(0x00, ...fieldLength(bits, x.at));
         bit = byte * 8;
       } else if (n === "accessas") {
         const type = this.keyword(a[0] ?? null, ACCESS, "an access type", 0);
+        access = type;
         const attr = a[1] ?? null;
         if (attr === null) out.push(0x01, type, 0);
         else if (
@@ -1844,12 +1950,13 @@ class Compiler {
             lengthTerm === null
               ? null
               : this.constantOf(this.foldTerm(lengthTerm));
-          // Its own error comes first.
+          // Its own error comes first; of the count as the table's integers
+          // have it.
           if (
             n === "package" &&
             declared !== null &&
-            declared.hi === 0 &&
-            declared.lo < xs.length
+            this.truncate(declared).hi === 0 &&
+            this.truncate(declared).lo < xs.length
           )
             fail(at, "Initializer list longer than declared package length");
           return {
@@ -2111,7 +2218,8 @@ class Compiler {
     if (!variable) {
       let n = list.length;
       if (count !== null) {
-        const v = this.constantOf(this.foldTerm(count));
+        const c = this.constantOf(this.foldTerm(count));
+        const v = c === null ? null : this.truncate(c);
         if (v === null || v.hi !== 0 || v.lo > 0xff) {
           // Not a constant byte: a VarPackage.
           return [0x13, ...pkg([...this.termArg(count), ...elements], t.at)];
@@ -2367,6 +2475,8 @@ class Compiler {
       case "str":
         return [0x0d, ...t.v, 0x00];
       case "id": {
+        // The Debug object is a SuperName only: a syntax error here to iasl.
+        if (isId(t, "debug")) fail(t.at, "Debug isn't a value (a TermArg)");
         const tag = this.tag(t.name, t.at);
         if (tag !== null) return this.integer(u64(this.tagBytes(tag, t.at)));
         return this.simple(t.name, t.at, true);
@@ -3537,8 +3647,11 @@ function le(v: number, n: number): Bytes {
 function eisaId(t: Term): number {
   if (t.k !== "str") return fail(t.at, "EISAID takes a string");
   const s = String.fromCharCode(...t.v);
-  if (!/^[A-Z]{3}[0-9A-F]{4}$/.test(s))
-    return fail(t.at, `"${s}" isn't an EISA ID (3 letters, 4 hex digits)`);
+  if (!/^[A-Z]{3}[0-9A-Fa-f]{4}$/.test(s))
+    return fail(
+      t.at,
+      `EISAID string must be of the form "UUUXXXX" (3 uppercase, 4 hex digits) (${s})`,
+    );
   const c = (i: number) => s.charCodeAt(i) - 0x40;
   const hex = parseInt(s.slice(3), 16);
   const id = (c(0) << 26) | (c(1) << 21) | (c(2) << 16) | hex;

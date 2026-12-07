@@ -136,7 +136,7 @@ test("errors say what and where", () => {
         "    OperationRegion (R, SystemIO, 0, 8)\n    Field (R, ByteAcc, NoLock, Preserve) { Offset (2), A, 8, Offset (1) }",
       ),
     )[2],
-    /Offset behind/,
+    /Invalid backwards offset/,
   );
   assert.match(where("Name (X, 1)")[2], /DefinitionBlock/);
   assert.match(where(block('    Name (X, "unterminated)'))[2], /doesn't end/);
@@ -1236,5 +1236,126 @@ test("compile checks Stall's time, Ones's width and Load's object as iasl", () =
   assert.deepEqual(
     compile(block("Name (B, Buffer () {Ones, 1})")),
     compile(block("Name (B, Buffer () {0xFF, 1})")),
+  );
+});
+
+test("compile checks fields against their regions as iasl does", () => {
+  const block = (body, revision = 2) =>
+    `DefinitionBlock ("", "SSDT", ${revision}, "O", "T", 1) { ${body} }`;
+  const region = (space, length, access, units) =>
+    `OperationRegion (R, ${space}, 0, ${length}) Field (R, ${access}, NoLock, Preserve) { ${units} }`;
+  for (const [body, reason, revision] of [
+    [
+      region("SystemMemory", 2, "ByteAcc", "A, 8, B, 9"),
+      "Field Unit extends beyond region limit",
+    ],
+    [
+      region("SystemMemory", 2, "ByteAcc", "Offset (2), A, 1"),
+      "Field Unit extends beyond region limit",
+    ],
+    [
+      region("SystemMemory", 3, "WordAcc", "A, 17"),
+      "Access width of Field Unit extends beyond region limit",
+    ],
+    [
+      region("SystemMemory", 3, "ByteAcc", "A, 8, AccessAs (DWordAcc), B, 8"),
+      "Access width of Field Unit extends beyond region limit",
+    ],
+    [
+      region("SystemMemory", 1, "WordAcc", "A, 8"),
+      "Access width is greater than region size",
+    ],
+    [
+      region("EmbeddedControl", 0x100, "AnyAcc", "A, 8"),
+      "Host Operation Region requires ByteAcc access",
+    ],
+    [
+      region("SMBus", 0x100, "ByteAcc", "A, 8"),
+      "Host Operation Region requires BufferAcc access",
+    ],
+    [
+      "OperationRegion (R, SystemMemory, 0, 0)",
+      "Operation Region declared with zero length",
+    ],
+    [
+      "OperationRegion (R, SystemMemory, 0, 0x100000000)",
+      "Operation Region declared with zero length",
+      1,
+    ],
+    // A backwards Offset is found before the region's name is looked up.
+    [
+      "Field (NX, ByteAcc, NoLock, Preserve) { A, 16, Offset (1) }",
+      "Invalid backwards offset",
+    ],
+    [
+      "Name (P, Package (0x100000000) {1})",
+      "Initializer list longer than declared package length",
+      1,
+    ],
+  ])
+    assert.throws(
+      () => compile(block(body, revision)),
+      (e) => e instanceof AslError && e.reason === reason,
+      body,
+    );
+  for (const body of [
+    region("SystemMemory", 2, "ByteAcc", "A, 16, , 8"),
+    // Only a literal length is checked.
+    region("SystemMemory", "One", "ByteAcc", "A, 16"),
+    region("SystemMemory", "1 + 1", "ByteAcc", "A, 17"),
+    "OperationRegion (R, SystemMemory, 0, Zero)",
+    "OperationRegion (R, FFixedHW, 0, 0)",
+    "OperationRegion (R, SystemMemory, 0, 2) IndexField (R, R, ByteAcc, NoLock, Preserve) { A, 32 }",
+    "Name (P, Package (0x100000000) {1})",
+  ])
+    compile(block(body));
+});
+
+test("compile's messages for names not found and Debug are iasl's", () => {
+  const block = (body) =>
+    `DefinitionBlock ("", "SSDT", 2, "O", "T", 1) { ${body} }`;
+  for (const [body, reason] of [
+    ["Method (N) { Local0 = nx }", "Object does not exist (NX__)"],
+    [
+      "Device (DQ) { Name (XY, 1) } Method (N) { Local0 = XY }",
+      "Object is not accessible from this scope (XY__)",
+    ],
+    ["Method (N) { Local0 = \\NX.AB }", "Object does not exist (\\NX.AB)"],
+    [
+      "Method (N) { Local0 = NX.AB }",
+      "One or more objects within the Pathname do not exist (NX.AB)",
+    ],
+    [
+      "Method (N) { Local0 = ^NXY }",
+      "Object not found or not accessible from current scope (^NXY)",
+    ],
+    [
+      "Alias (NX, AB)",
+      "Object not found or not accessible from current scope (NX__)",
+    ],
+    [
+      "Alias (\\NX, AB)",
+      "One or more objects within the Pathname do not exist (\\NX)",
+    ],
+    [
+      'Name (X, EISAID ("PNP0A0G"))',
+      'EISAID string must be of the form "UUUXXXX" (3 uppercase, 4 hex digits) (PNP0A0G)',
+    ],
+    ["Method (N) { If (Debug) {} }", "Debug isn't a value (a TermArg)"],
+    ["Method (N) { Return (Debug) }", "Debug isn't a value (a TermArg)"],
+  ])
+    assert.throws(
+      () => compile(block(body)),
+      (e) => e instanceof AslError && e.reason === reason,
+      body,
+    );
+  for (const body of [
+    'Name (X, EISAID ("PNP0a03"))',
+    "Method (N) { Debug = 1 Debug++ Local0 = ObjectType (Debug) }",
+  ])
+    compile(block(body));
+  assert.deepEqual(
+    compile(block('Name (X, EISAID ("PNP0a03"))')),
+    compile(block('Name (X, EISAID ("PNP0A03"))')),
   );
 });

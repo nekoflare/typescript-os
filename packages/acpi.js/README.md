@@ -489,14 +489,23 @@ false` its `-on`. Externals go in
   temporaries and all; resource templates have every macro
   `disassemble` writes, and their tags (`RES0._MIN`) are offsets where
   `Create*Field` takes them; `ToPLD`, `ToUUID`, `EISAID`, `Unicode`,
-  `Printf` and `Fprintf` are there (an empty `Printf` is a `Noop`, which
-  iasl means it to be). The creator is `"ACJS"` unless `creatorId` says otherwise.
+  `VarPackage`, which `disassemble` writes for a VarPackageOp (iasl
+  takes only `Package`, and makes a VarPackageOp of it where the count
+  isn't a constant below 256), is taken too; `Printf` and `Fprintf`
+  are there (an empty `Printf` is a `Noop`, which iasl means it to be).
+  The creator is `"ACJS"` unless `creatorId` says otherwise.
   An error is an `AslError`, with the `line` and `column` it was at.
   Some of iasl's checks are made, with its messages: a NameSeg alone
   that spells a keyword of iasl's lexer (`OR`, `Mod`, `If`, ...; not
   `IO`, `DMA`, `IRQ` or `For`), which iasl can't read as a name, a
   `Stall` of more than 255 (once folded), a `Load` of anything but a
-  name, a name that doesn't
+  name, `Debug` read as a value, a `Field`'s or `BankField`'s unit
+  that's past the end of its region or whose access is (where the
+  region's length is a literal), an access wider than the region, an
+  `EmbeddedControl`, `SystemCMOS` or `GeneralPurposeIo` field without
+  `ByteAcc` or an `SMBus`, `IPMI` or `GenericSerialBus` one without
+  `BufferAcc`, a region of a literal 0 bytes, a backwards `Offset`, a
+  name that doesn't
   exist (but in `CondRefOf`), a method's call with as many arguments as
   it doesn't take (an External method's first call says how many), a
   name declared twice, a declaration in a scope that doesn't exist yet
