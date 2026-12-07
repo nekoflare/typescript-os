@@ -1280,6 +1280,57 @@ class Compiler {
     return out;
   }
 
+  /**
+   * iasl's warnings of a Device's objects (MtMethodAnalysisWalkBegin):
+   * its _HID and _ADR, and _CRS, _DIS, _PRS and _SRS, wherever they are
+   * in it but in a Device, Scope, Field or OperationRegion in it. Without
+   * a _HID or an _ADR is an error of iasl 20251212's and a warning since.
+   */
+  private deviceWarnings(t: Term & { k: "call" }): void {
+    const found = new Set<string>();
+    const walk = (list: (Term | null)[]) => {
+      for (const x of list) {
+        if (x === null || x.k !== "call") continue;
+        const seg = declaredSeg(x, ["name", "method"]);
+        if (seg !== null) {
+          found.add(seg);
+          continue;
+        }
+        const n = lower(x.name);
+        if (["device", "scope", "field", "operationregion"].includes(n))
+          continue;
+        if (x.body !== null) walk(x.body);
+      }
+    };
+    walk(t.body ?? []);
+    const has = (seg: string) => found.has(seg);
+    const missing = (what: string, level: "warning" | "remark" = "warning") =>
+      this.warning(
+        t.at,
+        level === "warning" ? 3141 : 2141,
+        `Missing dependency (${what})`,
+        level,
+      );
+    if (!has("_HID") && !has("_ADR"))
+      missing("Device object requires a _HID or _ADR");
+    else if (has("_HID") && has("_ADR"))
+      this.warning(
+        t.at,
+        3073,
+        "Multiple types (Device object requires either a _HID or _ADR, but not both)",
+      );
+    if (has("_PRS")) {
+      if (!has("_CRS")) missing("Device has a _PRS, missing a _CRS, required");
+      if (!has("_SRS")) missing("Device has a _PRS, missing a _SRS, required");
+    }
+    if (has("_SRS") && !has("_PRS"))
+      missing("Device has a _SRS, missing a _PRS, required");
+    if (has("_DIS") && !has("_SRS"))
+      missing("Device has a _DIS, missing a _SRS, required");
+    if (has("_SRS") && !has("_DIS"))
+      missing("Device has a _SRS, no corresponding _DIS", "remark");
+  }
+
   /** iasl's warnings of a term in a term list that its siblings decide. */
   private termWarnings(list: (Term | null)[], i: number, unused: boolean) {
     const t = list[i]!;
@@ -1301,6 +1352,26 @@ class Compiler {
       !list.some((x) => x?.k === "call" && lower(x.name) === "operationregion")
     )
       this.warning(t.at, 3079, "_REG has no corresponding Operation Region");
+    // _PS0 and _PS1-_PS3 without each other among their siblings, as
+    // Names or Methods (iasl's ApFindNameInScope).
+    if (n === "method" && a[0]?.k === "id") {
+      const seg = lastSeg(a[0].name, a[0].at);
+      const has = (want: string) =>
+        list.some((x) => declaredSeg(x, ["name", "method"]) === want);
+      if (seg === "_PS0" && !["_PS1", "_PS2", "_PS3"].some(has))
+        this.warning(
+          t.at,
+          3141,
+          "Missing dependency (_PS0 requires one of _PS1/_PS2/_PS3 in same scope)",
+        );
+      if (["_PS1", "_PS2", "_PS3"].includes(seg) && !has("_PS0"))
+        this.warning(
+          t.at,
+          3141,
+          `Missing dependency (${seg} requires _PS0 in same scope)`,
+        );
+    }
+    if (n === "device" && t.k === "call") this.deviceWarnings(t);
     // An Acquire or a Wait whose result (whether it timed out) goes
     // nowhere, but one that waits for ever (AnIsResultUsed).
     if (unused && (n === "acquire" || n === "wait")) {
@@ -3787,6 +3858,14 @@ function noExit(list: (Term | null)[]): boolean {
   return false;
 }
 
+/** The NameSeg a declaration of one of those kinds declares, or null. */
+function declaredSeg(t: Term | null, kinds: string[]): string | null {
+  if (t === null || t.k !== "call" || !kinds.includes(lower(t.name)))
+    return null;
+  const x = t.args?.[0] ?? null;
+  return x !== null && x.k === "id" ? lastSeg(x.name, x.at) : null;
+}
+
 /** Whether a method's term list has a Return of a value (its own, not a method's in it). */
 function returnsValue(list: (Term | null)[]): boolean {
   for (const t of list) {
@@ -3887,7 +3966,8 @@ function shownName(text: string): string {
 
 /** The warnings iasl's method analysis (MtMethodAnalysisWalk) gives. */
 const METHOD_WALK_WARNINGS = new Set([
-  2011, 2067, 2120, 2173, 3079, 3101, 3102, 3104, 3107, 3115, 3133, 3134, 3175,
+  2011, 2067, 2120, 2141, 2173, 3073, 3079, 3101, 3102, 3104, 3107, 3115, 3133,
+  3134, 3141, 3175,
 ]);
 
 /** The declarations whose names iasl checks against the reserved ones (MtMethodAnalysisWalkBegin). */

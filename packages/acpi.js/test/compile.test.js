@@ -1386,6 +1386,7 @@ test("compile gives iasl's warnings and remarks, by line", () => {
       "3 warning 3168 Legacy Processor() keyword detected. Use Device() keyword instead.",
       "4 warning 3130 Result is not used, possible operator timeout will be missed",
       "4 warning 3130 Result is not used, possible operator timeout will be missed",
+      "5 warning 3141 Missing dependency (_PS0 requires one of _PS1/_PS2/_PS3 in same scope)",
       "5 warning 3104 Reserved method should not return a value (_PS0)",
       "6 warning 3134 Statement is unreachable",
       "6 warning 3144 Method Local is set but never used (Local0)",
@@ -1477,12 +1478,15 @@ Method (_PS0, 1) {}
     { warn: (w) => out.push(`${w.line} ${w.id} ${w.reason}`) },
   );
   assert.deepEqual(
-    out.filter((w) => !/ 3175 | 6141 /.test(w)),
+    out.filter((w) => !/ 3175 /.test(w)),
     [
       "2 2120 Control Method should be made Serialized due to creation of named objects within (\\M)",
       "2 2146 Method Argument is never used (Arg0)",
       "3 3144 Method Local is set but never used (Local0)",
       "4 2089 Object is not referenced (Name [X___] is within a method [M___])",
+      // An error of iasl 20251212's (6141), a warning since.
+      "5 3141 Missing dependency (Device object requires a _HID or _ADR)",
+      "11 3141 Missing dependency (_PS0 requires one of _PS1/_PS2/_PS3 in same scope)",
       "11 3101 Reserved method has too many arguments (_PS0 requires 0)",
     ],
   );
@@ -1533,5 +1537,23 @@ Method (M) { Sleep (1000) Sleep (1001) Sleep (SL) }
     "7 2008 Effective AML buffer length is zero",
     "10 2159 Very long Sleep, greater than 1 second",
     "10 2159 Very long Sleep, greater than 1 second",
+  ]);
+});
+
+test("compile gives iasl's warnings of Devices' objects", () => {
+  const out = [];
+  compile(
+    `DefinitionBlock ("", "SSDT", 2, "O", "T", 1) {
+Device (A) { Name (_HID, "PNP0C09") Name (_ADR, 0) }
+Device (B) { Name (_ADR, 0) Method (_SRS, 1) {} }
+Device (C) { If (One) { Name (_ADR, 0) } Method (_PS3) {} }
+}`,
+    { warn: (w) => out.push(`${w.line} ${w.level} ${w.id} ${w.reason}`) },
+  );
+  assert.deepEqual(out, [
+    "2 warning 3073 Multiple types (Device object requires either a _HID or _ADR, but not both)",
+    "3 warning 3141 Missing dependency (Device has a _SRS, missing a _PRS, required)",
+    "3 remark 2141 Missing dependency (Device has a _SRS, no corresponding _DIS)",
+    "4 warning 3141 Missing dependency (_PS3 requires _PS0 in same scope)",
   ]);
 });

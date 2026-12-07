@@ -566,13 +566,17 @@ false` its `-on`. Externals go in
   second (2159), a `Package` with a count larger than its elements
   (2063) or of none (2095), a `Buffer` of none (2008), a `Switch` of
   what iasl's table doesn't give as an integer, a string or a buffer
-  (3124), a `Processor` (3168), a static `OperationRegion` in a method
-  (3175), an `Acquire`'s or a `Wait`'s result unused (3130), a `_REG`
-  without a region (3079), a statement after a `Return` (3134), an
-  unknown reserved name (3133) or the compiler's (2011), a reserved
-  method's argument count (3101, 3102) or value it shouldn't return
-  (3104), and a local outside a method (2067), after which iasl's method
-  analysis, and its warnings, stop.
+  (3124), a `Device` with both `_HID` and `_ADR` (3073), or without
+  either, or with `_PRS`, `_SRS` or `_DIS` without what they need (3141,
+  and 2141 for an `_SRS` without a `_DIS`), a `_PS0` without
+  `_PS1`-`_PS3` beside it or the other way round (3141), a `Processor`
+  (3168), a static `OperationRegion` in a method (3175), an `Acquire`'s
+  or a `Wait`'s result unused (3130), a `_REG` without a region (3079),
+  a statement after a `Return` (3134), an unknown reserved name (3133)
+  or the compiler's (2011), a reserved method's argument count (3101,
+  3102) or value it shouldn't return (3104), and a local outside a
+  method (2067), after which iasl's method analysis, and its warnings,
+  stop.
   Its preprocessor has iasl's directives (`#define`, with arguments
   too, `#undef`, `#if`, `#ifdef`, `#ifndef`, `#elif`, `#else`, `#endif`,
   `#include`, `#includebuffer`, `#line`, `#error`; `#warning` and
