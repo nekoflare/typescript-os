@@ -356,6 +356,8 @@ type Entry = {
   method: boolean;
   /** A method's argument count, where the table defines it. */
   args?: number;
+  /** Whether a method the table defines never returns a value (no Return of its has one). */
+  noValue?: boolean;
   external: External | null;
   /** A resource descriptor's name: its tags, by name, in its template. */
   tags?: Map<string, Tag>;
@@ -676,8 +678,10 @@ class Compiler {
         const count = a[1] ?? null;
         if (path !== null) {
           const e = this.ns.get(this.key(path))!;
-          if (e.external === null)
+          if (e.external === null) {
             e.args = count !== null && count.k === "int" ? count.v.lo & 7 : 0;
+            e.noValue = !returnsValue(t.body ?? []);
+          }
         }
         inside(path);
         return;
@@ -1717,6 +1721,17 @@ class Compiler {
     return { kind: "EXPRESSION", at };
   }
 
+  /** A method's call's arguments, whose values iasl doesn't check are returned. */
+  private readonly callArgs = new WeakSet<Term>();
+
+  /** iasl's check of a call whose value is used: that the method returns one (AnCheckMethodReturnValue). */
+  private checkReturnsValue(t: Term & { k: "call" }): void {
+    const p = parsePath(t.name, t.at);
+    const k = this.lookup(p, this.scope, true);
+    if (k !== null && this.ns.get(k)?.noValue === true)
+      fail(t.at, `Called method returns no value (${shownPath(k)})`);
+  }
+
   /** CondRefOf's name, which iasl doesn't shorten. */
   private condRefOfName(t: Term): Bytes {
     const saved = this.inCondRefOf;
@@ -2276,7 +2291,12 @@ class Compiler {
       return fail(t.at, `${t.name} isn't a keyword with a block`);
     // A method's invocation.
     const out = this.name(t.name, t.at, a.length);
-    for (let i = 0; i < a.length; i++) append(out, this.termArg(need(i)));
+    if (this.check && t !== this.statementTerm && !this.callArgs.has(t))
+      this.checkReturnsValue(t);
+    for (let i = 0; i < a.length; i++) {
+      this.callArgs.add(need(i));
+      append(out, this.termArg(need(i)));
+    }
     return out;
   }
 
@@ -2555,6 +2575,18 @@ const ROOT_OBJECTS = [
   "_OSI",
   "_REV",
 ];
+
+/** Whether a method's term list has a Return of a value (its own, not a method's in it). */
+function returnsValue(list: (Term | null)[]): boolean {
+  for (const t of list) {
+    if (t === null || t.k !== "call") continue;
+    const n = lower(t.name);
+    if (n === "method") continue;
+    if (n === "return" && (t.args?.[0] ?? null) !== null) return true;
+    if (t.body !== null && returnsValue(t.body)) return true;
+  }
+  return false;
+}
 
 /** Zero, One or Ones. */
 function isKeywordConstant(t: Term): boolean {

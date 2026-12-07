@@ -820,3 +820,31 @@ test("compile refuses what iasl refuses as a statement: data, names, results tha
     "14084e5f5f5f000a03",
   );
 });
+
+test("compile refuses a call whose value is used of a method that returns none, as iasl does", () => {
+  const block = (body) =>
+    `DefinitionBlock ("", "SSDT", 2, "O", "T", 1) { External (EX, MethodObj) ${body} }`;
+  for (const body of [
+    "Method (M) {} Method (N) { Local0 = M () }",
+    "Method (M) { Return } Method (N) { If (M ()) {} }",
+    "Method (N) { Return (M ()) } Method (M) { Return () }",
+    "Method (M) { Method (I) { Return (1) } } Method (N) { Local0 = M () + 1 }",
+    "Method (M) {} Method (N) { Switch (M ()) { Case (1) {} } }",
+  ])
+    assert.throws(
+      () => compile(block(body)),
+      (e) =>
+        e instanceof AslError &&
+        e.reason === "Called method returns no value (\\M)",
+      body,
+    );
+  // A value some of the time, a call's argument, a statement, an
+  // External's: not checked.
+  for (const body of [
+    "Method (M, 1) { If (Arg0) { Return (1) } } Method (N) { Local0 = M (1) }",
+    "Method (M) {} Method (N, 1) { N (M ()) }",
+    "Method (M) {} Method (N) { M () }",
+    "Method (N) { Local0 = EX () }",
+  ])
+    compile(block(body));
+});
