@@ -16,6 +16,7 @@
 // what iasl would compile, but not everything iasl refuses is refused.
 import {
   BTYPE_ANY,
+  BTYPE_BUFFER,
   BTYPE_INTEGER,
   BTYPE_PACKAGE,
   BTYPE_STRING,
@@ -1850,6 +1851,24 @@ class Compiler {
     const value = t.args[0];
     // The temporary's type is the value's, if it says (iasl's Btype).
     const kind = this.switchType(value);
+    // iasl's TrDoSwitch warns unless the keyword's type in its table is
+    // just one of those: not a name's, a local's or a method's.
+    const v = this.lowerOps(value);
+    if (
+      v.k !== "int" &&
+      v.k !== "str" &&
+      !(
+        (v.k === "id" || v.k === "call") &&
+        [BTYPE_INTEGER, BTYPE_STRING, BTYPE_BUFFER].includes(
+          KEYWORDS[lower(v.name)]?.[0] ?? 0,
+        )
+      )
+    )
+      this.warning(
+        value.at,
+        3124,
+        "Switch expression is not a static Integer/Buffer/String data type, defaulting to Integer",
+      );
     const tempBytes = pathBytes({ root: false, up: 0, segs: [temp] });
     m.names.push([
       0x08,

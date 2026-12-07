@@ -1452,7 +1452,10 @@ test("compile gives iasl's warnings of methods' control paths", () => {
         "Method (D, 1) { While (Arg0) { Return (1) } }",
       ].join("\n"),
     ),
-    ["3 2119 Control Method marked Serialized (Due to use of Switch operator)"],
+    [
+      "3 2119 Control Method marked Serialized (Due to use of Switch operator)",
+      "3 3124 Switch expression is not a static Integer/Buffer/String data type, defaulting to Integer",
+    ],
   );
 });
 
