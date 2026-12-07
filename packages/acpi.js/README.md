@@ -65,6 +65,11 @@ const crs = evaluate(aml, "\\_SB.PCI0._CRS");
 if (crs !== null && crs.type === BUFFER) console.log(decodeResources(crs.data));
 ```
 
+`examples/tour.mjs` does all of that on a machine's tables (`node
+examples/tour.mjs DUMP`, after `npm run build`, with `acpidump`'s output),
+and disassembles its DSDT and compiles it back; `examples/tour.log` is
+what it prints for a ThinkPad T14s Gen 3.
+
 ## The host
 
 Only `now()` is required. A missing piece of hardware is an address space

@@ -1,0 +1,137 @@
+== Tables
+  SSDT  rev 1  LENOVO ACDC        1414 bytes  checksum ok
+  MCFG  rev 1  LENOVO TP-R22        60 bytes  checksum ok
+  APIC  rev 2  LENOVO TP-R22       332 bytes  checksum ok
+  CRAT  rev 1  LENOVO TP-R22      3776 bytes  checksum ok
+  SSDT  rev 1  LENOVO UsbCTabl    2707 bytes  checksum ok
+  SSDT  rev 1  LENOVO TP-R22      1898 bytes  checksum ok
+  TPM2  rev 3  LENOVO TP-R22        52 bytes  checksum ok
+  VFCT  rev 1  LENOVO TP-R22     44676 bytes  checksum ok
+  BATB  rev 2  LENOVO TP-R22        74 bytes  checksum ok
+  SSDT  rev 1  LENOVO TP-R22     20940 bytes  checksum ok
+  SSDT  rev 1  LENOVO TP-R22      5631 bytes  checksum ok
+  SSDT  rev 1  LENOVO TP-R22      6159 bytes  checksum ok
+  CDIT  rev 1  LENOVO TP-R22        41 bytes  checksum ok
+  UEFI  rev 1  LENOVO TP-R22       158 bytes  checksum ok
+  IVRS  rev 2  LENOVO TP-R22       484 bytes  checksum ok
+  DSDT  rev 1  LENOVO TP-R22     82532 bytes  checksum ok
+  SSDT  rev 2  LENOVO TP-R22     21332 bytes  checksum ok
+  SSDT  rev 1  LENOVO TP-R22      4619 bytes  checksum ok
+  SBST  rev 1  LENOVO TP-R22        48 bytes  checksum ok
+  WSMT  rev 1  LENOVO TP-R22        40 bytes  checksum ok
+  SSDT  rev 1  LENOVO TP-R22      1048 bytes  checksum ok
+  SSDT  rev 1  LENOVO STD3         472 bytes  checksum ok
+  SSDT  rev 1  LENOVO TP-R22       144 bytes  checksum ok
+  SSDT  rev 1  LENOVO TP-R22     34231 bytes  checksum ok
+  SSDT  rev 2  LENOVO TP-R22     32907 bytes  checksum ok
+  SSDT  rev 1  LENOVO DRTM          82 bytes  checksum ok
+  FACP  rev 6  LENOVO TP-R22       276 bytes  checksum ok
+  FPDT  rev 1  LENOVO TP-R22        52 bytes  checksum ok
+  SSDT  rev 1  LENOVO PID0Ssdt     162 bytes  checksum ok
+  SSDT  rev 1  LENOVO TP-R22      3549 bytes  checksum ok
+  MSDM  rev 3  LENOVO TP-R22        85 bytes  checksum ok
+  SSDT  rev 1  LENOVO TP-R22     39714 bytes  checksum ok
+  SSDT  rev 1  LENOVO TP-R22      3019 bytes  checksum ok
+  SSDT  rev 1  LENOVO TP-R22        36 bytes  checksum ok
+  HPET  rev 1  LENOVO TP-R22        56 bytes  checksum ok
+  SSDT  rev 2  LENOVO Tpm2Tabl    1578 bytes  checksum ok
+  SSDT  rev 1  LENOVO TP-R22      1247 bytes  checksum ok
+  FACS  64 bytes
+  BGRT  rev 1  LENOVO TP-R22        56 bytes  checksum ok
+  SSDT  rev 1  LENOVO TP-R22      2004 bytes  checksum ok
+
+== FADT
+  revision 6, SCI 9, PM1a event block {"space":1,"bitWidth":32,"bitOffset":0,"accessSize":2,"address":1024}
+  hardware-reduced: false, low-power S0 idle: true
+
+== MADT
+  local APIC at 0xfee00000, 16 processors
+  I/O APIC 32 at 0xfec00000, GSI base 0
+  I/O APIC 33 at 0xfec01000, GSI base 24
+
+== MCFG, HPET
+  ECAM {"base":3758096384,"segment":0,"startBus":0,"endBus":255}
+  HPET {"base":{"space":0,"bitWidth":8,"bitOffset":0,"accessSize":0,"address":4275044352},"number":2,"hardwareRevision":16,"comparators":3,"counter64":false,"legacyReplacement":true,"vendorId":17235,"minimumTick":20,"pageProtection":0}
+
+== Loading the AML
+  1 DSDT and 22 SSDTs loaded and initialized; load errors 0, initialize {"initialized":16,"errors":0}
+  namespace: 3905 objects, 149 devices
+
+== Devices with a _HID: _STA and _CRS
+  \_SB_.PLTF               ACPI0010  STA 0x0f  
+  \_SB_.PLTF.C000          ACPI0007  STA 0x0f  
+  \_SB_.PLTF.C001          ACPI0007  STA 0x0f  
+  \_SB_.PLTF.C002          ACPI0007  STA 0x0f  
+  \_SB_.PLTF.C003          ACPI0007  STA 0x0f  
+  \_SB_.PCI0               PNP0A08   STA 0x0f  bus 0x0+0x100; mem 0xa0000+0x20000; mem 0xc0000+0x2000; mem 0xc2000+0x2000; mem 0xc4000+0x
+  \_SB_.PCI0.MEMR          PNP0C02   STA 0x0f  
+  \_SB_.PCI0.GPP6.BTH0     QCOM6390  STA 0x00  
+  \_SB_.PCI0.LPC0.LNKA     PNP0C0F   STA 0x09  IRQ 0
+  \_SB_.PCI0.LPC0.LNKB     PNP0C0F   STA 0x09  IRQ 0
+  \_SB_.PCI0.LPC0.LNKC     PNP0C0F   STA 0x09  IRQ 0
+  \_SB_.PCI0.LPC0.LNKD     PNP0C0F   STA 0x09  IRQ 0
+  \_SB_.PCI0.LPC0.LNKE     PNP0C0F   STA 0x09  IRQ 0
+  \_SB_.PCI0.LPC0.LNKF     PNP0C0F   STA 0x09  IRQ 0
+  \_SB_.PCI0.LPC0.LNKG     PNP0C0F   STA 0x09  IRQ 0
+  \_SB_.PCI0.LPC0.LNKH     PNP0C0F   STA 0x09  IRQ 0
+  \_SB_.PCI0.LPC0.DMAC     PNP0200   STA 0x0f  io 0x0+0x10; io 0x81+0xf; io 0xc0+0x20; dma
+  \_SB_.PCI0.LPC0.COPR     PNP0C04   STA 0x0f  io 0xf0+0xf; IRQ 13
+  \_SB_.PCI0.LPC0.PIC_     PNP0000   STA 0x0f  io 0x20+0x2; io 0xa0+0x2; IRQ 2
+  \_SB_.PCI0.LPC0.RTC_     PNP0B00   STA 0x0f  io 0x70+0x2; IRQ 8
+  \_SB_.PCI0.LPC0.SPKR     PNP0800   STA 0x0f  io 0x61+0x1
+  \_SB_.PCI0.LPC0.TIME     PNP0100   STA 0x0f  io 0x40+0x4; IRQ 0
+  \_SB_.PCI0.LPC0.SYSR     PNP0C02   STA 0x0f  io 0x10+0x10; io 0x72+0x2; io 0x80+0x1; io 0x92+0x1; io 0xb0+0x2; io 0x400+0xd0; io 0x4d0+
+  \_SB_.PCI0.LPC0.MEM_     PNP0C01   STA 0x0f  mem 0xe0000+0x20000; mem 0x0+0x2000000; mem 0xfffffff0+0x1000; mem 0xffffffe0+0x20; mem 0x
+  \_SB_.PCI0.LPC0.KBD_     LEN0071   STA 0x0f  io 0x60+0x1; io 0x64+0x1; IRQ 1
+
+== Sleep states (\_Sx: SLP_TYPa, SLP_TYPb)
+  S0: 0, 0
+  S4: 4, 4
+  S5: 5, 5
+
+== \_SB.PCI0._PRT: 17 routes (the first 6)
+  {"device":1,"pin":0,"link":"\\_SB_.PCI0.LPC0.LNKA","index":0}
+  {"device":1,"pin":1,"link":"\\_SB_.PCI0.LPC0.LNKB","index":0}
+  {"device":1,"pin":2,"link":"\\_SB_.PCI0.LPC0.LNKC","index":0}
+  {"device":1,"pin":3,"link":"\\_SB_.PCI0.LPC0.LNKD","index":0}
+  {"device":2,"pin":0,"link":"\\_SB_.PCI0.LPC0.LNKE","index":0}
+  {"device":2,"pin":1,"link":"\\_SB_.PCI0.LPC0.LNKF","index":0}
+
+== Calling methods
+  \_OSI -> 0xFFFFFFFF
+  \_TZ.THM0._TMP -> 0xC8C
+  \_SB.LID._LID -> 0x0
+
+== The DSDT disassembled: _PTS
+    Method (_PTS, 1, NotSerialized, 0)
+    {
+        M250 (0x00, 0x00, 0x00, 0x13F01308, 0x01)
+        Store (Arg0, P80H)
+        PPTS (Arg0)
+        If (LEqual (Arg0, 0x05))
+        {
+            If (LEqual (WKPM, One))
+            {
+                Store (One, \_SB_.PCI0.SMB_.PWDE)
+            }
+            BSMI (Zero)
+            GSMI (0x03)
+            Store (0xC0, Local1)
+        }
+        If (LEqual (Arg0, 0x04))
+        {
+            Store (0x01, \_SB_.PCI0.SMB_.SLPS)
+            Store (0x01, \_SB_.PCI0.SMB_.RSTU)
+            Store (0x80, Local1)
+        }
+        If (LEqual (Arg0, 0x03))
+        {
+            Store (0x01, \_SB_.PCI0.SMB_.SLPS)
+            Store (0x40, Local1)
+    ...
+  (12100 lines of ASL in all)
+
+== compile(disassemble(DSDT)): 80492 bytes (the DSDT is 82532)
+
+== The interpreter's log
+  \_SB_.MFFD._STA failed: no handler for EmbeddedControl (\_SB_.PCI0.LPC0.EC0_.ECOR)
