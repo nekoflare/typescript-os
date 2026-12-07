@@ -454,6 +454,9 @@ type MethodState = {
   key?: string;
   /** Whether it has created named objects so far, in the text's order (a Switch's temporary is first). */
   createsNamed?: boolean;
+  /** Where it's declared, and whether it's Serialized (or a Switch makes it so), as iasl's method analysis has it. */
+  at?: Pos;
+  serialized?: boolean;
 };
 
 /** What a name is to the operator it's an operand of: what's read, a target (what's set), or ObjectType's (which may be unset). */
@@ -716,12 +719,19 @@ class Compiler {
     for (const [key, e] of this.ns) {
       if (e.referenced === true || e.defined !== true || e.at === undefined)
         continue;
-      // Nor, as iasl 20251212 has it, a field's.
-      if (
-        ["Device", "Processor", "Power", "Thermal", "RegionField"].includes(
-          e.type ?? "",
-        )
-      )
+      // Nor, as iasl 20251212 has it, a field's (though an alias of one
+      // is). An alias has its target's type, and one of a method's isn't
+      // looked at, as it has no locals; one of a resource descriptor's is
+      // left out as the descriptor is.
+      if (e.type === "RegionField") continue;
+      let type = e.type;
+      if (e.alias !== undefined) {
+        const target = this.lookup(e.alias[0], e.alias[1], true);
+        const te = target === null ? undefined : this.ns.get(target);
+        if (te?.method === true || te?.tags !== undefined) continue;
+        type = te?.type;
+      }
+      if (["Device", "Processor", "Power", "Thermal"].includes(type ?? ""))
         continue;
       const segs = key.slice(1).split(".");
       for (let i = segs.length - 1; i > 0; i--) {
@@ -1140,7 +1150,12 @@ class Compiler {
 
   // Tables.
 
+  /** The DefinitionBlock's position, and whether a Switch outside a method has "serialized" it. */
+  private blockAt: Pos | null = null;
+  private blockSerialized = false;
+
   definitionBlock(t: Term, options: CompileOptions): Uint8Array {
+    this.blockAt = t.at;
     if (
       t.k !== "call" ||
       lower(t.name) !== "definitionblock" ||
@@ -1432,8 +1447,35 @@ class Compiler {
         this.scope = saved;
       }
     };
-    if (this.method !== null && NAMED_OBJECTS.has(n))
+    if (this.method !== null && NAMED_OBJECTS.has(n)) {
       this.method.createsNamed = true;
+      // iasl's MtCheckNamedObjectInMethod; its test of compiler names
+      // (_T_x) leaves out any whose first, second or third character
+      // is theirs, and a field has no name of its own.
+      const m = this.method;
+      const x = n === "alias" ? arg(1) : arg(0);
+      const seg =
+        n === "indexfield" || n === "bankfield" || x === null || x.k !== "id"
+          ? ""
+          : lastSeg(x.name, x.at).padEnd(4, "_");
+      const path = shownPath(m.key!);
+      if (seg[0] !== "_" && seg[1] !== "T" && seg[2] !== "_")
+        this.warning(
+          t.at,
+          2173,
+          `Creation of named objects within a method is highly inefficient, use globals or method local variables instead (${path})`,
+          "remark",
+        );
+      if (m.serialized !== true) {
+        m.serialized = true;
+        this.warning(
+          m.at!,
+          2120,
+          `Control Method should be made Serialized due to creation of named objects within (${path})`,
+          "remark",
+        );
+      }
+    }
     if (this.check && RESERVED_USE.has(n)) {
       const x = arg(0);
       if (
@@ -1608,6 +1650,18 @@ class Compiler {
         return [0xa2, ...pkg([...this.termArg(a[0]!), ...this.block(t)], t.at)];
       }
       case "switch":
+        // Outside a method, iasl's TrDoSwitch takes the DefinitionBlock
+        // for it, and its third argument for the method's SerializeRule:
+        // the remark is the DefinitionBlock's, once.
+        if (this.method === null && !this.blockSerialized) {
+          this.blockSerialized = true;
+          this.warning(
+            this.blockAt!,
+            2119,
+            "Control Method marked Serialized (Due to use of Switch operator)",
+            "remark",
+          );
+        }
         return this.switch(t);
       case "case":
       case "default":
@@ -1703,7 +1757,19 @@ class Compiler {
       uses: Array.from({ length: 15 }, () => ({ flags: 0, at: null })),
       key: this.key(this.absolute(parsePath(x.name, x.at))),
       createsNamed: hasSwitch(t.k === "call" ? (t.body ?? []) : []),
+      at: t.at,
+      serialized,
     };
+    // A Switch makes its method Serialized (iasl's TrDoSwitch).
+    if (!serialized && this.method.createsNamed === true) {
+      this.method.serialized = true;
+      this.warning(
+        t.at,
+        2119,
+        "Control Method marked Serialized (Due to use of Switch operator)",
+        "remark",
+      );
+    }
     this.temps = 0;
     const savedScope = this.scope;
     this.scope = this.absolute(parsePath(x.name, x.at));
@@ -3498,7 +3564,6 @@ function hasSwitch(list: (Term | null)[]): boolean {
   return false;
 }
 
-/** Whether a method's term list has a Return of a value (its own, not a method's in it). */
 const RETURN_TYPE_NAMES: Record<string, string> = {
   I: "Integer",
   S: "String",
@@ -3585,6 +3650,7 @@ function noExit(list: (Term | null)[]): boolean {
   return false;
 }
 
+/** Whether a method's term list has a Return of a value (its own, not a method's in it). */
 function returnsValue(list: (Term | null)[]): boolean {
   for (const t of list) {
     if (t === null || t.k !== "call") continue;
@@ -3684,7 +3750,7 @@ function shownName(text: string): string {
 
 /** The warnings iasl's method analysis (MtMethodAnalysisWalk) gives. */
 const METHOD_WALK_WARNINGS = new Set([
-  2011, 2067, 3079, 3101, 3102, 3104, 3107, 3115, 3133, 3134, 3175,
+  2011, 2067, 2120, 2173, 3079, 3101, 3102, 3104, 3107, 3115, 3133, 3134, 3175,
 ]);
 
 /** The declarations whose names iasl checks against the reserved ones (MtMethodAnalysisWalkBegin). */

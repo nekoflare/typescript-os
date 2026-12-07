@@ -560,7 +560,9 @@ false` its `-on`. Externals go in
   (3122), a reserved method that may return none but must return one
   (3107), a local set but never used (3144), an argument never used
   (2146, not of reserved methods), a name in a method nothing refers to
-  (2089), a `Processor` (3168), a static `OperationRegion` in a method (3175), an `Acquire`'s
+  (2089), a named object made in a method (2173) and the method that
+  should be Serialized for it (2120) or that a `Switch` makes so (2119),
+  a `Processor` (3168), a static `OperationRegion` in a method (3175), an `Acquire`'s
   or a `Wait`'s result unused (3130), a `_REG` without a region (3079),
   a statement after a `Return` (3134), an unknown reserved name (3133)
   or the compiler's (2011), a reserved method's argument count (3101, 3102) or value it shouldn't return (3104), and a local outside a

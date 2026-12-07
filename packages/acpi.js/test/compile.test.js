@@ -1390,6 +1390,7 @@ test("compile gives iasl's warnings and remarks, by line", () => {
       "6 warning 3134 Statement is unreachable",
       "6 warning 3144 Method Local is set but never used (Local0)",
       "7 warning 3175 Static OperationRegion should be declared outside control method",
+      "7 remark 2120 Control Method should be made Serialized due to creation of named objects within (\\M)",
       "7 remark 2089 Object is not referenced (Name [R___] is within a method [M___])",
       "8 warning 3079 _REG has no corresponding Operation Region",
       "9 warning 3133 Unknown reserved name (_XYZ)",
@@ -1451,7 +1452,7 @@ test("compile gives iasl's warnings of methods' control paths", () => {
         "Method (D, 1) { While (Arg0) { Return (1) } }",
       ].join("\n"),
     ),
-    [],
+    ["3 2119 Control Method marked Serialized (Due to use of Switch operator)"],
   );
 });
 
@@ -1475,10 +1476,32 @@ Method (_PS0, 1) {}
   assert.deepEqual(
     out.filter((w) => !/ 3175 | 6141 /.test(w)),
     [
+      "2 2120 Control Method should be made Serialized due to creation of named objects within (\\M)",
       "2 2146 Method Argument is never used (Arg0)",
       "3 3144 Method Local is set but never used (Local0)",
       "4 2089 Object is not referenced (Name [X___] is within a method [M___])",
       "11 3101 Reserved method has too many arguments (_PS0 requires 0)",
     ],
   );
+});
+
+test("compile gives iasl's remarks of named objects in methods", () => {
+  const out = [];
+  compile(
+    `DefinitionBlock ("", "SSDT", 2, "O", "T", 1) {
+Method (M) {
+  Name (ABCD, 1)
+  Name (ATXY, 2)
+  Return (ABCD + ATXY)
+}
+Method (S, 0, Serialized) { Name (EFGH, 1) Return (EFGH) }
+}`,
+    { warn: (w) => out.push(`${w.line} ${w.id} ${w.reason}`) },
+  );
+  // iasl's test of compiler names leaves out ATXY (a T second).
+  assert.deepEqual(out, [
+    "2 2120 Control Method should be made Serialized due to creation of named objects within (\\M)",
+    "3 2173 Creation of named objects within a method is highly inefficient, use globals or method local variables instead (\\M)",
+    "7 2173 Creation of named objects within a method is highly inefficient, use globals or method local variables instead (\\S)",
+  ]);
 });
