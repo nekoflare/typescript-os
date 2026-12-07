@@ -163,7 +163,6 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 ## Hardware: ACPI, PCI, USB
 
 - [ ] acpi.js: no parser for vendors' tables whose fields nothing names: Lenovo's BATB (a GUID, two addresses and a size) and POAT, AMI's OEMB ("POST data") and ASRock's AAFT (records naming UEFI variables), 62, 29, 17 and 23 of the corpus's machines; no layout of them is published
-- [ ] acpi.js: `compile` gives only some of iasl's warnings and remarks (those of every table of the corpus, but not all the others iasl has)
 - [ ] acpi.js: `compile` stops at an ASL source's first syntax error; iasl's parser recovers from each and reports them all, and goes on to check names and types
 - [ ] acpi.js: real machines' tables are compared with uACPI's by hand (`node scripts/real-tables.mjs`, which downloads the dumps), not by `npm test`; on hardware that reads zero, so AML that depends on what registers, an EC or the global lock say isn't compared, nor anything but devices' identifying and resource objects
 - [ ] Powering off a hardware-reduced machine (its FADT's sleep control register, `hw/power.ts`) has been tried only on the host, with tables of the corpus's

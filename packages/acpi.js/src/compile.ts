@@ -386,6 +386,15 @@ const RESERVED_SEGS = new Set(
   ).split(" "),
 );
 
+/** The keywords of iasl's lexer (aslcompiler.l, which is case sensitive) that are as short as a NameSeg, as they're spelled. */
+const LEXER_KEYWORDS = new Set(
+  (
+    "Add And Arg0 Arg1 Arg2 Arg3 Arg4 Arg5 Arg6 Case DMA Edge Else For Hz IO " +
+    "IPMI IRQ If KHz LAnd LNot LOr Load Lock MEQ MGE MGT MHz MLE MLT MTR Mid " +
+    "Mod NAnd NOr Name Noop Not One Ones Or PCC Wait XOr Zero"
+  ).split(" "),
+);
+
 /** How long a name's AML is, without the NUL of a name of no segments: what iasl compares (strlen). */
 function internalLength(p: Path): number {
   const n = p.segs.length;
@@ -431,6 +440,8 @@ type Entry = {
   etype?: number;
   /** Whether a name in the table refers to it (iasl's ANOBJ_IS_REFERENCED). */
   referenced?: boolean;
+  /** A method's body, where the table defines it. */
+  body?: (Term | null)[];
   /** Whether it returns a value on some paths and none on others (iasl's OP_METHOD_SOME_NO_RETVAL). */
   someNoValue?: boolean;
   /** Its type, as ACPICA names it (Device, Method, Mutex, Region, ...); "Data" for a Name of an Integer, String or Buffer. */
@@ -479,6 +490,8 @@ type MethodState = {
   /** Where it's declared, and whether it's Serialized (or a Switch makes it so), as iasl's method analysis has it. */
   at?: Pos;
   serialized?: boolean;
+  /** How many arguments it's declared with. */
+  args?: number;
 };
 
 /** What a name is to the operator it's an operand of: what's read, a target (what's set), or ObjectType's (which may be unset). */
@@ -581,6 +594,68 @@ class Compiler {
     if (this.check)
       fail(at, `Could not evaluate constant expression (${status})`);
     return null;
+  }
+
+  /**
+   * iasl's remarks of names written with a lower case letter (its
+   * parser's, TrCreateValuedLeafOp), wherever they are: a token is a
+   * name unless it spells one of the lexer's keywords exactly (they're
+   * case sensitive to it). The name is in upper case from then on, as
+   * iasl has it.
+   */
+  private caseRemarks(t: Term | null): void {
+    if (t === null) return;
+    switch (t.k) {
+      case "op":
+        this.caseRemarks(t.a);
+        this.caseRemarks(t.b);
+        return;
+      case "index":
+        this.caseRemarks(t.a);
+        this.caseRemarks(t.i);
+        return;
+      case "id":
+      case "call": {
+        const s = t.name;
+        if (/[a-z]/.test(s)) {
+          if (/[\\^.]/.test(s)) {
+            t.name = s.toUpperCase();
+            this.warning(
+              t.at,
+              2183,
+              `At least one lower case letter found in NamePath, ASL is case insensitive - converting to upper case (${s.toUpperCase()})`,
+              "remark",
+            );
+          } else if (
+            /^[A-Za-z_][A-Za-z0-9_]{0,3}$/.test(s) &&
+            !LEXER_KEYWORDS.has(s)
+          ) {
+            t.name = s.toUpperCase();
+            this.warning(
+              t.at,
+              2182,
+              `At least one lower case letter found in NameSeg, ASL is case insensitive - converting to upper case (${s.toUpperCase().padEnd(4, "_")})`,
+              "remark",
+            );
+          }
+        }
+        if (t.k === "call") {
+          for (const x of t.args ?? []) this.caseRemarks(x);
+          for (const x of t.body ?? []) this.caseRemarks(x);
+        }
+        return;
+      }
+    }
+  }
+
+  /** iasl's warning of an integer that a 32-bit table can't hold (OpcSetOptimalIntegerSize). */
+  private checkWidth(t: Term): void {
+    if (this.revision < 2 && t.k === "int" && t.v.hi !== 0)
+      this.warning(
+        t.at,
+        3038,
+        "Truncating 64-bit constant found in 32-bit table",
+      );
   }
 
   private truncate(v: U64): U64 {
@@ -1093,6 +1168,7 @@ class Compiler {
           if (e.defined === true) {
             e.args = count !== null && count.k === "int" ? count.v.lo & 7 : 0;
             e.noValue = !returnsValue(t.body ?? []);
+            e.body = t.body ?? [];
             const r = returnCounts(t.body ?? []);
             e.someNoValue = r.withValue > 0 && r.noValue > 0;
           }
@@ -1162,6 +1238,12 @@ class Compiler {
             : type.k === "int"
               ? type.v.lo
               : OBJECT_TYPES.indexOf(type.k === "id" ? lower(type.name) : "");
+        if (type !== null && isId(type, "ddbhandleobj"))
+          this.warning(
+            type.at,
+            3185,
+            "DDBHandleObj has been deprecated along with the Unload operator. DDBHandlObj objects are only used in Unload",
+          );
         const path = this.absolute(parsePath(x.name, x.at));
         this.checkRootOnly(path, x);
         const k = this.key(path);
@@ -1530,6 +1612,7 @@ class Compiler {
       "the OEM revision",
       0xffffffff,
     );
+    this.caseRemarks(t);
     this.declaring = true;
     this.declare(t);
     this.declaring = false;
@@ -2189,6 +2272,7 @@ class Compiler {
       createsNamed: hasSwitch(t.k === "call" ? (t.body ?? []) : []),
       at: t.at,
       serialized,
+      args,
     };
     // A Switch makes its method Serialized (iasl's TrDoSwitch).
     if (!serialized && this.method.createsNamed === true) {
@@ -2573,6 +2657,7 @@ class Compiler {
       number: (t, what, max, limit) => this.number(t, what, max, limit),
       constant: (t) => this.constantOf(t),
       check: this.check,
+      warning: (at, id, reason) => this.warning(at, id, reason),
     };
   }
 
@@ -2660,9 +2745,27 @@ class Compiler {
           x,
           `One or more objects within the Pathname do not exist (${x.name})`,
         );
-      const type =
-        e === "implied" ? "Untyped" : this.ns.get(this.key(path))?.type;
-      if (type !== undefined && !SCOPE_TYPES.has(type))
+      const entry = this.ns.get(this.key(path));
+      const type = e === "implied" ? "Untyped" : entry?.type;
+      // Data becomes a scope, with a remark (LdNamespace1Begin).
+      if (
+        entry !== undefined &&
+        entry.external === null &&
+        (type === "Data" ||
+          type === "Integer" ||
+          type === "String" ||
+          type === "Buffer")
+      ) {
+        const name = EXTERNAL_TYPES[entry.etype ?? 0] ?? "Untyped";
+        this.warning(
+          x.at,
+          2117,
+          `Existing object has invalid type for Scope operator (${shownName(x.name)} [${name}], changing type to [Scope])`,
+          "remark",
+        );
+        entry.type = "Scope";
+        entry.btype = 0;
+      } else if (type !== undefined && !SCOPE_TYPES.has(type))
         this.report(
           x.at,
           `Existing object has invalid type for Scope operator (${shownName(x.name)} [${type}])`,
@@ -2843,6 +2946,69 @@ class Compiler {
     return 0;
   }
 
+  /** Whether methods' Btypes are being worked out (no errors then). */
+  private typing = false;
+  /** Each method's Btype, once worked out: null where it can't be (unknown, or not yet). */
+  private readonly methodBtypes = new Map<string, number | null>();
+
+  /** The method the table defines that a term calls, by its key, or null. */
+  private calledMethod(x: Term): string | null {
+    if (x.k === "call") {
+      if (KEYWORDS[lower(x.name)] !== undefined || x.body !== null) return null;
+    } else if (x.k !== "id" || this.isConstantKeyword(x.name)) return null;
+    let k: string | null;
+    try {
+      k = this.lookup(parsePath(x.name, x.at), this.scope, true);
+    } catch {
+      return null;
+    }
+    const e = k === null ? undefined : this.ns.get(k);
+    return e?.method === true && e.body !== undefined ? k : null;
+  }
+
+  /**
+   * A method's Btype, as iasl's method typing gives it
+   * (AnMethodTypingWalkEnd): what its Returns' values may be, a method's
+   * call among them what that method returns. Null where one of them
+   * can't be told.
+   */
+  private methodBtype(key: string): number | null {
+    if (this.methodBtypes.has(key)) return this.methodBtypes.get(key)!;
+    this.methodBtypes.set(key, null);
+    const e = this.ns.get(key);
+    if (e?.body === undefined) return null;
+    const { scope, typing } = this;
+    this.scope = key.slice(1).split(".");
+    this.typing = true;
+    let btype: number | null = 0;
+    const walk = (list: (Term | null)[]) => {
+      for (const t of list) {
+        if (btype === null) return;
+        if (t === null || t.k !== "call") continue;
+        const n = lower(t.name);
+        if (n === "method") continue;
+        if (n === "return") {
+          const x = t.args?.[0] ?? null;
+          if (x === null) continue;
+          const method = this.calledMethod(x);
+          const b =
+            method !== null ? this.methodBtype(method) : this.operandBtype(x);
+          btype = b === null ? null : btype | b;
+          continue;
+        }
+        if (t.body !== null) walk(t.body);
+      }
+    };
+    try {
+      walk(e.body);
+    } finally {
+      this.scope = scope;
+      this.typing = typing;
+    }
+    this.methodBtypes.set(key, btype);
+    return btype;
+  }
+
   /** An operand's Btype, as iasl's AnGetBtype has it; null where it isn't checked (a method's call, a name it can't type). */
   private operandBtype(t: Term): number | null {
     t = this.lowerOps(t);
@@ -2868,7 +3034,8 @@ class Compiler {
       // A scope made for a Scope of what didn't exist has no type iasl can
       // map to a Btype (AnMapEtypeToBtype).
       if (e.type === "Scope") {
-        this.report(t.at, "Internal compiler error (could not map type)");
+        if (!this.typing)
+          this.report(t.at, "Internal compiler error (could not map type)");
         return 0;
       }
       if (e.alias === undefined) return e.btype ?? null;
@@ -2915,11 +3082,33 @@ class Compiler {
         !isId(x, "debug")
       )
         continue;
+      const required = argBtype(args[i]);
+      // A method's call: what its Returns give (AnCheckMethodReturnValue),
+      // a warning since ACPICA 20251212's source (its binary's an error).
+      // A method's name is a reference, not a call, to some operators.
+      const method =
+        x.k === "id" && NOT_INVOKED.has(n) ? null : this.calledMethod(x);
+      if (method !== null) {
+        const e = this.ns.get(method)!;
+        const returns = this.methodBtype(method);
+        if (
+          returns !== null &&
+          returns !== 0 &&
+          e.noValue !== true &&
+          e.someNoValue !== true &&
+          (returns & required) === 0
+        )
+          this.warning(
+            x.at,
+            3058,
+            `Invalid type (Method returns [${formatBtype(returns)}], ${k[1]} operator requires [${formatBtype(required)}])`,
+          );
+        continue;
+      }
       const actual = this.operandBtype(x);
       if (actual === null) continue;
-      const required = argBtype(args[i]);
       if ((actual & required) === 0)
-        fail(
+        this.report(
           x.at,
           `Invalid type ([${formatBtype(actual)}] found, ${k[1]} operator requires [${formatBtype(required)}])`,
         );
@@ -3117,6 +3306,7 @@ class Compiler {
     if (!variable) {
       let n = list.length;
       if (count !== null) {
+        this.checkWidth(count);
         const c = this.constantOf(this.foldTerm(count));
         const v = c === null ? null : this.truncate(c);
         if (v === null || v.hi !== 0 || v.lo > 0xff) {
@@ -3299,6 +3489,7 @@ class Compiler {
     for (let i = 0; i < arity.operands; i++) {
       const x = args[i] ?? null;
       if (x === null) return null;
+      this.checkWidth(x);
       const v = this.valueOf(this.foldTerm(x));
       if (v === null || v.k === "buf") return null;
       // A string is an integer by implicit conversion: hex.
@@ -3367,6 +3558,7 @@ class Compiler {
   /** A TermArg's AML. */
   termArg(t: Term): Bytes {
     this.at = t.at;
+    this.checkWidth(t);
     t = this.foldTerm(t);
     switch (t.k) {
       case "int":
@@ -3449,6 +3641,19 @@ class Compiler {
                 : `Method argument is not initialized (Arg${k})`,
             );
         }
+        // An argument the method isn't declared with (MtMethodAnalysisWalkBegin).
+        if (
+          !local &&
+          set !== null &&
+          set !== undefined &&
+          k >= (this.method?.args ?? 7)
+        )
+          this.warning(
+            at,
+            2087,
+            `Not a parameter, used as local only (Arg${k})`,
+            "remark",
+          );
         return [local ? 0x60 + k : 0x68 + k];
       }
     }
@@ -3646,6 +3851,11 @@ class Compiler {
         return [0x5b, 0x20, ...this.superName(x), ...this.target(opt(1))];
       }
       case "unload":
+        this.warning(
+          t.at,
+          3157,
+          "Unload is not supported by all operating systems",
+        );
         return [0x5b, 0x2a, ...this.superName(need(0))];
       case "loadtable": {
         const out = [0x5b, 0x1f];
@@ -3790,7 +4000,22 @@ class Compiler {
       }
     }
     if (start < f.length) text(f.slice(start));
-    if (acc === null) return null;
+    // iasl's warnings (OpcDoPrintf): an empty format, then arguments past it.
+    if (acc === null) {
+      this.warning(
+        t.at,
+        3091,
+        "Invalid zero-length (null) string (Converted to NOOP)",
+      );
+      return null;
+    }
+    const extra = a[0] ?? null;
+    if (extra !== null)
+      this.warning(
+        extra.at,
+        3004,
+        "Too many arguments (Extra arguments ignored)",
+      );
     return {
       k: "call",
       name: "Store",
@@ -3922,8 +4147,33 @@ function resourceTemplateItem(x: Term, ctx: ResourceContext): Bytes {
   }
   const b = resourceDescriptor(x, ctx);
   if (ctx.check === true) checkDescriptor(x, b);
+  // A pin group's empty label (RsDoPinGroup*Descriptor).
+  const label = x.k === "call" ? PIN_GROUP_LABELS[lower(x.name)] : undefined;
+  if (label !== undefined) {
+    const s = x.k === "call" ? (x.args?.[label] ?? null) : null;
+    if (s !== null && s.k === "str" && s.v.length === 0)
+      ctx.warning?.(s.at, 3091, "Invalid zero-length (null) string");
+  }
+  // A FixedIO's address past ISA's 10 bits (RsDoFixedIoDescriptor).
+  if (
+    x.k === "call" &&
+    lower(x.name) === "fixedio" &&
+    (b[1] | (b[2] << 8)) > 0x3ff
+  )
+    ctx.warning?.(
+      x.args?.[0]?.at ?? x.at,
+      3060,
+      "Maximum 10-bit ISA address (0x3FF)",
+    );
   return b;
 }
+
+/** Which of a pin group descriptor's operands is its label (PinGroup's) or its resource source's. */
+const PIN_GROUP_LABELS: Record<string, number> = {
+  pingroup: 0,
+  pingroupfunction: 4,
+  pingroupconfig: 5,
+};
 
 /** The explicit conversions, whose folds with a target are CopyObjects. */
 const CONVERSIONS = new Set([
@@ -4178,6 +4428,16 @@ function passOf(reason: string): number {
     return PASS_TYPE;
   return PASS_XREF;
 }
+
+/** The operators a method's name is a reference to, not a call of (XfNamespaceLocateBegin). */
+const NOT_INVOKED = new Set([
+  "refof",
+  "condrefof",
+  "objecttype",
+  "package",
+  "varpackage",
+  "alias",
+]);
 
 /** The operators of iasl's AML_CLASS_NAMED_OBJECT, whose operands its load doesn't look up. */
 const NAMED_CLASS = new Set([
@@ -4467,8 +4727,8 @@ function shownName(text: string): string {
 
 /** The warnings iasl's method analysis (MtMethodAnalysisWalk) gives. */
 const METHOD_WALK_WARNINGS = new Set([
-  2011, 2067, 2120, 2141, 2173, 3073, 3079, 3101, 3102, 3104, 3107, 3115, 3133,
-  3134, 3141, 3175,
+  2011, 2067, 2087, 2120, 2141, 2173, 3073, 3079, 3101, 3102, 3104, 3107, 3115,
+  3133, 3134, 3141, 3175,
 ]);
 
 /** The declarations whose names iasl checks against the reserved ones (MtMethodAnalysisWalkBegin). */

@@ -2097,3 +2097,164 @@ test("compile stops at iasl's 201st error, as iasl stops", () => {
       e.errors[200].reason === "Object does not exist (Q200)",
   );
 });
+
+test("compile gives iasl's warnings and remarks of 32-bit tables, Unload, DDBHandleObj, Args past a method's, a Scope of data, lower case names and ISA addresses", () => {
+  // iasl's, of these sources (its errors too).
+  const got = (source) => {
+    const out = [];
+    try {
+      compile(source, { warn: (w) => out.push([w.line, w.id, w.reason]) });
+    } catch (e) {
+      for (const x of e.errors) out.push([x.line, "error", x.reason]);
+    }
+    return out;
+  };
+  assert.deepEqual(
+    got(
+      'DefinitionBlock ("", "SSDT", 1, "T", "T", 1)\n{\n    Name (BIGN, 0x123456789)\n    Method (SI, 0) { Return (1) }\n    Method (T1, 0) { Notify (SI (), 0x80) }\n    Name (RT, ResourceTemplate () { IO (Decode10, 0x0400, 0x0400, 1, 1) })\n    Method (T2, 1) { Store (Arg3, Local0) Return (Local0) }\n    Name (INTN, 1)\n    Scope (INTN) { }\n    Method (T3, 1) { Store (1, Arg4) Return (Arg0) }\n    Method (T4, 1) { Unload (Arg0) }\n    Name (abcd, 1)\n    Name (\\Efgh, 1)\n    External (DDBX, DDBHandleObj)\n}\n',
+    ),
+    [
+      [3, 3038, "Truncating 64-bit constant found in 32-bit table"],
+      [
+        5,
+        3058,
+        "Invalid type (Method returns [Integer], Notify operator requires [Device|Processor|Thermal])",
+      ],
+      [7, 2087, "Not a parameter, used as local only (Arg3)"],
+      [7, 2146, "Method Argument is never used (Arg0)"],
+      [
+        9,
+        2117,
+        "Existing object has invalid type for Scope operator (INTN [Integer], changing type to [Scope])",
+      ],
+      [10, 2087, "Not a parameter, used as local only (Arg4)"],
+      [11, 3157, "Unload is not supported by all operating systems"],
+      [
+        12,
+        2182,
+        "At least one lower case letter found in NameSeg, ASL is case insensitive - converting to upper case (ABCD)",
+      ],
+      [
+        13,
+        2183,
+        "At least one lower case letter found in NamePath, ASL is case insensitive - converting to upper case (\\EFGH)",
+      ],
+      [
+        14,
+        3185,
+        "DDBHandleObj has been deprecated along with the Unload operator. DDBHandlObj objects are only used in Unload",
+      ],
+      [7, "error", "Method argument is not initialized (Arg3)"],
+    ],
+  );
+  assert.deepEqual(
+    got(
+      'DefinitionBlock ("", "SSDT", 2, "T", "T", 1)\n{\n    Method (SI, 0) { Return (1) }\n    Method (SS, 0) { Return ("a") }\n    Method (SP, 0) { Return (Package () {1}) }\n    Mutex (MX, 0)\n    Method (T1, 0) {\n        Notify (SI (), 0x80)\n        Local0 = SizeOf (SI ())\n\n        Local1 = ToInteger (SP ())\n        Local2 = DerefOf (SS ())\n        Release (SI ())\n        Return (Local0 + Local1 + Local2)\n    }\n}\n',
+    ),
+    [
+      [
+        8,
+        3058,
+        "Invalid type (Method returns [Integer], Notify operator requires [Device|Processor|Thermal])",
+      ],
+      [
+        9,
+        3058,
+        "Invalid type (Method returns [Integer], SizeOf operator requires [String|Buffer|Package|Reference])",
+      ],
+      [
+        11,
+        3058,
+        "Invalid type (Method returns [Package], ToInteger operator requires [Integer|String|Buffer])",
+      ],
+      [
+        13,
+        3058,
+        "Invalid type (Method returns [Integer], Release operator requires [Mutex])",
+      ],
+    ],
+  );
+  assert.deepEqual(
+    got(
+      'DefinitionBlock ("", "SSDT", 2, "T", "T", 1)\n{\n    Name (ab, 1)\n    Name (\\_SB.cD, 2)\n    Method (Mx) { Return (ab + ^cD) }\n    Name (Ab_, Package () { aB })\n}\n',
+    ),
+    [
+      [
+        3,
+        2182,
+        "At least one lower case letter found in NameSeg, ASL is case insensitive - converting to upper case (AB__)",
+      ],
+      [
+        4,
+        2183,
+        "At least one lower case letter found in NamePath, ASL is case insensitive - converting to upper case (\\_SB.CD)",
+      ],
+      [
+        5,
+        2182,
+        "At least one lower case letter found in NameSeg, ASL is case insensitive - converting to upper case (MX__)",
+      ],
+      [
+        5,
+        2182,
+        "At least one lower case letter found in NameSeg, ASL is case insensitive - converting to upper case (AB__)",
+      ],
+      [
+        5,
+        2183,
+        "At least one lower case letter found in NamePath, ASL is case insensitive - converting to upper case (^CD)",
+      ],
+      [
+        6,
+        2182,
+        "At least one lower case letter found in NameSeg, ASL is case insensitive - converting to upper case (AB__)",
+      ],
+      [
+        6,
+        2182,
+        "At least one lower case letter found in NameSeg, ASL is case insensitive - converting to upper case (AB__)",
+      ],
+      [
+        5,
+        "error",
+        "One or more objects within the Pathname do not exist (^CD)",
+      ],
+      [6, "error", "Name already exists in scope (\\AB)"],
+    ],
+  );
+  assert.deepEqual(
+    got(
+      'DefinitionBlock ("", "SSDT", 2, "T", "T", 1)\n{\n    Name (R, ResourceTemplate () {\n        FixedIO (0x0400, 0x10)\n        FixedIO (0x03FF, 0x10)\n    })\n}\n',
+    ),
+    [[4, 3060, "Maximum 10-bit ISA address (0x3FF)"]],
+  );
+});
+
+test("compile gives iasl's warnings of Printf and of pin groups' empty labels", () => {
+  const got = (source) => {
+    const out = [];
+    compile(source, { warn: (w) => out.push([w.line, w.id, w.reason]) });
+    return out;
+  };
+  assert.deepEqual(
+    got(
+      'DefinitionBlock ("", "SSDT", 2, "T", "T", 1)\n{\n    Method (M) {\n        Printf ("")\n        Printf ("a %o", 1, 2)\n        Fprintf (Local0, "")\n        Local0 = 1\n    }\n}\n',
+    ),
+    [
+      [4, 3091, "Invalid zero-length (null) string (Converted to NOOP)"],
+      [5, 3004, "Too many arguments (Extra arguments ignored)"],
+      [6, 3091, "Invalid zero-length (null) string (Converted to NOOP)"],
+      [7, 3144, "Method Local is set but never used (Local0)"],
+    ],
+  );
+  assert.deepEqual(
+    got(
+      'DefinitionBlock ("", "SSDT", 2, "T", "T", 1)\n{\n    Name (R, ResourceTemplate () {\n        PinGroup ("", ResourceProducer, ) {1}\n        PinGroupFunction (Exclusive, 0x0, "\\\\_SB.GPI0", 0, "", ResourceConsumer, )\n        PinGroupConfig (Exclusive, 0x01, 0x02, "\\\\_SB.GPI0", 0, "", ResourceConsumer, )\n    })\n}\n',
+    ),
+    [
+      [4, 3091, "Invalid zero-length (null) string"],
+      [5, 3091, "Invalid zero-length (null) string"],
+      [6, 3091, "Invalid zero-length (null) string"],
+    ],
+  );
+});

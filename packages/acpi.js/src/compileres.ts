@@ -18,6 +18,8 @@ export type ResourceContext = {
   constant(t: Term): U64 | null;
   /** Whether to make iasl's checks of descriptors' values. */
   check?: boolean;
+  /** Gives iasl's warning. */
+  warning?(at: Pos, id: number, reason: string): void;
 };
 
 const lower = (s: string): string => s.toLowerCase();

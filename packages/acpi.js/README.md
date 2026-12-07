@@ -567,21 +567,22 @@ false` its `-on`. Externals go in
   what they refuse, as iasl's `-f`, with the warnings it gives. `warn`
   is given iasl's warnings and remarks (an `AslWarning`: its `level`,
   iasl's `id`, the `reason`, `line`, `column` and `file`), by line, once
-  compiling is over, whether it failed or not; some of them so far: a
-  method that returns a value on some paths and none on others (3115, by
-  iasl's analysis of its paths), a call whose value is used of such a
-  method (3122), a reserved method that may return none but must return
-  one (3107), a local set but never used (3144), an argument never used
-  (2146, not of reserved methods), a name in a method nothing refers to
-  (2089), a named object made in a method (2173) and the method that
-  should be Serialized for it (2120) or that a `Switch` makes so (2119),
-  a `ToUUID` of a UUID iasl doesn't know (2184), a `Sleep` longer than a
-  second (2159), a `Package` with a count larger than its elements
-  (2063) or of none (2095), a `Buffer` of none (2008), a `Switch` of
-  what iasl's table doesn't give as an integer, a string or a buffer
-  (3124), a `Device` with both `_HID` and `_ADR` (3073), or without
-  either, or with `_PRS`, `_SRS` or `_DIS` without what they need (3141,
-  and 2141 for an `_SRS` without a `_DIS`), a `_PS0` without
+  compiling is over, whether it failed or not: all iasl gives (but its
+  internal errors', and its optimizations', which it shows only when
+  asked): a method that returns a value on some paths and none on others
+  (3115, by iasl's analysis of its paths), a call whose value is used of
+  such a method (3122), a reserved method that may return none but must
+  return one (3107), a local set but never used (3144), an argument
+  never used (2146, not of reserved methods), a name in a method nothing
+  refers to (2089), a named object made in a method (2173) and the
+  method that should be Serialized for it (2120) or that a `Switch`
+  makes so (2119), a `ToUUID` of a UUID iasl doesn't know (2184), a
+  `Sleep` longer than a second (2159), a `Package` with a count larger
+  than its elements (2063) or of none (2095), a `Buffer` of none (2008),
+  a `Switch` of what iasl's table doesn't give as an integer, a string
+  or a buffer (3124), a `Device` with both `_HID` and `_ADR` (3073), or
+  without either, or with `_PRS`, `_SRS` or `_DIS` without what they
+  need (3141, and 2141 for an `_SRS` without a `_DIS`), a `_PS0` without
   `_PS1`-`_PS3` beside it or the other way round (3141), a resource
   descriptor's tag that's the offset of a field larger or smaller than
   it (3128, 3129), an `External` of another type than the object's
@@ -597,8 +598,17 @@ false` its `-on`. Externals go in
   result unused (3130), a `_REG` without a region (3079), a statement
   after a `Return` (3134), an unknown reserved name (3133) or the
   compiler's (2011), a reserved method's argument count (3101, 3102) or
-  value it shouldn't return (3104), and a local outside a method (2067),
-  after which iasl's method analysis, and its warnings, stop.
+  value it shouldn't return (3104), a local outside a method (2067),
+  after which iasl's method analysis, and its warnings, stop, an
+  argument a method isn't declared with (2087), a call whose value is
+  used of a method whose `Return`s give a type its operator doesn't take
+  (3058, as ACPICA's source has it; its 20251212 binary makes it an
+  error), an integer a table of 32-bit integers can't hold (3038), a
+  `Scope` of data, which becomes a scope (2117), a name with a lower
+  case letter (2182, 2183), `Unload` (3157), `DDBHandleObj` (3185), a
+  `FixedIO` address past 0x3FF (3060), an empty `Printf` (3091) or one
+  with arguments past its format's (3004), and a pin group's empty label
+  (3091).
   Its preprocessor has iasl's directives (`#define`, with arguments
   too, `#undef`, `#if`, `#ifdef`, `#ifndef`, `#elif`, `#else`, `#endif`,
   `#include`, `#includebuffer`, `#line`, `#error`; `#warning` and
