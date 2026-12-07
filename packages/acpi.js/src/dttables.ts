@@ -1494,6 +1494,30 @@ Object.assign(HANDLERS, {
   },
 } satisfies Record<string, Handler>);
 
+/** A CDAT's structures (DtCompileCdat). */
+function compileCdat(c: Tables, l: Cursor): void {
+  // What's compiled after a header: iasl keeps the last it chose where
+  // it doesn't know the type, and fails where it hasn't chosen one yet.
+  let info: readonly Info[] | null = null;
+  while (l.f !== null) {
+    const start = l.f;
+    const header = c.add(l, INFO.CdatHeader);
+    if (header === null) return;
+    c.push(header);
+    const type = header.buf[0];
+    if (type <= CDAT_SSLBIS) info = INFO[`Cdat${type}`];
+    else c.error(Msg.UNKNOWN_SUBTABLE, start, "CDAT");
+    if (info === null) throw new Failed(Status.ERROR);
+    c.add(l, info);
+    if (type === CDAT_SSLBIS) {
+      while (l.f !== null && l.f.name.toLowerCase() === "port x id") {
+        c.add(l, INFO.CdatEntries);
+      }
+    }
+    c.pop();
+  }
+}
+
 /** A number as sscanf's %X reads it: hex digits after blanks and an optional 0x; 0 if there are none. */
 function scanHex(s: string): number {
   const m = /^\s*(?:0[xX])?([0-9A-Fa-f]+)/.exec(s);
@@ -1617,6 +1641,9 @@ const AEST_CACHE_RESOURCE = 0;
 const AEST_TLB_RESOURCE = 1;
 const AEST_GROUP_FORMAT = 1;
 const AEST_GROUP_FORMAT_64K = 2;
+/** Where ACPI_TABLE_CDAT's Checksum is. */
+const CDAT_CHECKSUM = 5;
+const CDAT_SSLBIS = 5;
 const ERDT_RMDD = 0;
 const ERDT_CACD = 1;
 const ERDT_DACD = 2;
@@ -1799,7 +1826,7 @@ function headed(c: Tables, l: Cursor, signature: string): void {
       c.pop();
     }
   } else {
-    // NHLT and CDAT: iasl's disassembler has them, its compiler doesn't.
+    // NHLT, and a CDAT under ACPI's header: iasl's compiler has no handler for them.
     c.fatal(Msg.COMPILER_INTERNAL, l.f, "Missing table dispatch info");
   }
 }
@@ -1892,12 +1919,16 @@ function compileFields(
     c.setTableLength();
     return;
   }
+  // A CDAT has a header of its own, not ACPI's, which its first field's name says.
   if (first.name === "CDAT Table Length") {
-    throw new AslError(
-      "Compiling a CDAT table isn't supported yet",
-      first.line,
-      0,
-    );
+    const root = c.need(l, INFO.CdatTableHdr);
+    if (root === null) throw new Failed(Status.ERROR);
+    c.root = root;
+    c.push(root);
+    compileCdat(c, l);
+    c.setTableLength();
+    c.setChecksum(root, CDAT_CHECKSUM);
+    return;
   }
   // The compiler's ID and revision are this compiler's, as iasl makes them its own.
   let f: Field | null = first;
