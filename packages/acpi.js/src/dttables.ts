@@ -1105,6 +1105,139 @@ Object.assign(HANDLERS, {
     list(INFO.Drtm1, INFO.Drtm1a);
     c.add(l, INFO.Drtm2);
   },
+
+  Erdt(c, l) {
+    c.add(l, INFO.Erdt);
+    // Subtables other than RMDDs are an RMDD's, until the next.
+    let rmdd: Subtable | null = null;
+    let underRmdd = false;
+    while (l.f !== null) {
+      const start = l.f;
+      const header = c.need(l, INFO.ErdtHdr);
+      if (header === null) return;
+      const type = c.read(header, 0, 2);
+      if (type === ERDT_RMDD) {
+        if (rmdd !== null && underRmdd) c.pop();
+        underRmdd = false;
+        rmdd = header;
+      } else if (!underRmdd && rmdd !== null) {
+        // iasl pushes its RMDD here even when there's been none, and crashes.
+        c.push(rmdd);
+        underRmdd = true;
+      }
+      c.insert(c.peek(), header);
+      c.push(header);
+      const info = ERDT_TYPES[type];
+      if (info === undefined) c.fatal(Msg.UNKNOWN_SUBTABLE, start, "ERDT");
+      const body = c.add(l, info);
+      // As many of `item`'s as there are, up to one that isn't.
+      const list = (item: readonly Info[]) => {
+        let n = 0;
+        while (l.f !== null) {
+          const x = c.need(l, item);
+          if (x === null) break;
+          c.insert(c.peek(), x);
+          n++;
+        }
+        return n;
+      };
+      if (type === ERDT_CACD) list(INFO.ErdtCacdX2apic);
+      else if (type === ERDT_DACD) {
+        while (l.f !== null) {
+          const scope = c.need(l, INFO.ErdtDacdScope);
+          if (scope === null) break;
+          c.push(scope);
+          list(INFO.ErdtDacdPath);
+          c.pop();
+          c.insert(c.peek(), scope);
+        }
+      } else if (body !== null && (type === ERDT_MMRC || type === ERDT_IBRD)) {
+        // The list's length, in iasl's struct, which has the header before it.
+        const at =
+          (type === ERDT_MMRC ? ERDT_MMRC_FACTORS : ERDT_IBRD_FACTORS) -
+          ERDT_HEADER;
+        const n = list(
+          type === ERDT_MMRC
+            ? INFO.ErdtMmrcCorrFactor
+            : INFO.ErdtIbrdCorrFactor,
+        );
+        c.write(body, at, 4, n);
+      }
+      c.pop();
+    }
+    if (underRmdd) c.pop();
+  },
+
+  Rhct(c, l) {
+    const root = c.peek();
+    c.add(l, INFO.Rhct);
+    // NodeCount and NodeOffset, through the table's header as iasl has them.
+    c.write(root, RHCT_NODE_COUNT, 4, 0);
+    c.write(root, RHCT_NODE_OFFSET, 4, RHCT_TABLE);
+    let first = true;
+    while (l.f !== null) {
+      const start = l.f;
+      const header = c.add(l, INFO.RhctNodeHdr);
+      if (header === null) return;
+      c.push(header);
+      c.write(root, RHCT_NODE_COUNT, 4, c.read(root, RHCT_NODE_COUNT, 4) + 1);
+      const type = c.read(header, 0, 2);
+      const info = RHCT_TYPES[type];
+      if (info === undefined) c.fatal(Msg.UNKNOWN_SUBTABLE, start, "RHCT");
+      const body = c.add(l, info);
+      if (first) {
+        c.write(root, RHCT_NODE_OFFSET, 4, c.distance(root, header));
+        first = false;
+      }
+      if (type === RHCT_ISA_STRING) c.add(l, INFO.RhctIsaPad);
+      else if (type === RHCT_HART_INFO && body !== null) {
+        c.write(body, 0, 2, 0);
+        while (l.f !== null) {
+          if (c.add(l, INFO.RhctHartInfo2) === null) break;
+          c.write(body, 0, 2, c.read(body, 0, 2) + 1);
+        }
+      }
+      c.pop();
+    }
+  },
+
+  Mpam(c, l) {
+    while (l.f !== null) {
+      const start = l.f;
+      const msc = c.add(l, INFO.Mpam0);
+      if (msc === null) return;
+      c.push(msc);
+      // iasl doesn't go back to the MSC after a resource node: each next
+      // one is put under the one before (the bytes come out the same).
+      let parent = msc;
+      let risLength = 0;
+      for (let ris = 0; ris < c.read(msc, MPAM_RESOURCE_NODES, 4); ris++) {
+        const node = c.need(l, INFO.Mpam1);
+        if (node === null) break;
+        c.insert(parent, node);
+        c.push(node);
+        parent = node;
+        const info = MPAM_LOCATORS[node.buf[MPAM_LOCATOR_TYPE]];
+        if (info === undefined)
+          c.fatal(Msg.UNKNOWN_SUBTABLE, start, "Resource Locator Type");
+        const locator = c.need(l, info);
+        if (locator !== null) c.insert(parent, locator);
+        const deps = c.need(l, INFO.Mpam1Deps);
+        if (deps === null) break;
+        c.insert(parent, deps);
+        const count = c.read(deps, 0, 4);
+        risLength += MPAM_RESOURCE_NODE + count * MPAM_FUNC_DEPS;
+        for (let i = 0; i < count; i++) {
+          const dep = c.need(l, INFO.Mpam2);
+          if (dep !== null) c.insert(parent, dep);
+        }
+        c.pop();
+      }
+      // The MSC's length is what its nodes come to, as iasl counts them.
+      c.write(msc, 0, 2, (MPAM_MSC_NODE + risLength) & 0xffff);
+      c.pop();
+    }
+  },
 } satisfies Record<string, Handler>);
 
 /** A number as sscanf's %X reads it: hex digits after blanks and an optional 0x; 0 if there are none. */
@@ -1173,6 +1306,61 @@ const CEDT_CXIMS = 2;
 const CEDT_INTERLEAVE_WAYS = 24;
 const CEDT_NR_XORMAPS = 7;
 const APMT_NODE = 56;
+const ERDT_RMDD = 0;
+const ERDT_CACD = 1;
+const ERDT_DACD = 2;
+const ERDT_MMRC = 4;
+const ERDT_IBRD = 8;
+const ERDT_HEADER = 4;
+/** Where ACPI_ERDT_MMRC's and ACPI_ERDT_IBRD's CorrFactorListLen are. */
+const ERDT_MMRC_FACTORS = 52;
+const ERDT_IBRD_FACTORS = 60;
+/** Each ERDT subtable type's fields. */
+const ERDT_TYPES: Record<number, readonly Info[]> = {
+  0: INFO.ErdtRmdd,
+  1: INFO.ErdtCacd,
+  2: INFO.ErdtDacd,
+  3: INFO.ErdtCmrc,
+  4: INFO.ErdtMmrc,
+  5: INFO.ErdtMarc,
+  6: INFO.ErdtCarc,
+  7: INFO.ErdtCmrd,
+  8: INFO.ErdtIbrd,
+  9: INFO.ErdtIbad,
+  10: INFO.ErdtCard,
+};
+const RHCT_ISA_STRING = 0;
+const RHCT_HART_INFO = 0xffff;
+/** Each RHCT node type's fields. */
+const RHCT_TYPES: Record<number, readonly Info[]> = {
+  0: INFO.RhctIsa1,
+  1: INFO.RhctCmo1,
+  2: INFO.RhctMmu1,
+  0xffff: INFO.RhctHartInfo1,
+};
+/** Where ACPI_TABLE_RHCT's NodeCount and NodeOffset are, and its size. */
+const RHCT_NODE_COUNT = 48;
+const RHCT_NODE_OFFSET = 52;
+const RHCT_TABLE = 56;
+/** Where ACPI_MPAM_MSC_NODE's NumResourceNodes and ACPI_MPAM_RESOURCE_NODE's LocatorType are. */
+const MPAM_RESOURCE_NODES = 68;
+const MPAM_LOCATOR_TYPE = 7;
+const MPAM_MSC_NODE = 72;
+const MPAM_RESOURCE_NODE = 24;
+const MPAM_FUNC_DEPS = 8;
+/**
+ * Each MPAM resource locator type's fields. The unknown type (0xFF,
+ * Mpam1G's) isn't one: iasl's case for it has no break, and falls into
+ * the error for a type it doesn't know.
+ */
+const MPAM_LOCATORS: Record<number, readonly Info[]> = {
+  0: INFO.Mpam1A,
+  1: INFO.Mpam1B,
+  2: INFO.Mpam1C,
+  3: INFO.Mpam1D,
+  4: INFO.Mpam1E,
+  5: INFO.Mpam1F,
+};
 const GTDT_TIMER_BLOCK = 0;
 const GTDT_WATCHDOG = 1;
 /** Where ACPI_GTDT_TIMER_BLOCK's TimerCount is. */

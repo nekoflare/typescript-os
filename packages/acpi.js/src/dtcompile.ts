@@ -599,6 +599,20 @@ export class DtCompiler {
     return s;
   }
 
+  /**
+   * How far `to`'s bytes are from `from`'s in iasl's memory, where its
+   * allocator lays subtables out one after the other (ACPI_PTR_DIFF of
+   * their buffers): the lengths of those made from `from` up to `to`.
+   */
+  distance(from: Subtable, to: Subtable): number {
+    const a = this.chain.indexOf(from);
+    const b = this.chain.indexOf(to);
+    let d = 0;
+    for (let i = Math.min(a, b); i < Math.max(a, b); i++)
+      d += this.chain[i].length;
+    return b < a ? -d : d;
+  }
+
   /** A subtable of these bytes. */
   create(bytes: Uint8Array): Subtable {
     const s = this.alloc(bytes.length);
