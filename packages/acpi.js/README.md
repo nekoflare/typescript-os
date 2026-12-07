@@ -494,7 +494,11 @@ false` its `-on`. Externals go in
   Some of iasl's checks are made, with its messages: a name that doesn't
   exist (but in `CondRefOf`), a method's call with as many arguments as
   it doesn't take (an External method's first call says how many), a
-  name declared twice, and a local or argument read before the text has
+  name declared twice, a declaration in a scope that doesn't exist yet
+  (an External's path makes its scopes), a `Scope` of an object that
+  doesn't (a NameSeg alone is found toward the root, as AML finds it), a
+  `Package` with more elements than its count (a `Buffer` with more
+  bytes than a number gives it is as long as they are, as iasl has it), and a local or argument read before the text has
   set it (`RefOf` sets it; `ObjectType` may read it unset), a constant
   expression iasl can't evaluate (a division by zero, a BCD that
   overflows), and a `Name` whose value isn't data or doesn't fold to a

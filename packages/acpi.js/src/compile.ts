@@ -551,18 +551,7 @@ class Compiler {
   private nodeSet(): Set<string> {
     if (this.nodes !== null) return this.nodes;
     const nodes = new Set<string>(["\\"]);
-    for (const n of [
-      "_GPE",
-      "_PR_",
-      "_SB_",
-      "_SI_",
-      "_TZ_",
-      "_GL_",
-      "_OS_",
-      "_OSI",
-      "_REV",
-    ])
-      nodes.add("\\" + n);
+    for (const n of ROOT_OBJECTS) nodes.add("\\" + n);
     for (const k of this.ns.keys()) {
       const segs = k.slice(1).split(".");
       for (let i = 1; i <= segs.length; i++)
@@ -645,12 +634,18 @@ class Compiler {
       if (x === null || x.k !== "id") return null;
       const p = parsePath(x.name, x.at);
       const path = this.absolute(p);
+      if (
+        this.check &&
+        ((!p.root && p.up > this.scope.length) ||
+          (path.length > 1 && this.existing(path.slice(0, -1)) === null))
+      )
+        fail(x.at, `One or more prefix Scopes do not exist (${x.name})`);
       this.checkRootOnly(path, x);
       const k = this.key(path);
       const old = this.ns.get(k);
       if (old === undefined) this.ns.set(k, { method, external: null });
       else if (old.external === null && this.check)
-        fail(x.at, `Name already exists in scope (${k})`);
+        fail(x.at, `Name already exists in scope (${shownPath(k)})`);
       return path;
     };
     const inside = (path: string[] | null) => {
@@ -667,7 +662,7 @@ class Compiler {
       case "scope": {
         const x = a[0];
         if (x === null || x === undefined || x.k !== "id") return;
-        inside(this.absolute(parsePath(x.name, x.at)));
+        inside(this.scopeTarget(x, true));
         return;
       }
       case "device":
@@ -725,6 +720,9 @@ class Compiler {
         };
         this.ns.set(k, { method: ext.type === 8, external: ext });
         this.externals.push(ext);
+        // Its path's scopes exist from now on, if untyped.
+        for (let i = 1; i < path.length; i++)
+          this.implied.add(this.key(path.slice(0, i)));
         return;
       }
       case "field":
@@ -1006,7 +1004,10 @@ class Compiler {
       const x = need(i, "a name");
       if (x.k !== "id") return fail(x.at, "a name expected");
       const saved = this.scope;
-      this.scope = this.absolute(parsePath(x.name, x.at));
+      this.scope =
+        n === "scope"
+          ? this.scopeTarget(x, false)
+          : this.absolute(parsePath(x.name, x.at));
       try {
         return f();
       } finally {
@@ -1518,6 +1519,61 @@ class Compiler {
     return this.termArg(t);
   }
 
+  /** The scopes an External's path implies, which exist (untyped) once it's declared. */
+  private readonly implied = new Set<string>();
+
+  /** Whether the table has declared an object at a path so far (or it's the root's), or only an External's path implies it. */
+  private existing(segs: string[]): "object" | "implied" | null {
+    const k = this.key(segs);
+    if (segs.length === 0 || this.ns.has(k)) return "object";
+    if (segs.length === 1 && ROOT_OBJECTS.includes(segs[0])) return "object";
+    return this.implied.has(k) ? "implied" : null;
+  }
+
+  /**
+   * The object a Scope opens: a NameSeg alone is found by the search
+   * toward the root, as AML finds it; a path is where it says. Checked
+   * (as iasl does, in the text's order) while declaring.
+   */
+  private scopeTarget(x: Term & { k: "id" }, checking: boolean): string[] {
+    const p = parsePath(x.name, x.at);
+    const check = checking && this.check;
+    if (!p.root && p.up > this.scope.length) {
+      if (check)
+        fail(x.at, `One or more prefix Scopes do not exist (${x.name})`);
+      return this.absolute(p);
+    }
+    let path: string[] | null = null;
+    if (!p.root && p.up === 0 && p.segs.length === 1) {
+      for (let i = this.scope.length; i >= 0 && path === null; i--) {
+        const segs = this.scope.slice(0, i).concat(p.segs);
+        if (this.existing(segs) !== null) path = segs;
+      }
+      if (path === null) {
+        if (check)
+          fail(
+            x.at,
+            `Object not found or not accessible from current scope (${shownName(x.name)})`,
+          );
+        return this.absolute(p);
+      }
+    } else path = this.absolute(p);
+    if (check) {
+      const e = this.existing(path);
+      if (e === null)
+        fail(
+          x.at,
+          `One or more objects within the Pathname do not exist (${x.name})`,
+        );
+      if (e === "implied")
+        fail(
+          x.at,
+          `Existing object has invalid type for Scope operator (${shownPath(this.key(path))} [Untyped])`,
+        );
+    }
+    return path;
+  }
+
   /** _PTS, _WAK, _S0_ to _S5_ and _TTS are declared only at the root. */
   private checkRootOnly(path: string[], x: Term & { k: "id" }): void {
     if (this.check && path.length > 1 && ROOT_ONLY.has(path[path.length - 1]))
@@ -1587,11 +1643,21 @@ class Compiler {
         }
         if (n === "package" || n === "varpackage") {
           const xs = (t.body ?? []).filter((x): x is Term => x !== null);
-          const lengthTerm = t.args?.[0] ?? null;
+          let lengthTerm = t.args?.[0] ?? null;
+          if (lengthTerm !== null && isKeywordConstant(lengthTerm))
+            lengthTerm = null;
           const declared =
             lengthTerm === null
               ? null
               : this.constantOf(this.foldTerm(lengthTerm));
+          // Its own error comes first.
+          if (
+            n === "package" &&
+            declared !== null &&
+            declared.hi === 0 &&
+            declared.lo < xs.length
+          )
+            fail(at, "Initializer list longer than declared package length");
           return {
             kind: "P",
             at,
@@ -1650,13 +1716,13 @@ class Compiler {
       });
     }
     const size = a[0] ?? null;
+    // A number smaller than the initializers is their length, as iasl has
+    // it; anything else (Zero, One, an expression) is the size as it is.
     const sizeBytes =
-      size === null ? this.integer(u64(init.length)) : this.termArg(size);
-    if (size !== null) {
-      const v = this.constantOf(this.foldTerm(size));
-      if (v !== null && v.hi === 0 && v.lo < init.length)
-        fail(t.at, "a Buffer smaller than what it's given");
-    }
+      size === null ||
+      (size.k === "int" && size.v.hi === 0 && size.v.lo < init.length)
+        ? this.integer(u64(init.length))
+        : this.termArg(size);
     return [0x11, ...pkg([...sizeBytes, ...init], t.at)];
   }
 
@@ -1664,7 +1730,9 @@ class Compiler {
     const list = t.body ?? [];
     const elements: Bytes = [];
     for (const x of list) append(elements, this.element(x));
-    const count = (t.args ?? [])[0] ?? null;
+    let count = (t.args ?? [])[0] ?? null;
+    // iasl takes no count from Zero, One or Ones: the initializers'.
+    if (!variable && count !== null && isKeywordConstant(count)) count = null;
     if (!variable) {
       let n = list.length;
       if (count !== null) {
@@ -1675,7 +1743,7 @@ class Compiler {
         }
         n = v.lo;
         if (n < list.length)
-          fail(t.at, "a Package with more elements than its count");
+          fail(t.at, "Initializer list longer than declared package length");
       }
       return [0x12, ...pkg([n, ...elements], t.at)];
     }
@@ -2352,6 +2420,31 @@ function isLiteral(t: Term): boolean {
   if (t.k !== "call") return false;
   const n = lower(t.name);
   return BUFFER_DATA.has(n) || n === "eisaid" || n === "package";
+}
+
+/** What the root has before any table is loaded. */
+const ROOT_OBJECTS = [
+  "_GPE",
+  "_PR_",
+  "_SB_",
+  "_SI_",
+  "_TZ_",
+  "_GL_",
+  "_OS_",
+  "_OSI",
+  "_REV",
+];
+
+/** Zero, One or Ones. */
+function isKeywordConstant(t: Term): boolean {
+  return t.k === "id" && ["zero", "one", "ones"].includes(lower(t.name));
+}
+
+/** A path as ACPICA shows it: its NameSegs without the _ that pads them. */
+function shownPath(key: string): string {
+  return key.replace(/([A-Z0-9_][A-Z0-9]*?)_+(?=\.|$)/g, (m, s: string) =>
+    s.length > 0 ? s : m,
+  );
 }
 
 /** A name's last NameSeg, as it's stored (upper case, padded with _). */

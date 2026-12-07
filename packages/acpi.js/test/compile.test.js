@@ -118,7 +118,10 @@ test("errors say what and where", () => {
     where(block("    Method (M) { Case (1) {} }"))[2],
     /Case outside a Switch/,
   );
-  assert.match(where(block("    Name (B, Buffer (1) {1, 2})"))[2], /smaller/);
+  assert.match(
+    where(block("    Name (P, Package (1) {1, 2})"))[2],
+    /Initializer list longer than declared package length/,
+  );
   assert.match(
     where(
       block(
@@ -407,11 +410,11 @@ test("iasl's checks: names that don't exist, argument counts, names declared twi
   );
   assert.equal(
     error("Name (A, 1) Name (A, 2)"),
-    "3:19: Name already exists in scope (\\A___)",
+    "3:19: Name already exists in scope (\\A)",
   );
   assert.equal(
     error("Method (M, 1) { If (Arg0) { Name (X, 1) } Else { Name (X, 2) } }"),
-    "3:56: Name already exists in scope (\\M___.X___)",
+    "3:56: Name already exists in scope (\\M.X)",
   );
   assert.equal(error("External (A, IntObj) Name (A, 2)"), null);
   assert.equal(error("Name (A, 2) External (A, IntObj)"), null);
@@ -683,4 +686,87 @@ test("compile makes iasl's checks of reserved names: their objects, packages and
     if (error !== null && !/Local0/.test(line))
       compile(source, { force: true });
   }
+});
+
+test("compile makes iasl's checks of what a declaration's path and a Scope name, and takes a Buffer's and a Package's lengths as it does", () => {
+  const block = (body) =>
+    `DefinitionBlock ("", "SSDT", 2, "O", "T", 1) { ${body} }`;
+  // The first error iasl 20251212 gives of each.
+  for (const [body, reason] of [
+    [
+      "Name (\\_SB.NONE.X, 1)",
+      "One or more prefix Scopes do not exist (\\_SB.NONE.X)",
+    ],
+    [
+      "Name (\\A.X, 1) Device (A) {}",
+      "One or more prefix Scopes do not exist (\\A.X)",
+    ],
+    [
+      "Device (A) { Name (^^X, 1) }",
+      "One or more prefix Scopes do not exist (^^X)",
+    ],
+    [
+      "Alias (\\_SB, \\NONE.X)",
+      "One or more prefix Scopes do not exist (\\NONE.X)",
+    ],
+    [
+      "Scope (NONE) {}",
+      "Object not found or not accessible from current scope (NONE)",
+    ],
+    [
+      "Device (A) { Scope (B) {} } Device (B) {}",
+      "Object not found or not accessible from current scope (B___)",
+    ],
+    [
+      "Scope (\\_SB.NONE) {}",
+      "One or more objects within the Pathname do not exist (\\_SB.NONE)",
+    ],
+    [
+      "Device (A) { Device (B) {} } Device (C) { Scope (A.B) {} }",
+      "One or more objects within the Pathname do not exist (A.B)",
+    ],
+    ["Scope (^) {}", "One or more prefix Scopes do not exist (^)"],
+    [
+      "External (\\NONE.X, IntObj) Scope (\\NONE) {}",
+      "Existing object has invalid type for Scope operator (\\NONE [Untyped])",
+    ],
+    ["Name (X, 1) Name (X, 2)", "Name already exists in scope (\\X)"],
+    [
+      "Name (P, Package (2 - 1) {1, 2})",
+      "Initializer list longer than declared package length",
+    ],
+  ])
+    assert.throws(
+      () => compile(block(body)),
+      (e) => e instanceof AslError && e.reason === reason,
+      body,
+    );
+  // What iasl compiles, as it compiles it: a NameSeg a Scope names is
+  // found toward the root, an External's path exists, a Buffer's number
+  // smaller than what it's given is that length, and a Package's Zero,
+  // One or Ones is no count.
+  for (const [body, aml] of [
+    [
+      "External (\\NONE.X, IntObj) Name (\\NONE.Y, 1)",
+      "a00f00155c2e4e4f4e45585f5f5f0100085c2e4e4f4e45595f5f5f01",
+    ],
+    ["Name (B, Buffer (1) {1, 2})", "08425f5f5f11050a020102"],
+    ["Name (B, Buffer (One) {1, 2})", "08425f5f5f1104010102"],
+    ["Name (P, Package (One) {1, 2, 3})", "08505f5f5f120703010a020a03"],
+    ["Name (P, Package (Ones) {1})", "08505f5f5f12030101"],
+  ])
+    assert.equal(
+      Buffer.from(compile(block(body)).subarray(36)).toString("hex"),
+      aml,
+      body,
+    );
+  // In a DSDT, whose names iasl shortens, \B.X is X in \B.
+  assert.equal(
+    Buffer.from(
+      compile(
+        `DefinitionBlock ("", "DSDT", 2, "O", "T", 1) { Device (B) { Name (_ADR, 0) } Device (A) { Name (_ADR, 0) Scope (B) { Name (X, 1) Name (Y, Package () {\\B.X}) } } }`,
+      ).subarray(36),
+    ).toString("hex"),
+    "5b820b425f5f5f085f414452005b8223415f5f5f085f414452001017425f5f5f08585f5f5f0108595f5f5f120601585f5f5f",
+  );
 });
