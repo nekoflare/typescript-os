@@ -3109,6 +3109,15 @@ class Compiler {
     let k = this.lookup(parsePath(t.name, t.at), this.scope, true);
     for (let hops = 0; k !== null && hops < 8; hops++) {
       const e = this.ns.get(k);
+      // The root's own objects, as ACPICA's predefined names have them
+      // (AcpiGbl_PreDefinedNames), unless the table declares them.
+      const root = e === undefined ? ROOT_ETYPES[k] : undefined;
+      if (root !== undefined) {
+        if (root !== null) return etypeBtype(root);
+        if (!this.typing)
+          this.report(t.at, "Internal compiler error (could not map type)");
+        return 0;
+      }
       if (e === undefined || e.method) return null;
       // A scope made for a Scope of what didn't exist has no type iasl can
       // map to a Btype (AnMapEtypeToBtype).
@@ -4415,6 +4424,21 @@ const ROOT_OBJECTS = [
   "_OSI",
   "_REV",
 ];
+
+/**
+ * The ACPI types of the root's objects but `_OSI` (a method), by key; null
+ * for a local scope, which iasl can't map to a Btype.
+ */
+const ROOT_ETYPES: Record<string, number | null> = {
+  "\\_GPE": null,
+  "\\_PR_": null,
+  "\\_SB_": 6, // Device
+  "\\_SI_": null,
+  "\\_TZ_": 6, // Device, as ACPICA defines it
+  "\\_GL_": 9, // Mutex
+  "\\_OS_": 2, // String
+  "\\_REV": 1, // Integer
+};
 
 /** A name as its AML's characters print, as iasl shows a call's: prefixes, then a dual name's `.` or a multiple name's `/` and count, and the NameSegs. */
 function internalText(p: Path): string {

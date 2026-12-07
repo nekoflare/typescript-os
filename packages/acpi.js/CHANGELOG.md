@@ -72,6 +72,9 @@
   threw on a malformed `_CRS` or `_AEI`; they give null (and log it).
 - A revision 2 RSDP's extended checksum is over its 36 bytes, as
   ACPICA's, whatever its length says.
+- `compile` refused a Store to `_OS` or `_REV` ("Target is [Package]"),
+  and took one of a Package, or to `_GL`, `_SB` or `_GPE`: the root's
+  objects have ACPICA's types, as iasl has them.
 
 ### Added
 
