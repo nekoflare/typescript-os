@@ -1984,3 +1984,16 @@ test("compile compiles IORT as iasl, its offsets and counts included, and refuse
     (e) => e.reason === "Unsupported feature IORT table revision",
   );
 });
+
+test("compile compiles RIMT as iasl, its node count and ID mappings' offsets and counts included", () => {
+  // iasl -T RIMT's template, as it writes it.
+  assert.equal(
+    hex(
+      compile(
+        '/*\n * Intel ACPI Component Architecture\n * iASL Compiler/Disassembler version 20251212 (64-bit version)\n * Copyright (c) 2000 - 2025 Intel Corporation\n * \n * Template for [RIMT] ACPI Table (static data table)\n * Format: [ByteLength]  FieldName : HexFieldValue\n */\n[0004]                          Signature : "RIMT"    \n[0004]                       Table Length : 00000080\n[0001]                           Revision : 01\n[0001]                           Checksum : E1\n[0006]                             Oem ID : "BOCHS "\n[0008]                       Oem Table ID : "BXPC    "\n[0004]                       Oem Revision : 00000001\n[0004]                    Asl Compiler ID : "BXPC"\n[0004]              Asl Compiler Revision : 00000001\n\n[0004]               Number of RIMT Nodes : 00000002\n[0004]          Offset to RIMT Node Array : 00000030\n[0004]                           Reserved : 00000000\n\n[0001]                               Type : 00\n[0001]                           Revision : 01\n[0002]                             Length : 0028\n[0002]                           Reserved : 0000\n[0002]                                 ID : 0000\n[0008]                        Hardware ID : "RSCV0004"\n[0008]                       Base Address : 0000000003010000\n[0004]                              Flags : 00000000\n[0004]                   Proximity Domain : 00000000\n[0002]                PCIe Segment number : 0000\n[0002]                         PCIe B/D/F : 0000\n[0002]          Number of interrupt wires : 0000\n[0002]        Interrupt wire array offset : 0028\n\n[0001]                               Type : 01\n[0001]                           Revision : 01\n[0002]                             Length : 0028\n[0002]                           Reserved : 0000\n[0002]                                 ID : 0001\n[0004]                              Flags : 00000000\n[0002]                           Reserved : 0000\n[0002]                PCIe Segment number : 0000\n[0002]            ID mapping array offset : 0014\n[0002]              Number of ID mappings : 0001\n\n[0004]                     Source ID Base : 00000000\n[0004]                      Number of IDs : 0000FFFF\n[0004]         Destination Device ID Base : 00000000\n[0004]           Destination IOMMU Offset : 00000030\n[0004]                              Flags : 00000000\n',
+        IASL,
+      ),
+    ),
+    "52494d5480000000016f424f43485320425850432020202001000000494e544c1212252002000000300000000000000000012800000000005253435630303034000001030000000000000000000000000000000000002800010128000000010000000000000000001400010000000000ffff0000000000003000000000000000",
+  );
+});

@@ -1350,6 +1350,87 @@ Object.assign(HANDLERS, {
     }
     c.write(body, count, 4, nodes);
   },
+
+  Rimt(c, l) {
+    const root = c.peek();
+    const body = c.add(l, INFO.Rimt);
+    let nodes = 0;
+    while (l.f !== null) {
+      const start = l.f;
+      const node = c.need(l, INFO.RimtNodeHdr);
+      if (node === null) return;
+      c.insert(root, node);
+      let length = RIMT_NODE_DATA;
+      c.push(node);
+      const add = (info: readonly Info[]) => {
+        const sub = c.need(l, info);
+        if (sub !== null) {
+          c.insert(node, sub);
+          length += sub.length;
+        }
+        return sub;
+      };
+      // As many of `info`'s as there are, up to one that isn't.
+      const list = (info: readonly Info[], size?: number) => {
+        let n = 0;
+        while (l.f !== null) {
+          const sub = c.need(l, info);
+          if (sub === null) break;
+          c.insert(node, sub);
+          length += size ?? sub.length;
+          n++;
+        }
+        return n;
+      };
+      // The ID mappings, their offset and count where `at` says, in `sub`.
+      const mappings = (sub: Subtable, at: number) => {
+        c.write(sub, at, 2, length & 0xffff);
+        const n = list(INFO.RimtIdMapping, RIMT_ID_MAPPING);
+        c.write(sub, at + 2, 2, n & 0xffff);
+        if (n === 0) c.write(sub, at, 2, 0);
+      };
+      switch (node.buf[0]) {
+        case RIMT_IOMMU: {
+          const iommu = add(INFO.RimtIommu);
+          // iasl tries for the wires once for each one there's said to be,
+          // but the first try takes all there are: one that takes none
+          // changes nothing, nor do those after it.
+          const wires =
+            iommu === null ? 0 : c.read(iommu, RIMT_INTERRUPT_WIRES, 2);
+          for (let i = 0; i < wires; i++) {
+            if (list(INFO.RimtIommuWire) === 0) break;
+          }
+          break;
+        }
+        case RIMT_PCIE_ROOT_COMPLEX: {
+          const rc = add(INFO.RimtPcieRc);
+          if (rc !== null) mappings(rc, RIMT_RC_MAPPING_OFFSET);
+          break;
+        }
+        case RIMT_PLATFORM_DEVICE: {
+          const device = add(INFO.RimtPlatDev);
+          if (device === null) break;
+          // Padding up to the ID mappings: its own fields, or zeros up to where they're said to be.
+          if (add(INFO.RimtPlatDevPad) === null) {
+            const offset = c.read(device, 0, 2);
+            if (length > offset) throw new Failed(Status.ERROR);
+            if (length < offset) {
+              c.insert(node, c.alloc((offset - length) & 0xffff));
+              length = offset;
+            }
+          }
+          mappings(device, 0);
+          break;
+        }
+        default:
+          c.fatal(Msg.UNKNOWN_SUBTABLE, start, "RIMT");
+      }
+      c.pop();
+      nodes++;
+    }
+    // NumNodes, the table's first field after its header.
+    if (body !== null) c.write(body, 0, 4, nodes);
+  },
 } satisfies Record<string, Handler>);
 
 /** A number as sscanf's %X reads it: hex digits after blanks and an optional 0x; 0 if there are none. */
@@ -1444,6 +1525,14 @@ const IORT_RMR_COUNT = 4;
 const IORT_RMR_OFFSET = 8;
 const IORT_RMR_DESC = 20;
 const IORT_ID_MAPPING = 20;
+const RIMT_IOMMU = 0;
+const RIMT_PCIE_ROOT_COMPLEX = 1;
+const RIMT_PLATFORM_DEVICE = 2;
+/** Where ACPI_RIMT_NODE's NodeData, ACPI_RIMT_IOMMU's NumInterruptWires and ACPI_RIMT_PCIE_RC's IdMappingOffset are. */
+const RIMT_NODE_DATA = 8;
+const RIMT_INTERRUPT_WIRES = 28;
+const RIMT_RC_MAPPING_OFFSET = 8;
+const RIMT_ID_MAPPING = 20;
 const ERDT_RMDD = 0;
 const ERDT_CACD = 1;
 const ERDT_DACD = 2;

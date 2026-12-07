@@ -616,10 +616,10 @@ false` its `-on`. Externals go in
   BOOT, CCEL, CEDT, CPEP, CSRT, DBG2, DBGP, DMAR, DRTM, ECDT, EINJ,
   ERDT, ERST, FACP, FPDT, GTDT, HEST, HMAT, HPET, IORT, IOVT, IVRS,
   LPIT, MCFG, MCHI, MPAM, MPST, MRRM, MSCT, MSDM, NFIT, PCCT, PDTT,
-  PHAT, PMTT, PPTT, PRMT, RAS2, RASF, RGRT, RHCT, RSDT, SBST, SDEI,
-  SDEV, SLIC, SLIT, SPCR, SPMI, SRAT, STAO, SVKL, SWFT, TCPA, TDEL,
-  TPM2, UEFI, VIOT, WAET, WDAT, WDDT, WDRT, WPBT, WSMT, XENV and XSDT.
-  Of the corpus's 7,033 distinct tables other than DSDTs and SSDTs
+  PHAT, PMTT, PPTT, PRMT, RAS2, RASF, RGRT, RHCT, RIMT, RSDT, SBST,
+  SDEI, SDEV, SLIC, SLIT, SPCR, SPMI, SRAT, STAO, SVKL, SWFT, TCPA,
+  TDEL, TPM2, UEFI, VIOT, WAET, WDAT, WDDT, WDRT, WPBT, WSMT, XENV and
+  XSDT. Of the corpus's 7,033 distinct tables other than DSDTs and SSDTs
   (every kind of which is one of those, or one iasl compiles as generic
   fields), the 6,593 that iasl -d's source compiles to compile to iasl's
   bytes, and the 425 it refuses are refused with iasl's first error.
