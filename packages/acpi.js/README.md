@@ -498,7 +498,11 @@ false` its `-on`. Externals go in
   (an External's path makes its scopes), a `Scope` of an object that
   doesn't (a NameSeg alone is found toward the root, as AML finds it), a
   `Package` with more elements than its count (a `Buffer` with more
-  bytes than a number gives it is as long as they are, as iasl has it), and a local or argument read before the text has
+  bytes than a number gives it is as long as they are, as iasl has it),
+  a statement that's data, a local or a name without parentheses, an
+  operator whose result goes nowhere (no target, where a method, an `If`
+  or a `Case` throws it away; as iasl, but for what's folded away), a
+  `Zero` for a target, and a local or argument read before the text has
   set it (`RefOf` sets it; `ObjectType` may read it unset), a constant
   expression iasl can't evaluate (a division by zero, a BCD that
   overflows), and a `Name` whose value isn't data or doesn't fold to a

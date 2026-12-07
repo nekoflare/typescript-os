@@ -770,3 +770,53 @@ test("compile makes iasl's checks of what a declaration's path and a Scope name,
     "5b820b425f5f5f085f414452005b8223415f5f5f085f414452001017425f5f5f08585f5f5f0108595f5f5f120601585f5f5f",
   );
 });
+
+test("compile refuses what iasl refuses as a statement: data, names, results that go nowhere, Zero for a target", () => {
+  const method = (body) =>
+    `DefinitionBlock ("", "SSDT", 2, "O", "T", 1) { Name (FOO, 1) Method (M) {} Method (N, 1) { Local0 = 1\n${body}\n} }`;
+  for (const [body, reason] of [
+    ["Zero", "Zero is data, not a statement"],
+    ["0x04", "A constant is data, not a statement"],
+    ["Local0", "Local0 is data, not a statement"],
+    ["Package () {}", "Package is data, not a statement"],
+    ["FOO", "FOO is a name, not a statement (a method's call has parentheses)"],
+    ["Add (Local0, 1)", "Result is not used, operator has no effect"],
+    ["Local0 + 1", "Result is not used, operator has no effect"],
+    [
+      "If (Arg0) { LEqual (Local0, 1) }",
+      "Result is not used, operator has no effect",
+    ],
+    [
+      "Switch (Arg0) { Case (1) { Index (Local0, 1) } }",
+      "Result is not used, operator has no effect",
+    ],
+    ["Divide (Local0, 2)", "Result is not used, operator has no effect"],
+    ["Timer", "Result is not used, operator has no effect"],
+    ["Add (Local0, 1, Zero)", "Zero isn't a target: leave it out"],
+    ["Store (1, Zero)", "Zero isn't a target: leave it out"],
+    ["Local1 = Not (Local0, Zero)", "Zero isn't a target: leave it out"],
+  ])
+    assert.throws(
+      () => compile(method(body)),
+      (e) => e instanceof AslError && e.reason === reason,
+      body,
+    );
+  // What iasl takes: a target, a call, Increment, Acquire, and what it
+  // folds to a constant (which it leaves in the method, as iasl does).
+  for (const body of [
+    "Add (Local0, 1, Local1)",
+    "Divide (Local0, 2, , Local1)",
+    "M ()",
+    "Local0++",
+    "CondRefOf (FOO, Local1)",
+  ])
+    compile(method(body));
+  assert.equal(
+    Buffer.from(
+      compile(
+        `DefinitionBlock ("", "SSDT", 2, "O", "T", 1) { Method (N) { Add (1, 2) } }`,
+      ).subarray(36),
+    ).toString("hex"),
+    "14084e5f5f5f000a03",
+  );
+});

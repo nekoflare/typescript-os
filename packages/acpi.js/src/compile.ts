@@ -917,7 +917,13 @@ class Compiler {
 
   // Term lists.
 
-  terms(list: (Term | null)[]): Bytes {
+  /**
+   * A term list. `unused` says whether what a statement gives back is
+   * thrown away (as in a method, an If, an Else, a While or a Case, and at
+   * the table's top level), which iasl doesn't let an operator do unless it
+   * has a target (AnIsResultUsed); in a Scope's or a Device's it isn't.
+   */
+  terms(list: (Term | null)[], unused = true): Bytes {
     const out: Bytes = [];
     for (let i = 0; i < list.length; i++) {
       const t = list[i];
@@ -949,9 +955,43 @@ class Compiler {
           t.at,
           `${t.k === "call" || t.k === "id" ? t.name : ""} without an If`,
         );
+      if (this.check) this.checkStatement(t, unused);
       append(out, this.statement(t));
     }
     return out;
+  }
+
+  /**
+   * What iasl refuses as a statement: data, a local, an argument or a name
+   * (its grammar's), and an operator whose result goes nowhere (an error
+   * of its semantic analysis), unless it's folded to a constant.
+   */
+  private checkStatement(t: Term, unused: boolean): void {
+    const data = (what: string): never =>
+      fail(t.at, `${what} is data, not a statement`);
+    if (t.k === "int" || t.k === "str") data("A constant");
+    if (t.k === "id") {
+      const n = lower(t.name);
+      if (/^(local[0-7]|arg[0-6])$/.test(n) || this.isConstantKeyword(t.name)) {
+        if (n !== "timer") data(t.name);
+      } else if (!STATEMENT_KEYWORDS.has(n))
+        fail(
+          t.at,
+          `${t.name} is a name, not a statement (a method's call has parentheses)`,
+        );
+    }
+    if (t.k === "call" && DATA_OBJECTS.has(lower(t.name))) data(t.name);
+    if (!unused) return;
+    const x = this.foldTerm(t);
+    if (x.k !== "call" && x.k !== "id") return;
+    const n = lower(x.name);
+    const targets = RESULT_TARGETS[n];
+    const args = x.k === "call" ? (x.args ?? []) : [];
+    const none = (i: number) => (args[i] ?? null) === null;
+    if (
+      targets === undefined ? RESULT_ONLY.has(n) : targets.every((i) => none(i))
+    )
+      fail(t.at, "Result is not used, operator has no effect");
   }
 
   /** If, its ElseIfs (an Else's If) and its Else, from `i` in the chain. */
@@ -981,7 +1021,8 @@ class Compiler {
       if (t.k === "id" || (t.k === "call" && t.body === null))
         return fail(t.at, `${(t as { name: string }).name} needs its block`);
     }
-    return this.terms((t as { body: (Term | null)[] }).body);
+    const c = t as Extract<Term, { k: "call" }>;
+    return this.terms(c.body!, !SCOPES.has(lower(c.name)));
   }
 
   /** A term in a term list: a declaration, a statement or an expression. */
@@ -1801,6 +1842,8 @@ class Compiler {
           const args = source.args.slice();
           while (args.length <= k) args.push(null);
           const old = args[k];
+          if (old !== null && isId(old, "zero") && this.check)
+            fail(old.at, "Zero isn't a target: leave it out");
           if (old === null || isId(old, "zero")) {
             args[k] = t.a;
             return { ...source, args };
@@ -2045,6 +2088,8 @@ class Compiler {
   /** A SuperName: a name (no invocation), a local or argument, Debug, or RefOf, DerefOf, Index, a method's call. */
   private superName(t: Term, role: Role = "read"): Bytes {
     t = this.lowerOps(t);
+    if (role === "target" && isId(t, "zero") && this.check)
+      fail(t.at, "Zero isn't a target: leave it out");
     if (t.k === "id") return this.simple(t.name, t.at, false, role);
     if (t.k === "call") return this.call(t);
     return fail(t.at, "a name expected");
@@ -2052,6 +2097,8 @@ class Compiler {
 
   /** A Target: a SuperName, or nothing (0). */
   private target(t: Term | null): Bytes {
+    if (t !== null && isId(t, "zero") && this.check)
+      fail(t.at, "Zero isn't a target: leave it out");
     if (t === null || isId(t, "zero")) return [0x00];
     return this.superName(t, "target");
   }
@@ -2392,6 +2439,80 @@ const CONVERSIONS = new Set([
   "tohexstring",
   "tobcd",
   "frombcd",
+]);
+
+/** What opens a scope, whose term list's results are used (iasl's AnIsResultUsed). */
+const SCOPES = new Set([
+  "scope",
+  "device",
+  "thermalzone",
+  "processor",
+  "powerresource",
+]);
+
+/** The keywords that are a statement alone. */
+const STATEMENT_KEYWORDS = new Set([
+  "noop",
+  "break",
+  "continue",
+  "breakpoint",
+  "return",
+  "else",
+  "default",
+  "timer",
+]);
+
+/**
+ * The operators that give back a value and have a target (where the
+ * targets are): as a statement, one of those must be given.
+ */
+const RESULT_TARGETS: Record<string, number[]> = {
+  add: [2],
+  subtract: [2],
+  multiply: [2],
+  divide: [2, 3],
+  mod: [2],
+  shiftleft: [2],
+  shiftright: [2],
+  and: [2],
+  or: [2],
+  xor: [2],
+  nand: [2],
+  nor: [2],
+  not: [1],
+  findsetleftbit: [1],
+  findsetrightbit: [1],
+  concatenate: [2],
+  concatenaterestemplate: [2],
+  index: [2],
+  tobcd: [1],
+  frombcd: [1],
+  tobuffer: [1],
+  todecimalstring: [1],
+  tohexstring: [1],
+  tointeger: [1],
+  tostring: [2],
+  mid: [3],
+  condrefof: [1],
+};
+
+/** The operators that give back a value and have no target: as a statement, nothing (but Acquire, Wait and LoadTable, which do something). */
+const RESULT_ONLY = new Set([
+  "land",
+  "lor",
+  "lnot",
+  "lequal",
+  "lgreater",
+  "lless",
+  "lnotequal",
+  "llessequal",
+  "lgreaterequal",
+  "refof",
+  "derefof",
+  "sizeof",
+  "objecttype",
+  "match",
+  "timer",
 ]);
 
 /** The declarations a predefined name isn't (iasl's MtMethodAnalysisWalkBegin). */
