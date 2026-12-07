@@ -471,7 +471,7 @@ node)`: Intel's DPTF tables (`_TRT`: which devices heat which zones;
   its name, 2 are corrupt, and iasl won't compile 28: terms firmware has
   where ASL can't put them (a Package or a constant alone, padding), a
   name that's a keyword of iasl's.
-- `compile(source, { optimize?, optimizeNames?, creatorId?, creatorRevision?, include?, defines? })`: ASL
+- `compile(source, { optimize?, optimizeNames?, force?, creatorId?, creatorRevision?, include?, defines? })`: ASL
   (1.0's and 2.0's: `Local0 = Arg0 + 1`, `x[i]`, `+=`, ...) to a
   definition block's bytes, as iasl compiles it. `optimize` (true unless
   set) is iasl's default: integers as `Zero`, `One` and `Ones` where
@@ -488,9 +488,14 @@ false` its `-on`. Externals go in
   `Printf` and `Fprintf` are there (an empty `Printf` is a `Noop`, which
   iasl means it to be). The creator is `"ACJS"` unless `creatorId` says otherwise.
   An error is an `AslError`, with the `line` and `column` it was at.
-  What iasl checks besides the syntax (locals used before they're set,
-  operands' types, names that aren't there, which are an External's)
-  isn't.
+  Some of iasl's checks are made, with its messages: a name that doesn't
+  exist (but in `CondRefOf`), a method's call with as many arguments as
+  it doesn't take (an External method's first call says how many), a
+  name declared twice, and a local or argument read before the text has
+  set it (`RefOf` sets it; `ObjectType` may read it unset). `force`
+  compiles what they refuse, as iasl's `-f`. iasl's other checks
+  (operands' types, reserved names' objects, remarks and warnings)
+  aren't made.
   Its preprocessor has iasl's directives (`#define`, with arguments
   too, `#undef`, `#if`, `#ifdef`, `#ifndef`, `#elif`, `#else`, `#endif`,
   `#include`, `#includebuffer`, `#line`, `#error`; `#warning` and

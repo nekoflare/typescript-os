@@ -60,6 +60,13 @@ export type CompileOptions = {
    * Default: `optimize`.
    */
   optimizeNames?: boolean;
+  /**
+   * Compile what iasl's checks refuse (a name that doesn't exist, a
+   * method's call with as many arguments as it doesn't take, a name
+   * declared twice, a local read before it's set), as iasl's -f does.
+   * Default false.
+   */
+  force?: boolean;
   /** The table's compiler ID: 4 characters. Default "ACJS". */
   creatorId?: string;
   /** The table's compiler revision. Default 1. */
@@ -338,6 +345,8 @@ function pathBytes(p: Path): Bytes {
 /** An object the table declares or defines: whether it's a method, and its External if it's one. */
 type Entry = {
   method: boolean;
+  /** A method's argument count, where the table defines it. */
+  args?: number;
   external: External | null;
   /** A resource descriptor's name: its tags, by name, in its template. */
   tags?: Map<string, Tag>;
@@ -353,10 +362,19 @@ type External = {
 
 /** The method being compiled: its Switches' temporary names. */
 /** The Names of Switches' temporaries: a method's, or the table's for those outside one. */
-type MethodState = { names: Bytes[] };
+type MethodState = {
+  names: Bytes[];
+  /** Which locals and arguments have been set, in the text's order (iasl's MtMethodAnalysisWalkBegin); null outside a method. */
+  set: boolean[] | null;
+};
+
+/** What a name is to the operator it's an operand of: what's read, a target (what's set), or ObjectType's (which may be unset). */
+type Role = "read" | "target" | "objecttype";
 
 class Compiler {
   private readonly optimize: boolean;
+  /** Whether iasl's checks of names, arguments and locals are made (not with `force`). */
+  private readonly check: boolean;
   /** The table's revision: integers are 32 bits below 2. */
   private revision = 2;
   private scope: string[] = [];
@@ -364,12 +382,13 @@ class Compiler {
   private externals: External[] = [];
   private method: MethodState | null = null;
   /** The table's own Switch temporaries (Switches outside methods). */
-  private readonly tableTemps: MethodState = { names: [] };
+  private readonly tableTemps: MethodState = { names: [], set: null };
   /** The next Switch temporary's number: iasl's is global, and a Method starts it again. */
   private temps = 0;
 
   constructor(options: CompileOptions) {
     this.optimize = options.optimize ?? true;
+    this.check = !(options.force ?? false);
   }
 
   // Integers.
@@ -456,7 +475,27 @@ class Compiler {
       const e = this.find(p);
       if (e !== null && e.external !== null && e.method && e.external.args < 0)
         e.external.args = args;
+      else if (this.check && e !== null && e.method && !this.inCondRefOf) {
+        const want = e.external !== null ? e.external.args : (e.args ?? 0);
+        if (args !== want) {
+          const name = p.segs[p.segs.length - 1] ?? text;
+          const what =
+            e.external !== null
+              ? `according to previous use, ${name} requires ${want}`
+              : `${name} requires ${want}`;
+          fail(
+            at,
+            `${args < want ? "Too few" : "Too many"} arguments (${what})`,
+          );
+        }
+      }
     }
+    if (
+      this.check &&
+      !this.inCondRefOf &&
+      this.lookup(p, this.scope, true) === null
+    )
+      fail(at, `Object does not exist (${text})`);
     if (this.optimizeNames && !this.inCondRefOf) {
       const target = this.lookup(p, this.scope, true);
       if (target !== null) return pathBytes(this.shortReference(p, target));
@@ -589,7 +628,10 @@ class Compiler {
       const p = parsePath(x.name, x.at);
       const path = this.absolute(p);
       const k = this.key(path);
-      if (!this.ns.has(k)) this.ns.set(k, { method, external: null });
+      const old = this.ns.get(k);
+      if (old === undefined) this.ns.set(k, { method, external: null });
+      else if (old.external === null && this.check)
+        fail(x.at, `Name already exists in scope (${k})`);
       return path;
     };
     const inside = (path: string[] | null) => {
@@ -615,9 +657,17 @@ class Compiler {
       case "powerresource":
         inside(define(a[0] ?? null));
         return;
-      case "method":
-        inside(define(a[0] ?? null, true));
+      case "method": {
+        const path = define(a[0] ?? null, true);
+        const count = a[1] ?? null;
+        if (path !== null) {
+          const e = this.ns.get(this.key(path))!;
+          if (e.external === null)
+            e.args = count !== null && count.k === "int" ? count.v.lo & 7 : 0;
+        }
+        inside(path);
         return;
+      }
       case "name":
       case "mutex":
       case "event":
@@ -1116,7 +1166,10 @@ class Compiler {
         ? 0
         : this.number(a[3], "Method's sync level", 15);
     const saved = this.method;
-    this.method = { names: [] };
+    // Locals 0-7, then arguments 0-6: the method's own are set.
+    const set = new Array<boolean>(15).fill(false);
+    for (let i = 0; i < args; i++) set[8 + i] = true;
+    this.method = { names: [], set };
     this.temps = 0;
     const savedScope = this.scope;
     this.scope = this.absolute(parsePath(x.name, x.at));
@@ -1614,7 +1667,12 @@ class Compiler {
   }
 
   /** A keyword that's a term alone, or a name (an invocation, if it's an External's method). */
-  private simple(name: string, at: Pos, invocation: boolean): Bytes {
+  private simple(
+    name: string,
+    at: Pos,
+    invocation: boolean,
+    role: Role = "read",
+  ): Bytes {
     const n = lower(name);
     switch (n) {
       case "zero":
@@ -1633,16 +1691,30 @@ class Compiler {
     const m = /^(local|arg)([0-7])$/.exec(n);
     if (m !== null) {
       const k = Number(m[2]);
-      if (m[1] === "local") return [0x60 + k];
-      if (k <= 6) return [0x68 + k];
+      const local = m[1] === "local";
+      if (local || k <= 6) {
+        const set = this.method?.set;
+        const i = local ? k : 8 + k;
+        if (set !== null && set !== undefined) {
+          if (role === "target") set[i] = true;
+          else if (!set[i] && role === "read" && this.check)
+            fail(
+              at,
+              local
+                ? `Method local variable is not initialized (Local${k})`
+                : `Method argument is not initialized (Arg${k})`,
+            );
+        }
+        return [local ? 0x60 + k : 0x68 + k];
+      }
     }
     return this.name(name, at, invocation ? 0 : null);
   }
 
   /** A SuperName: a name (no invocation), a local or argument, Debug, or RefOf, DerefOf, Index, a method's call. */
-  private superName(t: Term): Bytes {
+  private superName(t: Term, role: Role = "read"): Bytes {
     t = this.lowerOps(t);
-    if (t.k === "id") return this.simple(t.name, t.at, false);
+    if (t.k === "id") return this.simple(t.name, t.at, false, role);
     if (t.k === "call") return this.call(t);
     return fail(t.at, "a name expected");
   }
@@ -1650,7 +1722,7 @@ class Compiler {
   /** A Target: a SuperName, or nothing (0). */
   private target(t: Term | null): Bytes {
     if (t === null || isId(t, "zero")) return [0x00];
-    return this.superName(t);
+    return this.superName(t, "target");
   }
 
   private call(t: Extract<Term, { k: "call" }>): Bytes {
@@ -1680,11 +1752,19 @@ class Compiler {
       return [...BINARY[n], ...this.termArg(need(0)), ...this.termArg(need(1))];
     switch (n) {
       case "store":
-        return [0x70, ...this.termArg(need(0)), ...this.superName(need(1))];
+        return [
+          0x70,
+          ...this.termArg(need(0)),
+          ...this.superName(need(1), "target"),
+        ];
       case "copyobject":
-        return [0x9d, ...this.termArg(need(0)), ...this.superName(need(1))];
+        return [
+          0x9d,
+          ...this.termArg(need(0)),
+          ...this.superName(need(1), "target"),
+        ];
       case "refof":
-        return [0x71, ...this.superName(need(0))];
+        return [0x71, ...this.superName(need(0), "target")];
       case "condrefof":
         return [
           0x5b,
@@ -1701,7 +1781,7 @@ class Compiler {
       case "sizeof":
         return [0x87, ...this.superName(need(0))];
       case "objecttype":
-        return [0x8e, ...this.superName(need(0))];
+        return [0x8e, ...this.superName(need(0), "objecttype")];
       case "lnot":
         return [0x92, ...this.termArg(need(0))];
       case "notify":

@@ -130,7 +130,7 @@ test("errors say what and where", () => {
   assert.match(
     where(
       block(
-        "    Field (R, ByteAcc, NoLock, Preserve) { Offset (2), A, 8, Offset (1) }",
+        "    OperationRegion (R, SystemIO, 0, 8)\n    Field (R, ByteAcc, NoLock, Preserve) { Offset (2), A, 8, Offset (1) }",
       ),
     )[2],
     /Offset behind/,
@@ -152,6 +152,8 @@ test("`^` is XOr after a term, and a name's prefix before one", () => {
     hex(
       compile(
         `DefinitionBlock ("", "SSDT", 2, "O", "T", 1) { Method (M, 1) { ${s} } }`,
+        // ^^FOO isn't there.
+        { force: true },
       ).subarray(36 + 7),
     );
   assert.equal(body("Local0 = Arg0 ^ 3"), "7f680a0360");
@@ -282,8 +284,10 @@ test("the preprocessor is C's where iasl's isn't: macros expand again, not in st
     "Name (A___, 0x06)",
   );
   assert.equal(
-    names("#define R R + 1\n#define S T\n#define T S\nName (A, S)"),
-    "Name (A___, S___)",
+    names(
+      "#define R R + 1\n#define S T\n#define T S\nName (S, 1)\nName (A, S)",
+    ),
+    "Name (S___, One) | Name (A___, S___)",
   );
 });
 
@@ -350,5 +354,90 @@ test("a DSDT's names are shortened as iasl shortens them: by search, with carets
   assert.equal(
     hex(compile(ssdt).subarray(36)),
     hex(compile(ssdt, { optimizeNames: false }).subarray(36)),
+  );
+});
+
+test("iasl's checks: names that don't exist, argument counts, names declared twice, locals read before they're set", () => {
+  const error = (body, options) => {
+    try {
+      compile(
+        `DefinitionBlock ("", "SSDT", 2, "O", "T", 1)\n{\n${body}\n}`,
+        options,
+      );
+    } catch (e) {
+      assert.ok(e instanceof AslError, String(e));
+      return e.message;
+    }
+    return null;
+  };
+  // What iasl says of each.
+  assert.equal(
+    error("Method (M) { Return (NOPE) }"),
+    "3:22: Object does not exist (NOPE)",
+  );
+  assert.equal(
+    error("Name (P, Package () {NOPE, 1})"),
+    "3:22: Object does not exist (NOPE)",
+  );
+  assert.equal(
+    error("Method (M) { Return (\\_SB.NOPE.X) }"),
+    "3:22: Object does not exist (\\_SB.NOPE.X)",
+  );
+  assert.equal(error("Method (M) { Return (CondRefOf (NOPE)) }"), null);
+  assert.equal(
+    error("Method (M, 2) { Return (Arg0) } Method (N) { Return (M (1)) }"),
+    "3:54: Too few arguments (M___ requires 2)",
+  );
+  assert.equal(
+    error(
+      "Method (M, 2) { Return (Arg0) } Method (N) { Return (M (1, 2, 3)) }",
+    ),
+    "3:54: Too many arguments (M___ requires 2)",
+  );
+  assert.equal(
+    error(
+      "Method (M, 2) { Return (Arg0) } Method (N) { Local0 = M\nReturn (Local0) }",
+    ),
+    "3:55: Too few arguments (M___ requires 2)",
+  );
+  assert.equal(error("Method (M) { Return (RefOf (M)) }"), null);
+  assert.equal(
+    error("External (E, MethodObj)\nMethod (N) { E (1)\nE (1, 2) }"),
+    "5:1: Too many arguments (according to previous use, E___ requires 1)",
+  );
+  assert.equal(
+    error("Name (A, 1) Name (A, 2)"),
+    "3:19: Name already exists in scope (\\A___)",
+  );
+  assert.equal(
+    error("Method (M, 1) { If (Arg0) { Name (X, 1) } Else { Name (X, 2) } }"),
+    "3:56: Name already exists in scope (\\M___.X___)",
+  );
+  assert.equal(error("External (A, IntObj) Name (A, 2)"), null);
+  assert.equal(error("Name (A, 2) External (A, IntObj)"), null);
+  assert.equal(
+    error("Method (M) { Local0++\nReturn (Local0) }"),
+    "3:14: Method local variable is not initialized (Local0)",
+  );
+  assert.equal(
+    error("Method (M) { Return (Arg3) }"),
+    "3:22: Method argument is not initialized (Arg3)",
+  );
+  assert.equal(error("Method (M) { Arg3 = 1\nReturn (Arg3) }"), null);
+  assert.equal(
+    error("Method (M) { Local0 = RefOf (Local1)\nReturn (Local0) }"),
+    null,
+  );
+  assert.equal(error("Method (M) { Return (ObjectType (Local1)) }"), null);
+  assert.equal(
+    error("Method (M) { Local0 = 1 } Method (N) { Return (Local0) }"),
+    "3:48: Method local variable is not initialized (Local0)",
+  );
+  // force compiles them all, as iasl's -f.
+  assert.equal(
+    error("Method (M) { Return (Local0 + NOPE (1)) } Name (M, 1)", {
+      force: true,
+    }),
+    null,
   );
 });
