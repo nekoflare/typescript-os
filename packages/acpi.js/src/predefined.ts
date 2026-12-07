@@ -429,7 +429,27 @@ function checkElements(
  * The checks iasl makes of a value that a predefined name is, or that
  * its method returns: its type, and a package's layout (ApCheckPackage).
  */
-export function checkPredefined(seg: string, e: Element): void {
+/** Where iasl's remark of a reserved name's package longer than it needs goes (ApPackageTooLarge). */
+export type TooLarge = (at: Pos, reason: string) => void;
+
+function tooLarge(
+  large: TooLarge | undefined,
+  name: string,
+  e: Element,
+  count: number,
+  want: number,
+): void {
+  large?.(
+    e.at,
+    `Invalid package length for reserved name (${name}: length is ${count}, only ${want} required)`,
+  );
+}
+
+export function checkPredefined(
+  seg: string,
+  e: Element,
+  large?: TooLarge,
+): void {
   const p = predefined(seg);
   if (p === null) return;
   checkType(seg, e, p[1], null);
@@ -460,6 +480,7 @@ export function checkPredefined(seg: string, e: Element): void {
         );
       const want = version.value === 0 ? 20 : 21;
       if (count < want) tooSmall(seg, e, count, want);
+      if (count > want) tooLarge(large, seg, e, count, want);
       checkElements(seg, xs, 0, "I", 16, "S", 4);
       if (version.value !== 0) checkElements(seg, xs, 20, "I", 1, "", 0);
       return;
@@ -467,6 +488,7 @@ export function checkPredefined(seg: string, e: Element): void {
     case "fixed": {
       const [, t1, n1, t2, n2] = layout;
       if (count < n1 + n2) tooSmall(seg, e, count, n1 + n2);
+      if (count > n1 + n2) tooLarge(large, seg, e, count, n1 + n2);
       checkElements(seg, xs, 0, t1, n1, t2, n2);
       return;
     }
@@ -483,7 +505,7 @@ export function checkPredefined(seg: string, e: Element): void {
     }
     case "revisionPackages":
       checkType(seg, xs[0], "I", 0);
-      checkPackages(seg, layout, xs.slice(1), 1, count - 1);
+      checkPackages(seg, layout, xs.slice(1), 1, count - 1, large);
       return;
     case "countedPackages": {
       let n = count;
@@ -492,7 +514,7 @@ export function checkPredefined(seg: string, e: Element): void {
         if (want >= count) tooSmall(seg, e, count, want);
         n = want;
       }
-      checkPackages(seg, layout, xs.slice(1), 1, n);
+      checkPackages(seg, layout, xs.slice(1), 1, n, large);
       return;
     }
     case "uuidPairs":
@@ -508,11 +530,11 @@ export function checkPredefined(seg: string, e: Element): void {
       const [, t1, n1] = layout;
       if (count < n1 + 1) tooSmall(seg, e, count, n1 + 1);
       for (let i = 0; i < n1; i++) checkType(seg, xs[i], t1, i);
-      checkPackages(seg, layout, xs.slice(n1), n1, count);
+      checkPackages(seg, layout, xs.slice(n1), n1, count, large);
       return;
     }
     default:
-      checkPackages(seg, layout, xs, 0, count);
+      checkPackages(seg, layout, xs, 0, count, large);
   }
 }
 
@@ -523,6 +545,7 @@ function checkPackages(
   xs: Element[],
   start: number,
   count: number,
+  large: TooLarge | undefined,
 ): void {
   for (let i = 0; i < count && i < xs.length; i++) {
     const sub = xs[i];
@@ -536,7 +559,10 @@ function checkPackages(
       case "revisionPackages": {
         const [, t1, n1, t2, n2] = layout;
         if (n < n1 + n2) tooSmall(seg, sub, n, n1 + n2);
-        if (n > n1 + n2) break;
+        if (n > n1 + n2) {
+          tooLarge(large, seg, sub, n, n1 + n2);
+          break;
+        }
         checkElements(seg, ys, 0, t1, n1, t2, n2);
         break;
       }
@@ -556,7 +582,10 @@ function checkPackages(
       case "fixedPackages": {
         const types = layout[1];
         if (n < types.length) tooSmall(seg, sub, n, types.length);
-        if (n > types.length) break;
+        if (n > types.length) {
+          tooLarge(large, seg, sub, n, types.length);
+          break;
+        }
         for (let j = 0; j < types.length; j++)
           checkType(seg, ys[j], types[j], j);
         break;
@@ -573,6 +602,7 @@ function checkPackages(
         if (checkType(seg, ys[0], "I", 0)) {
           const want = ys[0].value ?? 0;
           if (n < want) tooSmall(seg, sub, n, want);
+          if (n > want) tooLarge(large, seg, sub, n, want);
           if (n < min) tooSmall(seg, sub, n, min);
           m = want;
         }

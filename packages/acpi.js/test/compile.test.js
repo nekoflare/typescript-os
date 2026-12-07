@@ -1660,3 +1660,23 @@ Method (M, 1) {
     "9 3083 Field length must be non-zero",
   ]);
 });
+
+test("compile remarks on reserved names' packages longer than they need", () => {
+  const out = [];
+  compile(
+    `DefinitionBlock ("", "SSDT", 2, "O", "T", 1) {
+Device (D) {
+  Name (_ADR, 0)
+  Name (_UPC, Package () {1, 2, 3, 4, 5})
+  Name (_PRT, Package () { Package () {1, 2, 3, 4, 5} })
+  Name (_PSD, Package () { Package () {5, 0, 1, 2, 3, 4} })
+}
+}`,
+    { warn: (w) => out.push(`${w.line} ${w.id} ${w.reason}`) },
+  );
+  assert.deepEqual(out, [
+    "4 2106 Invalid package length for reserved name (_UPC: length is 5, only 4 required)",
+    "5 2106 Invalid package length for reserved name (_PRT: length is 5, only 4 required)",
+    "6 2106 Invalid package length for reserved name (_PSD: length is 6, only 5 required)",
+  ]);
+});

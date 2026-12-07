@@ -708,6 +708,10 @@ class Compiler {
   }
 
   /** The node a name finds from `scope` (AcpiNsLookup): searching toward the root if it's one NameSeg and `search` says. */
+  /** iasl's remark of a reserved name's package longer than it needs. */
+  private readonly tooLarge = (at: Pos, reason: string): void =>
+    this.warning(at, 2106, reason, "remark");
+
   /** The lexer's warnings. */
   lexWarning(at: Pos, id: number, reason: string): void {
     this.warning(at, id, reason);
@@ -1941,7 +1945,8 @@ class Compiler {
         if (this.check && x !== null && seg !== undefined) {
           const p = predefined(seg);
           const v = p !== null && p[1] !== "" ? this.foldTerm(x) : null;
-          if (v !== null && isLiteral(v)) checkPredefined(seg, this.checked(v));
+          if (v !== null && isLiteral(v))
+            checkPredefined(seg, this.checked(v), this.tooLarge);
         }
         return [0xa4, ...(x === null ? [0x00] : this.termArg(x))];
       }
@@ -2518,7 +2523,7 @@ class Compiler {
         "Reserved name must be a control method (with zero arguments)",
       );
     const v = this.foldTerm(value);
-    checkPredefined(seg, this.checked(v));
+    checkPredefined(seg, this.checked(v), this.tooLarge);
     if (seg === "_HID" || seg === "_CID") {
       const ids =
         seg === "_CID" && v.k === "call" && lower(v.name) === "package"
