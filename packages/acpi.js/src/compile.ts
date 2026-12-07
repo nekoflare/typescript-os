@@ -1328,6 +1328,11 @@ class Compiler {
         c.args.length === 1 &&
         c.args[0] !== null
       ) {
+        if (
+          this.check &&
+          cases.some((x) => sameCaseValue(x.value, c.args![0]!))
+        )
+          fail(c.at, "Case value already specified");
         cases.push({ value: c.args[0], body: c.body ?? [], at: c.at });
       } else if (n === "default") {
         if (fallback !== null) fail(c.at, "a second Default");
@@ -2586,6 +2591,67 @@ function returnsValue(list: (Term | null)[]): boolean {
     if (t.body !== null && returnsValue(t.body)) return true;
   }
   return false;
+}
+
+/**
+ * Whether two Cases' values are the same, as iasl tells
+ * (TrCheckForDuplicateCase): the same integer written as one, the same of
+ * Zero, One or Ones, the same string, or Buffers TrCheckForBufferMatch
+ * matches. Expressions and Packages aren't compared.
+ */
+function sameCaseValue(a: Term, b: Term): boolean {
+  if (a.k === "int" && b.k === "int") return eq(a.v, b.v);
+  if (a.k === "id" && b.k === "id") {
+    const n = lower(a.name);
+    return ["zero", "one", "ones"].includes(n) && n === lower(b.name);
+  }
+  if (a.k === "str" && b.k === "str")
+    return a.v.length === b.v.length && a.v.every((c, i) => c === b.v[i]);
+  if (
+    a.k === "call" &&
+    b.k === "call" &&
+    lower(a.name) === "buffer" &&
+    lower(b.name) === "buffer"
+  )
+    return sameBuffer(a, b);
+  return false;
+}
+
+/** TrCheckForBufferMatch, as it is: lengths that are both numbers differ, or buffers of zeros one of which has a length and the other not match, or else their initializers do, byte by byte. */
+function sameBuffer(a: Term & { k: "call" }, b: Term & { k: "call" }): boolean {
+  const la = a.args?.[0] ?? null;
+  const lb = b.args?.[0] ?? null;
+  if (
+    la !== null &&
+    lb !== null &&
+    la.k === "int" &&
+    lb.k === "int" &&
+    !eq(la.v, lb.v)
+  )
+    return false;
+  const xa = (a.body ?? []).filter((x): x is Term => x !== null);
+  const xb = (b.body ?? []).filter((x): x is Term => x !== null);
+  const zero = (xs: Term[]) =>
+    xs.every((x) => (x.k === "int" && isZero(x.v)) || isId(x, "zero"));
+  const kind = (l: Term | null) =>
+    l === null ? "default" : l.k === "int" ? "int" : "other";
+  if (kind(la) !== kind(lb) && zero(xa) && zero(xb)) return true;
+  let i = 0;
+  for (; i < xa.length && i < xb.length; i++) {
+    const p = xa[i];
+    const q = xb[i];
+    if (p.k === "str" && q.k === "str") return sameCaseValue(p, q);
+    const byte = (x: Term) =>
+      x.k === "int"
+        ? x.v.lo & 0xff
+        : isId(x, "one")
+          ? 1
+          : isId(x, "ones")
+            ? 0xff
+            : 0;
+    if (byte(p) !== byte(q)) return false;
+  }
+  return i === xa.length && i === xb.length;
 }
 
 /** Zero, One or Ones. */

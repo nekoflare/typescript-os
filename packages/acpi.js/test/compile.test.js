@@ -848,3 +848,29 @@ test("compile refuses a call whose value is used of a method that returns none, 
   ])
     compile(block(body));
 });
+
+test("compile refuses a Case's value that a Case before it has, as iasl tells", () => {
+  const cases = (body) =>
+    `DefinitionBlock ("", "SSDT", 2, "O", "T", 1) { Method (N, 1) { Switch (Arg0) { ${body} } } }`;
+  for (const body of [
+    "Case (0x10) {} Case (16) {}",
+    "Case (One) {} Case (One) {}",
+    'Case ("a") {} Default {} Case ("a") {}',
+    "Case (Buffer () {1}) {} Case (Buffer (1) {1}) {}",
+    "Case (Buffer (4) {}) {} Case (Buffer () {0, 0}) {}",
+  ])
+    assert.throws(
+      () => compile(cases(body)),
+      (e) =>
+        e instanceof AslError && e.reason === "Case value already specified",
+      body,
+    );
+  // What iasl doesn't compare: 0 and Zero, expressions, Packages.
+  for (const body of [
+    "Case (0) {} Case (Zero) {}",
+    "Case (2) {} Case (1 + 1) {}",
+    "Case (Package () {1}) {} Case (Package () {1}) {}",
+    "Case (Buffer (2) {}) {} Case (Buffer (4) {}) {}",
+  ])
+    compile(cases(body));
+});
