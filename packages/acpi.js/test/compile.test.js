@@ -1,0 +1,197 @@
+// compile(): ASL to AML, against what iasl (ACPICA 20251212) makes of the
+// same source, with its optimizations (its default but -on, which compile()
+// doesn't do: it writes names as they're written) and without (-oa). The
+// expected bytes are iasl's, after the header; iasl isn't a dependency.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { AslError, compile, disassemble } from "../dist/index.js";
+
+const hex = (b) => Buffer.from(b).toString("hex");
+
+/** compile()'s AML, after the header, against iasl's. */
+function same(source, optimized, plain) {
+  assert.equal(hex(compile(source).subarray(36)), optimized);
+  assert.equal(hex(compile(source, { optimize: false }).subarray(36)), plain);
+}
+
+test("compiles data: integers, strings, packages, buffers, Unicode, EISAID, ToUUID, ToPLD, folding as iasl does", () => {
+  same(
+    'DefinitionBlock ("", "SSDT", 2, "OEM", "TEST", 0x1)\n{\n    Name (I0, 0)\n    Name (I1, 1)\n    Name (I2, 0xFFFFFFFF)\n    Name (I3, 0xFFFFFFFFFFFFFFFF)\n    Name (I4, 0x1234)\n    Name (I5, 010)\n    Name (S0, "a\\"b\\x41\\n")\n    Name (P0, Package () {1, "two", Package (3) {Zero}, \\_SB})\n    Name (P1, Package (300) {1})\n    Name (B0, Buffer () {1, 2, 3})\n    Name (B1, Buffer (8) {"ab"})\n    Name (U0, Unicode ("ab"))\n    Name (E0, EISAID ("PNP0C0A"))\n    Name (G0, ToUUID ("e5c937d0-3553-4d7a-9117-ea4d19c3434d"))\n    Name (L0, Package () {ToPLD (PLD_Revision = 2, PLD_IgnoreColor = 1, PLD_Panel = "FRONT", PLD_VerticalPosition = "CENTER", PLD_Shape = "ROUND", PLD_GroupToken = 3, PLD_Bay = 1, PLD_VerticalOffset = 0xFFFF)})\n    Name (F0, ShiftLeft (1, 4))\n    Mutex (MX0, 3)\n    Event (EV0)\n    Alias (I0, I6)\n}\n',
+    "0849305f5f000849315f5f010849325f5f0cffffffff0849335f5fff0849345f5f0b34120849355f5f0a080853305f5f0d612262410a000850305f5f121104010d74776f00120303005c5f53425f0850315f5f13050b2c01010842305f5f11060a030102030842315f5f11060a086162000855305f5f11090a066100620000000845305f5f0c41d00c0a0847305f5f11130a10d037c9e553357a4d9117ea4d19c3434d084c305f5f121a0111170a1482000000000000006080018000000000ffff00000846305f5f0a105b014d58305f035b024556305f0649305f5f49365f5f",
+    "0849305f5f0a000849315f5f0a010849325f5f0cffffffff0849335f5f0effffffffffffffff0849345f5f0b34120849355f5f0a080853305f5f0d612262410a000850305f5f1212040a010d74776f00120303005c5f53425f0850315f5f13060b2c010a010842305f5f11060a030102030842315f5f11060a086162000855305f5f11090a066100620000000845305f5f0c41d00c0a0847305f5f11130a10d037c9e553357a4d9117ea4d19c3434d084c305f5f121a0111170a1482000000000000006080018000000000ffff00000846305f5f790a010a04005b014d58305f035b024556305f0649305f5f49365f5f",
+  );
+});
+
+test("compiles ASL 2.0's operators, If/ElseIf/Else, Switch, While, folding, a method's call as iasl does", () => {
+  same(
+    'DefinitionBlock ("", "DSDT", 2, "OEM", "TEST", 0x1)\n{\n    Method (M1, 2)\n    {\n        Local0 = Arg0 + 2\n        Local1 = Arg1[2]\n        Local1 += 2\n        Local1++\n        Local2 = (Arg0 + 1) * Arg1\n        Local3 = Arg0 / 3\n        Arg1[1] = 5\n        Local4 = ~Arg0 | (Arg1 ^ 0x0F) & 0x0100\n        Local5 = !(Local0 == 3) || (Local1 >= 4) && (Local2 != Local3)\n        Local6 = (1 << 3) + (0x10 % 3) - 1\n        If (Arg0) { Local0-- } ElseIf (Arg1 < 2) { Noop } Else { Return (Local0) }\n        Switch (ToInteger (Arg0))\n        {\n            Case (1) { Local0 = 2 }\n            Case (Package () {3, 4}) { Local0 = 3 }\n            Default { Switch (Arg1) { Case ("x") { Break } } }\n        }\n        While (Local0 < 10) { Local0++\n            If (Local0 == 5) { Continue } }\n        Return (Concatenate (ToHexString (Local0), ToString (Arg1, 4)))\n    }\n    Method (M2, 0, Serialized, 3)\n    {\n        Store (M1 (1, 2), Local0)\n        Return (DerefOf (Index (Package () {1, 2}, 1)))\n    }\n}\n',
+    "14440d4d315f5f0a085f545f3100085f545f300072680a026088690a026172610a026175617772680100696278680a030063700a05886901007d8068007b7f690a0f000b0001006470919293600a03909295610a049293626365700a0866a004687660a10ca00695690a02a3a103a460a24a0401709968005f545f30a00b935f545f3001700a0260a131a0189293891206020a030a04015f545f30000000ff700a0360a116a2140170695f545f31a00a935f545f310d7800a5a5a5a20e95600a0a7560a00693600a059fa4739860009c690a040000141a4d325f5f38704d315f5f010a0260a48388120502010a020100",
+    "14450e4d315f5f0a085f545f3100085f545f300072680a026088690a026172610a026175617772680a0100696278680a030063700a0588690a01007d8068007b7f690a0f000b0001006470919293600a03909295610a0492936263657472790a010a0300850a100a0300000a0166a004687660a10ca00695690a02a3a103a460a24b0401709968005f545f30a00c935f545f300a01700a0260a131a0189293891206020a030a04015f545f30000000ff700a0360a116a2140170695f545f31a00a935f545f310d7800a5a5a5a20e95600a0a7560a00693600a059fa4739860009c690a040000141d4d325f5f38704d315f5f0a010a0260a483881206020a010a020a0100",
+  );
+});
+
+test("compiles fields (Offset, AccessAs, Connection), regions, Create*Field, scopes and named objects as iasl does", () => {
+  same(
+    'DefinitionBlock ("", "SSDT", 2, "OEM", "TEST", 0x1)\n{\n    Scope (\\_SB)\n    {\n        OperationRegion (OPR0, SystemIO, 0x72, 2)\n        Field (OPR0, ByteAcc, NoLock, Preserve)\n        {\n            IDX0, 8,\n            DAT0, 8\n        }\n        IndexField (IDX0, DAT0, ByteAcc, NoLock, Preserve)\n        {\n            Offset (0x10),\n            F1, 4,\n            , 4,\n            AccessAs (WordAcc),\n            F2, 16\n        }\n        OperationRegion (OPR1, SystemMemory, 0xFED00000, 0x1000)\n        Field (OPR1, DWordAcc, Lock, WriteAsZeros)\n        {\n            Offset (0x100),\n            BNK0, 8\n        }\n        BankField (OPR1, BNK0, 2, AnyAcc, NoLock, WriteAsOnes)\n        {\n            Offset (0x200),\n            BF0, 32\n        }\n        Device (GPI0) { Name (_HID, "INT34C5") }\n        OperationRegion (GPR0, GeneralPurposeIo, Zero, 0x10)\n        Field (GPR0, ByteAcc, NoLock, Preserve)\n        {\n            Connection (GpioIo (Exclusive, PullUp, 0, 0, IoRestrictionNone, "\\\\_SB.GPI0", 0, ResourceConsumer, , ) {5}),\n            PIN5, 1\n        }\n        OperationRegion (SMB0, SMBus, Zero, 0x100)\n        Field (SMB0, BufferAcc, NoLock, Preserve)\n        {\n            AccessAs (BufferAcc, AttribByte),\n            SB00, 8,\n            AccessAs (BufferAcc, AttribBytes (4)),\n            SB01, 8\n        }\n        CreateDWordField (Buffer (8) {}, 4, CF0)\n        CreateField (Buffer (8) {}, 3, 7, CF1)\n        Processor (CPU0, 1, 0x810, 6) {}\n        PowerResource (PR0, 0, 1) { Method (_STA) { Return (One) } }\n        ThermalZone (TZ0) {}\n        DataTableRegion (DTR0, "OEM1", "", "")\n    }\n}\n',
+    "1040145c5f53425f5b804f505230010a720a025b81104f50523001494458300844415430085b861c49445830444154300100400846315f5f04000401020046325f5f105b804f505231000c0000d0fe0b00105b810e4f50523153004080424e4b30085b87154f505231424e4b300a0220008000014246305f205b821347504930085f4849440d494e5433344335005b804750523008000a105b813347505230010211260a238c2000010101000000010000000017000019002300000005005c5f53422e475049300050494e35015b80534d423004000b00015b8117534d423005010506534230300803050b0453423031088a11030a080a044346305f5b1311030a080a030a074346315f5b830b435055300110080000065b84115052305f00010014085f53544100a4015b8505545a305f5b88445452300d4f454d31000d000d00",
+    "1040145c5f53425f5b804f505230010a720a025b81104f50523001494458300844415430085b861c49445830444154300100400846315f5f04000401020046325f5f105b804f505231000c0000d0fe0b00105b810e4f50523153004080424e4b30085b87154f505231424e4b300a0220008000014246305f205b821347504930085f4849440d494e5433344335005b804750523008000a105b813347505230010211260a238c2000010101000000010000000017000019002300000005005c5f53422e475049300050494e35015b80534d423004000b00015b8117534d423005010506534230300803050b0453423031088a11030a080a044346305f5b1311030a080a030a074346315f5b830b435055300110080000065b84115052305f00010014085f53544100a4015b8505545a305f5b88445452300d4f454d31000d000d00",
+  );
+});
+
+test("compiles every resource macro, StartDependentFn, and resource tags in Create*Field as iasl does", () => {
+  same(
+    'DefinitionBlock ("", "SSDT", 2, "OEM", "TEST", 0x1)\n{\n    Device (\\_SB.RES)\n    {\n        Name (_HID, "ACPI0000")\n        Name (BUF0, ResourceTemplate ()\n        {\n            IO (Decode16, 0x60, 0x60, 0x01, 0x01, IO0)\n            IRQNoFlags () {1}\n            IRQ (Edge, ActiveLow, Shared, IRQ0) {3, 4}\n            DMA (Compatibility, NotBusMaster, Transfer8, ) {2}\n            FixedIO (0x70, 2, )\n            FixedDMA (0x10, 2, Width32bit, )\n            Memory24 (ReadWrite, 0x100, 0x200, 0x10, 0x100, )\n            Memory32 (ReadOnly, 0x1000, 0x2000, 4, 0x1000, )\n            Memory32Fixed (ReadWrite, 0xFED40000, 0x5000, MF0)\n            Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive, , , INT0) {0x20}\n            Interrupt (ResourceConsumer, Edge, ActiveLow, Shared, 2, "\\\\_SB.PCI0") {0x21, 0x22}\n            WordBusNumber (ResourceProducer, MinFixed, MaxFixed, PosDecode, 0, 0, 0xFF, 0, 0x100, , , BUS0)\n            WordIO (ResourceProducer, MinFixed, MaxFixed, PosDecode, EntireRange, 0, 0, 0xCF7, 0, 0xCF8, , , , TypeStatic, DenseTranslation)\n            DWordMemory (ResourceProducer, PosDecode, MinFixed, MaxFixed, Cacheable, ReadWrite, 0, 0xA0000, 0xBFFFF, 0, 0x20000, , , DM0, AddressRangeMemory, TypeStatic)\n            QWordMemory (ResourceConsumer, PosDecode, MinNotFixed, MaxNotFixed, NonCacheable, ReadOnly, 0, 0x100000000, 0x1FFFFFFFF, 0, 0x100000000, , , QM0)\n            DWordSpace (0xC0, ResourceConsumer, PosDecode, MinFixed, MaxFixed, 0x12, 0, 1, 2, 0, 2, , , )\n            ExtendedMemory (ResourceConsumer, PosDecode, MinFixed, MaxFixed, Cacheable, ReadWrite, 0, 0x1000, 0x1FFF, 0, 0x1000, 0x7, EM0)\n            Register (SystemIO, 8, 0, 0x0000000000000080, 1, REG0)\n            Register (FFixedHW, 0x7F, 2, 0x10, 3, )\n            VendorShort () {1, 2, 3}\n            VendorLong () {1, 2, 3, 4, 5, 6, 7, 8, 9}\n            GpioInt (Edge, ActiveLow, ExclusiveAndWake, PullUp, 500, "\\\\_SB.GPI0", 0, ResourceConsumer, GI0, ) {12}\n            GpioIo (Shared, PullNone, 0, 10, IoRestrictionOutputOnly, "\\\\_SB.GPI0", 0, ResourceConsumer, , RawDataBuffer (2) {0xAA, 0xBB}) {1, 2}\n            I2cSerialBusV2 (0x50, ControllerInitiated, 400000, AddressingMode7Bit, "\\\\_SB.I2C0", 0, ResourceConsumer, I2C0, Exclusive, )\n            SpiSerialBusV2 (1, PolarityLow, FourWireMode, 8, ControllerInitiated, 1000000, ClockPolarityLow, ClockPhaseFirst, "\\\\_SB.SPI0", 0, ResourceConsumer, , Exclusive, )\n            UartSerialBusV2 (115200, DataBitsEight, StopBitsOne, 0xC0, LittleEndian, ParityTypeNone, FlowControlHardware, 64, 64, "\\\\_SB.URT0", 0, ResourceConsumer, UAR0, Exclusive, )\n            I2cSerialBus (0x10, DeviceInitiated, 100000, AddressingMode10Bit, "\\\\_SB.I2C1", 0, ResourceProducer, , )\n            PinFunction (Exclusive, PullDefault, 0x5, "\\\\_SB.GPI0", 0, ResourceConsumer, PF0, ) {10, 11}\n            PinConfig (Shared, 0x01, 0x2710, "\\\\_SB.GPI0", 0, ResourceConsumer, , ) {12}\n            PinGroup ("group1", ResourceProducer, , ) {1, 2, 3}\n            PinGroupFunction (Exclusive, 0x2, "\\\\_SB.GPI0", 0, "group1", ResourceConsumer, , )\n            PinGroupConfig (Exclusive, 0x0A, 3, "\\\\_SB.GPI0", 0, "group1", ResourceConsumer, , )\n            ClockInput (32768, 1, Hz, Fixed, "\\\\_SB.CLK0", 1)\n            Csi2Bus (DeviceInitiated, 0x01, 0x05, "\\\\_SB.CSI0", 0, ResourceConsumer, , )\n            StartDependentFn (0, 1) { IO (Decode10, 0x3F8, 0x3F8, 8, 8, ) }\n            StartDependentFnNoPri () { IO (Decode16, 0x2F8, 0x2F8, 8, 8, ) }\n            EndDependentFn ()\n        })\n        Method (_CRS)\n        {\n            CreateWordField (BUF0, ^IO0._MIN, IMIN)\n            CreateBitField (BUF0, ^IRQ0._HE_, IHE)\n            CreateWordField (BUF0, ^IRQ0._INT, IINT)\n            CreateDWordField (BUF0, \\_SB.RES.MF0._BAS, MBAS)\n            CreateDWordField (BUF0, ^INT0._INT, IN0)\n            CreateWordField (BUF0, ^BUS0._MAX, BMAX)\n            CreateQWordField (BUF0, ^QM0._LEN, QLEN)\n            CreateField (BUF0, ^DM0._MEM, 2, DMEM)\n            CreateQWordField (BUF0, ^EM0._ATT, EATT)\n            CreateQWordField (BUF0, ^REG0._ADR, RADR)\n            CreateWordField (BUF0, ^GI0._PIN, GPIN)\n            CreateDWordField (BUF0, ^I2C0._SPE, ISPE)\n            CreateByteField (BUF0, ^UAR0._LIN, ULIN)\n            CreateWordField (BUF0, ^PF0._PIN, FPIN)\n            Return (BUF0)\n        }\n    }\n}\n',
+    "5b824e3c5c2e5f53425f5245535f085f4849440d4143504930303030000842554630114c2f0bf7024701600060000101220200231800192a04004b7000025510000200028109000100010002100000018511000000100000002000000400000000100000860900010000d4fe005000008906000101200000008915000f022100000022000000025c5f53422e5043493000880d00020c0000000000ff0000000001880d00010c0300000000f70c0000f80c871700000c030000000000000a00ffff0b0000000000000002008a2b0000010000000000000000000000000001000000ffffffff0100000000000000000000000000000001000000871700c00d1200000000010000000200000000000000020000008b3500000d03010000000000000000000010000000000000ff1f000000000000000000000000000000100000000000000700000000000000820c00010800018000000000000000820c007f7f02031000000000000000730102038409000102030405060708098c2000010001001300010000f4011700001900230000000c005c5f53422e47504930008c2400010101000a00030a0000001700001b0025000200010002005c5f53422e4750493000aabb8e1900020001020000010600801a060050005c5f53422e49324330008e1c0002000202000001090040420f0008000001005c5f53422e53504930008e1d00020003023500010a0000c201004000400000c05c5f53422e55525430008e1900010001010100010600a086010010005c5f53422e49324331008d1d000100000005001200001600200000000a000b005c5f53422e47504930008f1d0001030001102700001400001600200000000c005c5f53422e47504930009018000100000e0014001b00000001000200030067726f75703100911f0001020002000011001b00220000005c5f53422e475049300067726f757031009222000102000a030000000014001e00250000005c5f53422e475049300067726f75703100931400010000010000800000015c5f53422e434c4b30008e13000100040315000100005c5f53422e435349300031044700f803f8030808304701f802f802080838790014400b5f435253008b425546300a02494d494e8d425546300a704948455f8b425546300a0c49494e548a425546300a404d4241538a425546300a4d494e305f8b425546300a73424d41588f425546300ac9514c454e5b13425546300b71040a02444d454d8f425546300b1b01454154548f425546300b2a01524144528b425546300b68014750494e8a425546300ba701495350458c425546300beb01554c494e8b425546300b24024650494ea442554630",
+    "5b824e3c5c2e5f53425f5245535f085f4849440d4143504930303030000842554630114c2f0bf7024701600060000101220200231800192a04004b7000025510000200028109000100010002100000018511000000100000002000000400000000100000860900010000d4fe005000008906000101200000008915000f022100000022000000025c5f53422e5043493000880d00020c0000000000ff0000000001880d00010c0300000000f70c0000f80c871700000c030000000000000a00ffff0b0000000000000002008a2b0000010000000000000000000000000001000000ffffffff0100000000000000000000000000000001000000871700c00d1200000000010000000200000000000000020000008b3500000d03010000000000000000000010000000000000ff1f000000000000000000000000000000100000000000000700000000000000820c00010800018000000000000000820c007f7f02031000000000000000730102038409000102030405060708098c2000010001001300010000f4011700001900230000000c005c5f53422e47504930008c2400010101000a00030a0000001700001b0025000200010002005c5f53422e4750493000aabb8e1900020001020000010600801a060050005c5f53422e49324330008e1c0002000202000001090040420f0008000001005c5f53422e53504930008e1d00020003023500010a0000c201004000400000c05c5f53422e55525430008e1900010001010100010600a086010010005c5f53422e49324331008d1d000100000005001200001600200000000a000b005c5f53422e47504930008f1d0001030001102700001400001600200000000c005c5f53422e47504930009018000100000e0014001b00000001000200030067726f75703100911f0001020002000011001b00220000005c5f53422e475049300067726f757031009222000102000a030000000014001e00250000005c5f53422e475049300067726f75703100931400010000010000800000015c5f53422e434c4b30008e13000100040315000100005c5f53422e435349300031044700f803f8030808304701f802f802080838790014400b5f435253008b425546300a02494d494e8d425546300a704948455f8b425546300a0c49494e548a425546300a404d4241538a425546300a4d494e305f8b425546300a73424d41588f425546300ac9514c454e5b13425546300b71040a02444d454d8f425546300b1b01454154548f425546300b2a01524144528b425546300b68014750494e8a425546300ba701495350458c425546300beb01554c494e8b425546300b24024650494ea442554630",
+  );
+});
+
+test("compiles Externals: a method only if called, as many arguments as its first call; a revision 1 table as iasl does", () => {
+  same(
+    'DefinitionBlock ("", "SSDT", 1, "OEM", "TEST", 0x1)\n{\n    External (\\_SB.PCI0, DeviceObj)\n    External (\\_SB.PCI0.MCAL, MethodObj)\n    External (\\_SB.PCI0.MUNU, MethodObj)\n    External (GNVS, OpRegionObj)\n    External (\\_SB.PCI0.MCAL, MethodObj)\n    Scope (\\_SB.PCI0)\n    {\n        External (LOCL, BuffFieldObj)\n        Method (M0, 0)\n        {\n            If (CondRefOf (MCAL)) { Return (MCAL (1, 2)) }\n            Return (0xFFFFFFFF)\n        }\n        Name (Q0, 0x1FFFFFFFF)\n    }\n}\n',
+    "a03b00155c2e5f53425f504349300600155c2f035f53425f504349304d43414c0802155c474e56530a00155c2f035f53425f504349304c4f434c0e00102b5c2e5f53425f5043493014194d305f5f00a0105b124d43414c00a44d43414c010a02a4ff0851305f5fff",
+    "a03b00155c2e5f53425f504349300600155c2f035f53425f504349304d43414c0802155c474e56530a00155c2f035f53425f504349304c4f434c0e0010345c2e5f53425f50434930141e4d305f5f00a0115b124d43414c00a44d43414c0a010a02a40cffffffff0851305f5f0cffffffff",
+  );
+});
+
+test("the header: the signature, revision, IDs, length and checksum", () => {
+  const t = compile(
+    'DefinitionBlock ("", "SSDT", 2, "OEMID", "TABLE", 0x1234) { Name (X, 5) }',
+    {
+      creatorId: "TEST",
+      creatorRevision: 7,
+    },
+  );
+  assert.equal(Buffer.from(t.subarray(0, 4)).toString(), "SSDT");
+  assert.equal(t[4] | (t[5] << 8), t.length);
+  assert.equal(t[8], 2);
+  assert.equal(Buffer.from(t.subarray(10, 16)).toString(), "OEMID\0");
+  assert.equal(Buffer.from(t.subarray(16, 24)).toString(), "TABLE\0\0\0");
+  assert.equal(t[24] | (t[25] << 8), 0x1234);
+  assert.equal(Buffer.from(t.subarray(28, 32)).toString(), "TEST");
+  assert.equal(t[32], 7);
+  assert.equal(
+    t.reduce((a, b) => (a + b) & 0xff, 0),
+    0,
+  );
+});
+
+test("what disassemble() writes compiles to the same AML", () => {
+  const source = `DefinitionBlock ("", "DSDT", 2, "OEM", "T", 1)
+{
+    Scope (\\_SB)
+    {
+        Device (PCI0)
+        {
+            Name (_HID, EISAID ("PNP0A08"))
+            Name (_CRS, ResourceTemplate () { WordBusNumber (ResourceProducer, MinFixed, MaxFixed, PosDecode, 0, 0, 0xFF, 0, 0x100, , , ) })
+            Method (_OSC, 4, Serialized)
+            {
+                CreateDWordField (Arg3, 0, CDW1)
+                If (Arg0 == ToUUID ("33db4d5b-1ff7-401c-9657-7441c03dd766")) { CDW1 |= 4 } Else { CDW1 |= 2 }
+                Return (Arg3)
+            }
+        }
+    }
+}`;
+  for (const optimize of [true, false]) {
+    const aml = compile(source, { optimize });
+    assert.equal(hex(compile(disassemble(aml), { optimize })), hex(aml));
+  }
+});
+
+test("errors say what and where", () => {
+  const where = (source) => {
+    try {
+      compile(source);
+    } catch (e) {
+      assert.ok(e instanceof AslError, String(e));
+      return [e.line, e.column, e.message];
+    }
+    assert.fail("it compiled");
+  };
+  const block = (body) =>
+    `DefinitionBlock ("", "SSDT", 2, "O", "T", 1)\n{\n${body}\n}`;
+  assert.deepEqual(where(block("    Name (X, 1")).slice(0, 2), [4, 1]);
+  assert.deepEqual(where(block("    Name (TOOLONG, 1)")).slice(0, 2), [3, 11]);
+  assert.match(
+    where(block("    Method (M) { Case (1) {} }"))[2],
+    /Case outside a Switch/,
+  );
+  assert.match(where(block("    Name (B, Buffer (1) {1, 2})"))[2], /smaller/);
+  assert.match(
+    where(
+      block(
+        "    Name (R, ResourceTemplate () { IO (Decode16, 0x10000, 0, 1, 1) })",
+      ),
+    )[2],
+    /minimum/,
+  );
+  assert.match(
+    where(
+      block(
+        "    Field (R, ByteAcc, NoLock, Preserve) { Offset (2), A, 8, Offset (1) }",
+      ),
+    )[2],
+    /Offset behind/,
+  );
+  assert.match(where("Name (X, 1)")[2], /DefinitionBlock/);
+  assert.match(where(block('    Name (X, "unterminated)'))[2], /doesn't end/);
+});
+
+test("a Switch outside a method has its temporary at the table's start", () => {
+  const aml = compile(
+    'DefinitionBlock ("", "SSDT", 2, "O", "T", 1) { Name (V, 1) Switch (V) { Case (1) { Name (W, 2) } } }',
+  );
+  // Name (_T_0, Zero) first.
+  assert.equal(hex(aml.subarray(36, 42)), "085f545f3000");
+});
+
+test("`^` is XOr after a term, and a name's prefix before one", () => {
+  const body = (s) =>
+    hex(
+      compile(
+        `DefinitionBlock ("", "SSDT", 2, "O", "T", 1) { Method (M, 1) { ${s} } }`,
+      ).subarray(36 + 7),
+    );
+  assert.equal(body("Local0 = Arg0 ^ 3"), "7f680a0360");
+  assert.equal(
+    body("Local0 = (Arg0)\n^^FOO = 1"),
+    "706860" + "70015e5e464f4f5f",
+  );
+  assert.equal(body("Notify (^, 0x80)"), "865e000a80");
+});
+
+test("terms nested too deeply are an AslError, not a stack overflow", () => {
+  const block = (x) =>
+    `DefinitionBlock ("", "SSDT", 2, "O", "T", 1) { Method (M) { Local0 = ${x} } }`;
+  for (const x of [
+    "(".repeat(1e5) + "1" + ")".repeat(1e5),
+    "Arg0" + " + Arg0".repeat(1e5),
+    "!".repeat(1e5) + "Arg0",
+    "Arg0" + "[0]".repeat(1e5),
+  ])
+    assert.throws(
+      () => compile(block(x)),
+      (e) => e instanceof AslError && /nested too deeply/.test(e.message),
+    );
+  compile(block("(".repeat(900) + "1" + ")".repeat(900)));
+});
+
+test("a unary operator before an assignment: `!x = y` is `!(x = y)`, `~x |= y` is `(~x) |= y`", () => {
+  const body = (s) =>
+    hex(
+      compile(
+        `DefinitionBlock ("", "SSDT", 2, "O", "T", 1) { Method (M, 1) { ${s} } }`,
+        { optimize: false },
+      ).subarray(36 + 7),
+    );
+  // iasl -oa's bytes.
+  assert.equal(body("Local2 = !Local1 = (Arg0 & 3)"), "70927b680a036162");
+  assert.equal(body("Local2 = ~Local1 = (Arg0 & 3)"), "807b680a036162");
+  // What iasl -d writes for Store (Or (Not (Local0), 0x10, Not (Local0)), Local0).
+  assert.equal(
+    body("Local0 = 1\nLocal0 = ~Local0 |= 0x10"),
+    "700a0160707d8060000a1080600060",
+  );
+});

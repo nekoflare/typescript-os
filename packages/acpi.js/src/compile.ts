@@ -1,0 +1,1927 @@
+// ASL to AML: compile() turns a DefinitionBlock's source into the table
+// iasl makes of it. Both ASL 1.0's forms (Store (a, b), Add (a, b, c)) and
+// ASL 2.0's operators (a = b + c, x[i], n++) are taken, and what iasl does
+// besides encoding is done as iasl does it: a Switch becomes a While of
+// Ifs on a temporary name (_T_0, ...) and makes its method Serialized,
+// Externals are put in an If (Zero) at the start, a method's only if it's
+// called (with as many arguments as its first call has), and constant
+// expressions are folded and 0, 1 and Ones written as Zero, One and Ones
+// unless `optimize` is false (iasl's -of and -oi).
+//
+// Names are written as they're written in the source: iasl shortens them
+// where the namespace's search finds the same object (unless -on), which
+// compile() doesn't. iasl's other checks (of types, of what's defined,
+// its warnings) aren't made: what compiles is what iasl would compile, but
+// not everything iasl refuses is refused.
+import { AslError, Parser, type Pos, type Term, fail } from "./aslparse.js";
+import {
+  descriptorName,
+  descriptorTags,
+  resourceDescriptor,
+  type ResourceContext,
+  type Tag,
+} from "./compileres.js";
+import {
+  U64,
+  ONES,
+  ZERO,
+  add,
+  and,
+  cmp,
+  div,
+  eq,
+  isZero,
+  mod,
+  mul,
+  not,
+  or,
+  shl,
+  shr,
+  sub,
+  u64,
+  xor,
+} from "./u64.js";
+
+export { AslError };
+
+/** What compile() is given besides the source. */
+export type CompileOptions = {
+  /** Fold constant expressions, and write 0, 1 and Ones as Zero, One and Ones, as iasl does unless told not to (-of, -oi). Default true. */
+  optimize?: boolean;
+  /** The table's compiler ID: 4 characters. Default "ACJS". */
+  creatorId?: string;
+  /** The table's compiler revision. Default 1. */
+  creatorRevision?: number;
+};
+
+type Bytes = number[];
+
+const ACCESS = [
+  "anyacc",
+  "byteacc",
+  "wordacc",
+  "dwordacc",
+  "qwordacc",
+  "bufferacc",
+];
+const UPDATE = ["preserve", "writeasones", "writeaszeros"];
+const SPACES: Record<string, number> = {
+  systemmemory: 0,
+  systemio: 1,
+  pci_config: 2,
+  embeddedcontrol: 3,
+  smbus: 4,
+  systemcmos: 5,
+  pcibartarget: 6,
+  ipmi: 7,
+  generalpurposeio: 8,
+  genericserialbus: 9,
+  pcc: 0x0a,
+  platformrtmechanism: 0x0b,
+  ffixedhw: 0x7f,
+};
+const OBJECT_TYPES = [
+  "unknownobj",
+  "intobj",
+  "strobj",
+  "buffobj",
+  "pkgobj",
+  "fieldunitobj",
+  "deviceobj",
+  "eventobj",
+  "methodobj",
+  "mutexobj",
+  "opregionobj",
+  "powerresobj",
+  "processorobj",
+  "thermalzoneobj",
+  "bufffieldobj",
+  "ddbhandleobj",
+];
+const MATCH = ["mtr", "meq", "mle", "mlt", "mge", "mgt"];
+const ATTRIBS: Record<string, number> = {
+  attribquick: 0x02,
+  attribsendreceive: 0x04,
+  attribbyte: 0x06,
+  attribword: 0x08,
+  attribblock: 0x0a,
+  attribprocesscall: 0x0c,
+  attribblockprocesscall: 0x0d,
+};
+const EXTENDED_ATTRIBS: Record<string, number> = {
+  attribbytes: 0x0b,
+  attribrawbytes: 0x0e,
+  attribrawprocessbytes: 0x0f,
+};
+
+/** Operators of one operand and a target, two and a target, two: their opcodes. */
+const UNARY_TARGET: Record<string, Bytes> = {
+  not: [0x80],
+  findsetleftbit: [0x81],
+  findsetrightbit: [0x82],
+  tobuffer: [0x96],
+  todecimalstring: [0x97],
+  tohexstring: [0x98],
+  tointeger: [0x99],
+  frombcd: [0x5b, 0x28],
+  tobcd: [0x5b, 0x29],
+};
+const BINARY_TARGET: Record<string, Bytes> = {
+  add: [0x72],
+  concatenate: [0x73],
+  subtract: [0x74],
+  multiply: [0x77],
+  shiftleft: [0x79],
+  shiftright: [0x7a],
+  and: [0x7b],
+  nand: [0x7c],
+  or: [0x7d],
+  nor: [0x7e],
+  xor: [0x7f],
+  concatenaterestemplate: [0x84],
+  mod: [0x85],
+  index: [0x88],
+};
+const BINARY: Record<string, Bytes> = {
+  land: [0x90],
+  lor: [0x91],
+  lequal: [0x93],
+  lgreater: [0x94],
+  lless: [0x95],
+  lnotequal: [0x92, 0x93],
+  llessequal: [0x92, 0x94],
+  lgreaterequal: [0x92, 0x95],
+};
+const CREATE_FIELD: Record<string, number> = {
+  createdwordfield: 0x8a,
+  createwordfield: 0x8b,
+  createbytefield: 0x8c,
+  createbitfield: 0x8d,
+  createqwordfield: 0x8f,
+};
+
+/** ASL 2.0's operators, as the ASL 1.0 operators they are. */
+const OPERATORS: Record<string, string> = {
+  "+": "Add",
+  "-": "Subtract",
+  "*": "Multiply",
+  "/": "Divide",
+  "%": "Mod",
+  "<<": "ShiftLeft",
+  ">>": "ShiftRight",
+  "&": "And",
+  "|": "Or",
+  "^": "XOr",
+  "==": "LEqual",
+  "!=": "LNotEqual",
+  "<": "LLess",
+  ">": "LGreater",
+  "<=": "LLessEqual",
+  ">=": "LGreaterEqual",
+  "&&": "LAnd",
+  "||": "LOr",
+};
+/** The operators `a = op (...)` gives its target to, as iasl does (TrCreateAssignmentOp): where their target is. */
+const ASSIGNABLE: Record<string, number> = {
+  add: 2,
+  and: 2,
+  divide: 3,
+  index: 2,
+  mod: 2,
+  multiply: 2,
+  not: 1,
+  or: 2,
+  shiftleft: 2,
+  shiftright: 2,
+  subtract: 2,
+  xor: 2,
+};
+
+const lower = (s: string): string => s.toLowerCase();
+
+/** What declare() walks into itself, scopes and blocks; it looks for templates in the rest. */
+const BLOCKS = new Set([
+  "definitionblock",
+  "scope",
+  "device",
+  "thermalzone",
+  "processor",
+  "powerresource",
+  "method",
+  "if",
+  "elseif",
+  "else",
+  "while",
+  "switch",
+  "case",
+  "default",
+  "field",
+  "indexfield",
+  "bankfield",
+]);
+
+/** Appends `more` to `out` (not by push's spread, which a large table overflows the stack with). */
+function append(out: number[], more: ArrayLike<number>): void {
+  for (let i = 0; i < more.length; i++) out.push(more[i]);
+}
+
+/** The bytes of a PkgLength of `value`, its own bytes not counted, in `n` bytes. */
+function lengthBytes(value: number, n: number): Bytes {
+  if (n === 1) return [value];
+  const out = [((n - 1) << 6) | (value & 0x0f)];
+  for (let i = 1; i < n; i++) out.push((value >>> (4 + 8 * (i - 1))) & 0xff);
+  return out;
+}
+
+/** How many bytes iasl gives a PkgLength of `value` (CgGetPackageLenByteCount). */
+function lengthSize(value: number, at: Pos): number {
+  if (value <= 0x3f - 1) return 1;
+  if (value <= 0xfff - 2) return 2;
+  if (value <= 0xfffff - 3) return 3;
+  if (value <= 0xfffffff - 4) return 4;
+  return fail(at, "a package too long to encode");
+}
+
+/** A PkgLength and what it measures. */
+function pkg(content: Bytes, at: Pos): Bytes {
+  const n = lengthSize(content.length, at);
+  return [...lengthBytes(content.length + n, n), ...content];
+}
+
+/** A field's width, as a PkgLength. */
+function fieldLength(bits: number, at: Pos): Bytes {
+  return lengthBytes(bits, lengthSize(bits, at));
+}
+
+const isId = (t: Term | null, ...names: string[]): boolean =>
+  t !== null && t.k === "id" && names.includes(lower(t.name));
+
+/** A name's ASL as its parts: root, parent prefixes, segments (padded, upper case). */
+type Path = { root: boolean; up: number; segs: string[] };
+
+function parsePath(text: string, at: Pos): Path {
+  let i = 0;
+  const p: Path = { root: false, up: 0, segs: [] };
+  if (text[0] === "\\") {
+    p.root = true;
+    i = 1;
+  } else {
+    while (text[i] === "^") {
+      p.up++;
+      i++;
+    }
+  }
+  const rest = text.slice(i);
+  if (rest === "") {
+    if (!p.root && p.up === 0) fail(at, "an empty name");
+    return p;
+  }
+  for (const s of rest.split(".")) {
+    if (s.length === 0 || s.length > 4 || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(s))
+      fail(at, `"${text}" isn't a name`);
+    p.segs.push(s.toUpperCase().padEnd(4, "_"));
+  }
+  return p;
+}
+
+function pathBytes(p: Path): Bytes {
+  const out: Bytes = [];
+  if (p.root) out.push(0x5c);
+  for (let i = 0; i < p.up; i++) out.push(0x5e);
+  const seg = (s: string) => {
+    for (let i = 0; i < 4; i++) out.push(s.charCodeAt(i));
+  };
+  if (p.segs.length === 0) out.push(0x00);
+  else if (p.segs.length === 1) seg(p.segs[0]);
+  else if (p.segs.length === 2) {
+    out.push(0x2e);
+    seg(p.segs[0]);
+    seg(p.segs[1]);
+  } else {
+    out.push(0x2f, p.segs.length);
+    for (const s of p.segs) seg(s);
+  }
+  return out;
+}
+
+/** An object the table declares or defines: whether it's a method, and its External if it's one. */
+type Entry = {
+  method: boolean;
+  external: External | null;
+  /** A resource descriptor's name: its tags, by name, in its template. */
+  tags?: Map<string, Tag>;
+};
+
+type External = {
+  path: string[];
+  type: number;
+  /** A method's: the arguments its first call gives; -1 until it's called. */
+  args: number;
+  at: Pos;
+};
+
+/** The method being compiled: its Switches' temporary names. */
+/** The Names of Switches' temporaries: a method's, or the table's for those outside one. */
+type MethodState = { names: Bytes[] };
+
+class Compiler {
+  private readonly optimize: boolean;
+  /** The table's revision: integers are 32 bits below 2. */
+  private revision = 2;
+  private scope: string[] = [];
+  private readonly ns = new Map<string, Entry>();
+  private externals: External[] = [];
+  private method: MethodState | null = null;
+  /** The table's own Switch temporaries (Switches outside methods). */
+  private readonly tableTemps: MethodState = { names: [] };
+  /** The next Switch temporary's number: iasl's is global, and a Method starts it again. */
+  private temps = 0;
+
+  constructor(options: CompileOptions) {
+    this.optimize = options.optimize ?? true;
+  }
+
+  // Integers.
+
+  get ones(): U64 {
+    return this.revision < 2 ? new U64(0, 0xffffffff) : ONES;
+  }
+
+  private truncate(v: U64): U64 {
+    return this.revision < 2 ? new U64(0, v.lo) : v;
+  }
+
+  /** An integer's AML: as iasl sizes it. */
+  integer(v: U64): Bytes {
+    if (this.optimize) {
+      if (isZero(v)) return [0x00];
+      if (v.hi === 0 && v.lo === 1) return [0x01];
+      if (eq(v, this.ones)) return [0xff];
+    }
+    if (v.hi === 0) {
+      if (v.lo <= 0xff) return [0x0a, v.lo];
+      if (v.lo <= 0xffff) return [0x0b, v.lo & 0xff, v.lo >>> 8];
+      return [0x0c, ...le(v.lo, 4)];
+    }
+    return [0x0e, ...le(v.lo, 4), ...le(v.hi, 4)];
+  }
+
+  /** A constant argument: an integer (or Zero, One, Ones), as a number. */
+  number(t: Term | null, what: string, max: number): number {
+    if (t === null) return fail(this.at, `${what} is needed`);
+    const v = this.constantOf(t);
+    if (v === null || v.hi !== 0 || v.lo > max)
+      return fail(t.at, `${what} must be an integer of ${max} at most`);
+    return v.lo;
+  }
+
+  /** A term's value if it's a constant integer (folded, if optimizing). */
+  constantOf(t: Term): U64 | null {
+    if (t.k === "int") return t.v;
+    if (t.k === "id") {
+      const n = lower(t.name);
+      if (n === "zero") return ZERO;
+      if (n === "one") return u64(1);
+      if (n === "ones") return this.ones;
+      return null;
+    }
+    return null;
+  }
+
+  private at: Pos = { line: 1, column: 1 };
+
+  // Names.
+
+  private absolute(p: Path): string[] {
+    if (p.root) return p.segs;
+    return this.scope
+      .slice(0, Math.max(0, this.scope.length - p.up))
+      .concat(p.segs);
+  }
+
+  private key(segs: string[]): string {
+    return "\\" + segs.join(".");
+  }
+
+  /** What a name written here finds, by AML's search: the table's own objects only. */
+  private find(p: Path): Entry | null {
+    if (!p.root && p.up === 0 && p.segs.length === 1) {
+      for (let i = this.scope.length; i >= 0; i--) {
+        const e = this.ns.get(this.key(this.scope.slice(0, i).concat(p.segs)));
+        if (e !== undefined) return e;
+      }
+      return null;
+    }
+    return this.ns.get(this.key(this.absolute(p))) ?? null;
+  }
+
+  /** A name's bytes; a call of a method with `args` arguments if args isn't null (for Externals). */
+  name(text: string, at: Pos, args: number | null = null): Bytes {
+    const p = parsePath(text, at);
+    if (args !== null) {
+      const e = this.find(p);
+      if (e !== null && e.external !== null && e.method && e.external.args < 0)
+        e.external.args = args;
+    }
+    return pathBytes(p);
+  }
+
+  // The first pass: what the table declares and defines, by path.
+
+  private declare(t: Term | null): void {
+    if (t === null || t.k !== "call") return;
+    const n = lower(t.name);
+    const a = t.args ?? [];
+    if (!BLOCKS.has(n)) {
+      this.templates(t);
+    }
+    const define = (x: Term | null, method = false): string[] | null => {
+      if (x === null || x.k !== "id") return null;
+      const p = parsePath(x.name, x.at);
+      const path = this.absolute(p);
+      const k = this.key(path);
+      if (!this.ns.has(k)) this.ns.set(k, { method, external: null });
+      return path;
+    };
+    const inside = (path: string[] | null) => {
+      if (path === null || t.body === null) return;
+      const saved = this.scope;
+      this.scope = path;
+      for (const x of t.body) this.declare(x);
+      this.scope = saved;
+    };
+    switch (n) {
+      case "definitionblock":
+        for (const x of t.body ?? []) this.declare(x);
+        return;
+      case "scope": {
+        const x = a[0];
+        if (x === null || x === undefined || x.k !== "id") return;
+        inside(this.absolute(parsePath(x.name, x.at)));
+        return;
+      }
+      case "device":
+      case "thermalzone":
+      case "processor":
+      case "powerresource":
+        inside(define(a[0] ?? null));
+        return;
+      case "method":
+        inside(define(a[0] ?? null, true));
+        return;
+      case "name":
+      case "mutex":
+      case "event":
+      case "operationregion":
+      case "datatableregion":
+        define(a[0] ?? null);
+        return;
+      case "alias":
+        define(a[1] ?? null);
+        return;
+      case "createfield":
+        define(a[3] ?? null);
+        return;
+      case "external": {
+        const x = a[0];
+        if (x === null || x === undefined || x.k !== "id") return;
+        const type = a[1] ?? null;
+        const typeIndex =
+          type === null
+            ? 0
+            : type.k === "int"
+              ? type.v.lo
+              : OBJECT_TYPES.indexOf(type.k === "id" ? lower(type.name) : "");
+        const path = this.absolute(parsePath(x.name, x.at));
+        const k = this.key(path);
+        if (this.ns.has(k)) {
+          // A duplicate: the first stays (iasl's ExDoExternal).
+          return;
+        }
+        const ext: External = {
+          path,
+          type: typeIndex < 0 ? 0 : typeIndex,
+          args: -1,
+          at: x.at,
+        };
+        this.ns.set(k, { method: ext.type === 8, external: ext });
+        this.externals.push(ext);
+        return;
+      }
+      case "field":
+      case "indexfield":
+      case "bankfield":
+        for (let i = 0; i < (t.body ?? []).length; i++) {
+          const x = t.body![i];
+          const next = t.body![i + 1];
+          if (
+            x !== null &&
+            x.k === "id" &&
+            next !== undefined &&
+            next !== null &&
+            next.k === "int"
+          )
+            define(x);
+        }
+        return;
+      case "if":
+      case "elseif":
+      case "else":
+      case "while":
+      case "switch":
+      case "case":
+      case "default":
+        for (const x of t.body ?? []) this.declare(x);
+        return;
+    }
+    if (CREATE_FIELD[n] !== undefined) define(a[2] ?? null);
+  }
+
+  /** The ResourceTemplates in a term: their descriptors' names, with their tags. */
+  private templates(t: Term | null): void {
+    if (t === null) return;
+    if (t.k === "op") {
+      this.templates(t.a);
+      this.templates(t.b);
+      return;
+    }
+    if (t.k === "index") {
+      this.templates(t.a);
+      this.templates(t.i);
+      return;
+    }
+    if (t.k !== "call") return;
+    if (lower(t.name) !== "resourcetemplate") {
+      for (const x of t.args ?? []) this.templates(x);
+      for (const x of t.body ?? []) this.templates(x);
+      return;
+    }
+    let offset = 0;
+    const ctx = this.resourceContext();
+    const walk = (items: (Term | null)[]) => {
+      for (const x of items) {
+        if (x === null) continue;
+        const n = x.k === "call" || x.k === "id" ? lower(x.name) : "";
+        if (n === "startdependentfn" || n === "startdependentfnnopri") {
+          offset += n === "startdependentfn" ? 2 : 1;
+          walk(x.k === "call" ? (x.body ?? []) : []);
+          continue;
+        }
+        if (n === "enddependentfn") {
+          offset += 1;
+          continue;
+        }
+        let bytes: Bytes;
+        try {
+          bytes = resourceDescriptor(x, ctx);
+        } catch {
+          // Its error is the code generator's to report.
+          return;
+        }
+        const name = descriptorName(x);
+        if (name !== null) {
+          const tags = new Map<string, Tag>();
+          for (const [k, v] of descriptorTags(x, bytes))
+            tags.set(k, { bit: v.bit + offset * 8, bits: v.bits });
+          const path = this.absolute(parsePath(name.name, name.at));
+          this.ns.set(this.key(path), { method: false, external: null, tags });
+        }
+        offset += bytes.length;
+      }
+    };
+    walk(t.body ?? []);
+  }
+
+  /** A resource tag a name is (`_Y00._MIN`, `\_SB.DEV.RES0._INT`); null if it's none. */
+  private tag(text: string, at: Pos): Tag | null {
+    if (!/\.[A-Za-z_][A-Za-z0-9_]*$/.test(text)) return null;
+    const p = parsePath(text, at);
+    if (p.segs.length < 2) return null;
+    const prefix: Path = { ...p, segs: p.segs.slice(0, -1) };
+    // A path of segments isn't searched for, as AML has it.
+    const e = this.ns.get(this.key(this.absolute(prefix))) ?? null;
+    return e?.tags?.get(p.segs[p.segs.length - 1]) ?? null;
+  }
+
+  private tagBytes(tag: Tag, at: Pos): number {
+    if (tag.bit % 8 !== 0)
+      fail(at, "a resource tag that isn't a byte's, where a byte offset is");
+    return tag.bit / 8;
+  }
+
+  /** A Create*Field's index: a resource tag is its offset, in bits for CreateBitField and CreateField. */
+  private indexArg(t: Term, bits: boolean): Bytes {
+    if (t.k === "id") {
+      const tag = this.tag(t.name, t.at);
+      if (tag !== null)
+        return this.integer(u64(bits ? tag.bit : this.tagBytes(tag, t.at)));
+    }
+    return this.termArg(t);
+  }
+
+  // Tables.
+
+  definitionBlock(t: Term, options: CompileOptions): Uint8Array {
+    if (
+      t.k !== "call" ||
+      lower(t.name) !== "definitionblock" ||
+      t.args === null ||
+      t.body === null
+    )
+      return fail(t.at, "a DefinitionBlock expected");
+    const a = t.args;
+    const text = (
+      x: Term | null | undefined,
+      what: string,
+      max: number,
+    ): number[] => {
+      if (x === null || x === undefined || x.k !== "str")
+        return fail(t.at, `${what}: a string expected`);
+      if (x.v.length > max) fail(x.at, `${what} is ${max} characters at most`);
+      return x.v;
+    };
+    text(a[0], "the AML file name", 1 << 16);
+    const signature = text(a[1], "the signature", 4);
+    if (signature.length !== 4) fail(a[1]!.at, "the signature is 4 characters");
+    this.revision = this.number(a[2] ?? null, "the revision", 0xff);
+    const oemId = text(a[3], "the OEM ID", 6);
+    const tableId = text(a[4], "the OEM table ID", 8);
+    const oemRevision = this.number(
+      a[5] ?? null,
+      "the OEM revision",
+      0xffffffff,
+    );
+    this.declare(t);
+    this.scope = [];
+    const body = this.terms(t.body);
+    const ext = this.externalBlock();
+    // Switches' temporaries outside methods: first, after the Externals.
+    const temps: Bytes = [];
+    for (let i = this.tableTemps.names.length - 1; i >= 0; i--)
+      append(temps, this.tableTemps.names[i]);
+    const aml = [...ext, ...temps, ...body];
+    const creator = (options.creatorId ?? "ACJS").padEnd(4, " ").slice(0, 4);
+    const out = new Uint8Array(36 + aml.length);
+    out.set(signature, 0);
+    out.set(le(out.length, 4), 4);
+    out[8] = this.revision;
+    out.set(oemId, 10);
+    out.set(tableId, 16);
+    out.set(le(oemRevision, 4), 24);
+    for (let i = 0; i < 4; i++) out[28 + i] = creator.charCodeAt(i) & 0xff;
+    out.set(le((options.creatorRevision ?? 1) >>> 0, 4), 32);
+    out.set(aml, 36);
+    let sum = 0;
+    for (const b of out) sum = (sum + b) & 0xff;
+    out[9] = (0x100 - sum) & 0xff;
+    return out;
+  }
+
+  /** The If (Zero) of Externals iasl puts first: those that aren't methods, and methods that are called. */
+  private externalBlock(): Bytes {
+    const inner: Bytes = [];
+    for (const e of this.externals) {
+      if (e.type === 8 && e.args < 0) continue;
+      inner.push(
+        0x15,
+        ...pathBytes({ root: true, up: 0, segs: e.path }),
+        e.type,
+        e.type === 8 ? e.args : 0,
+      );
+    }
+    if (inner.length === 0) return [];
+    return [0xa0, ...pkg([0x00, ...inner], { line: 0, column: 0 })];
+  }
+
+  // Term lists.
+
+  terms(list: (Term | null)[]): Bytes {
+    const out: Bytes = [];
+    for (let i = 0; i < list.length; i++) {
+      const t = list[i];
+      if (t === null) return fail(this.at, "a comma where a term was expected");
+      this.at = t.at;
+      const n = t.k === "call" || t.k === "id" ? lower(t.name) : "";
+      if (n === "if") {
+        // Its ElseIfs and Else, which follow it.
+        let j = i + 1;
+        const chain: Term[] = [t];
+        while (j < list.length) {
+          const x = list[j];
+          if (x === null || (x.k !== "call" && x.k !== "id")) break;
+          const xn = lower(x.name);
+          if (xn === "elseif") chain.push(x);
+          else if (xn === "else") {
+            chain.push(x);
+            j++;
+            break;
+          } else break;
+          j++;
+        }
+        append(out, this.ifChain(chain, 0));
+        i = j - 1;
+        continue;
+      }
+      if (n === "else" || n === "elseif")
+        fail(
+          t.at,
+          `${t.k === "call" || t.k === "id" ? t.name : ""} without an If`,
+        );
+      append(out, this.statement(t));
+    }
+    return out;
+  }
+
+  /** If, its ElseIfs (an Else's If) and its Else, from `i` in the chain. */
+  private ifChain(chain: Term[], i: number): Bytes {
+    const t = chain[i] as Extract<Term, { k: "call" }>;
+    if (i > 0 && lower(t.name) === "else") {
+      if (t.args !== null && t.args.length > 0)
+        fail(t.at, "Else takes no arguments");
+      return [0xa1, ...pkg(this.block(t), t.at)];
+    }
+    if (t.args === null || t.args.length !== 1 || t.args[0] === null)
+      fail(t.at, `${t.name} takes a predicate`);
+    const head = [
+      0xa0,
+      ...pkg([...this.termArg(t.args![0]!), ...this.block(t)], t.at),
+    ];
+    if (i + 1 >= chain.length) return head;
+    const next = chain[i + 1];
+    if (lower((next as { name: string }).name) === "else")
+      return [...head, ...this.ifChain(chain, i + 1)];
+    // ElseIf: an Else of the rest.
+    return [...head, 0xa1, ...pkg(this.ifChain(chain, i + 1), next.at)];
+  }
+
+  private block(t: Term): Bytes {
+    if (t.k !== "call" || t.body === null) {
+      if (t.k === "id" || (t.k === "call" && t.body === null))
+        return fail(t.at, `${(t as { name: string }).name} needs its block`);
+    }
+    return this.terms((t as { body: (Term | null)[] }).body);
+  }
+
+  /** A term in a term list: a declaration, a statement or an expression. */
+  private statement(t: Term): Bytes {
+    if (t.k !== "call" && t.k !== "id") return this.termArg(t);
+    const n = lower(t.name);
+    const a = t.k === "call" ? (t.args ?? []) : [];
+    const arg = (i: number): Term | null => a[i] ?? null;
+    const need = (i: number, what: string): Term => {
+      const x = arg(i);
+      if (x === null) return fail(t.at, `${t.name} needs ${what}`);
+      return x;
+    };
+    const defName = (i: number): Bytes => {
+      const x = need(i, "a name");
+      if (x.k !== "id") return fail(x.at, "a name expected");
+      return this.name(x.name, x.at);
+    };
+    const inScope = (i: number, f: () => Bytes): Bytes => {
+      const x = need(i, "a name");
+      if (x.k !== "id") return fail(x.at, "a name expected");
+      const saved = this.scope;
+      this.scope = this.absolute(parsePath(x.name, x.at));
+      try {
+        return f();
+      } finally {
+        this.scope = saved;
+      }
+    };
+    switch (n) {
+      case "name":
+        return [0x08, ...defName(0), ...this.data(need(1, "a value"))];
+      case "alias": {
+        const src = need(0, "a source");
+        if (src.k !== "id") return fail(src.at, "a name expected");
+        return [0x06, ...this.name(src.name, src.at), ...defName(1)];
+      }
+      case "scope":
+        return [
+          0x10,
+          ...pkg([...defName(0), ...inScope(0, () => this.block(t))], t.at),
+        ];
+      case "device":
+        return [
+          0x5b,
+          0x82,
+          ...pkg([...defName(0), ...inScope(0, () => this.block(t))], t.at),
+        ];
+      case "thermalzone":
+        return [
+          0x5b,
+          0x85,
+          ...pkg([...defName(0), ...inScope(0, () => this.block(t))], t.at),
+        ];
+      case "processor": {
+        const id = this.number(arg(1), "Processor's ID", 0xff);
+        const address = this.number(arg(2), "Processor's address", 0xffffffff);
+        const length = this.number(arg(3), "Processor's length", 0xff);
+        return [
+          0x5b,
+          0x83,
+          ...pkg(
+            [
+              ...defName(0),
+              id,
+              ...le(address, 4),
+              length,
+              ...inScope(0, () => this.block(t)),
+            ],
+            t.at,
+          ),
+        ];
+      }
+      case "powerresource": {
+        const level = this.number(arg(1), "PowerResource's level", 0xff);
+        const order = this.number(arg(2), "PowerResource's order", 0xffff);
+        return [
+          0x5b,
+          0x84,
+          ...pkg(
+            [
+              ...defName(0),
+              level,
+              ...le(order, 2),
+              ...inScope(0, () => this.block(t)),
+            ],
+            t.at,
+          ),
+        ];
+      }
+      case "method":
+        return this.methodDef(t, a);
+      case "mutex":
+        return [
+          0x5b,
+          0x01,
+          ...defName(0),
+          arg(1) === null ? 0 : this.number(arg(1), "Mutex's sync level", 15),
+        ];
+      case "event":
+        return [0x5b, 0x02, ...defName(0)];
+      case "operationregion": {
+        const space = need(1, "an address space");
+        let s: number;
+        if (space.k === "id" && SPACES[lower(space.name)] !== undefined)
+          s = SPACES[lower(space.name)];
+        else s = this.number(space, "the address space", 0xff);
+        return [
+          0x5b,
+          0x80,
+          ...defName(0),
+          s,
+          ...this.termArg(need(2, "an offset")),
+          ...this.termArg(need(3, "a length")),
+        ];
+      }
+      case "datatableregion":
+        return [
+          0x5b,
+          0x88,
+          ...defName(0),
+          ...this.termArg(need(1, "a signature")),
+          ...this.termArg(need(2, "an OEM ID")),
+          ...this.termArg(need(3, "an OEM table ID")),
+        ];
+      case "field":
+      case "indexfield":
+      case "bankfield":
+        return this.field(t, n, a);
+      case "createfield":
+        return [
+          0x5b,
+          0x13,
+          ...this.termArg(need(0, "a source")),
+          ...this.indexArg(need(1, "a bit index"), true),
+          ...this.termArg(need(2, "a width")),
+          ...defName(3),
+        ];
+      case "external":
+        // In the If (Zero) at the start.
+        return [];
+      case "while": {
+        if (a.length !== 1 || a[0] === null)
+          fail(t.at, "While takes a predicate");
+        return [0xa2, ...pkg([...this.termArg(a[0]!), ...this.block(t)], t.at)];
+      }
+      case "switch":
+        return this.switch(t);
+      case "case":
+      case "default":
+        return fail(t.at, `${t.name} outside a Switch`);
+      case "break":
+        return [0xa5];
+      case "continue":
+        return [0x9f];
+      case "noop":
+        return [0xa3];
+      case "breakpoint":
+        return [0xcc];
+      case "return":
+        return [0xa4, ...(arg(0) === null ? [0x00] : this.termArg(arg(0)!))];
+      case "include":
+        return fail(
+          t.at,
+          "Include isn't supported: give compile() the whole source",
+        );
+    }
+    if (CREATE_FIELD[n] !== undefined)
+      return [
+        CREATE_FIELD[n],
+        ...this.termArg(need(0, "a source")),
+        ...this.indexArg(need(1, "an index"), n === "createbitfield"),
+        ...defName(2),
+      ];
+    return this.termArg(t);
+  }
+
+  private methodDef(t: Term, a: (Term | null)[]): Bytes {
+    const x = a[0] ?? null;
+    if (x === null || x.k !== "id") return fail(t.at, "Method needs a name");
+    const args =
+      a[1] === null || a[1] === undefined
+        ? 0
+        : this.number(a[1], "Method's argument count", 7);
+    let serialized = false;
+    const ser = a[2] ?? null;
+    if (ser !== null) {
+      if (isId(ser, "serialized")) serialized = true;
+      else if (!isId(ser, "notserialized"))
+        fail(ser.at, "Serialized or NotSerialized expected");
+    }
+    const sync =
+      a[3] === null || a[3] === undefined
+        ? 0
+        : this.number(a[3], "Method's sync level", 15);
+    const saved = this.method;
+    this.method = { names: [] };
+    this.temps = 0;
+    const savedScope = this.scope;
+    this.scope = this.absolute(parsePath(x.name, x.at));
+    let body: Bytes;
+    try {
+      body = this.block(t);
+    } finally {
+      this.scope = savedScope;
+    }
+    const m = this.method;
+    this.method = saved;
+    // A Switch's temporary names, the last first, before the rest; they
+    // make the method Serialized.
+    if (m.names.length > 0) serialized = true;
+    const names: Bytes = [];
+    for (let i = m.names.length - 1; i >= 0; i--) append(names, m.names[i]);
+    const flags = args | (serialized ? 8 : 0) | (sync << 4);
+    return [
+      0x14,
+      ...pkg([...this.name(x.name, x.at), flags, ...names, ...body], t.at),
+    ];
+  }
+
+  // Switch, as iasl turns it into While (One) { Store; If ... Else ...; Break }.
+
+  private switch(t: Term): Bytes {
+    if (
+      t.k !== "call" ||
+      t.args === null ||
+      t.args.length !== 1 ||
+      t.args[0] === null ||
+      t.body === null
+    )
+      return fail(t.at, "Switch takes a value and a block");
+    const m = this.method ?? this.tableTemps;
+    if (this.temps >= 36) fail(t.at, "too many Switches");
+    const temp =
+      "_T_" +
+      (this.temps < 10
+        ? String(this.temps)
+        : String.fromCharCode(0x41 + this.temps - 10));
+    this.temps++;
+    const value = t.args[0];
+    // The temporary's type is the value's, if it says (iasl's Btype).
+    const kind = this.switchType(value);
+    const tempBytes = pathBytes({ root: false, up: 0, segs: [temp] });
+    m.names.push([
+      0x08,
+      ...tempBytes,
+      ...(kind === "string"
+        ? [0x0d, 0x00]
+        : kind === "buffer"
+          ? [0x11, 0x02, 0x00]
+          : [0x00]),
+    ]);
+    const cases: { value: Term; body: (Term | null)[]; at: Pos }[] = [];
+    let fallback: (Term | null)[] | null = null;
+    for (const c of t.body) {
+      if (c === null) continue;
+      const n = c.k === "call" || c.k === "id" ? lower(c.name) : "";
+      if (
+        n === "case" &&
+        c.k === "call" &&
+        c.args !== null &&
+        c.args.length === 1 &&
+        c.args[0] !== null
+      ) {
+        cases.push({ value: c.args[0], body: c.body ?? [], at: c.at });
+      } else if (n === "default") {
+        if (fallback !== null) fail(c.at, "a second Default");
+        fallback = c.k === "call" ? (c.body ?? []) : [];
+      } else {
+        fail(c.at, "only Case and Default are in a Switch");
+      }
+    }
+    if (cases.length === 0) fail(t.at, "a Switch without a Case");
+    const chain = (i: number): Bytes => {
+      const c = cases[i];
+      let predicate: Bytes;
+      if (
+        c.value.k === "call" &&
+        ["package", "varpackage"].includes(lower(c.value.name))
+      ) {
+        // LNot (LEqual (Match (Package () {...}, MEQ, _T_x, MTR, Zero, Zero), Ones))
+        predicate = [
+          0x92,
+          0x93,
+          0x89,
+          ...this.termArg(c.value),
+          0x01,
+          ...tempBytes,
+          0x00,
+          0x00,
+          0x00,
+          0xff,
+        ];
+      } else {
+        predicate = [0x93, ...tempBytes, ...this.termArg(c.value)];
+      }
+      const head = [0xa0, ...pkg([...predicate, ...this.terms(c.body)], c.at)];
+      if (i + 1 < cases.length)
+        return [...head, 0xa1, ...pkg(chain(i + 1), cases[i + 1].at)];
+      if (fallback !== null)
+        return [...head, 0xa1, ...pkg(this.terms(fallback), t.at)];
+      return head;
+    };
+    const store = [0x70, ...this.termArg(value), ...tempBytes];
+    return [0xa2, ...pkg([0x01, ...store, ...chain(0), 0xa5], t.at)];
+  }
+
+  private switchType(t: Term): "integer" | "string" | "buffer" {
+    if (t.k === "str") return "string";
+    if (t.k === "call") {
+      const n = lower(t.name);
+      if (["tostring", "todecimalstring", "tohexstring"].includes(n))
+        return "string";
+      if (
+        [
+          "buffer",
+          "tobuffer",
+          "resourcetemplate",
+          "touuid",
+          "unicode",
+        ].includes(n)
+      )
+        return "buffer";
+    }
+    return "integer";
+  }
+
+  // Fields.
+
+  private field(t: Term, n: string, a: (Term | null)[]): Bytes {
+    if (t.k !== "call" || t.body === null)
+      return fail(t.at, `${t.k === "call" ? t.name : ""} needs its list`);
+    let head: Bytes;
+    let i: number;
+    const nameAt = (k: number): Bytes => {
+      const x = a[k] ?? null;
+      if (x === null || x.k !== "id") return fail(t.at, "a name expected");
+      return this.name(x.name, x.at);
+    };
+    if (n === "field") {
+      head = nameAt(0);
+      i = 1;
+    } else if (n === "indexfield") {
+      head = [...nameAt(0), ...nameAt(1)];
+      i = 2;
+    } else {
+      const v = a[2] ?? null;
+      if (v === null) return fail(t.at, "BankField needs a bank value");
+      head = [...nameAt(0), ...nameAt(1), ...this.termArg(v)];
+      i = 3;
+    }
+    const access = this.keyword(a[i] ?? null, ACCESS, "an access type", 0);
+    const lockArg = a[i + 1] ?? null;
+    let lock = 0;
+    if (lockArg !== null) {
+      if (isId(lockArg, "lock")) lock = 1;
+      else if (!isId(lockArg, "nolock"))
+        fail(lockArg.at, "Lock or NoLock expected");
+    }
+    const update = this.keyword(a[i + 2] ?? null, UPDATE, "an update rule", 0);
+    const flags = access | (lock << 4) | (update << 5);
+    const list = this.fieldList(t.body);
+    const op = n === "field" ? 0x81 : n === "indexfield" ? 0x86 : 0x87;
+    return [0x5b, op, ...pkg([...head, flags, ...list], t.at)];
+  }
+
+  /** A keyword of `words` (lower case) as its index; `fallback` where it's left out. */
+  private keyword(
+    t: Term | null,
+    words: string[],
+    what: string,
+    fallback: number,
+  ): number {
+    if (t === null) return fallback;
+    const k = t.k === "id" ? words.indexOf(lower(t.name)) : -1;
+    if (k < 0) return fail(t.at, `${what} expected`);
+    return k;
+  }
+
+  private fieldList(list: (Term | null)[]): Bytes {
+    const out: Bytes = [];
+    let bit = 0;
+    for (let i = 0; i < list.length; i++) {
+      const x = list[i];
+      if (x === null || x.k === "id") {
+        // A unit (a name, or none: reserved) and its width.
+        const w = list[i + 1];
+        if (w === undefined || w === null)
+          return fail(x?.at ?? this.at, "a field's width expected");
+        const bits = this.number(w, "a field's width", 0xfffffff);
+        i++;
+        if (x === null) {
+          // A reserved field of no bits is left out when optimizing, as iasl does.
+          if (bits > 0 || !this.optimize)
+            out.push(0x00, ...fieldLength(bits, w.at));
+        } else {
+          const p = parsePath(x.name, x.at);
+          if (p.root || p.up > 0 || p.segs.length !== 1)
+            fail(x.at, "a field's name is one NameSeg");
+          append(out, pathBytes(p));
+          append(out, fieldLength(bits, w.at));
+        }
+        bit += bits;
+        continue;
+      }
+      if (x.k !== "call") return fail(x.at, "a field unit expected");
+      const n = lower(x.name);
+      const a = x.args ?? [];
+      if (n === "offset") {
+        const byte = this.number(a[0] ?? null, "Offset's byte", 0xfffffff);
+        const bits = byte * 8 - bit;
+        if (bits < 0) fail(x.at, "an Offset behind what's already there");
+        // Even of no bits, as iasl has it.
+        out.push(0x00, ...fieldLength(bits, x.at));
+        bit = byte * 8;
+      } else if (n === "accessas") {
+        const type = this.keyword(a[0] ?? null, ACCESS, "an access type", 0);
+        const attr = a[1] ?? null;
+        if (attr === null) out.push(0x01, type, 0);
+        else if (
+          attr.k === "call" &&
+          EXTENDED_ATTRIBS[lower(attr.name)] !== undefined
+        ) {
+          const len = this.number(
+            (attr.args ?? [])[0] ?? null,
+            "the access length",
+            0xff,
+          );
+          out.push(0x03, type, EXTENDED_ATTRIBS[lower(attr.name)], len);
+        } else if (attr.k === "id" && ATTRIBS[lower(attr.name)] !== undefined) {
+          out.push(0x01, type, ATTRIBS[lower(attr.name)]);
+        } else {
+          out.push(0x01, type, this.number(attr, "an access attribute", 0xff));
+        }
+      } else if (n === "connection") {
+        const c = a[0] ?? null;
+        if (c === null)
+          return fail(x.at, "Connection needs a resource or a name");
+        if (c.k === "id") out.push(0x02, ...this.name(c.name, c.at));
+        else {
+          // One descriptor, as a Buffer, without an end tag.
+          const d = resourceDescriptor(c, this.resourceContext());
+          out.push(
+            0x02,
+            0x11,
+            ...pkg([...this.integer(u64(d.length)), ...d], x.at),
+          );
+        }
+      } else {
+        fail(x.at, `${x.name} isn't a field unit`);
+      }
+    }
+    return out;
+  }
+
+  resourceContext(): ResourceContext {
+    return {
+      number: (t, what, max) => this.number(t, what, max),
+      constant: (t) => this.constantOf(t),
+    };
+  }
+
+  // Data.
+
+  /** A Name's value: a DataRefObject (folded, if optimizing). */
+  private data(t: Term): Bytes {
+    return this.termArg(t);
+  }
+
+  /** A Package's or VarPackage's element: a name is a reference to it, not a call. */
+  private element(t: Term | null): Bytes {
+    if (t === null) return fail(this.at, "an empty element in a Package");
+    if (t.k === "id" && !this.isConstantKeyword(t.name))
+      return this.name(t.name, t.at);
+    return this.termArg(t);
+  }
+
+  private isConstantKeyword(name: string): boolean {
+    return (
+      ["zero", "one", "ones", "revision", "debug", "timer"].includes(
+        lower(name),
+      ) || /^(local[0-7]|arg[0-6])$/i.test(name)
+    );
+  }
+
+  private bufferOf(t: Extract<Term, { k: "call" }>): Bytes {
+    const a = t.args ?? [];
+    const list = t.body ?? [];
+    let init: Bytes;
+    if (list.length === 1 && list[0] !== null && list[0].k === "str") {
+      init = [...list[0].v, 0];
+    } else {
+      init = list.map((x) => {
+        if (x === null) return fail(t.at, "an empty byte in a Buffer");
+        return this.number(x, "a Buffer's byte", 0xff);
+      });
+    }
+    const size = a[0] ?? null;
+    const sizeBytes =
+      size === null ? this.integer(u64(init.length)) : this.termArg(size);
+    if (size !== null) {
+      const v = this.constantOf(this.foldTerm(size));
+      if (v !== null && v.hi === 0 && v.lo < init.length)
+        fail(t.at, "a Buffer smaller than what it's given");
+    }
+    return [0x11, ...pkg([...sizeBytes, ...init], t.at)];
+  }
+
+  private packageOf(t: Extract<Term, { k: "call" }>, variable: boolean): Bytes {
+    const list = t.body ?? [];
+    const elements: Bytes = [];
+    for (const x of list) append(elements, this.element(x));
+    const count = (t.args ?? [])[0] ?? null;
+    if (!variable) {
+      let n = list.length;
+      if (count !== null) {
+        const v = this.constantOf(this.foldTerm(count));
+        if (v === null || v.hi !== 0 || v.lo > 0xff) {
+          // Not a constant byte: a VarPackage.
+          return [0x13, ...pkg([...this.termArg(count), ...elements], t.at)];
+        }
+        n = v.lo;
+        if (n < list.length)
+          fail(t.at, "a Package with more elements than its count");
+      }
+      return [0x12, ...pkg([n, ...elements], t.at)];
+    }
+    const sizeBytes =
+      count === null ? this.integer(u64(list.length)) : this.termArg(count);
+    return [0x13, ...pkg([...sizeBytes, ...elements], t.at)];
+  }
+
+  // Expressions.
+
+  /** ASL 2.0's operators as ASL 1.0's calls. */
+  private lowerOps(t: Term): Term {
+    if (t.k === "index")
+      return {
+        k: "call",
+        name: "Index",
+        args: [t.a, t.i, null],
+        body: null,
+        at: t.at,
+      };
+    if (t.k !== "op") return t;
+    const op = t.op;
+    if (op === "!")
+      return { k: "call", name: "LNot", args: [t.a], body: null, at: t.at };
+    if (op === "~")
+      return {
+        k: "call",
+        name: "Not",
+        args: [t.a, null],
+        body: null,
+        at: t.at,
+      };
+    if (op === "++")
+      return {
+        k: "call",
+        name: "Increment",
+        args: [t.a],
+        body: null,
+        at: t.at,
+      };
+    if (op === "--")
+      return {
+        k: "call",
+        name: "Decrement",
+        args: [t.a],
+        body: null,
+        at: t.at,
+      };
+    const b = t.b!;
+    if (op === "=") {
+      const source = this.lowerOps(b);
+      if (source.k === "call" && source.args !== null) {
+        const k = ASSIGNABLE[lower(source.name)];
+        if (k !== undefined) {
+          const args = source.args.slice();
+          while (args.length <= k) args.push(null);
+          const old = args[k];
+          if (old === null || isId(old, "zero")) {
+            args[k] = t.a;
+            return { ...source, args };
+          }
+        }
+      }
+      return { k: "call", name: "Store", args: [b, t.a], body: null, at: t.at };
+    }
+    if (
+      op.endsWith("=") &&
+      op.length >= 2 &&
+      !["==", "!=", "<=", ">="].includes(op)
+    ) {
+      const name = OPERATORS[op.slice(0, -1)];
+      const args = name === "Divide" ? [t.a, b, null, t.a] : [t.a, b, t.a];
+      return { k: "call", name, args, body: null, at: t.at };
+    }
+    const name = OPERATORS[op];
+    if (name === undefined) return fail(t.at, `"${op}" isn't an operator here`);
+    if (name === "Divide")
+      return {
+        k: "call",
+        name,
+        args: [t.a, b, null, null],
+        body: null,
+        at: t.at,
+      };
+    if (name.startsWith("L"))
+      return { k: "call", name, args: [t.a, b], body: null, at: t.at };
+    return { k: "call", name, args: [t.a, b, null], body: null, at: t.at };
+  }
+
+  /** A term with its constant subexpressions folded, as iasl folds them (if optimizing). */
+  private foldTerm(t: Term): Term {
+    t = this.lowerOps(t);
+    if (!this.optimize || t.k !== "call" || t.args === null || t.body !== null)
+      return t;
+    const n = lower(t.name);
+    const r = this.fold(n, t.args);
+    if (r === null) return t;
+    const value: Term = { k: "int", v: r.value, at: t.at };
+    // With a target, a Store of the result there.
+    if (r.target !== null)
+      return {
+        k: "call",
+        name: "Store",
+        args: [value, r.target],
+        body: null,
+        at: t.at,
+      };
+    return value;
+  }
+
+  /** The value of an operator on constant integers, and its target (null: none); null if it isn't one iasl folds. */
+  private fold(
+    n: string,
+    args: (Term | null)[],
+  ): { value: U64; target: Term | null } | null {
+    const arity = FOLD[n];
+    if (arity === undefined) return null;
+    const values: U64[] = [];
+    for (let i = 0; i < arity.operands; i++) {
+      const x = args[i] ?? null;
+      if (x === null) return null;
+      const v = this.constantOf(this.foldTerm(x));
+      if (v === null) return null;
+      values.push(v);
+    }
+    let target: Term | null = null;
+    for (let i = arity.operands; i < arity.operands + arity.targets; i++) {
+      const x = args[i] ?? null;
+      if (x === null || isId(x, "zero")) continue;
+      // Divide's remainder, if it's wanted: not folded.
+      if (n === "divide" && i === 2) return null;
+      target = x;
+    }
+    const r = arity.f(values, this);
+    if (r === null) return null;
+    return { value: this.truncate(r), target };
+  }
+
+  /** A TermArg's AML. */
+  termArg(t: Term): Bytes {
+    this.at = t.at;
+    t = this.foldTerm(t);
+    switch (t.k) {
+      case "int":
+        return this.integer(this.truncate(t.v));
+      case "str":
+        return [0x0d, ...t.v, 0x00];
+      case "id": {
+        const tag = this.tag(t.name, t.at);
+        if (tag !== null) return this.integer(u64(this.tagBytes(tag, t.at)));
+        return this.simple(t.name, t.at, true);
+      }
+      case "call":
+        return this.call(t);
+    }
+    return fail(t.at, "an expression expected");
+  }
+
+  /** A keyword that's a term alone, or a name (an invocation, if it's an External's method). */
+  private simple(name: string, at: Pos, invocation: boolean): Bytes {
+    const n = lower(name);
+    switch (n) {
+      case "zero":
+        return [0x00];
+      case "one":
+        return [0x01];
+      case "ones":
+        return [0xff];
+      case "revision":
+        return [0x5b, 0x30];
+      case "debug":
+        return [0x5b, 0x31];
+      case "timer":
+        return [0x5b, 0x33];
+    }
+    const m = /^(local|arg)([0-7])$/.exec(n);
+    if (m !== null) {
+      const k = Number(m[2]);
+      if (m[1] === "local") return [0x60 + k];
+      if (k <= 6) return [0x68 + k];
+    }
+    return this.name(name, at, invocation ? 0 : null);
+  }
+
+  /** A SuperName: a name (no invocation), a local or argument, Debug, or RefOf, DerefOf, Index, a method's call. */
+  private superName(t: Term): Bytes {
+    t = this.lowerOps(t);
+    if (t.k === "id") return this.simple(t.name, t.at, false);
+    if (t.k === "call") return this.call(t);
+    return fail(t.at, "a name expected");
+  }
+
+  /** A Target: a SuperName, or nothing (0). */
+  private target(t: Term | null): Bytes {
+    if (t === null || isId(t, "zero")) return [0x00];
+    return this.superName(t);
+  }
+
+  private call(t: Extract<Term, { k: "call" }>): Bytes {
+    const n = lower(t.name);
+    const a = t.args ?? [];
+    const need = (i: number): Term => {
+      const x = a[i] ?? null;
+      if (x === null)
+        return fail(t.at, `${t.name}'s operand ${i + 1} is needed`);
+      return x;
+    };
+    const opt = (i: number): Term | null => a[i] ?? null;
+    if (UNARY_TARGET[n] !== undefined)
+      return [
+        ...UNARY_TARGET[n],
+        ...this.termArg(need(0)),
+        ...this.target(opt(1)),
+      ];
+    if (BINARY_TARGET[n] !== undefined)
+      return [
+        ...BINARY_TARGET[n],
+        ...this.termArg(need(0)),
+        ...this.termArg(need(1)),
+        ...this.target(opt(2)),
+      ];
+    if (BINARY[n] !== undefined)
+      return [...BINARY[n], ...this.termArg(need(0)), ...this.termArg(need(1))];
+    switch (n) {
+      case "store":
+        return [0x70, ...this.termArg(need(0)), ...this.superName(need(1))];
+      case "copyobject":
+        return [0x9d, ...this.termArg(need(0)), ...this.superName(need(1))];
+      case "refof":
+        return [0x71, ...this.superName(need(0))];
+      case "condrefof":
+        return [0x5b, 0x12, ...this.superName(need(0)), ...this.target(opt(1))];
+      case "derefof":
+        return [0x83, ...this.termArg(need(0))];
+      case "increment":
+        return [0x75, ...this.superName(need(0))];
+      case "decrement":
+        return [0x76, ...this.superName(need(0))];
+      case "sizeof":
+        return [0x87, ...this.superName(need(0))];
+      case "objecttype":
+        return [0x8e, ...this.superName(need(0))];
+      case "lnot":
+        return [0x92, ...this.termArg(need(0))];
+      case "notify":
+        return [0x86, ...this.superName(need(0)), ...this.termArg(need(1))];
+      case "divide":
+        return [
+          0x78,
+          ...this.termArg(need(0)),
+          ...this.termArg(need(1)),
+          ...this.target(opt(2)),
+          ...this.target(opt(3)),
+        ];
+      case "mid":
+        return [
+          0x9e,
+          ...this.termArg(need(0)),
+          ...this.termArg(need(1)),
+          ...this.termArg(need(2)),
+          ...this.target(opt(3)),
+        ];
+      case "tostring":
+        return [
+          0x9c,
+          ...this.termArg(need(0)),
+          ...(opt(1) === null ? [0xff] : this.termArg(opt(1)!)),
+          ...this.target(opt(2)),
+        ];
+      case "match": {
+        const m1 = this.keyword(need(1), MATCH, "a match operator", 0);
+        const m2 = this.keyword(need(3), MATCH, "a match operator", 0);
+        return [
+          0x89,
+          ...this.termArg(need(0)),
+          m1,
+          ...this.termArg(need(2)),
+          m2,
+          ...this.termArg(need(4)),
+          ...this.termArg(need(5)),
+        ];
+      }
+      case "acquire":
+        return [
+          0x5b,
+          0x23,
+          ...this.superName(need(0)),
+          ...le(this.number(need(1), "Acquire's timeout", 0xffff), 2),
+        ];
+      case "release":
+        return [0x5b, 0x27, ...this.superName(need(0))];
+      case "signal":
+        return [0x5b, 0x24, ...this.superName(need(0))];
+      case "wait":
+        return [
+          0x5b,
+          0x25,
+          ...this.superName(need(0)),
+          ...this.termArg(need(1)),
+        ];
+      case "reset":
+        return [0x5b, 0x26, ...this.superName(need(0))];
+      case "sleep":
+        return [0x5b, 0x22, ...this.termArg(need(0))];
+      case "stall":
+        return [0x5b, 0x21, ...this.termArg(need(0))];
+      case "load":
+        return [0x5b, 0x20, ...this.superName(need(0)), ...this.target(opt(1))];
+      case "unload":
+        return [0x5b, 0x2a, ...this.superName(need(0))];
+      case "loadtable": {
+        const out = [0x5b, 0x1f];
+        for (let i = 0; i < 3; i++) append(out, this.termArg(need(i)));
+        append(out, opt(3) === null ? [0x0d, 0x00] : this.termArg(opt(3)!));
+        append(out, opt(4) === null ? [0x0d, 0x00] : this.termArg(opt(4)!));
+        append(out, opt(5) === null ? [0x00] : this.termArg(opt(5)!));
+        return out;
+      }
+      case "fatal":
+        return [
+          0x5b,
+          0x32,
+          this.number(need(0), "Fatal's type", 0xff),
+          ...le(this.number(need(1), "Fatal's code", 0xffffffff), 4),
+          ...this.termArg(need(2)),
+        ];
+      case "buffer":
+        return this.bufferOf(t);
+      case "package":
+        return this.packageOf(t, false);
+      case "varpackage":
+        return this.packageOf(t, true);
+      case "resourcetemplate":
+        return this.resourceTemplate(t);
+      case "eisaid":
+        return this.integer(u64(eisaId(need(0))));
+      case "topld":
+        return this.toPld(t);
+      case "touuid":
+        return [0x11, ...pkg([0x0a, 0x10, ...uuidBytes(need(0))], t.at)];
+      case "unicode": {
+        const s = need(0);
+        if (s.k !== "str") return fail(s.at, "Unicode takes a string");
+        const init: Bytes = [];
+        for (const c of s.v) init.push(c, 0);
+        init.push(0, 0);
+        return [
+          0x11,
+          ...pkg([...this.integer(u64(init.length)), ...init], t.at),
+        ];
+      }
+    }
+    if (this.isConstantKeyword(t.name))
+      return fail(t.at, `${t.name} takes no arguments`);
+    if (t.body !== null)
+      return fail(t.at, `${t.name} isn't a keyword with a block`);
+    // A method's invocation.
+    const out = this.name(t.name, t.at, a.length);
+    for (let i = 0; i < a.length; i++) append(out, this.termArg(need(i)));
+    return out;
+  }
+
+  /** ToPLD (PLD_Panel = "FRONT", ...): a _PLD's buffer, 20 bytes, as iasl's OpcEncodePldBuffer lays it out. */
+  private toPld(t: Extract<Term, { k: "call" }>): Bytes {
+    const dwords = [0, 0, 0, 0, 0];
+    for (const x of t.args ?? []) {
+      if (x === null) continue;
+      if (x.k !== "op" || x.op !== "=" || x.a.k !== "id" || x.b === null)
+        return fail(x.at, "PLD_Name = value expected");
+      const key = lower(x.a.name);
+      const field = PLD[key];
+      if (field === undefined)
+        return fail(x.a.at, `${x.a.name} isn't a PLD field`);
+      if (key === "pld_reserved") continue;
+      const [dword, bit, width, words] = field;
+      let v: number;
+      if (x.b.k === "str" && words !== undefined) {
+        v = words.indexOf(String.fromCharCode(...x.b.v).toUpperCase());
+        if (v < 0) fail(x.b.at, `${x.a.name} is one of ${words.join(", ")}`);
+      } else {
+        v = this.number(x.b, x.a.name, 2 ** width - 1);
+      }
+      dwords[dword] = (dwords[dword] | (v << bit)) >>> 0;
+    }
+    // Revision 2's fifth dword is there whatever the revision; it's zero below 2.
+    if ((dwords[0] & 0x7f) < 2) dwords[4] = 0;
+    const init: Bytes = [];
+    for (const d of dwords) append(init, le(d, 4));
+    return [0x11, ...pkg([0x0a, 20, ...init], t.at)];
+  }
+
+  private resourceTemplate(t: Extract<Term, { k: "call" }>): Bytes {
+    const bytes: Bytes = [];
+    const ctx = this.resourceContext();
+    for (const x of t.body ?? []) {
+      if (x === null) continue;
+      append(bytes, resourceTemplateItem(x, ctx));
+    }
+    // The end tag, its checksum zero.
+    bytes.push(0x79, 0x00);
+    return [0x11, ...pkg([...this.integer(u64(bytes.length)), ...bytes], t.at)];
+  }
+}
+
+/** A descriptor, or StartDependentFn's group, in a ResourceTemplate. */
+function resourceTemplateItem(x: Term, ctx: ResourceContext): Bytes {
+  if (x.k === "call") {
+    const n = lower(x.name);
+    if (n === "startdependentfn" || n === "startdependentfnnopri") {
+      const a = x.args ?? [];
+      const head =
+        n === "startdependentfnnopri"
+          ? [0x30]
+          : [
+              0x31,
+              ctx.number(a[0] ?? null, "the compatibility priority", 2) |
+                (ctx.number(a[1] ?? null, "the performance priority", 2) << 2),
+            ];
+      const out = [...head];
+      for (const y of x.body ?? [])
+        if (y !== null) append(out, resourceTemplateItem(y, ctx));
+      return out;
+    }
+    if (n === "enddependentfn") return [0x38];
+  }
+  return resourceDescriptor(x, ctx);
+}
+
+/** ToPLD's fields: their dword, bit, width, and the words a string may be. */
+const PLD: Record<string, [number, number, number, string[]?]> = {
+  pld_revision: [0, 0, 7],
+  pld_ignorecolor: [0, 7, 1],
+  pld_red: [0, 8, 8],
+  pld_green: [0, 16, 8],
+  pld_blue: [0, 24, 8],
+  pld_width: [1, 0, 16],
+  pld_height: [1, 16, 16],
+  pld_uservisible: [2, 0, 1],
+  pld_dock: [2, 1, 1],
+  pld_lid: [2, 2, 1],
+  pld_panel: [
+    2,
+    3,
+    3,
+    ["TOP", "BOTTOM", "LEFT", "RIGHT", "FRONT", "BACK", "UNKNOWN"],
+  ],
+  pld_verticalposition: [2, 6, 2, ["UPPER", "CENTER", "LOWER"]],
+  pld_horizontalposition: [2, 8, 2, ["LEFT", "CENTER", "RIGHT"]],
+  pld_shape: [
+    2,
+    10,
+    4,
+    [
+      "ROUND",
+      "OVAL",
+      "SQUARE",
+      "VERTICALRECTANGLE",
+      "HORIZONTALRECTANGLE",
+      "VERTICALTRAPEZOID",
+      "HORIZONTALTRAPEZOID",
+      "UNKNOWN",
+      "CHAMFERED",
+    ],
+  ],
+  pld_grouporientation: [2, 14, 1],
+  pld_grouptoken: [2, 15, 8],
+  pld_groupposition: [2, 23, 8],
+  pld_bay: [2, 31, 1],
+  pld_ejectable: [3, 0, 1],
+  pld_ejectrequired: [3, 1, 1],
+  pld_cabinetnumber: [3, 2, 8],
+  pld_cardcagenumber: [3, 10, 8],
+  pld_reference: [3, 18, 1],
+  pld_rotation: [3, 19, 4],
+  pld_order: [3, 23, 5],
+  pld_reserved: [0, 0, 32],
+  pld_verticaloffset: [4, 0, 16],
+  pld_horizontaloffset: [4, 16, 16],
+};
+
+/** How iasl folds an operator: its operands, its targets, and the value. */
+const FOLD: Record<
+  string,
+  {
+    operands: number;
+    targets: number;
+    f: (v: U64[], c: Compiler) => U64 | null;
+  }
+> = {
+  add: { operands: 2, targets: 1, f: ([a, b]) => add(a, b) },
+  subtract: { operands: 2, targets: 1, f: ([a, b]) => sub(a, b) },
+  multiply: { operands: 2, targets: 1, f: ([a, b]) => mul(a, b) },
+  divide: {
+    operands: 2,
+    targets: 2,
+    f: ([a, b]) => (isZero(b) ? null : div(a, b)),
+  },
+  mod: {
+    operands: 2,
+    targets: 1,
+    f: ([a, b]) => (isZero(b) ? null : mod(a, b)),
+  },
+  shiftleft: {
+    operands: 2,
+    targets: 1,
+    f: ([a, b]) => (b.hi !== 0 || b.lo >= 64 ? ZERO : shl(a, b.lo)),
+  },
+  shiftright: {
+    operands: 2,
+    targets: 1,
+    f: ([a, b]) => (b.hi !== 0 || b.lo >= 64 ? ZERO : shr(a, b.lo)),
+  },
+  and: { operands: 2, targets: 1, f: ([a, b]) => and(a, b) },
+  or: { operands: 2, targets: 1, f: ([a, b]) => or(a, b) },
+  xor: { operands: 2, targets: 1, f: ([a, b]) => xor(a, b) },
+  nand: { operands: 2, targets: 1, f: ([a, b]) => not(and(a, b)) },
+  nor: { operands: 2, targets: 1, f: ([a, b]) => not(or(a, b)) },
+  not: { operands: 1, targets: 1, f: ([a]) => not(a) },
+  lnot: { operands: 1, targets: 0, f: ([a], c) => bool(isZero(a), c) },
+  land: {
+    operands: 2,
+    targets: 0,
+    f: ([a, b], c) => bool(!isZero(a) && !isZero(b), c),
+  },
+  lor: {
+    operands: 2,
+    targets: 0,
+    f: ([a, b], c) => bool(!isZero(a) || !isZero(b), c),
+  },
+  lequal: {
+    operands: 2,
+    targets: 0,
+    f: ([a, b], c) => bool(cmp(a, b) === 0, c),
+  },
+  lnotequal: {
+    operands: 2,
+    targets: 0,
+    f: ([a, b], c) => bool(cmp(a, b) !== 0, c),
+  },
+  lgreater: {
+    operands: 2,
+    targets: 0,
+    f: ([a, b], c) => bool(cmp(a, b) > 0, c),
+  },
+  lless: { operands: 2, targets: 0, f: ([a, b], c) => bool(cmp(a, b) < 0, c) },
+  lgreaterequal: {
+    operands: 2,
+    targets: 0,
+    f: ([a, b], c) => bool(cmp(a, b) >= 0, c),
+  },
+  llessequal: {
+    operands: 2,
+    targets: 0,
+    f: ([a, b], c) => bool(cmp(a, b) <= 0, c),
+  },
+  findsetleftbit: {
+    operands: 1,
+    targets: 1,
+    f: ([a]) =>
+      u64(
+        a.hi !== 0
+          ? 64 - Math.clz32(a.hi)
+          : a.lo !== 0
+            ? 32 - Math.clz32(a.lo)
+            : 0,
+      ),
+  },
+  findsetrightbit: {
+    operands: 1,
+    targets: 1,
+    f: ([a]) => {
+      if (a.lo !== 0) return u64(32 - Math.clz32(a.lo & -a.lo));
+      if (a.hi !== 0) return u64(64 - Math.clz32(a.hi & -a.hi));
+      return ZERO;
+    },
+  },
+  tointeger: { operands: 1, targets: 1, f: ([a]) => a },
+};
+
+/** A logical result, as the interpreter iasl folds with gives it: Ones or Zero. */
+const bool = (b: boolean, c: Compiler): U64 => (b ? c.ones : ZERO);
+
+function le(v: number, n: number): Bytes {
+  const out: Bytes = [];
+  for (let i = 0; i < n; i++) out.push(Math.floor(v / 2 ** (8 * i)) & 0xff);
+  return out;
+}
+
+/** EISAID ("PNP0C0A"): the compressed ID, as an integer. */
+function eisaId(t: Term): number {
+  if (t.k !== "str") return fail(t.at, "EISAID takes a string");
+  const s = String.fromCharCode(...t.v);
+  if (!/^[A-Z]{3}[0-9A-F]{4}$/.test(s))
+    return fail(t.at, `"${s}" isn't an EISA ID (3 letters, 4 hex digits)`);
+  const c = (i: number) => s.charCodeAt(i) - 0x40;
+  const hex = parseInt(s.slice(3), 16);
+  const id = (c(0) << 26) | (c(1) << 21) | (c(2) << 16) | hex;
+  // Stored big-endian in a little-endian integer.
+  return (
+    (((id >>> 24) & 0xff) |
+      (((id >>> 16) & 0xff) << 8) |
+      (((id >>> 8) & 0xff) << 16) |
+      ((id & 0xff) << 24)) >>>
+    0
+  );
+}
+
+/** ToUUID ("aabbccdd-eeff-gghh-iijj-kkllmmnnoopp"): its 16 bytes, in ACPI's (Microsoft's) order. */
+function uuidBytes(t: Term): Bytes {
+  if (t.k !== "str") return fail(t.at, "ToUUID takes a string");
+  const s = String.fromCharCode(...t.v);
+  if (
+    !/^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$/.test(
+      s,
+    )
+  )
+    return fail(t.at, `"${s}" isn't a UUID`);
+  const h = s.replace(/-/g, "");
+  const byte = (i: number) => parseInt(h.slice(i * 2, i * 2 + 2), 16);
+  const order = [3, 2, 1, 0, 5, 4, 7, 6, 8, 9, 10, 11, 12, 13, 14, 15];
+  return order.map(byte);
+}
+
+/**
+ * Compiles ASL's source (one DefinitionBlock) to its table: header (its
+ * checksum too) and AML. Throws an AslError, with the line and column,
+ * for what isn't ASL or can't be compiled.
+ */
+export function compile(
+  source: string,
+  options: CompileOptions = {},
+): Uint8Array {
+  const terms = new Parser(source).file();
+  if (terms.length !== 1) {
+    return fail(
+      terms[1]?.at ?? { line: 1, column: 1 },
+      "one DefinitionBlock expected",
+    );
+  }
+  return new Compiler(options).definitionBlock(terms[0], options);
+}

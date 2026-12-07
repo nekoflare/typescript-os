@@ -471,6 +471,26 @@ node)`: Intel's DPTF tables (`_TRT`: which devices heat which zones;
   its name, 2 are corrupt, and iasl won't compile 28: terms firmware has
   where ASL can't put them (a Package or a constant alone, padding), a
   name that's a keyword of iasl's.
+- `compile(source, { optimize?, creatorId?, creatorRevision? })`: ASL
+  (1.0's and 2.0's: `Local0 = Arg0 + 1`, `x[i]`, `+=`, ...) to a
+  definition block's bytes, as iasl compiles it. `optimize` (true unless
+  set) is iasl's default but `-on`: integers as `Zero`, `One` and
+  `Ones` where they can be, constant expressions folded, empty
+  reserved fields left out; false is iasl's `-oa`. Names are written as
+  they're written (iasl's name optimization isn't done). Externals go in
+  an `If (Zero)` at the start, a method's only where it's called, with
+  its first call's argument count; `Switch` is iasl's `While`,
+  temporaries and all; resource templates have every macro
+  `disassemble` writes, and their tags (`RES0._MIN`) are offsets where
+  `Create*Field` takes them; `ToPLD`, `ToUUID`, `EISAID` and `Unicode`
+  are there. The creator is `"ACJS"` unless `creatorId` says otherwise.
+  An error is an `AslError`, with the `line` and `column` it was at.
+  What iasl checks besides the syntax (locals used before they're set,
+  operands' types, names that aren't there, which are an External's)
+  isn't, nor is there a preprocessor (`#define`, `#include`, `Include`)
+  or `Printf`. Of every 33rd machine of the corpus from the 5th and the
+  17th, 20 each (554 tables), iasl -d's ASL compiles to iasl's bytes
+  past the Externals for each of the 453 iasl compiles without errors.
 - `walk(node, visit)`: visits a node and everything under it, parents
   first (`visit` returning false skips a node's children).
 - `typeName(type)` and `spaceName(space)`: a type's name (`"Integer"`)

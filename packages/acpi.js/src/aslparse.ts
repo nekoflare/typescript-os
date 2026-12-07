@@ -1,0 +1,559 @@
+// ASL's text as a tree: the lexer and parser of compile(). The tree is
+// generic, as ASL is: a term is a keyword or a name, perhaps with
+// arguments in parentheses and a list in braces, or an ASL 2.0 operator
+// (`a = b + c`, `x[i]`, `n++`) on terms. What a keyword means, and which of
+// its arguments may be left out, is compile()'s to say.
+import { U64 } from "./u64.js";
+
+/** Where something is in the source: its line and column, from 1. */
+export type Pos = { line: number; column: number };
+
+/** An error in ASL: what's wrong, and where. */
+/** The deepest terms may nest (iasl has its parser's stack; real tables nest a few dozen deep). */
+const MAX_DEPTH = 1000;
+
+export class AslError extends Error {
+  constructor(
+    message: string,
+    readonly line: number,
+    readonly column: number,
+  ) {
+    super(`${line}:${column}: ${message}`);
+    this.name = "AslError";
+  }
+}
+
+export const fail = (at: Pos, message: string): never => {
+  throw new AslError(message, at.line, at.column);
+};
+
+/** A term of ASL. */
+export type Term =
+  | { k: "int"; v: U64; at: Pos }
+  | { k: "str"; v: number[]; at: Pos }
+  /** A keyword or a name, as written, without arguments or a list. */
+  | { k: "id"; name: string; at: Pos }
+  /** A keyword or a name, with its arguments (null where one's left out) or its list, or both. */
+  | {
+      k: "call";
+      name: string;
+      args: (Term | null)[] | null;
+      body: (Term | null)[] | null;
+      at: Pos;
+    }
+  /** An ASL 2.0 operator: binary, unary (`!`, `~`), postfix (`++`, `--`), compound assignment. */
+  | { k: "op"; op: string; a: Term; b: Term | null; at: Pos }
+  | { k: "index"; a: Term; i: Term; at: Pos };
+
+type Token =
+  | { t: "int"; v: U64; at: Pos }
+  | { t: "str"; v: number[]; at: Pos }
+  | { t: "id"; v: string; at: Pos }
+  | { t: "punct"; v: string; at: Pos }
+  | { t: "end"; at: Pos };
+
+const PUNCT = [
+  "<<=",
+  ">>=",
+  "==",
+  "!=",
+  "<=",
+  ">=",
+  "&&",
+  "||",
+  "<<",
+  ">>",
+  "++",
+  "--",
+  "+=",
+  "-=",
+  "*=",
+  "/=",
+  "%=",
+  "&=",
+  "|=",
+  "^=",
+  "(",
+  ")",
+  "{",
+  "}",
+  "[",
+  "]",
+  ",",
+  "=",
+  "+",
+  "-",
+  "*",
+  "/",
+  "%",
+  "&",
+  "|",
+  "^",
+  "~",
+  "!",
+  "<",
+  ">",
+];
+
+/** Binary operators' precedences, C's: the higher binds tighter. */
+const BINARY: Record<string, number> = {
+  "||": 2,
+  "&&": 3,
+  "|": 4,
+  "^": 5,
+  "&": 6,
+  "==": 7,
+  "!=": 7,
+  "<": 8,
+  ">": 8,
+  "<=": 8,
+  ">=": 8,
+  "<<": 9,
+  ">>": 9,
+  "+": 10,
+  "-": 10,
+  "*": 11,
+  "/": 11,
+  "%": 11,
+};
+
+const ASSIGN = new Set([
+  "=",
+  "+=",
+  "-=",
+  "*=",
+  "/=",
+  "%=",
+  "<<=",
+  ">>=",
+  "&=",
+  "|=",
+  "^=",
+]);
+
+const isDigit = (c: string): boolean => c >= "0" && c <= "9";
+const isIdStart = (c: string): boolean =>
+  (c >= "A" && c <= "Z") || (c >= "a" && c <= "z") || c === "_";
+const isIdPart = (c: string): boolean => isIdStart(c) || isDigit(c);
+
+/** ASL's integer constant: decimal, hex (0x), or octal (a leading 0). */
+function constant(text: string, at: Pos): U64 {
+  let base = 10;
+  let digits = text;
+  if (/^0[xX]/.test(text)) {
+    base = 16;
+    digits = text.slice(2);
+  } else if (text.length > 1 && text[0] === "0") {
+    base = 8;
+    digits = text.slice(1);
+  }
+  if (digits === "") fail(at, `an integer "${text}"`);
+  // 16 bits a limb, the lowest first.
+  const limbs = [0, 0, 0, 0];
+  for (const c of digits) {
+    const d = parseInt(c, base);
+    if (Number.isNaN(d)) fail(at, `an integer "${text}"`);
+    let carry = d;
+    for (let i = 0; i < 4; i++) {
+      const x = limbs[i] * base + carry;
+      limbs[i] = x & 0xffff;
+      carry = Math.floor(x / 65536);
+    }
+    if (carry !== 0) fail(at, `"${text}" is wider than 64 bits`);
+  }
+  return new U64(
+    (limbs[2] | (limbs[3] << 16)) >>> 0,
+    (limbs[0] | (limbs[1] << 16)) >>> 0,
+  );
+}
+
+class Lexer {
+  private i = 0;
+  private line = 1;
+  private col = 1;
+  constructor(private readonly s: string) {}
+
+  private pos(): Pos {
+    return { line: this.line, column: this.col };
+  }
+
+  private advance(n = 1): void {
+    for (let k = 0; k < n; k++) {
+      if (this.s[this.i] === "\n") {
+        this.line++;
+        this.col = 1;
+      } else {
+        this.col++;
+      }
+      this.i++;
+    }
+  }
+
+  /** Spaces and comments. */
+  private skip(): void {
+    for (;;) {
+      const c = this.s[this.i];
+      if (c === " " || c === "\t" || c === "\r" || c === "\n" || c === "\f") {
+        this.advance();
+      } else if (c === "/" && this.s[this.i + 1] === "/") {
+        while (this.i < this.s.length && this.s[this.i] !== "\n")
+          this.advance();
+      } else if (c === "/" && this.s[this.i + 1] === "*") {
+        const at = this.pos();
+        this.advance(2);
+        while (
+          this.i < this.s.length &&
+          !(this.s[this.i] === "*" && this.s[this.i + 1] === "/")
+        )
+          this.advance();
+        if (this.i >= this.s.length) fail(at, "a comment that doesn't end");
+        this.advance(2);
+      } else {
+        return;
+      }
+    }
+  }
+
+  /** Whether the last token ended a term (a constant, a name, `)` or `]`). */
+  private afterTerm = false;
+
+  private remember(t: Token): Token {
+    this.afterTerm =
+      t.t === "int" ||
+      t.t === "str" ||
+      t.t === "id" ||
+      (t.t === "punct" &&
+        (t.v === ")" || t.v === "]" || t.v === "++" || t.v === "--"));
+    return t;
+  }
+
+  next(): Token {
+    return this.remember(this.token());
+  }
+
+  private token(): Token {
+    this.skip();
+    const at = this.pos();
+    if (this.i >= this.s.length) return { t: "end", at };
+    const c = this.s[this.i];
+    if (isDigit(c)) {
+      let j = this.i;
+      while (j < this.s.length && isIdPart(this.s[j])) j++;
+      const text = this.s.slice(this.i, j);
+      this.advance(j - this.i);
+      return { t: "int", v: constant(text, at), at };
+    }
+    if (c === '"') return this.string(at);
+    // `^` is a name's (`^^FOO`, as flex's longest match has it) where a
+    // name follows it, and alone after a term it's XOr (`a ^ b`).
+    const next = this.s[this.i + 1] ?? "";
+    const parent =
+      c === "^" && (next === "^" || isIdStart(next) || !this.afterTerm);
+    if (isIdStart(c) || c === "\\" || parent)
+      return this.remember(this.name(at));
+    for (const p of PUNCT) {
+      if (this.s.startsWith(p, this.i)) {
+        this.advance(p.length);
+        return { t: "punct", v: p, at };
+      }
+    }
+    return fail(at, `"${c}" isn't ASL`);
+  }
+
+  /** A keyword or a name: a NameString (`\_SB.PCI0`, `^^FOO`, `ABC`). */
+  private name(at: Pos): Token {
+    let j = this.i;
+    if (this.s[j] === "\\") j++;
+    else while (this.s[j] === "^") j++;
+    const segStart = j;
+    for (;;) {
+      if (!isIdStart(this.s[j] ?? "")) break;
+      while (j < this.s.length && isIdPart(this.s[j])) j++;
+      if (this.s[j] === "." && isIdStart(this.s[j + 1] ?? "")) j++;
+      else break;
+    }
+    // A bare `\` is the root; `^` alone is nothing.
+    const text = this.s.slice(this.i, j);
+    this.advance(j - this.i);
+    return { t: "id", v: text, at };
+  }
+
+  /** A string literal: its bytes, escapes done as iasl does them. */
+  private string(at: Pos): Token {
+    this.advance();
+    const out: number[] = [];
+    for (;;) {
+      if (this.i >= this.s.length) fail(at, "a string that doesn't end");
+      const c = this.s[this.i];
+      if (c === '"') {
+        this.advance();
+        return { t: "str", v: out, at };
+      }
+      if (c === "\n") fail(at, "a string that doesn't end on its line");
+      if (c !== "\\") {
+        const code = c.charCodeAt(0);
+        if (code > 0xff)
+          fail(this.pos(), "a character past Latin-1 in a string");
+        out.push(code);
+        this.advance();
+        continue;
+      }
+      this.advance();
+      const e = this.s[this.i];
+      const simple: Record<string, number> = {
+        a: 7,
+        b: 8,
+        f: 12,
+        n: 10,
+        r: 13,
+        t: 9,
+        v: 11,
+        "'": 0x27,
+        '"': 0x22,
+        "\\": 0x5c,
+      };
+      if (simple[e] !== undefined) {
+        out.push(simple[e]);
+        this.advance();
+      } else if (e === "x") {
+        this.advance();
+        let digits = "";
+        while (digits.length < 2 && /[0-9A-Fa-f]/.test(this.s[this.i] ?? "")) {
+          digits += this.s[this.i];
+          this.advance();
+        }
+        const v = parseInt(digits, 16);
+        // As iasl: an escape of NUL (or nothing) is left out.
+        if (digits !== "" && v !== 0) out.push(v);
+      } else if (e >= "0" && e <= "7") {
+        let digits = "";
+        while (digits.length < 3 && /[0-7]/.test(this.s[this.i] ?? "")) {
+          digits += this.s[this.i];
+          this.advance();
+        }
+        const v = parseInt(digits, 8) & 0xff;
+        if (v !== 0) out.push(v);
+      } else {
+        // An unknown escape is the character, as iasl has it.
+        out.push(e.charCodeAt(0));
+        this.advance();
+      }
+    }
+  }
+}
+
+/** Parses ASL into its terms (a file's DefinitionBlocks, usually). */
+export class Parser {
+  private readonly lexer: Lexer;
+  private tok: Token;
+
+  constructor(source: string) {
+    this.lexer = new Lexer(source);
+    this.tok = this.lexer.next();
+  }
+
+  private take(): Token {
+    const t = this.tok;
+    this.tok = this.lexer.next();
+    return t;
+  }
+
+  private isPunct(v: string): boolean {
+    return this.tok.t === "punct" && this.tok.v === v;
+  }
+
+  private expect(v: string): void {
+    if (!this.isPunct(v)) fail(this.tok.at, `"${v}" expected`);
+    this.take();
+  }
+
+  /** Every term to the end. */
+  file(): Term[] {
+    const out: Term[] = [];
+    while (this.tok.t !== "end") {
+      if (this.isPunct(",")) {
+        this.take();
+        continue;
+      }
+      out.push(this.expr(0));
+    }
+    return out;
+  }
+
+  /**
+   * A list in braces: its terms, with or without commas between them (a
+   * term list hasn't any, an initializer list has). An empty place between
+   * commas (a reserved field's name) is null.
+   */
+  private list(): (Term | null)[] {
+    this.expect("{");
+    const out: (Term | null)[] = [];
+    let afterComma = true;
+    while (!this.isPunct("}")) {
+      if (this.tok.t === "end") fail(this.tok.at, '"}" expected');
+      if (this.isPunct(",")) {
+        if (afterComma) out.push(null);
+        this.take();
+        afterComma = true;
+        continue;
+      }
+      out.push(this.expr(0));
+      afterComma = false;
+    }
+    this.take();
+    return out;
+  }
+
+  /** Arguments in parentheses; a place left empty is null. `()` is none. */
+  private args(): (Term | null)[] {
+    this.expect("(");
+    const out: (Term | null)[] = [];
+    if (this.isPunct(")")) {
+      this.take();
+      return out;
+    }
+    for (;;) {
+      if (this.isPunct(",") || this.isPunct(")")) out.push(null);
+      else out.push(this.expr(0));
+      if (this.isPunct(")")) {
+        this.take();
+        return out;
+      }
+      this.expect(",");
+    }
+  }
+
+  /** An expression: terms and ASL 2.0's operators, at least `min`'s precedence. */
+  private expr(min: number): Term {
+    this.nest(1);
+    try {
+      return this.binary(min);
+    } finally {
+      this.depth--;
+    }
+  }
+
+  /**
+   * How deep terms are: more than MAX_DEPTH is an error, not a stack that
+   * overflows here or in the compiler. Operators in a row count, as their
+   * tree is as deep as they're many.
+   */
+  private depth = 0;
+
+  private nest(n: number): void {
+    this.depth += n;
+    if (this.depth > MAX_DEPTH) fail(this.tok.at, "terms nested too deeply");
+  }
+
+  private binary(min: number): Term {
+    const depth = this.depth;
+    try {
+      return this.binaryChain(min);
+    } finally {
+      this.depth = depth;
+    }
+  }
+
+  private binaryChain(min: number): Term {
+    let left = this.unary();
+    for (;;) {
+      this.nest(1);
+      if (this.tok.t !== "punct") return left;
+      const op = this.tok.v;
+      if (ASSIGN.has(op)) {
+        // Right-associative, and lowest.
+        if (min > 1) return left;
+        const at = this.tok.at;
+        this.take();
+        const right = this.expr(1);
+        // `!x = y` is `!(x = y)`, as iasl's grammar (and disassembler) has
+        // it; `~x |= y` is `(~x) |= y`, as a compound assignment's left side.
+        if (
+          op === "=" &&
+          left.k === "op" &&
+          (left.op === "!" || left.op === "~") &&
+          left.b === null
+        ) {
+          left = { ...left, a: { k: "op", op, a: left.a, b: right, at } };
+        } else {
+          left = { k: "op", op, a: left, b: right, at };
+        }
+        continue;
+      }
+      const p = BINARY[op];
+      if (p === undefined || p < min) return left;
+      const at = this.tok.at;
+      this.take();
+      const right = this.expr(p + 1);
+      left = { k: "op", op, a: left, b: right, at };
+    }
+  }
+
+  private unary(): Term {
+    if (this.isPunct("!") || this.isPunct("~")) {
+      const t = this.take() as { v: string; at: Pos };
+      this.nest(1);
+      try {
+        return { k: "op", op: t.v, a: this.unary(), b: null, at: t.at };
+      } finally {
+        this.depth--;
+      }
+    }
+    return this.postfix(this.primary());
+  }
+
+  private postfix(t: Term): Term {
+    const depth = this.depth;
+    try {
+      return this.postfixChain(t);
+    } finally {
+      this.depth = depth;
+    }
+  }
+
+  private postfixChain(t: Term): Term {
+    for (;;) {
+      if (this.isPunct("[")) {
+        this.nest(1);
+        const at = this.tok.at;
+        this.take();
+        const i = this.expr(0);
+        this.expect("]");
+        t = { k: "index", a: t, i, at };
+      } else if (this.isPunct("++") || this.isPunct("--")) {
+        const tok = this.take() as { v: string; at: Pos };
+        t = { k: "op", op: tok.v, a: t, b: null, at: tok.at };
+      } else {
+        return t;
+      }
+    }
+  }
+
+  private primary(): Term {
+    const t = this.tok;
+    if (t.t === "int") {
+      this.take();
+      return { k: "int", v: t.v, at: t.at };
+    }
+    if (t.t === "str") {
+      this.take();
+      return { k: "str", v: t.v, at: t.at };
+    }
+    if (t.t === "punct" && t.v === "(") {
+      this.take();
+      const e = this.expr(0);
+      this.expect(")");
+      return e;
+    }
+    if (t.t === "id") {
+      this.take();
+      const args = this.isPunct("(") ? this.args() : null;
+      const body = this.isPunct("{") ? this.list() : null;
+      if (args === null && body === null)
+        return { k: "id", name: t.v, at: t.at };
+      return { k: "call", name: t.v, args, body, at: t.at };
+    }
+    if (t.t === "end") return fail(t.at, "the source ends too soon");
+    return fail(t.at, `"${t.v}" isn't where a term can be`);
+  }
+}
