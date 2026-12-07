@@ -231,6 +231,15 @@ const CREATE_FIELD: Record<string, number> = {
   createqwordfield: 0x8f,
 };
 
+/** The width of the field each Create*Field makes, in bits. */
+const CREATE_FIELD_BITS: Record<string, number> = {
+  createbitfield: 1,
+  createbytefield: 8,
+  createwordfield: 16,
+  createdwordfield: 32,
+  createqwordfield: 64,
+};
+
 /** ASL 2.0's operators, as the ASL 1.0 operators they are. */
 const OPERATORS: Record<string, string> = {
   "+": "Add",
@@ -1140,6 +1149,24 @@ class Compiler {
   }
 
   /** A Create*Field's index: a resource tag is its offset, in bits for CreateBitField and CreateField. */
+  /**
+   * iasl's warning of a resource descriptor's tag used as the offset of a
+   * field of another size (XfNamespaceLocateBegin): a Create*Field's, or
+   * Index's, whose element is a byte. Gives nothing to compile.
+   */
+  private tagSizeWarning(t: Term | null, fieldBits: number): Bytes {
+    if (t === null || t.k !== "id" || fieldBits === 0) return [];
+    const tag = this.tag(t.name, t.at);
+    if (tag === null || tag.bits === fieldBits) return [];
+    const bits = (n: number) => `${n} bit${n > 1 ? "s" : ""}`;
+    this.warning(
+      t.at,
+      tag.bits < fieldBits ? 3129 : 3128,
+      `ResourceTag ${tag.bits < fieldBits ? "smaller" : "larger"} than Field (Size mismatch, Tag: ${bits(tag.bits)}, Field: ${bits(fieldBits)})`,
+    );
+    return [];
+  }
+
   private indexArg(t: Term, bits: boolean): Bytes {
     if (t.k === "id") {
       const tag = this.tag(t.name, t.at);
@@ -1706,6 +1733,10 @@ class Compiler {
           ...this.termArg(need(0, "a source")),
           ...this.indexArg(need(1, "a bit index"), true),
           ...this.termArg(need(2, "a width")),
+          ...this.tagSizeWarning(
+            a[1] ?? null,
+            a[2]?.k === "int" && a[2].v.hi === 0 ? a[2].v.lo : 0,
+          ),
           ...defName(3),
         ];
       case "external": {
@@ -1787,6 +1818,7 @@ class Compiler {
         CREATE_FIELD[n],
         ...this.termArg(need(0, "a source")),
         ...this.indexArg(need(1, "an index"), n === "createbitfield"),
+        ...this.tagSizeWarning(a[1] ?? null, CREATE_FIELD_BITS[n]),
         ...defName(2),
       ];
       if (this.check) this.typecheck(t, n);
@@ -3084,6 +3116,7 @@ class Compiler {
         ...this.termArg(need(0)),
         ...this.target(opt(1)),
       ];
+    if (n === "index") this.tagSizeWarning(opt(1), 8);
     if (BINARY_TARGET[n] !== undefined)
       return [
         ...BINARY_TARGET[n],

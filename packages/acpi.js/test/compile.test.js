@@ -1557,3 +1557,26 @@ Device (C) { If (One) { Name (_ADR, 0) } Method (_PS3) {} }
     "4 warning 3141 Missing dependency (_PS3 requires _PS0 in same scope)",
   ]);
 });
+
+test("compile warns of resource tags used as fields of another size", () => {
+  const out = [];
+  compile(
+    `DefinitionBlock ("", "SSDT", 2, "O", "T", 1) {
+Device (DV) {
+  Name (_HID, "PNP0C09")
+  Name (RT, ResourceTemplate () { IO (Decode16, 0x60, 0x60, 1, 1, IOT0) })
+  Method (M) {
+    CreateWordField (RT, ^IOT0._MIN, A)
+    CreateByteField (RT, ^IOT0._MIN, B)
+    CreateDWordField (RT, ^IOT0._MAX, C)
+    Return (A + B + C)
+  }
+}
+}`,
+    { warn: (w) => out.push(`${w.line} ${w.id} ${w.reason}`) },
+  );
+  assert.deepEqual(out, [
+    "7 3128 ResourceTag larger than Field (Size mismatch, Tag: 16 bits, Field: 8 bits)",
+    "8 3129 ResourceTag smaller than Field (Size mismatch, Tag: 16 bits, Field: 32 bits)",
+  ]);
+});
