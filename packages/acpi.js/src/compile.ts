@@ -54,6 +54,12 @@ export { AslError };
 export type CompileOptions = {
   /** Fold constant expressions, and write 0, 1 and Ones as Zero, One and Ones, as iasl does unless told not to (-of, -oi). Default true. */
   optimize?: boolean;
+  /**
+   * Shorten names in a DSDT as iasl does (`\_SB.PCI0.DEV0` to `DEV0` or
+   * `^DEV0` where that finds the same object); false is iasl's -on.
+   * Default: `optimize`.
+   */
+  optimizeNames?: boolean;
   /** The table's compiler ID: 4 characters. Default "ACJS". */
   creatorId?: string;
   /** The table's compiler revision. Default 1. */
@@ -299,6 +305,16 @@ function parsePath(text: string, at: Pos): Path {
   return p;
 }
 
+/** How long a name's AML is, without the NUL of a name of no segments: what iasl compares (strlen). */
+function internalLength(p: Path): number {
+  const n = p.segs.length;
+  return (
+    (p.root ? 1 : 0) +
+    p.up +
+    (n === 0 ? 0 : n === 1 ? 4 : n === 2 ? 9 : 2 + 4 * n)
+  );
+}
+
 function pathBytes(p: Path): Bytes {
   const out: Bytes = [];
   if (p.root) out.push(0x5c);
@@ -430,7 +446,10 @@ class Compiler {
     return this.ns.get(this.key(this.absolute(p))) ?? null;
   }
 
-  /** A name's bytes; a call of a method with `args` arguments if args isn't null (for Externals). */
+  /**
+   * A reference's bytes; a call of a method with `args` arguments if args
+   * isn't null (for Externals). Shortened as iasl does, when optimizing.
+   */
   name(text: string, at: Pos, args: number | null = null): Bytes {
     const p = parsePath(text, at);
     if (args !== null) {
@@ -438,7 +457,122 @@ class Compiler {
       if (e !== null && e.external !== null && e.method && e.external.args < 0)
         e.external.args = args;
     }
+    if (this.optimizeNames && !this.inCondRefOf) {
+      const target = this.lookup(p, this.scope, true);
+      if (target !== null) return pathBytes(this.shortReference(p, target));
+    }
     return pathBytes(p);
+  }
+
+  /** A declaration's name (`scope` is Scope's own): shortened as iasl does, when optimizing. */
+  private declName(text: string, at: Pos, scope = false): Bytes {
+    const p = parsePath(text, at);
+    if (this.optimizeNames && p.root && this.scope.length === 0) {
+      // At the root, the root prefix goes (OptOptimizeNameDeclaration).
+      const relative: Path = { root: false, up: 0, segs: p.segs };
+      if (
+        internalLength(p) > 4 &&
+        this.lookup(relative, [], false) === this.key(p.segs)
+      )
+        return pathBytes(relative);
+    }
+    if (this.optimizeNames) {
+      const short = this.shortest(p, this.absolute(p), true, scope);
+      if (short !== null) return pathBytes(short);
+    }
+    return pathBytes(p);
+  }
+
+  // iasl's name optimization (aslopt.c), on the table's namespace.
+
+  /** Every node of the table's namespace: what it declares, what's above that, and the root's own. */
+  private nodes: Set<string> | null = null;
+  /** Whether a reference is CondRefOf's, which iasl doesn't shorten. */
+  private inCondRefOf = false;
+  private optimizeNames = false;
+
+  private nodeSet(): Set<string> {
+    if (this.nodes !== null) return this.nodes;
+    const nodes = new Set<string>(["\\"]);
+    for (const n of [
+      "_GPE",
+      "_PR_",
+      "_SB_",
+      "_SI_",
+      "_TZ_",
+      "_GL_",
+      "_OS_",
+      "_OSI",
+      "_REV",
+    ])
+      nodes.add("\\" + n);
+    for (const k of this.ns.keys()) {
+      const segs = k.slice(1).split(".");
+      for (let i = 1; i <= segs.length; i++)
+        nodes.add(this.key(segs.slice(0, i)));
+    }
+    this.nodes = nodes;
+    return nodes;
+  }
+
+  /** The node a name finds from `scope` (AcpiNsLookup): searching toward the root if it's one NameSeg and `search` says. */
+  private lookup(p: Path, scope: string[], search: boolean): string | null {
+    const nodes = this.nodeSet();
+    if (search && !p.root && p.up === 0 && p.segs.length === 1) {
+      for (let i = scope.length; i >= 0; i--) {
+        const k = this.key(scope.slice(0, i).concat(p.segs));
+        if (nodes.has(k)) return k;
+      }
+      return null;
+    }
+    if (!p.root && p.up > scope.length) return null;
+    const segs = p.root
+      ? p.segs
+      : scope.slice(0, scope.length - p.up).concat(p.segs);
+    const k = this.key(segs);
+    return nodes.has(k) ? k : null;
+  }
+
+  /** A reference, shortened: its last NameSeg if a search finds the same node from here, else with carets (OptSearchToRoot, OptBuildShortestPath). */
+  private shortReference(p: Path, target: string): Path {
+    if (internalLength(p) <= 4) return p;
+    const segs = target === "\\" ? [] : target.slice(1).split(".");
+    if (segs.length > 0) {
+      const last: Path = { root: false, up: 0, segs: [segs[segs.length - 1]] };
+      if (this.lookup(last, this.scope, true) === target) return last;
+    }
+    return this.shortest(p, segs, false, false) ?? p;
+  }
+
+  /** OptBuildShortestPath: the target from the current scope with carets, if it's shorter and finds the target. */
+  private shortest(
+    p: Path,
+    target: string[],
+    declaration: boolean,
+    scopeOp: boolean,
+  ): Path | null {
+    if (internalLength(p) <= 4) return null;
+    const current = this.scope;
+    const max = Math.min(current.length, target.length);
+    let common = 0;
+    while (common < max && current[common] === target[common]) common++;
+    if (common === 0) return null;
+    let subPath = false;
+    if (common === max) {
+      if (current.length === target.length) return null;
+      subPath = true;
+    }
+    let up = current.length - common;
+    let from = common;
+    if (declaration && subPath && current.length > target.length) {
+      from--;
+      if (scopeOp) up++;
+    }
+    const short: Path = { root: false, up, segs: target.slice(from) };
+    if (internalLength(short) >= internalLength(p)) return null;
+    const key = this.key(target);
+    if (this.lookup(short, current, false) !== key) return null;
+    return short;
   }
 
   // The first pass: what the table declares and defines, by path.
@@ -658,6 +792,11 @@ class Compiler {
     text(a[0], "the AML file name", 1 << 16);
     const signature = text(a[1], "the signature", 4);
     if (signature.length !== 4) fail(a[1]!.at, "the signature is 4 characters");
+    // Only a DSDT is known to be loaded at the root: iasl shortens names in
+    // it alone (TrDoDefinitionBlock).
+    this.optimizeNames =
+      (options.optimizeNames ?? this.optimize) &&
+      String.fromCharCode(...signature) === "DSDT";
     this.revision = this.number(a[2] ?? null, "the revision", 0xff);
     const oemId = text(a[3], "the OEM ID", 6);
     const tableId = text(a[4], "the OEM table ID", 8);
@@ -791,7 +930,7 @@ class Compiler {
     const defName = (i: number): Bytes => {
       const x = need(i, "a name");
       if (x.k !== "id") return fail(x.at, "a name expected");
-      return this.name(x.name, x.at);
+      return this.declName(x.name, x.at, n === "scope");
     };
     const inScope = (i: number, f: () => Bytes): Bytes => {
       const x = need(i, "a name");
@@ -997,7 +1136,7 @@ class Compiler {
     const flags = args | (serialized ? 8 : 0) | (sync << 4);
     return [
       0x14,
-      ...pkg([...this.name(x.name, x.at), flags, ...names, ...body], t.at),
+      ...pkg([...this.declName(x.name, x.at), flags, ...names, ...body], t.at),
     ];
   }
 
@@ -1248,6 +1387,17 @@ class Compiler {
   /** A Name's value: a DataRefObject (folded, if optimizing). */
   private data(t: Term): Bytes {
     return this.termArg(t);
+  }
+
+  /** CondRefOf's name, which iasl doesn't shorten. */
+  private condRefOfName(t: Term): Bytes {
+    const saved = this.inCondRefOf;
+    this.inCondRefOf = t.k === "id";
+    try {
+      return this.superName(t);
+    } finally {
+      this.inCondRefOf = saved;
+    }
   }
 
   /** A Package's or VarPackage's element: a name is a reference to it, not a call. */
@@ -1536,7 +1686,12 @@ class Compiler {
       case "refof":
         return [0x71, ...this.superName(need(0))];
       case "condrefof":
-        return [0x5b, 0x12, ...this.superName(need(0)), ...this.target(opt(1))];
+        return [
+          0x5b,
+          0x12,
+          ...this.condRefOfName(need(0)),
+          ...this.target(opt(1)),
+        ];
       case "derefof":
         return [0x83, ...this.termArg(need(0))];
       case "increment":

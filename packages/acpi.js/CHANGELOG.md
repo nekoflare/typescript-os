@@ -128,7 +128,8 @@
   ClockInput and CSI-2 descriptors included).
 - `compile`: ASL (1.0's and 2.0's) to AML, as iasl compiles it, with
   resource templates, their tags, `Switch`, `ToPLD`, `Printf`, Externals
-  and a preprocessor (`#define`, `#if`, `#include`, `Include`).
+  a preprocessor (`#define`, `#if`, `#include`, `Include`), and iasl's
+  optimizations, a DSDT's names shortened too.
 - `jit`: compiles the methods that are run most to JavaScript (off
   unless set).
 
