@@ -1580,3 +1580,28 @@ Device (DV) {
     "8 3129 ResourceTag smaller than Field (Size mismatch, Tag: 16 bits, Field: 32 bits)",
   ]);
 });
+
+test("compile warns of Externals of other types and stores to themselves", () => {
+  const out = [];
+  compile(
+    `DefinitionBlock ("", "SSDT", 2, "O", "T", 1) {
+External (E1, IntObj)
+External (E1, StrObj)
+External (N1, IntObj)
+Name (N1, "abc")
+External (D1, DeviceObj)
+Method (D1) { N1 = N1 }
+OperationRegion (R, SystemIO, 0, 1)
+External (F1, IntObj)
+Field (R, ByteAcc, NoLock, Preserve) { F1, 8 }
+}`,
+    { warn: (w) => out.push(`${w.line} ${w.id} ${w.reason}`) },
+  );
+  // A field isn't compared with an External before it.
+  assert.deepEqual(out, [
+    "3 3178 Type mismatch between multiple external declarations detected",
+    "4 3176 Type mismatch between external declaration and actual object declaration detected",
+    "6 3176 Type mismatch between external declaration and actual object declaration detected",
+    "7 3023 Duplicate value in list (Source is the same as Target)",
+  ]);
+});

@@ -571,7 +571,9 @@ false` its `-on`. Externals go in
   and 2141 for an `_SRS` without a `_DIS`), a `_PS0` without
   `_PS1`-`_PS3` beside it or the other way round (3141), a resource
   descriptor's tag that's the offset of a field larger or smaller than
-  it (3128, 3129), a `Processor` (3168), a static `OperationRegion` in a
+  it (3128, 3129), an `External` of another type than the object's
+  (3176) or another `External`'s (3178), a `Store` of an object to
+  itself (3023), a `Processor` (3168), a static `OperationRegion` in a
   method (3175), an `Acquire`'s or a `Wait`'s result unused (3130), a
   `_REG` without a region (3079), a statement after a `Return` (3134),
   an unknown reserved name (3133) or the compiler's (2011), a reserved

@@ -417,6 +417,8 @@ type Entry = {
   noValue?: boolean;
   /** Where the table declares it. */
   at?: Pos;
+  /** Its ACPICA type as iasl's load gives it (an Alias's is its own, a field's a field unit's). */
+  etype?: number;
   /** Whether a name in the table refers to it (iasl's ANOBJ_IS_REFERENCED). */
   referenced?: boolean;
   /** Whether it returns a value on some paths and none on others (iasl's OP_METHOD_SOME_NO_RETVAL). */
@@ -893,6 +895,7 @@ class Compiler {
       method = false,
       type?: string,
       btype?: number,
+      etype?: number,
     ): string[] | null => {
       if (x === null || x.k !== "id") return null;
       const p = parsePath(x.name, x.at);
@@ -914,10 +917,25 @@ class Compiler {
           defined: true,
           btype,
           at: x.at,
+          etype: etype ?? DECLARED_ETYPES[type ?? ""],
         });
       else if (old.external === null && this.check)
         fail(x.at, `Name already exists in scope (${shownPath(k)})`);
       else if (old.external !== null && old.defined !== true) {
+        // iasl's LdAnalyzeExternals, but for fields, which it doesn't
+        // compare with an External before them.
+        const actual = etype ?? DECLARED_ETYPES[type ?? ""];
+        if (
+          actual !== undefined &&
+          type !== "RegionField" &&
+          !externalTypeMatches(old.external.type, actual)
+        )
+          this.warning(
+            old.external.at,
+            3176,
+            "Type mismatch between external declaration and actual object declaration detected",
+          );
+        old.etype = actual;
         // The definition's type is what it is, whatever the External said.
         old.type = type;
         old.btype = btype;
@@ -976,6 +994,7 @@ class Compiler {
           false,
           pkg ? "Package" : "Data",
           etypeBtype(nameEtype(v === null ? 0 : this.valueBtype(v))),
+          nameEtype(v === null ? 0 : this.valueBtype(v)),
         );
         // A Processor's _UID is an Integer (LdCheckSpecialNames).
         if (
@@ -1024,7 +1043,21 @@ class Compiler {
         const path = this.absolute(parsePath(x.name, x.at));
         this.checkRootOnly(path, x);
         const k = this.key(path);
-        if (this.ns.has(k)) {
+        const old = this.ns.get(k);
+        if (old !== undefined) {
+          // iasl's LdAnalyzeExternals: against another External, or what
+          // the table declares (a field as a FieldUnit).
+          const ext = typeIndex < 0 ? 0 : typeIndex;
+          const first = old.external !== null && old.defined !== true;
+          const actual = first ? old.external!.type : old.etype;
+          if (actual !== undefined && !externalTypeMatches(ext, actual))
+            this.warning(
+              x.at,
+              first ? 3178 : 3176,
+              first
+                ? "Type mismatch between multiple external declarations detected"
+                : "Type mismatch between external declaration and actual object declaration detected",
+            );
           // A duplicate: the first stays (iasl's ExDoExternal).
           return;
         }
@@ -2603,7 +2636,14 @@ class Compiler {
     const tn = node(target);
     if (sn === null || tn === null) return;
     // The same object both: a warning of iasl's.
-    if (sn !== undefined && sn === tn) return;
+    if (sn !== undefined && sn === tn) {
+      this.warning(
+        target.at,
+        3023,
+        "Duplicate value in list (Source is the same as Target)",
+      );
+      return;
+    }
     const sb = this.operandBtype(source) ?? 0xfffffffe;
     const tb = this.operandBtype(target) ?? 0xfffffffe;
     if ((sb & BTYPE_PACKAGE) !== 0) {
@@ -3700,6 +3740,26 @@ const DECLARED_TYPES: Record<string, string> = {
   operationregion: "Region",
   datatableregion: "Region",
 };
+
+/** The ACPICA types iasl's load gives declarations, by our names of them (a field's is local, and compares as a FieldUnit's; an Alias's is local, and compares with nothing). */
+const DECLARED_ETYPES: Record<string, number> = {
+  Device: 6,
+  Event: 7,
+  Method: 8,
+  Mutex: 9,
+  Region: 10,
+  Power: 11,
+  Processor: 12,
+  Thermal: 13,
+  BufferField: 14,
+  RegionField: 5,
+  Alias: 0x15,
+};
+
+/** iasl's LdMatchExternType, of an External's type and another's, neither Any. */
+function externalTypeMatches(external: number, actual: number): boolean {
+  return external === 0 || actual === 0 || external === actual;
+}
 
 /** ACPICA's names of External's ObjectTypes, by their number. */
 const EXTERNAL_TYPES = [
