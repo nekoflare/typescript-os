@@ -614,18 +614,18 @@ false` its `-on`. Externals go in
   error, as iasl does, and reports the first by line), for the RSDP, the
   FACS, S3PT and these: AGDI, APIC, APMT, ASF!, ASPT, BDAT, BERT, BGRT,
   BOOT, CCEL, CEDT, CPEP, CSRT, DBG2, DBGP, DMAR, DRTM, ECDT, EINJ,
-  ERDT, ERST, FACP, FPDT, GTDT, HEST, HMAT, HPET, IOVT, IVRS, LPIT,
-  MCFG, MCHI, MPAM, MPST, MRRM, MSCT, MSDM, NFIT, PCCT, PDTT, PHAT,
-  PMTT, PPTT, PRMT, RAS2, RASF, RGRT, RHCT, RSDT, SBST, SDEI, SDEV,
-  SLIC, SLIT, SPCR, SPMI, SRAT, STAO, SVKL, SWFT, TCPA, TDEL, TPM2,
-  UEFI, VIOT, WAET, WDAT, WDDT, WDRT, WPBT, WSMT, XENV and XSDT. Of the
-  corpus's 7,033 distinct tables other than DSDTs and SSDTs (every kind
-  of which is one of those, or one iasl compiles as generic fields), the
-  6,593 that iasl -d's source compiles to compile to iasl's bytes, and
-  the 425 it refuses are refused with iasl's first error. What a data
-  table's compilation allocates is limited to 256 MiB: past that it
-  fails as iasl does where its allocator gives out ("Memory allocation
-  failure").
+  ERDT, ERST, FACP, FPDT, GTDT, HEST, HMAT, HPET, IORT, IOVT, IVRS,
+  LPIT, MCFG, MCHI, MPAM, MPST, MRRM, MSCT, MSDM, NFIT, PCCT, PDTT,
+  PHAT, PMTT, PPTT, PRMT, RAS2, RASF, RGRT, RHCT, RSDT, SBST, SDEI,
+  SDEV, SLIC, SLIT, SPCR, SPMI, SRAT, STAO, SVKL, SWFT, TCPA, TDEL,
+  TPM2, UEFI, VIOT, WAET, WDAT, WDDT, WDRT, WPBT, WSMT, XENV and XSDT.
+  Of the corpus's 7,033 distinct tables other than DSDTs and SSDTs
+  (every kind of which is one of those, or one iasl compiles as generic
+  fields), the 6,593 that iasl -d's source compiles to compile to iasl's
+  bytes, and the 425 it refuses are refused with iasl's first error.
+  What a data table's compilation allocates is limited to 256 MiB: past
+  that it fails as iasl does where its allocator gives out ("Memory
+  allocation failure").
 - `walk(node, visit)`: visits a node and everything under it, parents
   first (`visit` returning false skips a node's children).
 - `typeName(type)` and `spaceName(space)`: a type's name (`"Integer"`)

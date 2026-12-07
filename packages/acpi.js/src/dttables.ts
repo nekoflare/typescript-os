@@ -1238,6 +1238,118 @@ Object.assign(HANDLERS, {
       c.pop();
     }
   },
+
+  Iort(c, l) {
+    const root = c.peek();
+    const body = c.add(l, INFO.Iort);
+    const revision = root.buf[8];
+    if (revision === 1 || revision === 2 || revision === 4) {
+      c.error(Msg.UNSUPPORTED, null, "IORT table revision");
+      throw new Failed(Status.ERROR);
+    }
+    if (body === null) return;
+    // NodeCount and NodeOffset, the table's first fields after its header.
+    const count = IORT_NODE_COUNT - ACPI_HEADER;
+    const offset = IORT_NODE_OFFSET - ACPI_HEADER;
+    c.write(body, offset, 4, IORT_TABLE);
+    // The padding before the nodes: its own fields, or generic ones up to the first node's.
+    const pad = c.need(l, INFO.IortPad);
+    let padding: number;
+    if (pad !== null) {
+      c.insert(root, pad);
+      padding = pad.length;
+    } else padding = c.generic(l, INFO.IortHdr[0][2]);
+    c.write(body, offset, 4, c.read(body, offset, 4) + padding);
+    let nodes = 0;
+    while (l.f !== null) {
+      const start = l.f;
+      const node = c.need(l, revision === 0 ? INFO.IortHdr : INFO.IortHdr3);
+      if (node === null) return;
+      c.insert(root, node);
+      let length = IORT_NODE_DATA;
+      c.push(node);
+      // What's compiled into the node, counted into its length.
+      const add = (info: readonly Info[]) => {
+        const sub = c.need(l, info);
+        if (sub !== null) {
+          c.insert(node, sub);
+          length += sub.length;
+        }
+        return sub;
+      };
+      // As many of `info`'s as there are, up to one that isn't.
+      const list = (info: readonly Info[], size?: number) => {
+        let n = 0;
+        while (l.f !== null) {
+          const sub = c.need(l, info);
+          if (sub === null) break;
+          c.insert(node, sub);
+          length += size ?? sub.length;
+          n++;
+        }
+        return n;
+      };
+      switch (node.buf[0]) {
+        case IORT_ITS_GROUP: {
+          const group = add(INFO.Iort0);
+          const n = list(INFO.Iort0a);
+          if (group !== null) c.write(group, 0, 4, n);
+          break;
+        }
+        case IORT_NAMED_COMPONENT: {
+          add(INFO.Iort1);
+          // Padding up to the ID mappings: its own fields, or zeros up to where they're said to be.
+          if (add(INFO.Iort1a) === null) {
+            const mappings = c.read(node, IORT_MAPPING_OFFSET, 4);
+            if (length > mappings) throw new Failed(Status.ERROR);
+            if (length < mappings) {
+              c.insert(node, c.alloc(mappings - length));
+              length = mappings;
+            }
+          }
+          break;
+        }
+        case IORT_PCI_ROOT_COMPLEX:
+          add(INFO.Iort2);
+          break;
+        case IORT_SMMU: {
+          const smmu = add(INFO.Iort3);
+          const set = (at: number, v: number) => {
+            if (smmu !== null) c.write(smmu, at, 4, v);
+          };
+          set(IORT_SMMU_GLOBAL_OFFSET, length);
+          add(INFO.Iort3a);
+          set(IORT_SMMU_CONTEXT_OFFSET, length);
+          set(IORT_SMMU_CONTEXT_COUNT, list(INFO.Iort3b));
+          set(IORT_SMMU_PMU_OFFSET, length);
+          set(IORT_SMMU_PMU_COUNT, list(INFO.Iort3c));
+          break;
+        }
+        case IORT_SMMU_V3:
+          add(INFO.Iort4);
+          break;
+        case IORT_PMCG:
+          add(INFO.Iort5);
+          break;
+        case IORT_RMR: {
+          const rmr = add(INFO.Iort6);
+          if (rmr !== null) c.write(rmr, IORT_RMR_OFFSET, 4, length);
+          const n = list(INFO.Iort6a, IORT_RMR_DESC);
+          if (rmr !== null) c.write(rmr, IORT_RMR_COUNT, 4, n);
+          break;
+        }
+        default:
+          c.fatal(Msg.UNKNOWN_SUBTABLE, start, "IORT");
+      }
+      c.write(node, IORT_MAPPING_OFFSET, 4, length);
+      const mappings = list(INFO.IortMap, IORT_ID_MAPPING);
+      c.write(node, IORT_MAPPING_COUNT, 4, mappings);
+      if (mappings === 0) c.write(node, IORT_MAPPING_OFFSET, 4, 0);
+      c.pop();
+      nodes++;
+    }
+    c.write(body, count, 4, nodes);
+  },
 } satisfies Record<string, Handler>);
 
 /** A number as sscanf's %X reads it: hex digits after blanks and an optional 0x; 0 if there are none. */
@@ -1306,6 +1418,32 @@ const CEDT_CXIMS = 2;
 const CEDT_INTERLEAVE_WAYS = 24;
 const CEDT_NR_XORMAPS = 7;
 const APMT_NODE = 56;
+/** ACPI_TABLE_IORT's NodeCount and NodeOffset, and its size. */
+const IORT_NODE_COUNT = 36;
+const IORT_NODE_OFFSET = 40;
+const IORT_TABLE = 48;
+/** Where ACPI_IORT_NODE's MappingCount, MappingOffset and NodeData are. */
+const IORT_MAPPING_COUNT = 8;
+const IORT_MAPPING_OFFSET = 12;
+const IORT_NODE_DATA = 16;
+const IORT_ITS_GROUP = 0;
+const IORT_NAMED_COMPONENT = 1;
+const IORT_PCI_ROOT_COMPLEX = 2;
+const IORT_SMMU = 3;
+const IORT_SMMU_V3 = 4;
+const IORT_PMCG = 5;
+const IORT_RMR = 6;
+/** ACPI_IORT_SMMU's interrupts' offsets and counts. */
+const IORT_SMMU_GLOBAL_OFFSET = 24;
+const IORT_SMMU_CONTEXT_COUNT = 28;
+const IORT_SMMU_CONTEXT_OFFSET = 32;
+const IORT_SMMU_PMU_COUNT = 36;
+const IORT_SMMU_PMU_OFFSET = 40;
+/** ACPI_IORT_RMR's RmrCount and RmrOffset. */
+const IORT_RMR_COUNT = 4;
+const IORT_RMR_OFFSET = 8;
+const IORT_RMR_DESC = 20;
+const IORT_ID_MAPPING = 20;
 const ERDT_RMDD = 0;
 const ERDT_CACD = 1;
 const ERDT_DACD = 2;

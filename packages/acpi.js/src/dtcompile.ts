@@ -104,6 +104,7 @@ export const enum Msg {
   INVALID_TYPE = 6058,
   COMPILER_INTERNAL = 6010,
   MEMORY_ALLOCATION = 6069,
+  UNSUPPORTED = 6135,
   INVALID_UUID = 6059,
   STRING_LENGTH = 6123,
   SYNTAX = 6126,
@@ -138,6 +139,7 @@ const MESSAGES: Record<number, string> = {
   [Msg.SYNTAX]: "",
   [Msg.COMPILER_INTERNAL]: "Internal compiler error",
   [Msg.MEMORY_ALLOCATION]: "Memory allocation failure",
+  [Msg.UNSUPPORTED]: "Unsupported feature",
   [Msg.INVALID_UUID]:
     'UUID string must be of the form "aabbccdd-eeff-gghh-iijj-kkllmmnnoopp"',
 };
