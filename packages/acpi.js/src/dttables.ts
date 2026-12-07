@@ -14,7 +14,7 @@ import {
   type Subtable,
   scanFields,
 } from "./dtcompile.js";
-import { INFO, type Info } from "./dtinfo.js";
+import { Dmt, INFO, type Info } from "./dtinfo.js";
 
 /** A failure that ends the compilation: ACPICA's ACPI_FAILURE status, passed up. */
 class Failed extends Error {
@@ -343,7 +343,359 @@ const HANDLERS: Record<string, Handler> = {
   },
 };
 
+Object.assign(HANDLERS, {
+  Madt(c, l) {
+    const root = c.peek();
+    c.add(l, INFO.Madt);
+    const revision = root.buf[8];
+    c.typed(l, INFO.MadtHdr, "MADT", (h) => {
+      const type = h.buf[0];
+      if (type === MADT_GENERIC_INTERRUPT) {
+        return revision > 6
+          ? INFO.Madt11b
+          : revision === 6
+            ? INFO.Madt11a
+            : INFO.Madt11;
+      }
+      if (type === MADT_GENERIC_REDISTRIBUTOR)
+        return revision > 6 ? INFO.Madt14a : INFO.Madt14;
+      if (type === MADT_GENERIC_TRANSLATOR)
+        return revision > 6 ? INFO.Madt15a : INFO.Madt15;
+      if (type <= MADT_PLIC) return INFO[`Madt${type}`];
+      return type >= MADT_OEM_RESERVED ? INFO.Madt128 : undefined;
+    });
+  },
+
+  Dmar(c, l) {
+    const dmar = c.add(l, INFO.Dmar);
+    if (dmar === null) return;
+    c.push(dmar);
+    while (l.f !== null) {
+      const start = l.f;
+      const header = c.add(l, INFO.DmarHdr);
+      if (header === null) return;
+      c.push(header);
+      const type = c.read(header, 0, 2);
+      if (type > DMAR_SIDP) c.fatal(Msg.UNKNOWN_SUBTABLE, start, "DMAR");
+      const body = c.add(l, INFO[`Dmar${type}`]);
+      if (body === null) return;
+      if (type === DMAR_HARDWARE_AFFINITY || type === DMAR_NAMESPACE) {
+        c.pop();
+        continue;
+      }
+      c.push(body);
+      // What the header's length leaves for device scopes, as a UINT32.
+      let scopes = (c.read(header, 2, 2) - body.length - header.length) >>> 0;
+      while (scopes !== 0) {
+        const scope = c.add(l, INFO.DmarScope);
+        if (scope === null) return;
+        c.push(scope);
+        let path = (scope.buf[1] - scope.length) >>> 0;
+        while (path !== 0) {
+          const p = c.add(l, PCI_PATH);
+          if (p === null) return;
+          path = (path - p.length) >>> 0;
+        }
+        c.pop();
+        scopes = (scopes - scope.buf[1]) >>> 0;
+      }
+      c.pop();
+      c.pop();
+    }
+  },
+
+  Dbg2(c, l) {
+    const header = c.add(l, INFO.Dbg2);
+    if (header === null) return;
+    // The devices' offset: after the table's header and this one.
+    c.write(header, 0, 4, ACPI_HEADER + DBG2_HEADER);
+    let count = c.read(header, 4, 4);
+    c.push(header);
+    for (; l.f !== null && count !== 0; count--) {
+      const device = c.add(l, INFO.Dbg2Device);
+      if (device === null) return;
+      c.push(device);
+      let offset = DBG2_DEVICE;
+      const registers = device.buf[3];
+      c.write(device, 18, 2, offset);
+      for (let i = 0; l.f !== null && i < registers; i++) {
+        c.add(l, INFO.Dbg2Addr);
+        offset += GAS;
+      }
+      c.write(device, 20, 2, offset);
+      for (let i = 0; l.f !== null && i < registers; i++) {
+        c.add(l, INFO.Dbg2Size);
+        offset += 4;
+      }
+      c.write(device, 6, 2, offset);
+      const name = c.add(l, INFO.Dbg2Name);
+      const nameLength = name?.length ?? 0;
+      c.write(device, 4, 2, nameLength);
+      offset += nameLength;
+      const r = c.table(l, INFO.Dbg2OemData);
+      if (r.status !== Status.END_OF_TABLE) {
+        if (r.status !== Status.OK) throw new Failed(r.status);
+        c.write(device, 10, 2, 0);
+        c.write(device, 8, 2, 0);
+        if (r.sub !== null && r.sub.length !== 0) {
+          c.write(device, 10, 2, offset);
+          c.write(device, 8, 2, r.sub.length);
+          c.insert(device, r.sub);
+        }
+      }
+      c.pop();
+    }
+    c.pop();
+  },
+
+  Asf(c, l) {
+    c.typed(
+      l,
+      INFO.AsfHdr,
+      "ASF!",
+      (h) =>
+        [INFO.Asf0, INFO.Asf1, INFO.Asf2, INFO.Asf3, INFO.Asf4][
+          h.buf[0] & 0x7f
+        ],
+      (h, body) => {
+        if (body === null) return;
+        const type = h.buf[0] & 0x7f;
+        // The count's where it is in iasl's struct, which has the header before it.
+        if (type === ASF_ADDRESS) {
+          let left = c.read(body, ASF_DEVICES - ASF_HEADER, 1);
+          while (left > 0) {
+            const a = c.add(l, ASF_ADDRESSES);
+            if (a === null) return;
+            left = (left - a.length) >>> 0;
+          }
+        } else if (type === ASF_ALERT || type === ASF_CONTROL) {
+          const n = c.read(
+            body,
+            (type === ASF_ALERT ? ASF_ALERTS : ASF_CONTROLS) - ASF_HEADER,
+            1,
+          );
+          const info = type === ASF_ALERT ? INFO.Asf1a : INFO.Asf2a;
+          for (let i = 0; i < n; i++) c.add(l, info);
+        }
+      },
+    );
+  },
+
+  Aspt(c, l) {
+    c.add(l, INFO.Aspt);
+    c.typed(
+      l,
+      INFO.AsptHdr,
+      "ASPT",
+      (h) => [INFO.Aspt0, INFO.Aspt1, INFO.Aspt2][c.read(h, 0, 2)],
+    );
+  },
+
+  Ivrs(c, l) {
+    const main = c.add(l, INFO.Ivrs);
+    if (main === null) return;
+    c.push(main);
+    while (l.f !== null) {
+      const start = l.f;
+      const t = new Uint8Array(1);
+      c.integer(t, 0, l.f, 1, 0);
+      const type = t[0];
+      const info = IVRS_ENTRIES[type];
+      if (info === undefined)
+        c.fatal(Msg.UNKNOWN_SUBTABLE, start, "IVRS Device Entry");
+      const sub = c.need(l, info);
+      const parent = c.peek();
+      if (sub === null) return;
+      if (IVRS_BLOCKS.includes(type)) {
+        c.insert(main, sub);
+        c.push(sub);
+        continue;
+      }
+      c.insert(parent, sub);
+      if (type !== IVRS_TYPE_HID) continue;
+      // _HID, then _CID: integers (EISA IDs) unless their first three are letters.
+      for (const [integer, string] of [
+        [INFO.IvrsHidInteger, INFO.IvrsHidString],
+        [INFO.IvrsCidInteger, INFO.IvrsCidString],
+      ]) {
+        const isInteger = c.ivrsIdIsInteger(l.f);
+        c.add(l, isInteger ? integer : string);
+      }
+      if (l.f === null) return;
+      const u = new Uint8Array(1);
+      c.integer(u, 0, l.f, 1, 0);
+      if (u[0] === IVRS_UID_IS_INTEGER) c.add(l, INFO.IvrsUidInteger);
+      else if (u[0] === IVRS_UID_IS_STRING) c.add(l, INFO.IvrsUidString);
+      else if (u[0] !== IVRS_UID_NOT_PRESENT)
+        c.fatal(Msg.UNKNOWN_FORMAT, start, "IVRS Device Entry");
+    }
+  },
+
+  Csrt(c, l) {
+    let parent = c.peek();
+    while (l.f !== null) {
+      const group = c.need(l, INFO.Csrt0);
+      if (group === null) return;
+      const length =
+        (c.read(group, 0, 4) - c.read(group, 20, 4) - CSRT_GROUP) >>> 0;
+      let descriptors = Math.floor(length / CSRT_DESCRIPTOR);
+      c.insert(parent, group);
+      c.push(group);
+      parent = c.peek();
+      c.add(l, INFO.Csrt1);
+      for (; l.f !== null && descriptors !== 0; descriptors--) {
+        const d = c.add(l, INFO.Csrt2);
+        if (d === null) return;
+        c.push(d);
+        if (l.f !== null) c.add(l, INFO.Csrt2a);
+        c.pop();
+      }
+      c.pop();
+      parent = c.peek();
+    }
+  },
+
+  Cedt(c, l) {
+    while (l.f !== null) {
+      const start = l.f;
+      const header = c.add(l, INFO.CedtHdr);
+      if (header === null) return;
+      c.push(header);
+      const type = header.buf[0];
+      let sub: Subtable | null = null;
+      let added = false;
+      if (type === CEDT_CHBS) sub = c.need(l, INFO.Cedt0);
+      else if (type === CEDT_CFMWS || type === CEDT_CXIMS) {
+        const cfmws = type === CEDT_CFMWS;
+        sub = c.need(l, cfmws ? INFO.Cedt1 : INFO.Cedt2);
+        if (sub === null) return;
+        // The count's offset in iasl's struct, which has the 4-byte header before it.
+        const n = c.read(
+          sub,
+          (cfmws ? CEDT_INTERLEAVE_WAYS : CEDT_NR_XORMAPS) - 4,
+          1,
+        );
+        // 1 << n, as x86 shifts: by n's low 5 bits.
+        let max = cfmws ? 2 ** (n & 31) : n;
+        if (cfmws && max > 8) max = 1;
+        if (!cfmws || max !== 1) {
+          // Its targets, after it. iasl adds it again where none follows
+          // it, which no table can have; it's added once here.
+          c.insert(c.peek(), sub);
+          added = true;
+          c.push(sub);
+          for (let i = 1; i < max; i++) {
+            if (l.f !== null) c.add(l, cfmws ? INFO.Cedt1_te : INFO.Cedt2_te);
+          }
+          c.pop();
+        }
+      } else c.fatal(Msg.UNKNOWN_SUBTABLE, start, "CEDT");
+      if (!added && sub !== null) c.insert(c.peek(), sub);
+      c.pop();
+    }
+  },
+
+  Apmt(c, l) {
+    const root = c.peek();
+    let length = ACPI_HEADER;
+    while (l.f !== null) {
+      const start = l.f;
+      const node = c.need(l, INFO.ApmtNode);
+      if (node === null) return;
+      if (c.read(node, 0, 2) !== APMT_NODE)
+        c.fatal(Msg.INVALID_LENGTH, start, "APMT");
+      if (node.buf[3] >= APMT_NODE_TYPE_COUNT) {
+        c.fatal(
+          Msg.INVALID_TYPE,
+          start,
+          `Node Type : 0x${node.buf[3].toString(16).toUpperCase()}`,
+        );
+      }
+      const id = c.read(node, 4, 4);
+      for (let p = root.child; p !== null; p = p.peer) {
+        if (c.read(p, 4, 4) === id) {
+          c.fatal(
+            Msg.DUPLICATE_ITEM,
+            start,
+            `Node Id : 0x${id.toString(16).toUpperCase()} existed`,
+          );
+        }
+      }
+      length += c.read(node, 0, 2);
+      c.insert(root, node);
+    }
+    const declared = c.read(root, 4, 4);
+    if (declared !== length) {
+      c.fatal(
+        Msg.INVALID_LENGTH,
+        null,
+        ` - APMT Length : ${declared} (expected: ${length})`,
+      );
+    }
+  },
+} satisfies Record<string, Handler>);
+
 // ACPICA's numbers (actbl*.h).
+const ACPI_HEADER = 36;
+const GAS = 12;
+const MADT_GENERIC_INTERRUPT = 11;
+const MADT_GENERIC_REDISTRIBUTOR = 14;
+const MADT_GENERIC_TRANSLATOR = 15;
+const MADT_PLIC = 27;
+const MADT_OEM_RESERVED = 128;
+const DMAR_HARDWARE_AFFINITY = 3;
+const DMAR_NAMESPACE = 4;
+const DMAR_SIDP = 6;
+/** A device scope's PCI path entries (dttable1.c's own description of them). */
+const PCI_PATH: readonly Info[] = [[Dmt.PCI_PATH, 0, "PCI Path", 0]];
+const DBG2_HEADER = 8;
+const DBG2_DEVICE = 22;
+const ASF_HEADER = 4;
+const ASF_ALERT = 1;
+const ASF_CONTROL = 2;
+const ASF_ADDRESS = 4;
+/** Where ACPI_ASF_ALERT's Alerts, ACPI_ASF_REMOTE's Controls and ACPI_ASF_ADDRESS's Devices are. */
+const ASF_ALERTS = 6;
+const ASF_CONTROLS = 4;
+const ASF_DEVICES = 5;
+/** An ASF address record's addresses (dttable1.c's own description of them). */
+const ASF_ADDRESSES: readonly Info[] = [[Dmt.BUFFER, 0, "Addresses", 0]];
+const IVRS_TYPE_HID = 240;
+const IVRS_UID_NOT_PRESENT = 0;
+const IVRS_UID_IS_INTEGER = 1;
+const IVRS_UID_IS_STRING = 2;
+/** IVRS's hardware definition blocks and memory definitions: HARDWARE1, 2 and 3, MEMORY1, 2 and 3. */
+const IVRS_BLOCKS = [16, 17, 64, 32, 33, 34];
+/** Each IVRS entry type's fields. */
+const IVRS_ENTRIES: Record<number, readonly Info[]> = {
+  16: INFO.IvrsHware1,
+  17: INFO.IvrsHware23,
+  64: INFO.IvrsHware23,
+  32: INFO.IvrsMemory,
+  33: INFO.IvrsMemory,
+  34: INFO.IvrsMemory,
+  0: INFO.Ivrs4,
+  1: INFO.Ivrs4,
+  2: INFO.Ivrs4,
+  3: INFO.Ivrs4,
+  4: INFO.Ivrs4,
+  66: INFO.Ivrs8a,
+  67: INFO.Ivrs8a,
+  70: INFO.Ivrs8b,
+  71: INFO.Ivrs8b,
+  72: INFO.Ivrs8c,
+  240: INFO.IvrsHid,
+};
+const CSRT_GROUP = 24;
+const CSRT_DESCRIPTOR = 12;
+const CEDT_CHBS = 0;
+const CEDT_CFMWS = 1;
+const CEDT_CXIMS = 2;
+/** Where ACPI_CEDT_CFMWS's InterleaveWays and ACPI_CEDT_CXIMS's NrXormaps are. */
+const CEDT_INTERLEAVE_WAYS = 24;
+const CEDT_NR_XORMAPS = 7;
+const APMT_NODE = 56;
+const APMT_NODE_TYPE_COUNT = 5;
 const UEFI_SIZE = 54;
 const PDTT_SIZE = 44;
 const FACS_RESERVED = 24;
@@ -406,17 +758,19 @@ export function compileDataTable(
 ): Uint8Array {
   const fields = scanFields(source);
   for (let i = 0; i + 1 < fields.length; i++) fields[i].next = fields[i + 1];
-  const c = new Tables(options.force === true);
+  const c = new Tables();
   try {
     compileFields(c, fields[0] ?? null, options);
   } catch (e) {
     if (!(e instanceof Failed)) throw e;
-    // What failed has said why, unless it's force that went past it.
-    c.error(Msg.SYNTAX, null, "Could not compile input file");
-    throw new AslError("Could not compile input file", 0, 0);
+    // There's no table, even with force.
+    throw c.firstError() ?? new AslError("Could not compile input file", 0, 0);
   } finally {
     warnings.push(...c.warnings);
   }
+  // force compiles what has errors, as iasl -f does.
+  const error = c.firstError();
+  if (error !== null && options.force !== true) throw error;
   return c.bytes();
 }
 

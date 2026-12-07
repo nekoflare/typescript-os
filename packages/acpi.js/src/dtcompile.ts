@@ -99,6 +99,9 @@ export const enum Msg {
   RESERVED_VALUE,
   TWO_ZERO_VALUES,
   BAD_PARSE_TREE,
+  DUPLICATE_ITEM = 6023,
+  INVALID_LENGTH = 6049,
+  INVALID_TYPE = 6058,
   COMPILER_INTERNAL = 6010,
   INVALID_UUID = 6059,
   STRING_LENGTH = 6123,
@@ -128,6 +131,9 @@ const MESSAGES: Record<number, string> = {
     "32-bit DSDT Address and 64-bit X_DSDT Address cannot both be zero",
   [Msg.BAD_PARSE_TREE]: "Parse tree appears to be ill-defined",
   [Msg.STRING_LENGTH]: "String literal too long",
+  [Msg.DUPLICATE_ITEM]: "Duplicate value in list",
+  [Msg.INVALID_LENGTH]: "Length is larger than Min/Max window",
+  [Msg.INVALID_TYPE]: "Invalid type",
   [Msg.SYNTAX]: "",
   [Msg.COMPILER_INTERNAL]: "Internal compiler error",
   [Msg.INVALID_UUID]:
@@ -463,10 +469,8 @@ export class DtCompiler {
   signature = "";
   readonly warnings: AslWarning[] = [];
 
-  constructor(
-    /** Go on past errors, as iasl -f does. */
-    readonly force: boolean,
-  ) {}
+  /** The errors, in the order they were found: iasl goes on past them, and so does this. */
+  readonly errors: AslError[] = [];
 
   /** An error at `field` (its value, or its name), or with none. */
   error(
@@ -485,12 +489,29 @@ export class DtCompiler {
           : field === null
             ? `${main} ${extra}`
             : `${main} (${extra})`;
-    if (this.force) return;
-    throw new AslError(
-      reason,
-      field?.line ?? 0,
-      field === null ? 0 : atName ? field.nameColumn : field.column,
+    this.errors.push(
+      new AslError(
+        reason,
+        field?.line ?? 0,
+        field === null ? 0 : atName ? field.nameColumn : field.column,
+      ),
     );
+  }
+
+  /**
+   * The error to report: the first by line, as iasl lists them, of those
+   * that have one. Null if there's none.
+   */
+  firstError(): AslError | null {
+    let first: AslError | null = null;
+    for (const e of this.errors) {
+      if (
+        first === null ||
+        (e.line !== 0 && (first.line === 0 || e.line < first.line))
+      )
+        first = e;
+    }
+    return first;
   }
 
   warning(id: number, field: Field | null, reason: string): void {
@@ -1075,6 +1096,20 @@ export class DtCompiler {
       return ZERO;
     }
     return u64(l.tableOffset);
+  }
+
+  /**
+   * Whether an IVRS _HID or _CID is an integer: what it is as a string
+   * (UtIsIdInteger) unless its first three characters are letters; then
+   * it's compiled as one, as iasl compiles it, for its errors.
+   */
+  ivrsIdIsInteger(field: Field | null): boolean {
+    if (field === null) return false;
+    const b = new Uint8Array(16);
+    this.field(b, 0, field, 16, FieldType.STRING, 0);
+    const isInteger = !/^[A-Za-z]{3}/.test(field.value);
+    if (isInteger) this.field(b, 0, field, 8, FieldType.INTEGER, 0);
+    return isInteger;
   }
 
   /** The labels among generic fields, and where they'll be (DtDetectAllLabels). */

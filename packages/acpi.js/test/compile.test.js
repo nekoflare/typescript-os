@@ -1820,3 +1820,37 @@ test("compile refuses what iasl refuses in a data table, with its first error", 
     "12",
   );
 });
+
+test("compile compiles data tables' typed subtables, as iasl: MADT, DMAR", () => {
+  assert.equal(
+    hex(
+      compile(
+        'Signature : "APIC"\nTable Length : 0\nRevision : 05\nChecksum : 00\nOem ID : "ACME"\nOem Table ID : "MADTTBL"\nOem Revision : 1\nAsl Compiler ID : "XXXX"\nAsl Compiler Revision : 0\nLocal Apic Address : FEE00000\nFlags (decoded below) : 00000001\nPC-AT Compatibility : 1\nSubtable Type : 00\nLength : 08\nProcessor ID : 00\nLocal Apic ID : 00\nFlags (decoded below) : 00000001\nProcessor Enabled : 1\nRuntime Online Capable : 0\nSubtable Type : 01\nLength : 0C\nI/O Apic ID : 02\nReserved : 00\nAddress : FEC00000\nInterrupt : 00000000\n',
+        IASL,
+      ),
+    ),
+    "4150494340000000052a41434d4500004d41445454424c0001000000494e544c121225200000e0fe010000000008000001000000010c02000000c0fe00000000",
+  );
+  // A device scope, its PCI path, and the lengths of what holds them.
+  assert.equal(
+    hex(
+      compile(
+        'Signature : "DMAR"\nTable Length : 0\nRevision : 01\nChecksum : 00\nOem ID : "ACME"\nOem Table ID : "MADTTBL"\nOem Revision : 1\nAsl Compiler ID : "XXXX"\nAsl Compiler Revision : 0\nHost Address Width : 26\nFlags : 05\nReserved : 00 00 00 00 00 00 00 00 00 00\nSubtable Type : 0000\nLength : 0018\nFlags : 00\nSize (decoded below) : 00\nSize (pages, log2) : 0\nPCI Segment Number : 0000\nRegister Base Address : 00000000FED90000\nDevice Scope Type : 01\nEntry Length : 08\nFlags : 00\nReserved : 00\nEnumeration ID : 00\nPCI Bus Number : 00\nPCI Path : 02,00\n',
+        IASL,
+      ),
+    ),
+    "444d41524800000001af41434d4500004d41445454424c0001000000494e544c1212252026050000000000000000000000001800000000000000d9fe000000000108000000000200",
+  );
+});
+
+test("a data table's errors are reported by line, as iasl lists them", () => {
+  // The header's Reserved is found wrong first, but its type is on the line before.
+  assert.throws(
+    () =>
+      compile(
+        'Signature : "ASF!"\nTable Length : 0\nRevision : 20\nChecksum : 00\nOem ID : "ACME"\nOem Table ID : "MADTTBL"\nOem Revision : 1\nAsl Compiler ID : "XXXX"\nAsl Compiler Revision : 0\nSubtable Type : 76\nReserved : 01\nLength : 0010\n',
+        IASL,
+      ),
+    (e) => e.line === 10 && e.reason === "Unknown subtable type (ASF!)",
+  );
+});
