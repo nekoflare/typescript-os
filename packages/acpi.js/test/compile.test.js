@@ -1431,11 +1431,11 @@ test("compile gives iasl's warnings of methods' control paths", () => {
       ].join("\n"),
     ),
     [
-      "1 3115 Not all control paths return a value (\\M)",
-      "2 3122 Called method may not always return a value (\\M)",
-      "3 3115 Not all control paths return a value (\\_STA)",
-      "3 3107 Reserved method must return a value (Integer required for _STA)",
-      "4 3115 Not all control paths return a value (\\A)",
+      "2 3115 Not all control paths return a value (\\M)",
+      "3 3122 Called method may not always return a value (\\M)",
+      "4 3115 Not all control paths return a value (\\_STA)",
+      "4 3107 Reserved method must return a value (Integer required for _STA)",
+      "5 3115 Not all control paths return a value (\\A)",
     ],
   );
   // Paths that all return: an If with an Else, a Switch with a Default,
