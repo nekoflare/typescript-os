@@ -2554,6 +2554,18 @@ class Compiler {
       });
     }
     const size = a[0] ?? null;
+    // iasl's remark (OpnDoBuffer) is of a number or nothing, not Zero or
+    // an expression.
+    if (
+      init.length === 0 &&
+      (size === null || (size.k === "int" && eq(size.v, u64(0))))
+    )
+      this.warning(
+        size?.at ?? t.at,
+        2008,
+        "Effective AML buffer length is zero",
+        "remark",
+      );
     // A number smaller than the initializers is their length, as iasl has
     // it; anything else (Zero, One, an expression) is the size as it is.
     const sizeBytes =
@@ -2564,11 +2576,47 @@ class Compiler {
     return [0x11, ...pkg([...sizeBytes, ...init], t.at)];
   }
 
+  /**
+   * iasl's remarks of a Package's count (OpnDoPackage): one larger than
+   * the initializers, if there are any, and a package of none. Its count
+   * is a number's, an expression's that folds (to Zero, if it's 0) or
+   * none, Zero too for the second; not One's or Ones', nor what doesn't
+   * fold.
+   */
+  private packageRemarks(t: Term, count: Term | null, n: number): void {
+    let declared: U64 | null;
+    if (count === null || isId(count, "zero")) declared = u64(0);
+    else if (isKeywordConstant(count)) return;
+    else {
+      const c =
+        count.k === "int" ? count.v : this.constantOf(this.foldTerm(count));
+      if (c === null) return;
+      declared = this.truncate(c);
+    }
+    const larger = declared.hi !== 0 || declared.lo > n;
+    if (larger && n > 0)
+      this.warning(
+        count!.at,
+        2063,
+        "Initializer list shorter than declared package length",
+        "remark",
+      );
+    // iasl 20251212 keeps a larger count in 32 bits.
+    if ((larger ? declared.lo : n) === 0)
+      this.warning(
+        count?.at ?? t.at,
+        2095,
+        "Effective AML package length is zero",
+        "remark",
+      );
+  }
+
   private packageOf(t: Extract<Term, { k: "call" }>, variable: boolean): Bytes {
     const list = t.body ?? [];
     const elements: Bytes = [];
     for (const x of list) append(elements, this.element(x));
     let count = (t.args ?? [])[0] ?? null;
+    if (!variable) this.packageRemarks(t, count, list.length);
     // iasl takes no count from Zero, One or Ones: the initializers'.
     if (!variable && count !== null && isKeywordConstant(count)) count = null;
     if (!variable) {
@@ -3052,8 +3100,26 @@ class Compiler {
         ];
       case "reset":
         return [0x5b, 0x26, ...this.superName(need(0))];
-      case "sleep":
-        return [0x5b, 0x22, ...this.termArg(need(0))];
+      case "sleep": {
+        // iasl's remark reads the argument's integer, which for a name, a
+        // method's call or a string is where its text is: always long.
+        const x = need(0);
+        if (
+          x.k === "int"
+            ? x.v.hi !== 0 || x.v.lo > 1000
+            : x.k === "id"
+              ? isId(x, "ones") || !this.isConstantKeyword(x.name)
+              : x.k === "str" ||
+                (x.k === "call" && KEYWORDS[lower(x.name)] === undefined)
+        )
+          this.warning(
+            t.at,
+            2159,
+            "Very long Sleep, greater than 1 second",
+            "remark",
+          );
+        return [0x5b, 0x22, ...this.termArg(x)];
+      }
       case "stall": {
         // iasl's range check: of an integer, folded, but not of Ones.
         const x = this.foldTerm(need(0));
@@ -3102,8 +3168,16 @@ class Compiler {
         return this.integer(u64(eisaId(need(0))));
       case "topld":
         return this.toPld(t);
-      case "touuid":
-        return [0x11, ...pkg([0x0a, 0x10, ...uuidBytes(need(0))], t.at)];
+      case "touuid": {
+        const s = need(0);
+        const bytes = uuidBytes(s);
+        if (
+          s.k === "str" &&
+          !KNOWN_UUIDS.has(String.fromCharCode(...s.v).toLowerCase())
+        )
+          this.warning(t.at, 2184, "Unknown UUID string", "remark");
+        return [0x11, ...pkg([0x0a, 0x10, ...bytes], t.at)];
+      }
       case "unicode": {
         const s = need(0);
         if (s.k !== "str") return fail(s.at, "Unicode takes a string");
@@ -3563,6 +3637,50 @@ function hasSwitch(list: (Term | null)[]): boolean {
   }
   return false;
 }
+
+/** The UUIDs iasl 20251212 knows (acpihelp -u), whose ToUUID gets no remark. */
+const KNOWN_UUIDS = new Set([
+  "4f248f40-d5e2-499f-834c-27758ea1cd3f", // GPIO Controller
+  "ce2ee385-00e6-48cb-9f05-2edb927c4899", // USB Controller
+  "e4db149b-fcfe-425b-a6d8-92357d78fc7f", // SATA Controller
+  "33db4d5b-1ff7-401c-9657-7441c03dd766", // PCI Host Bridge Device
+  "3cdff6f7-4267-4555-ad05-b30a3d8938de", // HID I2C Device
+  "dfbcf3c5-e7a5-44e6-9c1f-29c76f6e059c", // Power Button Device
+  "03b19910-f473-11dd-87af-0800200c9a66", // Memory Device
+  "fa6bd625-9ce8-470d-a2c7-b3ca36c4282e", // Generic Buttons Device
+  "2f10e7a4-9e91-11e4-89d3-123b93f75cba", // NVDIMM Root Device
+  "f18fc78b-0f15-4978-b793-53f833a1d35b", // Control Method Battery
+  "e5c937d0-3553-4d7a-9117-ea4d19c3434d", // Device Labeling Interface
+  "3dddfaa6-361b-4eb4-a424-8d10089d1653", // Physical Presence Interface
+  "cf8e16a5-c1e8-4e25-b712-4f54a96702c8", // TPM Hardware Information
+  "6bbf6cab-5463-4714-b7cd-f0203c0368d4", // TPM Start Method
+  "376054ed-cc13-4675-901c-4756d7f2d45d", // TPM Memory Clear
+  "4309ac30-0d11-11e4-9191-0800200c9a66", // NVDIMM Device
+  "7305944f-fdda-44e3-b16c-3f22d252e5d0", // Volatile Memory Region
+  "66f0d379-b4f3-4074-ac43-0d3318b78cdb", // Persistent Memory Region
+  "92f701f6-13b4-405d-910b-299367e8234c", // NVDIMM Control Region
+  "91af0530-5d86-470e-a6b0-0a2db9408249", // NVDIMM Data Region
+  "77ab535a-45fc-624b-5560-f7b281d1f96e", // Volatile Virtual Disk
+  "3d5abd30-4175-87ce-6d64-d2ade523c4bb", // Volatile Virtual CD
+  "5cea02c9-4d07-69d3-269f-4496fbe096f9", // Persistent Virtual Disk
+  "08018188-42cd-bb48-100f-5387d53ded3d", // Persistent Virtual CD
+  "1ee68b36-d4bd-4a1a-9a16-4f8e53d46e05", // Microsoft NVDIMM Command set
+  "9002c334-acf3-4c0e-9642-a235f0d53bc6", // HP NDIMM HPE1
+  "5008664b-b758-41a0-a03c-27c2f2d04f7e", // HP NDIMM HPE2
+  "5746c5f2-a9a2-4264-ad0e-e4ddc9e09e80", // Virtual NVDIMM
+  "0811b06e-4a27-44f9-8d60-3cbbc22e7b48", // Platform-wide Capabilities
+  "d8c1a3a6-be9b-4c9b-91bf-c3cb81fc5daf", // Dynamic Enumeration
+  "4c2067e3-887d-475c-9720-4af1d3ed602e", // Battery Thermal Limit
+  "14d399cd-7a27-4b18-8fb4-7cb7b9f4e500", // Thermal Extensions
+  "daffd814-6eba-4d8c-8a91-bc9bbf4aa301", // Device Properties for _DSD
+  "ab02a46b-74c7-45a2-bd68-f7d344ef2153", // Device Graphs for _DSD
+  "dbb8e3e6-5886-4ba6-8795-1319f52a966b", // Hierarchical Data Extension
+  "3ecbc8b6-1d0e-4fb3-8107-e627f805c6cd", // ARM Coresight Graph
+  "23a0d13a-26ab-486c-9c5f-0ffa525a575a", // USB4 Capabilities
+  "893f00a6-660c-494e-bcfd-3043f4fb67c0", // First Function ID for _DSM
+  "107ededd-d381-4fd7-8da9-08e9a6c79644", // Second Function ID for _DSM
+  "a7611840-99fe-41ae-a488-35c75926c8eb", // Fan Trip Points
+]);
 
 const RETURN_TYPE_NAMES: Record<string, string> = {
   I: "Integer",

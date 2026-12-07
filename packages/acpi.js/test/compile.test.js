@@ -1505,3 +1505,30 @@ Method (S, 0, Serialized) { Name (EFGH, 1) Return (EFGH) }
     "7 2173 Creation of named objects within a method is highly inefficient, use globals or method local variables instead (\\S)",
   ]);
 });
+
+test("compile gives iasl's remarks of UUIDs, Sleeps and lengths", () => {
+  const out = [];
+  compile(
+    `DefinitionBlock ("", "SSDT", 2, "O", "T", 1) {
+Name (U0, ToUUID ("4f248f40-d5e2-499f-834c-27758ea1cd3f"))
+Name (U1, ToUUID ("00000000-0000-0000-0000-000000000001"))
+Name (P0, Package () {})
+Name (P1, Package (2) {1})
+Name (P2, Package (One) {})
+Name (B0, Buffer (0) {})
+Name (B1, Buffer (Zero) {})
+Name (SL, 1)
+Method (M) { Sleep (1000) Sleep (1001) Sleep (SL) }
+}`,
+    { warn: (w) => out.push(`${w.line} ${w.id} ${w.reason}`) },
+  );
+  // A name's Sleep is long to iasl: it reads where the name's text is.
+  assert.deepEqual(out, [
+    "3 2184 Unknown UUID string",
+    "4 2095 Effective AML package length is zero",
+    "5 2063 Initializer list shorter than declared package length",
+    "7 2008 Effective AML buffer length is zero",
+    "10 2159 Very long Sleep, greater than 1 second",
+    "10 2159 Very long Sleep, greater than 1 second",
+  ]);
+});
