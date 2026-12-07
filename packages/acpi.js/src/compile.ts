@@ -14,6 +14,17 @@
 // expressions and reserved names (predefined.ts) are made, unless forced;
 // its checks of operands' types and its warnings aren't: what compiles is
 // what iasl would compile, but not everything iasl refuses is refused.
+import {
+  BTYPE_ANY,
+  BTYPE_INTEGER,
+  BTYPE_PACKAGE,
+  BTYPE_STRING,
+  KEYWORDS,
+  argBtype,
+  etypeBtype,
+  formatBtype,
+  nameEtype,
+} from "./btypes.js";
 import { AslError, Parser, type Pos, type Term, fail } from "./aslparse.js";
 import {
   type IncludeReader,
@@ -363,6 +374,10 @@ type Entry = {
   type?: string;
   /** Whether the table defines it (after an External of it, too). */
   defined?: boolean;
+  /** Its Btype, for iasl's operand type checks (undefined: not known). */
+  btype?: number;
+  /** An Alias's target, and the scope it's found from. */
+  alias?: [Path, string[]];
   external: External | null;
   /** A resource descriptor's name: its tags, by name, in its template. */
   tags?: Map<string, Tag>;
@@ -669,6 +684,7 @@ class Compiler {
       x: Term | null,
       method = false,
       type?: string,
+      btype?: number,
     ): string[] | null => {
       if (x === null || x.k !== "id") return null;
       const p = parsePath(x.name, x.at);
@@ -683,12 +699,13 @@ class Compiler {
       const k = this.key(path);
       const old = this.ns.get(k);
       if (old === undefined)
-        this.ns.set(k, { method, external: null, type, defined: true });
+        this.ns.set(k, { method, external: null, type, defined: true, btype });
       else if (old.external === null && this.check)
         fail(x.at, `Name already exists in scope (${shownPath(k)})`);
       else if (old.external !== null && old.defined !== true) {
         // The definition's type is what it is, whatever the External said.
         old.type = type;
+        old.btype = btype;
         old.defined = true;
       }
       return path;
@@ -714,7 +731,9 @@ class Compiler {
       case "thermalzone":
       case "processor":
       case "powerresource":
-        inside(define(a[0] ?? null, false, DECLARED_TYPES[n]));
+        inside(
+          define(a[0] ?? null, false, DECLARED_TYPES[n], DECLARED_BTYPES[n]),
+        );
         return;
       case "method": {
         const path = define(a[0] ?? null, true, "Method");
@@ -735,7 +754,12 @@ class Compiler {
           v !== null &&
           v.k === "call" &&
           ["package", "varpackage"].includes(lower(v.name));
-        const path = define(a[0] ?? null, false, pkg ? "Package" : "Data");
+        const path = define(
+          a[0] ?? null,
+          false,
+          pkg ? "Package" : "Data",
+          etypeBtype(nameEtype(v === null ? 0 : this.valueBtype(v))),
+        );
         // A Processor's _UID is an Integer (LdCheckSpecialNames).
         if (
           this.check &&
@@ -755,13 +779,20 @@ class Compiler {
       case "event":
       case "operationregion":
       case "datatableregion":
-        define(a[0] ?? null, false, DECLARED_TYPES[n]);
+        define(a[0] ?? null, false, DECLARED_TYPES[n], DECLARED_BTYPES[n]);
         return;
-      case "alias":
-        define(a[1] ?? null, false, "Alias");
+      case "alias": {
+        const path = define(a[1] ?? null, false, "Alias");
+        const from = a[0] ?? null;
+        if (path !== null && from !== null && from.k === "id")
+          this.ns.get(this.key(path))!.alias = [
+            parsePath(from.name, from.at),
+            this.scope,
+          ];
         return;
+      }
       case "createfield":
-        define(a[3] ?? null, false, "BufferField");
+        define(a[3] ?? null, false, "BufferField", etypeBtype(14));
         return;
       case "external": {
         const x = a[0];
@@ -790,6 +821,7 @@ class Compiler {
           method: ext.type === 8,
           external: ext,
           type: EXTERNAL_TYPES[ext.type] ?? "Untyped",
+          btype: ext.type <= 16 ? etypeBtype(ext.type) : undefined,
         });
         this.externals.push(ext);
         // Its path's scopes exist from now on, if untyped.
@@ -810,7 +842,7 @@ class Compiler {
             next !== null &&
             next.k === "int"
           )
-            define(x, false, "RegionField");
+            define(x, false, "RegionField", etypeBtype(5));
         }
         return;
       case "if":
@@ -824,7 +856,7 @@ class Compiler {
         return;
     }
     if (CREATE_FIELD[n] !== undefined)
-      define(a[2] ?? null, false, "BufferField");
+      define(a[2] ?? null, false, "BufferField", etypeBtype(14));
   }
 
   /** The ResourceTemplates in a term: their descriptors' names, with their tags. */
@@ -1218,6 +1250,7 @@ class Compiler {
       case "event":
         return [0x5b, 0x02, ...defName(0)];
       case "operationregion": {
+        if (this.check) this.typecheck(t, n);
         const space = need(1, "an address space");
         let s: number;
         if (space.k === "id" && SPACES[lower(space.name)] !== undefined)
@@ -1233,6 +1266,7 @@ class Compiler {
         ];
       }
       case "datatableregion":
+        if (this.check) this.typecheck(t, n);
         return [
           0x5b,
           0x88,
@@ -1244,8 +1278,10 @@ class Compiler {
       case "field":
       case "indexfield":
       case "bankfield":
+        if (this.check && n === "bankfield") this.typecheck(t, n);
         return this.field(t, n, a);
       case "createfield":
+        if (this.check) this.typecheck(t, n);
         return [
           0x5b,
           0x13,
@@ -1302,13 +1338,16 @@ class Compiler {
           "Include isn't supported: give compile() the whole source",
         );
     }
-    if (CREATE_FIELD[n] !== undefined)
-      return [
+    if (CREATE_FIELD[n] !== undefined) {
+      const b = [
         CREATE_FIELD[n],
         ...this.termArg(need(0, "a source")),
         ...this.indexArg(need(1, "an index"), n === "createbitfield"),
         ...defName(2),
       ];
+      if (this.check) this.typecheck(t, n);
+      return b;
+    }
     this.statementTerm = t;
     return this.termArg(t);
   }
@@ -1838,6 +1877,132 @@ class Compiler {
       );
   }
 
+  /** The Btype iasl gives a Name's value (its op's AcpiBtype): what its keyword gives. */
+  private valueBtype(v: Term): number {
+    v = this.lowerOps(v);
+    if (v.k === "int") return BTYPE_INTEGER;
+    if (v.k === "str") return BTYPE_STRING;
+    if (v.k === "id" || v.k === "call")
+      return KEYWORDS[lower(v.name)]?.[0] ?? 0;
+    return 0;
+  }
+
+  /** An operand's Btype, as iasl's AnGetBtype has it; null where it isn't checked (a method's call, a name it can't type). */
+  private operandBtype(t: Term): number | null {
+    t = this.lowerOps(t);
+    if (t.k === "int") return BTYPE_INTEGER;
+    if (t.k === "str") return BTYPE_STRING;
+    if (t.k === "call") {
+      const k = KEYWORDS[lower(t.name)];
+      return k === undefined ? null : k[0];
+    }
+    if (t.k !== "id") return null;
+    const n = lower(t.name);
+    if (/^(local[0-7]|arg[0-6])$/.test(n)) return BTYPE_ANY;
+    if (this.isConstantKeyword(t.name) || n === "debug")
+      return KEYWORDS[n]?.[0] ?? null;
+    if (this.tag(t.name, t.at) !== null) return null;
+    let k = this.lookup(parsePath(t.name, t.at), this.scope, true);
+    for (let hops = 0; k !== null && hops < 8; hops++) {
+      const e = this.ns.get(k);
+      if (e === undefined || e.method) return null;
+      if (e.alias === undefined) return e.btype ?? null;
+      k = this.lookup(e.alias[0], e.alias[1], true);
+    }
+    return null;
+  }
+
+  /**
+   * iasl's operand type checks (AnOperandTypecheckWalkEnd): each operand
+   * of an operator has a type its operand may have, or something in
+   * common with it; then Store's (AnAnalyzeStoreOperator).
+   */
+  private typecheck(t: Term, n: string): void {
+    if (t.k !== "call") return;
+    const k = KEYWORDS[n];
+    if (k === undefined || k[2] === null) return;
+    const a = t.args ?? [];
+    // Whose operands are checked from which (iasl skips the names and
+    // keywords before them).
+    const first = TYPECHECK_FROM[n] ?? 0;
+    // A Buffer's or a Package's constant length isn't.
+    if (BUFFER_DATA.has(n) || n === "package" || n === "varpackage") {
+      const len = a[0] ?? null;
+      if (len === null || len.k === "int") return;
+    }
+    if (n === "store" && isId(a[1] ?? null, "debug")) return;
+    const args = k[2];
+    for (let i = 0; i < args.length; i++) {
+      const x = a[first + i] ?? null;
+      if (x === null) continue;
+      // A new name (a CreateField's) has no type yet.
+      if (args[i] === 0x0e) continue;
+      if (args[i] === 0x0f && isId(x, "zero")) continue;
+      const actual = this.operandBtype(x);
+      if (actual === null) continue;
+      const required = argBtype(args[i]);
+      if ((actual & required) === 0)
+        fail(
+          x.at,
+          `Invalid type ([${formatBtype(actual)}] found, ${k[1]} operator requires [${formatBtype(required)}])`,
+        );
+    }
+    if (n === "store") this.checkStore(a[0] ?? null, a[1] ?? null);
+  }
+
+  /** AnAnalyzeStoreOperator: a package is stored only to a package, and only a package to one. */
+  private checkStore(source: Term | null, target: Term | null): void {
+    if (source === null || target === null) return;
+    source = this.lowerOps(source);
+    target = this.lowerOps(target);
+    const opName = (x: Term) =>
+      x.k === "call" || x.k === "id" ? lower(x.name) : "";
+    const s = opName(source);
+    if (["derefof", "store", "copyobject", "index", "refof"].includes(s))
+      return;
+    if (source.k === "call" && KEYWORDS[s] === undefined) return;
+    if (
+      ["debug", "derefof", "refof", "index", "store"].includes(opName(target))
+    )
+      return;
+    const local = (x: Term) =>
+      x.k === "id" && /^(local[0-7]|arg[0-6])$/i.test(x.name);
+    if (local(source) || local(target)) return;
+    // An External that's UnknownObj, or a name that isn't there.
+    const node = (x: Term): string | null | undefined => {
+      if (x.k !== "id" || this.isConstantKeyword(x.name)) return undefined;
+      const key = this.lookup(parsePath(x.name, x.at), this.scope, true);
+      if (key === null) return null;
+      const e = this.ns.get(key);
+      if (
+        e !== undefined &&
+        e.external !== null &&
+        e.external.type === 0 &&
+        e.defined !== true
+      )
+        return null;
+      return key;
+    };
+    const sn = node(source);
+    const tn = node(target);
+    if (sn === null || tn === null) return;
+    // The same object both: a warning of iasl's.
+    if (sn !== undefined && sn === tn) return;
+    const sb = this.operandBtype(source) ?? 0xfffffffe;
+    const tb = this.operandBtype(target) ?? 0xfffffffe;
+    if ((sb & BTYPE_PACKAGE) !== 0) {
+      if ((tb & BTYPE_PACKAGE) === 0)
+        fail(
+          target.at,
+          "Invalid type (Source is [Package], Target must be a package also)",
+        );
+    } else if ((tb & BTYPE_PACKAGE) !== 0)
+      fail(
+        source.at,
+        "Invalid type (Target is [Package], Source must be a package also)",
+      );
+  }
+
   /** A method's call's arguments, whose values iasl doesn't check are returned. */
   private readonly callArgs = new WeakSet<Term>();
 
@@ -2235,7 +2400,14 @@ class Compiler {
     return this.superName(t, "target");
   }
 
+  /** An operator's call, its operands checked as iasl's walk up the tree checks them: after theirs. */
   private call(t: Extract<Term, { k: "call" }>): Bytes {
+    const b = this.callBytes(t);
+    if (this.check) this.typecheck(t, lower(t.name));
+    return b;
+  }
+
+  private callBytes(t: Extract<Term, { k: "call" }>): Bytes {
     const n = lower(t.name);
     const a = t.args ?? [];
     const need = (i: number): Term => {
@@ -2267,12 +2439,17 @@ class Compiler {
           ...this.termArg(need(0)),
           ...this.superName(need(1), "target"),
         ];
-      case "copyobject":
+      case "copyobject": {
+        // Its target is a SimpleName: a name, a local or an argument.
+        const to = this.lowerOps(need(1));
+        if (to.k !== "id" || isId(to, "debug"))
+          fail(to.at, "CopyObject's target is a name, a local or an argument");
         return [
           0x9d,
           ...this.termArg(need(0)),
           ...this.superName(need(1), "target"),
         ];
+      }
       case "refof":
         return [0x71, ...this.superName(need(0), "target")];
       case "condrefof":
@@ -2752,6 +2929,25 @@ const SYNC_LEVEL: [number, string] = [
   15,
   "SyncLevel must be in the range 0-15",
 ];
+
+/** Where iasl's type checks of a declaration's operands start (AnOperandTypecheckWalkEnd's special cases). */
+const TYPECHECK_FROM: Record<string, number> = {
+  operationregion: 2,
+  datatableregion: 1,
+  bankfield: 2,
+};
+
+/** The Btypes of what declarations make (AnMapEtypeToBtype of their types). */
+const DECLARED_BTYPES: Record<string, number> = {
+  device: 0x20,
+  thermalzone: 0x1000,
+  processor: 0x800,
+  powerresource: 0x400,
+  mutex: 0x100,
+  event: 0x40,
+  operationregion: 0x200,
+  datatableregion: 0x200,
+};
 
 /** ACPICA's names of the types of what declarations make. */
 const DECLARED_TYPES: Record<string, string> = {

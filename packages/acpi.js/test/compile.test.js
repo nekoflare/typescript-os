@@ -1085,3 +1085,55 @@ test("compile checks resource descriptors' lists and ranges as iasl does", () =>
     (e) => e.reason === "SyncLevel must be in the range 0-15",
   );
 });
+
+test("compile checks operands' types as iasl does", () => {
+  const block = (body) =>
+    `DefinitionBlock ("", "SSDT", 2, "O", "T", 1) { OperationRegion (OPR, SystemIO, 0, 8) ${body} }`;
+  for (const [body, reason] of [
+    [
+      "Name (X, 1) Method (N) { Local0 = Match (X, MEQ, 1, MTR, 0, 0) }",
+      "Invalid type ([Integer|String|Buffer|DdbHandle] found, Match operator requires [Package])",
+    ],
+    [
+      "Name (P, Package () {1}) Method (N) { Local0 = (P == 1) }",
+      "Invalid type ([Package] found, LEqual operator requires [Integer|String|Buffer])",
+    ],
+    // iasl types a Name by its value's operator, rounding up: Concatenate's
+    // Integer|String|Buffer is a Package.
+    [
+      'Name (X, Concatenate ("a", "b")) Method (N) { Local0 = X + 1 }',
+      "Invalid type ([Package] found, Add operator requires [Integer|String|Buffer])",
+    ],
+    [
+      "Alias (OPR, AL) Method (N) { Local0 = AL + 1 }",
+      "Invalid type ([Region] found, Add operator requires [Integer|String|Buffer])",
+    ],
+    [
+      "Mutex (MX, 0) Method (N) { Acquire (OPR, 1) }",
+      "Invalid type ([Region] found, Acquire operator requires [Mutex])",
+    ],
+    [
+      "Name (P, Package () {1}) OperationRegion (OP2, SystemMemory, P, 1)",
+      "Invalid type ([Package] found, OperationRegion operator requires [Integer|String|Buffer])",
+    ],
+    // Folded to a Store of 3 into a package.
+    [
+      "Name (P, Package () {1}) Method (N) { Add (1, 2, P) }",
+      "Invalid type (Target is [Package], Source must be a package also)",
+    ],
+  ])
+    assert.throws(
+      () => compile(block(body)),
+      (e) => e instanceof AslError && e.reason === reason,
+      body,
+    );
+  for (const body of [
+    "Name (P, Package () {1}) Method (N) { Local0 = (P != 1) }",
+    'Method (N) { Local0 = "a" + 1 }',
+    "Name (B, Buffer () {1}) Method (N) { Local0 = DerefOf (B) }",
+    "Name (P, Package () {1}) Method (N) { CopyObject (1, P) }",
+    // What a method returns is a warning's now (ACPICA's newer than 20251212).
+    "Method (MP) { Return (Package () {1}) } Method (N) { Sleep (MP ()) }",
+  ])
+    compile(block(body));
+});

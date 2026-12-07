@@ -519,7 +519,11 @@ false` its `-on`. Externals go in
   past 15 or a DMA channel past 7, an empty list of interrupts or pins,
   a resource source without its index, `StartDependentFn` and
   `EndDependentFn` that don't pair or that nest, a constant too wide
-  for its place (iasl's "Constant out of range"), and a local or argument read before the text has
+  for its place (iasl's "Constant out of range"), an operand whose type
+  isn't one its operator takes (iasl's: a name's type is what declared
+  it, a `Name`'s its value's operator's, rounded up as iasl rounds it; a
+  local, an argument or a method's call is any; a package is stored
+  only to a package, and only a package to one), and a local or argument read before the text has
   set it (`RefOf` sets it; `ObjectType` may read it unset), a constant
   expression iasl can't evaluate (a division by zero, a BCD that
   overflows), and a `Name` whose value isn't data or doesn't fold to a
@@ -530,9 +534,11 @@ false` its `-on`. Externals go in
   `OperationRegion` and the like, and `_PTS`, `_WAK`, `_Sx_` or `_TTS`
   declared anywhere but the root. A `Device` without `_HID` or `_ADR`
   isn't refused (iasl 20251212 refuses it; ACPICA since only warns), and
-  `_CPC`'s elements may be packages, as they may since. `force`
-  compiles what they refuse, as iasl's `-f`. iasl's other checks
-  (operands' types, remarks and warnings) aren't made.
+  `_CPC`'s elements may be packages, as they may since, and neither is
+  a call of a method that returns a value of a type its operator doesn't
+  take (an error of iasl 20251212's, a warning since). `force`
+  compiles what they refuse, as iasl's `-f`. iasl's remarks and
+  warnings aren't given.
   Its preprocessor has iasl's directives (`#define`, with arguments
   too, `#undef`, `#if`, `#ifdef`, `#ifndef`, `#elif`, `#else`, `#endif`,
   `#include`, `#includebuffer`, `#line`, `#error`; `#warning` and
