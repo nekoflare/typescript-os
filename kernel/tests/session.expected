@@ -1,10 +1,21 @@
 ACPI 1 (BOCHS), RSDT: FACP APIC HPET MCFG WAET DSDT
+ACPI: RSDP 0x00000000000F64E0 000014 (v00 BOCHS)
+ACPI: RSDT 0x000000003FFE2378 000038 (v01 BOCHS  BXPC     00000001 BXPC 00000001)
+ACPI: FACP 0x000000003FFE2170 0000F4 (v03 BOCHS  BXPC     00000001 BXPC 00000001)
+ACPI: FACS 0x000000003FFE0000 000040 (v00)
+ACPI: APIC 0x000000003FFE2264 000078 (v03 BOCHS  BXPC     00000001 BXPC 00000001)
+ACPI: HPET 0x000000003FFE22DC 000038 (v01 BOCHS  BXPC     00000001 BXPC 00000001)
+ACPI: MCFG 0x000000003FFE2314 00003C (v01 BOCHS  BXPC     00000001 BXPC 00000001)
+ACPI: WAET 0x000000003FFE2350 000028 (v01 BOCHS  BXPC     00000001 BXPC 00000001)
+ACPI: DSDT 0x000000003FFE0040 002130 (v01 BOCHS  BXPC     00000001 BXPC 00000001)
 MADT: LAPIC at 0xfee00000, CPUs (APIC IDs) 0, 8259 PICs
 MADT: IOAPIC 0 at 0xfec00000, GSIs from 0
 MADT: overrides IRQ 0 -> GSI 2, IRQ 5 -> GSI 5 (high, level), IRQ 9 -> GSI 9 (high, level), IRQ 10 -> GSI 10 (high, level), IRQ 11 -> GSI 11 (high, level)
 MADT: NMI on LINT1 of every CPU
 MCFG: ECAM at 0xb0000000, segment 0, buses 0-255
 FADT: SCI IRQ 9, PM1a control io 0x604, 64 GPEs, 8042, reset register
+FADT: PM1a event io 0x600, GPE0 io 0x620 (16 bytes), PM timer 0x608
+FADT: SMI command 0xb2 (enable 0x2), power button fixed, sleep button a device, reset io 0xcf9 <- 0xf, RTC century at CMOS 0x32
 HPET at 0xfed00000
 PCI 00:00.0 Host bridge: Intel 82G33/G31/P35/P31 DRAM controller (Q35 host bridge)
 PCI 00:01.0 VGA compatible controller: QEMU Standard VGA (Bochs display)
@@ -16,6 +27,7 @@ PCI 00:1f.0 ISA bridge: Intel 82801IB (ICH9) LPC interface
 PCI 00:1f.2 SATA controller: Intel 82801IR/IO/IH (ICH9R) SATA AHCI controller
 PCI 00:1f.3 SMBus: Intel 82801I (ICH9) SMBus controller
 aml: DSDT (8496 bytes of AML): 267 names, 72 methods, 43 devices, 0 _INI run, S5 sleep type 0/0
+aml: sleep states S3 (1/1), S4 (2/2), S5 (0/0)
 interrupts: LAPIC 0 (version 0x14), IOAPIC 0 (24 pins)
 interrupts: self-IPI delivered and dispatched
 agents: the main program ran while a worker computed

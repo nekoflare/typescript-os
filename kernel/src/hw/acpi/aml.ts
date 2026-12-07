@@ -397,8 +397,14 @@ export function embeddedController(): {
 export function describeAml(s: AmlSummary, timed = false): string[] {
   const errors = s.loadErrors + s.initErrors;
   const s5 = sleepType(5);
+  const states: string[] = [];
+  for (let i = 0; i <= 5; i++) {
+    const t = sleepType(i);
+    if (t !== null) states.push(`S${i} (${t[0]}/${t[1]})`);
+  }
   return [
     `aml: ${s.tables.join(" + ")} (${s.bytes} bytes of AML)${timed ? ` in ${Math.round(s.ms * 10) / 10} ms` : ""}: ${s.names} names, ${s.methods} methods, ${s.devices} devices, ${s.initialised} _INI run${s5 ? `, S5 sleep type ${s5[0]}/${s5[1]}` : ", no S5"}${errors ? `, ${errors} errors` : ""}`,
+    `aml: sleep states ${states.length ? states.join(", ") : "none"}`,
   ];
 }
 

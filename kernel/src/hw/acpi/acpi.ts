@@ -26,6 +26,10 @@ export type TableHeader = {
   revision: number;
   oem: string;
   oemTable: string;
+  oemRevision: number;
+  /** The tool that made it (ASL compiler's ID and revision). */
+  creator: string;
+  creatorRevision: number;
   /** The bytes sum to 0 mod 256, as they must. */
   checksumOk: boolean;
 };
@@ -117,12 +121,18 @@ export type Fadt = {
   facs: number;
 };
 
+/** The FACS, which has no common header: its length and version. */
+export type Facs = { address: number; length: number; version: number };
+
 export type Acpi = {
+  rsdp: number;
   revision: number;
   oem: string;
   /** "XSDT" or "RSDT": where the table list came from. */
   root: string;
+  rootHeader: TableHeader;
   tables: TableHeader[];
+  facs: Facs | null;
   madt: Madt | null;
   ecam: EcamRange[];
   fadt: Fadt | null;
@@ -138,24 +148,22 @@ function header(address: number): TableHeader {
   const signature = head.ascii(0, 4);
   // A length that can't be is a table that isn't one (a bad pointer):
   // only its header is mapped.
+  const ids = {
+    revision: head.u8(8),
+    oem: head.ascii(10, 6),
+    oemTable: head.ascii(16, 8),
+    oemRevision: head.u32(24),
+    creator: head.ascii(28, 4),
+    creatorRevision: head.u32(32),
+  };
   if (length < 36 || length > MAX_TABLE)
-    return {
-      signature,
-      address,
-      length: 36,
-      revision: head.u8(8),
-      oem: head.ascii(10, 6),
-      oemTable: head.ascii(16, 8),
-      checksumOk: false,
-    };
+    return { signature, address, length: 36, ...ids, checksumOk: false };
   const t = new Phys(address, length);
   return {
     signature,
     address,
     length,
-    revision: t.u8(8),
-    oem: t.ascii(10, 6),
-    oemTable: t.ascii(16, 8),
+    ...ids,
     checksumOk: t.sum(0, length) === 0,
   };
 }
@@ -292,11 +300,20 @@ export function acpi(): Acpi | null {
   const fadt = facp ? fadtOf(tableBytes(facp)) : null;
   if (fadt && fadt.dsdt !== 0) tables.push(header(fadt.dsdt));
   const hpetBase = hpet ? parseHpet(tableBytes(hpet)).base : null;
+  let facs: Facs | null = null;
+  if (fadt && fadt.facs !== 0) {
+    const f = new Phys(fadt.facs, 33);
+    if (f.ascii(0, 4) === "FACS")
+      facs = { address: fadt.facs, length: f.u32(4), version: f.u8(32) };
+  }
   cached = {
+    rsdp: rsdpAddr,
     revision: rsdp.revision,
-    oem: rsdp.oemId,
+    oem: rsdp.oemId.trimEnd(),
     root: root.signature,
+    rootHeader: root,
     tables,
+    facs,
     madt: madt ? madtOf(parseMadt(tableBytes(madt))) : null,
     ecam: mcfg ? parseMcfg(tableBytes(mcfg)) : [],
     fadt,
@@ -305,16 +322,47 @@ export function acpi(): Acpi | null {
   return cached;
 }
 
+function pad(s: string, n: number): string {
+  while (s.length < n) s += " ";
+  return s;
+}
+
+/** A hex number of `n` digits, upper case, without 0x (as Linux prints tables). */
+function hexDigits(v: number, n: number): string {
+  return hex(v, n).slice(2).toUpperCase();
+}
+
+/** A table as Linux lists it: signature, address, length, and who made it. */
+function tableLine(t: TableHeader): string {
+  return `ACPI: ${pad(t.signature, 4)} 0x${hexDigits(t.address, 16)} ${hexDigits(t.length, 6)} (v${hexDigits(t.revision, 2)} ${pad(t.oem, 6)} ${pad(t.oemTable, 8)} ${hexDigits(t.oemRevision, 8)} ${pad(t.creator, 4)} ${hexDigits(t.creatorRevision, 8)})${t.checksumOk ? "" : " bad checksum"}`;
+}
+
+function gasText(g: Gas | null): string {
+  return g === null
+    ? "none"
+    : `${typeof g.space === "number" ? `space ${g.space}` : g.space} ${hex(g.address)}`;
+}
+
 /** What ACPI says, a line per thing, for the boot log. */
 export function describeAcpi(a: Acpi): string[] {
   const lines = [
     `ACPI ${a.revision >= 2 ? "2+" : "1"} (${a.oem}), ${a.root}: ${a.tables.map((t) => t.signature + (t.checksumOk ? "" : "!")).join(" ")}`,
+    `ACPI: RSDP 0x${hexDigits(a.rsdp, 16)} ${hexDigits(a.revision >= 2 ? 36 : 20, 6)} (v${hexDigits(a.revision, 2)} ${a.oem})`,
+    tableLine(a.rootHeader),
   ];
+  for (const t of a.tables) {
+    lines.push(tableLine(t));
+    if (t.signature === "FACP" && a.facs !== null)
+      lines.push(
+        `ACPI: FACS 0x${hexDigits(a.facs.address, 16)} ${hexDigits(a.facs.length, 6)} (v${hexDigits(a.facs.version, 2)})`,
+      );
+  }
   const m = a.madt;
   if (m) {
     const cpus = m.cpus.filter((c) => c.enabled).map((c) => c.apicId);
+    const hotplug = m.cpus.filter((c) => !c.enabled && c.onlineCapable).length;
     lines.push(
-      `MADT: LAPIC at ${hex(m.lapicAddress)}, CPUs (APIC IDs) ${cpus.join(", ")}${m.pcatCompat ? ", 8259 PICs" : ""}`,
+      `MADT: LAPIC at ${hex(m.lapicAddress)}, CPUs (APIC IDs) ${cpus.join(", ")}${hotplug ? ` (${hotplug} more can be brought online)` : ""}${m.pcatCompat ? ", 8259 PICs" : ""}`,
     );
     for (const io of m.ioApics)
       lines.push(
@@ -345,6 +393,36 @@ export function describeAcpi(a: Acpi): string[] {
     lines.push(
       `FADT: SCI IRQ ${f.sciIrq}, PM1a control ${pm1}, ${gpes} GPEs${f.has8042 ? ", 8042" : ""}${f.resetRegister ? ", reset register" : ""}`,
     );
+    if (f.hardwareReduced)
+      lines.push(
+        `FADT: hardware-reduced, sleep control ${gasText(f.sleepControl)}, status ${gasText(f.sleepStatus)}`,
+      );
+    else {
+      const blocks = [`PM1a event ${gasText(f.pm1aEvent)}`];
+      if (f.pm1bEvent) blocks.push(`PM1b event ${gasText(f.pm1bEvent)}`);
+      if (f.pm1bControl) blocks.push(`PM1b control ${gasText(f.pm1bControl)}`);
+      if (f.gpe0)
+        blocks.push(`GPE0 ${gasText(f.gpe0)} (${f.gpe0Length} bytes)`);
+      if (f.gpe1)
+        blocks.push(
+          `GPE1 ${gasText(f.gpe1)} (${f.gpe1Length} bytes, from ${f.gpe1Base})`,
+        );
+      if (f.pmTimer) blocks.push(`PM timer ${hex(f.pmTimer)}`);
+      lines.push(`FADT: ${blocks.join(", ")}`);
+    }
+    const more: string[] = [];
+    if (f.smiCommand)
+      more.push(
+        `SMI command ${hex(f.smiCommand)} (enable ${hex(f.acpiEnable)})`,
+      );
+    more.push(
+      `power button ${f.powerButtonDevice ? "a device" : "fixed"}, sleep button ${f.sleepButtonDevice ? "a device" : "fixed"}`,
+    );
+    if (f.resetRegister)
+      more.push(`reset ${gasText(f.resetRegister)} <- ${hex(f.resetValue)}`);
+    if (f.century) more.push(`RTC century at CMOS ${hex(f.century)}`);
+    if (f.legacyDevices) more.push("legacy devices");
+    lines.push(`FADT: ${more.join(", ")}`);
   }
   if (a.hpet !== null) lines.push(`HPET at ${hex(a.hpet)}`);
   return lines;
