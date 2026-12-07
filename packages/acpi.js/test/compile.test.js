@@ -1633,3 +1633,30 @@ Method (MA) { MA () Return (Timer) }
     "4 2132 64-bit return value will be truncated to 32 bits (DSDT or SSDT version < 2)",
   ]);
 });
+
+test("compile warns of buffer fields past their buffer's end", () => {
+  const out = [];
+  compile(
+    `DefinitionBlock ("", "SSDT", 2, "O", "T", 1) {
+Name (B4, Buffer (4) {})
+Name (BD, Buffer () {1, 2})
+Method (M, 1) {
+  CreateDWordField (B4, 0, F1)
+  CreateDWordField (B4, 1, F2)
+  CreateWordField (BD, 1, F3)
+  CreateField (B4, 25, 8, F4)
+  CreateField (B4, 0, 0, F5)
+  CreateByteField (Arg0, 9, F6)
+  Return (F1 + F2 + F3 + F4 + F5 + F6)
+}
+}`,
+    { warn: (w) => out.push(`${w.line} ${w.id} ${w.reason}`) },
+  );
+  // A Buffer's length is its initializers' when it has none.
+  assert.deepEqual(out, [
+    "6 3165 Buffer field extends beyond end of target buffer",
+    "7 3165 Buffer field extends beyond end of target buffer",
+    "8 3165 Buffer field extends beyond end of target buffer",
+    "9 3083 Field length must be non-zero",
+  ]);
+});

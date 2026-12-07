@@ -417,6 +417,8 @@ type Entry = {
   noValue?: boolean;
   /** Where the table declares it. */
   at?: Pos;
+  /** A Name's value, as written. */
+  value?: Term;
   /** Its ACPICA type as iasl's load gives it (an Alias's is its own, a field's a field unit's). */
   etype?: number;
   /** Whether a name in the table refers to it (iasl's ANOBJ_IS_REFERENCED). */
@@ -1001,6 +1003,11 @@ class Compiler {
           etypeBtype(nameEtype(v === null ? 0 : this.valueBtype(v))),
           nameEtype(v === null ? 0 : this.valueBtype(v)),
         );
+        if (path !== null && v !== null) {
+          const e = this.ns.get(this.key(path));
+          if (e !== undefined && e.defined === true && e.value === undefined)
+            e.value = v;
+        }
         // A Processor's _UID is an Integer (LdCheckSpecialNames).
         if (
           this.check &&
@@ -1202,6 +1209,104 @@ class Compiler {
       tag.bits < fieldBits ? 3129 : 3128,
       `ResourceTag ${tag.bits < fieldBits ? "smaller" : "larger"} than Field (Size mismatch, Tag: ${bits(tag.bits)}, Field: ${bits(fieldBits)})`,
     );
+    return [];
+  }
+
+  /**
+   * iasl's warnings of a Create*Field past the end of a Name's Buffer, or
+   * of none at all (AnValidateCreateBufferField): of a Buffer whose
+   * length is a constant (as OpnDoBuffer leaves it: its initializers' if
+   * a number is less, but Zero, One, and what folds to them, as they are),
+   * and an index and a width that are, in 32 bits. Gives nothing to
+   * compile.
+   */
+  private bufferFieldWarning(n: string, a: (Term | null)[]): Bytes {
+    const constant = (t: Term | null): U64 | null => {
+      if (t === null) return null;
+      if (isId(t, "ones")) return null;
+      if (t.k === "id") {
+        const tag = this.tag(t.name, t.at);
+        if (tag !== null)
+          return u64(
+            n === "createfield" || n === "createbitfield"
+              ? tag.bit
+              : this.tagBytes(tag, t.at),
+          );
+      }
+      return this.constantOf(this.foldTerm(t));
+    };
+    const target = a[0] ?? null;
+    if (
+      target === null ||
+      target.k !== "id" ||
+      this.isConstantKeyword(target.name) ||
+      RESERVED_SEGS.has(target.name.toUpperCase())
+    )
+      return [];
+    const k = this.lookup(parsePath(target.name, target.at), this.scope, true);
+    const value = k === null ? undefined : this.ns.get(k)?.value;
+    if (
+      value === undefined ||
+      value.k !== "call" ||
+      lower(value.name) !== "buffer"
+    )
+      return [];
+    const size = value.args?.[0] ?? null;
+    let length: number;
+    {
+      const list = value.body ?? [];
+      const count =
+        list.length === 1 && list[0]?.k === "str"
+          ? list[0].v.length + 1
+          : list.length;
+      if (size === null) length = count;
+      else {
+        const c = constant(size);
+        if (c === null) return [];
+        // Zero and One (or what folds to them) stay as they are; a
+        // larger number is the length, a smaller the initializers'.
+        const keyword =
+          isId(size, "zero") ||
+          isId(size, "one") ||
+          (size.k !== "int" && c.hi === 0 && c.lo <= 1);
+        length = keyword || c.hi !== 0 || c.lo > count ? c.lo : count;
+      }
+    }
+    const index = constant(a[1] ?? null);
+    if (index === null) return [];
+    let last = index.lo;
+    let at = a[1]!.at;
+    switch (n) {
+      case "createbitfield":
+        last >>>= 3;
+        break;
+      case "createwordfield":
+        last = (last + 1) >>> 0;
+        break;
+      case "createdwordfield":
+        last = (last + 3) >>> 0;
+        break;
+      case "createqwordfield":
+        last = (last + 7) >>> 0;
+        break;
+      case "createfield": {
+        const width = constant(a[2] ?? null);
+        if (width === null) return [];
+        at = a[2]!.at;
+        if (width.lo === 0) {
+          this.warning(at, 3083, "Field length must be non-zero");
+          return [];
+        }
+        last = ((last + width.lo - 1) >>> 0) >>> 3;
+        break;
+      }
+    }
+    if (length === 0 || last >= length)
+      this.warning(
+        at,
+        3165,
+        "Buffer field extends beyond end of target buffer",
+      );
     return [];
   }
 
@@ -1771,6 +1876,7 @@ class Compiler {
           ...this.termArg(need(0, "a source")),
           ...this.indexArg(need(1, "a bit index"), true),
           ...this.termArg(need(2, "a width")),
+          ...this.bufferFieldWarning(n, a),
           ...this.tagSizeWarning(
             a[1] ?? null,
             a[2]?.k === "int" && a[2].v.hi === 0 ? a[2].v.lo : 0,
@@ -1857,6 +1963,7 @@ class Compiler {
         ...this.termArg(need(0, "a source")),
         ...this.indexArg(need(1, "an index"), n === "createbitfield"),
         ...this.tagSizeWarning(a[1] ?? null, CREATE_FIELD_BITS[n]),
+        ...this.bufferFieldWarning(n, a),
         ...defName(2),
       ];
       if (this.check) this.typecheck(t, n);

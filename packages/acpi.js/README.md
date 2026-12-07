@@ -576,7 +576,8 @@ false` its `-on`. Externals go in
   itself (3023), a string's escape of NUL or past ASCII, which is left
   out of it as iasl leaves it (3055), an unknown escape, which is the
   character (3046), a method's call of itself (2098), `Timer` in a table
-  of 32-bit integers (2132), a `Processor` (3168), a static
+  of 32-bit integers (2132), a `Create*Field` past the end of a `Name`'s
+  `Buffer` (3165) or of no width (3083), a `Processor` (3168), a static
   `OperationRegion` in a method (3175), an `Acquire`'s or a `Wait`'s
   result unused (3130), a `_REG` without a region (3079), a statement
   after a `Return` (3134), an unknown reserved name (3133) or the
