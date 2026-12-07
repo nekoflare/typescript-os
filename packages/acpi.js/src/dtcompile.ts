@@ -58,9 +58,9 @@ export class Subtable {
   peer: Subtable | null = null;
   /** The next one down the stack of those being filled. */
   stackNext: Subtable | null = null;
-  constructor(length: number) {
-    this.buf = new Uint8Array(length);
-    this.totalLength = length;
+  constructor(buf: Uint8Array) {
+    this.buf = buf;
+    this.totalLength = buf.length;
   }
   get length(): number {
     return this.buf.length;
@@ -103,6 +103,7 @@ export const enum Msg {
   INVALID_LENGTH = 6049,
   INVALID_TYPE = 6058,
   COMPILER_INTERNAL = 6010,
+  MEMORY_ALLOCATION = 6069,
   INVALID_UUID = 6059,
   STRING_LENGTH = 6123,
   SYNTAX = 6126,
@@ -136,6 +137,7 @@ const MESSAGES: Record<number, string> = {
   [Msg.INVALID_TYPE]: "Invalid type",
   [Msg.SYNTAX]: "",
   [Msg.COMPILER_INTERNAL]: "Internal compiler error",
+  [Msg.MEMORY_ALLOCATION]: "Memory allocation failure",
   [Msg.INVALID_UUID]:
     'UUID string must be of the form "aabbccdd-eeff-gghh-iijj-kkllmmnnoopp"',
 };
@@ -452,6 +454,20 @@ const PRECEDENCE: Record<string, number> = {
 };
 
 /** A data table's compilation: ACPICA's globals. */
+/** A failure that ends the compilation: ACPICA's ACPI_FAILURE status, passed up. */
+export class Failed extends Error {
+  constructor(readonly status: Status) {
+    super("failed");
+  }
+}
+
+/**
+ * The most a data table's compilation allocates: past it, it fails as
+ * iasl does when its allocator gives out ("Memory allocation failure"),
+ * which happens wherever malloc says no.
+ */
+const ALLOCATION_LIMIT = 256 << 20;
+
 export class DtCompiler {
   root: Subtable | null = null;
   private stack: Subtable | null = null;
@@ -553,8 +569,32 @@ export class DtCompiler {
   }
 
   /** A new subtable, `length` bytes of zeros. */
+  private allocated = 0;
+  /** How many lines the source has: where iasl's scanner is, after it, for errors of no field's. */
+  lines = 0;
+
+  /**
+   * Counts `length` bytes as allocated, or ends the compilation where
+   * that's more than it may have, as iasl's allocator ends it.
+   */
+  reserve(length: number): void {
+    this.allocated += length;
+    if (this.allocated > ALLOCATION_LIMIT) {
+      this.errors.push(
+        new AslError(MESSAGES[Msg.MEMORY_ALLOCATION], this.lines, 0),
+      );
+      throw new Failed(Status.ERROR);
+    }
+  }
+
+  /** `length` bytes, counted against what may be allocated. */
+  allocate(length: number): Uint8Array {
+    this.reserve(length);
+    return new Uint8Array(length);
+  }
+
   alloc(length: number): Subtable {
-    const s = new Subtable(length);
+    const s = new Subtable(this.allocate(length));
     if (length > 0) this.chain.push(s);
     return s;
   }

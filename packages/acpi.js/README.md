@@ -621,7 +621,10 @@ false` its `-on`. Externals go in
   corpus's 7,033 distinct tables other than DSDTs and SSDTs (every kind
   of which is one of those, or one iasl compiles as generic fields), the
   6,593 that iasl -d's source compiles to compile to iasl's bytes, and
-  the 425 it refuses are refused with iasl's first error.
+  the 425 it refuses are refused with iasl's first error. What a data
+  table's compilation allocates is limited to 256 MiB: past that it
+  fails as iasl does where its allocator gives out ("Memory allocation
+  failure").
 - `walk(node, visit)`: visits a node and everything under it, parents
   first (`visit` returning false skips a node's children).
 - `typeName(type)` and `spaceName(space)`: a type's name (`"Integer"`)

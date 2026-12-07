@@ -1877,3 +1877,25 @@ test("compile compiles data tables whose fields count or place their subtables, 
     "534445563b000000013241434d4500005445535454424c0001000000494e544c12122520010017000000000010000400140003001f0300010a0b0c",
   );
 });
+
+test("compile's SLIT is iasl's: one row's buffer for every row, and no more memory than it may have", () => {
+  // The second row is in error, and keeps the first's bytes, as iasl's does under force.
+  assert.equal(
+    hex(
+      compile(
+        'Signature : "SLIT"\nTable Length : 0\nRevision : 01\nChecksum : 00\nOem ID : "ACME"\nOem Table ID : "TESTTBL"\nOem Revision : 1\nAsl Compiler ID : "XXXX"\nAsl Compiler Revision : 0\nLocalities : 0000000000000002\nLocality   0 : 0A 14\nLocality   1 : 14\n',
+        { ...IASL, force: true },
+      ),
+    ),
+    "534c495430000000017c41434d4500005445535454424c0001000000494e544c1212252002000000000000000a140a14",
+  );
+  // A count of localities past what may be allocated fails, at the source's end, as iasl's allocator does.
+  assert.throws(
+    () =>
+      compile(
+        'Signature : "SLIT"\nTable Length : 0\nRevision : 01\nChecksum : 00\nOem ID : "ACME"\nOem Table ID : "TESTTBL"\nOem Revision : 1\nAsl Compiler ID : "XXXX"\nAsl Compiler Revision : 0\nLocalities : 00000000FFFFFFF0\nLocality   0 : 0A 14\n',
+        IASL,
+      ),
+    (e) => e.line === 11 && e.reason === "Memory allocation failure",
+  );
+});

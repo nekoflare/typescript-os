@@ -11,17 +11,11 @@ import {
   type Field,
   Msg,
   Status,
+  Failed,
   type Subtable,
   scanFields,
 } from "./dtcompile.js";
 import { Dmt, INFO, type Info } from "./dtinfo.js";
-
-/** A failure that ends the compilation: ACPICA's ACPI_FAILURE status, passed up. */
-class Failed extends Error {
-  constructor(readonly status: Status) {
-    super("failed");
-  }
-}
 
 /** Compiles a table's subtables, from the fields after its header. */
 type Handler = (c: Tables, cursor: Cursor) => void;
@@ -323,13 +317,24 @@ const HANDLERS: Record<string, Handler> = {
     if (sub === null) return;
     const parent = c.peek();
     const localities = c.read(sub, 0, 4);
+    // One row's buffer for every row, as iasl's, so a row in error keeps
+    // the row before's bytes (what force puts out). It's filled only by a
+    // row of as many items as there are localities, and an item takes
+    // 2 characters at least: a count no row could reach has no buffer.
+    let longest = 0;
+    for (let f = l.f; f !== null; f = f.next) {
+      longest = Math.max(longest, f.value.length);
+    }
+    c.reserve(localities);
+    const row = new Uint8Array(localities <= longest ? localities : 0);
     let count = 0;
     let last: Field | null = null;
     for (let f = l.f; f !== null; f = f.next) {
-      const b = new Uint8Array(localities);
-      c.buffer(b, 0, f.value, f, localities);
+      c.buffer(row, 0, f.value, f, localities);
       count++;
-      c.insert(parent, c.create(b));
+      // The rows are what the table is only when there are as many of them
+      // as localities; else it fails, below.
+      if (row.length === localities) c.insert(parent, c.create(row));
       last = f;
     }
     if (count !== localities) {
@@ -1082,6 +1087,7 @@ export function compileDataTable(
   const fields = scanFields(source);
   for (let i = 0; i + 1 < fields.length; i++) fields[i].next = fields[i + 1];
   const c = new Tables();
+  c.lines = source.split("\n").length - (source.endsWith("\n") ? 1 : 0);
   try {
     compileFields(c, fields[0] ?? null, options);
   } catch (e) {
