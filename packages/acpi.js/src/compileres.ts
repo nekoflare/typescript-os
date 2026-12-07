@@ -9,7 +9,12 @@ type Bytes = number[];
 
 /** What the compiler gives the macros: constants' values. */
 export type ResourceContext = {
-  number(t: Term | null, what: string, max: number): number;
+  number(
+    t: Term | null,
+    what: string,
+    max: number,
+    limit?: [number, string],
+  ): number;
   constant(t: Term): U64 | null;
   /** Whether to make iasl's checks of descriptors' values. */
   check?: boolean;
@@ -149,6 +154,11 @@ class Args {
     return this.t.at;
   }
 
+  /** Whether iasl's checks are made. */
+  get checking(): boolean {
+    return this.ctx.check === true;
+  }
+
   arg(i: number): Term | null {
     return this.a[i] ?? null;
   }
@@ -165,14 +175,20 @@ class Args {
     return k;
   }
 
-  /** An integer of at most `max`; `fallback` if it's left out (-1: it can't be). */
-  num(i: number, max: number, fallback: number, what: string): number {
+  /** An integer of at most `max` (and `limit`'s, if given); `fallback` if it's left out (-1: it can't be). */
+  num(
+    i: number,
+    max: number,
+    fallback: number,
+    what: string,
+    limit?: [number, string],
+  ): number {
     const x = this.arg(i);
     if (x === null) {
       if (fallback < 0) return fail(this.at, `${this.t.name} needs ${what}`);
       return fallback;
     }
-    return this.ctx.number(x, what, max);
+    return this.ctx.number(x, what, max, limit);
   }
 
   /** A QWord. */
@@ -192,7 +208,6 @@ class Args {
       return fail(this.at, `${this.t.name} needs ${what}`);
     }
     if (x.k !== "str") return fail(x.at, `${what}: a string expected`);
-    if (x.v.length === 0 && !optional) fail(x.at, `${what} is empty`);
     return x.v;
   }
 
@@ -205,18 +220,45 @@ class Args {
     return this.byteList(x.body ?? [], 0xff);
   }
 
-  /** The list in braces: integers of at most `max`. */
-  byteList(list: (Term | null)[], max: number): Bytes {
+  /** The list in braces: integers of at most `max` (and `limit`'s, if given). */
+  byteList(
+    list: (Term | null)[],
+    max: number,
+    limit?: [number, string],
+  ): Bytes {
     return list.map((x) => {
       if (x === null) return fail(this.at, "an empty item in a list");
-      return this.ctx.number(x, "a list's item", max);
+      return this.ctx.number(x, "a list's item", max, limit);
     });
   }
 
-  list(max: number): number[] {
-    return this.byteList(this.t.body ?? [], max);
+  list(max: number, limit?: [number, string]): number[] {
+    return this.byteList(this.t.body ?? [], max, limit);
+  }
+
+  /** A pin list: a DWordList, of which iasl keeps 16 bits, with no pin twice, and one at least. */
+  pins(): number[] {
+    const xs = this.distinct(0xffffffff);
+    if (xs.length === 0) fail(this.at, TOO_FEW_INTERRUPTS);
+    return xs.map((x) => x & 0xffff);
+  }
+
+  /** A list that may not have a value twice (iasl's RsCheckListForDuplicates: the later is the error). */
+  distinct(max: number, limit?: [number, string]): number[] {
+    const xs = this.list(max, limit);
+    const body = (this.t.body ?? []).filter((x): x is Term => x !== null);
+    if (this.ctx.check === true)
+      for (let i = 1; i < xs.length; i++)
+        if (xs.indexOf(xs[i]) < i) fail(body[i].at, "Duplicate value in list");
+    return xs;
   }
 }
+
+const IRQ_NUMBER: [number, string] = [
+  15,
+  "Invalid interrupt number (must be 0-15)",
+];
+const TOO_FEW_INTERRUPTS = "Too few interrupts (1 minimum required)";
 
 /** A string and its NUL. */
 const cstr = (s: Bytes): Bytes => [...s, 0];
@@ -231,9 +273,17 @@ function mask(items: number[], bits: number, at: Pos): number {
 }
 
 /** An optional ResourceSourceIndex and ResourceSource (address descriptors and Interrupt). */
-function source(a: Args, indexAt: number, sourceAt: number): Bytes {
+function source(
+  a: Args,
+  indexAt: number,
+  sourceAt: number,
+  interrupt = false,
+): Bytes {
   const index = a.arg(indexAt);
   const s = a.str(sourceAt, true, "the resource source");
+  // A source needs its index: an empty one too, Interrupt's.
+  if (a.checking && index === null && s !== null && (interrupt || s.length > 0))
+    fail(a.arg(sourceAt)!.at, "Missing ResourceSourceIndex (required)");
   const out: Bytes = [];
   if (index !== null || s !== null)
     out.push(a.num(indexAt, 0xff, 0, "the source index"));
@@ -441,7 +491,7 @@ function gpio(n: string, a: Args): Bytes {
   const index = a.num(i + 1, 0xff, 0, "the source index");
   const consumer = a.key(i + 2, CONSUME, 1, "a resource type");
   const vendor = a.vendor(i + 4);
-  const pins = a.list(0xffff);
+  const pins = a.pins();
   if (int && pins.length !== 1) fail(a.at, "GpioInt has one pin");
   const sourceAt = 23 + pins.length * 2;
   const vendorAt = sourceAt + src.length + 1;
@@ -485,7 +535,7 @@ function pinDescriptor(n: string, a: Args): Bytes | null {
       const index = a.num(4, 0xff, 0, "the source index");
       a.key(5, CONSUME, 1, "a resource type");
       const vendor = a.vendor(7);
-      const pins = a.list(0xffff);
+      const pins = a.pins();
       const at = 18 + pins.length * 2;
       out
         .u8(0x8d)
@@ -517,7 +567,7 @@ function pinDescriptor(n: string, a: Args): Bytes | null {
       const index = a.num(4, 0xff, 0, "the source index");
       const consumer = a.key(5, CONSUME, 1, "a resource type");
       const vendor = a.vendor(7);
-      const pins = a.list(0xffff);
+      const pins = a.pins();
       const at = 20 + pins.length * 2;
       out
         .u8(0x8f)
@@ -540,7 +590,7 @@ function pinDescriptor(n: string, a: Args): Bytes | null {
       const label = a.str(0, false, "the label")!;
       const consumer = a.key(1, CONSUME, 0, "a resource type");
       const vendor = a.vendor(3);
-      const pins = a.list(0xffff);
+      const pins = a.pins();
       const at = 14 + pins.length * 2;
       out
         .u8(0x90)
@@ -608,7 +658,9 @@ export function resourceDescriptor(t: Term, ctx: ResourceContext): Bytes {
   const a = new Args(t, ctx);
   switch (n) {
     case "irqnoflags":
-      return new Out().u8(0x22).u16(mask(a.list(15), 16, t.at)).b;
+      return new Out()
+        .u8(0x22)
+        .u16(mask(a.distinct(0xff, IRQ_NUMBER), 16, t.at)).b;
     case "irq": {
       const he = a.key(0, HE, -1, "Edge or Level");
       const ll = a.key(
@@ -620,7 +672,7 @@ export function resourceDescriptor(t: Term, ctx: ResourceContext): Bytes {
       const shr = a.key(2, SHR, 0, "a sharing");
       return new Out()
         .u8(0x23)
-        .u16(mask(a.list(15), 16, t.at))
+        .u16(mask(a.distinct(0xff, IRQ_NUMBER), 16, t.at))
         .u8(he | (ll << 3) | (shr << 4)).b;
     }
     case "dma": {
@@ -629,7 +681,13 @@ export function resourceDescriptor(t: Term, ctx: ResourceContext): Bytes {
       const siz = a.key(2, SIZ, -1, "a transfer size");
       return new Out()
         .u8(0x2a)
-        .u8(mask(a.list(7), 8, t.at))
+        .u8(
+          mask(
+            a.distinct(0xff, [7, "Invalid DMA channel (must be 0-7)"]),
+            8,
+            t.at,
+          ),
+        )
         .u8(siz | (bm << 2) | (typ << 5)).b;
     }
     case "io":
@@ -643,7 +701,7 @@ export function resourceDescriptor(t: Term, ctx: ResourceContext): Bytes {
     case "fixedio":
       return new Out()
         .u8(0x4b)
-        .u16(a.num(0, 0x3ff, -1, "the address"))
+        .u16(a.num(0, 0xffff, -1, "the address"))
         .u8(a.num(1, 0xff, -1, "the length")).b;
     case "fixeddma":
       return new Out()
@@ -653,8 +711,7 @@ export function resourceDescriptor(t: Term, ctx: ResourceContext): Bytes {
         .u8(a.key(2, DTS, 2, "a transfer width")).b;
     case "vendorshort": {
       const data = a.list(0xff);
-      if (data.length < 1 || data.length > 7)
-        fail(t.at, "VendorShort has 1 to 7 bytes");
+      if (data.length > 7) fail(t.at, "Too many vendor data bytes (7 max)");
       return new Out().u8(0x70 | data.length).bytes(data).b;
     }
     case "vendorlong": {
@@ -696,7 +753,12 @@ export function resourceDescriptor(t: Term, ctx: ResourceContext): Bytes {
         .u8(space)
         .u8(a.num(1, 0xff, -1, "the bit width"))
         .u8(a.num(2, 0xff, -1, "the bit offset"))
-        .u8(a.num(4, 4, 0, "the access size"))
+        .u8(
+          a.num(4, 0xff, 0, "the access size", [
+            4,
+            "Invalid AccessSize (Maximum is 4 - QWord access)",
+          ]),
+        )
         .u64(a.wide(3, "the address")).b;
     }
     case "interrupt": {
@@ -709,16 +771,16 @@ export function resourceDescriptor(t: Term, ctx: ResourceContext): Bytes {
         "ActiveHigh or ActiveLow",
       );
       const shr = a.key(3, SHR, 0, "a sharing");
-      const list = a.list(0xffffffff);
-      if (list.length === 0 || list.length > 255)
-        fail(t.at, "Interrupt has 1 to 255 interrupts");
+      const list = a.distinct(0xffffffff);
+      if (list.length === 0) fail(t.at, TOO_FEW_INTERRUPTS);
+      if (list.length > 255) fail(t.at, "Too many interrupts (255 max)");
       const out = new Out()
         .u8(0x89)
         .u16(0)
         .u8(consumer | (he << 1) | (ll << 2) | (shr << 3))
         .u8(list.length);
       for (const v of list) out.u32(v);
-      out.bytes(source(a, 4, 5));
+      out.bytes(source(a, 4, 5, true));
       return sized(out.b);
     }
     case "gpioint":

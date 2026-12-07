@@ -42,6 +42,8 @@ export type Term =
       args: (Term | null)[] | null;
       body: (Term | null)[] | null;
       at: Pos;
+      /** Where its list's closing brace is, if it has a list. */
+      end?: Pos;
     }
   /** An ASL 2.0 operator: binary, unary (`!`, `~`), postfix (`++`, `--`), compound assignment. */
   | { k: "op"; op: string; a: Term; b: Term | null; at: Pos }
@@ -387,6 +389,9 @@ export class Parser {
    * term list hasn't any, an initializer list has). An empty place between
    * commas (a reserved field's name) is null.
    */
+  /** Where the last list's closing brace was. */
+  private listEnd: Pos = { line: 1, column: 1 };
+
   private list(): (Term | null)[] {
     this.expect("{");
     const out: (Term | null)[] = [];
@@ -402,6 +407,7 @@ export class Parser {
       out.push(this.expr(0));
       afterComma = false;
     }
+    this.listEnd = this.tok.at;
     this.take();
     return out;
   }
@@ -553,7 +559,8 @@ export class Parser {
       const body = this.isPunct("{") ? this.list() : null;
       if (args === null && body === null)
         return { k: "id", name: t.v, at: t.at };
-      return { k: "call", name: t.v, args, body, at: t.at };
+      if (body === null) return { k: "call", name: t.v, args, body, at: t.at };
+      return { k: "call", name: t.v, args, body, at: t.at, end: this.listEnd };
     }
     if (t.t === "end") return fail(t.at, "the source ends too soon");
     return fail(t.at, `"${t.v}" isn't where a term can be`);

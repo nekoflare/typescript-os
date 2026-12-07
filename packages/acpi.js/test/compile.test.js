@@ -128,7 +128,7 @@ test("errors say what and where", () => {
         "    Name (R, ResourceTemplate () { IO (Decode16, 0x10000, 0, 1, 1) })",
       ),
     )[2],
-    /minimum/,
+    /Constant out of range \(0x10000, allowable: 0x0-0xFFFF\)/,
   );
   assert.match(
     where(
@@ -1004,4 +1004,84 @@ test("compile checks address descriptors' values as iasl does", () => {
     "WordBusNumber (ResourceProducer, MinFixed, MaxFixed, PosDecode, 0x0, 0x0, 0xFF, 0x0, 0x100,,,)",
   ])
     compile(rt(d));
+});
+
+test("compile checks resource descriptors' lists and ranges as iasl does", () => {
+  const rt = (d) =>
+    `DefinitionBlock ("", "SSDT", 2, "O", "T", 1) { Name (RT, ResourceTemplate () {\n${d}\n}) }`;
+  for (const [d, reason, line] of [
+    ["IRQNoFlags () {1, 1}", "Duplicate value in list", 2],
+    ["IRQNoFlags () {16}", "Invalid interrupt number (must be 0-15)", 2],
+    [
+      "DMA (Compatibility, BusMaster, Transfer8) {8}",
+      "Invalid DMA channel (must be 0-7)",
+      2,
+    ],
+    [
+      "Interrupt (ResourceConsumer, Edge, ActiveHigh, Exclusive) {}",
+      "Too few interrupts (1 minimum required)",
+      2,
+    ],
+    [
+      'PinFunction (Exclusive, PullUp, 0, "\\G", 0) {1,\n1}',
+      "Duplicate value in list",
+      3,
+    ],
+    [
+      'Interrupt (ResourceConsumer, Edge, ActiveHigh, Exclusive, , "\\X") {1}',
+      "Missing ResourceSourceIndex (required)",
+      2,
+    ],
+    [
+      "StartDependentFn (3, 0) {}\nEndDependentFn ()",
+      "Invalid priority value",
+      2,
+    ],
+    [
+      "StartDependentFn (0, 0) {\nIRQNoFlags () {1}\n}\n",
+      "Missing EndDependentFn() macro in dependent resource list",
+      6,
+    ],
+    [
+      "EndDependentFn ()",
+      "Missing StartDependentFn() macro in dependent resource list",
+      2,
+    ],
+    [
+      "StartDependentFn (0, 0) { StartDependentFn (0, 0) {} }\nEndDependentFn ()",
+      "Dependent function macros cannot be nested",
+      2,
+    ],
+    [
+      "Register (SystemMemory, 8, 0, 0x1000, 5)",
+      "Invalid AccessSize (Maximum is 4 - QWord access)",
+      2,
+    ],
+    [
+      "VendorShort () {1, 2, 3, 4, 5, 6, 7, 8}",
+      "Too many vendor data bytes (7 max)",
+      2,
+    ],
+  ])
+    assert.throws(
+      () => compile(rt(d)),
+      (e) => e instanceof AslError && e.reason === reason && e.line === line,
+      d,
+    );
+  // What iasl takes: FixedIO's 16 bits, no vendor bytes, empty sources,
+  // pins past 16 bits (it keeps 16).
+  for (const d of [
+    "FixedIO (0x400, 1)",
+    "VendorShort () {}",
+    'I2cSerialBusV2 (0x10, ControllerInitiated, 100000, AddressingMode7Bit, "", 0, ResourceConsumer)',
+    'GpioIo (Exclusive, PullUp, 0, 0, IoRestrictionNone, "\\G") {0x10001, 1}',
+  ])
+    compile(rt(d));
+  assert.throws(
+    () =>
+      compile(
+        `DefinitionBlock ("", "SSDT", 2, "O", "T", 1) { Mutex (MX, 16) }`,
+      ),
+    (e) => e.reason === "SyncLevel must be in the range 0-15",
+  );
 });

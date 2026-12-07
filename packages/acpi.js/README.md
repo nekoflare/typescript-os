@@ -514,7 +514,12 @@ false` its `-on`. Externals go in
   (`IO`, `Memory24`, `Memory32`, `Word*`, `DWord*`, `QWord*`,
   `Extended*`: a minimum above the maximum, a length past the window,
   a granularity or alignment that doesn't fit, a length that doesn't
-  go with the fixed flags, all zeros without a name), and a local or argument read before the text has
+  go with the fixed flags, all zeros without a name), a value twice in
+  a descriptor's list (IRQs, DMA channels, interrupts, pins), an IRQ
+  past 15 or a DMA channel past 7, an empty list of interrupts or pins,
+  a resource source without its index, `StartDependentFn` and
+  `EndDependentFn` that don't pair or that nest, a constant too wide
+  for its place (iasl's "Constant out of range"), and a local or argument read before the text has
   set it (`RefOf` sets it; `ObjectType` may read it unset), a constant
   expression iasl can't evaluate (a division by zero, a BCD that
   overflows), and a `Name` whose value isn't data or doesn't fold to a

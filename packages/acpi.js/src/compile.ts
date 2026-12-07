@@ -446,11 +446,22 @@ class Compiler {
   }
 
   /** A constant argument: an integer (or Zero, One, Ones), as a number. */
-  number(t: Term | null, what: string, max: number): number {
+  number(
+    t: Term | null,
+    what: string,
+    max: number,
+    limit?: [number, string],
+  ): number {
     if (t === null) return fail(this.at, `${what} is needed`);
     const v = this.constantOf(t);
-    if (v === null || v.hi !== 0 || v.lo > max)
-      return fail(t.at, `${what} must be an integer of ${max} at most`);
+    if (v === null) return fail(t.at, `${what} must be an integer`);
+    // As iasl checks a ByteConst, WordConst or DWordConst (UtCheckIntegerRange).
+    if (v.hi !== 0 || v.lo > max)
+      return fail(
+        t.at,
+        `Constant out of range (0x${v.lo.toString(16).toUpperCase()}, allowable: 0x0-0x${max.toString(16).toUpperCase()})`,
+      );
+    if (limit !== undefined && v.lo > limit[0]) return fail(t.at, limit[1]);
     return v.lo;
   }
 
@@ -1200,7 +1211,9 @@ class Compiler {
           0x5b,
           0x01,
           ...defName(0),
-          arg(1) === null ? 0 : this.number(arg(1), "Mutex's sync level", 15),
+          arg(1) === null
+            ? 0
+            : this.number(arg(1), "Mutex's sync level", 0xff, SYNC_LEVEL),
         ];
       case "event":
         return [0x5b, 0x02, ...defName(0)];
@@ -1320,7 +1333,7 @@ class Compiler {
     const sync =
       a[3] === null || a[3] === undefined
         ? 0
-        : this.number(a[3], "Method's sync level", 15);
+        : this.number(a[3], "Method's sync level", 0xff, SYNC_LEVEL);
     const saved = this.method;
     // Locals 0-7, then arguments 0-6: the method's own are set.
     const set = new Array<boolean>(15).fill(false);
@@ -1597,7 +1610,7 @@ class Compiler {
 
   resourceContext(): ResourceContext {
     return {
-      number: (t, what, max) => this.number(t, what, max),
+      number: (t, what, max, limit) => this.number(t, what, max, limit),
       constant: (t) => this.constantOf(t),
       check: this.check,
     };
@@ -2528,10 +2541,27 @@ class Compiler {
   private resourceTemplate(t: Extract<Term, { k: "call" }>): Bytes {
     const bytes: Bytes = [];
     const ctx = this.resourceContext();
+    // StartDependentFn and EndDependentFn as iasl pairs them
+    // (RsDoOneResourceDescriptor's states).
+    let dependent = false;
     for (const x of t.body ?? []) {
       if (x === null) continue;
+      const n = x.k === "call" || x.k === "id" ? lower(x.name) : "";
+      if (this.check && n === "enddependentfn" && !dependent)
+        fail(
+          x.at,
+          "Missing StartDependentFn() macro in dependent resource list",
+        );
+      if (n === "enddependentfn") dependent = false;
+      if (n === "startdependentfn" || n === "startdependentfnnopri")
+        dependent = true;
       append(bytes, resourceTemplateItem(x, ctx));
     }
+    if (this.check && dependent)
+      fail(
+        t.end ?? t.at,
+        "Missing EndDependentFn() macro in dependent resource list",
+      );
     // The end tag, its checksum zero.
     bytes.push(0x79, 0x00);
     return [0x11, ...pkg([...this.integer(u64(bytes.length)), ...bytes], t.at)];
@@ -2549,12 +2579,31 @@ function resourceTemplateItem(x: Term, ctx: ResourceContext): Bytes {
           ? [0x30]
           : [
               0x31,
-              ctx.number(a[0] ?? null, "the compatibility priority", 2) |
-                (ctx.number(a[1] ?? null, "the performance priority", 2) << 2),
+              ctx.number(a[0] ?? null, "the compatibility priority", 0xff, [
+                2,
+                "Invalid priority value",
+              ]) |
+                (ctx.number(a[1] ?? null, "the performance priority", 0xff, [
+                  2,
+                  "Invalid performance/robustness value",
+                ]) <<
+                  2),
             ];
       const out = [...head];
-      for (const y of x.body ?? [])
-        if (y !== null) append(out, resourceTemplateItem(y, ctx));
+      for (const y of x.body ?? []) {
+        if (y === null) continue;
+        const m = y.k === "call" || y.k === "id" ? lower(y.name) : "";
+        if (
+          ctx.check === true &&
+          [
+            "startdependentfn",
+            "startdependentfnnopri",
+            "enddependentfn",
+          ].includes(m)
+        )
+          fail(y.at, "Dependent function macros cannot be nested");
+        append(out, resourceTemplateItem(y, ctx));
+      }
       return out;
     }
     if (n === "enddependentfn") return [0x38];
@@ -2698,6 +2747,11 @@ function internalText(p: Path): string {
   if (p.segs.length === 2) return prefix + "." + segs;
   return prefix + "/" + String.fromCharCode(p.segs.length) + segs;
 }
+
+const SYNC_LEVEL: [number, string] = [
+  15,
+  "SyncLevel must be in the range 0-15",
+];
 
 /** ACPICA's names of the types of what declarations make. */
 const DECLARED_TYPES: Record<string, string> = {
