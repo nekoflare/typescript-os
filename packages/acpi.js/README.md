@@ -491,7 +491,9 @@ false` its `-on`. Externals go in
   `Printf` and `Fprintf` are there (an empty `Printf` is a `Noop`, which
   iasl means it to be). The creator is `"ACJS"` unless `creatorId` says otherwise.
   An error is an `AslError`, with the `line` and `column` it was at.
-  Some of iasl's checks are made, with its messages: a name that doesn't
+  Some of iasl's checks are made, with its messages: a NameSeg alone
+  that spells a keyword of iasl's lexer (`OR`, `Mod`, `If`, ...; not
+  `IO`, `DMA`, `IRQ` or `For`), which iasl can't read as a name, a name that doesn't
   exist (but in `CondRefOf`), a method's call with as many arguments as
   it doesn't take (an External method's first call says how many), a
   name declared twice, a declaration in a scope that doesn't exist yet

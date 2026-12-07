@@ -325,6 +325,11 @@ function parsePath(text: string, at: Pos): Path {
     if (!p.root && p.up === 0) fail(at, "an empty name");
     return p;
   }
+  // A NameSeg alone that's a keyword iasl's lexer has is that keyword,
+  // in any case (but IO, DMA, IRQ and For, which its grammar takes as
+  // names too): a syntax error there.
+  if (!p.root && p.up === 0 && RESERVED_SEGS.has(rest.toUpperCase()))
+    fail(at, `${text} is a keyword, not a name`);
   for (const s of rest.split(".")) {
     if (s.length === 0 || s.length > 4 || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(s))
       fail(at, `"${text}" isn't a name`);
@@ -332,6 +337,15 @@ function parsePath(text: string, at: Pos): Path {
   }
   return p;
 }
+
+/** The keywords of iasl's lexer (aslcompiler.l) that a NameSeg could spell. */
+const RESERVED_SEGS = new Set(
+  (
+    "ADD AND ARG0 ARG1 ARG2 ARG3 ARG4 ARG5 ARG6 CASE EDGE ELSE HZ IF IPMI " +
+    "KHZ LAND LNOT LOAD LOCK LOR MEQ MGE MGT MHZ MID MLE MLT MOD MTR NAME " +
+    "NAND NOOP NOR NOT ONE ONES OR PCC WAIT XOR ZERO"
+  ).split(" "),
+);
 
 /** How long a name's AML is, without the NUL of a name of no segments: what iasl compares (strlen). */
 function internalLength(p: Path): number {
@@ -1901,6 +1915,9 @@ class Compiler {
     if (/^(local[0-7]|arg[0-6])$/.test(n)) return BTYPE_ANY;
     if (this.isConstantKeyword(t.name) || n === "debug")
       return KEYWORDS[n]?.[0] ?? null;
+    // Match's MTR and the like: Integers.
+    if (MATCH.includes(n)) return BTYPE_INTEGER;
+    if (RESERVED_SEGS.has(t.name.toUpperCase())) return null;
     if (this.tag(t.name, t.at) !== null) return null;
     let k = this.lookup(parsePath(t.name, t.at), this.scope, true);
     for (let hops = 0; k !== null && hops < 8; hops++) {
@@ -1970,7 +1987,12 @@ class Compiler {
     if (local(source) || local(target)) return;
     // An External that's UnknownObj, or a name that isn't there.
     const node = (x: Term): string | null | undefined => {
-      if (x.k !== "id" || this.isConstantKeyword(x.name)) return undefined;
+      if (
+        x.k !== "id" ||
+        this.isConstantKeyword(x.name) ||
+        RESERVED_SEGS.has(x.name.toUpperCase())
+      )
+        return undefined;
       const key = this.lookup(parsePath(x.name, x.at), this.scope, true);
       if (key === null) return null;
       const e = this.ns.get(key);

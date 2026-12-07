@@ -1137,3 +1137,23 @@ test("compile checks operands' types as iasl does", () => {
   ])
     compile(block(body));
 });
+
+test("compile refuses a NameSeg alone that iasl's lexer takes for a keyword", () => {
+  const block = (body) =>
+    `DefinitionBlock ("", "SSDT", 2, "O", "T", 1) { ${body} }`;
+  for (const body of ["Name (OR, 1)", "Name (mod, 1)", "Device (IF) {}"])
+    assert.throws(
+      () => compile(block(body)),
+      (e) => e instanceof AslError && /is a keyword, not a name/.test(e.reason),
+      body,
+    );
+  // With a prefix, in a path, padded, or IO, DMA, IRQ and For: names.
+  for (const body of [
+    "Name (\\OR, 1)",
+    "Name (OR__, 1)",
+    "Name (IO, 1) Name (DMA, 1) Name (IRQ, 1) Name (FOR, 1)",
+    "Device (D) { Name (_ADR, 0) Name (LOR_, 1) } Method (M) { Return (\\D.LOR) }",
+    "Method (M, 1) { Return (Match (Package () {1}, MEQ, Arg0, MTR, 0, 0)) }",
+  ])
+    compile(block(body));
+});
