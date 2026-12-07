@@ -53,15 +53,17 @@ export function simple(f: Node, method = false): boolean {
   walk(f.body, (n) => {
     if (!ok) return false;
     switch (n.type) {
+      case "ThisExpression":
+        if (method) break;
+        ok = false;
+        return false;
+      // A closure in it would capture the inlined `this` and parameters,
+      // which are bindings of the caller's frame it doesn't see.
       case "FunctionDeclaration":
       case "FunctionExpression":
       case "ArrowFunctionExpression":
       case "ClassDeclaration":
       case "ClassExpression":
-      case "ThisExpression":
-        if (method) break;
-        ok = false;
-        return false;
       case "Super":
       case "PrivateIdentifier":
       case "MetaProperty":
