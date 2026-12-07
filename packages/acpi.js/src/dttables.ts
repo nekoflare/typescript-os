@@ -54,7 +54,6 @@ const TABLES: Record<string, [string | null, string | null]> = {
   "IORT": [null, "Iort"],
   "IOVT": ["Iovt", "Iovt"],
   "IVRS": [null, "Ivrs"],
-  "KEYP": [null, "Keyp"],
   "LPIT": [null, "Lpit"],
   "APIC": [null, "Madt"],
   "MCFG": [null, "Mcfg"],
@@ -899,6 +898,213 @@ Object.assign(HANDLERS, {
       }
     }
   },
+
+  Gtdt(c, l) {
+    const root = c.peek();
+    let body = c.need(l, INFO.Gtdt);
+    if (root.buf[8] > 2) {
+      if (body !== null) c.insert(c.peek(), body);
+      body = c.need(l, INFO.GtdtEl2);
+    }
+    if (body !== null) c.insert(c.peek(), body);
+    c.typed(
+      l,
+      INFO.GtdtHdr,
+      "GTDT",
+      (h) => (h.buf[0] <= GTDT_WATCHDOG ? INFO[`Gtdt${h.buf[0]}`] : undefined),
+      (h, block) => {
+        if (h.buf[0] !== GTDT_TIMER_BLOCK || block === null) return;
+        // The timer count, in iasl's struct, which has the header before it.
+        c.push(block);
+        for (let n = c.read(h, GTDT_TIMER_COUNT, 4); n !== 0; n--) {
+          const timer = c.need(l, INFO.Gtdt0a);
+          if (timer === null) break;
+          c.insert(block, timer);
+        }
+        c.pop();
+      },
+    );
+  },
+
+  Iovt(c, l) {
+    const body = c.add(l, INFO.Iovt);
+    if (body === null) return;
+    c.push(body);
+    // The count is the table's first field after its header.
+    for (let i = 0; i < c.read(body, 0, 2); i++) {
+      const iommu = c.add(l, INFO.Iovt0);
+      if (iommu === null) break;
+      c.push(iommu);
+      for (let j = 0; j < c.read(iommu, IOVT_DEVICE_ENTRIES, 4); j++) {
+        if (c.add(l, INFO.Iovtdev) === null) break;
+      }
+      c.pop();
+    }
+  },
+
+  Viot(c, l) {
+    const body = c.add(l, INFO.Viot);
+    if (body === null) return;
+    // NodeCount and NodeOffset, the first fields after the header.
+    c.write(body, 2, 2, VIOT_TABLE);
+    let nodes = 0;
+    while (l.f !== null) {
+      const start = l.f;
+      const header = c.add(l, INFO.ViotHeader);
+      if (header === null) return;
+      c.push(header);
+      const type = header.buf[0];
+      if (type < VIOT_PCI_RANGE || type > VIOT_VIRTIO_IOMMU_MMIO)
+        c.fatal(Msg.UNKNOWN_SUBTABLE, start, "VIOT");
+      c.add(l, INFO[`Viot${type}`]);
+      c.pop();
+      nodes++;
+    }
+    c.write(body, 0, 2, nodes);
+  },
+
+  Mpst(c, l) {
+    const channel = c.add(l, INFO.Mpst);
+    if (channel === null) return;
+    c.push(channel);
+    for (
+      let n = c.read(channel, MPST_POWER_NODES, 2);
+      l.f !== null && n !== 0;
+      n--
+    ) {
+      const node = c.add(l, INFO.Mpst0);
+      if (node === null) break;
+      c.push(node);
+      let states = c.read(node, MPST_POWER_STATES, 4);
+      let components = c.read(node, MPST_COMPONENTS, 4);
+      for (; l.f !== null && states !== 0; states--) c.add(l, INFO.Mpst0A);
+      for (; l.f !== null && components !== 0; components--)
+        c.add(l, INFO.Mpst0B);
+      c.pop();
+    }
+    c.pop();
+    const data = c.add(l, INFO.Mpst1);
+    if (data === null) return;
+    c.push(data);
+    for (let n = c.read(data, 0, 2); l.f !== null && n !== 0; n--) {
+      c.add(l, INFO.Mpst2);
+    }
+    c.pop();
+  },
+
+  Pmtt(c, l) {
+    const parent = c.peek();
+    const body = c.add(l, INFO.Pmtt);
+    if (body === null) return;
+    c.push(body);
+    // What each is, read from its first field before it's compiled, as iasl does.
+    while (l.f !== null) {
+      const start = l.f;
+      const t = new Uint8Array(2);
+      c.integer(t, 0, l.f, 2, 0);
+      const info = PMTT_TYPES[t[0] | (t[1] << 8)];
+      if (info === undefined) c.fatal(Msg.UNKNOWN_SUBTABLE, start, "PMTT");
+      const sub = c.need(l, info);
+      if (sub !== null) c.insert(parent, sub);
+    }
+  },
+
+  Pptt(c, l) {
+    const parent = c.peek();
+    const revision = parent.buf[8];
+    while (l.f !== null) {
+      const start = l.f;
+      const header = c.need(l, INFO.PpttHdr);
+      if (header === null) return;
+      c.insert(parent, header);
+      // Its length, a byte: what's compiled of it, as iasl counts it.
+      const grow = (n: number) => (header.buf[1] = (header.buf[1] + n) & 0xff);
+      header.buf[1] = header.length & 0xff;
+      const type = header.buf[0];
+      let info: readonly Info[];
+      if (type === PPTT_PROCESSOR) info = INFO.Pptt0;
+      else if (type === PPTT_CACHE)
+        info = revision < 3 ? INFO.Pptt1 : INFO.Pptt1a;
+      else if (type === PPTT_ID) info = INFO.Pptt2;
+      else return c.fatal(Msg.UNKNOWN_SUBTABLE, start, "PPTT");
+      const body = c.need(l, info);
+      if (body === null) continue;
+      c.insert(parent, body);
+      grow(body.length);
+      if (type !== PPTT_PROCESSOR) continue;
+      // NumberOfPrivResources, in iasl's struct, which has the header before it.
+      const at = PPTT_PRIVATE_RESOURCES - SUBTABLE_HEADER;
+      c.write(body, at, 4, 0);
+      for (let n = 1; l.f !== null; n++) {
+        const resource = c.need(l, INFO.Pptt0a);
+        if (resource === null) break;
+        c.insert(parent, resource);
+        grow(resource.length);
+        c.write(body, at, 4, n);
+      }
+    }
+  },
+
+  Nfit(c, l) {
+    const body = c.add(l, INFO.Nfit);
+    if (body === null) return;
+    c.push(body);
+    while (l.f !== null) {
+      const start = l.f;
+      const header = c.add(l, INFO.NfitHdr);
+      if (header === null) return;
+      c.push(header);
+      const type = c.read(header, 0, 2);
+      if (type > NFIT_CAPABILITIES)
+        c.fatal(Msg.UNKNOWN_SUBTABLE, start, "NFIT");
+      const sub = c.add(l, INFO[`Nfit${type}`]);
+      c.pop();
+      if (sub === null) continue;
+      // Lines and hints, counted into the structure's field (from its header).
+      const list = (info: readonly Info[], size: number) => {
+        let n = 0;
+        c.push(sub);
+        while (l.f !== null) {
+          const x = c.need(l, info);
+          if (x === null) {
+            c.pop();
+            break;
+          }
+          c.insert(c.peek(), x);
+          n++;
+        }
+        c.write(header, NFIT_COUNT, size, n);
+      };
+      if (type === NFIT_INTERLEAVE) list(INFO.Nfit2a, 4);
+      else if (type === NFIT_FLUSH_ADDRESS) list(INFO.Nfit6a, 2);
+      else if (type === NFIT_SMBIOS && l.f !== null) {
+        const data = c.need(l, INFO.Nfit3a);
+        if (data !== null) c.insert(header, data);
+      }
+    }
+  },
+
+  Drtm(c, l) {
+    c.add(l, INFO.Drtm);
+    // Each list's count is its first field.
+    const list = (head: readonly Info[], item: readonly Info[]) => {
+      const sub = c.add(l, head);
+      if (sub === null) return;
+      c.push(sub);
+      let n = 0;
+      while (l.f !== null) {
+        const x = c.need(l, item);
+        if (x === null) break;
+        c.insert(sub, x);
+        n++;
+      }
+      c.write(sub, 0, 4, n);
+      c.pop();
+    };
+    list(INFO.Drtm0, INFO.Drtm0a);
+    list(INFO.Drtm1, INFO.Drtm1a);
+    c.add(l, INFO.Drtm2);
+  },
 } satisfies Record<string, Handler>);
 
 /** A number as sscanf's %X reads it: hex digits after blanks and an optional 0x; 0 if there are none. */
@@ -967,6 +1173,38 @@ const CEDT_CXIMS = 2;
 const CEDT_INTERLEAVE_WAYS = 24;
 const CEDT_NR_XORMAPS = 7;
 const APMT_NODE = 56;
+const GTDT_TIMER_BLOCK = 0;
+const GTDT_WATCHDOG = 1;
+/** Where ACPI_GTDT_TIMER_BLOCK's TimerCount is. */
+const GTDT_TIMER_COUNT = 12;
+/** Where ACPI_IOVT_IOMMU's DeviceEntryNum is. */
+const IOVT_DEVICE_ENTRIES = 56;
+const VIOT_PCI_RANGE = 1;
+const VIOT_VIRTIO_IOMMU_MMIO = 4;
+const VIOT_TABLE = 48;
+/** Where ACPI_MPST_CHANNEL's PowerNodeCount and ACPI_MPST_POWER_NODE's counts are. */
+const MPST_POWER_NODES = 4;
+const MPST_POWER_STATES = 24;
+const MPST_COMPONENTS = 28;
+/** Each PMTT memory device type's fields. */
+const PMTT_TYPES: Record<number, readonly Info[]> = {
+  0: INFO.Pmtt0,
+  1: INFO.Pmtt1,
+  2: INFO.Pmtt2,
+  0xff: INFO.PmttVendor,
+};
+const PPTT_PROCESSOR = 0;
+const PPTT_CACHE = 1;
+const PPTT_ID = 2;
+/** Where ACPI_PPTT_PROCESSOR's NumberOfPrivResources is. */
+const PPTT_PRIVATE_RESOURCES = 16;
+const SUBTABLE_HEADER = 2;
+const NFIT_INTERLEAVE = 2;
+const NFIT_SMBIOS = 3;
+const NFIT_FLUSH_ADDRESS = 6;
+const NFIT_CAPABILITIES = 7;
+/** Where ACPI_NFIT_INTERLEAVE's LineCount and ACPI_NFIT_FLUSH_ADDRESS's HintCount are. */
+const NFIT_COUNT = 8;
 const PCCT_HW_REG_COMM_SUBSPACE = 5;
 const SRAT_RINTC_AFFINITY = 7;
 /** Where ACPI_TABLE_PRMT_HEADER's ModuleInfoCount and ACPI_PRMT_MODULE_INFO's HandlerInfoCount are. */

@@ -1899,3 +1899,36 @@ test("compile's SLIT is iasl's: one row's buffer for every row, and no more memo
     (e) => e.line === 11 && e.reason === "Memory allocation failure",
   );
 });
+
+test("compile compiles VIOT, PPTT and DRTM as iasl, counts and lengths included", () => {
+  // VIOT
+  assert.equal(
+    hex(
+      compile(
+        'Signature : "VIOT"\nTable Length : 00000080\nRevision : 00\nChecksum : 52\nOem ID : "INTEL "\nOem Table ID : "Template"\nOem Revision : 00000000\nAsl Compiler ID : "INTL"\nAsl Compiler Revision : 20210105\nNode count : 0004\nNode offset : 0030\nReserved : 0000000000000000\nType : 01\nReserved : 00\nLength : 0018\nEndpoint start : 00000000\nPCI Segment start : 0000\nPCI Segment end : 0000\nPCI BDF start : 0000\nPCI BDF end : FFFF\nOutput node : 0060\nReserved : 000000000000\nType : 02\nReserved : 00\nLength : 0018\nEndpoint : 00010000\nBase address : 000000001C000000\nOutput node : 0070\nReserved : 000000000000\nType : 03\nReserved : 00\nLength : 0010\nPCI Segment : 0000\nPCI BDF number : 0000\nReserved : 0000000000000000\nType : 04\nReserved : 00\nLength : 0010\nReserved : 00000000\nBase address : 000000001D000000\n',
+        IASL,
+      ),
+    ),
+    "56494f54800000000030494e54454c2054656d706c61746500000000494e544c121225200400300000000000000000000100180000000000000000000000ffff600000000000000002001800000001000000001c0000000070000000000000000300100000000000000000000000000004001000000000000000001d00000000",
+  );
+  // PPTT
+  assert.equal(
+    hex(
+      compile(
+        'Signature : "PPTT"\nTable Length : 00000076\nRevision : 03\nChecksum : CB\nOem ID : "INTEL "\nOem Table ID : "TEMPLATE"\nOem Revision : 00000001\nAsl Compiler ID : "INTL"\nAsl Compiler Revision : 20250807\nSubtable Type : 00\nLength : 18\nReserved : 0000\nFlags (decoded below) : 00000000\nPhysical package : 0\nACPI Processor ID valid : 0\nProcessor is a thread : 0\nNode is a leaf : 0\nIdentical Implementation : 0\nParent : 00000000\nACPI Processor ID : 00000000\nPrivate Resource Number : 00000001\nPrivate Resource : 00000000\nSubtable Type : 01\nLength : 1C\nReserved : 0000\nFlags (decoded below) : 00000080\nSize valid : 0\nNumber of Sets valid : 0\nAssociativity valid : 0\nAllocation Type valid : 0\nCache Type valid : 0\nWrite Policy valid : 0\nLine Size valid : 0\nCache ID valid : 1\nNext Level of Cache : 00000000\nSize : 00000000\nNumber of Sets : 00000000\nAssociativity : 00\nAttributes : 00\nAllocation Type : 0\nCache Type : 0\nWrite Policy : 0\nLine Size : 0000\nCache ID : 0C00010D\nSubtable Type : 02\nLength : 1E\nReserved : 0000\nVendor ID : 00000000\nLevel1 ID : 0000000000000000\nLevel2 ID : 0000000000000000\nMajor revision : 0000\nMinor revision : 0000\nSpin revision : 0000\n',
+        IASL,
+      ),
+    ),
+    "505054547600000003b6494e54454c2054454d504c41544501000000494e544c12122520001800000000000000000000000000000100000000000000011c000080000000000000000000000000000000000000000d01000c021e00000000000000000000000000000000000000000000000000000000",
+  );
+  // DRTM
+  assert.equal(
+    hex(
+      compile(
+        'Signature : "DRTM"\nTable Length : 00000094\nRevision : 01\nChecksum : B9\nOem ID : "INTEL "\nOem Table ID : "TEMPLATE"\nOem Revision : 00000001\nAsl Compiler ID : "INTL"\nAsl Compiler Revision : 20150410\nEntry Base Address : 0000000000000000\nEntry Length : 0000000000000000\nEntry 32 : 00000000\nEntry 64 : 0000000000000000\nExit Address : 0000000000000000\nLog Area Start : 0000000000000000\nLog Area Length : 00000000\nArch Dependent Address : 0000000000000000\nFlags (decoded below) : 00000000\nNamespace in TCB : 0\nGap Code on S3 Resume : 0\nGap Code on DLME_Exit : 0\nPCR_Authorities Changed : 0\nValidated Table Count : 00000001\nTable Address : 0000000000000000\nResource Count : 00000001\nSize : 00000000000000\nType : 00\nResource Type : 0\nProtections : 0\nAddress : 0000000000000000\nDLME Platform Id Length : 00000000\nDLME Platform Id : 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00\n',
+        IASL,
+      ),
+    ),
+    "4452544d940000000199494e54454c2054454d504c41544501000000494e544c1212252000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000001000000000000000000000000000000000000000000000000000000000000000000000000000000",
+  );
+});
