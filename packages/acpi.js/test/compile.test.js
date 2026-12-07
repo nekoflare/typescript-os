@@ -874,3 +874,52 @@ test("compile refuses a Case's value that a Case before it has, as iasl tells", 
   ])
     compile(cases(body));
 });
+
+test("compile refuses what iasl does of methods' objects: another's, recursion, Scope", () => {
+  const block = (body) =>
+    `DefinitionBlock ("", "SSDT", 2, "O", "T", 1) { ${body} }`;
+  for (const [body, reason] of [
+    [
+      "Method (M) { Name (X, 1) } Method (N) { Local0 = \\M.X }",
+      "Object is created temporarily in another method and cannot be accessed (\\M.X)",
+    ],
+    [
+      "Method (M) { Name (X, 1) Method (I) { Local0 = X } }",
+      "Object is created temporarily in another method and cannot be accessed (X___)",
+    ],
+    [
+      "External (\\M.X, UnknownObj) Method (M) {}",
+      "Object is created temporarily in another method and cannot be accessed (\\M.X)",
+    ],
+    [
+      "Method (M) { Mutex (X, 0) M () }",
+      "Illegal recursive call to method that creates named objects (M___)",
+    ],
+    [
+      "Method (\\_SB.MM) { Name (X, 1) \\_SB.MM () }",
+      "Illegal recursive call to method that creates named objects (\\._SB_MM__)",
+    ],
+    [
+      "Mutex (X, 0) Scope (X) {}",
+      "Existing object has invalid type for Scope operator (X___ [Mutex])",
+    ],
+    [
+      "External (X, DeviceObj) Name (X, Package () {}) Scope (X) {}",
+      "Existing object has invalid type for Scope operator (X___ [Package])",
+    ],
+  ])
+    assert.throws(
+      () => compile(block(body)),
+      (e) => e instanceof AslError && e.reason === reason,
+      body,
+    );
+  for (const body of [
+    "Method (M) { Name (X, 1) Local0 = X }",
+    "Method (M) { M () Name (X, 1) }",
+    "Method (M) { CreateByteField (Buffer () {1}, 0, X) M () }",
+    "Method (M) { Method (I) { Return (1) } } Method (N) { Local0 = \\M.I () }",
+    "Name (X, Buffer () {}) Scope (X) {}",
+    "External (X, UnknownObj) Processor (X, 1, 0, 0) {} Scope (X) {}",
+  ])
+    compile(block(body));
+});

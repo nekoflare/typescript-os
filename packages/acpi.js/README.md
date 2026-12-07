@@ -504,7 +504,11 @@ false` its `-on`. Externals go in
   or a `Case` throws it away; as iasl, but for what's folded away), a
   `Zero` for a target, a call whose value is used of a method none of
   whose `Return`s has one, a `Case` whose value one before it has (as iasl
-  compares them: literals only), and a local or argument read before the text has
+  compares them: literals only), a reference (an `External`'s too) to
+  an object of another method's, which exists only while that one runs,
+  a call of a method of itself after it has declared a named object, a
+  `Scope` of what doesn't open one (a method, a mutex, a package, a
+  field...), and a local or argument read before the text has
   set it (`RefOf` sets it; `ObjectType` may read it unset), a constant
   expression iasl can't evaluate (a division by zero, a BCD that
   overflows), and a `Name` whose value isn't data or doesn't fold to a

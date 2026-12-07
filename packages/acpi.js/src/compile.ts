@@ -358,6 +358,10 @@ type Entry = {
   args?: number;
   /** Whether a method the table defines never returns a value (no Return of its has one). */
   noValue?: boolean;
+  /** Its type, as ACPICA names it (Device, Method, Mutex, Region, ...); "Data" for a Name of an Integer, String or Buffer. */
+  type?: string;
+  /** Whether the table defines it (after an External of it, too). */
+  defined?: boolean;
   external: External | null;
   /** A resource descriptor's name: its tags, by name, in its template. */
   tags?: Map<string, Tag>;
@@ -379,6 +383,10 @@ type MethodState = {
   set: boolean[] | null;
   /** The method's NameSeg, whose Returns iasl checks if it's predefined. */
   seg?: string;
+  /** The method's path's key. */
+  key?: string;
+  /** Whether it has created named objects so far, in the text's order (a Switch's temporary is first). */
+  createsNamed?: boolean;
 };
 
 /** What a name is to the operator it's an operand of: what's read, a target (what's set), or ObjectType's (which may be unset). */
@@ -516,6 +524,7 @@ class Compiler {
       this.lookup(p, this.scope, true) === null
     )
       fail(at, `Object does not exist (${text})`);
+    if (this.check) this.checkOwner(p, text, at);
     if (this.optimizeNames && !this.inCondRefOf) {
       const target = this.lookup(p, this.scope, true);
       if (target !== null) return pathBytes(this.shortReference(p, target));
@@ -632,7 +641,11 @@ class Compiler {
     if (!BLOCKS.has(n)) {
       this.templates(t);
     }
-    const define = (x: Term | null, method = false): string[] | null => {
+    const define = (
+      x: Term | null,
+      method = false,
+      type?: string,
+    ): string[] | null => {
       if (x === null || x.k !== "id") return null;
       const p = parsePath(x.name, x.at);
       const path = this.absolute(p);
@@ -645,9 +658,15 @@ class Compiler {
       this.checkRootOnly(path, x);
       const k = this.key(path);
       const old = this.ns.get(k);
-      if (old === undefined) this.ns.set(k, { method, external: null });
+      if (old === undefined)
+        this.ns.set(k, { method, external: null, type, defined: true });
       else if (old.external === null && this.check)
         fail(x.at, `Name already exists in scope (${shownPath(k)})`);
+      else if (old.external !== null && old.defined !== true) {
+        // The definition's type is what it is, whatever the External said.
+        old.type = type;
+        old.defined = true;
+      }
       return path;
     };
     const inside = (path: string[] | null) => {
@@ -671,10 +690,10 @@ class Compiler {
       case "thermalzone":
       case "processor":
       case "powerresource":
-        inside(define(a[0] ?? null));
+        inside(define(a[0] ?? null, false, DECLARED_TYPES[n]));
         return;
       case "method": {
-        const path = define(a[0] ?? null, true);
+        const path = define(a[0] ?? null, true, "Method");
         const count = a[1] ?? null;
         if (path !== null) {
           const e = this.ns.get(this.key(path))!;
@@ -686,18 +705,26 @@ class Compiler {
         inside(path);
         return;
       }
-      case "name":
+      case "name": {
+        const v = a[1] ?? null;
+        const pkg =
+          v !== null &&
+          v.k === "call" &&
+          ["package", "varpackage"].includes(lower(v.name));
+        define(a[0] ?? null, false, pkg ? "Package" : "Data");
+        return;
+      }
       case "mutex":
       case "event":
       case "operationregion":
       case "datatableregion":
-        define(a[0] ?? null);
+        define(a[0] ?? null, false, DECLARED_TYPES[n]);
         return;
       case "alias":
-        define(a[1] ?? null);
+        define(a[1] ?? null, false, "Alias");
         return;
       case "createfield":
-        define(a[3] ?? null);
+        define(a[3] ?? null, false, "BufferField");
         return;
       case "external": {
         const x = a[0];
@@ -722,7 +749,11 @@ class Compiler {
           args: -1,
           at: x.at,
         };
-        this.ns.set(k, { method: ext.type === 8, external: ext });
+        this.ns.set(k, {
+          method: ext.type === 8,
+          external: ext,
+          type: EXTERNAL_TYPES[ext.type] ?? "Untyped",
+        });
         this.externals.push(ext);
         // Its path's scopes exist from now on, if untyped.
         for (let i = 1; i < path.length; i++)
@@ -742,7 +773,7 @@ class Compiler {
             next !== null &&
             next.k === "int"
           )
-            define(x);
+            define(x, false, "RegionField");
         }
         return;
       case "if":
@@ -755,7 +786,8 @@ class Compiler {
         for (const x of t.body ?? []) this.declare(x);
         return;
     }
-    if (CREATE_FIELD[n] !== undefined) define(a[2] ?? null);
+    if (CREATE_FIELD[n] !== undefined)
+      define(a[2] ?? null, false, "BufferField");
   }
 
   /** The ResourceTemplates in a term: their descriptors' names, with their tags. */
@@ -1059,6 +1091,8 @@ class Compiler {
         this.scope = saved;
       }
     };
+    if (this.method !== null && NAMED_OBJECTS.has(n))
+      this.method.createsNamed = true;
     if (this.check && RESERVED_USE.has(n)) {
       const x = arg(0);
       if (
@@ -1181,9 +1215,14 @@ class Compiler {
           ...this.termArg(need(2, "a width")),
           ...defName(3),
         ];
-      case "external":
+      case "external": {
+        // Not of another method's object, either.
+        const x = a[0] ?? null;
+        if (this.check && x !== null && x.k === "id")
+          this.checkOwner(parsePath(x.name, x.at), x.name, x.at);
         // In the If (Zero) at the start.
         return [];
+      }
       case "while": {
         if (a.length !== 1 || a[0] === null)
           fail(t.at, "While takes a predicate");
@@ -1260,7 +1299,13 @@ class Compiler {
     // Locals 0-7, then arguments 0-6: the method's own are set.
     const set = new Array<boolean>(15).fill(false);
     for (let i = 0; i < args; i++) set[8 + i] = true;
-    this.method = { names: [], set, seg: lastSeg(x.name, x.at) };
+    this.method = {
+      names: [],
+      set,
+      seg: lastSeg(x.name, x.at),
+      key: this.key(this.absolute(parsePath(x.name, x.at))),
+      createsNamed: hasSwitch(t.k === "call" ? (t.body ?? []) : []),
+    };
     this.temps = 0;
     const savedScope = this.scope;
     this.scope = this.absolute(parsePath(x.name, x.at));
@@ -1615,10 +1660,12 @@ class Compiler {
           x.at,
           `One or more objects within the Pathname do not exist (${x.name})`,
         );
-      if (e === "implied")
+      const type =
+        e === "implied" ? "Untyped" : this.ns.get(this.key(path))?.type;
+      if (type !== undefined && !SCOPE_TYPES.has(type))
         fail(
           x.at,
-          `Existing object has invalid type for Scope operator (${shownPath(this.key(path))} [Untyped])`,
+          `Existing object has invalid type for Scope operator (${shownName(x.name)} [${type}])`,
         );
     }
     return path;
@@ -1724,6 +1771,30 @@ class Compiler {
       }
     }
     return { kind: "EXPRESSION", at };
+  }
+
+  /**
+   * iasl's check that what's referred to isn't another method's object,
+   * which exists only while it runs (XfValidateCrossReference): one
+   * declared in a method may be referred to only from that method (not a
+   * method in it). A method's call isn't checked.
+   */
+  private checkOwner(p: Path, text: string, at: Pos): void {
+    const k = this.lookup(p, this.scope, true);
+    if (k === null || k === "\\") return;
+    if (this.ns.get(k)?.method === true) return;
+    const segs = k.slice(1).split(".");
+    let owner: string | null = null;
+    for (let i = segs.length - 1; i >= 1 && owner === null; i--) {
+      const e = this.ns.get(this.key(segs.slice(0, i)));
+      if (e !== undefined && e.type === "Method" && e.defined === true)
+        owner = this.key(segs.slice(0, i));
+    }
+    if (owner !== null && owner !== (this.method?.key ?? null))
+      fail(
+        at,
+        `Object is created temporarily in another method and cannot be accessed (${shownName(text)})`,
+      );
   }
 
   /** A method's call's arguments, whose values iasl doesn't check are returned. */
@@ -2296,6 +2367,14 @@ class Compiler {
       return fail(t.at, `${t.name} isn't a keyword with a block`);
     // A method's invocation.
     const out = this.name(t.name, t.at, a.length);
+    if (this.check && this.method?.createsNamed === true) {
+      const k = this.lookup(parsePath(t.name, t.at), this.scope, true);
+      if (k !== null && k === this.method.key)
+        fail(
+          t.at,
+          `Illegal recursive call to method that creates named objects (${internalText(parsePath(t.name, t.at))})`,
+        );
+    }
     if (this.check && t !== this.statementTerm && !this.callArgs.has(t))
       this.checkReturnsValue(t);
     for (let i = 0; i < a.length; i++) {
@@ -2580,6 +2659,87 @@ const ROOT_OBJECTS = [
   "_OSI",
   "_REV",
 ];
+
+/** A name as its AML's characters print, as iasl shows a call's: prefixes, then a dual name's `.` or a multiple name's `/` and count, and the NameSegs. */
+function internalText(p: Path): string {
+  const prefix = p.root ? "\\" : "^".repeat(p.up);
+  const segs = p.segs.join("");
+  if (p.segs.length <= 1) return prefix + segs;
+  if (p.segs.length === 2) return prefix + "." + segs;
+  return prefix + "/" + String.fromCharCode(p.segs.length) + segs;
+}
+
+/** ACPICA's names of the types of what declarations make. */
+const DECLARED_TYPES: Record<string, string> = {
+  device: "Device",
+  thermalzone: "Thermal",
+  processor: "Processor",
+  powerresource: "Power",
+  mutex: "Mutex",
+  event: "Event",
+  operationregion: "Region",
+  datatableregion: "Region",
+};
+
+/** ACPICA's names of External's ObjectTypes, by their number. */
+const EXTERNAL_TYPES = [
+  "Untyped",
+  "Integer",
+  "String",
+  "Buffer",
+  "Package",
+  "FieldUnit",
+  "Device",
+  "Event",
+  "Method",
+  "Mutex",
+  "Region",
+  "Power",
+  "Processor",
+  "Thermal",
+  "BufferField",
+  "DdbHandle",
+];
+
+/** What a Scope may open: what opens a scope, and data (which iasl makes a scope, with a remark). */
+const SCOPE_TYPES = new Set([
+  "Device",
+  "Thermal",
+  "Processor",
+  "Power",
+  "Data",
+  "Integer",
+  "String",
+  "Buffer",
+]);
+
+/** The declarations that create named objects, which a method that calls itself mustn't (iasl's AML_CLASS_NAMED_OBJECT but Field, Method and Scope). */
+const NAMED_OBJECTS = new Set([
+  "name",
+  "alias",
+  "device",
+  "thermalzone",
+  "processor",
+  "powerresource",
+  "mutex",
+  "event",
+  "operationregion",
+  "datatableregion",
+  "indexfield",
+  "bankfield",
+]);
+
+/** Whether a method's term list has a Switch (whose temporary it declares first), not counting a method's in it. */
+function hasSwitch(list: (Term | null)[]): boolean {
+  for (const t of list) {
+    if (t === null || t.k !== "call") continue;
+    const n = lower(t.name);
+    if (n === "method") continue;
+    if (n === "switch") return true;
+    if (t.body !== null && hasSwitch(t.body)) return true;
+  }
+  return false;
+}
 
 /** Whether a method's term list has a Return of a value (its own, not a method's in it). */
 function returnsValue(list: (Term | null)[]): boolean {
