@@ -4,7 +4,7 @@
 // by field: what it accepts, the bytes it writes and the errors it gives
 // are iasl's.
 
-import { AslError } from "./aslparse.js";
+import { AslError, byLine } from "./aslparse.js";
 import type { AslWarning } from "./compile.js";
 import { Dmt, INFO, type Info } from "./dtinfo.js";
 import { uuid } from "./properties.js";
@@ -521,15 +521,7 @@ export class DtCompiler {
    * that have one. Null if there's none.
    */
   firstError(): AslError | null {
-    let first: AslError | null = null;
-    for (const e of this.errors) {
-      if (
-        first === null ||
-        (e.line !== 0 && (first.line === 0 || e.line < first.line))
-      )
-        first = e;
-    }
-    return first;
+    return this.errors.length === 0 ? null : byLine(this.errors);
   }
 
   warning(id: number, field: Field | null, reason: string): void {

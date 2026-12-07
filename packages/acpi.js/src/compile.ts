@@ -26,7 +26,14 @@ import {
   formatBtype,
   nameEtype,
 } from "./btypes.js";
-import { AslError, Parser, type Pos, type Term, fail } from "./aslparse.js";
+import {
+  AslError,
+  Parser,
+  type Pos,
+  type Term,
+  byLine,
+  fail,
+} from "./aslparse.js";
 import { compileDataTable } from "./dttables.js";
 import {
   type IncludeReader,
@@ -489,6 +496,52 @@ class Compiler {
   private method: MethodState | null = null;
   /** iasl's warnings and remarks, as they're found. */
   private readonly found: AslWarning[] = [];
+  /** The errors, as they're found: iasl goes on past them, and so does this. */
+  readonly errors: AslError[] = [];
+  /** Whether the table's being declared (iasl's load) or compiled: its errors come first on a line. */
+  private declaring = false;
+  /** Where each error comes in iasl's passes, for those on one line. */
+  private readonly ranks = new Map<AslError, number>();
+
+  /** An error, kept with its pass. */
+  private keep(e: AslError): void {
+    this.errors.push(e);
+    this.ranks.set(e, this.declaring ? PASS_LOAD : passOf(e.reason));
+  }
+
+  /**
+   * The errors, by line, and on a line in the order of iasl's passes
+   * (CmDoCompile: constants folded, the namespace loaded, names
+   * resolved, methods analysed, types checked), and in each in the order
+   * they were found.
+   */
+  sortedErrors(): AslError[] {
+    const rank = (e: AslError) => this.ranks.get(e) ?? PASS_XREF;
+    return [...this.errors].sort((a, b) => rank(a) - rank(b));
+  }
+
+  /** An error that the compilation goes on past, as iasl does. */
+  private report(at: Pos, reason: string): void {
+    this.keep(new AslError(reason, at.line, at.column));
+  }
+
+  /**
+   * What `f` gives, or `fallback` where it fails: its error is kept, and
+   * the compilation goes on with the next term, as iasl goes on past it.
+   */
+  private recover<T>(f: () => T, fallback: T): T {
+    const { scope, method, inCondRefOf } = this;
+    try {
+      return f();
+    } catch (e) {
+      if (!(e instanceof AslError)) throw e;
+      this.keep(e);
+      this.scope = scope;
+      this.method = method;
+      this.inCondRefOf = inCondRefOf;
+      return fallback;
+    }
+  }
   /**
    * Where a local or an argument is first used outside a method: iasl's
    * method analysis (MtMethodAnalysisWalk) stops there, and its warnings
@@ -647,7 +700,7 @@ class Compiler {
           const what = !defined
             ? `according to previous use, ${name} requires ${want}`
             : `${name} requires ${want}`;
-          fail(
+          this.report(
             at,
             `${args < want ? "Too few" : "Too many"} arguments (${what})`,
           );
@@ -659,8 +712,14 @@ class Compiler {
       !this.inCondRefOf &&
       this.lookup(p, this.scope, true) === null
     )
-      fail(at, this.notFound(p, text));
+      this.report(at, this.notFound(p, text));
     if (this.check) this.checkOwner(p, text, at);
+    if (
+      this.check &&
+      found !== null &&
+      this.forward.has(`${at.line}:${at.column}`)
+    )
+      this.checkForward(found, text, at);
     if (this.optimizeNames && !this.inCondRefOf) {
       const target = this.lookup(p, this.scope, true);
       if (target !== null) return pathBytes(this.shortReference(p, target));
@@ -691,6 +750,8 @@ class Compiler {
 
   /** Every node of the table's namespace: what it declares, what's above that, and the root's own. */
   private nodes: Set<string> | null = null;
+  /** Where the names are that iasl's load didn't find when it met them (OP_NOT_FOUND_DURING_LOAD), as `line:column`. */
+  private readonly forward = new Set<string>();
   /** Whether a reference is CondRefOf's, which iasl doesn't shorten. */
   private inCondRefOf = false;
   private optimizeNames = false;
@@ -831,6 +892,35 @@ class Compiler {
       );
   }
 
+  /**
+   * iasl's error for a call (with parentheses) of what isn't a method
+   * (XfNamespaceLocateBegin): the type of what the name finds, through
+   * aliases.
+   */
+  private checkInvoked(text: string, at: Pos): void {
+    if (!this.check || this.inCondRefOf) return;
+    let k = this.lookup(parsePath(text, at), this.scope, true);
+    for (let hops = 0; k !== null && hops < 8; hops++) {
+      const e = this.ns.get(k);
+      if (e === undefined || e.method) return;
+      if (e.alias !== undefined) {
+        k = this.lookup(e.alias[0], e.alias[1], true);
+        continue;
+      }
+      const type =
+        e.external !== null && e.defined !== true
+          ? (EXTERNAL_TYPES[e.external.type] ?? "Untyped")
+          : e.type === "Data" || e.type === "Package"
+            ? (EXTERNAL_TYPES[e.etype ?? 0] ?? "Untyped")
+            : (e.type ?? "Untyped");
+      this.report(
+        at,
+        `Not a control method, cannot invoke (${shownName(text)} is a ${type})`,
+      );
+      return;
+    }
+  }
+
   /** iasl's message for a name that isn't found (XfNamespaceLocateBegin). */
   private notFound(p: Path, text: string): string {
     if (!p.root && p.up === 0 && p.segs.length === 1) {
@@ -909,6 +999,7 @@ class Compiler {
   // The first pass: what the table declares and defines, by path.
 
   private declare(t: Term | null): void {
+    if (this.check && t !== null && t.k !== "id") this.forwardRefs(t, false);
     if (t === null || t.k !== "call") return;
     const n = lower(t.name);
     const a = t.args ?? [];
@@ -945,7 +1036,7 @@ class Compiler {
           etype: etype ?? DECLARED_ETYPES[type ?? ""],
         });
       else if (old.external === null && this.check)
-        fail(x.at, `Name already exists in scope (${shownPath(k)})`);
+        this.report(x.at, `Name already exists in scope (${shownPath(k)})`);
       else if (old.external !== null && old.defined !== true) {
         // iasl's LdAnalyzeExternals, but for fields, which it doesn't
         // compare with an External before them.
@@ -972,12 +1063,13 @@ class Compiler {
       if (path === null || t.body === null) return;
       const saved = this.scope;
       this.scope = path;
-      for (const x of t.body) this.declare(x);
+      for (const x of t.body) this.recover(() => this.declare(x), undefined);
       this.scope = saved;
     };
     switch (n) {
       case "definitionblock":
-        for (const x of t.body ?? []) this.declare(x);
+        for (const x of t.body ?? [])
+          this.recover(() => this.declare(x), undefined);
         return;
       case "scope": {
         const x = a[0];
@@ -1137,6 +1229,65 @@ class Compiler {
     }
     if (CREATE_FIELD[n] !== undefined)
       define(a[2] ?? null, false, "BufferField", etypeBtype(14));
+  }
+
+  /**
+   * The names in a term's operands that aren't there yet, in the order
+   * iasl's load meets them (LdNamespace1Begin), and that may be forward
+   * references, by where they are: a name that's a named object's
+   * operand isn't (but a method's call is), nor is a Package's element;
+   * a Field's region is. A term's own declarations are made after.
+   */
+  private forwardRefs(t: Term | null, exempt: boolean): void {
+    if (t === null) return;
+    const missing = (name: string, at: Pos) => {
+      let p: Path;
+      try {
+        p = parsePath(name, at);
+      } catch {
+        return;
+      }
+      let found: boolean;
+      if (!p.root && p.up === 0 && p.segs.length === 1) {
+        found = false;
+        for (let i = this.scope.length; i >= 0 && !found; i--)
+          found = this.existing(this.scope.slice(0, i).concat(p.segs)) !== null;
+      } else
+        found =
+          (p.root || p.up <= this.scope.length) &&
+          this.existing(this.absolute(p)) !== null;
+      if (!found) this.forward.add(`${at.line}:${at.column}`);
+    };
+    switch (t.k) {
+      case "id":
+        if (!exempt) missing(t.name, t.at);
+        return;
+      case "op":
+        this.forwardRefs(t.a, false);
+        this.forwardRefs(t.b, false);
+        return;
+      case "index":
+        this.forwardRefs(t.a, false);
+        this.forwardRefs(t.i, false);
+        return;
+      case "call": {
+        const n = lower(t.name);
+        if (n === "resourcetemplate") return;
+        if (t.args !== null || t.body === null) missing(t.name, t.at);
+        const named = NAMED_CLASS.has(n);
+        const args = t.args ?? [];
+        // A Create*Field's name is there by the time iasl looks at it.
+        const created =
+          CREATE_FIELD[n] !== undefined ? 2 : n === "createfield" ? 3 : -1;
+        for (let i = 0; i < args.length; i++) {
+          if (i === created) continue;
+          const field =
+            i === 0 && ["field", "indexfield", "bankfield"].includes(n);
+          this.forwardRefs(args[i], named && !field);
+        }
+        return;
+      }
+    }
   }
 
   /** The ResourceTemplates in a term: their descriptors' names, with their tags. */
@@ -1379,7 +1530,9 @@ class Compiler {
       "the OEM revision",
       0xffffffff,
     );
+    this.declaring = true;
     this.declare(t);
+    this.declaring = false;
     this.scope = [];
     const body = this.terms(t.body);
     const ext = this.externalBlock();
@@ -1453,7 +1606,10 @@ class Compiler {
           } else break;
           j++;
         }
-        append(out, this.ifChain(chain, 0));
+        append(
+          out,
+          this.recover(() => this.ifChain(chain, 0), []),
+        );
         i = j - 1;
         continue;
       }
@@ -1462,8 +1618,13 @@ class Compiler {
           t.at,
           `${t.k === "call" || t.k === "id" ? t.name : ""} without an If`,
         );
-      if (this.check) this.checkStatement(t, unused);
-      append(out, this.statement(t));
+      append(
+        out,
+        this.recover(() => {
+          if (this.check) this.checkStatement(t, unused);
+          return this.statement(t);
+        }, []),
+      );
     }
     return out;
   }
@@ -2485,8 +2646,8 @@ class Compiler {
       }
       if (path === null) {
         if (check)
-          fail(
-            x.at,
+          return this.missingScope(
+            x,
             `Object not found or not accessible from current scope (${shownName(x.name)})`,
           );
         return this.absolute(p);
@@ -2495,18 +2656,35 @@ class Compiler {
     if (check) {
       const e = this.existing(path);
       if (e === null)
-        fail(
-          x.at,
+        return this.missingScope(
+          x,
           `One or more objects within the Pathname do not exist (${x.name})`,
         );
       const type =
         e === "implied" ? "Untyped" : this.ns.get(this.key(path))?.type;
       if (type !== undefined && !SCOPE_TYPES.has(type))
-        fail(
+        this.report(
           x.at,
           `Existing object has invalid type for Scope operator (${shownName(x.name)} [${type}])`,
         );
     }
+    return path;
+  }
+
+  /**
+   * A Scope of what doesn't exist: an error, and the scope made, as iasl
+   * makes it (LdNamespace1Begin), so that what's declared in it is there.
+   */
+  private missingScope(x: Term & { k: "id" }, reason: string): string[] {
+    this.report(x.at, reason);
+    const path = this.absolute(parsePath(x.name, x.at));
+    this.ns.set(this.key(path), {
+      method: false,
+      external: null,
+      type: "Scope",
+      defined: true,
+    });
+    this.nodes = null;
     return path;
   }
 
@@ -2615,6 +2793,23 @@ class Compiler {
   }
 
   /**
+   * iasl's error of a reference that its load met before what it refers
+   * to (XfNamespaceLocateBegin): where neither is in a method, or both
+   * are in the same one.
+   */
+  private checkForward(key: string, text: string, at: Pos): void {
+    const segs = key.slice(1).split(".");
+    let owner: string | null = null;
+    for (let i = segs.length - 1; i >= 1 && owner === null; i--) {
+      const k = this.key(segs.slice(0, i));
+      if (this.ns.get(k)?.method === true) owner = k;
+    }
+    const from = this.method?.key ?? null;
+    if ((from === null && owner === null) || (from !== null && from === owner))
+      this.report(at, `Illegal forward reference (${shownName(text)})`);
+  }
+
+  /**
    * iasl's check that what's referred to isn't another method's object,
    * which exists only while it runs (XfValidateCrossReference): one
    * declared in a method may be referred to only from that method (not a
@@ -2670,6 +2865,12 @@ class Compiler {
     for (let hops = 0; k !== null && hops < 8; hops++) {
       const e = this.ns.get(k);
       if (e === undefined || e.method) return null;
+      // A scope made for a Scope of what didn't exist has no type iasl can
+      // map to a Btype (AnMapEtypeToBtype).
+      if (e.type === "Scope") {
+        this.report(t.at, "Internal compiler error (could not map type)");
+        return 0;
+      }
       if (e.alias === undefined) return e.btype ?? null;
       k = this.lookup(e.alias[0], e.alias[1], true);
     }
@@ -3241,7 +3442,7 @@ class Compiler {
         if (set !== null && set !== undefined) {
           if (role === "target") set[i] = true;
           else if (!set[i] && role === "read" && this.check)
-            fail(
+            this.report(
               at,
               local
                 ? `Method local variable is not initialized (Local${k})`
@@ -3501,6 +3702,7 @@ class Compiler {
     if (t.body !== null)
       return fail(t.at, `${t.name} isn't a keyword with a block`);
     // A method's invocation.
+    this.checkInvoked(t.name, t.at);
     const out = this.name(t.name, t.at, a.length);
     if (
       this.method !== null &&
@@ -3942,6 +4144,7 @@ const EXTERNAL_TYPES = [
 
 /** What a Scope may open: what opens a scope, and data (which iasl makes a scope, with a remark). */
 const SCOPE_TYPES = new Set([
+  "Scope",
   "Device",
   "Thermal",
   "Processor",
@@ -3950,6 +4153,52 @@ const SCOPE_TYPES = new Set([
   "Integer",
   "String",
   "Buffer",
+]);
+
+/** iasl's passes, in their order, as far as their errors are told apart. */
+const PASS_FOLD = 0;
+const PASS_LOAD = 1;
+const PASS_XREF = 2;
+const PASS_METHOD = 3;
+const PASS_TYPE = 4;
+
+/** The pass of iasl's that gives an error of the code generator's, by its message. */
+function passOf(reason: string): number {
+  if (reason.startsWith("Could not evaluate constant expression"))
+    return PASS_FOLD;
+  if (
+    reason.startsWith("Method local variable is not initialized") ||
+    reason.startsWith("Method argument is not initialized")
+  )
+    return PASS_METHOD;
+  if (
+    reason.startsWith("Invalid type") ||
+    reason.startsWith("Internal compiler error")
+  )
+    return PASS_TYPE;
+  return PASS_XREF;
+}
+
+/** The operators of iasl's AML_CLASS_NAMED_OBJECT, whose operands its load doesn't look up. */
+const NAMED_CLASS = new Set([
+  "alias",
+  "name",
+  "scope",
+  "method",
+  "mutex",
+  "event",
+  "operationregion",
+  "field",
+  "device",
+  "processor",
+  "powerresource",
+  "thermalzone",
+  "indexfield",
+  "bankfield",
+  "datatableregion",
+  "external",
+  "package",
+  "varpackage",
 ]);
 
 /** The declarations that create named objects, which a method that calls itself mustn't (iasl's AML_CLASS_NAMED_OBJECT but Field, Method and Scope). */
@@ -4683,12 +4932,23 @@ export function compile(
     }
     const aml = compiler.definitionBlock(terms[0], options);
     compiler.unreferencedRemarks();
+    if (compiler.errors.length > 0) throw compiler.errors[0];
     return aml;
   } catch (e) {
-    // Where the error is in what was preprocessed: the line it came from.
-    const at = origins?.[(e as AslError).line - 1];
-    if (!(e instanceof AslError) || at === undefined) throw e;
-    throw new AslError(e.reason, at.line, e.column, at.file);
+    if (!(e instanceof AslError)) throw e;
+    // Those the compiler went on past, and this.
+    const all = compiler === null ? [e] : compiler.sortedErrors();
+    if (!all.includes(e)) all.push(e);
+    const errors = e.errors.length > 1 ? e.errors : all;
+    // Where each is in what was preprocessed: the line it came from.
+    throw byLine(
+      errors.map((x) => {
+        const at = origins?.[x.line - 1];
+        return at === undefined
+          ? x
+          : new AslError(x.reason, at.line, x.column, at.file);
+      }),
+    );
   } finally {
     if (compiler !== null) warnings.push(...compiler.warnings);
     if (options.warn !== undefined) {

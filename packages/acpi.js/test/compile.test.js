@@ -2023,3 +2023,77 @@ test("compile compiles a CDAT as iasl, its own header, length and checksum inclu
     "e4000000010c00000000000004000000030008000456000000001800ef0100008967452301000000ab0000000000000003000800045600000100180044046400cdab8967452301003322443355440000020014009900000000000000785634125555444404001800883200007777777711111111888888882222222205002000040000004444444433333333444455556666000077778888999900000500180004000000222222221111111134125678111100000500300008000000666666665555555544445555666600007777888899990000aaaabbbbcccc00005555444433330000",
   );
 });
+
+test("compile goes on past an error, as iasl does, and gives every error it found, by line", () => {
+  // iasl's errors of these, in its order: every one of them.
+  const cases = [
+    [
+      'DefinitionBlock ("", "SSDT", 2, "T", "T", 1)\n{\n    Method (M1, 0) { Store (Local0, Local1) Return (FOO) }\n    Name (N1, 1)\n    Name (N1, 2)\n    Method (M2, 1) { M1 (1, 2) }\n    Method (M3) { Return (Arg3) }\n}\n',
+      [
+        [3, "Object does not exist (FOO_)"],
+        [3, "Method local variable is not initialized (Local0)"],
+        [5, "Name already exists in scope (\\N1)"],
+        [6, "Too many arguments (M1__ requires 0)"],
+        [7, "Method argument is not initialized (Arg3)"],
+      ],
+    ],
+    [
+      'DefinitionBlock ("", "SSDT", 2, "T", "T", 1)\n{\n    Name (AB, 1)\n    Device (DEV) { Name (_ADR, 0) OperationRegion (R, SystemIO, 0, 4) Field (R, ByteAcc, NoLock, Preserve) { FF, 8 } }\n    External (EX, UnknownObj)\n    Alias (AB, AL)\n    Mutex (MX, 0)\n    Name (BF, Buffer (2) {})\n    CreateByteField (BF, 0, BB)\n    Method (M) { AB () \\DEV () \\DEV.FF () EX () AL () MX () BB () }\n}\n',
+      [
+        [10, "Not a control method, cannot invoke (AB__ is a Integer)"],
+        [10, "Not a control method, cannot invoke (\\DEV is a Device)"],
+        [10, "Not a control method, cannot invoke (\\DEV.FF is a RegionField)"],
+        [10, "Not a control method, cannot invoke (EX__ is a Untyped)"],
+        [10, "Not a control method, cannot invoke (AL__ is a Integer)"],
+        [10, "Not a control method, cannot invoke (MX__ is a Mutex)"],
+        [10, "Not a control method, cannot invoke (BB__ is a BufferField)"],
+      ],
+    ],
+    [
+      // Forward references, and a Scope of what doesn't exist, which is
+      // made, with what's in it (whose names are then found).
+      'DefinitionBlock ("", "SSDT", 2, "T", "T", 1)\n{\n    Store (LATE, Local0)\n    If (CondRefOf (\\_SB.LAT2)) { }\n    Name (LATE, 1)\n    Scope (\\_SB.NONE)\n    {\n        Name (INSD, 1)\n        Method (M) { Return (INSD) }\n    }\n    Notify (\\_SB.NONE, 0x80)\n    Method (M2) { Store (LAT3, Local0) Name (LAT3, 1) Return (Local0) }\n    Device (\\_SB.LAT2) { Name (_HID, "ACPI0001") }\n}\n',
+      [
+        [3, "Illegal forward reference (LATE)"],
+        [4, "Illegal forward reference (\\_SB.LAT2)"],
+        [
+          6,
+          "One or more objects within the Pathname do not exist (\\_SB.NONE)",
+        ],
+        [11, "Internal compiler error (could not map type)"],
+        [
+          11,
+          "Invalid type ([NoReturnValue] found, Notify operator requires [Device|Processor|Thermal])",
+        ],
+        [12, "Illegal forward reference (LAT3)"],
+      ],
+    ],
+  ];
+  for (const [source, want] of cases) {
+    assert.throws(
+      () => compile(source),
+      (e) => {
+        assert.deepEqual(
+          e.errors.map((x) => [x.line, x.reason]),
+          want,
+        );
+        assert.equal(e, e.errors[0]);
+        return true;
+      },
+    );
+  }
+});
+
+test("compile stops at iasl's 201st error, as iasl stops", () => {
+  const uses = Array.from(
+    { length: 250 },
+    (_, i) => `Store (Q${String(i).padStart(3, "0")}, Local0)`,
+  );
+  const source = `DefinitionBlock ("", "SSDT", 2, "T", "T", 1)\n{\n    Method (M) {\n${uses.join("\n")}\n    }\n}\n`;
+  assert.throws(
+    () => compile(source),
+    (e) =>
+      e.errors.length === 201 &&
+      e.errors[200].reason === "Object does not exist (Q200)",
+  );
+});

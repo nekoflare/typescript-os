@@ -23,6 +23,34 @@ export class AslError extends Error {
     super(`${file === null ? "" : file + ":"}${line}:${column}: ${reason}`);
     this.name = "AslError";
   }
+
+  /**
+   * Every error the compilation found, as iasl lists them: by line (those
+   * without one last), and on a line in the order they were found. This
+   * error is the first.
+   */
+  errors: readonly AslError[] = [this];
+}
+
+/**
+ * iasl stops at its 201st error (ASL_MAX_ERROR_COUNT is 200, and it
+ * exits once there are more).
+ */
+const MAX_ERRORS = 201;
+
+/**
+ * `errors`, given in the order iasl finds them, as it lists them: those it
+ * finds before it stops, by line. The first is thrown, with them all.
+ */
+export function byLine(errors: readonly AslError[]): AslError {
+  const all = errors
+    .slice(0, MAX_ERRORS)
+    .sort(
+      (a, b) =>
+        (a.line === 0 ? Infinity : a.line) - (b.line === 0 ? Infinity : b.line),
+    );
+  all[0].errors = all;
+  return all[0];
 }
 
 export const fail = (at: Pos, message: string): never => {

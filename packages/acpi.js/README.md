@@ -499,71 +499,79 @@ false` its `-on`. Externals go in
   isn't a constant below 256), is taken too; `Printf` and `Fprintf`
   are there (an empty `Printf` is a `Noop`, which iasl means it to be).
   The creator is `"ACJS"` unless `creatorId` says otherwise.
-  An error is an `AslError`, with the `line` and `column` it was at.
-  Some of iasl's checks are made, with its messages: a NameSeg alone
-  that spells a keyword of iasl's lexer (`OR`, `Mod`, `If`, ...; not
-  `IO`, `DMA`, `IRQ` or `For`), which iasl can't read as a name, a
-  `Stall` of more than 255 (once folded), a `Load` of anything but a
-  name, `Debug` read as a value, a `Field`'s or `BankField`'s unit
-  that's past the end of its region or whose access is (where the
-  region's length is a literal), an access wider than the region, an
-  `EmbeddedControl`, `SystemCMOS` or `GeneralPurposeIo` field without
-  `ByteAcc` or an `SMBus`, `IPMI` or `GenericSerialBus` one without
-  `BufferAcc`, a region of a literal 0 bytes, a backwards `Offset`, a
-  name that doesn't
-  exist (but in `CondRefOf`), a method's call with as many arguments as
-  it doesn't take (an External method's first call says how many), a
-  name declared twice, a declaration in a scope that doesn't exist yet
-  (an External's path makes its scopes), a `Scope` of an object that
-  doesn't (a NameSeg alone is found toward the root, as AML finds it), a
-  `Package` with more elements than its count (a `Buffer` with more
-  bytes than a number gives it is as long as they are, as iasl has it),
-  a statement that's data, a local or a name without parentheses, an
-  operator whose result goes nowhere (no target, where a method, an `If`
-  or a `Case` throws it away; as iasl, but for what's folded away), a
-  `Zero` for a target, a call whose value is used of a method none of
-  whose `Return`s has one, a `Case` whose value one before it has (as iasl
-  compares them: literals only), a reference (an `External`'s too) to
-  an object of another method's, which exists only while that one runs,
-  a call of a method of itself after it has declared a named object, a
-  `Scope` of what doesn't open one (a method, a mutex, a package, a
-  field...), a call of a method with other than the arguments it's
-  defined with (an `External` of it before or not), a `Processor`'s
-  `_UID` that's a string, an address descriptor's values iasl refuses
-  (`IO`, `Memory24`, `Memory32`, `Word*`, `DWord*`, `QWord*`,
-  `Extended*`: a minimum above the maximum, a length past the window,
-  a granularity or alignment that doesn't fit, a length that doesn't
-  go with the fixed flags, all zeros without a name), a value twice in
-  a descriptor's list (IRQs, DMA channels, interrupts, pins), an IRQ
-  past 15 or a DMA channel past 7, an empty list of interrupts or pins,
-  a resource source without its index, `StartDependentFn` and
-  `EndDependentFn` that don't pair or that nest, a constant too wide
-  for its place (iasl's "Constant out of range"), an operand whose type
-  isn't one its operator takes (iasl's: a name's type is what declared
-  it, a `Name`'s its value's operator's, rounded up as iasl rounds it; a
-  local, an argument or a method's call is any; a package is stored
-  only to a package, and only a package to one), and a local or argument read before the text has
-  set it (`RefOf` sets it; `ObjectType` may read it unset), a constant
-  expression iasl can't evaluate (a division by zero, a BCD that
-  overflows), and a `Name` whose value isn't data or doesn't fold to a
-  constant; and of reserved names, as ACPICA's table of them has them:
-  a `Name` that has to be a method, a value or a literal `Return` of a
-  type the name isn't, a package laid out otherwise than the name's is,
-  a `_HID` or `_CID` that isn't an ID, a reserved name for a `Mutex`,
-  `OperationRegion` and the like, and `_PTS`, `_WAK`, `_Sx_` or `_TTS`
-  declared anywhere but the root. A `Device` without `_HID` or `_ADR`
-  isn't refused (iasl 20251212 refuses it; ACPICA since only warns), and
-  `_CPC`'s elements may be packages, as they may since, and neither is
-  a call of a method that returns a value of a type its operator doesn't
-  take (an error of iasl 20251212's, a warning since). `force` compiles
-  what they refuse, as iasl's `-f`, with the warnings it gives. `warn`
-  is given iasl's warnings and remarks (an `AslWarning`: its `level`,
-  iasl's `id`, the `reason`, `line`, `column` and `file`), by line, once
-  compiling is over, whether it failed or not; some of them so far: a
-  method that returns a value on some paths and none on others (3115, by
-  iasl's analysis of its paths), a call whose value is used of such a
-  method (3122), a reserved method that may return none but must return
-  one (3107), a local set but never used (3144), an argument never used
+  An error is an `AslError`, with the `line` and `column` it was at, and
+  `errors`: every error the compilation found, as iasl lists them (by
+  line, and on a line in the order of iasl's passes; it's the first; no
+  more than the 201 iasl stops at). As iasl does, it goes on past an
+  error to the next, to the end of the source; but for a syntax error,
+  the first of which ends it. Some of iasl's checks are made, with its
+  messages: a NameSeg alone that spells a keyword of iasl's lexer (`OR`,
+  `Mod`, `If`, ...; not `IO`, `DMA`, `IRQ` or `For`), which iasl can't
+  read as a name, a `Stall` of more than 255 (once folded), a `Load` of
+  anything but a name, `Debug` read as a value, a `Field`'s or
+  `BankField`'s unit that's past the end of its region or whose access
+  is (where the region's length is a literal), an access wider than the
+  region, an `EmbeddedControl`, `SystemCMOS` or `GeneralPurposeIo` field
+  without `ByteAcc` or an `SMBus`, `IPMI` or `GenericSerialBus` one
+  without `BufferAcc`, a region of a literal 0 bytes, a backwards
+  `Offset`, a name that doesn't exist (but in `CondRefOf`), a call (with
+  parentheses) of what isn't a method, a reference outside a method, or
+  in the method that declares it, to what's declared after it (but a
+  `Package`'s element, and a named object's operands but a `Field`'s
+  region), a method's call with as many arguments as it doesn't take (an
+  External method's first call says how many), a name declared twice, a
+  declaration in a scope that doesn't exist yet (an External's path
+  makes its scopes), a `Scope` of an object that doesn't (a NameSeg
+  alone is found toward the root, as AML finds it; it's made, as iasl
+  makes it, with what's declared in it), a `Package` with more elements
+  than its count (a `Buffer` with more bytes than a number gives it is
+  as long as they are, as iasl has it), a statement that's data, a local
+  or a name without parentheses, an operator whose result goes nowhere
+  (no target, where a method, an `If` or a `Case` throws it away; as
+  iasl, but for what's folded away), a `Zero` for a target, a call whose
+  value is used of a method none of whose `Return`s has one, a `Case`
+  whose value one before it has (as iasl compares them: literals only),
+  a reference (an `External`'s too) to an object of another method's,
+  which exists only while that one runs, a call of a method of itself
+  after it has declared a named object, a `Scope` of what doesn't open
+  one (a method, a mutex, a package, a field...), a call of a method
+  with other than the arguments it's defined with (an `External` of it
+  before or not), a `Processor`'s `_UID` that's a string, an address
+  descriptor's values iasl refuses (`IO`, `Memory24`, `Memory32`,
+  `Word*`, `DWord*`, `QWord*`, `Extended*`: a minimum above the maximum,
+  a length past the window, a granularity or alignment that doesn't fit,
+  a length that doesn't go with the fixed flags, all zeros without a
+  name), a value twice in a descriptor's list (IRQs, DMA channels,
+  interrupts, pins), an IRQ past 15 or a DMA channel past 7, an empty
+  list of interrupts or pins, a resource source without its index,
+  `StartDependentFn` and `EndDependentFn` that don't pair or that nest,
+  a constant too wide for its place (iasl's "Constant out of range"), an
+  operand whose type isn't one its operator takes (iasl's: a name's type
+  is what declared it, a `Name`'s its value's operator's, rounded up as
+  iasl rounds it; a local, an argument or a method's call is any; a
+  package is stored only to a package, and only a package to one), and a
+  local or argument read before the text has set it (`RefOf` sets it;
+  `ObjectType` may read it unset), a constant expression iasl can't
+  evaluate (a division by zero, a BCD that overflows), and a `Name`
+  whose value isn't data or doesn't fold to a constant; and of reserved
+  names, as ACPICA's table of them has them: a `Name` that has to be a
+  method, a value or a literal `Return` of a type the name isn't, a
+  package laid out otherwise than the name's is, a `_HID` or `_CID` that
+  isn't an ID, a reserved name for a `Mutex`, `OperationRegion` and the
+  like, and `_PTS`, `_WAK`, `_Sx_` or `_TTS` declared anywhere but the
+  root. A `Device` without `_HID` or `_ADR` isn't refused (iasl 20251212
+  refuses it; ACPICA since only warns), and `_CPC`'s elements may be
+  packages, as they may since, and neither is a call of a method that
+  returns a value of a type its operator doesn't take (an error of iasl
+  20251212's, a warning since). `force` compiles what they refuse, as
+  iasl's `-f`, with the warnings it gives. `warn` is given iasl's
+  warnings and remarks (an `AslWarning`: its `level`, iasl's `id`, the
+  `reason`, `line`, `column` and `file`), by line, once compiling is
+  over, whether it failed or not; some of them so far: a method that
+  returns a value on some paths and none on others (3115, by iasl's
+  analysis of its paths), a call whose value is used of such a method
+  (3122), a reserved method that may return none but must return one
+  (3107), a local set but never used (3144), an argument never used
   (2146, not of reserved methods), a name in a method nothing refers to
   (2089), a named object made in a method (2173) and the method that
   should be Serialized for it (2120) or that a `Switch` makes so (2119),
@@ -590,57 +598,57 @@ false` its `-on`. Externals go in
   after a `Return` (3134), an unknown reserved name (3133) or the
   compiler's (2011), a reserved method's argument count (3101, 3102) or
   value it shouldn't return (3104), and a local outside a method (2067),
-  after which iasl's method analysis, and its warnings, stop.
-  Its preprocessor has iasl's directives (`#define`, with arguments
-  too, `#undef`, `#if`, `#ifdef`, `#ifndef`, `#elif`, `#else`, `#endif`,
+  after which iasl's method analysis, and its warnings, stop. Its
+  preprocessor has iasl's directives (`#define`, with arguments too,
+  `#undef`, `#if`, `#ifdef`, `#ifndef`, `#elif`, `#else`, `#endif`,
   `#include`, `#includebuffer`, `#line`, `#error`; `#warning` and
   `#pragma` are ignored) and ASL's `Include`, whose file isn't
   preprocessed, as iasl has it. `include(path, from)` reads what they
   name (a string, bytes, or null if there's none), and `defines` are
   defined first, as iasl's `-D`. Where iasl's preprocessor and C's
-  differ, it's C's: a macro is expanded again in what it expands to,
-  not in strings (iasl replaces a name in a string between spaces), and
-  `#elif` is taken only if nothing before it was. An error in an included
-  file has its name in `file`. Of every 33rd machine of the corpus from the 5th, the 9th, the
-  17th and the 25th, 20 each (1161 tables), iasl -d's ASL compiles to
-  iasl's bytes past the Externals, by default and with `-on` alike, for
-  each of the 997 iasl compiles without errors.
-  A source without a DefinitionBlock is a data table's, as iasl takes
-  it: the fields its disassembler and its templates (`iasl -T`) write,
-  `Name : Value` a line, values with iasl's integer expressions and
-  labels, and its generic types (`UINT32 : 1`) where a table isn't one
-  iasl knows. It's compiled as iasl compiles it (a port of its data
-  table compiler: the same fields, bytes and errors; it goes on past an
-  error, as iasl does, and reports the first by line), for the RSDP, the
-  FACS, S3PT, CDAT and these: AEST, AGDI, APIC, APMT, ASF!, ASPT, BDAT,
-  BERT, BGRT, BOOT, CCEL, CEDT, CPEP, CSRT, DBG2, DBGP, DMAR, DRTM,
-  ECDT, EINJ, ERDT, ERST, FACP, FPDT, GTDT, HEST, HMAT, HPET, IORT,
-  IOVT, IVRS, LPIT, MCFG, MCHI, MPAM, MPST, MRRM, MSCT, MSDM, NFIT,
-  PCCT, PDTT, PHAT, PMTT, PPTT, PRMT, RAS2, RASF, RGRT, RHCT, RIMT,
-  RSDT, SBST, SDEI, SDEV, SLIC, SLIT, SPCR, SPMI, SRAT, STAO, SVKL,
-  SWFT, TCPA, TDEL, TPM2, UEFI, VIOT, WAET, WDAT, WDDT, WDRT, WPBT,
-  WSMT, XENV and XSDT. Of the corpus's 7,033 distinct tables other than
-  DSDTs and SSDTs (every kind of which is one of those, or one iasl
-  compiles as generic fields), the 6,593 that iasl -d's source compiles
-  to compile to iasl's bytes, and the 425 it refuses are refused with
-  iasl's first error. What a data table's compilation allocates is
-  limited to 256 MiB: past that it fails as iasl does where its
-  allocator gives out ("Memory allocation failure").
-- `walk(node, visit)`: visits a node and everything under it, parents
-  first (`visit` returning false skips a node's children).
-- `typeName(type)` and `spaceName(space)`: a type's name (`"Integer"`)
-  and an address space's (`"SystemMemory"`), for messages.
-- `copy(obj)`: a copy that shares nothing mutable with it (a Package's
+  differ, it's C's: a macro is expanded again in what it expands to, not
+  in strings (iasl replaces a name in a string between spaces), and
+  `#elif` is taken only if nothing before it was. An error in an
+  included file has its name in `file`. Of every 33rd machine of the
+  corpus from the 5th, the 9th, the 17th and the 25th, 20 each (1161
+  tables), iasl -d's ASL compiles to iasl's bytes past the Externals, by
+  default and with `-on` alike, for each of the 997 iasl compiles
+  without errors. A source without a DefinitionBlock is a data table's,
+  as iasl takes it: the fields its disassembler and its templates (`iasl
+  -T`) write, `Name : Value` a line, values with iasl's integer
+  expressions and labels, and its generic types (`UINT32 : 1`) where a
+  table isn't one iasl knows. It's compiled as iasl compiles it (a port
+  of its data table compiler: the same fields, bytes and errors; it goes
+  on past an error, as iasl does, and reports the first by line), for
+  the RSDP, the FACS, S3PT, CDAT and these: AEST, AGDI, APIC, APMT,
+  ASF!, ASPT, BDAT, BERT, BGRT, BOOT, CCEL, CEDT, CPEP, CSRT, DBG2,
+  DBGP, DMAR, DRTM, ECDT, EINJ, ERDT, ERST, FACP, FPDT, GTDT, HEST,
+  HMAT, HPET, IORT, IOVT, IVRS, LPIT, MCFG, MCHI, MPAM, MPST, MRRM,
+  MSCT, MSDM, NFIT, PCCT, PDTT, PHAT, PMTT, PPTT, PRMT, RAS2, RASF,
+  RGRT, RHCT, RIMT, RSDT, SBST, SDEI, SDEV, SLIC, SLIT, SPCR, SPMI,
+  SRAT, STAO, SVKL, SWFT, TCPA, TDEL, TPM2, UEFI, VIOT, WAET, WDAT,
+  WDDT, WDRT, WPBT, WSMT, XENV and XSDT. Of the corpus's 7,033 distinct
+  tables other than DSDTs and SSDTs (every kind of which is one of
+  those, or one iasl compiles as generic fields), the 6,593 that iasl
+  -d's source compiles to compile to iasl's bytes, and the 425 it
+  refuses are refused with iasl's first error. What a data table's
+  compilation allocates is limited to 256 MiB: past that it fails as
+  iasl does where its allocator gives out ("Memory allocation failure").
+  - `walk(node, visit)`: visits a node and everything under it, parents
+  first (`visit` returning false skips a node's children). -
+  `typeName(type)` and `spaceName(space)`: a type's name (`"Integer"`)
+  and an address space's (`"SystemMemory"`), for messages. -
+  `copy(obj)`: a copy that shares nothing mutable with it (a Package's
   elements copied too); `namedRef(node)`: a reference to a name, as
-  `RefOf` makes one.
-- Objects (`Integer`, `Str`, `Buffer`, `Package`, `Ref`, `Method`, `Region`, ...)
-  and their type numbers (`INTEGER`, `STRING`, ..., as `ObjectType` returns them).
-  Constants come in families named by their prefix: address spaces
-  (`SPACE_*`), fields' access and update rules (`ACCESS_*`, `UPDATE_*`,
-  `FIELD_*`), references' kinds (`REF_*`), serial lines (`UART_*`) and
-  the Time and Alarm device's capabilities (`TAD_*`).
-  Integers are `U64`s: `u64(n)` makes one, `u64ToNumber(v)` reads one, and
-  `integer(n)` is an `Integer` to pass as an argument.
+  `RefOf` makes one. - Objects (`Integer`, `Str`, `Buffer`, `Package`,
+  `Ref`, `Method`, `Region`, ...) and their type numbers (`INTEGER`,
+  `STRING`, ..., as `ObjectType` returns them). Constants come in
+  families named by their prefix: address spaces (`SPACE_*`), fields'
+  access and update rules (`ACCESS_*`, `UPDATE_*`, `FIELD_*`),
+  references' kinds (`REF_*`), serial lines (`UART_*`) and the Time and
+  Alarm device's capabilities (`TAD_*`). Integers are `U64`s: `u64(n)`
+  makes one, `u64ToNumber(v)` reads one, and `integer(n)` is an
+  `Integer` to pass as an argument.
 
 One thread: mutexes and events only count, and nothing is reentrant.
 Mutexes are held in SyncLevel order, as uACPI holds them: an `Acquire`
