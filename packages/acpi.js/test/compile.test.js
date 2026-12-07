@@ -441,3 +441,29 @@ test("iasl's checks: names that don't exist, argument counts, names declared twi
     null,
   );
 });
+
+test('ToPLD takes a word\'s beginning, as iasl does ("" is the first), and rotations in degrees', () => {
+  // iasl's bytes.
+  assert.equal(
+    hex(
+      compile(
+        'DefinitionBlock ("", "SSDT", 2, "O", "T", 1)\n{\n    Name (P0, Package () {ToPLD (PLD_Revision = 2, PLD_VerticalPosition = "", PLD_HorizontalPosition = "c", PLD_Panel = "Fr", PLD_Shape = "V", PLD_Rotation = 270)})\n    Name (P1, Package () {ToPLD (PLD_Revision = 1, PLD_VerticalPosition = 2, PLD_Shape = 8, PLD_Rotation = 7, PLD_Panel = 6)})\n}\n',
+      ).subarray(36),
+    ),
+    "0850305f5f121a0111170a140200000000000000200d000000003000000000000850315f5f121a0111170a140100000000000000b02000000000380000000000",
+  );
+  assert.throws(
+    () =>
+      compile(
+        'DefinitionBlock ("", "SSDT", 2, "O", "T", 1) { Name (P, ToPLD (PLD_Rotation = 50)) }',
+      ),
+    AslError,
+  );
+  assert.throws(
+    () =>
+      compile(
+        'DefinitionBlock ("", "SSDT", 2, "O", "T", 1) { Name (P, ToPLD (PLD_Panel = 7)) }',
+      ),
+    AslError,
+  );
+});

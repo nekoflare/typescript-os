@@ -506,10 +506,10 @@ false` its `-on`. Externals go in
   differ, it's C's: a macro is expanded again in what it expands to,
   not in strings (iasl replaces a name in a string between spaces), and
   `#elif` is taken only if nothing before it was. An error in an included
-  file has its name in `file`. Of every 33rd machine of the corpus from the 5th and the
-  17th, 20 each (554 tables), iasl -d's ASL compiles to iasl's bytes
-  past the Externals, by default and with `-on` alike, for each of the
-  453 iasl compiles without errors.
+  file has its name in `file`. Of every 33rd machine of the corpus from the 5th, the 9th, the
+  17th and the 25th, 20 each (1161 tables), iasl -d's ASL compiles to
+  iasl's bytes past the Externals, by default and with `-on` alike, for
+  each of the 997 iasl compiles without errors.
 - `walk(node, visit)`: visits a node and everything under it, parents
   first (`visit` returning false skips a node's children).
 - `typeName(type)` and `spaceName(space)`: a type's name (`"Integer"`)

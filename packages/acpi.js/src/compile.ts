@@ -1987,10 +1987,24 @@ class Compiler {
       const [dword, bit, width, words] = field;
       let v: number;
       if (x.b.k === "str" && words !== undefined) {
-        v = words.indexOf(String.fromCharCode(...x.b.v).toUpperCase());
+        // The first word it begins (iasl's OpcFindName): "" is the first.
+        const w = String.fromCharCode(...x.b.v).toUpperCase();
+        v = words.findIndex((word) => word.startsWith(w));
         if (v < 0) fail(x.b.at, `${x.a.name} is one of ${words.join(", ")}`);
+      } else if (key === "pld_rotation") {
+        // 0 to 7, or 45 to 315 degrees.
+        v = this.number(x.b, x.a.name, 315);
+        if (v > 7) {
+          if (v % 45 !== 0)
+            fail(x.b.at, `${x.a.name} is 0 to 7, or a multiple of 45 degrees`);
+          v /= 45;
+        }
       } else {
-        v = this.number(x.b, x.a.name, 2 ** width - 1);
+        v = this.number(
+          x.b,
+          x.a.name,
+          words !== undefined ? words.length - 1 : 2 ** width - 1,
+        );
       }
       dwords[dword] = (dwords[dword] | (v << bit)) >>> 0;
     }
