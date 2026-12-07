@@ -405,6 +405,10 @@ type Entry = {
   args?: number;
   /** Whether a method the table defines never returns a value (no Return of its has one). */
   noValue?: boolean;
+  /** Where the table declares it. */
+  at?: Pos;
+  /** Whether a name in the table refers to it (iasl's ANOBJ_IS_REFERENCED). */
+  referenced?: boolean;
   /** Whether it returns a value on some paths and none on others (iasl's OP_METHOD_SOME_NO_RETVAL). */
   someNoValue?: boolean;
   /** Its type, as ACPICA names it (Device, Method, Mutex, Region, ...); "Data" for a Name of an Integer, String or Buffer. */
@@ -441,6 +445,11 @@ type MethodState = {
   seg?: string;
   /** Its name as written, as iasl's messages show it. */
   text?: string;
+  /**
+   * Locals 0-7 and arguments 0-6 as iasl's cross reference sees them
+   * (XfNamespaceLocateBegin): set (1) or used (2), and where last.
+   */
+  uses?: { flags: number; at: Pos | null }[];
   /** The method's path's key. */
   key?: string;
   /** Whether it has created named objects so far, in the text's order (a Switch's temporary is first). */
@@ -591,6 +600,11 @@ class Compiler {
    */
   name(text: string, at: Pos, args: number | null = null): Bytes {
     const p = parsePath(text, at);
+    const found = this.lookup(p, this.scope, true);
+    if (found !== null) {
+      const e = this.ns.get(found);
+      if (e !== undefined) e.referenced = true;
+    }
     if (args !== null) {
       const e = this.find(p);
       // A method the table defines has its own count, External or not.
@@ -691,6 +705,36 @@ class Compiler {
       column: at.column,
       file: null,
     });
+  }
+
+  /**
+   * iasl's remark of a name declared in a method that nothing refers to
+   * (LkIsObjectUsed), but a Device's, a Processor's, a PowerResource's, a
+   * ThermalZone's and a resource descriptor's (which aren't declared).
+   */
+  unreferencedRemarks(): void {
+    for (const [key, e] of this.ns) {
+      if (e.referenced === true || e.defined !== true || e.at === undefined)
+        continue;
+      // Nor, as iasl 20251212 has it, a field's.
+      if (
+        ["Device", "Processor", "Power", "Thermal", "RegionField"].includes(
+          e.type ?? "",
+        )
+      )
+        continue;
+      const segs = key.slice(1).split(".");
+      for (let i = segs.length - 1; i > 0; i--) {
+        if (this.ns.get(this.key(segs.slice(0, i)))?.method !== true) continue;
+        this.warning(
+          e.at,
+          2089,
+          `Object is not referenced (Name [${segs[segs.length - 1]}] is within a method [${segs[i - 1]}])`,
+          "remark",
+        );
+        break;
+      }
+    }
   }
 
   /** Whether a method is being compiled (not the table's top level). */
@@ -843,7 +887,14 @@ class Compiler {
       const k = this.key(path);
       const old = this.ns.get(k);
       if (old === undefined)
-        this.ns.set(k, { method, external: null, type, defined: true, btype });
+        this.ns.set(k, {
+          method,
+          external: null,
+          type,
+          defined: true,
+          btype,
+          at: x.at,
+        });
       else if (old.external === null && this.check)
         fail(x.at, `Name already exists in scope (${shownPath(k)})`);
       else if (old.external !== null && old.defined !== true) {
@@ -1649,6 +1700,7 @@ class Compiler {
       set,
       seg: lastSeg(x.name, x.at),
       text: x.name,
+      uses: Array.from({ length: 15 }, () => ({ flags: 0, at: null })),
       key: this.key(this.absolute(parsePath(x.name, x.at))),
       createsNamed: hasSwitch(t.k === "call" ? (t.body ?? []) : []),
     };
@@ -1663,6 +1715,26 @@ class Compiler {
     }
     const m = this.method;
     this.method = saved;
+    // Locals set but not used, and arguments not used (but a reserved
+    // method's), as iasl tells (LkIsObjectUsed).
+    for (let k = 0; k < 8; k++) {
+      const u = m.uses![k];
+      if (u.flags === 1)
+        this.warning(
+          u.at!,
+          3144,
+          `Method Local is set but never used (Local${k})`,
+        );
+    }
+    if (!m.seg!.startsWith("_"))
+      for (let k = 0; k < args; k++)
+        if ((m.uses![8 + k].flags & 2) === 0)
+          this.warning(
+            t.at,
+            2146,
+            `Method Argument is never used (Arg${k})`,
+            "remark",
+          );
     // iasl's analysis of the method's Returns (MtMethodAnalysisWalkEnd).
     const r = returnCounts(t.k === "call" ? (t.body ?? []) : []);
     if (r.withValue > 0 && r.noValue > 0)
@@ -2743,6 +2815,13 @@ class Compiler {
             "remark",
           );
           this.methodWalkStop ??= at;
+        }
+        const uses = this.method?.uses;
+        if (uses !== undefined) {
+          uses[i].at = at;
+          // An argument is used whatever it's being.
+          if (role !== "target" || !local) uses[i].flags |= 2;
+          if (role === "target") uses[i].flags |= 1;
         }
         if (set !== null && set !== undefined) {
           if (role === "target") set[i] = true;
@@ -4060,7 +4139,9 @@ export function compile(
       );
     }
     compiler = new Compiler(options);
-    return compiler.definitionBlock(terms[0], options);
+    const aml = compiler.definitionBlock(terms[0], options);
+    compiler.unreferencedRemarks();
+    return aml;
   } catch (e) {
     // Where the error is in what was preprocessed: the line it came from.
     const at = origins?.[(e as AslError).line - 1];

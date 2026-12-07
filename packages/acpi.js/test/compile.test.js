@@ -1388,7 +1388,9 @@ test("compile gives iasl's warnings and remarks, by line", () => {
       "4 warning 3130 Result is not used, possible operator timeout will be missed",
       "5 warning 3104 Reserved method should not return a value (_PS0)",
       "6 warning 3134 Statement is unreachable",
+      "6 warning 3144 Method Local is set but never used (Local0)",
       "7 warning 3175 Static OperationRegion should be declared outside control method",
+      "7 remark 2089 Object is not referenced (Name [R___] is within a method [M___])",
       "8 warning 3079 _REG has no corresponding Operation Region",
       "9 warning 3133 Unknown reserved name (_XYZ)",
       "9 remark 2011 Use of compiler reserved name (_T_0)",
@@ -1433,6 +1435,7 @@ test("compile gives iasl's warnings of methods' control paths", () => {
     [
       "2 3115 Not all control paths return a value (\\M)",
       "3 3122 Called method may not always return a value (\\M)",
+      "3 3144 Method Local is set but never used (Local0)",
       "4 3115 Not all control paths return a value (\\_STA)",
       "4 3107 Reserved method must return a value (Integer required for _STA)",
       "5 3115 Not all control paths return a value (\\A)",
@@ -1449,5 +1452,33 @@ test("compile gives iasl's warnings of methods' control paths", () => {
       ].join("\n"),
     ),
     [],
+  );
+});
+
+test("compile gives iasl's warnings of what's unused", () => {
+  const out = [];
+  compile(
+    `DefinitionBlock ("", "SSDT", 2, "O", "T", 1) {
+Method (M, 2) {
+  Local0 = 1
+  Name (X, 1)
+  Device (D) {}
+  OperationRegion (R, SystemIO, 0x80, 1)
+  Field (R, ByteAcc, NoLock, Preserve) { F, 8 }
+  Name (Y, 2)
+  Return (Arg1 + Y)
+}
+Method (_PS0, 1) {}
+}`,
+    { warn: (w) => out.push(`${w.line} ${w.id} ${w.reason}`) },
+  );
+  assert.deepEqual(
+    out.filter((w) => !/ 3175 | 6141 /.test(w)),
+    [
+      "2 2146 Method Argument is never used (Arg0)",
+      "3 3144 Method Local is set but never used (Local0)",
+      "4 2089 Object is not referenced (Name [X___] is within a method [M___])",
+      "11 3101 Reserved method has too many arguments (_PS0 requires 0)",
+    ],
   );
 });
