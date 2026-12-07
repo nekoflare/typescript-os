@@ -1854,3 +1854,47 @@ test("a data table's errors are reported by line, as iasl lists them", () => {
     (e) => e.line === 10 && e.reason === "Unknown subtable type (ASF!)",
   );
 });
+
+test("compile compiles a data table's typed subtables, and gives iasl's first error by line", () => {
+  assert.equal(
+    hex(
+      compile(
+        'Signature : "APIC"\nTable Length : 0\nRevision : 05\nChecksum : 00\nOem ID : "ACME"\nOem Table ID : "MADTTBL"\nOem Revision : 1\nAsl Compiler ID : "XXXX"\nAsl Compiler Revision : 0\nLocal Apic Address : FEE00000\nFlags (decoded below) : 00000001\nPC-AT Compatibility : 1\nSubtable Type : 00\nLength : 08\nProcessor ID : 00\nLocal Apic ID : 00\nFlags (decoded below) : 00000001\nProcessor Enabled : 1\nRuntime Online Capable : 0\nSubtable Type : 01\nLength : 0C\nI/O Apic ID : 02\nReserved : 00\nAddress : FEC00000\nInterrupt : 00000000\n',
+        IASL,
+      ),
+    ),
+    "4150494340000000052a41434d4500004d41445454424c0001000000494e544c121225200000e0fe010000000008000001000000010c02000000c0fe00000000",
+  );
+  // The reserved field's error is found first, but iasl lists by line.
+  assert.throws(
+    () =>
+      compile(
+        'Signature : "ASF!"\nTable Length : 0\nRevision : 01\nChecksum : 00\nOem ID : "ACME"\nOem Table ID : "ASFTBL"\nOem Revision : 1\nAsl Compiler ID : "XXXX"\nAsl Compiler Revision : 0\nSubtable Type : F6\nReserved : 70\nLength : 0004\n',
+        IASL,
+      ),
+    (e) => e.line === 10 && e.reason === "Unknown subtable type (ASF!)",
+  );
+});
+
+test("compile compiles data tables whose fields count or place their subtables, as iasl", () => {
+  // A machine check source with the bank its count says it has.
+  assert.equal(
+    hex(
+      compile(
+        'Signature : "HEST"\nTable Length : 0\nRevision : 1\nChecksum : 00\nOem ID : "ACME"\nOem Table ID : "TESTTBL"\nOem Revision : 1\nAsl Compiler ID : "XXXX"\nAsl Compiler Revision : 0\nError Source Count : 00000001\nSubtable Type : 0000\nSource Id : 0001\nReserved1 : 00\nFlags (decoded below) : 00\nFirmware First : 0\nGHES Assist : 0\nEnabled : 01\nRecords To Preallocate : 00\nMax Sections Per Record : 00\nGlobal Capability Data : 00\nGlobal Control Data : 00\nNum Hardware Banks : 01\nReserved2 : 00\nBank Number : 03\nClear Status On Init : 00\nStatus Format : 00\nReserved : 00\nControl Register : 00\nControl Data : 00\nStatus Register : 00\nAddress Register : 00\nMisc Register : 00\n',
+        IASL,
+      ),
+    ),
+    "484553546c000000017f41434d4500005445535454424c0001000000494e544c12122520010000000000010000000001000000000000000000000000000000000000000000000000010000000000000003000000000000000000000000000000000000000000000000000000",
+  );
+  // A PCIe endpoint: its path's and vendor data's offsets and lengths are iasl's to set.
+  assert.equal(
+    hex(
+      compile(
+        'Signature : "SDEV"\nTable Length : 0\nRevision : 1\nChecksum : 00\nOem ID : "ACME"\nOem Table ID : "TESTTBL"\nOem Revision : 1\nAsl Compiler ID : "XXXX"\nAsl Compiler Revision : 0\nSubtable Type : 01\nFlags (decoded below) : 00\nAllow handoff to unsecure OS : 0\nSecure access components present : 0\nLength : 0000\nSegment : 0000\nStart Bus : 00\nPath Offset : 00\nPath Length : 00\nVendor Data Offset : 00\nVendor Data Length : 00\nDevice : 1F\nFunction : 03\nDevice : 00\nFunction : 01\nVendor Data : 0A 0B 0C\n',
+        IASL,
+      ),
+    ),
+    "534445563b000000013241434d4500005445535454424c0001000000494e544c12122520010017000000000010000400140003001f0300010a0b0c",
+  );
+});

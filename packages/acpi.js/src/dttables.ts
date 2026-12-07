@@ -385,6 +385,7 @@ Object.assign(HANDLERS, {
       }
       c.push(body);
       // What the header's length leaves for device scopes, as a UINT32.
+      // Where the fields run out first, iasl can go on forever; this fails.
       let scopes = (c.read(header, 2, 2) - body.length - header.length) >>> 0;
       while (scopes !== 0) {
         const scope = c.add(l, INFO.DmarScope);
@@ -633,7 +634,273 @@ Object.assign(HANDLERS, {
       );
     }
   },
+
+  Pcct(c, l) {
+    c.add(l, INFO.Pcct);
+    c.typed(l, INFO.PcctHdr, "PCCT", (h) =>
+      h.buf[0] <= PCCT_HW_REG_COMM_SUBSPACE
+        ? INFO[`Pcct${h.buf[0]}`]
+        : undefined,
+    );
+  },
+
+  Srat(c, l) {
+    c.add(l, INFO.Srat);
+    c.typed(l, INFO.SratHdr, "SRAT", (h) =>
+      h.buf[0] <= SRAT_RINTC_AFFINITY ? INFO[`Srat${h.buf[0]}`] : undefined,
+    );
+  },
+
+  Prmt(c, l) {
+    const parent = c.peek();
+    const header = c.add(l, INFO.PrmtHdr);
+    if (header === null) return;
+    const modules = c.read(header, PRMT_MODULE_INFO_COUNT, 4);
+    for (let i = 0; i < modules; i++) {
+      const module = c.need(l, INFO.PrmtModule);
+      if (module === null) return;
+      c.insert(parent, module);
+      const handlers = c.read(module, PRMT_HANDLER_INFO_COUNT, 2);
+      for (let j = 0; j < handlers; j++) {
+        const h = c.need(l, INFO.PrmtHandler);
+        if (h !== null) c.insert(parent, h);
+      }
+    }
+  },
+
+  Phat(c, l) {
+    let offset = 0;
+    while (l.f !== null) {
+      const header = c.add(l, INFO.PhatHdr);
+      if (header === null) return;
+      offset += header.length;
+      c.push(header);
+      const type = c.read(header, 0, 2);
+      let dataOffset: Field | null = null;
+      let info: readonly Info[];
+      if (type === PHAT_FW_VERSION_DATA) {
+        info = INFO.Phat0;
+        c.write(header, 2, 2, PHAT_VERSION_DATA);
+      } else if (type === PHAT_FW_HEALTH_DATA) {
+        // The device-specific data's offset, made what the device path
+        // makes it: iasl rewrites the field's text before compiling it.
+        dataOffset = l.f;
+        for (let i = 0; i < 3; i++) dataOffset = dataOffset?.next ?? null;
+        if (dataOffset === null || dataOffset.next === null)
+          throw new Failed(Status.ERROR);
+        const devicePath = dataOffset.next;
+        offset = PHAT_HEALTH_DATA + devicePath.value.length * 2 + 2;
+        if (scanHex(dataOffset.value) !== 0) {
+          dataOffset.value = offset
+            .toString(16)
+            .toUpperCase()
+            .slice(0, header.length - 1);
+        }
+        info = INFO.Phat1;
+        c.write(header, 2, 2, PHAT_HEALTH_DATA);
+      } else return c.fatal(Msg.UNKNOWN_SUBTABLE, l.f, "PHAT");
+      const body = c.add(l, info);
+      if (body === null) return;
+      if (type === PHAT_FW_VERSION_DATA) {
+        // The count's offset in iasl's struct, which has the header before it.
+        let records = c.read(body, PHAT_ELEMENT_COUNT - PHAT_HEADER, 4);
+        for (; records !== 0; records--) {
+          const e = c.add(l, INFO.Phat0a);
+          if (e === null) return;
+          offset += e.length;
+          c.write(header, 2, 2, c.read(header, 2, 2) + PHAT_VERSION_ELEMENT);
+        }
+      } else if (dataOffset !== null) {
+        offset += body.length;
+        const path = c.add(l, INFO.Phat1a);
+        if (l.f === null) return;
+        c.write(header, 2, 2, c.read(header, 2, 2) + (path?.length ?? 0));
+        if (scanHex(dataOffset.value) !== 0) {
+          const data = c.add(l, INFO.Phat1b);
+          if (data !== null) {
+            c.write(header, 2, 2, c.read(header, 2, 2) + data.length);
+          }
+        }
+      }
+      c.pop();
+    }
+  },
+
+  Sdev(c, l) {
+    while (l.f !== null) {
+      const start = l.f;
+      const header = c.add(l, INFO.SdevHdr);
+      if (header === null) return;
+      c.push(header);
+      c.write(header, 2, 2, SDEV_HEADER);
+      const type = header.buf[0];
+      if (type > SDEV_PCIE_ENDPOINT_DEVICE)
+        c.fatal(Msg.UNKNOWN_SUBTABLE, start, "SDEV");
+      c.add(l, type === SDEV_NAMESPACE_DEVICE ? INFO.Sdev0 : INFO.Sdev1);
+      // The header's fields and the body's, as iasl's struct has them, from the header.
+      const get = (at: number) => c.read(header, at, 2);
+      const set = (at: number, v: number) => c.write(header, at, 2, v);
+      if (type === SDEV_NAMESPACE_DEVICE) {
+        set(SDEV_NS_DEVICE_ID_OFFSET, 0);
+        let componentLength = 0;
+        if (header.buf[1] & SDEV_SECURE_COMPONENTS_PRESENT) {
+          c.add(l, INFO.Sdev0b);
+          set(
+            SDEV_NS_DEVICE_ID_OFFSET,
+            get(SDEV_NS_DEVICE_ID_OFFSET) + SDEV_SECURE_COMPONENT,
+          );
+          const component = c.add(l, INFO.SdevSecCompHdr);
+          if (component === null) return;
+          const id = component.buf[0] === SDEV_ID_COMPONENT;
+          if (!id && component.buf[0] !== SDEV_MEM_COMPONENT)
+            throw new Failed(Status.ERROR);
+          componentLength = id
+            ? SDEV_ID_COMPONENT_SIZE
+            : SDEV_MEM_COMPONENT_SIZE;
+          set(
+            SDEV_NS_DEVICE_ID_OFFSET,
+            get(SDEV_NS_DEVICE_ID_OFFSET) + componentLength,
+          );
+          c.add(l, id ? INFO.SdevSecCompId : INFO.SdevSecCompMem);
+          // The secure component's, after the namespace device's struct.
+          set(SDEV_NAMESPACE, SDEV_NAMESPACE + SDEV_SECURE_COMPONENT);
+          set(SDEV_NAMESPACE + 2, componentLength);
+          componentLength += SDEV_SECURE_COMPONENT;
+        }
+        const name = c.add(l, INFO.Sdev0a);
+        if (name !== null) {
+          set(
+            SDEV_NS_DEVICE_ID_OFFSET,
+            get(SDEV_NS_DEVICE_ID_OFFSET) + SDEV_NAMESPACE,
+          );
+          set(SDEV_NS_DEVICE_ID_LENGTH, name.length);
+          set(SDEV_NS_VENDOR_DATA_LENGTH, 0);
+          set(SDEV_NS_VENDOR_DATA_OFFSET, 0);
+          if (l.f !== null) {
+            const vendor = c.add(l, INFO.Sdev1b);
+            if (vendor !== null) {
+              set(
+                SDEV_NS_VENDOR_DATA_OFFSET,
+                get(SDEV_NS_DEVICE_ID_OFFSET) + get(SDEV_NS_DEVICE_ID_LENGTH),
+              );
+              set(SDEV_NS_VENDOR_DATA_LENGTH, vendor.length);
+              set(
+                2,
+                SDEV_NAMESPACE +
+                  vendor.length +
+                  get(SDEV_NS_DEVICE_ID_LENGTH) +
+                  componentLength,
+              );
+            }
+          }
+        }
+      } else {
+        let entries = 0;
+        for (; l.f !== null && l.f.name === "Device"; entries++)
+          c.add(l, INFO.Sdev1a);
+        set(SDEV_PCIE_PATH_OFFSET, SDEV_PCIE);
+        set(SDEV_PCIE_PATH_LENGTH, entries * SDEV_PCIE_PATH);
+        set(SDEV_PCIE_VENDOR_DATA_LENGTH, 0);
+        set(SDEV_PCIE_VENDOR_DATA_OFFSET, 0);
+        if (l.f !== null) {
+          const vendor = c.add(l, INFO.Sdev1b);
+          if (vendor !== null) {
+            set(
+              SDEV_PCIE_VENDOR_DATA_OFFSET,
+              get(SDEV_PCIE_PATH_OFFSET) + get(SDEV_PCIE_PATH_LENGTH),
+            );
+            set(SDEV_PCIE_VENDOR_DATA_LENGTH, vendor.length);
+          }
+        }
+        set(
+          2,
+          SDEV_PCIE +
+            get(SDEV_PCIE_PATH_LENGTH) +
+            get(SDEV_PCIE_VENDOR_DATA_LENGTH),
+        );
+      }
+      c.pop();
+    }
+  },
+
+  Hest(c, l) {
+    const parent = c.peek();
+    c.add(l, INFO.Hest);
+    while (l.f !== null) {
+      const start = l.f;
+      const t = new Uint8Array(2);
+      c.integer(t, 0, l.f, 2, 0);
+      const type = t[0] | (t[1] << 8);
+      const info = HEST_SOURCES[type];
+      if (info === undefined) c.fatal(Msg.UNKNOWN_SUBTABLE, start, "HEST");
+      const source = c.need(l, info);
+      if (source === null) return;
+      c.insert(parent, source);
+      const banksAt = HEST_BANK_COUNTS[type];
+      let banks = banksAt === undefined ? 0 : source.buf[banksAt];
+      for (; banks !== 0; banks--) {
+        const b = c.need(l, INFO.HestBank);
+        if (b !== null) c.insert(parent, b);
+      }
+    }
+  },
+
+  Hmat(c, l) {
+    const parent = c.peek();
+    c.add(l, INFO.Hmat);
+    while (l.f !== null) {
+      const start = l.f;
+      const header = c.need(l, INFO.HmatHdr);
+      if (header === null) return;
+      c.insert(parent, header);
+      // The structure's length: what it's compiled to, as iasl counts it.
+      c.write(header, HMAT_LENGTH, 4, header.length);
+      const grow = (n: number) =>
+        c.write(header, HMAT_LENGTH, 4, c.read(header, HMAT_LENGTH, 4) + n);
+      const type = c.read(header, 0, 2);
+      if (type > HMAT_CACHE) c.fatal(Msg.UNKNOWN_SUBTABLE, start, "HMAT");
+      const body = c.need(l, INFO[`Hmat${type}`]);
+      if (body === null) return;
+      c.insert(parent, body);
+      grow(body.length);
+      // As many of `info`'s as there are, up to one that isn't.
+      const list = (info: readonly Info[]) => {
+        let n = 0;
+        while (l.f !== null) {
+          const s = c.need(l, info);
+          if (s === null) break;
+          c.insert(parent, s);
+          grow(s.length);
+          n++;
+        }
+        return n;
+      };
+      // Counts' offsets in iasl's structs, which have the header before them.
+      if (type === HMAT_LOCALITY) {
+        const initiators = list(INFO.Hmat1a);
+        c.write(body, HMAT_INITIATOR_PDS - HMAT_STRUCTURE, 4, initiators);
+        const targets = list(INFO.Hmat1b);
+        c.write(body, HMAT_TARGET_PDS - HMAT_STRUCTURE, 4, targets);
+        const entryStart = l.f;
+        if (list(INFO.Hmat1c) !== initiators * targets)
+          c.fatal(Msg.INVALID_EXPRESSION, entryStart, "HMAT");
+      } else if (type === HMAT_CACHE) {
+        c.write(
+          body,
+          HMAT_SMBIOS_HANDLES - HMAT_STRUCTURE,
+          2,
+          list(INFO.Hmat2a),
+        );
+      }
+    }
+  },
 } satisfies Record<string, Handler>);
+
+/** A number as sscanf's %X reads it: hex digits after blanks and an optional 0x; 0 if there are none. */
+function scanHex(s: string): number {
+  const m = /^\s*(?:0[xX])?([0-9A-Fa-f]+)/.exec(s);
+  return m === null ? 0 : parseInt(m[1].slice(-8), 16);
+}
 
 // ACPICA's numbers (actbl*.h).
 const ACPI_HEADER = 36;
@@ -695,6 +962,62 @@ const CEDT_CXIMS = 2;
 const CEDT_INTERLEAVE_WAYS = 24;
 const CEDT_NR_XORMAPS = 7;
 const APMT_NODE = 56;
+const PCCT_HW_REG_COMM_SUBSPACE = 5;
+const SRAT_RINTC_AFFINITY = 7;
+/** Where ACPI_TABLE_PRMT_HEADER's ModuleInfoCount and ACPI_PRMT_MODULE_INFO's HandlerInfoCount are. */
+const PRMT_MODULE_INFO_COUNT = 20;
+const PRMT_HANDLER_INFO_COUNT = 24;
+const PHAT_FW_VERSION_DATA = 0;
+const PHAT_FW_HEALTH_DATA = 1;
+const PHAT_HEADER = 5;
+const PHAT_VERSION_DATA = 12;
+const PHAT_HEALTH_DATA = 28;
+const PHAT_VERSION_ELEMENT = 28;
+/** Where ACPI_PHAT_VERSION_DATA's ElementCount is. */
+const PHAT_ELEMENT_COUNT = 8;
+const SDEV_NAMESPACE_DEVICE = 0;
+const SDEV_PCIE_ENDPOINT_DEVICE = 1;
+const SDEV_SECURE_COMPONENTS_PRESENT = 2;
+const SDEV_ID_COMPONENT = 0;
+const SDEV_MEM_COMPONENT = 1;
+const SDEV_HEADER = 4;
+const SDEV_NAMESPACE = 12;
+const SDEV_SECURE_COMPONENT = 4;
+const SDEV_ID_COMPONENT_SIZE = 19;
+const SDEV_MEM_COMPONENT_SIZE = 24;
+const SDEV_PCIE = 16;
+const SDEV_PCIE_PATH = 2;
+// Fields of ACPI_SDEV_NAMESPACE and ACPI_SDEV_PCIE, which start with the header.
+const SDEV_NS_DEVICE_ID_OFFSET = 4;
+const SDEV_NS_DEVICE_ID_LENGTH = 6;
+const SDEV_NS_VENDOR_DATA_OFFSET = 8;
+const SDEV_NS_VENDOR_DATA_LENGTH = 10;
+const SDEV_PCIE_PATH_OFFSET = 8;
+const SDEV_PCIE_PATH_LENGTH = 10;
+const SDEV_PCIE_VENDOR_DATA_OFFSET = 12;
+const SDEV_PCIE_VENDOR_DATA_LENGTH = 14;
+/** Each HEST error source type's fields. */
+const HEST_SOURCES: Record<number, readonly Info[]> = {
+  0: INFO.Hest0,
+  1: INFO.Hest1,
+  2: INFO.Hest2,
+  6: INFO.Hest6,
+  7: INFO.Hest7,
+  8: INFO.Hest8,
+  9: INFO.Hest9,
+  10: INFO.Hest10,
+  11: INFO.Hest11,
+};
+/** Where the machine check sources (IA32_CHECK, CORRECTED_CHECK, DEFERRED_CHECK) count their banks. */
+const HEST_BANK_COUNTS: Record<number, number> = { 0: 32, 1: 44, 11: 44 };
+const HMAT_LOCALITY = 1;
+const HMAT_CACHE = 2;
+const HMAT_STRUCTURE = 8;
+/** Where ACPI_HMAT_STRUCTURE's Length, ACPI_HMAT_LOCALITY's PD counts and ACPI_HMAT_CACHE's handle count are. */
+const HMAT_LENGTH = 4;
+const HMAT_INITIATOR_PDS = 12;
+const HMAT_TARGET_PDS = 16;
+const HMAT_SMBIOS_HANDLES = 30;
 const APMT_NODE_TYPE_COUNT = 5;
 const UEFI_SIZE = 54;
 const PDTT_SIZE = 44;
