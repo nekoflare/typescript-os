@@ -1696,3 +1696,19 @@ Name (R2, ResourceTemplate () {
     "4 3150 Empty Resource Template (END_TAG only)",
   ]);
 });
+
+test("compile gives its warnings with force too, as iasl -f does", () => {
+  const src = `DefinitionBlock ("", "SSDT", 2, "O", "T", 1) {
+Name (XX, 1)
+Method (M, 1) { If (Arg0) { Return (1) } }
+Method (N) { XX = XX Return (M (1)) }
+Device (D) { Name (_ADR, 0) Name (_UPC, Package () {1, 2, 3, 4, 5}) }
+}`;
+  const with_ = (force) => {
+    const out = [];
+    compile(src, { force, warn: (w) => out.push(`${w.line} ${w.id}`) });
+    return out;
+  };
+  assert.deepEqual(with_(true), with_(false));
+  assert.deepEqual(with_(true), ["3 3115", "4 3023", "4 3122", "5 2106"]);
+});

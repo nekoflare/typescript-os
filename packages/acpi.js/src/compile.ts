@@ -712,6 +712,19 @@ class Compiler {
   private readonly tooLarge = (at: Pos, reason: string): void =>
     this.warning(at, 2106, reason, "remark");
 
+  /**
+   * A check whose errors `force` passes over, but whose warnings it gives,
+   * as iasl -f does: run, its errors dropped unless they're checked.
+   */
+  private quietly(f: () => void): void {
+    if (this.check) return f();
+    try {
+      f();
+    } catch (e) {
+      if (!(e instanceof AslError)) throw e;
+    }
+  }
+
   /** The lexer's warnings. */
   lexWarning(at: Pos, id: number, reason: string): void {
     this.warning(at, id, reason);
@@ -1735,7 +1748,7 @@ class Compiler {
       case "name": {
         const x = need(0, "a name");
         const value = need(1, "a value");
-        if (this.check && x.k === "id") this.checkReservedName(x, value);
+        if (x.k === "id") this.quietly(() => this.checkReservedName(x, value));
         return [0x08, ...defName(0), ...this.data(value)];
       }
       case "alias": {
@@ -1942,12 +1955,13 @@ class Compiler {
               `Reserved method should not return a value (${shownName(this.method!.text!)})`,
             );
         }
-        if (this.check && x !== null && seg !== undefined) {
-          const p = predefined(seg);
-          const v = p !== null && p[1] !== "" ? this.foldTerm(x) : null;
-          if (v !== null && isLiteral(v))
-            checkPredefined(seg, this.checked(v), this.tooLarge);
-        }
+        if (x !== null && seg !== undefined)
+          this.quietly(() => {
+            const p = predefined(seg);
+            const v = p !== null && p[1] !== "" ? this.foldTerm(x) : null;
+            if (v !== null && isLiteral(v))
+              checkPredefined(seg, this.checked(v), this.tooLarge);
+          });
         return [0xa4, ...(x === null ? [0x00] : this.termArg(x))];
       }
       case "printf":
@@ -3261,6 +3275,10 @@ class Compiler {
   private call(t: Extract<Term, { k: "call" }>): Bytes {
     const b = this.callBytes(t);
     if (this.check) this.typecheck(t, lower(t.name));
+    else if (lower(t.name) === "store")
+      this.quietly(() =>
+        this.checkStore(t.args?.[0] ?? null, t.args?.[1] ?? null),
+      );
     return b;
   }
 
@@ -3500,8 +3518,8 @@ class Compiler {
           `Illegal recursive call to method that creates named objects (${internalText(parsePath(t.name, t.at))})`,
         );
     }
-    if (this.check && t !== this.statementTerm && !this.callArgs.has(t))
-      this.checkReturnsValue(t);
+    if (t !== this.statementTerm && !this.callArgs.has(t))
+      this.quietly(() => this.checkReturnsValue(t));
     for (let i = 0; i < a.length; i++) {
       this.callArgs.add(need(i));
       append(out, this.termArg(need(i)));

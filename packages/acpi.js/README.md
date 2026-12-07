@@ -550,15 +550,15 @@ false` its `-on`. Externals go in
   isn't refused (iasl 20251212 refuses it; ACPICA since only warns), and
   `_CPC`'s elements may be packages, as they may since, and neither is
   a call of a method that returns a value of a type its operator doesn't
-  take (an error of iasl 20251212's, a warning since). `force`
-  compiles what they refuse, as iasl's `-f`. `warn` is given iasl's
-  warnings and remarks (an `AslWarning`: its `level`, iasl's `id`, the
-  `reason`, `line`, `column` and `file`), by line, once compiling is
-  over, whether it failed or not; some of them so far: a method that
-  returns a value on some paths and none on others (3115, by iasl's
-  analysis of its paths), a call whose value is used of such a method
-  (3122), a reserved method that may return none but must return one
-  (3107), a local set but never used (3144), an argument never used
+  take (an error of iasl 20251212's, a warning since). `force` compiles
+  what they refuse, as iasl's `-f`, with the warnings it gives. `warn`
+  is given iasl's warnings and remarks (an `AslWarning`: its `level`,
+  iasl's `id`, the `reason`, `line`, `column` and `file`), by line, once
+  compiling is over, whether it failed or not; some of them so far: a
+  method that returns a value on some paths and none on others (3115, by
+  iasl's analysis of its paths), a call whose value is used of such a
+  method (3122), a reserved method that may return none but must return
+  one (3107), a local set but never used (3144), an argument never used
   (2146, not of reserved methods), a name in a method nothing refers to
   (2089), a named object made in a method (2173) and the method that
   should be Serialized for it (2120) or that a `Switch` makes so (2119),
