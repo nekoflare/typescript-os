@@ -958,3 +958,50 @@ test("compile refuses _BIX's revision as a keyword, a defined method's count, a 
   ])
     compile(block(body));
 });
+
+test("compile checks address descriptors' values as iasl does", () => {
+  const rt = (d) =>
+    `DefinitionBlock ("", "SSDT", 2, "O", "T", 1) { Name (RT, ResourceTemplate () {\n${d}\n}) }`;
+  for (const [d, reason, line] of [
+    [
+      "DWordIO (ResourceProducer, MinFixed, MaxFixed, PosDecode, EntireRange, 0xFFF, 0x200, 0x200, 0x0, 0x0,,)",
+      "Invalid combination of Length and Min/Max fixed flags",
+      2,
+    ],
+    [
+      "Memory32 (ReadWrite, 0x0, 0xFFFFFFFF, 0x0, 0x1)",
+      "Length is larger than Min/Max window",
+      2,
+    ],
+    [
+      "Memory32 (ReadWrite, 0x0, 0x0, 0x0, 0x0)",
+      "Min/Max/Length/Gran are all zero, but no resource tag",
+      2,
+    ],
+    [
+      "QWordMemory (ResourceProducer, PosDecode, MinNotFixed, MaxFixed, Cacheable, ReadWrite, 0xFFF, 0x0, 0x1FFE, 0x0, 0x0,,,)",
+      "Must be a multiple of alignment/granularity value (-1)",
+      2,
+    ],
+    [
+      "DWordMemory (ResourceProducer, PosDecode, MinFixed, MaxFixed, Cacheable, ReadWrite,\n 0x0,\n 0x0,\n 0xFFF,\n 0x0,\n 0xFFE,,,)",
+      "Length is not equal to fixed Min/Max window",
+      7,
+    ],
+    [
+      "IO (Decode16,\n 0x11,\n 0x13,\n 0x02,\n 0x01)",
+      "Must be a multiple of alignment/granularity value",
+      3,
+    ],
+  ])
+    assert.throws(
+      () => compile(rt(d)),
+      (e) => e instanceof AslError && e.reason === reason && e.line === line,
+      d,
+    );
+  for (const d of [
+    "Memory32 (ReadWrite, 0x0, 0x0, 0x0, 0x0, _Y00)",
+    "WordBusNumber (ResourceProducer, MinFixed, MaxFixed, PosDecode, 0x0, 0x0, 0xFF, 0x0, 0x100,,,)",
+  ])
+    compile(rt(d));
+});

@@ -11,6 +11,8 @@ type Bytes = number[];
 export type ResourceContext = {
   number(t: Term | null, what: string, max: number): number;
   constant(t: Term): U64 | null;
+  /** Whether to make iasl's checks of descriptors' values. */
+  check?: boolean;
 };
 
 const lower = (s: string): string => s.toLowerCase();
@@ -792,6 +794,119 @@ const NAME_ARG: Record<string, number> = {
   pingroupfunction: 6,
   pingroupconfig: 7,
 };
+
+/**
+ * iasl's checks of an address descriptor's values (RsSmallAddressCheck,
+ * RsLargeAddressCheck), on its bytes `b`, as iasl makes them on its
+ * descriptor: the first error by line, as its log is sorted.
+ */
+export function checkDescriptor(t: Term, b: Bytes): void {
+  if (t.k !== "call") return;
+  const n = lower(t.name);
+  const args = t.args ?? [];
+  const at = (i: number): Pos => args[i]?.at ?? t.at;
+  const tagged = descriptorName(t) !== null;
+  const errors: [Pos, string][] = [];
+  const error = (p: Pos, m: string) => errors.push([p, m]);
+  const u16 = (o: number) => b[o] | (b[o + 1] << 8);
+  const u32 = (o: number) => (u16(o) + u16(o + 2) * 0x10000) >>> 0;
+  if (n === "io" || n === "memory24" || n === "memory32") {
+    const io = n === "io";
+    const w = n === "memory32" ? 4 : 2;
+    const o = io ? 2 : 4;
+    const get = (i: number) =>
+      io
+        ? i < 2
+          ? u16(o + 2 * i)
+          : b[4 + i]
+        : w === 2
+          ? u16(o + 2 * i)
+          : u32(o + 4 * i);
+    // IO: min, max, alignment, length; Memory: min, max, alignment, length.
+    let min = get(0);
+    let max = get(1);
+    let align = get(2);
+    const length = get(3);
+    if (min === 0 && max === 0 && length === 0) {
+      if (!tagged) error(t.at, NULL_DESCRIPTOR);
+    } else {
+      if (!io) {
+        if (min > max) error(at(1), "Address Min is greater than Address Max");
+        else if (length > (max - min + 1) >>> 0)
+          error(at(4), "Length is larger than Min/Max window");
+        if (n === "memory24") {
+          if (align === 0) align = 0x10000;
+          min *= 256;
+          max *= 256;
+        }
+      }
+      if (align === 0) align = 1;
+      if (min % align !== 0) error(at(1), ALIGNMENT);
+      if (max % align !== 0) error(at(2), ALIGNMENT);
+    }
+  } else {
+    const m = /^(word|dword|qword|extended)(io|memory|busnumber|space)$/.exec(
+      n,
+    );
+    if (m === null) return;
+    const size = m[1] === "word" ? 2 : m[1] === "dword" ? 4 : 8;
+    const first =
+      m[2] === "memory" || m[2] === "space" ? 6 : m[2] === "io" ? 5 : 4;
+    const o = m[1] === "extended" ? 8 : 6;
+    // Values as doubles; QWords' differences and masks by halves.
+    type W = { lo: number; hi: number };
+    const get = (i: number): W =>
+      size === 8
+        ? { lo: u32(o + 8 * i), hi: u32(o + 8 * i + 4) }
+        : { lo: size === 2 ? u16(o + 2 * i) : u32(o + 4 * i), hi: 0 };
+    const [gran, min, max, , length] = [0, 1, 2, 3, 4].map(get);
+    const flags = b[4] & 0x0c;
+    const zero = (v: W) => v.lo === 0 && v.hi === 0;
+    const gt = (x: W, y: W) => x.hi > y.hi || (x.hi === y.hi && x.lo > y.lo);
+    const and = (x: W, y: W) =>
+      !zero({ lo: (x.lo & y.lo) >>> 0, hi: (x.hi & y.hi) >>> 0 });
+    const add = (x: W, y: number): W => {
+      const lo = x.lo + y;
+      return { lo: lo >>> 0, hi: (x.hi + (lo > 0xffffffff ? 1 : 0)) >>> 0 };
+    };
+    const sub = (x: W, y: W): W => {
+      const borrow = x.lo < y.lo ? 1 : 0;
+      return { lo: (x.lo - y.lo) >>> 0, hi: (x.hi - y.hi - borrow) >>> 0 };
+    };
+    const window = add(sub(max, min), 1);
+    const g = first;
+    if (zero(min) && zero(max) && zero(length) && zero(gran)) {
+      if (!tagged) error(t.at, NULL_DESCRIPTOR);
+    } else if (gt(min, max))
+      error(at(g + 1), "Address Min is greater than Address Max");
+    else if (gt(length, window))
+      error(at(g + 4), "Length is larger than Min/Max window");
+    else if (!zero(gran) && and(add(gran, 1), gran))
+      error(at(g), "Granularity must be zero or a power of two minus one");
+    else if (!zero(length)) {
+      if (flags === 0) {
+        if (and(gran, length)) error(at(g + 4), ALIGNMENT);
+      } else if (flags === 0x0c) {
+        if (!zero(gran))
+          error(at(g), "Granularity must be zero for fixed Min/Max");
+        if (gt(length, window) || gt(window, length))
+          error(at(g + 4), "Length is not equal to fixed Min/Max window");
+      } else error(at(g + 4), ADDR_FLAGS);
+    } else if (flags === 0x04) {
+      if (and(gran, min)) error(at(g + 1), ALIGNMENT);
+    } else if (flags === 0x08) {
+      if (and(gran, add(max, 1))) error(at(g + 2), ALIGNMENT + " (-1)");
+    } else if (flags === 0x0c) error(at(g + 4), ADDR_FLAGS);
+  }
+  if (errors.length === 0) return;
+  let e = errors[0];
+  for (const x of errors) if (x[0].line < e[0].line) e = x;
+  fail(e[0], e[1]);
+}
+
+const NULL_DESCRIPTOR = "Min/Max/Length/Gran are all zero, but no resource tag";
+const ALIGNMENT = "Must be a multiple of alignment/granularity value";
+const ADDR_FLAGS = "Invalid combination of Length and Min/Max fixed flags";
 
 /** A descriptor's DescriptorName, if it has one. */
 export function descriptorName(t: Term): Extract<Term, { k: "id" }> | null {

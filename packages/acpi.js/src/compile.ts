@@ -26,6 +26,7 @@ import {
   descriptorTags,
   resourceDescriptor,
   type ResourceContext,
+  checkDescriptor,
   type Tag,
 } from "./compileres.js";
 import {
@@ -1598,6 +1599,7 @@ class Compiler {
     return {
       number: (t, what, max) => this.number(t, what, max),
       constant: (t) => this.constantOf(t),
+      check: this.check,
     };
   }
 
@@ -2557,7 +2559,9 @@ function resourceTemplateItem(x: Term, ctx: ResourceContext): Bytes {
     }
     if (n === "enddependentfn") return [0x38];
   }
-  return resourceDescriptor(x, ctx);
+  const b = resourceDescriptor(x, ctx);
+  if (ctx.check === true) checkDescriptor(x, b);
+  return b;
 }
 
 /** The explicit conversions, whose folds with a target are CopyObjects. */

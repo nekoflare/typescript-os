@@ -510,7 +510,11 @@ false` its `-on`. Externals go in
   `Scope` of what doesn't open one (a method, a mutex, a package, a
   field...), a call of a method with other than the arguments it's
   defined with (an `External` of it before or not), a `Processor`'s
-  `_UID` that's a string, and a local or argument read before the text has
+  `_UID` that's a string, an address descriptor's values iasl refuses
+  (`IO`, `Memory24`, `Memory32`, `Word*`, `DWord*`, `QWord*`,
+  `Extended*`: a minimum above the maximum, a length past the window,
+  a granularity or alignment that doesn't fit, a length that doesn't
+  go with the fixed flags, all zeros without a name), and a local or argument read before the text has
   set it (`RefOf` sets it; `ObjectType` may read it unset), a constant
   expression iasl can't evaluate (a division by zero, a BCD that
   overflows), and a `Name` whose value isn't data or doesn't fold to a
