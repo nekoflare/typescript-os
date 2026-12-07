@@ -195,3 +195,33 @@ test("a unary operator before an assignment: `!x = y` is `!(x = y)`, `~x |= y` i
     "700a0160707d8060000a1080600060",
   );
 });
+
+test("Printf and Fprintf are a Store of Concatenates, as iasl makes them", () => {
+  same(
+    'DefinitionBlock ("", "SSDT", 2, "O", "T", 1)\n{\n    Method (M, 2)\n    {\n        Local1 = 0\n        Printf ("Hello %o and %X, %s!\\n", Arg0, Arg1, "str")\n        Printf ("%x", Arg0)\n        Printf ("%x%o", Arg0, Arg1)\n        Printf ("plain")\n        Fprintf (Local1, "v=%o", Arg0 + 1)\n        Local1 = 0\n        Local0 = 1\n        Return (Local0)\n    }\n}\n',
+    "1448064d5f5f5f02700061707373737373730d48656c6c6f200068000d20616e6420000069000d2c2000000d73747200000d210a00005b3170730d0068005b317073730d00680069005b31700d706c61696e005b3170730d763d00726801000061700061700160a460",
+    "144c064d5f5f5f02700a0061707373737373730d48656c6c6f200068000d20616e6420000069000d2c2000000d73747200000d210a00005b3170730d0068005b317073730d00680069005b31700d706c61696e005b3170730d763d0072680a01000061700a0061700a0160a460",
+  );
+  // Nothing to print is a Noop (iasl writes two bytes no AML opcode is).
+  const body = (s) =>
+    hex(
+      compile(
+        `DefinitionBlock ("", "SSDT", 2, "O", "T", 1) { Method (M, 1) { ${s} } }`,
+      ).subarray(36 + 7),
+    );
+  assert.equal(body('Printf ("")'), "a3");
+  assert.throws(
+    () =>
+      compile(
+        `DefinitionBlock ("", "SSDT", 2, "O", "T", 1) { Method (M, 1) { Printf ("%o %o", Arg0) } }`,
+      ),
+    AslError,
+  );
+  assert.throws(
+    () =>
+      compile(
+        `DefinitionBlock ("", "SSDT", 2, "O", "T", 1) { Method (M, 1) { Printf ("%d", Arg0) } }`,
+      ),
+    AslError,
+  );
+});

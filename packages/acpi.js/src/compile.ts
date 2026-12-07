@@ -921,6 +921,12 @@ class Compiler {
         return [0xcc];
       case "return":
         return [0xa4, ...(arg(0) === null ? [0x00] : this.termArg(arg(0)!))];
+      case "printf":
+      case "fprintf": {
+        if (t.k !== "call") return fail(t.at, `${t.name} takes a format`);
+        const store = this.printf(t, n === "fprintf");
+        return store === null ? [0xa3] : this.statement(store);
+      }
       case "include":
         return fail(
           t.at,
@@ -1644,6 +1650,76 @@ class Compiler {
     const out = this.name(t.name, t.at, a.length);
     for (let i = 0; i < a.length; i++) append(out, this.termArg(need(i)));
     return out;
+  }
+
+  /**
+   * Printf (format, args...) and Fprintf (target, format, args...), as
+   * iasl's OpcParsePrintf makes them: a Store of Concatenates of the
+   * format's text and the arguments (`%o`, `%x` and `%X` any; `%s` a string
+   * literal) to Debug or the target. Nothing to print is a Noop.
+   */
+  private printf(
+    t: Extract<Term, { k: "call" }>,
+    toTarget: boolean,
+  ): Term | null {
+    const a = [...(t.args ?? [])];
+    let dest: Term = { k: "id", name: "Debug", at: t.at };
+    if (toTarget) {
+      const d = a.shift();
+      if (d === undefined || d === null)
+        return fail(t.at, "Fprintf takes a target");
+      dest = d;
+    }
+    const format = a.shift();
+    if (format === undefined || format === null || format.k !== "str")
+      return fail(t.at, `${t.name} takes a format string`);
+    let acc: Term | null = null;
+    const add = (x: Term) => {
+      acc =
+        acc === null
+          ? x
+          : {
+              k: "call",
+              name: "Concatenate",
+              args: [acc, x, null],
+              body: null,
+              at: t.at,
+            };
+    };
+    const text = (v: number[]) => add({ k: "str", v, at: format.at });
+    const f = format.v;
+    let start = 0;
+    for (let i = 0; i < f.length; i++) {
+      if (f[i] !== 0x25) continue;
+      if (i > start) text(f.slice(start, i));
+      const spec = f[++i];
+      start = i + 1;
+      const arg = a.shift() ?? null;
+      if (arg === null)
+        return fail(format.at, `${t.name} has fewer arguments than its format`);
+      if (spec === 0x73) {
+        if (arg.k !== "str") return fail(arg.at, "%s takes a string literal");
+        add(arg);
+      } else if (spec === 0x6f || spec === 0x78 || spec === 0x58) {
+        // An integer's Concatenate is a Buffer's: a string goes first.
+        if (acc === null) text([]);
+        add(arg);
+      } else {
+        return fail(
+          format.at,
+          "a format specifier that isn't %o, %x, %X or %s",
+        );
+      }
+    }
+    if (start < f.length) text(f.slice(start));
+    if (acc === null) return null;
+    return {
+      k: "call",
+      name: "Store",
+      args: [acc, dest],
+      body: null,
+      at: t.at,
+    };
   }
 
   /** ToPLD (PLD_Panel = "FRONT", ...): a _PLD's buffer, 20 bytes, as iasl's OpcEncodePldBuffer lays it out. */

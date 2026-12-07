@@ -482,13 +482,13 @@ node)`: Intel's DPTF tables (`_TRT`: which devices heat which zones;
   its first call's argument count; `Switch` is iasl's `While`,
   temporaries and all; resource templates have every macro
   `disassemble` writes, and their tags (`RES0._MIN`) are offsets where
-  `Create*Field` takes them; `ToPLD`, `ToUUID`, `EISAID` and `Unicode`
-  are there. The creator is `"ACJS"` unless `creatorId` says otherwise.
+  `Create*Field` takes them; `ToPLD`, `ToUUID`, `EISAID`, `Unicode`,
+  `Printf` and `Fprintf` are there (an empty `Printf` is a `Noop`, which
+  iasl means it to be). The creator is `"ACJS"` unless `creatorId` says otherwise.
   An error is an `AslError`, with the `line` and `column` it was at.
   What iasl checks besides the syntax (locals used before they're set,
   operands' types, names that aren't there, which are an External's)
-  isn't, nor is there a preprocessor (`#define`, `#include`, `Include`)
-  or `Printf`. Of every 33rd machine of the corpus from the 5th and the
+  isn't, nor is there a preprocessor (`#define`, `#include`, `Include`). Of every 33rd machine of the corpus from the 5th and the
   17th, 20 each (554 tables), iasl -d's ASL compiles to iasl's bytes
   past the Externals for each of the 453 iasl compiles without errors.
 - `walk(node, visit)`: visits a node and everything under it, parents

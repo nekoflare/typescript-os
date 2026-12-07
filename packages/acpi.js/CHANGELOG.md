@@ -127,7 +127,7 @@
 - `disassemble`: AML to ASL, resource templates as their macros (pin,
   ClockInput and CSI-2 descriptors included).
 - `compile`: ASL (1.0's and 2.0's) to AML, as iasl compiles it, with
-  resource templates, their tags, `Switch`, `ToPLD` and Externals.
+  resource templates, their tags, `Switch`, `ToPLD`, `Printf` and Externals.
 - `jit`: compiles the methods that are run most to JavaScript (off
   unless set).
 
