@@ -475,7 +475,10 @@ node)`: Intel's DPTF tables (`_TRT`: which devices heat which zones;
   (1.0's and 2.0's: `Local0 = Arg0 + 1`, `x[i]`, `+=`, ...) to a
   definition block's bytes, as iasl compiles it. `optimize` (true unless
   set) is iasl's default: integers as `Zero`, `One` and `Ones` where
-  they can be, constant expressions folded, empty reserved fields left
+  they can be, constant expressions folded (conversions, strings and
+  `Concatenate` too, with 32-bit integers below revision 2, as iasl's
+  interpreter folds them; not ASL 2.0's `!=`, `<=` and `>=`, which it
+  doesn't), empty reserved fields left
   out, and a DSDT's names shortened (`\_SB.PCI0.LPCB.VAL0` as `VAL0` or
   `^^VAL0` where that finds the same object; an SSDT's aren't, as it may
   not be loaded at the root); false is iasl's `-oa`, and `optimizeNames:
@@ -492,7 +495,10 @@ false` its `-on`. Externals go in
   exist (but in `CondRefOf`), a method's call with as many arguments as
   it doesn't take (an External method's first call says how many), a
   name declared twice, and a local or argument read before the text has
-  set it (`RefOf` sets it; `ObjectType` may read it unset). `force`
+  set it (`RefOf` sets it; `ObjectType` may read it unset), a constant
+  expression iasl can't evaluate (a division by zero, a BCD that
+  overflows), and a `Name` whose value isn't data or doesn't fold to a
+  constant. `force`
   compiles what they refuse, as iasl's `-f`. iasl's other checks
   (operands' types, reserved names' objects, remarks and warnings)
   aren't made.

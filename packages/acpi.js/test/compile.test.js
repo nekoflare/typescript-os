@@ -285,9 +285,9 @@ test("the preprocessor is C's where iasl's isn't: macros expand again, not in st
   );
   assert.equal(
     names(
-      "#define R R + 1\n#define S T\n#define T S\nName (S, 1)\nName (A, S)",
+      "#define R R + 1\n#define S T\n#define T S\nName (S, 1)\nName (A, Package () {S})",
     ),
-    "Name (S___, One) | Name (A___, S___)",
+    "Name (S___, One) | Name (A___, Package (0x01) {S___})",
   );
 });
 
@@ -466,4 +466,86 @@ test('ToPLD takes a word\'s beginning, as iasl does ("" is the first), and rotat
       ),
     AslError,
   );
+});
+
+test("compile folds conversions and strings as iasl does, with 32-bit integers below revision 2", () => {
+  const source = (
+    revision,
+  ) => `DefinitionBlock ("", "SSDT", ${revision}, "O", "T", 1)
+{
+    Name (A, ToBCD (99999999))
+    Name (B, FromBCD (0x40))
+    Name (C, ToHexString (0xFFFFFFFF))
+    Name (D, ToDecimalString (1234))
+    Name (E, ToBuffer (7))
+    Name (F, ToBuffer ("ab"))
+    Name (G, ToInteger ("0x1FFFFFFFF"))
+    Name (H, ToInteger (" 12ab"))
+    Name (I, ToString ("abcd", 2))
+    Name (J, Concatenate ("a", 5))
+    Name (K, Concatenate (5, "1F"))
+    Name (L, Add ("12", 1))
+    Name (M, Mod (0x8000000000000000, 3))
+    Name (N, ShiftLeft (1, 32))
+    Method (O, 1)
+    {
+        Local0 = Mid ("abcdef", 1, 3)
+        ToHexString (5, Local1)
+        Mid ("abc", 1, 1, Local2)
+        ToBuffer (0, Local3)
+        Local4 = ToBuffer (0, Local5)
+        Local6 = (3 != 3) || 1
+        Return (Concatenate (Concatenate (Local0, Local1), Local2))
+    }
+}`;
+  const iasl = {
+    2:
+      "535344541d01000002bb4f0000000000540000000000000001000000494e544c" +
+      "1212252008415f5f5f0c9999999908425f5f5f0a2808435f5f5f0d3078464646" +
+      "46464646460008445f5f5f0d313233340008455f5f5f110b0a08070000000000" +
+      "000008465f5f5f11060a0361620008475f5f5f0effffffff0100000008485f5f" +
+      "5f0a0c08495f5f5f0d616200084a5f5f5f0d6130303030303030303030303030" +
+      "30303500084b5f5f5f11130a1005000000000000001f00000000000000084c5f" +
+      "5f5f0a13084d5f5f5f0a02084e5f5f5f0e00000000010000001443044f5f5f5f" +
+      "01700d62636400609d0d30783500619e0d61626300010162960063709d110b0a" +
+      "0800000000000000006564709192930a030a030166a473736061006200",
+    1:
+      "53534454f7000000018a4f0000000000540000000000000001000000494e544c" +
+      "1212252008415f5f5f0c9999999908425f5f5f0a2808435f5f5f0d3078464646" +
+      "46464646460008445f5f5f0d313233340008455f5f5f11070a04070000000846" +
+      "5f5f5f11060a0361620008475f5f5f0cffffff1f08485f5f5f0a0c08495f5f5f" +
+      "0d616200084a5f5f5f0d61303030303030303500084b5f5f5f110b0a08050000" +
+      "001f000000084c5f5f5f0a13084d5f5f5f00084e5f5f5f00143e4f5f5f5f0170" +
+      "0d62636400609d0d30783500619e0d61626300010162960063709d11070a0400" +
+      "0000006564709192930a030a030166a473736061006200",
+  };
+  for (const revision of [2, 1])
+    assert.equal(
+      Buffer.from(
+        compile(source(revision), {
+          creatorId: "INTL",
+          creatorRevision: 0x20251212,
+        }),
+      ).toString("hex"),
+      iasl[revision],
+    );
+  const block = (body) =>
+    `DefinitionBlock ("", "SSDT", 2, "O", "T", 1) { ${body} }`;
+  // What iasl can't evaluate, or won't reduce in a Name, is an error.
+  for (const [body, reason] of [
+    ["Name (X, ToBCD (0xFFFFFFFFFFFFFFFF))", "AE_AML_NUMERIC_OVERFLOW"],
+    ["Name (X, FromBCD (0xFF))", "AE_AML_NUMERIC_OVERFLOW"],
+    ["Method (M) { Local0 = 1 / 0 }", "AE_AML_DIVIDE_BY_ZERO"],
+    ["Name (X, (3 != 3))", "Non-reducible expression"],
+    ["Name (X, Index (Package () {1, 2}, 1))", "Non-reducible expression"],
+    ["Name (X, Arg0)", "Name's value is data"],
+  ])
+    assert.throws(
+      () => compile(block(body)),
+      (e) => e instanceof AslError && e.message.includes(reason),
+      body,
+    );
+  // Without optimization, or forced, they're compiled as they are.
+  compile(block("Name (X, (3 != 3))"), { optimize: false });
+  compile(block("Method (M) { Local0 = 1 / 0 }"), { force: true });
 });

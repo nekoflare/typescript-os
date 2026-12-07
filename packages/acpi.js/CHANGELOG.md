@@ -129,7 +129,8 @@
 - `compile`: ASL (1.0's and 2.0's) to AML, as iasl compiles it, with
   resource templates, their tags, `Switch`, `ToPLD`, `Printf`, Externals
   a preprocessor (`#define`, `#if`, `#include`, `Include`), and iasl's
-  optimizations, a DSDT's names shortened too, and its checks of names,
+  optimizations (constant folding as its interpreter folds, a DSDT's
+  names shortened), and its checks of names, constant expressions,
   argument counts and locals (`force` to compile anyway).
 - `jit`: compiles the methods that are run most to JavaScript (off
   unless set).

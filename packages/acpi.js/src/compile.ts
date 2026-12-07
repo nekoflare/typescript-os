@@ -397,6 +397,13 @@ class Compiler {
     return this.revision < 2 ? new U64(0, 0xffffffff) : ONES;
   }
 
+  /** A constant expression iasl can't evaluate: its error (AslError), or not folded if forced. */
+  foldError(at: Pos, status: string): null {
+    if (this.check)
+      fail(at, `Could not evaluate constant expression (${status})`);
+    return null;
+  }
+
   private truncate(v: U64): U64 {
     return this.revision < 2 ? new U64(0, v.lo) : v;
   }
@@ -1144,8 +1151,12 @@ class Compiler {
         ...this.indexArg(need(1, "an index"), n === "createbitfield"),
         ...defName(2),
       ];
+    this.statementTerm = t;
     return this.termArg(t);
   }
+
+  /** The term that's a statement of its own, which iasl folds differently (ToBuffer with a target it doesn't). */
+  private statementTerm: Term | null = null;
 
   private methodDef(t: Term, a: (Term | null)[]): Bytes {
     const x = a[0] ?? null;
@@ -1439,6 +1450,37 @@ class Compiler {
 
   /** A Name's value: a DataRefObject (folded, if optimizing). */
   private data(t: Term): Bytes {
+    if (this.check) {
+      // A Name's value is data: a constant, an object that's data, or (as
+      // iasl folds them) an expression that comes to a constant.
+      const x = this.foldTerm(t);
+      const n = x.k === "call" || x.k === "id" ? lower(x.name) : "";
+      if (x.k === "id" && !["zero", "one", "ones", "revision"].includes(n))
+        fail(
+          x.at,
+          "Name's value is data, not a name, local, argument or the like",
+        );
+      if (x.k === "call" && !DATA_OBJECTS.has(n)) {
+        if (
+          this.optimize &&
+          (FOLD[n] !== undefined ||
+            FOLD_TYPED[n] !== undefined ||
+            n === "index" ||
+            n === "match")
+        )
+          fail(
+            x.at,
+            "Non-reducible expression (Constant is required for Name operator)",
+          );
+        if (
+          FOLD[n] === undefined &&
+          FOLD_TYPED[n] === undefined &&
+          n !== "index" &&
+          n !== "match"
+        )
+          fail(x.at, `Name's value is data, not ${x.name}`);
+      }
+    }
     return this.termArg(t);
   }
 
@@ -1592,25 +1634,45 @@ class Compiler {
         body: null,
         at: t.at,
       };
-    if (name.startsWith("L"))
-      return { k: "call", name, args: [t.a, b], body: null, at: t.at };
+    if (name.startsWith("L")) {
+      const call: Term = {
+        k: "call",
+        name,
+        args: [t.a, b],
+        body: null,
+        at: t.at,
+      };
+      // iasl doesn't fold ASL 2.0's !=, <= and >= (it does LNotEqual and the like).
+      if (op === "!=" || op === "<=" || op === ">=") this.unfolded.add(call);
+      return call;
+    }
     return { k: "call", name, args: [t.a, b, null], body: null, at: t.at };
   }
+
+  /** What iasl doesn't fold, though it's constant. */
+  private readonly unfolded = new WeakSet<Term>();
 
   /** A term with its constant subexpressions folded, as iasl folds them (if optimizing). */
   private foldTerm(t: Term): Term {
     t = this.lowerOps(t);
-    if (!this.optimize || t.k !== "call" || t.args === null || t.body !== null)
+    if (
+      !this.optimize ||
+      t.k !== "call" ||
+      t.args === null ||
+      t.body !== null ||
+      this.unfolded.has(t)
+    )
       return t;
     const n = lower(t.name);
-    const r = this.fold(n, t.args);
+    const r = this.fold(n, t.args, t.at, t);
     if (r === null) return t;
-    const value: Term = { k: "int", v: r.value, at: t.at };
-    // With a target, a Store of the result there.
+    const value = valueTerm(r.value, t.at);
+    // With a target, a Store of the result there, or for a conversion a
+    // CopyObject (aslfold.c), which converts nothing.
     if (r.target !== null)
       return {
         k: "call",
-        name: "Store",
+        name: CONVERSIONS.has(n) ? "CopyObject" : "Store",
         args: [value, r.target],
         body: null,
         at: t.at,
@@ -1622,16 +1684,49 @@ class Compiler {
   private fold(
     n: string,
     args: (Term | null)[],
-  ): { value: U64; target: Term | null } | null {
+    at: Pos,
+    call: Term,
+  ): { value: Value; target: Term | null } | null {
+    const typed = FOLD_TYPED[n];
+    if (typed !== undefined) {
+      const values: (Value | null)[] = [];
+      for (let i = 0; i < typed.operands; i++) {
+        const x = args[i] ?? null;
+        if (x === null && typed.optional === i) {
+          values.push(null);
+          continue;
+        }
+        if (x === null) return null;
+        const v = this.valueOf(this.foldTerm(x));
+        if (v === null) return null;
+        values.push(v);
+      }
+      const target = args[typed.operands] ?? null;
+      if (target !== null && !isId(target, "zero")) {
+        // iasl's folder takes Mid's length for its target, and fails; and
+        // a ToBuffer that's a statement of its own it leaves alone.
+        if (n === "mid") return null;
+        if (n === "tobuffer" && this.statementTerm === call) return null;
+      }
+      const r = typed.f(values, this, at);
+      if (r === null) return null;
+      return {
+        value: r,
+        target: target === null || isId(target, "zero") ? null : target,
+      };
+    }
     const arity = FOLD[n];
     if (arity === undefined) return null;
     const values: U64[] = [];
     for (let i = 0; i < arity.operands; i++) {
       const x = args[i] ?? null;
       if (x === null) return null;
-      const v = this.constantOf(this.foldTerm(x));
-      if (v === null) return null;
-      values.push(v);
+      const v = this.valueOf(this.foldTerm(x));
+      if (v === null || v.k === "buf") return null;
+      // A string is an integer by implicit conversion: hex.
+      values.push(
+        v.k === "str" ? this.toInteger(v.v, true) : this.truncate(v.v),
+      );
     }
     let target: Term | null = null;
     for (let i = arity.operands; i < arity.operands + arity.targets; i++) {
@@ -1641,9 +1736,51 @@ class Compiler {
       if (n === "divide" && i === 2) return null;
       target = x;
     }
-    const r = arity.f(values, this);
+    const r = arity.f(values, this, at);
     if (r === null) return null;
-    return { value: this.truncate(r), target };
+    return { value: { k: "int", v: this.truncate(r) }, target };
+  }
+
+  /** A folded term's value: an integer (truncated to the table's width) or a string; null if it's neither. */
+  private valueOf(t: Term): Value | null {
+    if (t.k === "str") return { k: "str", v: t.v };
+    const v = this.constantOf(t);
+    return v === null ? null : { k: "int", v: this.truncate(v) };
+  }
+
+  /** How many bytes an integer is: 4 below revision 2. */
+  get integerBytes(): number {
+    return this.revision < 2 ? 4 : 8;
+  }
+
+  /**
+   * A string as an integer, as ACPICA converts it (AcpiUtStrtoul64):
+   * whitespace first is skipped; implicitly it's hex, with or without
+   * 0x; explicitly (ToInteger) it's hex after 0x and decimal otherwise.
+   * It ends at a character that isn't a digit, or before it would
+   * overflow, with what it has.
+   */
+  toInteger(s: number[], implicit: boolean): U64 {
+    let i = 0;
+    while (i < s.length && (s[i] === 0x20 || (s[i] >= 0x09 && s[i] <= 0x0d)))
+      i++;
+    let base = implicit ? 16 : 10;
+    if (s[i] === 0x30 && (s[i + 1] === 0x78 || s[i + 1] === 0x58)) {
+      base = 16;
+      i += 2;
+    }
+    const bits = this.integerBytes * 8;
+    let v = ZERO;
+    for (; i < s.length; i++) {
+      const d = parseInt(String.fromCharCode(s[i]), base);
+      if (Number.isNaN(d)) break;
+      const next = add(mul(v, u64(base)), u64(d));
+      // Overflow: what it has.
+      if (cmp(div(sub(next, u64(d)), u64(base)), v) !== 0) break;
+      if (bits === 32 && next.hi !== 0) break;
+      v = next;
+    }
+    return v;
   }
 
   /** A TermArg's AML. */
@@ -2052,6 +2189,179 @@ function resourceTemplateItem(x: Term, ctx: ResourceContext): Bytes {
   return resourceDescriptor(x, ctx);
 }
 
+/** The explicit conversions, whose folds with a target are CopyObjects. */
+const CONVERSIONS = new Set([
+  "tointeger",
+  "tostring",
+  "tobuffer",
+  "todecimalstring",
+  "tohexstring",
+  "tobcd",
+  "frombcd",
+]);
+
+/** What a Name's value may be besides constants and expressions: objects that are data. */
+const DATA_OBJECTS = new Set([
+  "buffer",
+  "package",
+  "varpackage",
+  "resourcetemplate",
+  "touuid",
+  "unicode",
+  "eisaid",
+  "topld",
+]);
+
+/** A constant a fold makes or takes. */
+type Value =
+  { k: "int"; v: U64 } | { k: "str"; v: number[] } | { k: "buf"; v: number[] };
+
+/** A folded value as a term: an integer, a string, or a Buffer of its bytes. */
+function valueTerm(v: Value, at: Pos): Term {
+  if (v.k === "int") return { k: "int", v: v.v, at };
+  if (v.k === "str") return { k: "str", v: v.v, at };
+  return {
+    k: "call",
+    name: "Buffer",
+    args: [{ k: "int", v: u64(v.v.length), at }],
+    body: v.v.map((b) => ({ k: "int", v: u64(b), at })),
+    at,
+  };
+}
+
+const ascii = (s: string): number[] => Array.from(s, (c) => c.charCodeAt(0));
+
+/** An integer's bytes, little-endian, as many as the table's integers have. */
+function intBytes(v: U64, c: Compiler): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < c.integerBytes; i++)
+    out.push(
+      i < 4 ? (v.lo >>> (8 * i)) & 0xff : (v.hi >>> (8 * (i - 4))) & 0xff,
+    );
+  return out;
+}
+
+/** An integer in hex, upper case: as many digits as it needs, or `width`. */
+function hexOf(v: U64, width = 0): string {
+  const s =
+    v.hi !== 0
+      ? v.hi.toString(16) + v.lo.toString(16).padStart(8, "0")
+      : v.lo.toString(16);
+  return s.toUpperCase().padStart(width, "0");
+}
+
+function decimalOf(v: U64): string {
+  if (v.hi === 0) return String(v.lo);
+  let s = "";
+  let x = v;
+  const ten = u64(10);
+  while (!isZero(x)) {
+    s = String(mod(x, ten).lo) + s;
+    x = div(x, ten);
+  }
+  return s;
+}
+
+/**
+ * What iasl folds of strings and conversions (through ACPICA's
+ * interpreter, whose conversions these are): the operators, with their
+ * operands (`optional` the one that may be left out) and a target after
+ * them. Buffers it doesn't fold (iasl refuses to), and neither do these.
+ */
+const FOLD_TYPED: Record<
+  string,
+  {
+    operands: number;
+    optional?: number;
+    f: (v: (Value | null)[], c: Compiler, at: Pos) => Value | null;
+  }
+> = {
+  tobcd: {
+    operands: 1,
+    f: ([a], c, at) => {
+      if (a!.k !== "int") return null;
+      const digits = decimalOf(a!.v);
+      if (digits.length > c.integerBytes * 2)
+        return c.foldError(at, "AE_AML_NUMERIC_OVERFLOW");
+      let v = ZERO;
+      for (const d of digits) v = or(shl(v, 4), u64(Number(d)));
+      return { k: "int", v };
+    },
+  },
+  frombcd: {
+    operands: 1,
+    f: ([a], c, at) => {
+      if (a!.k !== "int") return null;
+      const digits = hexOf(a!.v);
+      if (/[A-F]/.test(digits))
+        return c.foldError(at, "AE_AML_NUMERIC_OVERFLOW");
+      let v = ZERO;
+      for (const d of digits) v = add(mul(v, u64(10)), u64(Number(d)));
+      return { k: "int", v };
+    },
+  },
+  tohexstring: {
+    operands: 1,
+    f: ([a]) =>
+      a!.k === "int" ? { k: "str", v: ascii("0x" + hexOf(a!.v)) } : a,
+  },
+  todecimalstring: {
+    operands: 1,
+    f: ([a]) => (a!.k === "int" ? { k: "str", v: ascii(decimalOf(a!.v)) } : a),
+  },
+  tobuffer: {
+    operands: 1,
+    f: ([a], c) => {
+      if (a!.k === "int") return { k: "buf", v: intBytes(a!.v, c) };
+      if (a!.k === "str") return { k: "buf", v: [...a!.v, 0] };
+      return null;
+    },
+  },
+  tointeger: {
+    operands: 1,
+    f: ([a], c) =>
+      a!.k === "str" ? { k: "int", v: c.toInteger(a!.v, false) } : a,
+  },
+  tostring: {
+    operands: 2,
+    optional: 1,
+    f: ([a, n], c) => {
+      if (a!.k !== "str" || (n !== null && n.k !== "int")) return null;
+      const all = n === null || eq(n.v, c.ones);
+      const k =
+        all || n.v.hi !== 0 ? a!.v.length : Math.min(n.v.lo, a!.v.length);
+      return { k: "str", v: a!.v.slice(0, k) };
+    },
+  },
+  mid: {
+    operands: 3,
+    f: ([a, i, n]) => {
+      if (a!.k !== "str" || i!.k !== "int" || n!.k !== "int") return null;
+      const from = i!.v.hi !== 0 ? a!.v.length : Math.min(i!.v.lo, a!.v.length);
+      const k = n!.v.hi !== 0 ? a!.v.length : n!.v.lo;
+      return { k: "str", v: a!.v.slice(from, from + k) };
+    },
+  },
+  concatenate: {
+    operands: 2,
+    f: ([a, b], c) => {
+      // The second is converted to the first's type.
+      if (a!.k === "int") {
+        if (b!.k === "buf") return null;
+        const second = b!.k === "int" ? b!.v : c.toInteger(b!.v, true);
+        return { k: "buf", v: [...intBytes(a!.v, c), ...intBytes(second, c)] };
+      }
+      if (a!.k === "str") {
+        if (b!.k === "buf") return null;
+        const second =
+          b!.k === "str" ? b!.v : ascii(hexOf(b!.v, c.integerBytes * 2));
+        return { k: "str", v: [...a!.v, ...second] };
+      }
+      return null;
+    },
+  },
+};
+
 /** ToPLD's fields: their dword, bit, width, and the words a string may be. */
 const PLD: Record<string, [number, number, number, string[]?]> = {
   pld_revision: [0, 0, 7],
@@ -2110,7 +2420,7 @@ const FOLD: Record<
   {
     operands: number;
     targets: number;
-    f: (v: U64[], c: Compiler) => U64 | null;
+    f: (v: U64[], c: Compiler, at: Pos) => U64 | null;
   }
 > = {
   add: { operands: 2, targets: 1, f: ([a, b]) => add(a, b) },
@@ -2119,12 +2429,14 @@ const FOLD: Record<
   divide: {
     operands: 2,
     targets: 2,
-    f: ([a, b]) => (isZero(b) ? null : div(a, b)),
+    f: ([a, b], c, at) =>
+      isZero(b) ? c.foldError(at, "AE_AML_DIVIDE_BY_ZERO") : div(a, b),
   },
   mod: {
     operands: 2,
     targets: 1,
-    f: ([a, b]) => (isZero(b) ? null : mod(a, b)),
+    f: ([a, b], c, at) =>
+      isZero(b) ? c.foldError(at, "AE_AML_DIVIDE_BY_ZERO") : mod(a, b),
   },
   shiftleft: {
     operands: 2,
@@ -2200,7 +2512,6 @@ const FOLD: Record<
       return ZERO;
     },
   },
-  tointeger: { operands: 1, targets: 1, f: ([a]) => a },
 };
 
 /** A logical result, as the interpreter iasl folds with gives it: Ones or Zero. */
