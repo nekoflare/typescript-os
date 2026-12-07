@@ -706,6 +706,11 @@ class Compiler {
   }
 
   /** The node a name finds from `scope` (AcpiNsLookup): searching toward the root if it's one NameSeg and `search` says. */
+  /** The lexer's warnings. */
+  lexWarning(at: Pos, id: number, reason: string): void {
+    this.warning(at, id, reason);
+  }
+
   private warning(
     at: Pos,
     id: number,
@@ -3073,6 +3078,13 @@ class Compiler {
       case "debug":
         return [0x5b, 0x31];
       case "timer":
+        if (this.revision < 2)
+          this.warning(
+            at,
+            2132,
+            "64-bit return value will be truncated to 32 bits (DSDT or SSDT version < 2)",
+            "remark",
+          );
         return [0x5b, 0x33];
     }
     const m = /^(local|arg)([0-7])$/.exec(n);
@@ -3359,9 +3371,18 @@ class Compiler {
       return fail(t.at, `${t.name} isn't a keyword with a block`);
     // A method's invocation.
     const out = this.name(t.name, t.at, a.length);
-    if (this.check && this.method?.createsNamed === true) {
-      const k = this.lookup(parsePath(t.name, t.at), this.scope, true);
-      if (k !== null && k === this.method.key)
+    if (
+      this.method !== null &&
+      this.lookup(parsePath(t.name, t.at), this.scope, true) === this.method.key
+    ) {
+      if (this.method.createsNamed !== true)
+        this.warning(
+          t.at,
+          2098,
+          `Recursive method call (${shownName(t.name)})`,
+          "remark",
+        );
+      else if (this.check)
         fail(
           t.at,
           `Illegal recursive call to method that creates named objects (${internalText(parsePath(t.name, t.at))})`,
@@ -4507,14 +4528,17 @@ export function compile(
     origins = out.origins;
   }
   try {
-    const terms = new Parser(source).file();
+    compiler = new Compiler(options);
+    const c = compiler;
+    const terms = new Parser(source, (at, id, reason) =>
+      c.lexWarning(at, id, reason),
+    ).file();
     if (terms.length !== 1) {
       return fail(
         terms[1]?.at ?? { line: 1, column: 1 },
         "one DefinitionBlock expected",
       );
     }
-    compiler = new Compiler(options);
     const aml = compiler.definitionBlock(terms[0], options);
     compiler.unreferencedRemarks();
     return aml;

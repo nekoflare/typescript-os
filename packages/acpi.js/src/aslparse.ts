@@ -171,11 +171,17 @@ function constant(text: string, at: Pos): U64 {
   );
 }
 
+/** Where the lexer gives iasl's warnings of what it reads. */
+export type LexWarning = (at: Pos, id: number, reason: string) => void;
+
 class Lexer {
   private i = 0;
   private line = 1;
   private col = 1;
-  constructor(private readonly s: string) {}
+  constructor(
+    private readonly s: string,
+    private readonly warn: LexWarning | null = null,
+  ) {}
 
   private pos(): Pos {
     return { line: this.line, column: this.col };
@@ -282,6 +288,14 @@ class Lexer {
     return { t: "id", v: text, at };
   }
 
+  private invalidEscape(): void {
+    this.warn?.(
+      this.pos(),
+      3055,
+      "Invalid Hex/Octal Escape - Non-ASCII or NULL",
+    );
+  }
+
   /** A string literal: its bytes, escapes done as iasl does them. */
   private string(at: Pos): Token {
     this.advance();
@@ -326,9 +340,11 @@ class Lexer {
           digits += this.s[this.i];
           this.advance();
         }
-        const v = parseInt(digits, 16);
-        // As iasl: an escape of NUL (or nothing) is left out.
-        if (digits !== "" && v !== 0) out.push(v);
+        const v = digits === "" ? 0 : parseInt(digits, 16);
+        // As iasl: an escape of NUL (or nothing) or past ASCII is left
+        // out, with a warning.
+        if (v !== 0 && v <= 0x7f) out.push(v);
+        else this.invalidEscape();
       } else if (e >= "0" && e <= "7") {
         let digits = "";
         while (digits.length < 3 && /[0-7]/.test(this.s[this.i] ?? "")) {
@@ -336,9 +352,12 @@ class Lexer {
           this.advance();
         }
         const v = parseInt(digits, 8) & 0xff;
-        if (v !== 0) out.push(v);
+        if (v !== 0 && v <= 0x7f) out.push(v);
+        else this.invalidEscape();
       } else {
-        // An unknown escape is the character, as iasl has it.
+        // An unknown escape is the character, as iasl has it, with a
+        // warning.
+        this.warn?.(this.pos(), 3046, "Invalid or unknown escape sequence");
         out.push(e.charCodeAt(0));
         this.advance();
       }
@@ -351,8 +370,8 @@ export class Parser {
   private readonly lexer: Lexer;
   private tok: Token;
 
-  constructor(source: string) {
-    this.lexer = new Lexer(source);
+  constructor(source: string, warn: LexWarning | null = null) {
+    this.lexer = new Lexer(source, warn);
     this.tok = this.lexer.next();
   }
 

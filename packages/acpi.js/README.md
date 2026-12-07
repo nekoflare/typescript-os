@@ -573,13 +573,16 @@ false` its `-on`. Externals go in
   descriptor's tag that's the offset of a field larger or smaller than
   it (3128, 3129), an `External` of another type than the object's
   (3176) or another `External`'s (3178), a `Store` of an object to
-  itself (3023), a `Processor` (3168), a static `OperationRegion` in a
-  method (3175), an `Acquire`'s or a `Wait`'s result unused (3130), a
-  `_REG` without a region (3079), a statement after a `Return` (3134),
-  an unknown reserved name (3133) or the compiler's (2011), a reserved
-  method's argument count (3101, 3102) or value it shouldn't return
-  (3104), and a local outside a method (2067), after which iasl's method
-  analysis, and its warnings, stop.
+  itself (3023), a string's escape of NUL or past ASCII, which is left
+  out of it as iasl leaves it (3055), an unknown escape, which is the
+  character (3046), a method's call of itself (2098), `Timer` in a table
+  of 32-bit integers (2132), a `Processor` (3168), a static
+  `OperationRegion` in a method (3175), an `Acquire`'s or a `Wait`'s
+  result unused (3130), a `_REG` without a region (3079), a statement
+  after a `Return` (3134), an unknown reserved name (3133) or the
+  compiler's (2011), a reserved method's argument count (3101, 3102) or
+  value it shouldn't return (3104), and a local outside a method (2067),
+  after which iasl's method analysis, and its warnings, stop.
   Its preprocessor has iasl's directives (`#define`, with arguments
   too, `#undef`, `#if`, `#ifdef`, `#ifndef`, `#elif`, `#else`, `#endif`,
   `#include`, `#includebuffer`, `#line`, `#error`; `#warning` and

@@ -1605,3 +1605,31 @@ Field (R, ByteAcc, NoLock, Preserve) { F1, 8 }
     "7 3023 Duplicate value in list (Source is the same as Target)",
   ]);
 });
+
+test("compile leaves out escapes of NUL and past ASCII, with iasl's warnings", () => {
+  const out = [];
+  const aml = compile(
+    `DefinitionBlock ("", "SSDT", 1, "O", "T", 1) {
+Name (S1, "a\\xFFb\\377c\\x7Fd\\177e\\qf")
+Name (S2, "\\x")
+Method (MA) { MA () Return (Timer) }
+}`,
+    { warn: (w) => out.push(`${w.line} ${w.id} ${w.reason}`) },
+  );
+  const s1 = [
+    0x08,
+    ...Buffer.from("S1__"),
+    0x0d,
+    ...Buffer.from("abc\x7fd\x7feqf"),
+    0,
+  ];
+  assert.ok(Buffer.from(aml).includes(Buffer.from(s1)));
+  assert.deepEqual(out, [
+    "2 3055 Invalid Hex/Octal Escape - Non-ASCII or NULL",
+    "2 3055 Invalid Hex/Octal Escape - Non-ASCII or NULL",
+    "2 3046 Invalid or unknown escape sequence",
+    "3 3055 Invalid Hex/Octal Escape - Non-ASCII or NULL",
+    "4 2098 Recursive method call (MA__)",
+    "4 2132 64-bit return value will be truncated to 32 bits (DSDT or SSDT version < 2)",
+  ]);
+});
