@@ -600,6 +600,20 @@ false` its `-on`. Externals go in
   17th and the 25th, 20 each (1161 tables), iasl -d's ASL compiles to
   iasl's bytes past the Externals, by default and with `-on` alike, for
   each of the 997 iasl compiles without errors.
+  A source without a DefinitionBlock is a data table's, as iasl takes
+  it: the fields its disassembler and its templates (`iasl -T`) write,
+  `Name : Value` a line, values with iasl's integer expressions and
+  labels, and its generic types (`UINT32 : 1`) where a table isn't one
+  iasl knows. It's compiled as iasl compiles it (a port of its data
+  table compiler: the same fields, bytes and errors), for the RSDP, the
+  FACS, S3PT and these: AGDI, BDAT, BERT, BGRT, BOOT, CCEL, CPEP, DBGP,
+  ECDT, EINJ, ERST, FACP, FPDT, HPET, LPIT, MCFG, MCHI, MRRM, MSCT,
+  MSDM, PDTT, RAS2, RASF, RGRT, RSDT, SBST, SDEI, SLIC, SLIT, SPCR, SPMI,
+  STAO, SVKL, SWFT, TCPA, TDEL, TPM2, UEFI, WAET, WDAT, WDDT, WDRT,
+  WPBT, WSMT, XENV and XSDT. Of the corpus's distinct tables of those
+  kinds (and others iasl compiles as generic ones), the 5,320 that iasl
+  -d's source compiles to compile to iasl's bytes, and the 368 it
+  refuses are refused with iasl's first error.
 - `walk(node, visit)`: visits a node and everything under it, parents
   first (`visit` returning false skips a node's children).
 - `typeName(type)` and `spaceName(space)`: a type's name (`"Integer"`)

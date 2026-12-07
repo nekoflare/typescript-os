@@ -138,7 +138,11 @@ test("errors say what and where", () => {
     )[2],
     /Invalid backwards offset/,
   );
-  assert.match(where("Name (X, 1)")[2], /DefinitionBlock/);
+  // No DefinitionBlock: a data table, whose source this isn't, as iasl says.
+  assert.match(
+    where("Name (X, 1)")[2],
+    /does not appear to be an ASL or data table/,
+  );
   assert.match(where(block('    Name (X, "unterminated)'))[2], /doesn't end/);
 });
 
@@ -1711,4 +1715,108 @@ Device (D) { Name (_ADR, 0) Name (_UPC, Package () {1, 2, 3, 4, 5}) }
   };
   assert.deepEqual(with_(true), with_(false));
   assert.deepEqual(with_(true), ["3 3115", "4 3023", "4 3122", "5 2106"]);
+});
+
+// Data tables, as iasl compiles them: every byte below is iasl 20251212's.
+
+const IASL = { creatorId: "INTL", creatorRevision: 0x20251212 };
+const DT_HEADER =
+  '[0004]                          Signature : "OEMX"\n[0004]                       Table Length : 00000000\n[0001]                           Revision : 01\n[0001]                           Checksum : 00\n[0006]                             Oem ID : "ACME"\n[0008]                       Oem Table ID : "GENERIC"\n[0004]                       Oem Revision : 00000001\n[0004]                    Asl Compiler ID : "XXXX"\n[0004]              Asl Compiler Revision : 00000000';
+
+test("compile compiles a data table, as iasl does when there's no DefinitionBlock", () => {
+  const src =
+    '[0004]                          Signature : "OEMX"\n[0004]                       Table Length : 00000000\n[0001]                           Revision : 01\n[0001]                           Checksum : 00\n[0006]                             Oem ID : "ACME"\n[0008]                       Oem Table ID : "GENERIC"\n[0004]                       Oem Revision : 00000001\n[0004]                    Asl Compiler ID : "XXXX"\n[0004]              Asl Compiler Revision : 00000000\n\n                                  Label : Start\n                                  UINT8 : 12\n                                 UINT16 : ($End - $Start) * 2\n                                 UINT24 : 0x123456\n                                 UINT32 : (1 << 4) | 3   // a comment\n                                 String : "ab"\n                                Unicode : "A"\n                                 Buffer : 01 02 [03] 04\n                                   GUID : 12345678-9abc-def0-1122-334455667788\n                                  Label : End\n                                 UINT64 : FFFFFFFFFFFFFFFF\n';
+  assert.equal(
+    hex(compile(src, IASL)),
+    "4f454d584f000000012141434d45000047454e455249430001000000494e544c121225201246005634121300000061620041000000010278563412bc9af0de1122334455667788ffffffffffffffff",
+  );
+  // The compiler's ID and revision are its own, as iasl's are.
+  assert.equal(hex(compile(src).subarray(28, 36)), "41434a5301000000");
+});
+
+test("compile compiles a data table's subtables, flags and checksum", () => {
+  assert.equal(
+    hex(
+      compile(
+        'Signature : "HPET"\nTable Length : 0\nRevision : 01\nChecksum : 00\nOem ID : "ACME"\nOem Table ID : "HPETTBL"\nOem Revision : 1\nAsl Compiler ID : "XXXX"\nAsl Compiler Revision : 0\nHardware Block ID : 8086A201\nSpace ID : 00\nBit Width : 40\nBit Offset : 00\nEncoded Access Width : 00\nAddress : FED00000\nSequence Number : 00\nMinimum Clock Ticks : 0080\nFlags (decoded below) : 00\n4K Page Protect : 1\n64K Page Protect : 0\n',
+        IASL,
+      ),
+    ),
+    "4850455438000000019441434d4500004850455454424c0001000000494e544c1212252001a28680004000000000d0fe0000000000800001",
+  );
+  assert.equal(
+    hex(
+      compile(
+        '[0008] Signature : "RSD PTR "\n[0001] Checksum : 00\n[0006] Oem ID : "ACME"\n[0001] Revision : 02\n[0004] RSDT Address : 7FFE1234\n[0004] Length : 00000000\n[0008] XSDT Address : 000000007FFE5678\n[0001] Extended Checksum : 00\n[0003] Reserved : 000000\n',
+        IASL,
+      ),
+    ),
+    "52534420505452200641434d450000023412fe7f240000007856fe7f0000000091000000",
+  );
+  assert.equal(
+    hex(
+      compile(
+        '[0004] Signature : "FACS"\n[0004] Length : 00000040\n[0004] Hardware Signature : 12345678\n[0004] 32 Firmware Waking Vector : 00000000\n[0004] Global Lock : 00000000\n[0004] Flags (decoded below) : 00000000\n       S4BIOS Support Present : 1\n   64-bit Wake Supported (V2) : 0\n[0008] 64 Firmware Waking Vector : 0000000000000000\n[0001] Version : 02\n[0003] Reserved : 000000\n[0004] OspmFlags (decoded below) : 00000000\n       64-bit Wake Env Required (V2) : 1\n',
+        IASL,
+      ),
+    ),
+    "46414353400000007856341200000000000000000100000000000000000000000200000001000000000000000000000000000000000000000000000000000000",
+  );
+});
+
+test("compile refuses what iasl refuses in a data table, with its first error", () => {
+  const cases = [
+    [
+      "UINT8 : 100",
+      10,
+      "Integer too large for target (0000000000000100 - max 1 bytes)",
+    ],
+    ["UINT16 : $Nope", 10, "Label is undefined ($Nope)"],
+    ["UINT8 : 4 / 0", 10, "Expression contains divide-by-zero"],
+    ["UINT8 : (1", 10, "syntax error"],
+    [
+      "GUID : 1234",
+      10,
+      'UUID string must be of the form "aabbccdd-eeff-gghh-iijj-kkllmmnnoopp" (1234)',
+    ],
+    [
+      "BUF16 : 01 02",
+      10,
+      "Invalid buffer initializer list (Found 2 values, must match expected count: 16)",
+    ],
+    [
+      "Buffer : 01 2 03",
+      10,
+      "Invalid element in buffer initializer list (2 03)",
+    ],
+    ["Frob : 1", 10, 'Invalid Field Name (Generic data type "Frob" not found)'],
+  ];
+  for (const [body, line, reason] of cases) {
+    assert.throws(
+      () => compile(`${DT_HEADER}\n${body}\n`, IASL),
+      (e) => e instanceof AslError && e.line === line && e.reason === reason,
+      body,
+    );
+  }
+  assert.throws(
+    () =>
+      compile(
+        'Signature : "SLIT"\nTable Length : 0\nRevision : 01\nChecksum : 00\nOem ID : "ACME"\nOem Table ID : "SLITTBL"\nOem Revision : 1\nAsl Compiler ID : "XXXX"\nAsl Compiler Revision : 0\nLocalities : 0000000000000002\nLocality   0 : 0A 14\nLocality   1 : 14 0A\nLocality   2 : 14 0A\n',
+        IASL,
+      ),
+    (e) =>
+      e.line === 13 &&
+      e.reason ===
+        "Invalid entry initializer list (Found 3 entries, must match LocalityCount: 2)",
+  );
+  // With force, what's refused is compiled as iasl -f compiles it: an
+  // expression that isn't one is the last one's value.
+  assert.equal(
+    hex(
+      compile(`${DT_HEADER}\nUINT8 : (1\n`, { ...IASL, force: true }).subarray(
+        36,
+      ),
+    ),
+    "12",
+  );
 });

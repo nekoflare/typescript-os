@@ -27,6 +27,7 @@ import {
   nameEtype,
 } from "./btypes.js";
 import { AslError, Parser, type Pos, type Term, fail } from "./aslparse.js";
+import { compileDataTable } from "./dttables.js";
 import {
   type IncludeReader,
   type Origin,
@@ -72,7 +73,6 @@ import {
 
 export { AslError };
 
-/** What compile() is given besides the source. */
 /** One of iasl's warnings or remarks: its level, its number and its message. */
 export type AslWarning = {
   level: "warning" | "remark";
@@ -86,6 +86,7 @@ export type AslWarning = {
   file: string | null;
 };
 
+/** What compile() is given besides the source. */
 export type CompileOptions = {
   /** Fold constant expressions, and write 0, 1 and Ones as Zero, One and Ones, as iasl does unless told not to (-of, -oi). Default true. */
   optimize?: boolean;
@@ -4659,12 +4660,16 @@ export function compile(
 ): Uint8Array {
   let origins: Origin[] | null = null;
   let compiler: Compiler | null = null;
+  const warnings: AslWarning[] = [];
+  // A data table's source, as iasl tells it from ASL's.
+  const dataTable = !/DEFINITIONBLOCK/i.test(source);
   if (needsPreprocessing(source, options)) {
     const out = preprocess(source, options);
     source = out.text;
     origins = out.origins;
   }
   try {
+    if (dataTable) return compileDataTable(source, options, warnings);
     compiler = new Compiler(options);
     const c = compiler;
     const terms = new Parser(source, (at, id, reason) =>
@@ -4685,10 +4690,11 @@ export function compile(
     if (!(e instanceof AslError) || at === undefined) throw e;
     throw new AslError(e.reason, at.line, e.column, at.file);
   } finally {
-    if (options.warn !== undefined && compiler !== null) {
+    if (compiler !== null) warnings.push(...compiler.warnings);
+    if (options.warn !== undefined) {
       // By line, as iasl's log has them, each once.
       const seen = new Set<string>();
-      const all = compiler.warnings
+      const all = warnings
         .map((w) => {
           const at = origins?.[w.line - 1];
           return at === undefined ? w : { ...w, line: at.line, file: at.file };
