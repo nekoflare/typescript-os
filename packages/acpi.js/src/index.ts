@@ -526,5 +526,10 @@ export type {
   Trigger,
 } from "./resources.js";
 export { U64, num as u64ToNumber, u64 } from "./u64.js";
-export { AslError, compile, type CompileOptions } from "./compile.js";
+export {
+  AslError,
+  compile,
+  type AslWarning,
+  type CompileOptions,
+} from "./compile.js";
 export type { IncludeReader } from "./aslpre.js";

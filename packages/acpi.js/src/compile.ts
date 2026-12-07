@@ -72,6 +72,19 @@ import {
 export { AslError };
 
 /** What compile() is given besides the source. */
+/** One of iasl's warnings or remarks: its level, its number and its message. */
+export type AslWarning = {
+  level: "warning" | "remark";
+  /** iasl's number for it (3168 for a Processor, ...). */
+  id: number;
+  /** What it says, without where. */
+  reason: string;
+  line: number;
+  column: number;
+  /** The file it's in, where it's an included one. */
+  file: string | null;
+};
+
 export type CompileOptions = {
   /** Fold constant expressions, and write 0, 1 and Ones as Zero, One and Ones, as iasl does unless told not to (-of, -oi). Default true. */
   optimize?: boolean;
@@ -88,6 +101,11 @@ export type CompileOptions = {
    * Default false.
    */
   force?: boolean;
+  /**
+   * Given iasl's warnings and remarks (those it makes), by line, once the
+   * compilation is over, whether it succeeded or not.
+   */
+  warn?: (warning: AslWarning) => void;
   /** The table's compiler ID: 4 characters. Default "ACJS". */
   creatorId?: string;
   /** The table's compiler revision. Default 1. */
@@ -419,6 +437,8 @@ type MethodState = {
   set: boolean[] | null;
   /** The method's NameSeg, whose Returns iasl checks if it's predefined. */
   seg?: string;
+  /** Its name as written, as iasl's messages show it. */
+  text?: string;
   /** The method's path's key. */
   key?: string;
   /** Whether it has created named objects so far, in the text's order (a Switch's temporary is first). */
@@ -438,6 +458,26 @@ class Compiler {
   private readonly ns = new Map<string, Entry>();
   private externals: External[] = [];
   private method: MethodState | null = null;
+  /** iasl's warnings and remarks, as they're found. */
+  private readonly found: AslWarning[] = [];
+  /**
+   * Where a local or an argument is first used outside a method: iasl's
+   * method analysis (MtMethodAnalysisWalk) stops there, and its warnings
+   * of what follows aren't given.
+   */
+  private methodWalkStop: Pos | null = null;
+
+  /** The warnings, but those iasl's method analysis doesn't get to. */
+  get warnings(): AslWarning[] {
+    const stop = this.methodWalkStop;
+    if (stop === null) return this.found;
+    return this.found.filter(
+      (w) =>
+        !METHOD_WALK_WARNINGS.has(w.id) ||
+        w.line < stop.line ||
+        (w.line === stop.line && w.column <= stop.column),
+    );
+  }
   /** The table's own Switch temporaries (Switches outside methods). */
   private readonly tableTemps: MethodState = { names: [], set: null };
   /** The next Switch temporary's number: iasl's is global, and a Method starts it again. */
@@ -635,6 +675,69 @@ class Compiler {
   }
 
   /** The node a name finds from `scope` (AcpiNsLookup): searching toward the root if it's one NameSeg and `search` says. */
+  private warning(
+    at: Pos,
+    id: number,
+    reason: string,
+    level: "warning" | "remark" = "warning",
+  ): void {
+    this.found.push({
+      level,
+      id,
+      reason,
+      line: at.line,
+      column: at.column,
+      file: null,
+    });
+  }
+
+  /** Whether a method is being compiled (not the table's top level). */
+  private get inMethod(): boolean {
+    return this.method?.key !== undefined;
+  }
+
+  /**
+   * iasl's warnings of a declared reserved name (ApCheckForPredefinedName):
+   * one that isn't known, and one of the compiler's (_T_x); and a reserved
+   * method's argument count.
+   */
+  private reservedWarnings(x: Term, method: number | null): void {
+    if (x.k !== "id") return;
+    const seg = lastSeg(x.name, x.at);
+    const kind = reservedKind(seg);
+    if (kind === "unknown")
+      this.warning(x.at, 3133, `Unknown reserved name (${shownName(x.name)})`);
+    else if (kind === "compiler")
+      this.warning(
+        x.at,
+        2011,
+        `Use of compiler reserved name (${shownName(x.name)})`,
+        "remark",
+      );
+    if (method === null) return;
+    if (kind === "event" && method !== 0)
+      this.warning(
+        x.at,
+        3101,
+        `Reserved method has too many arguments (${shownName(x.name)} requires 0)`,
+      );
+    const p = kind === "predefined" ? predefined(seg) : null;
+    if (p === null) return;
+    const want = p[0].replace("+", "").length;
+    if (method < want)
+      this.warning(
+        x.at,
+        3102,
+        `Reserved method has too few arguments (${seg} requires ${want})`,
+      );
+    else if (method > want && !p[0].endsWith("+"))
+      this.warning(
+        x.at,
+        3101,
+        `Reserved method has too many arguments (${seg} requires ${want})`,
+      );
+  }
+
   /** iasl's message for a name that isn't found (XfNamespaceLocateBegin). */
   private notFound(p: Path, text: string): string {
     if (!p.root && p.up === 0 && p.segs.length === 1) {
@@ -1074,6 +1177,7 @@ class Compiler {
       if (t === null) return fail(this.at, "a comma where a term was expected");
       this.at = t.at;
       const n = t.k === "call" || t.k === "id" ? lower(t.name) : "";
+      this.termWarnings(list, i, unused);
       if (n === "if") {
         // Its ElseIfs and Else, which follow it.
         let j = i + 1;
@@ -1103,6 +1207,48 @@ class Compiler {
       append(out, this.statement(t));
     }
     return out;
+  }
+
+  /** iasl's warnings of a term in a term list that its siblings decide. */
+  private termWarnings(list: (Term | null)[], i: number, unused: boolean) {
+    const t = list[i]!;
+    const before = i > 0 ? list[i - 1] : null;
+    if (
+      before !== null &&
+      (before.k === "call" || before.k === "id") &&
+      lower(before.name) === "return"
+    )
+      this.warning(t.at, 3134, "Statement is unreachable");
+    if (t.k !== "call" && t.k !== "id") return;
+    const n = lower(t.name);
+    const a = t.k === "call" ? (t.args ?? []) : [];
+    // A _REG without an OperationRegion among its siblings.
+    if (
+      n === "method" &&
+      a[0]?.k === "id" &&
+      lastSeg(a[0].name, a[0].at) === "_REG" &&
+      !list.some((x) => x?.k === "call" && lower(x.name) === "operationregion")
+    )
+      this.warning(t.at, 3079, "_REG has no corresponding Operation Region");
+    // An Acquire or a Wait whose result (whether it timed out) goes
+    // nowhere, but one that waits for ever (AnIsResultUsed).
+    if (unused && (n === "acquire" || n === "wait")) {
+      const timeout = a[1] ?? null;
+      if (
+        timeout !== null &&
+        !(
+          timeout.k === "int" &&
+          (timeout.v.hi !== 0 || timeout.v.lo >= 0xffff)
+        ) &&
+        // Acquire's is a WordConst: Ones is 0xFFFF.
+        !(n === "acquire" && isId(timeout, "ones"))
+      )
+        this.warning(
+          timeout.at,
+          3130,
+          "Result is not used, possible operator timeout will be missed",
+        );
+    }
   }
 
   /**
@@ -1174,6 +1320,38 @@ class Compiler {
     if (t.k !== "call" && t.k !== "id") return this.termArg(t);
     const n = lower(t.name);
     const a = t.k === "call" ? (t.args ?? []) : [];
+    if (RESERVED_CHECKED.has(n) && a[0] != null) {
+      const count = a[1] ?? null;
+      this.reservedWarnings(
+        a[0],
+        n !== "method"
+          ? null
+          : count === null
+            ? 0
+            : count.k === "int"
+              ? count.v.lo
+              : null,
+      );
+    }
+    if (n === "processor")
+      this.warning(
+        t.at,
+        3168,
+        "Legacy Processor() keyword detected. Use Device() keyword instead.",
+      );
+    // MtCheckStaticOperationRegionInMethod: an address and a length that
+    // are literals.
+    if (
+      n === "operationregion" &&
+      this.inMethod &&
+      a[2]?.k === "int" &&
+      a[3]?.k === "int"
+    )
+      this.warning(
+        t.at,
+        3175,
+        "Static OperationRegion should be declared outside control method",
+      );
     const arg = (i: number): Term | null => a[i] ?? null;
     const need = (i: number, what: string): Term => {
       const x = arg(i);
@@ -1390,6 +1568,20 @@ class Compiler {
       case "return": {
         const x = arg(0);
         const seg = this.method?.seg;
+        // A value from a reserved method that returns none (but Zero,
+        // which is Return ()'s).
+        if (seg !== undefined && x !== null && !isId(x, "zero")) {
+          const kind = reservedKind(seg);
+          if (
+            kind === "event" ||
+            (kind === "predefined" && predefined(seg)![1] === "")
+          )
+            this.warning(
+              t.at,
+              3104,
+              `Reserved method should not return a value (${shownName(this.method!.text!)})`,
+            );
+        }
         if (this.check && x !== null && seg !== undefined) {
           const p = predefined(seg);
           const v = p !== null && p[1] !== "" ? this.foldTerm(x) : null;
@@ -1452,6 +1644,7 @@ class Compiler {
       names: [],
       set,
       seg: lastSeg(x.name, x.at),
+      text: x.name,
       key: this.key(this.absolute(parsePath(x.name, x.at))),
       createsNamed: hasSwitch(t.k === "call" ? (t.body ?? []) : []),
     };
@@ -2516,6 +2709,16 @@ class Compiler {
       if (local || k <= 6) {
         const set = this.method?.set;
         const i = local ? k : 8 + k;
+        // Outside a method: iasl's remark, and its method analysis stops.
+        if (!this.inMethod) {
+          this.warning(
+            at,
+            2067,
+            "Local or Arg used outside a control method",
+            "remark",
+          );
+          this.methodWalkStop ??= at;
+        }
         if (set !== null && set !== undefined) {
           if (role === "target") set[i] = true;
           else if (!set[i] && role === "read" && this.check)
@@ -3289,6 +3492,46 @@ function shownName(text: string): string {
     : text;
 }
 
+/** The warnings iasl's method analysis (MtMethodAnalysisWalk) gives. */
+const METHOD_WALK_WARNINGS = new Set([
+  2011, 2067, 3079, 3101, 3102, 3104, 3107, 3115, 3133, 3134, 3175,
+]);
+
+/** The declarations whose names iasl checks against the reserved ones (MtMethodAnalysisWalkBegin). */
+const RESERVED_CHECKED = new Set([
+  "method",
+  "name",
+  "event",
+  "mutex",
+  "operationregion",
+  "powerresource",
+  "processor",
+  "thermalzone",
+]);
+
+/** Resource descriptors' tags and the predefined scopes: reserved names iasl knows, but not predefined objects. */
+const RESOURCE_AND_SCOPE_NAMES = new Set(
+  (
+    "_ALN _ASI _ASZ _ATT _BAS _BM_ _DBT _DEC _DMA _DPL _DRS _END _FLC _GRA " +
+    "_HE_ _INT _IOR _LEN _LIN _LL_ _MAF _MAX _MEM _MIF _MIN _MOD _MTP _PAR " +
+    "_PHA _PIN _PPI _POL _RBO _RBW _RNG _RT_ _RW_ _RXL _SHR _SIZ _SLV _SPE " +
+    "_STB _TRA _TRS _TSF _TTP _TXL _TYP _VEN _GPE _PR_ _SB_ _SI_ _TZ_"
+  ).split(" "),
+);
+
+/** What a NameSeg is to iasl's ApCheckForPredefinedName. */
+function reservedKind(
+  seg: string,
+): "none" | "predefined" | "known" | "event" | "compiler" | "unknown" {
+  if (seg[0] !== "_") return "none";
+  if (predefined(seg) !== null) return "predefined";
+  if (RESOURCE_AND_SCOPE_NAMES.has(seg)) return "known";
+  const hex = /^[0-9A-Fa-f]{2}$/.test(seg.slice(2));
+  if ("LEWQ".includes(seg[1]) && hex) return "event";
+  if (seg[1] === "T" && seg[2] === "_") return "compiler";
+  return "unknown";
+}
+
 /** What a Name's value may be besides constants and expressions: objects that are data. */
 const DATA_OBJECTS = new Set([
   "buffer",
@@ -3691,6 +3934,7 @@ export function compile(
   options: CompileOptions = {},
 ): Uint8Array {
   let origins: Origin[] | null = null;
+  let compiler: Compiler | null = null;
   if (needsPreprocessing(source, options)) {
     const out = preprocess(source, options);
     source = out.text;
@@ -3704,11 +3948,30 @@ export function compile(
         "one DefinitionBlock expected",
       );
     }
-    return new Compiler(options).definitionBlock(terms[0], options);
+    compiler = new Compiler(options);
+    return compiler.definitionBlock(terms[0], options);
   } catch (e) {
     // Where the error is in what was preprocessed: the line it came from.
     const at = origins?.[(e as AslError).line - 1];
     if (!(e instanceof AslError) || at === undefined) throw e;
     throw new AslError(e.reason, at.line, e.column, at.file);
+  } finally {
+    if (options.warn !== undefined && compiler !== null) {
+      // By line, as iasl's log has them, each once.
+      const seen = new Set<string>();
+      const all = compiler.warnings
+        .map((w) => {
+          const at = origins?.[w.line - 1];
+          return at === undefined ? w : { ...w, line: at.line, file: at.file };
+        })
+        .filter((w) => {
+          const k = `${w.file}:${w.line}:${w.column}:${w.id}:${w.reason}`;
+          if (seen.has(k)) return false;
+          seen.add(k);
+          return true;
+        });
+      all.sort((a, b) => a.line - b.line);
+      for (const w of all) options.warn(w);
+    }
   }
 }

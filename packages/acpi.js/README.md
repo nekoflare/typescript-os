@@ -471,7 +471,7 @@ node)`: Intel's DPTF tables (`_TRT`: which devices heat which zones;
   its name, 2 are corrupt, and iasl won't compile 28: terms firmware has
   where ASL can't put them (a Package or a constant alone, padding), a
   name that's a keyword of iasl's.
-- `compile(source, { optimize?, optimizeNames?, force?, creatorId?, creatorRevision?, include?, defines? })`: ASL
+- `compile(source, { optimize?, optimizeNames?, force?, warn?, creatorId?, creatorRevision?, include?, defines? })`: ASL
   (1.0's and 2.0's: `Local0 = Arg0 + 1`, `x[i]`, `+=`, ...) to a
   definition block's bytes, as iasl compiles it. `optimize` (true unless
   set) is iasl's default: integers as `Zero`, `One` and `Ones` where
@@ -551,8 +551,17 @@ false` its `-on`. Externals go in
   `_CPC`'s elements may be packages, as they may since, and neither is
   a call of a method that returns a value of a type its operator doesn't
   take (an error of iasl 20251212's, a warning since). `force`
-  compiles what they refuse, as iasl's `-f`. iasl's remarks and
-  warnings aren't given.
+  compiles what they refuse, as iasl's `-f`. `warn` is given iasl's
+  warnings and remarks (an `AslWarning`: its `level`, iasl's `id`, the
+  `reason`, `line`, `column` and `file`), by line, once compiling is
+  over, whether it failed or not; some of them so far: a `Processor`
+  (3168), a static `OperationRegion` in a method (3175), an `Acquire`'s
+  or a `Wait`'s result unused (3130), a `_REG` without a region (3079),
+  a statement after a `Return` (3134), an unknown reserved name (3133)
+  or the compiler's (2011), a reserved method's argument count (3101,
+  3102) or value it shouldn't return (3104), and a local outside a
+  method (2067), after which iasl's method analysis, and its warnings,
+  stop.
   Its preprocessor has iasl's directives (`#define`, with arguments
   too, `#undef`, `#if`, `#ifdef`, `#ifndef`, `#elif`, `#else`, `#endif`,
   `#include`, `#includebuffer`, `#line`, `#error`; `#warning` and

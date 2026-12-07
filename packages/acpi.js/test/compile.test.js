@@ -1359,3 +1359,56 @@ test("compile's messages for names not found and Debug are iasl's", () => {
     compile(block('Name (X, EISAID ("PNP0A03"))')),
   );
 });
+
+test("compile gives iasl's warnings and remarks, by line", () => {
+  const warnings = (body) => {
+    const out = [];
+    compile(
+      `DefinitionBlock ("", "SSDT", 2, "O", "T", 1) {\nMutex (MX, 0) Event (EV)\n${body}\n}`,
+      { warn: (w) => out.push(`${w.line} ${w.level} ${w.id} ${w.reason}`) },
+    );
+    return out;
+  };
+  assert.deepEqual(
+    warnings(
+      [
+        "Scope (\\_PR) { Processor (CPU0, 1, 0, 0) {} }",
+        "Method (N, 1) { Acquire (MX, 0xFFFF) Acquire (MX, 5) Wait (EV, Arg0) }",
+        "Method (_PS0) { Return (1)",
+        "Local0 = 1 }",
+        "Method (M) { OperationRegion (R, SystemIO, 0x80, 1) }",
+        'Device (D) { Name (_HID, "PNP0A03") Method (_REG, 2) {} }',
+        "Name (_XYZ, 1) Name (_T_0, 1) Method (_STA, 1) { Return (0) }",
+        "Scope (\\_GPE) { Method (_L01, 1) {} }",
+      ].join("\n"),
+    ),
+    [
+      "3 warning 3168 Legacy Processor() keyword detected. Use Device() keyword instead.",
+      "4 warning 3130 Result is not used, possible operator timeout will be missed",
+      "4 warning 3130 Result is not used, possible operator timeout will be missed",
+      "5 warning 3104 Reserved method should not return a value (_PS0)",
+      "6 warning 3134 Statement is unreachable",
+      "7 warning 3175 Static OperationRegion should be declared outside control method",
+      "8 warning 3079 _REG has no corresponding Operation Region",
+      "9 warning 3133 Unknown reserved name (_XYZ)",
+      "9 remark 2011 Use of compiler reserved name (_T_0)",
+      "9 warning 3101 Reserved method has too many arguments (_STA requires 0)",
+      "10 warning 3101 Reserved method has too many arguments (_L01 requires 0)",
+    ],
+  );
+  // A local outside a method stops iasl's method analysis, and its
+  // warnings of what follows.
+  assert.deepEqual(
+    warnings("Name (X, 0)\nLocal0 = 1\nLocal1 = 2\nMethod (_XYZ) {}"),
+    ["4 remark 2067 Local or Arg used outside a control method"],
+  );
+  // Given when the compilation fails, too.
+  const out = [];
+  assert.throws(() =>
+    compile(
+      `DefinitionBlock ("", "SSDT", 2, "O", "T", 1) {\nName (_XYZ, 1)\nName (A, NOPE)\n}`,
+      { warn: (w) => out.push(w.id) },
+    ),
+  );
+  assert.deepEqual(out, [3133]);
+});
