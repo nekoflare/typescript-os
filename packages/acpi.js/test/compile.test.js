@@ -923,3 +923,38 @@ test("compile refuses what iasl does of methods' objects: another's, recursion, 
   ])
     compile(block(body));
 });
+
+test("compile refuses _BIX's revision as a keyword, a defined method's count, a Processor's string _UID", () => {
+  const block = (body) =>
+    `DefinitionBlock ("", "SSDT", 2, "O", "T", 1) { ${body} }`;
+  const bix = (v) =>
+    `Device (B) { Name (_HID, "PNP0C0A") Name (_BIX, Package () { ${v}, ${Array(15).fill(0).join(", ")}, "", "", "", "", 0 }) }`;
+  for (const [body, reason] of [
+    [
+      bix("One"),
+      "Invalid object type for reserved name (_BIX: found One at index 0, an Integer constant required)",
+    ],
+    [
+      "External (M, MethodObj) Method (N) { M (1, 2) } Method (M, 1) {}",
+      "Too many arguments (M___ requires 1)",
+    ],
+    [
+      "Device (D) { Method (M, 1) {} } Method (N) { \\D.M (1, 2) }",
+      "Too many arguments (\\D.M requires 1)",
+    ],
+    [
+      'Processor (P, 1, 0, 0) {} Scope (P) { Name (_UID, "x") }',
+      "_UID inside processor declaration must be an integer (found a string)",
+    ],
+  ])
+    assert.throws(
+      () => compile(block(body)),
+      (e) => e instanceof AslError && e.reason === reason,
+      body,
+    );
+  for (const body of [
+    bix("1"),
+    'Processor (P, 1, 0, 0) { Method (_UID) { Return ("x") } }',
+  ])
+    compile(block(body));
+});

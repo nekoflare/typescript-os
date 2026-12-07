@@ -508,7 +508,9 @@ false` its `-on`. Externals go in
   an object of another method's, which exists only while that one runs,
   a call of a method of itself after it has declared a named object, a
   `Scope` of what doesn't open one (a method, a mutex, a package, a
-  field...), and a local or argument read before the text has
+  field...), a call of a method with other than the arguments it's
+  defined with (an `External` of it before or not), a `Processor`'s
+  `_UID` that's a string, and a local or argument read before the text has
   set it (`RefOf` sets it; `ObjectType` may read it unset), a constant
   expression iasl can't evaluate (a division by zero, a BCD that
   overflows), and a `Name` whose value isn't data or doesn't fold to a

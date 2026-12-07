@@ -501,16 +501,28 @@ class Compiler {
     const p = parsePath(text, at);
     if (args !== null) {
       const e = this.find(p);
-      if (e !== null && e.external !== null && e.method && e.external.args < 0)
-        e.external.args = args;
-      else if (this.check && e !== null && e.method && !this.inCondRefOf) {
-        const want = e.external !== null ? e.external.args : (e.args ?? 0);
+      // A method the table defines has its own count, External or not.
+      const defined = e !== null && e.defined === true && e.args !== undefined;
+      const first =
+        e !== null && e.external !== null && e.method && e.external.args < 0;
+      if (first) e.external!.args = args;
+      if (
+        (defined || !first) &&
+        this.check &&
+        e !== null &&
+        e.method &&
+        !this.inCondRefOf
+      ) {
+        const want = defined
+          ? e.args!
+          : e.external !== null
+            ? e.external.args
+            : (e.args ?? 0);
         if (args !== want) {
-          const name = p.segs[p.segs.length - 1] ?? text;
-          const what =
-            e.external !== null
-              ? `according to previous use, ${name} requires ${want}`
-              : `${name} requires ${want}`;
+          const name = shownName(text);
+          const what = !defined
+            ? `according to previous use, ${name} requires ${want}`
+            : `${name} requires ${want}`;
           fail(
             at,
             `${args < want ? "Too few" : "Too many"} arguments (${what})`,
@@ -697,7 +709,7 @@ class Compiler {
         const count = a[1] ?? null;
         if (path !== null) {
           const e = this.ns.get(this.key(path))!;
-          if (e.external === null) {
+          if (e.defined === true) {
             e.args = count !== null && count.k === "int" ? count.v.lo & 7 : 0;
             e.noValue = !returnsValue(t.body ?? []);
           }
@@ -711,7 +723,20 @@ class Compiler {
           v !== null &&
           v.k === "call" &&
           ["package", "varpackage"].includes(lower(v.name));
-        define(a[0] ?? null, false, pkg ? "Package" : "Data");
+        const path = define(a[0] ?? null, false, pkg ? "Package" : "Data");
+        // A Processor's _UID is an Integer (LdCheckSpecialNames).
+        if (
+          this.check &&
+          path !== null &&
+          path[path.length - 1] === "_UID" &&
+          v !== null &&
+          v.k === "str" &&
+          this.ns.get(this.key(path.slice(0, -1)))?.type === "Processor"
+        )
+          fail(
+            a[0]!.at,
+            "_UID inside processor declaration must be an integer (found a string)",
+          );
         return;
       }
       case "mutex":
@@ -1724,9 +1749,10 @@ class Compiler {
         return { kind: "S", at };
       case "id": {
         const n = lower(t.name);
-        if (n === "zero") return { kind: "I", at, value: 0 };
-        if (n === "one") return { kind: "I", at, value: 1 };
-        if (n === "ones") return { kind: "I", at, value: Infinity };
+        if (n === "zero") return { kind: "I", at, value: 0, keyword: "Zero" };
+        if (n === "one") return { kind: "I", at, value: 1, keyword: "One" };
+        if (n === "ones")
+          return { kind: "I", at, value: Infinity, keyword: "Ones" };
         if (this.isConstantKeyword(t.name))
           return { kind: t.name.toUpperCase(), at };
         return { kind: "R", at };

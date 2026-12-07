@@ -345,6 +345,8 @@ export interface Element {
   value?: number;
   length?: number;
   elements?: Element[];
+  /** An Integer written as Zero, One or Ones. */
+  keyword?: string;
 }
 
 const TYPE_NAMES: Record<string, string> = {
@@ -445,11 +447,17 @@ export function checkPredefined(seg: string, e: Element): void {
   }
   switch (layout[0]) {
     case "bix": {
+      // Written as a number, as iasl has it (ApCustomPackage: not Zero,
+      // One or Ones, nor a name), before the length.
       const version = xs[0];
-      if (version === undefined || version.kind !== "I") {
-        if (version !== undefined) checkType(seg, version, "I", 0);
-        return;
-      }
+      if (version === undefined) return;
+      if (version.kind !== "I" || version.keyword !== undefined)
+        fail(
+          version.at,
+          `Invalid object type for reserved name (${seg}: found ${
+            version.keyword ?? TYPE_NAMES[version.kind] ?? version.kind
+          } at index 0, an Integer constant required)`,
+        );
       const want = version.value === 0 ? 20 : 21;
       if (count < want) tooSmall(seg, e, count, want);
       checkElements(seg, xs, 0, "I", 16, "S", 4);
