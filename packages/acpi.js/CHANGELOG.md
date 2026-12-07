@@ -131,6 +131,7 @@
   a preprocessor (`#define`, `#if`, `#include`, `Include`), and iasl's
   optimizations (constant folding as its interpreter folds, a DSDT's
   names shortened), and its checks of names, constant expressions,
+  reserved names (their objects, packages and IDs),
   argument counts and locals (`force` to compile anyway).
 - `jit`: compiles the methods that are run most to JavaScript (off
   unless set).

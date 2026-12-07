@@ -498,10 +498,16 @@ false` its `-on`. Externals go in
   set it (`RefOf` sets it; `ObjectType` may read it unset), a constant
   expression iasl can't evaluate (a division by zero, a BCD that
   overflows), and a `Name` whose value isn't data or doesn't fold to a
-  constant. `force`
+  constant; and of reserved names, as ACPICA's table of them has them:
+  a `Name` that has to be a method, a value or a literal `Return` of a
+  type the name isn't, a package laid out otherwise than the name's is,
+  a `_HID` or `_CID` that isn't an ID, a reserved name for a `Mutex`,
+  `OperationRegion` and the like, and `_PTS`, `_WAK`, `_Sx_` or `_TTS`
+  declared anywhere but the root. A `Device` without `_HID` or `_ADR`
+  isn't refused (iasl 20251212 refuses it; ACPICA since only warns), and
+  `_CPC`'s elements may be packages, as they may since. `force`
   compiles what they refuse, as iasl's `-f`. iasl's other checks
-  (operands' types, reserved names' objects, remarks and warnings)
-  aren't made.
+  (operands' types, remarks and warnings) aren't made.
   Its preprocessor has iasl's directives (`#define`, with arguments
   too, `#undef`, `#if`, `#ifdef`, `#ifndef`, `#elif`, `#else`, `#endif`,
   `#include`, `#includebuffer`, `#line`, `#error`; `#warning` and

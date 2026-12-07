@@ -549,3 +549,138 @@ test("compile folds conversions and strings as iasl does, with 32-bit integers b
   compile(block("Name (X, (3 != 3))"), { optimize: false });
   compile(block("Method (M) { Local0 = 1 / 0 }"), { force: true });
 });
+
+test("compile makes iasl's checks of reserved names: their objects, packages and IDs", () => {
+  // The first error iasl 20251212 gives of each, null where it gives none.
+  const cases = [
+    [
+      'Name (_STA, "a")',
+      "Invalid object type for reserved name (_STA: found String, Integer required)",
+    ],
+    [
+      "Name (_HID, Buffer () {1})",
+      "Invalid object type for reserved name (_HID: found Buffer, Integer/String required)",
+    ],
+    [
+      "Method (_HID) { Return (Package () {1}) }",
+      "Invalid object type for reserved name (_HID: found Package, Integer/String required)",
+    ],
+    [
+      'Method (_STA) { Return (Concatenate ("a", "b")) }',
+      "Invalid object type for reserved name (_STA: found String, Integer required)",
+    ],
+    ["Method (_STA) { Return (1 + 1) }", null],
+    [
+      "Method (_STA) { Return (Local0) }",
+      "Method local variable is not initialized (Local0)",
+    ],
+    ['Name (_STA, EISAID ("PNP0A03"))', null],
+    [
+      "Name (_STA, ResourceTemplate () {})",
+      "Invalid object type for reserved name (_STA: found Buffer, Integer required)",
+    ],
+    [
+      "Name (_INI, 1)",
+      "Reserved name must be a control method (with zero arguments)",
+    ],
+    [
+      "Name (_L01, 1)",
+      "Reserved name must be a control method (with zero arguments)",
+    ],
+    [
+      "Name (_DSM, 1)",
+      "Reserved name must be a control method (with arguments)",
+    ],
+    [
+      "Name (_PRW, Package () {1})",
+      "Invalid package length for reserved name (_PRW: length 1, required minimum is 2)",
+    ],
+    [
+      "Name (_PRW, Package () {})",
+      "Invalid package length for reserved name (_PRW: length is zero)",
+    ],
+    [
+      'Name (_PRW, Package () {"a", 3})',
+      "Invalid object type for reserved name (_PRW: found String at index 0, Integer/Package required)",
+    ],
+    [
+      'Name (_PRW, Package () {1, 2, D, "x"})',
+      "Invalid object type for reserved name (_PRW: found String at index 3, Reference required)",
+    ],
+    [
+      "Name (_PRW, Package () {Revision, 1})",
+      "Invalid object type for reserved name (_PRW: found REVISION at index 0, Integer/Package required)",
+    ],
+    [
+      "Name (_PRW, Package (2) {})",
+      "Invalid object type for reserved name (_PRW: found DEFAULT_ARG at index 0, Integer/Package required)",
+    ],
+    ["Name (_PRW, Package () {D, 2})", null],
+    [
+      "Name (_PSS, Package () {Package () {1, 2, 3}})",
+      "Invalid package length for reserved name (_PSS: length 3, required minimum is 6)",
+    ],
+    ["Name (_PSS, Package () {Package () {1, 2, 3, 4, 5, 6, 7}})", null],
+    ["Name (_PSS, Package () {FOO})", null],
+    [
+      "Name (_CST, Package () {2, Package () {Buffer () {1}, 1, 2, 3}})",
+      "Invalid package length for reserved name (_CST: length 2, required minimum is 2)",
+    ],
+    [
+      'Name (_PSD, Package () {Package () {"a", 0}})',
+      "Invalid object type for reserved name (_PSD: found String at index 0, Integer required)",
+    ],
+    [
+      'Name (_PRT, Package () {Package () {1, 2, FOO, 3}, Package () {1, 2, "x", 3}})',
+      "Invalid object type for reserved name (_PRT: found String at index 2, Integer/Reference required)",
+    ],
+    [
+      "Name (_LPI, Package () {1, 2, 3, Package () {1}})",
+      "Invalid package length for reserved name (_LPI: length 1, required minimum is 1)",
+    ],
+    [
+      'Name (_DSD, Package () {ToUUID ("e5c937d0-3553-4d7a-9117-ea4d19c3434d"), Package () {}, 1})',
+      "Invalid package length for reserved name (_DSD: Package length, 3, must be even.)",
+    ],
+    [
+      "Name (_BIX, Package () {0, 1})",
+      "Invalid package length for reserved name (_BIX: length 2, required minimum is 20)",
+    ],
+    ['Name (_HID, "*PNP0A03")', "Invalid leading asterisk (*PNP0A03)"],
+    ['Name (_HID, "pnp0a03")', "Non-hex letters must be upper case (pnp0a03)"],
+    ['Name (_HID, "PNP0A0G")', "_HID suffix must be all hex digits (G)"],
+    [
+      'Name (_HID, "PNP_A03")',
+      "String must be entirely alphanumeric (PNP_A03)",
+    ],
+    ['Name (_HID, "")', "Invalid zero-length (null) string"],
+    ['Name (_HID, "ACPI000E")', null],
+    [
+      'Name (_CID, Package () {"PNP0A03", ""})',
+      "Invalid zero-length (null) string",
+    ],
+    ["Mutex (_STA, 0)", "Invalid use of reserved name (_STA)"],
+    ["Event (_L01)", null],
+    [
+      "Method (_PTS, 1) { Name (_S3, Package () {0}) }",
+      "declaration of this named object outside root scope is illegal (_PTS)",
+    ],
+    [
+      "External (\\_SB.FOO._WAK, MethodObj)",
+      "declaration of this named object outside root scope is illegal (\\_SB.FOO._WAK)",
+    ],
+  ];
+  for (const [line, error] of cases) {
+    const source = `DefinitionBlock ("", "SSDT", 2, "O", "T", 1) { Name (FOO, 1) Device (D) { Name (_ADR, 0) ${line} } }`;
+    if (error === null) compile(source);
+    else
+      assert.throws(
+        () => compile(source),
+        (e) => e instanceof AslError && e.reason === error,
+        line,
+      );
+    // Forced, it compiles.
+    if (error !== null && !/Local0/.test(line))
+      compile(source, { force: true });
+  }
+});

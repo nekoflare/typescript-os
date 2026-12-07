@@ -8,11 +8,12 @@
 // expressions are folded and 0, 1 and Ones written as Zero, One and Ones
 // unless `optimize` is false (iasl's -of and -oi).
 //
-// Names are written as they're written in the source: iasl shortens them
-// where the namespace's search finds the same object (unless -on), which
-// compile() doesn't. iasl's other checks (of types, of what's defined,
-// its warnings) aren't made: what compiles is what iasl would compile, but
-// not everything iasl refuses is refused.
+// A DSDT's names are shortened as iasl shortens them, where the
+// namespace's search finds the same object (unless optimizeNames is
+// false, iasl's -on). iasl's checks of names, arguments, locals, constant
+// expressions and reserved names (predefined.ts) are made, unless forced;
+// its checks of operands' types and its warnings aren't: what compiles is
+// what iasl would compile, but not everything iasl refuses is refused.
 import { AslError, Parser, type Pos, type Term, fail } from "./aslparse.js";
 import {
   type IncludeReader,
@@ -27,6 +28,14 @@ import {
   type ResourceContext,
   type Tag,
 } from "./compileres.js";
+import {
+  type Element,
+  ROOT_ONLY,
+  checkId,
+  checkPredefined,
+  isEventMethod,
+  predefined,
+} from "./predefined.js";
 import {
   U64,
   ONES,
@@ -366,6 +375,8 @@ type MethodState = {
   names: Bytes[];
   /** Which locals and arguments have been set, in the text's order (iasl's MtMethodAnalysisWalkBegin); null outside a method. */
   set: boolean[] | null;
+  /** The method's NameSeg, whose Returns iasl checks if it's predefined. */
+  seg?: string;
 };
 
 /** What a name is to the operator it's an operand of: what's read, a target (what's set), or ObjectType's (which may be unset). */
@@ -634,6 +645,7 @@ class Compiler {
       if (x === null || x.k !== "id") return null;
       const p = parsePath(x.name, x.at);
       const path = this.absolute(p);
+      this.checkRootOnly(path, x);
       const k = this.key(path);
       const old = this.ns.get(k);
       if (old === undefined) this.ns.set(k, { method, external: null });
@@ -699,6 +711,7 @@ class Compiler {
               ? type.v.lo
               : OBJECT_TYPES.indexOf(type.k === "id" ? lower(type.name) : "");
         const path = this.absolute(parsePath(x.name, x.at));
+        this.checkRootOnly(path, x);
         const k = this.key(path);
         if (this.ns.has(k)) {
           // A duplicate: the first stays (iasl's ExDoExternal).
@@ -1000,9 +1013,22 @@ class Compiler {
         this.scope = saved;
       }
     };
+    if (this.check && RESERVED_USE.has(n)) {
+      const x = arg(0);
+      if (
+        x !== null &&
+        x.k === "id" &&
+        predefined(lastSeg(x.name, x.at)) !== null
+      )
+        fail(x.at, `Invalid use of reserved name (${shownName(x.name)})`);
+    }
     switch (n) {
-      case "name":
-        return [0x08, ...defName(0), ...this.data(need(1, "a value"))];
+      case "name": {
+        const x = need(0, "a name");
+        const value = need(1, "a value");
+        if (this.check && x.k === "id") this.checkReservedName(x, value);
+        return [0x08, ...defName(0), ...this.data(value)];
+      }
       case "alias": {
         const src = need(0, "a source");
         if (src.k !== "id") return fail(src.at, "a name expected");
@@ -1130,8 +1156,16 @@ class Compiler {
         return [0xa3];
       case "breakpoint":
         return [0xcc];
-      case "return":
-        return [0xa4, ...(arg(0) === null ? [0x00] : this.termArg(arg(0)!))];
+      case "return": {
+        const x = arg(0);
+        const seg = this.method?.seg;
+        if (this.check && x !== null && seg !== undefined) {
+          const p = predefined(seg);
+          const v = p !== null && p[1] !== "" ? this.foldTerm(x) : null;
+          if (v !== null && isLiteral(v)) checkPredefined(seg, this.checked(v));
+        }
+        return [0xa4, ...(x === null ? [0x00] : this.termArg(x))];
+      }
       case "printf":
       case "fprintf": {
         if (t.k !== "call") return fail(t.at, `${t.name} takes a format`);
@@ -1180,7 +1214,7 @@ class Compiler {
     // Locals 0-7, then arguments 0-6: the method's own are set.
     const set = new Array<boolean>(15).fill(false);
     for (let i = 0; i < args; i++) set[8 + i] = true;
-    this.method = { names: [], set };
+    this.method = { names: [], set, seg: lastSeg(x.name, x.at) };
     this.temps = 0;
     const savedScope = this.scope;
     this.scope = this.absolute(parsePath(x.name, x.at));
@@ -1482,6 +1516,98 @@ class Compiler {
       }
     }
     return this.termArg(t);
+  }
+
+  /** _PTS, _WAK, _S0_ to _S5_ and _TTS are declared only at the root. */
+  private checkRootOnly(path: string[], x: Term & { k: "id" }): void {
+    if (this.check && path.length > 1 && ROOT_ONLY.has(path[path.length - 1]))
+      fail(
+        x.at,
+        `declaration of this named object outside root scope is illegal (${shownName(x.name)})`,
+      );
+  }
+
+  /** iasl's checks of a Name that's a reserved name: what it must be, and its _HID's or _CID's IDs. */
+  private checkReservedName(x: Term & { k: "id" }, value: Term): void {
+    const seg = lastSeg(x.name, x.at);
+    if (seg[0] !== "_") return;
+    if (isEventMethod(seg))
+      fail(
+        x.at,
+        "Reserved name must be a control method (with zero arguments)",
+      );
+    const p = predefined(seg);
+    if (p === null) return;
+    if (p[0].replace("+", "") !== "")
+      fail(x.at, "Reserved name must be a control method (with arguments)");
+    if (p[1] === "")
+      fail(
+        x.at,
+        "Reserved name must be a control method (with zero arguments)",
+      );
+    const v = this.foldTerm(value);
+    checkPredefined(seg, this.checked(v));
+    if (seg === "_HID" || seg === "_CID") {
+      const ids =
+        seg === "_CID" && v.k === "call" && lower(v.name) === "package"
+          ? (v.body ?? [])
+          : [v];
+      for (const id of ids)
+        if (id !== null && id.k === "str")
+          checkId(
+            { v: String.fromCharCode(...id.v), at: id.at },
+            seg === "_HID",
+          );
+    }
+  }
+
+  /** A value as iasl's checks of reserved names see it. */
+  private checked(t: Term): Element {
+    const at = t.at;
+    switch (t.k) {
+      case "int":
+        return { kind: "I", at, value: t.v.hi === 0 ? t.v.lo : Infinity };
+      case "str":
+        return { kind: "S", at };
+      case "id": {
+        const n = lower(t.name);
+        if (n === "zero") return { kind: "I", at, value: 0 };
+        if (n === "one") return { kind: "I", at, value: 1 };
+        if (n === "ones") return { kind: "I", at, value: Infinity };
+        if (this.isConstantKeyword(t.name))
+          return { kind: t.name.toUpperCase(), at };
+        return { kind: "R", at };
+      }
+      case "call": {
+        const n = lower(t.name);
+        if (BUFFER_DATA.has(n)) return { kind: "B", at };
+        if (n === "eisaid") {
+          const id = t.args?.[0] ?? null;
+          return { kind: "I", at, value: id === null ? 0 : eisaId(id) };
+        }
+        if (n === "package" || n === "varpackage") {
+          const xs = (t.body ?? []).filter((x): x is Term => x !== null);
+          const lengthTerm = t.args?.[0] ?? null;
+          const declared =
+            lengthTerm === null
+              ? null
+              : this.constantOf(this.foldTerm(lengthTerm));
+          return {
+            kind: "P",
+            at,
+            length:
+              declared === null
+                ? xs.length
+                : declared.hi === 0
+                  ? declared.lo
+                  : Infinity,
+            elements: xs.map((x) => this.checked(this.foldTerm(x))),
+          };
+        }
+        return { kind: t.name.toUpperCase(), at };
+      }
+    }
+    return { kind: "EXPRESSION", at };
   }
 
   /** CondRefOf's name, which iasl doesn't shorten. */
@@ -2199,6 +2325,47 @@ const CONVERSIONS = new Set([
   "tobcd",
   "frombcd",
 ]);
+
+/** The declarations a predefined name isn't (iasl's MtMethodAnalysisWalkBegin). */
+const RESERVED_USE = new Set([
+  "event",
+  "mutex",
+  "operationregion",
+  "powerresource",
+  "processor",
+  "thermalzone",
+]);
+
+/** What's a Buffer to iasl's checks. */
+const BUFFER_DATA = new Set([
+  "buffer",
+  "touuid",
+  "unicode",
+  "resourcetemplate",
+  "topld",
+]);
+
+/** What iasl checks the type of in a Return: data written as it is. */
+function isLiteral(t: Term): boolean {
+  if (t.k === "int" || t.k === "str") return true;
+  if (t.k === "id") return ["zero", "one", "ones"].includes(lower(t.name));
+  if (t.k !== "call") return false;
+  const n = lower(t.name);
+  return BUFFER_DATA.has(n) || n === "eisaid" || n === "package";
+}
+
+/** A name's last NameSeg, as it's stored (upper case, padded with _). */
+function lastSeg(text: string, at: Pos): string {
+  const p = parsePath(text, at);
+  return p.segs.length === 0 ? "" : p.segs[p.segs.length - 1];
+}
+
+/** A name as iasl's messages show it: as written, but a single NameSeg padded. */
+function shownName(text: string): string {
+  return /^[A-Za-z_][A-Za-z0-9_]{0,3}$/.test(text)
+    ? text.toUpperCase().padEnd(4, "_")
+    : text;
+}
 
 /** What a Name's value may be besides constants and expressions: objects that are data. */
 const DATA_OBJECTS = new Set([

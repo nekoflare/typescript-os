@@ -163,7 +163,7 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 ## Hardware: ACPI, PCI, USB
 
 - [ ] acpi.js: no parser for vendors' tables whose fields nothing names: Lenovo's BATB (a GUID, two addresses and a size) and POAT, AMI's OEMB ("POST data") and ASRock's AAFT (records naming UEFI variables), 62, 29, 17 and 23 of the corpus's machines; no layout of them is published
-- [ ] acpi.js: `compile` doesn't make iasl's checks of operands' types and reserved names' objects, nor give its warnings and remarks; it compiles only definition blocks, not iasl's data tables
+- [ ] acpi.js: `compile` doesn't make iasl's checks of operands' types, nor give its warnings and remarks; it compiles only definition blocks, not iasl's data tables
 - [ ] acpi.js: real machines' tables are compared with uACPI's by hand (`node scripts/real-tables.mjs`, which downloads the dumps), not by `npm test`; on hardware that reads zero, so AML that depends on what registers, an EC or the global lock say isn't compared, nor anything but devices' identifying and resource objects
 - [ ] Powering off a hardware-reduced machine (its FADT's sleep control register, `hw/power.ts`) has been tried only on the host, with tables of the corpus's
 - [ ] PCI interrupt links firmware left disabled are set (`hw/enumerate.ts`'s `enableLink`), but only tried on the host and on the corpus's tables with simulated registers; links that are enabled are never moved (Linux's balancing), and none is disabled (`_DIS`) or set again after a sleep
