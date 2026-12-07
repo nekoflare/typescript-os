@@ -1431,6 +1431,67 @@ Object.assign(HANDLERS, {
     // NumNodes, the table's first field after its header.
     if (body !== null) c.write(body, 0, 4, nodes);
   },
+
+  Aest(c, l) {
+    const revision = c.peek().buf[8];
+    // What's compiled next: iasl keeps the last one it chose where a
+    // revision it doesn't know chooses none.
+    let info: readonly Info[] = INFO.AestHdr;
+    // iasl's errors here are printed, not reported: the compilation just fails.
+    const fail = (): never => {
+      throw new Failed(Status.ERROR);
+    };
+    while (l.f !== null) {
+      const header = c.add(l, INFO.AestHdr);
+      if (header === null) return;
+      c.push(header);
+      let offset = AEST_HEADER;
+      const set = (at: number, v: number) => c.write(header, at, 4, v);
+      set(AEST_SPECIFIC_OFFSET, offset);
+      const type = header.buf[0];
+      if (type === AEST_VENDOR_ERROR_NODE) {
+        if (revision === 1) info = INFO.AestVendorError;
+        else if (revision === 2) info = INFO.AestVendorV2Error;
+        else fail();
+      } else info = AEST_NODES[type] ?? fail();
+      const body = c.add(l, info);
+      if (body !== null) offset += body.length;
+      set(AEST_INTERFACE_OFFSET, offset);
+      if (type === AEST_PROCESSOR_ERROR_NODE && body !== null) {
+        const resource = body.buf[AEST_RESOURCE_TYPE];
+        if (resource === AEST_CACHE_RESOURCE) info = INFO.AestCacheRsrc;
+        else if (resource === AEST_TLB_RESOURCE) info = INFO.AestTlbRsrc;
+        else fail();
+        const r = c.add(l, info);
+        if (r !== null) offset += r.length;
+        set(AEST_INTERFACE_OFFSET, offset);
+      }
+      if (revision === 1) info = INFO.AestXface;
+      else if (revision === 2) {
+        const xface = c.add(l, INFO.AestXfaceHeader);
+        if (xface !== null) offset += xface.length;
+        const format = xface?.buf[AEST_GROUP_FORMAT];
+        if (format === undefined || format > AEST_GROUP_FORMAT_64K) {
+          throw new Failed(Status.ERROR);
+        }
+        info = [INFO.AestXface4k, INFO.AestXface16k, INFO.AestXface64k][format];
+      }
+      const xface = c.add(l, info);
+      set(AEST_INTERRUPT_OFFSET, 0);
+      const interrupts = c.read(header, AEST_INTERRUPT_COUNT, 4);
+      if (interrupts !== 0) {
+        if (xface !== null) offset += xface.length;
+        set(AEST_INTERRUPT_OFFSET, offset);
+      }
+      for (let i = 0; i < interrupts; i++) {
+        if (revision === 1) info = INFO.AestXrupt;
+        else if (revision === 2) info = INFO.AestXruptV2;
+        else fail();
+        c.add(l, info);
+      }
+      c.pop();
+    }
+  },
 } satisfies Record<string, Handler>);
 
 /** A number as sscanf's %X reads it: hex digits after blanks and an optional 0x; 0 if there are none. */
@@ -1533,6 +1594,29 @@ const RIMT_NODE_DATA = 8;
 const RIMT_INTERRUPT_WIRES = 28;
 const RIMT_RC_MAPPING_OFFSET = 8;
 const RIMT_ID_MAPPING = 20;
+const AEST_HEADER = 44;
+/** Where ACPI_AEST_HEADER's offsets and its interrupt count are. */
+const AEST_SPECIFIC_OFFSET = 4;
+const AEST_INTERFACE_OFFSET = 8;
+const AEST_INTERRUPT_OFFSET = 12;
+const AEST_INTERRUPT_COUNT = 16;
+const AEST_PROCESSOR_ERROR_NODE = 0;
+const AEST_VENDOR_ERROR_NODE = 3;
+/** Each AEST error node type's fields, but the vendor's, which its revision chooses. */
+const AEST_NODES: Record<number, readonly Info[]> = {
+  0: INFO.AestProcError,
+  1: INFO.AestMemError,
+  2: INFO.AestSmmuError,
+  4: INFO.AestGicError,
+  5: INFO.AestPCIeError,
+  6: INFO.AestProxyError,
+};
+/** Where ACPI_AEST_PROCESSOR's ResourceType and ACPI_AEST_NODE_INTERFACE_HEADER's GroupFormat are. */
+const AEST_RESOURCE_TYPE = 4;
+const AEST_CACHE_RESOURCE = 0;
+const AEST_TLB_RESOURCE = 1;
+const AEST_GROUP_FORMAT = 1;
+const AEST_GROUP_FORMAT_64K = 2;
 const ERDT_RMDD = 0;
 const ERDT_CACD = 1;
 const ERDT_DACD = 2;
