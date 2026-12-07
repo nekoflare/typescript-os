@@ -405,6 +405,8 @@ type Entry = {
   args?: number;
   /** Whether a method the table defines never returns a value (no Return of its has one). */
   noValue?: boolean;
+  /** Whether it returns a value on some paths and none on others (iasl's OP_METHOD_SOME_NO_RETVAL). */
+  someNoValue?: boolean;
   /** Its type, as ACPICA names it (Device, Method, Mutex, Region, ...); "Data" for a Name of an Integer, String or Buffer. */
   type?: string;
   /** Whether the table defines it (after an External of it, too). */
@@ -885,6 +887,8 @@ class Compiler {
           if (e.defined === true) {
             e.args = count !== null && count.k === "int" ? count.v.lo & 7 : 0;
             e.noValue = !returnsValue(t.body ?? []);
+            const r = returnCounts(t.body ?? []);
+            e.someNoValue = r.withValue > 0 && r.noValue > 0;
           }
         }
         inside(path);
@@ -1659,6 +1663,21 @@ class Compiler {
     }
     const m = this.method;
     this.method = saved;
+    // iasl's analysis of the method's Returns (MtMethodAnalysisWalkEnd).
+    const r = returnCounts(t.k === "call" ? (t.body ?? []) : []);
+    if (r.withValue > 0 && r.noValue > 0)
+      this.warning(
+        t.at,
+        3115,
+        `Not all control paths return a value (${shownPath(m.key!)})`,
+      );
+    const p = reservedKind(m.seg!) === "predefined" ? predefined(m.seg!) : null;
+    if (p !== null && p[1] !== "" && r.noValue > 0)
+      this.warning(
+        t.at,
+        3107,
+        `Reserved method must return a value (${[...p[1].replace("N", "")].map((c) => RETURN_TYPE_NAMES[c]).join("/")} required for ${m.seg})`,
+      );
     // A Switch's temporary names, the last first, before the rest; they
     // make the method Serialized.
     if (m.names.length > 0) serialized = true;
@@ -2349,6 +2368,12 @@ class Compiler {
     const k = this.lookup(p, this.scope, true);
     if (k !== null && this.ns.get(k)?.noValue === true)
       fail(t.at, `Called method returns no value (${shownPath(k)})`);
+    if (k !== null && this.ns.get(k)?.someNoValue === true)
+      this.warning(
+        t.at,
+        3122,
+        `Called method may not always return a value (${shownPath(k)})`,
+      );
   }
 
   /** CondRefOf's name, which iasl doesn't shorten. */
@@ -3395,6 +3420,92 @@ function hasSwitch(list: (Term | null)[]): boolean {
 }
 
 /** Whether a method's term list has a Return of a value (its own, not a method's in it). */
+const RETURN_TYPE_NAMES: Record<string, string> = {
+  I: "Integer",
+  S: "String",
+  B: "Buffer",
+  P: "Package",
+  R: "Reference",
+};
+
+/**
+ * A method's Returns as iasl counts them (MtMethodAnalysisWalk): those
+ * with a value and those without, and its end, if it can be reached
+ * without a Return, as one without. A Return makes the block it's in one
+ * that doesn't exit, and so its parent, but for an If, which is one only
+ * with an Else that's one too; a Switch is iasl's While of Ifs.
+ */
+function returnCounts(body: (Term | null)[]): {
+  withValue: number;
+  noValue: number;
+} {
+  let withValue = 0;
+  let noValue = 0;
+  const count = (list: (Term | null)[]) => {
+    for (const t of list) {
+      // A Return without parentheses: one without a value.
+      if (t !== null && t.k === "id" && lower(t.name) === "return") noValue++;
+      if (t === null || t.k !== "call") continue;
+      const n = lower(t.name);
+      if (n === "method") continue;
+      if (n === "return") {
+        if ((t.args?.[0] ?? null) !== null) withValue++;
+        else noValue++;
+      }
+      if (t.body !== null) count(t.body);
+    }
+  };
+  count(body);
+  const last = body[body.length - 1] ?? null;
+  const lastReturns =
+    last !== null &&
+    (last.k === "call" || last.k === "id") &&
+    lower(last.name) === "return";
+  if (!lastReturns && !noExit(body)) noValue++;
+  return { withValue, noValue };
+}
+
+/** Whether a term list doesn't exit (iasl's OP_HAS_NO_EXIT of its parent). */
+function noExit(list: (Term | null)[]): boolean {
+  const name = (t: Term | null) =>
+    t !== null && (t.k === "call" || t.k === "id") ? lower(t.name) : "";
+  const body = (t: Term) => (t.k === "call" ? (t.body ?? []) : []);
+  for (let i = 0; i < list.length; i++) {
+    const t = list[i];
+    if (t === null) continue;
+    const n = name(t);
+    if (n === "return") return true;
+    if (n === "if") {
+      const chain: Term[] = [t];
+      while (i + 1 < list.length && name(list[i + 1]) === "elseif")
+        chain.push(list[++i]!);
+      if (i + 1 < list.length && name(list[i + 1]) === "else")
+        chain.push(list[++i]!);
+      const chainNoExit = (k: number): boolean => {
+        const next = chain[k + 1];
+        if (next === undefined || !noExit(body(chain[k]))) return false;
+        return name(next) === "else" ? noExit(body(next)) : chainNoExit(k + 1);
+      };
+      if (chainNoExit(0)) return true;
+      continue;
+    }
+    if (n === "method" || t.k !== "call" || t.body === null) continue;
+    if (n === "switch") {
+      const cases = t.body.filter((x) => name(x) === "case");
+      const other = t.body.find((x) => name(x) === "default");
+      if (other === undefined) continue;
+      if (
+        cases.every((x) => noExit(body(x as Term))) &&
+        noExit(body(other as Term))
+      )
+        return true;
+      continue;
+    }
+    if (noExit(t.body)) return true;
+  }
+  return false;
+}
+
 function returnsValue(list: (Term | null)[]): boolean {
   for (const t of list) {
     if (t === null || t.k !== "call") continue;

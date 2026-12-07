@@ -554,7 +554,11 @@ false` its `-on`. Externals go in
   compiles what they refuse, as iasl's `-f`. `warn` is given iasl's
   warnings and remarks (an `AslWarning`: its `level`, iasl's `id`, the
   `reason`, `line`, `column` and `file`), by line, once compiling is
-  over, whether it failed or not; some of them so far: a `Processor`
+  over, whether it failed or not; some of them so far: a method that
+  returns a value on some paths and none on others (3115, by iasl's
+  analysis of its paths), a call whose value is used of such a method
+  (3122), a reserved method that may return none but must return one
+  (3107), a `Processor`
   (3168), a static `OperationRegion` in a method (3175), an `Acquire`'s
   or a `Wait`'s result unused (3130), a `_REG` without a region (3079),
   a statement after a `Return` (3134), an unknown reserved name (3133)

@@ -1412,3 +1412,42 @@ test("compile gives iasl's warnings and remarks, by line", () => {
   );
   assert.deepEqual(out, [3133]);
 });
+
+test("compile gives iasl's warnings of methods' control paths", () => {
+  const warnings = (body) => {
+    const out = [];
+    compile(`DefinitionBlock ("", "SSDT", 2, "O", "T", 1) {\n${body}\n}`, {
+      warn: (w) => out.push(`${w.line} ${w.id} ${w.reason}`),
+    });
+    return out;
+  };
+  assert.deepEqual(
+    warnings(
+      [
+        "Method (M, 1) { If (Arg0) { Return (1) } }",
+        "Method (N) { Local0 = M (1) }",
+        "Method (_STA) { If (One) { Return (0xF) } }",
+        "Method (A, 1) { If (Arg0) { Return } Return (1) }",
+      ].join("\n"),
+    ),
+    [
+      "1 3115 Not all control paths return a value (\\M)",
+      "2 3122 Called method may not always return a value (\\M)",
+      "3 3115 Not all control paths return a value (\\_STA)",
+      "3 3107 Reserved method must return a value (Integer required for _STA)",
+      "4 3115 Not all control paths return a value (\\A)",
+    ],
+  );
+  // Paths that all return: an If with an Else, a Switch with a Default,
+  // and a While (iasl doesn't look at its predicate).
+  assert.deepEqual(
+    warnings(
+      [
+        "Method (B, 1) { If (Arg0) { Return (1) } ElseIf (Arg0 == 2) { Return (2) } Else { Return (3) } }",
+        "Method (C, 1) { Switch (Arg0) { Case (1) { Return (1) } Default { Return (2) } } }",
+        "Method (D, 1) { While (Arg0) { Return (1) } }",
+      ].join("\n"),
+    ),
+    [],
+  );
+});
