@@ -475,10 +475,11 @@ node)`: Intel's DPTF tables (`_TRT`: which devices heat which zones;
   (1.0's and 2.0's: `Local0 = Arg0 + 1`, `x[i]`, `+=`, ...) to a
   definition block's bytes, as iasl compiles it. `optimize` (true unless
   set) is iasl's default: integers as `Zero`, `One` and `Ones` where
-  they can be, constant expressions folded (conversions, strings and
-  `Concatenate` too, with 32-bit integers below revision 2, as iasl's
-  interpreter folds them; not ASL 2.0's `!=`, `<=` and `>=`, which it
-  doesn't), empty reserved fields left
+  they can be, constant expressions folded (conversions, strings,
+  comparisons, `Mid` of strings and integers, `EISAID` and `Concatenate`
+  too, with 32-bit integers below revision 2, as iasl's interpreter
+  folds them; not buffers, and not ASL 2.0's `!=`, `<=` and `>=`, which
+  it doesn't), empty reserved fields left
   out, and a DSDT's names shortened (`\_SB.PCI0.LPCB.VAL0` as `VAL0` or
   `^^VAL0` where that finds the same object; an SSDT's aren't, as it may
   not be loaded at the root); false is iasl's `-oa`, and `optimizeNames:
@@ -493,7 +494,9 @@ false` its `-on`. Externals go in
   An error is an `AslError`, with the `line` and `column` it was at.
   Some of iasl's checks are made, with its messages: a NameSeg alone
   that spells a keyword of iasl's lexer (`OR`, `Mod`, `If`, ...; not
-  `IO`, `DMA`, `IRQ` or `For`), which iasl can't read as a name, a name that doesn't
+  `IO`, `DMA`, `IRQ` or `For`), which iasl can't read as a name, a
+  `Stall` of more than 255 (once folded), a `Load` of anything but a
+  name, a name that doesn't
   exist (but in `CondRefOf`), a method's call with as many arguments as
   it doesn't take (an External method's first call says how many), a
   name declared twice, a declaration in a scope that doesn't exist yet

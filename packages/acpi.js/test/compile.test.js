@@ -1157,3 +1157,84 @@ test("compile refuses a NameSeg alone that iasl's lexer takes for a keyword", ()
   ])
     compile(block(body));
 });
+
+test("compile folds comparisons, Mid, ToString, BCD and EISAID as iasl does", () => {
+  const method = (body, revision = 2) =>
+    compile(
+      `DefinitionBlock ("", "SSDT", ${revision}, "O", "T", 1) { Method (M) { Local0 = 1 Store (${body}, Local0) } }`,
+    );
+  for (const [body, folded, revision] of [
+    // A string first: the other is a string too, an integer's hex digits.
+    ['LGreater ("a", "12")', "Ones"],
+    ['LLess ("12", "a")', "Ones"],
+    ['LEqual ("0000000000000012", 0x12)', "Ones"],
+    ['LEqual ("00000012", 0x12)', "Ones", 1],
+    ['LGreater ("12", 0x12)', "Ones"],
+    ['LGreater ("", 0x12)', "Zero"],
+    // An integer first: the other is an integer, a string's hex.
+    ['LGreater (0x12, "a")', "Ones"],
+    ['LEqual (0x12, "12")', "Ones"],
+    ['LGreaterEqual ("abc", "ab")', "Ones"],
+    ['LNotEqual ("", "")', "Zero"],
+    // An integer's Mid is its bytes'.
+    ["Mid (0x1234, 0, 1)", "Buffer (One) {0x34}"],
+    ["Mid (0x1234, 1, 8)", "Buffer (0x07) {0x12, 0, 0, 0, 0, 0, 0}"],
+    ["Mid (0x12345678, 2, 8)", "Buffer (0x02) {0x34, 0x12}", 1],
+    ["Mid (0x1234, Ones, 1)", "Buffer (Zero) {}"],
+    ['Mid ("abc", "1", 1)', '"b"'],
+    // An integer's ToString is its bytes' up to a NUL.
+    ["ToString (0x4142, Ones)", '"BA"'],
+    ["ToString (0x4100420043, Ones)", '"C"'],
+    ['ToString ("abc", "2")', '"ab"'],
+    ['FromBCD ("12")', "0x0C"],
+    ['ToBCD ("12")', "0x18"],
+    ['(0x7F + EISAID ("PNP0A03"))', "0x030AD0C0"],
+    ['LEqual (0x7F, EISAID ("PNP0A03"))', "Zero"],
+  ])
+    assert.deepEqual(method(body, revision), method(folded, revision), body);
+  // A buffer's comparison and Mid aren't folded.
+  assert.notDeepEqual(
+    method("LEqual (Buffer () {1}, Buffer () {1})"),
+    method("Ones"),
+  );
+  assert.notDeepEqual(
+    method("Mid (Buffer () {1, 2, 3}, 1, 1)"),
+    method("Buffer () {2}"),
+  );
+});
+
+test("compile checks Stall's time, Ones's width and Load's object as iasl", () => {
+  const block = (body) =>
+    `DefinitionBlock ("", "SSDT", 2, "O", "T", 1) { Name (NB, Buffer () {1}) ${body} }`;
+  for (const [body, reason] of [
+    ["Method (N) { Stall (0x100) }", "Time parameter too long (255 max)"],
+    ["Method (N) { Stall (0x80 + 0x80) }", "Time parameter too long (255 max)"],
+    ["Method (M, Ones) {}", "Constant out of range (0xFF, allowable: 0x0-0x7)"],
+    ["Mutex (MX, Ones)", "SyncLevel must be in the range 0-15"],
+    ["Method (N) { Load (Local0, Local2) }", "Load's object is a name"],
+    [
+      "Method (N) { Local0 = (NB [0] >= 1) }",
+      "Invalid type ([Reference] found, LLess operator requires [Integer|String|Buffer])",
+    ],
+    [
+      'Method (N) { Local0 = FromBCD ("abc") }',
+      "Could not evaluate constant expression (AE_AML_NUMERIC_OVERFLOW)",
+    ],
+  ])
+    assert.throws(
+      () => compile(block(body)),
+      (e) => e instanceof AslError && e.reason === reason,
+      body,
+    );
+  for (const body of [
+    "Method (N) { Stall (0xFF) Stall (Ones) }",
+    "Name (B, Buffer () {Ones, 1})",
+    "PowerResource (PR, Ones, Ones) {}",
+    "Name (R, ResourceTemplate () { Memory32Fixed (ReadOnly, Ones, Ones) })",
+  ])
+    compile(block(body));
+  assert.deepEqual(
+    compile(block("Name (B, Buffer () {Ones, 1})")),
+    compile(block("Name (B, Buffer () {0xFF, 1})")),
+  );
+});

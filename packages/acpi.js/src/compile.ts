@@ -482,7 +482,10 @@ class Compiler {
     limit?: [number, string],
   ): number {
     if (t === null) return fail(this.at, `${what} is needed`);
-    const v = this.constantOf(t);
+    // Ones is all ones of a ByteConst's, WordConst's or DWordConst's width.
+    const v = isId(t, "ones")
+      ? u64(max <= 0xff ? 0xff : max <= 0xffff ? 0xffff : 0xffffffff)
+      : this.constantOf(t);
     if (v === null) return fail(t.at, `${what} must be an integer`);
     // As iasl checks a ByteConst, WordConst or DWordConst (UtCheckIntegerRange).
     if (v.hi !== 0 || v.lo > max)
@@ -1936,6 +1939,11 @@ class Compiler {
    */
   private typecheck(t: Term, n: string): void {
     if (t.k !== "call") return;
+    // LNotEqual, LLessEqual and LGreaterEqual are LNot of LEqual, LGreater
+    // and LLess to iasl, which checks those, but not the names among their
+    // operands (copies, that it hasn't looked up).
+    const inverse = INVERSE_COMPARISONS[n];
+    if (inverse !== undefined) n = inverse;
     const k = KEYWORDS[n];
     if (k === undefined || k[2] === null) return;
     const a = t.args ?? [];
@@ -1955,6 +1963,13 @@ class Compiler {
       // A new name (a CreateField's) has no type yet.
       if (args[i] === 0x0e) continue;
       if (args[i] === 0x0f && isId(x, "zero")) continue;
+      if (
+        inverse !== undefined &&
+        x.k === "id" &&
+        !this.isConstantKeyword(x.name) &&
+        !isId(x, "debug")
+      )
+        continue;
       const actual = this.operandBtype(x);
       if (actual === null) continue;
       const required = argBtype(args[i]);
@@ -2300,6 +2315,9 @@ class Compiler {
   /** A folded term's value: an integer (truncated to the table's width) or a string; null if it's neither. */
   private valueOf(t: Term): Value | null {
     if (t.k === "str") return { k: "str", v: t.v };
+    // EISAID is an integer to iasl's folder.
+    if (t.k === "call" && lower(t.name) === "eisaid" && t.args?.length === 1)
+      return { k: "int", v: this.truncate(u64(eisaId(t.args[0]!))) };
     const v = this.constantOf(t);
     return v === null ? null : { k: "int", v: this.truncate(v) };
   }
@@ -2553,10 +2571,24 @@ class Compiler {
         return [0x5b, 0x26, ...this.superName(need(0))];
       case "sleep":
         return [0x5b, 0x22, ...this.termArg(need(0))];
-      case "stall":
+      case "stall": {
+        // iasl's range check: of an integer, folded, but not of Ones.
+        const x = this.foldTerm(need(0));
+        if (this.check && x.k === "int" && (x.v.hi !== 0 || x.v.lo > 0xff))
+          fail(t.at, "Time parameter too long (255 max)");
         return [0x5b, 0x21, ...this.termArg(need(0))];
-      case "load":
-        return [0x5b, 0x20, ...this.superName(need(0)), ...this.target(opt(1))];
+      }
+      case "load": {
+        // What it loads is a NameString to iasl's grammar.
+        const x = need(0);
+        if (
+          x.k !== "id" ||
+          /^(local[0-7]|arg[0-6]|debug)$/i.test(x.name) ||
+          this.isConstantKeyword(x.name)
+        )
+          fail(x.at, "Load's object is a name");
+        return [0x5b, 0x20, ...this.superName(x), ...this.target(opt(1))];
+      }
       case "unload":
         return [0x5b, 0x2a, ...this.superName(need(0))];
       case "loadtable": {
@@ -2953,6 +2985,12 @@ const SYNC_LEVEL: [number, string] = [
 ];
 
 /** Where iasl's type checks of a declaration's operands start (AnOperandTypecheckWalkEnd's special cases). */
+const INVERSE_COMPARISONS: Record<string, string> = {
+  lnotequal: "lequal",
+  llessequal: "lgreater",
+  lgreaterequal: "lless",
+};
+
 const TYPECHECK_FROM: Record<string, number> = {
   operationregion: 2,
   datatableregion: 1,
@@ -3220,8 +3258,8 @@ const FOLD_TYPED: Record<
   tobcd: {
     operands: 1,
     f: ([a], c, at) => {
-      if (a!.k !== "int") return null;
-      const digits = decimalOf(a!.v);
+      if (a!.k === "buf") return null;
+      const digits = decimalOf(a!.k === "int" ? a!.v : c.toInteger(a!.v, true));
       if (digits.length > c.integerBytes * 2)
         return c.foldError(at, "AE_AML_NUMERIC_OVERFLOW");
       let v = ZERO;
@@ -3232,8 +3270,8 @@ const FOLD_TYPED: Record<
   frombcd: {
     operands: 1,
     f: ([a], c, at) => {
-      if (a!.k !== "int") return null;
-      const digits = hexOf(a!.v);
+      if (a!.k === "buf") return null;
+      const digits = hexOf(a!.k === "int" ? a!.v : c.toInteger(a!.v, true));
       if (/[A-F]/.test(digits))
         return c.foldError(at, "AE_AML_NUMERIC_OVERFLOW");
       let v = ZERO;
@@ -3266,23 +3304,50 @@ const FOLD_TYPED: Record<
   tostring: {
     operands: 2,
     optional: 1,
+    // An integer's is its bytes' up to a NUL; a string length is hex.
     f: ([a, n], c) => {
-      if (a!.k !== "str" || (n !== null && n.k !== "int")) return null;
-      const all = n === null || eq(n.v, c.ones);
+      if (a!.k === "buf" || (n !== null && n.k === "buf")) return null;
+      let s = a!.v as number[];
+      if (a!.k === "int") {
+        s = intBytes(a!.v, c);
+        const nul = s.indexOf(0);
+        if (nul >= 0) s = s.slice(0, nul);
+      }
+      const length =
+        n === null ? c.ones : n.k === "int" ? n.v : c.toInteger(n.v, true);
       const k =
-        all || n.v.hi !== 0 ? a!.v.length : Math.min(n.v.lo, a!.v.length);
-      return { k: "str", v: a!.v.slice(0, k) };
+        eq(length, c.ones) || length.hi !== 0
+          ? s.length
+          : Math.min(length.lo, s.length);
+      return { k: "str", v: s.slice(0, k) };
     },
   },
   mid: {
     operands: 3,
-    f: ([a, i, n]) => {
-      if (a!.k !== "str" || i!.k !== "int" || n!.k !== "int") return null;
-      const from = i!.v.hi !== 0 ? a!.v.length : Math.min(i!.v.lo, a!.v.length);
-      const k = n!.v.hi !== 0 ? a!.v.length : n!.v.lo;
-      return { k: "str", v: a!.v.slice(from, from + k) };
+    // An integer's is its bytes', a buffer's isn't folded; the index and
+    // length are integers, a string's hex.
+    f: ([a, i, n], c) => {
+      if (a!.k === "buf" || i!.k === "buf" || n!.k === "buf") return null;
+      const num = (x: Value): U64 =>
+        x.k === "int" ? x.v : c.toInteger(x.v as number[], true);
+      const bytes = a!.k === "int" ? intBytes(a!.v, c) : a!.v;
+      const index = num(i!);
+      const length = num(n!);
+      const from =
+        index.hi !== 0 ? bytes.length : Math.min(index.lo, bytes.length);
+      const k = length.hi !== 0 ? bytes.length : length.lo;
+      return {
+        k: a!.k === "int" ? "buf" : "str",
+        v: bytes.slice(from, from + k),
+      };
     },
   },
+  lequal: compare((x) => x === 0),
+  lnotequal: compare((x) => x !== 0),
+  lgreater: compare((x) => x > 0),
+  lless: compare((x) => x < 0),
+  lgreaterequal: compare((x) => x >= 0),
+  llessequal: compare((x) => x <= 0),
   concatenate: {
     operands: 2,
     f: ([a, b], c) => {
@@ -3302,6 +3367,36 @@ const FOLD_TYPED: Record<
     },
   },
 };
+
+/**
+ * A comparison, as iasl folds it: never of a buffer; the second operand is
+ * converted to the first's type (an integer to a string of its hex digits),
+ * and strings are compared a byte at a time, the shorter first where one
+ * begins the other.
+ */
+function compare(test: (c: number) => boolean) {
+  return {
+    operands: 2,
+    f: ([a, b]: (Value | null)[], c: Compiler): Value | null => {
+      if (a!.k === "buf" || b!.k === "buf") return null;
+      let r: number;
+      if (a!.k === "int")
+        r = cmp(a!.v, b!.k === "int" ? b!.v : c.toInteger(b!.v, true));
+      else {
+        const x = a!.v;
+        const y =
+          b!.k === "str" ? b!.v : ascii(hexOf(b!.v, c.integerBytes * 2));
+        r = x.length - y.length;
+        for (let i = 0; i < x.length && i < y.length; i++)
+          if (x[i] !== y[i]) {
+            r = x[i] - y[i];
+            break;
+          }
+      }
+      return { k: "int", v: bool(test(r), c) };
+    },
+  };
+}
 
 /** ToPLD's fields: their dword, bit, width, and the words a string may be. */
 const PLD: Record<string, [number, number, number, string[]?]> = {
@@ -3405,32 +3500,6 @@ const FOLD: Record<
     operands: 2,
     targets: 0,
     f: ([a, b], c) => bool(!isZero(a) || !isZero(b), c),
-  },
-  lequal: {
-    operands: 2,
-    targets: 0,
-    f: ([a, b], c) => bool(cmp(a, b) === 0, c),
-  },
-  lnotequal: {
-    operands: 2,
-    targets: 0,
-    f: ([a, b], c) => bool(cmp(a, b) !== 0, c),
-  },
-  lgreater: {
-    operands: 2,
-    targets: 0,
-    f: ([a, b], c) => bool(cmp(a, b) > 0, c),
-  },
-  lless: { operands: 2, targets: 0, f: ([a, b], c) => bool(cmp(a, b) < 0, c) },
-  lgreaterequal: {
-    operands: 2,
-    targets: 0,
-    f: ([a, b], c) => bool(cmp(a, b) >= 0, c),
-  },
-  llessequal: {
-    operands: 2,
-    targets: 0,
-    f: ([a, b], c) => bool(cmp(a, b) <= 0, c),
   },
   findsetleftbit: {
     operands: 1,
