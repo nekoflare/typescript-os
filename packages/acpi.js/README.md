@@ -578,14 +578,14 @@ false` its `-on`. Externals go in
   character (3046), a method's call of itself (2098), `Timer` in a table
   of 32-bit integers (2132), a `Create*Field` past the end of a `Name`'s
   `Buffer` (3165) or of no width (3083), a reserved name's package, or
-  one of its subpackages, longer than it needs (2106), a `Processor`
-  (3168), a static `OperationRegion` in a method (3175), an `Acquire`'s
-  or a `Wait`'s result unused (3130), a `_REG` without a region (3079),
-  a statement after a `Return` (3134), an unknown reserved name (3133)
-  or the compiler's (2011), a reserved method's argument count (3101,
-  3102) or value it shouldn't return (3104), and a local outside a
-  method (2067), after which iasl's method analysis, and its warnings,
-  stop.
+  one of its subpackages, longer than it needs (2106), an empty
+  `ResourceTemplate` (3150), a `Processor` (3168), a static
+  `OperationRegion` in a method (3175), an `Acquire`'s or a `Wait`'s
+  result unused (3130), a `_REG` without a region (3079), a statement
+  after a `Return` (3134), an unknown reserved name (3133) or the
+  compiler's (2011), a reserved method's argument count (3101, 3102) or
+  value it shouldn't return (3104), and a local outside a method (2067),
+  after which iasl's method analysis, and its warnings, stop.
   Its preprocessor has iasl's directives (`#define`, with arguments
   too, `#undef`, `#if`, `#ifdef`, `#ifndef`, `#elif`, `#else`, `#endif`,
   `#include`, `#includebuffer`, `#line`, `#error`; `#warning` and

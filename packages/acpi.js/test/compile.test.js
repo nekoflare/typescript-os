@@ -1680,3 +1680,19 @@ Device (D) {
     "6 2106 Invalid package length for reserved name (_PSD: length is 6, only 5 required)",
   ]);
 });
+
+test("compile warns of empty resource templates, where they end", () => {
+  const out = [];
+  compile(
+    `DefinitionBlock ("", "SSDT", 2, "O", "T", 1) {
+Name (R1, ResourceTemplate () {})
+Name (R2, ResourceTemplate () {
+})
+}`,
+    { warn: (w) => out.push(`${w.line} ${w.id} ${w.reason}`) },
+  );
+  assert.deepEqual(out, [
+    "2 3150 Empty Resource Template (END_TAG only)",
+    "4 3150 Empty Resource Template (END_TAG only)",
+  ]);
+});

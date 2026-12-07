@@ -3623,6 +3623,13 @@ class Compiler {
   }
 
   private resourceTemplate(t: Extract<Term, { k: "call" }>): Bytes {
+    // iasl's warning (RsDoResourceTemplate), where the empty list ends.
+    if ((t.body ?? []).every((x) => x === null))
+      this.warning(
+        t.end ?? t.at,
+        3150,
+        "Empty Resource Template (END_TAG only)",
+      );
     const bytes: Bytes = [];
     const ctx = this.resourceContext();
     // StartDependentFn and EndDependentFn as iasl pairs them
