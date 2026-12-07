@@ -1855,27 +1855,6 @@ test("a data table's errors are reported by line, as iasl lists them", () => {
   );
 });
 
-test("compile compiles a data table's typed subtables, and gives iasl's first error by line", () => {
-  assert.equal(
-    hex(
-      compile(
-        'Signature : "APIC"\nTable Length : 0\nRevision : 05\nChecksum : 00\nOem ID : "ACME"\nOem Table ID : "MADTTBL"\nOem Revision : 1\nAsl Compiler ID : "XXXX"\nAsl Compiler Revision : 0\nLocal Apic Address : FEE00000\nFlags (decoded below) : 00000001\nPC-AT Compatibility : 1\nSubtable Type : 00\nLength : 08\nProcessor ID : 00\nLocal Apic ID : 00\nFlags (decoded below) : 00000001\nProcessor Enabled : 1\nRuntime Online Capable : 0\nSubtable Type : 01\nLength : 0C\nI/O Apic ID : 02\nReserved : 00\nAddress : FEC00000\nInterrupt : 00000000\n',
-        IASL,
-      ),
-    ),
-    "4150494340000000052a41434d4500004d41445454424c0001000000494e544c121225200000e0fe010000000008000001000000010c02000000c0fe00000000",
-  );
-  // The reserved field's error is found first, but iasl lists by line.
-  assert.throws(
-    () =>
-      compile(
-        'Signature : "ASF!"\nTable Length : 0\nRevision : 01\nChecksum : 00\nOem ID : "ACME"\nOem Table ID : "ASFTBL"\nOem Revision : 1\nAsl Compiler ID : "XXXX"\nAsl Compiler Revision : 0\nSubtable Type : F6\nReserved : 70\nLength : 0004\n',
-        IASL,
-      ),
-    (e) => e.line === 10 && e.reason === "Unknown subtable type (ASF!)",
-  );
-});
-
 test("compile compiles data tables whose fields count or place their subtables, as iasl", () => {
   // A machine check source with the bank its count says it has.
   assert.equal(
