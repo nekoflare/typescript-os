@@ -8,17 +8,19 @@ import { U64 } from "./u64.js";
 /** Where something is in the source: its line and column, from 1. */
 export type Pos = { line: number; column: number };
 
-/** An error in ASL: what's wrong, and where. */
 /** The deepest terms may nest (iasl has its parser's stack; real tables nest a few dozen deep). */
 const MAX_DEPTH = 1000;
 
+/** An error in ASL: what's wrong, and where (`file` is null in the source compile() was given). */
 export class AslError extends Error {
   constructor(
-    message: string,
+    /** What's wrong, without where. */
+    readonly reason: string,
     readonly line: number,
     readonly column: number,
+    readonly file: string | null = null,
   ) {
-    super(`${line}:${column}: ${message}`);
+    super(`${file === null ? "" : file + ":"}${line}:${column}: ${reason}`);
     this.name = "AslError";
   }
 }

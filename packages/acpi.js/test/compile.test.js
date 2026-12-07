@@ -225,3 +225,106 @@ test("Printf and Fprintf are a Store of Concatenates, as iasl makes them", () =>
     AslError,
   );
 });
+
+test("the preprocessor: #define, #if, #ifdef, #undef, #include, #includebuffer and Include, as iasl does them", () => {
+  const files = {
+    ...{
+      "inc.asl": "#define INCD 7\nName (I0, INCD)\n",
+      "inc2.asl": 'Name (I1, 3)\nInclude ("inc3.asl")\n',
+      "inc3.asl": "Name (I3, 4)\n",
+    },
+    "blob.bin": new Uint8Array([1, 2, 0xff, 0, 0x61, 0x62]),
+  };
+  const include = (path, from) => files[path] ?? null;
+  // iasl's bytes.
+  assert.equal(
+    hex(
+      compile(
+        '// A comment with X in it\n#define X 5\n#define Y 0x10\n#define Z X\n#define EMPTY\n/* #define NOT 1\n*/\nDefinitionBlock ("", "SSDT", 2, "O", "T", 1)\n{\n    Name (A, X)\n    Name (B, "X")\n    Name (D, Y)\n    Name (E, Package () {X,Y})\n#if X > 3 && Y\n    Name (F, 1)\n#else\n    Name (F, 3)\n#endif\n#if UNDEF\n    Name (G, 1)\n#endif\n#ifdef EMPTY\n  #ifndef NOT\n    Name (H, 1)\n  #endif\n  #if 0\n    Name (H2, 1)\n  #else\n    Name (H3, 1)\n  #endif\n#endif\n#undef X\n#ifdef X\n    Name (UU, 1)\n#endif\n#include "inc.asl"\n    Include ("inc2.asl")\n#includebuffer "blob.bin" BLB0\n    Name (J, INCD)\n    Method (M) { Local0 = Y + (Y << 2) }\n}\n',
+        { include },
+      ).subarray(36),
+    ),
+    "08415f5f5f0a0508425f5f5f0d580008445f5f5f0a1008455f5f5f1206020a050a1008465f5f5f0108485f5f5f010848335f5f010849305f5f0a070849315f5f0a030849335f5f0a0408424c423011090a060102ff006162084a5f5f5f0a07140a4d5f5f5f00700a5060",
+  );
+});
+
+test("the preprocessor is C's where iasl's isn't: macros expand again, not in strings, and #elif", () => {
+  const names = (source, options) =>
+    disassemble(
+      compile(
+        `DefinitionBlock ("", "SSDT", 2, "O", "T", 1)\n{\n${source}\n}`,
+        options,
+      ),
+    )
+      .split("\n")
+      .filter((l) => /Name/.test(l))
+      .map((l) => l.trim())
+      .join(" | ");
+  assert.equal(
+    names('#define X 5\n#define Z X\nName (A, Z)\nName (B, "a X b")'),
+    'Name (A___, 0x05) | Name (B___, "a X b")',
+  );
+  assert.equal(
+    names(
+      "#if 0\nName (A, 1)\n#elif 1\nName (A, 2)\n#else\nName (A, 3)\n#endif",
+    ),
+    "Name (A___, 0x02)",
+  );
+  assert.equal(
+    names(
+      "#if defined(D) && D * 2 == 0x0C && !defined X\nName (A, 1)\n#endif",
+      { defines: { D: "6" } },
+    ),
+    "Name (A___, One)",
+  );
+  assert.equal(
+    names("#define ADD(a, b) Add (a, b)\nName (A, ADD (1, ADD (2, 3)))"),
+    "Name (A___, 0x06)",
+  );
+  assert.equal(
+    names("#define R R + 1\n#define S T\n#define T S\nName (A, S)"),
+    "Name (A___, S___)",
+  );
+});
+
+test("the preprocessor's errors say which file, and where", () => {
+  const files = {
+    "a.asl": "Name (Q, 1)\nName (\n",
+    "self.asl": '#include "self.asl"\n',
+  };
+  const error = (source) => {
+    try {
+      compile(`DefinitionBlock ("", "SSDT", 2, "O", "T", 1)\n{\n${source}\n}`, {
+        include: (p) => files[p] ?? null,
+      });
+    } catch (e) {
+      assert.ok(e instanceof AslError, String(e));
+      return e.message;
+    }
+    assert.fail("it compiled");
+  };
+  assert.equal(
+    error('Name (A, 1)\n#include "nope.asl"'),
+    "4:1: nope.asl can't be found",
+  );
+  assert.equal(
+    error('#include "self.asl"'),
+    "self.asl:1:1: includes nested too deeply",
+  );
+  assert.equal(error("#if 1 / 0\n#endif"), "3:1: a division by zero in #if");
+  assert.equal(error("#ifdef A"), "3:1: #if without #endif");
+  assert.equal(error("#error stop"), "3:1: #error stop");
+  assert.equal(
+    error("#line 100\nName (A, ))"),
+    '100:11: ")" isn\'t where a term can be',
+  );
+  assert.equal(
+    error("#define F(a, b) a\nName (A, F (1))"),
+    "4:10: F takes 2 arguments, not 1",
+  );
+  assert.equal(error('Include ("x")'), "3:1: x can't be found");
+  assert.throws(
+    () => compile('#include "a"\n'),
+    /compile\(\) was given no include\(\)/,
+  );
+});

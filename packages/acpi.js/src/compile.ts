@@ -15,6 +15,12 @@
 // not everything iasl refuses is refused.
 import { AslError, Parser, type Pos, type Term, fail } from "./aslparse.js";
 import {
+  type IncludeReader,
+  type Origin,
+  needsPreprocessing,
+  preprocess,
+} from "./aslpre.js";
+import {
   descriptorName,
   descriptorTags,
   resourceDescriptor,
@@ -52,6 +58,15 @@ export type CompileOptions = {
   creatorId?: string;
   /** The table's compiler revision. Default 1. */
   creatorRevision?: number;
+  /**
+   * Reads what #include, #includebuffer and Include name: their path as
+   * written, and the file that names it (null for the source itself). A
+   * string is the file's text; null, that there's none. Without it,
+   * including is an error.
+   */
+  include?: IncludeReader;
+  /** Names #defined before the source starts, as iasl's -D defines them. */
+  defines?: Record<string, string>;
 };
 
 type Bytes = number[];
@@ -1992,12 +2007,25 @@ export function compile(
   source: string,
   options: CompileOptions = {},
 ): Uint8Array {
-  const terms = new Parser(source).file();
-  if (terms.length !== 1) {
-    return fail(
-      terms[1]?.at ?? { line: 1, column: 1 },
-      "one DefinitionBlock expected",
-    );
+  let origins: Origin[] | null = null;
+  if (needsPreprocessing(source, options)) {
+    const out = preprocess(source, options);
+    source = out.text;
+    origins = out.origins;
   }
-  return new Compiler(options).definitionBlock(terms[0], options);
+  try {
+    const terms = new Parser(source).file();
+    if (terms.length !== 1) {
+      return fail(
+        terms[1]?.at ?? { line: 1, column: 1 },
+        "one DefinitionBlock expected",
+      );
+    }
+    return new Compiler(options).definitionBlock(terms[0], options);
+  } catch (e) {
+    // Where the error is in what was preprocessed: the line it came from.
+    const at = origins?.[(e as AslError).line - 1];
+    if (!(e instanceof AslError) || at === undefined) throw e;
+    throw new AslError(e.reason, at.line, e.column, at.file);
+  }
 }

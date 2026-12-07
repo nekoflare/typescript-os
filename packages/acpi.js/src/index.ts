@@ -527,3 +527,4 @@ export type {
 } from "./resources.js";
 export { U64, num as u64ToNumber, u64 } from "./u64.js";
 export { AslError, compile, type CompileOptions } from "./compile.js";
+export type { IncludeReader } from "./aslpre.js";

@@ -471,7 +471,7 @@ node)`: Intel's DPTF tables (`_TRT`: which devices heat which zones;
   its name, 2 are corrupt, and iasl won't compile 28: terms firmware has
   where ASL can't put them (a Package or a constant alone, padding), a
   name that's a keyword of iasl's.
-- `compile(source, { optimize?, creatorId?, creatorRevision? })`: ASL
+- `compile(source, { optimize?, creatorId?, creatorRevision?, include?, defines? })`: ASL
   (1.0's and 2.0's: `Local0 = Arg0 + 1`, `x[i]`, `+=`, ...) to a
   definition block's bytes, as iasl compiles it. `optimize` (true unless
   set) is iasl's default but `-on`: integers as `Zero`, `One` and
@@ -488,7 +488,18 @@ node)`: Intel's DPTF tables (`_TRT`: which devices heat which zones;
   An error is an `AslError`, with the `line` and `column` it was at.
   What iasl checks besides the syntax (locals used before they're set,
   operands' types, names that aren't there, which are an External's)
-  isn't, nor is there a preprocessor (`#define`, `#include`, `Include`). Of every 33rd machine of the corpus from the 5th and the
+  isn't.
+  Its preprocessor has iasl's directives (`#define`, with arguments
+  too, `#undef`, `#if`, `#ifdef`, `#ifndef`, `#elif`, `#else`, `#endif`,
+  `#include`, `#includebuffer`, `#line`, `#error`; `#warning` and
+  `#pragma` are ignored) and ASL's `Include`, whose file isn't
+  preprocessed, as iasl has it. `include(path, from)` reads what they
+  name (a string, bytes, or null if there's none), and `defines` are
+  defined first, as iasl's `-D`. Where iasl's preprocessor and C's
+  differ, it's C's: a macro is expanded again in what it expands to,
+  not in strings (iasl replaces a name in a string between spaces), and
+  `#elif` is taken only if nothing before it was. An error in an included
+  file has its name in `file`. Of every 33rd machine of the corpus from the 5th and the
   17th, 20 each (554 tables), iasl -d's ASL compiles to iasl's bytes
   past the Externals for each of the 453 iasl compiles without errors.
 - `walk(node, visit)`: visits a node and everything under it, parents
