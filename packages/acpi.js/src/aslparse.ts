@@ -449,10 +449,19 @@ class Lexer {
   }
 }
 
+/** The line a term in a list (a statement) ends on: its last token's. */
+export const lastLines = new WeakMap<Term, number>();
+/** The line a call's list opens on: its brace's. */
+export const braceLines = new WeakMap<Term, number>();
+
 /** Parses ASL into its terms (a file's DefinitionBlocks, usually). */
 export class Parser {
   private readonly lexer: Lexer;
   private tok: Token;
+  /** The line of the last token taken. */
+  private lastLine = 1;
+  /** The line of the last list's opening brace. */
+  private listStart = 1;
 
   constructor(
     source: string,
@@ -465,6 +474,7 @@ export class Parser {
 
   private take(): Token {
     const t = this.tok;
+    this.lastLine = t.at.line;
     this.tok = this.lexer.next();
     return t;
   }
@@ -486,7 +496,9 @@ export class Parser {
         this.take();
         continue;
       }
-      out.push(this.expr(0));
+      const t = this.expr(0);
+      lastLines.set(t, this.lastLine);
+      out.push(t);
     }
     return out;
   }
@@ -500,6 +512,7 @@ export class Parser {
   private listEnd: Pos = { line: 1, column: 1 };
 
   private list(): (Term | null)[] {
+    const brace = this.tok.at.line;
     this.expect("{");
     const out: (Term | null)[] = [];
     let afterComma = true;
@@ -511,10 +524,13 @@ export class Parser {
         afterComma = true;
         continue;
       }
-      out.push(this.expr(0));
+      const t = this.expr(0);
+      lastLines.set(t, this.lastLine);
+      out.push(t);
       afterComma = false;
     }
     this.listEnd = this.tok.at;
+    this.listStart = brace;
     this.take();
     return out;
   }
@@ -670,7 +686,16 @@ export class Parser {
       if (args === null && body === null)
         return { k: "id", name: t.v, at: t.at };
       if (body === null) return { k: "call", name: t.v, args, body, at: t.at };
-      return { k: "call", name: t.v, args, body, at: t.at, end: this.listEnd };
+      const call: Term = {
+        k: "call",
+        name: t.v,
+        args,
+        body,
+        at: t.at,
+        end: this.listEnd,
+      };
+      braceLines.set(call, this.listStart);
+      return call;
     }
     if (t.t === "error") {
       this.take();

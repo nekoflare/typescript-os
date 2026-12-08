@@ -31,9 +31,12 @@ import {
   Parser,
   type Pos,
   type Term,
+  braceLines,
   byLine,
   fail,
+  lastLines,
 } from "./aslparse.js";
+import type { AslSpan } from "./asl.js";
 import { compileDataTable } from "./dttables.js";
 import { parseSyntax } from "./aslsyntax.js";
 import {
@@ -314,6 +317,37 @@ function append(out: number[], more: ArrayLike<number>): void {
   for (let i = 0; i < more.length; i++) out.push(more[i]);
 }
 
+/** Where `part` is last in `b`, starting at `from` or before; -1 if it isn't. */
+function lastIndexIn(b: Bytes, part: Bytes, from: number): number {
+  outer: for (let o = Math.min(from, b.length - part.length); o >= 0; o--) {
+    for (let i = 0; i < part.length; i++)
+      if (b[o + i] !== part[i]) continue outer;
+    return o;
+  }
+  return -1;
+}
+
+/** Where what a PkgLength at `at` measures ends. */
+function pkgEndAt(b: Bytes, at: number): number {
+  const lead = b[at];
+  const n = lead >> 6;
+  let v = n === 0 ? lead & 0x3f : lead & 0x0f;
+  for (let i = 1; i <= n; i++) v += b[at + i] * 2 ** (4 + 8 * (i - 1));
+  return at + v;
+}
+
+/** The line a statement starts on: an operator's left side's, if it has one. */
+function firstLine(t: Term): number {
+  if (t.k === "op" || t.k === "index")
+    return Math.min(t.at.line, firstLine(t.a));
+  return t.at.line;
+}
+
+/** The line after a statement's last, as the parser saw it. */
+function afterLast(t: Term): number {
+  return Math.max(lastLines.get(t) ?? t.at.line, firstLine(t));
+}
+
 /** The bytes of a PkgLength of `value`, its own bytes not counted, in `n` bytes. */
 function lengthBytes(value: number, n: number): Bytes {
   if (n === 1) return [value];
@@ -501,6 +535,13 @@ type MethodState = {
 type Role = "read" | "target" | "objecttype";
 
 class Compiler {
+  /**
+   * The term lists compiled for the statement being compiled, with their
+   * statements' spans (relative to the list's bytes), when they're kept.
+   */
+  private nested: { bytes: Bytes; spans: AslSpan[] }[] | null = null;
+  /** The table's spans, with the source's lines (as preprocessed), if they're wanted. */
+  spans: AslSpan[] | null = null;
   private readonly optimize: boolean;
   /** Whether iasl's checks of names, arguments and locals are made (not with `force`). */
   private readonly check: boolean;
@@ -1665,7 +1706,11 @@ class Compiler {
     this.declare(t);
     this.declaring = false;
     this.scope = [];
+    const mapping = this.spans !== null;
+    if (mapping) this.nested = [];
     const body = this.terms(t.body);
+    const top = mapping ? this.nested![0] : null;
+    this.nested = null;
     const ext = this.externalBlock();
     // Switches' temporaries outside methods: first, after the Externals.
     const temps: Bytes = [];
@@ -1686,6 +1731,17 @@ class Compiler {
     let sum = 0;
     for (const b of out) sum = (sum + b) & 0xff;
     out[9] = (0x100 - sum) & 0xff;
+    if (top !== null) {
+      const at = 36 + ext.length + temps.length;
+      this.spans!.push({
+        start: 0,
+        end: 36,
+        first: t.at.line - 1,
+        last: braceLines.get(t) ?? t.at.line,
+      });
+      for (const x of top.spans)
+        this.spans!.push({ ...x, start: at + x.start, end: at + x.end });
+    }
     return out;
   }
 
@@ -1715,6 +1771,8 @@ class Compiler {
    */
   terms(list: (Term | null)[], unused = true): Bytes {
     const out: Bytes = [];
+    const outer = this.nested;
+    const spans: AslSpan[] | null = outer === null ? null : [];
     for (let i = 0; i < list.length; i++) {
       const t = list[i];
       if (t === null) return fail(this.at, "a comma where a term was expected");
@@ -1737,10 +1795,10 @@ class Compiler {
           } else break;
           j++;
         }
-        append(
-          out,
-          this.recover(() => this.ifChain(chain, 0), []),
-        );
+        if (spans !== null) this.nested = [];
+        const b = this.recover(() => this.ifChain(chain, 0), []);
+        if (spans !== null) this.mapStatement(spans, out.length, b, chain);
+        append(out, b);
         i = j - 1;
         continue;
       }
@@ -1749,15 +1807,72 @@ class Compiler {
           t.at,
           `${t.k === "call" || t.k === "id" ? t.name : ""} without an If`,
         );
-      append(
-        out,
-        this.recover(() => {
-          if (this.check) this.checkStatement(t, unused);
-          return this.statement(t);
-        }, []),
-      );
+      if (spans !== null) this.nested = [];
+      const b = this.recover(() => {
+        if (this.check) this.checkStatement(t, unused);
+        return this.statement(t);
+      }, []);
+      if (spans !== null) this.mapStatement(spans, out.length, b, [t]);
+      append(out, b);
     }
+    this.nested = outer;
+    if (outer !== null) outer.push({ bytes: out, spans: spans! });
     return out;
+  }
+
+  /**
+   * The spans of a statement (an If's chain is its If, ElseIfs and Else)
+   * whose bytes `b` are at `at` in its list's, and of the statements of
+   * the lists compiled for it, found in its bytes.
+   */
+  private mapStatement(
+    spans: AslSpan[],
+    at: number,
+    b: Bytes,
+    chain: Term[],
+  ): void {
+    const inner = this.nested!;
+    // Lists are in a statement's bytes in the order they were compiled,
+    // last at the end, mostly.
+    let limit = b.length;
+    for (let g = inner.length - 1; g >= 0; g--) {
+      const { bytes, spans: s } = inner[g];
+      if (bytes.length === 0) continue;
+      let o = lastIndexIn(b, bytes, limit - bytes.length);
+      if (o < 0) o = lastIndexIn(b, bytes, b.length);
+      if (o < 0) continue;
+      limit = o;
+      for (const x of s)
+        spans.push({ ...x, start: at + o + x.start, end: at + o + x.end });
+    }
+    const last = afterLast(chain[chain.length - 1]);
+    if (chain.length === 1 || b.length === 0) {
+      spans.push({
+        start: at,
+        end: at + b.length,
+        first: firstLine(chain[0]) - 1,
+        last,
+      });
+      return;
+    }
+    // If's bytes, then an Else's: the Else, or an Else of an If (an ElseIf).
+    let pc = 0;
+    for (let i = 0; i < chain.length && pc < b.length; i++) {
+      const first = firstLine(chain[i]) - 1;
+      const elseIf =
+        i > 0 &&
+        b[pc] === 0xa1 &&
+        lower((chain[i] as { name: string }).name) === "elseif";
+      const end = pkgEndAt(b, pc + 1);
+      spans.push({
+        start: at + pc,
+        end: at + end,
+        first,
+        last: i === 0 || !elseIf ? afterLast(chain[i]) : last,
+      });
+      pc = elseIf ? pc + 1 + (b[pc + 1] >> 6) + 1 : end;
+      if (elseIf) pc = pkgEndAt(b, pc + 1);
+    }
   }
 
   /**
@@ -5312,6 +5427,34 @@ export function compile(
   source: string,
   options: CompileOptions = {},
 ): Uint8Array {
+  return run(source, options, null);
+}
+
+/**
+ * The table compile() gives, and which of its bytes each statement of the
+ * source is: an AslSpan for each, with the source's lines, a block's (a
+ * Device's, a Method's) from its first line to its closing brace and
+ * containing its statements'; an If, each ElseIf and the Else each have
+ * one, an ElseIf's containing what follows it. The header (bytes 0 to 36)
+ * is the DefinitionBlock's lines to its brace. What the compiler adds of
+ * its own (the If (Zero) of Externals, Switches' temporaries) and a
+ * Switch's Cases have none of their own, nor have statements in included
+ * files, and a data table has none at all.
+ */
+export function compileMapped(
+  source: string,
+  options: CompileOptions = {},
+): { table: Uint8Array; spans: AslSpan[] } {
+  const spans: AslSpan[] = [];
+  const table = run(source, options, spans);
+  return { table, spans };
+}
+
+function run(
+  source: string,
+  options: CompileOptions,
+  spans: AslSpan[] | null,
+): Uint8Array {
   let origins: Origin[] | null = null;
   let compiler: Compiler | null = null;
   // iasl's error once its parser has found syntax errors: it has no line.
@@ -5353,10 +5496,25 @@ export function compile(
         "one DefinitionBlock expected",
       );
     }
+    if (spans !== null) compiler.spans = [];
     const aml = compiler.definitionBlock(terms[0], options);
     compiler.unreferencedRemarks();
     const errors = compiler.sortedErrors();
     if (errors.length > 0) throw errors[0];
+    if (spans !== null) {
+      // The source's lines, where it was preprocessed.
+      const line = (n: number): number | null => {
+        if (origins === null) return n;
+        const at = origins[n - 1];
+        return at === undefined || at.file !== null ? null : at.line;
+      };
+      for (const x of compiler.spans!) {
+        const first = line(x.first + 1);
+        const last = line(Math.max(x.last, x.first + 1));
+        if (first === null || last === null) continue;
+        spans.push({ ...x, first: first - 1, last: Math.max(last, first) });
+      }
+    }
     return aml;
   } catch (e) {
     if (!(e instanceof AslError)) throw e;

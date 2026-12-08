@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.2
+
+### Added
+
+- `disassembleMapped` and `compileMapped`: the text or the table, as
+  `disassemble` and `compile` give it, and which of the table's bytes
+  each statement is (`AslSpan`: bytes, and the lines of the text or of
+  the source), blocks containing their statements'.
+
 ## 0.3.1
 
 ### Fixed

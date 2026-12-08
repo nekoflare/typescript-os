@@ -476,6 +476,23 @@ node)`: Intel's DPTF tables (`_TRT`: which devices heat which zones;
   its name, 2 are corrupt, and iasl won't compile 28: terms firmware has
   where ASL can't put them (a Package or a constant alone, padding), a
   name that's a keyword of iasl's.
+- `disassembleMapped(table, { aml? })`: `disassemble`'s text, the same,
+  and `spans`, which of the table's bytes each statement is: an
+  `AslSpan` (`{ start, end, first, last }`, bytes from the table's
+  first and lines of the text from 0, each up to the second) for each
+  statement, a block's (a `Device`'s, a `Method`'s, an `If`'s) from its
+  first line to its closing brace and containing its statements', and
+  the header's (bytes 0 to 36, the `DefinitionBlock` and its brace).
+  What couldn't be parsed is the span of the comments it's written in.
+  The outermost spans are the table's bytes after the header, each
+  once; a line's statement is the smallest span that has it.
+- `compileMapped(source, options?)`: `compile`'s table, the same, and
+  `spans`, as `disassembleMapped` gives them, with the source's lines:
+  an `If`, each `ElseIf` and the `Else` each have one (an `ElseIf` is
+  an `Else` of an `If`, and its span has what follows it). What the
+  compiler adds of its own (the `If (Zero)` of Externals, a `Switch`'s
+  temporaries), a `Switch`'s `Case`s and what's in an included file
+  have none, nor has a data table.
 - `compile(source, { optimize?, optimizeNames?, force?, warn?, creatorId?, creatorRevision?, include?, defines? })`: ASL
   (1.0's and 2.0's: `Local0 = Arg0 + 1`, `x[i]`, `+=`, ...) to a
   definition block's bytes, as iasl compiles it. `optimize` (true unless

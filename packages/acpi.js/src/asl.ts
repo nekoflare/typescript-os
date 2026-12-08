@@ -25,6 +25,20 @@ export type DisassembleOptions = {
   aml?: Interpreter;
 };
 
+/**
+ * Which bytes of a table a statement of its ASL is: one for each
+ * statement, a block's containing its statements', and one for the
+ * header (the DefinitionBlock).
+ */
+export type AslSpan = {
+  /** The bytes, from `start` up to `end`, from the table's first byte (header included). */
+  start: number;
+  end: number;
+  /** The lines, from `first` up to `last`, counted from 0. */
+  first: number;
+  last: number;
+};
+
 class DisasmError extends Error {}
 
 const NAME_LEAD = /[A-Z_]/;
@@ -157,6 +171,8 @@ class Disassembler {
   /** The scope being disassembled, as absolute segments. */
   private scope: string[] = [];
   private readonly out: string[] = [];
+  /** Statements' spans, with `first` and `last` indices into `out`, if they're kept. */
+  readonly spans: AslSpan[] | null;
   /** Methods by absolute path ("\\_SB_.PCI0._DSM"): their argument counts. */
   readonly methods = new Map<string, number>([
     // What the interpreter has predefined, as every table may use it.
@@ -188,8 +204,47 @@ class Disassembler {
     /** Skip methods' bodies (the first pass, which only finds methods). */
     private readonly declarationsOnly: boolean,
     known: Map<string, number> | null,
+    map = false,
   ) {
     if (known !== null) for (const [k, v] of known) this.methods.set(k, v);
+    this.spans = map && !declarationsOnly ? [] : null;
+  }
+
+  /** Where the output is: lines and spans. */
+  private mark(): { lines: number; spans: number } {
+    return { lines: this.out.length, spans: this.spans?.length ?? 0 };
+  }
+
+  /** The output as it was at `m`: what was parsed since goes, spans too. */
+  private cut(m: { lines: number; spans: number }): void {
+    this.out.length = m.lines;
+    if (this.spans !== null) this.spans.length = m.spans;
+  }
+
+  /** The spans with lines for `first` and `last`: an entry of `out` may be several. */
+  lineSpans(): AslSpan[] {
+    const at = [0];
+    for (const l of this.out) {
+      let n = 1;
+      for (let i = l.indexOf("\n"); i >= 0; i = l.indexOf("\n", i + 1)) n++;
+      at.push(at[at.length - 1] + n);
+    }
+    return (this.spans ?? []).map((s) => ({
+      start: s.start,
+      end: s.end,
+      first: at[s.first],
+      last: at[s.last],
+    }));
+  }
+
+  /** The header's span: the bytes before `pc`, the lines so far. */
+  headerSpan(): void {
+    this.spans?.push({
+      start: 0,
+      end: this.pc,
+      first: 0,
+      last: this.out.length,
+    });
   }
 
   text(): string {
@@ -654,7 +709,7 @@ class Disassembler {
   /** The statement at `start`, parsed with `trying`'s counts: what failed, and whether what follows does nothing alone. */
   private attempt(
     start: number,
-    lines: number,
+    lines: { lines: number; spans: number },
     end: number,
     indent: number,
     trying: Map<number, number>,
@@ -664,7 +719,7 @@ class Disassembler {
     unknowns: { at: number; name: string }[];
   } {
     this.pc = start;
-    this.out.length = lines;
+    this.cut(lines);
     this.trying = trying;
     this.unknowns = [];
     this.endedBlock = false;
@@ -694,7 +749,7 @@ class Disassembler {
     };
     while (this.pc < end) {
       const start = this.pc;
-      const lines = this.out.length;
+      const lines = this.mark();
       let r = this.attempt(start, lines, end, indent, new Map());
       // A call of a name found nowhere took too few arguments if the
       // statement didn't parse, or what follows it does nothing alone (an
@@ -751,7 +806,7 @@ class Disassembler {
       if (r.failure !== null) {
         this.failures++;
         this.pc = start;
-        this.out.length = lines;
+        this.cut(lines);
         this.line(
           indent,
           `/* ${r.failure.message}: ${end - start} bytes skipped */`,
@@ -761,6 +816,12 @@ class Disassembler {
         this.line(indent, `/* ${bytes.join(" ")} */`);
         this.pc = end;
       }
+      this.spans?.push({
+        start,
+        end: this.pc,
+        first: lines.lines,
+        last: this.out.length,
+      });
     }
     this.trying = outer.trying;
     this.unknowns = outer.unknowns;
@@ -904,9 +965,9 @@ class Disassembler {
           // puts them there again when it compiles them: they're written
           // alone, if that's all it has.
           const pc = this.pc;
-          const lines = this.out.length;
+          const lines = this.mark();
           this.statements(end, indent);
-          const added = this.out.slice(lines);
+          const added = this.out.slice(lines.lines);
           if (
             added.length > 0 &&
             added.every((l) => l.trimStart().startsWith("External ("))
@@ -914,7 +975,7 @@ class Disassembler {
             return;
           }
           this.pc = pc;
-          this.out.length = lines;
+          this.cut(lines);
         }
         return this.block(`If (${pred})`, end, indent, null);
       }
@@ -1135,6 +1196,31 @@ export function disassemble(
   table: Uint8Array,
   options: DisassembleOptions = {},
 ): string {
+  return run(table, options, false).text();
+}
+
+/**
+ * The table's ASL as disassemble() gives it, and which of its bytes each
+ * statement is: an AslSpan for each, a block's (a Device's, a Method's)
+ * from its first line to its closing brace, and the header's (bytes 0 to
+ * 36) the DefinitionBlock's line and its brace. A statement that couldn't
+ * be parsed is the comments its bytes are skipped in. The outermost spans
+ * are the table's bytes, each once, in order; they're given as statements
+ * end, a block's after its statements'.
+ */
+export function disassembleMapped(
+  table: Uint8Array,
+  options: DisassembleOptions = {},
+): { text: string; spans: AslSpan[] } {
+  const d = run(table, options, true);
+  return { text: d.text(), spans: d.lineSpans() };
+}
+
+function run(
+  table: Uint8Array,
+  options: DisassembleOptions,
+  map: boolean,
+): Disassembler {
   if (table.length < 36) throw new RangeError("a table is 36 bytes at least");
   const length = Math.min(
     table.length,
@@ -1146,7 +1232,7 @@ export function disassemble(
   const first = new Disassembler(body, options.aml, true, null);
   first.skipHeader();
   first.statements(length, 1);
-  const d = new Disassembler(body, options.aml, false, first.methods);
+  const d = new Disassembler(body, options.aml, false, first.methods, map);
   d.skipHeader();
   const oemRevision =
     (table[24] | (table[25] << 8) | (table[26] << 16) | (table[27] << 24)) >>>
@@ -1155,7 +1241,8 @@ export function disassemble(
     `DefinitionBlock ("", ${headerText(table, 0, 4)}, ${table[8]}, ${headerText(table, 10, 6)}, ${headerText(table, 16, 8)}, ${hex(oemRevision, 8)})`,
   );
   d.raw("{");
+  d.headerSpan();
   d.statements(length, 1);
   d.raw("}");
-  return d.text();
+  return d;
 }
