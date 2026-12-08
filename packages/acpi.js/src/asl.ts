@@ -39,6 +39,25 @@ export type AslSpan = {
   last: number;
 };
 
+/**
+ * Which bytes of a table a term of its ASL is (an operand, a name, a
+ * constant, an operator with its operands): its bytes, and its text,
+ * from column `column` of line `first` up to column `endColumn` of line
+ * `last - 1` (columns counted from 0).
+ */
+export type AslTermSpan = AslSpan & { column: number; endColumn: number };
+
+/** A term parsed: its bytes, its text, and the terms in it. */
+type TermRec = { start: number; end: number; text: string; kids: TermRec[] };
+
+/** A span, while the output is entries: `first` and `last` are entries' indices, and for a term the lines in them. */
+type EntrySpan = AslSpan & {
+  sub?: number;
+  subEnd?: number;
+  column?: number;
+  endColumn?: number;
+};
+
 class DisasmError extends Error {}
 
 const NAME_LEAD = /[A-Z_]/;
@@ -166,13 +185,19 @@ function stringLiteral(bytes: Uint8Array): string {
   return s + '"';
 }
 
+type Mark = { lines: number; spans: number; terms: number };
+
 class Disassembler {
   private pc = 0;
   /** The scope being disassembled, as absolute segments. */
   private scope: string[] = [];
   private readonly out: string[] = [];
   /** Statements' spans, with `first` and `last` indices into `out`, if they're kept. */
-  readonly spans: AslSpan[] | null;
+  readonly spans: EntrySpan[] | null;
+  /** Terms' spans, `first` and `last` the entries of their first and last characters. */
+  readonly termSpans: EntrySpan[] | null;
+  /** The terms of the statement being parsed, outermost first, if spans are kept. */
+  private frame: TermRec[] | null = null;
   /** Methods by absolute path ("\\_SB_.PCI0._DSM"): their argument counts. */
   readonly methods = new Map<string, number>([
     // What the interpreter has predefined, as every table may use it.
@@ -208,33 +233,140 @@ class Disassembler {
   ) {
     if (known !== null) for (const [k, v] of known) this.methods.set(k, v);
     this.spans = map && !declarationsOnly ? [] : null;
+    this.termSpans = this.spans === null ? null : [];
   }
 
   /** Where the output is: lines and spans. */
-  private mark(): { lines: number; spans: number } {
-    return { lines: this.out.length, spans: this.spans?.length ?? 0 };
+  private mark(): Mark {
+    return {
+      lines: this.out.length,
+      spans: this.spans?.length ?? 0,
+      terms: this.termSpans?.length ?? 0,
+    };
   }
 
   /** The output as it was at `m`: what was parsed since goes, spans too. */
-  private cut(m: { lines: number; spans: number }): void {
+  private cut(m: Mark): void {
     this.out.length = m.lines;
     if (this.spans !== null) this.spans.length = m.spans;
+    if (this.termSpans !== null) this.termSpans.length = m.terms;
   }
 
-  /** The spans with lines for `first` and `last`: an entry of `out` may be several. */
-  lineSpans(): AslSpan[] {
+  /** The text's line each entry of `out` starts on, and where the text ends: an entry may be several. */
+  private entryLines(): number[] {
     const at = [0];
     for (const l of this.out) {
       let n = 1;
       for (let i = l.indexOf("\n"); i >= 0; i = l.indexOf("\n", i + 1)) n++;
       at.push(at[at.length - 1] + n);
     }
+    return at;
+  }
+
+  /** The statements' spans, with the text's lines. */
+  lineSpans(): AslSpan[] {
+    const at = this.entryLines();
     return (this.spans ?? []).map((s) => ({
       start: s.start,
       end: s.end,
       first: at[s.first],
       last: at[s.last],
     }));
+  }
+
+  /** The terms' spans, with the text's lines. */
+  lineTermSpans(): AslTermSpan[] {
+    const at = this.entryLines();
+    return (this.termSpans ?? []).map((s) => ({
+      start: s.start,
+      end: s.end,
+      first: at[s.first] + s.sub!,
+      last: at[s.last] + s.subEnd! + 1,
+      column: s.column!,
+      endColumn: s.endColumn!,
+    }));
+  }
+
+  /** A term, and the terms in it, recorded if spans are kept. */
+  private term(end: number, statement = false): string {
+    const parent = this.frame;
+    if (parent === null) return this.termText(end, statement);
+    const rec: TermRec = { start: this.pc, end: 0, text: "", kids: [] };
+    this.frame = rec.kids;
+    try {
+      rec.text = this.termText(end, statement);
+    } finally {
+      this.frame = parent;
+    }
+    rec.end = this.pc;
+    parent.push(rec);
+    return rec.text;
+  }
+
+  /** `text`, a term from `start` to here that isn't parsed by term() (a name as a target). */
+  private leaf(start: number, text: string): string {
+    this.frame?.push({ start, end: this.pc, text, kids: [] });
+    return text;
+  }
+
+  /**
+   * The spans of the terms of the statement whose lines are the entries
+   * from `first` on: each term's text is found in the statement's, and
+   * the terms in it in its, in order.
+   */
+  private placeTerms(roots: TermRec[], first: number): void {
+    if (roots.length === 0) return;
+    const entries = this.out.slice(first);
+    const joined = entries.join("\n");
+    const starts: number[] = [];
+    let o = 0;
+    for (const e of entries) {
+      starts.push(o);
+      o += e.length + 1;
+    }
+    let e = 0;
+    // The entry, the line in it, and the column of the character at `at`.
+    const where = (at: number): [number, number, number] => {
+      while (e + 1 < starts.length && starts[e + 1] <= at) e++;
+      while (e > 0 && starts[e] > at) e--;
+      const entry = entries[e];
+      const within = at - starts[e];
+      let sub = 0;
+      let line = 0;
+      for (
+        let i = entry.indexOf("\n");
+        i >= 0 && i < within;
+        i = entry.indexOf("\n", i + 1)
+      ) {
+        sub++;
+        line = i + 1;
+      }
+      return [first + e, sub, within - line];
+    };
+    const put = (recs: TermRec[], from: number, limit: number): void => {
+      const low = from;
+      for (const r of recs) {
+        if (r.text === "") continue;
+        let k = joined.indexOf(r.text, from);
+        if (k < 0 || k + r.text.length > limit) k = joined.indexOf(r.text, low);
+        if (k < 0 || k + r.text.length > limit) continue;
+        const [fe, sub, column] = where(k);
+        const [le, subEnd, endColumn] = where(k + r.text.length - 1);
+        this.termSpans!.push({
+          start: r.start,
+          end: r.end,
+          first: fe,
+          last: le,
+          sub,
+          subEnd,
+          column,
+          endColumn: endColumn + 1,
+        });
+        put(r.kids, k, k + r.text.length);
+        from = k + r.text.length;
+      }
+    };
+    put(roots, 0, joined.length);
   }
 
   /** The header's span: the bytes before `pc`, the lines so far. */
@@ -377,8 +509,16 @@ class Disassembler {
   }
 
   /** A NameString that's defined here (not a method). */
+  /** A name, recorded as a term if spans are kept. */
+  private named(): NameString {
+    const start = this.pc;
+    const n = this.nameString();
+    if (this.frame !== null) this.leaf(start, nameText(n));
+    return n;
+  }
+
   private defined(): NameString {
-    return this.define(this.nameString());
+    return this.define(this.named());
   }
 
   /** How many arguments a call of `n` here takes: the method AML's search finds, in the table and then in the interpreter's namespace; -1 if it's no method, -2 if it's found nowhere (with an interpreter). */
@@ -419,7 +559,7 @@ class Disassembler {
   // Terms.
 
   /** A TermArg's ASL. */
-  private term(end: number, statement = false): string {
+  private termText(end: number, statement = false): string {
     if (this.pc >= end) throw new DisasmError("a term past its block");
     if (this.nameStarts()) {
       const at = this.pc;
@@ -612,11 +752,12 @@ class Disassembler {
 
   /** A SuperName: a name (never a call), a local, an argument, Debug, or RefOf, DerefOf, Index. */
   private superName(end: number): string {
-    if (this.nameStarts()) return nameText(this.nameString());
+    const start = this.pc;
+    if (this.nameStarts()) return this.leaf(start, nameText(this.nameString()));
     const op = this.b[this.pc];
     if (op === 0x5b && this.b[this.pc + 1] === 0x31) {
       this.pc += 2;
-      return "Debug";
+      return this.leaf(start, "Debug");
     }
     if (
       (op >= 0x60 && op <= 0x6e) ||
@@ -687,8 +828,11 @@ class Disassembler {
     const items: string[] = [];
     while (this.pc < end) {
       // A name in a package is a reference to it, not a call.
+      const start = this.pc;
       items.push(
-        this.nameStarts() ? nameText(this.nameString()) : this.term(end),
+        this.nameStarts()
+          ? this.leaf(start, nameText(this.nameString()))
+          : this.term(end),
       );
     }
     return `${op === 0x12 ? "Package" : "VarPackage"} (${count}) {${items.join(", ")}}`;
@@ -709,7 +853,7 @@ class Disassembler {
   /** The statement at `start`, parsed with `trying`'s counts: what failed, and whether what follows does nothing alone. */
   private attempt(
     start: number,
-    lines: { lines: number; spans: number },
+    lines: Mark,
     end: number,
     indent: number,
     trying: Map<number, number>,
@@ -720,6 +864,7 @@ class Disassembler {
   } {
     this.pc = start;
     this.cut(lines);
+    if (this.spans !== null) this.frame = [];
     this.trying = trying;
     this.unknowns = [];
     this.endedBlock = false;
@@ -727,6 +872,7 @@ class Disassembler {
     let failure: DisasmError | null = null;
     try {
       this.statement(end, indent);
+      if (this.frame !== null) this.placeTerms(this.frame, lines.lines);
     } catch (e) {
       if (!(e instanceof DisasmError)) throw e;
       failure = e;
@@ -742,6 +888,7 @@ class Disassembler {
   /** The terms up to `end`, as lines; what can't be parsed is a comment, and the rest skipped. */
   statements(end: number, indent: number): void {
     const outer = {
+      frame: this.frame,
       trying: this.trying,
       unknowns: this.unknowns,
       endedBlock: this.endedBlock,
@@ -823,6 +970,7 @@ class Disassembler {
         last: this.out.length,
       });
     }
+    this.frame = outer.frame;
     this.trying = outer.trying;
     this.unknowns = outer.unknowns;
     this.endedBlock = outer.endedBlock;
@@ -831,6 +979,16 @@ class Disassembler {
 
   /** Whether what's here does nothing as a statement: an argument, a local, a constant, a name that isn't a method, an operator whose result goes nowhere. */
   private orphan(end: number): boolean {
+    const frame = this.frame;
+    this.frame = null;
+    try {
+      return this.isOrphan(end);
+    } finally {
+      this.frame = frame;
+    }
+  }
+
+  private isOrphan(end: number): boolean {
     const c = this.b[this.pc];
     if (
       (c >= 0x60 && c <= 0x6e) ||
@@ -902,7 +1060,7 @@ class Disassembler {
     switch (op) {
       case 0x06: {
         this.pc++;
-        const from = nameText(this.nameString());
+        const from = nameText(this.named());
         return this.line(
           indent,
           `Alias (${from}, ${nameText(this.defined())})`,
@@ -916,13 +1074,13 @@ class Disassembler {
       case 0x10: {
         this.pc++;
         const end = this.pkgEnd(limit);
-        const n = this.nameString();
+        const n = this.named();
         return this.block(`Scope (${nameText(n)})`, end, indent, n);
       }
       case 0x14: {
         this.pc++;
         const end = this.pkgEnd(limit);
-        const n = this.nameString();
+        const n = this.named();
         const flags = this.byte();
         const args = flags & 7;
         this.define(n, args);
@@ -936,7 +1094,7 @@ class Disassembler {
       }
       case 0x15: {
         this.pc++;
-        const n = this.nameString();
+        const n = this.named();
         const type = this.byte();
         const args = this.byte();
         if (type === 8) this.define(n, args & 7);
@@ -1106,13 +1264,13 @@ class Disassembler {
     const end = this.pkgEnd(limit);
     let head: string;
     if (op === 0x81) {
-      head = `Field (${nameText(this.nameString())}`;
+      head = `Field (${nameText(this.named())}`;
     } else if (op === 0x86) {
-      const index = nameText(this.nameString());
-      head = `IndexField (${index}, ${nameText(this.nameString())}`;
+      const index = nameText(this.named());
+      head = `IndexField (${index}, ${nameText(this.named())}`;
     } else {
-      const region = nameText(this.nameString());
-      const bank = nameText(this.nameString());
+      const region = nameText(this.named());
+      const bank = nameText(this.named());
       head = `BankField (${region}, ${bank}, ${this.term(end)}`;
     }
     const flags = this.byte();
@@ -1162,10 +1320,11 @@ class Disassembler {
           this.pc++;
           items.push(`Connection (${this.buffer(end, true)})`);
         } else {
-          items.push(`Connection (${nameText(this.nameString())})`);
+          items.push(`Connection (${nameText(this.named())})`);
         }
       } else {
-        const n = this.seg();
+        const at = this.pc;
+        const n = this.leaf(at, this.seg());
         this.define({ root: false, up: 0, segs: [n] });
         items.push(`${n}, ${this.pkgCount()}`);
       }
@@ -1211,9 +1370,9 @@ export function disassemble(
 export function disassembleMapped(
   table: Uint8Array,
   options: DisassembleOptions = {},
-): { text: string; spans: AslSpan[] } {
+): { text: string; spans: AslSpan[]; terms: AslTermSpan[] } {
   const d = run(table, options, true);
-  return { text: d.text(), spans: d.lineSpans() };
+  return { text: d.text(), spans: d.lineSpans(), terms: d.lineTermSpans() };
 }
 
 function run(

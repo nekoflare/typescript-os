@@ -294,7 +294,7 @@ export {
 } from "./wmi.js";
 export type { WmiBlock } from "./wmi.js";
 export { disassemble, disassembleMapped } from "./asl.js";
-export type { AslSpan, DisassembleOptions } from "./asl.js";
+export type { AslSpan, AslTermSpan, DisassembleOptions } from "./asl.js";
 export {
   TAD_AC_S4,
   TAD_AC_S5,

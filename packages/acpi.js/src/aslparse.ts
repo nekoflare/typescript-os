@@ -313,8 +313,13 @@ class Lexer {
     return t;
   }
 
+  /** Where the last token ends: just after it. */
+  end: Pos = { line: 1, column: 1 };
+
   next(): Token {
-    return this.remember(this.token());
+    const t = this.remember(this.token());
+    this.end = this.pos();
+    return t;
   }
 
   private token(): Token {
@@ -449,8 +454,21 @@ class Lexer {
   }
 }
 
-/** The line a term in a list (a statement) ends on: its last token's. */
-export const lastLines = new WeakMap<Term, number>();
+/** Where a term the parser made ends: just after its last token. */
+export const termEnds = new WeakMap<Term, Pos>();
+
+/** Where a term starts: an operator's left side's start, if it has one. */
+export function termStart(t: Term): Pos {
+  if (t.k === "index") return termStart(t.a);
+  if (t.k === "op" && t.op !== "!" && t.op !== "~") {
+    const a = termStart(t.a);
+    return a.line < t.at.line ||
+      (a.line === t.at.line && a.column < t.at.column)
+      ? a
+      : t.at;
+  }
+  return t.at;
+}
 /** The line a call's list opens on: its brace's. */
 export const braceLines = new WeakMap<Term, number>();
 
@@ -458,8 +476,8 @@ export const braceLines = new WeakMap<Term, number>();
 export class Parser {
   private readonly lexer: Lexer;
   private tok: Token;
-  /** The line of the last token taken. */
-  private lastLine = 1;
+  /** Where the last token taken ends. */
+  private lastEnd: Pos = { line: 1, column: 1 };
   /** The line of the last list's opening brace. */
   private listStart = 1;
 
@@ -467,6 +485,8 @@ export class Parser {
     source: string,
     warn: LexWarning | null = null,
     repair: Repair | null = null,
+    /** Whether where terms end is kept (termEnds), and lists' braces (braceLines). */
+    private readonly ends = false,
   ) {
     this.lexer = new Lexer(source, warn, repair);
     this.tok = this.lexer.next();
@@ -474,7 +494,7 @@ export class Parser {
 
   private take(): Token {
     const t = this.tok;
-    this.lastLine = t.at.line;
+    this.lastEnd = this.lexer.end;
     this.tok = this.lexer.next();
     return t;
   }
@@ -496,9 +516,7 @@ export class Parser {
         this.take();
         continue;
       }
-      const t = this.expr(0);
-      lastLines.set(t, this.lastLine);
-      out.push(t);
+      out.push(this.expr(0));
     }
     return out;
   }
@@ -524,9 +542,7 @@ export class Parser {
         afterComma = true;
         continue;
       }
-      const t = this.expr(0);
-      lastLines.set(t, this.lastLine);
-      out.push(t);
+      out.push(this.expr(0));
       afterComma = false;
     }
     this.listEnd = this.tok.at;
@@ -558,10 +574,16 @@ export class Parser {
   private expr(min: number): Term {
     this.nest(1);
     try {
-      return this.binary(min);
+      return this.ended(this.binary(min));
     } finally {
       this.depth--;
     }
+  }
+
+  /** `t`, which ends with the last token taken. */
+  private ended(t: Term): Term {
+    if (this.ends && !termEnds.has(t)) termEnds.set(t, this.lastEnd);
+    return t;
   }
 
   /**
@@ -605,10 +627,12 @@ export class Parser {
           (left.op === "!" || left.op === "~") &&
           left.b === null
         ) {
-          left = { ...left, a: { k: "op", op, a: left.a, b: right, at } };
+          const inner: Term = { k: "op", op, a: left.a, b: right, at };
+          left = { ...left, a: this.ended(inner) };
         } else {
           left = { k: "op", op, a: left, b: right, at };
         }
+        this.ended(left);
         continue;
       }
       const p = BINARY[op];
@@ -616,7 +640,7 @@ export class Parser {
       const at = this.tok.at;
       this.take();
       const right = this.expr(p + 1);
-      left = { k: "op", op, a: left, b: right, at };
+      left = this.ended({ k: "op", op, a: left, b: right, at });
     }
   }
 
@@ -625,12 +649,13 @@ export class Parser {
       const t = this.take() as { v: string; at: Pos };
       this.nest(1);
       try {
-        return { k: "op", op: t.v, a: this.unary(), b: null, at: t.at };
+        const a = this.unary();
+        return this.ended({ k: "op", op: t.v, a, b: null, at: t.at });
       } finally {
         this.depth--;
       }
     }
-    return this.postfix(this.primary());
+    return this.postfix(this.ended(this.primary()));
   }
 
   private postfix(t: Term): Term {
@@ -650,10 +675,10 @@ export class Parser {
         this.take();
         const i = this.expr(0);
         this.expect("]");
-        t = { k: "index", a: t, i, at };
+        t = this.ended({ k: "index", a: t, i, at });
       } else if (this.isPunct("++") || this.isPunct("--")) {
         const tok = this.take() as { v: string; at: Pos };
-        t = { k: "op", op: tok.v, a: t, b: null, at: tok.at };
+        t = this.ended({ k: "op", op: tok.v, a: t, b: null, at: tok.at });
       } else {
         return t;
       }
@@ -694,7 +719,7 @@ export class Parser {
         at: t.at,
         end: this.listEnd,
       };
-      braceLines.set(call, this.listStart);
+      if (this.ends) braceLines.set(call, this.listStart);
       return call;
     }
     if (t.t === "error") {

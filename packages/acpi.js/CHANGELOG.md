@@ -7,7 +7,8 @@
 - `disassembleMapped` and `compileMapped`: the text or the table, as
   `disassemble` and `compile` give it, and which of the table's bytes
   each statement is (`AslSpan`: bytes, and the lines of the text or of
-  the source), blocks containing their statements'.
+  the source), blocks containing their statements', and each term
+  (`AslTermSpan`: an operand, a constant, a name, with its columns).
 
 ## 0.3.1
 

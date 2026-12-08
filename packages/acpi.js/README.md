@@ -477,7 +477,8 @@ node)`: Intel's DPTF tables (`_TRT`: which devices heat which zones;
   where ASL can't put them (a Package or a constant alone, padding), a
   name that's a keyword of iasl's.
 - `disassembleMapped(table, { aml? })`: `disassemble`'s text, the same,
-  and `spans`, which of the table's bytes each statement is: an
+  and `spans`, which of the table's bytes each statement is, and
+  `terms`, which each term is: an
   `AslSpan` (`{ start, end, first, last }`, bytes from the table's
   first and lines of the text from 0, each up to the second) for each
   statement, a block's (a `Device`'s, a `Method`'s, an `If`'s) from its
@@ -485,14 +486,23 @@ node)`: Intel's DPTF tables (`_TRT`: which devices heat which zones;
   the header's (bytes 0 to 36, the `DefinitionBlock` and its brace).
   What couldn't be parsed is the span of the comments it's written in.
   The outermost spans are the table's bytes after the header, each
-  once; a line's statement is the smallest span that has it.
+  once; a line's statement is the smallest span that has it. A term
+  (an operand, a constant, a name, a name declared, a field's unit, an
+  operator with its operands) is an `AslTermSpan`, an `AslSpan` with
+  the columns its text is at (from `column` of line `first` up to
+  `endColumn` of line `last - 1`, from 0), and the terms in it have
+  theirs: `0x2A` and `BOOT` in `Store (0x2A, BOOT)`.
 - `compileMapped(source, options?)`: `compile`'s table, the same, and
-  `spans`, as `disassembleMapped` gives them, with the source's lines:
-  an `If`, each `ElseIf` and the `Else` each have one (an `ElseIf` is
-  an `Else` of an `If`, and its span has what follows it). What the
-  compiler adds of its own (the `If (Zero)` of Externals, a `Switch`'s
-  temporaries), a `Switch`'s `Case`s and what's in an included file
-  have none, nor has a data table.
+  `spans` and `terms`, as `disassembleMapped` gives them, with the
+  source's lines and columns: an `If`, each `ElseIf` and the `Else`
+  each have one (an `ElseIf` is an `Else` of an `If`, and its span has
+  what follows it), a `Case` is its `If` and a `Default` the last
+  `Else`, and an `External` its entry in the `If (Zero)` of them (an
+  External of a method that's never called has none, as it isn't
+  there). What the compiler adds of its own (that `If (Zero)`'s own
+  bytes, a `Switch`'s temporaries) and what's in an included file have
+  no span, a term on a line the preprocessor changed (a macro's) has
+  none, and a data table has none at all.
 - `compile(source, { optimize?, optimizeNames?, force?, warn?, creatorId?, creatorRevision?, include?, defines? })`: ASL
   (1.0's and 2.0's: `Local0 = Arg0 + 1`, `x[i]`, `+=`, ...) to a
   definition block's bytes, as iasl compiles it. `optimize` (true unless
