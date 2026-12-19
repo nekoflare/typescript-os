@@ -11,10 +11,11 @@ Restart=on-failure
 RestartSec=2
 Environment=PYTHONDONTWRITEBYTECODE=1
 
-# It's root for the tap, the tun, iptables and /proc/sys/net, and needs no
-# more of root than the network's capabilities: what it writes besides is
-# its configuration (/etc/inf-eth0) and iptables' lock (/run).
-CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
+# It's root for the tap, the tun, iptables, /proc/sys/net and the console's
+# port 23, and needs no more of root than the network's capabilities: what
+# it writes besides is its configuration (/etc/inf-eth0) and iptables' lock
+# (/run).
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE
 NoNewPrivileges=yes
 ConfigurationDirectory=inf-eth0
 ConfigurationDirectoryMode=0700
