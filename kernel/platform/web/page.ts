@@ -52,6 +52,55 @@ function print(agent: number, text: string): void {
   if (text.startsWith("Uncaught") && agent === 0) log.hidden = false;
 }
 
+// ---------------------------------------------------------------- downloads
+
+// What the page and the agents download (the system's modules, as they're
+// first imported, and the embedded files), shown in a corner as it comes,
+// until a while after the last (and the desktop's first frame).
+const loading = document.getElementById("loading") as HTMLDivElement;
+const from = location.host || "this computer";
+let files = 0;
+let bytes = 0;
+let quiet: ReturnType<typeof setTimeout> | undefined;
+
+function size(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function settle(): void {
+  clearTimeout(quiet);
+  if (shown) quiet = setTimeout(() => (loading.hidden = true), 1500);
+}
+
+/** URLs already counted: every agent's worker imports the same modules. */
+const seen = new Set<string>();
+
+function fetched(url: string, n: number): void {
+  if (seen.has(url)) return;
+  seen.add(url);
+  files++;
+  bytes += n;
+  let name = url;
+  try {
+    const parts = new URL(url).pathname.split("/").filter(Boolean);
+    // The embedded files are @jsos/KIND/ID.
+    const at = parts.indexOf("@jsos");
+    name = at >= 0 ? parts.slice(at + 1).join(" ") : (parts.pop() ?? url);
+  } catch {}
+  loading.textContent =
+    `Downloading TypeScriptOS from ${from}: ${files} files, ` +
+    `${size(bytes)} (${decodeURIComponent(name)})`;
+  loading.hidden = false;
+  settle();
+}
+
+new PerformanceObserver((list) => {
+  for (const e of list.getEntries() as PerformanceResourceTiming[])
+    fetched(e.name, e.encodedBodySize);
+}).observe({ type: "resource", buffered: true });
+
 // ---------------------------------------------------------------- agents
 
 const workers = new Map<number, Worker>();
@@ -59,11 +108,6 @@ const workers = new Map<number, Worker>();
 const gives = new Map<number, [number, SharedArrayBuffer][]>();
 
 function spawn(agent: number, parent: number, entry: string): void {
-  // The module itself: Vite makes `new Worker(new URL(...))`'s a worker
-  // file of its own (a classic one, unless told), which isn't for import().
-  entry = entry
-    .replace(/([?&])worker_file&type=\w+&?/, "$1")
-    .replace(/[?&]$/, "");
   const w = new Worker(new URL("./agent.ts", import.meta.url), {
     type: "module",
     name: `agent ${agent}`,
@@ -78,6 +122,7 @@ function spawn(agent: number, parent: number, entry: string): void {
     shared,
     screen: agent === 0 ? screen : null,
     options,
+    base: new URL(".", location.href).href,
     origin,
   };
   w.postMessage(init);
@@ -101,6 +146,9 @@ function fromAgent(m: ToPage): void {
       else gives.set(m.to, [...(gives.get(m.to) ?? []), ...m.handles]);
       break;
     }
+    case "fetched":
+      fetched(m.name, m.bytes);
+      break;
     case "kill":
       workers.get(m.agent)?.terminate();
       workers.delete(m.agent);
@@ -146,6 +194,7 @@ function frame(): void {
   if (!shown) {
     shown = true;
     log.hidden = true;
+    settle();
   }
   const rw = x1 - x0;
   const img = ctx.createImageData(rw, y1 - y0);
@@ -293,4 +342,4 @@ window.addEventListener("blur", () => {
 // ---------------------------------------------------------------- start
 
 const zero = agents.allocate(-1);
-spawn(zero, -1, new URL("../../src/main.ts", import.meta.url).href);
+spawn(zero, -1, "src/main.ts");

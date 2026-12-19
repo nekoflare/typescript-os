@@ -10,9 +10,17 @@
 // the page cross-origin isolated (the headers).
 //
 // What the kernel image embeds (kernel/platform/fontdata.c, fb.c's
-// ICON_FILES, images.c, sounds.c, wad.c) is served at /@jsos/KIND/ID, in
-// the order those files list it, for intrinsics.ts to fetch.
-import { existsSync, readFileSync } from "node:fs";
+// ICON_FILES, images.c, sounds.c, wad.c) is at @jsos/KIND/ID, in the order
+// those files list it, for intrinsics.ts to fetch: served by the dev
+// server, and files of the build's (`npm run build`, into dist/).
+//
+// An agent's module is named by its path in kernel/ (src/main.ts,
+// src/shell/app-agent.ts): the kernel's `new Worker(new URL("./x.ts",
+// import.meta.url))` is given that name instead of the URL, and every
+// worker (agent.ts) imports it from the table virtual:jsos-entries, so
+// that agents' modules are chunks of one build, with one
+// jsos:intrinsics.
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
@@ -43,25 +51,26 @@ function cList(file: string, name: string): string[] {
   );
 }
 
-function embedded(): Plugin {
-  const kinds: Record<string, () => string[]> = {
-    font: () =>
-      cList("platform/fonts.h", "FONT_FILES").map((f) => `fonts/${f}`),
-    icon: () =>
-      cList("platform/fb.c", "ICON_FILES").map((n) => `icons/${n}.ico`),
-    image: () =>
-      cList("platform/images.c", "IMAGE_FILES").map((f) => `images/${f}`),
-    sound: () =>
-      cList("platform/sounds.c", "SOUND_FILES").map((n) => `sounds/${n}.wav`),
+/** The embedded files: kind, then the files in their IDs' order (kernel/'s). */
+function embeddedFiles(): Record<string, string[]> {
+  return {
+    font: cList("platform/fonts.h", "FONT_FILES").map((f) => `fonts/${f}`),
+    icon: cList("platform/fb.c", "ICON_FILES").map((n) => `icons/${n}.ico`),
+    image: cList("platform/images.c", "IMAGE_FILES").map((f) => `images/${f}`),
+    sound: cList("platform/sounds.c", "SOUND_FILES").map(
+      (n) => `sounds/${n}.wav`,
+    ),
+    wad: ["wads/doom1.wad"],
   };
+}
+
+function embedded(): Plugin {
   return {
     name: "jsos-embedded",
     configureServer(server) {
       server.middlewares.use("/@jsos/", (req, res) => {
         const [kind, id] = (req.url ?? "").replace(/^\//, "").split(/[/?]/);
-        let file: string | undefined;
-        if (kind === "wad") file = "wads/doom1.wad";
-        else if (kinds[kind]) file = kinds[kind]()[Number(id)];
+        const file = embeddedFiles()[kind]?.[Number(id)];
         const full = file && path.join(kernel, file);
         if (!full || !existsSync(full)) {
           res.statusCode = 404;
@@ -73,12 +82,82 @@ function embedded(): Plugin {
         res.end(readFileSync(full));
       });
     },
+    generateBundle() {
+      for (const [kind, list] of Object.entries(embeddedFiles()))
+        list.forEach((file, id) => {
+          const full = path.join(kernel, file);
+          if (existsSync(full))
+            this.emitFile({
+              type: "asset",
+              fileName: `@jsos/${kind}/${id}`,
+              source: readFileSync(full),
+            });
+        });
+    },
   };
 }
 
+const WORKER =
+  /new\s+Worker\(\s*new\s+URL\(\s*(["'])(\.[^"']+)\1\s*,\s*import\.meta\.url\s*\)/g;
+
+/** Every module an agent runs, by name: src/main.ts, and what's given to `new Worker`. */
+function agentEntries(): string[] {
+  const out = new Set(["src/main.ts"]);
+  const walk = (dir: string): void => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) walk(full);
+      else if (/\.tsx?$/.test(e.name))
+        for (const m of readFileSync(full, "utf8").matchAll(WORKER)) {
+          const target = path.resolve(path.dirname(full), m[2]);
+          if (existsSync(target)) out.add(path.relative(kernel, target));
+        }
+    }
+  };
+  walk(path.join(kernel, "src"));
+  return [...out].sort();
+}
+
+function entries(): Plugin {
+  const id = "virtual:jsos-entries";
+  return {
+    name: "jsos-entries",
+    enforce: "pre",
+    resolveId: (source) => (source === id ? `\0${id}` : undefined),
+    load(source) {
+      if (source !== `\0${id}`) return;
+      const lines = agentEntries().map(
+        (e) =>
+          `  ${JSON.stringify(e)}: () => import(${JSON.stringify(path.join(kernel, e))}),`,
+      );
+      return `export default {\n${lines.join("\n")}\n};\n`;
+    },
+    transform(code, file) {
+      if (
+        !file.startsWith(path.join(kernel, "src")) ||
+        !code.includes("new Worker")
+      )
+        return;
+      const out = code.replace(WORKER, (whole, _q, rel: string) => {
+        const target = path.resolve(path.dirname(file.split("?")[0]), rel);
+        return `new Worker(${JSON.stringify(path.relative(kernel, target))}`;
+      });
+      return out === code ? undefined : { code: out, map: null };
+    },
+  };
+}
+
+/** Cross-origin isolation, without which there's no SharedArrayBuffer. */
+const isolated = {
+  "Cross-Origin-Opener-Policy": "same-origin",
+  "Cross-Origin-Embedder-Policy": "require-corp",
+};
+
 export default defineConfig({
   root: here,
-  plugins: [embedded()],
+  // Wherever it's put on a server.
+  base: "./",
+  plugins: [embedded(), entries()],
   resolve: {
     alias: [
       { find: /^@\//, replacement: `${path.join(kernel, "src")}/` },
@@ -113,12 +192,8 @@ export default defineConfig({
       },
     },
   },
-  server: {
-    headers: {
-      "Cross-Origin-Opener-Policy": "same-origin",
-      "Cross-Origin-Embedder-Policy": "require-corp",
-    },
-    fs: { allow: [repo] },
-  },
-  worker: { format: "es" },
+  server: { headers: isolated, fs: { allow: [repo] } },
+  preview: { headers: isolated },
+  build: { outDir: "dist", emptyOutDir: true, target: "es2016" },
+  worker: { format: "es", plugins: () => [entries()] },
 });

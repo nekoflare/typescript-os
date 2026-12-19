@@ -13,3 +13,4 @@ stick.img
 /test-*/
 /profiles/
 /ftp-root/
+kernel/platform/web/dist/

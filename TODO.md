@@ -424,7 +424,7 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 
 ## The web
 
-- [ ] No production build (`vite build`): the workers' `new URL(...)` and the embedded files' middleware (`/@jsos/`) are the dev server's only
+- [ ] A server that can't send the cross-origin isolation headers can't serve it (a service worker could add them)
 - [ ] A SharedArrayBuffer that comes while the agent waits inside a task (`waitFor`, a call to a peer) isn't there until that task ends: a message that passes one, there, waits that long
 - [ ] Firefox has no `Atomics.waitAsync`: an idle agent polls its bell every 4 ms there
 - [ ] The screen is the window's size at boot; resizing the window doesn't resize it

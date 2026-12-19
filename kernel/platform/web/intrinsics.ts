@@ -211,14 +211,14 @@ export const fbAddress = (): number => 0;
 // ---------------------------------------------------------------- files
 
 // What the kernel image embeds (fonts, icons, pictures, sounds, Doom's
-// WAD), fetched from the dev server (vite.config.ts) when first asked
+// WAD), fetched from next to the page (vite.config.ts) when first asked
 // for: synchronously, which workers may.
 const files = new Map<string, Uint8Array | undefined>();
 
 function file(path: string): Uint8Array | undefined {
   if (files.has(path)) return files.get(path);
   const xhr = new XMLHttpRequest();
-  xhr.open("GET", `/@jsos/${path}`, false);
+  xhr.open("GET", new URL(`@jsos/${path}`, init?.base).href, false);
   xhr.responseType = "arraybuffer";
   let bytes: Uint8Array | undefined;
   try {
@@ -239,7 +239,7 @@ export const imageFile = (id: number): Uint8Array | undefined =>
   file(`image/${id}`);
 export const soundFile = (id: number): Uint8Array | undefined =>
   file(`sound/${id}`);
-export const doomWad = (): Uint8Array => file("wad") ?? new Uint8Array(0);
+export const doomWad = (): Uint8Array => file("wad/0") ?? new Uint8Array(0);
 
 // ---------------------------------------------------------------- the machine
 

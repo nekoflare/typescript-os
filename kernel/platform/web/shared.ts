@@ -290,6 +290,8 @@ export type Init = {
   screen: Screen | null;
   /** The page's query string, as boot options. */
   options: Record<string, string>;
+  /** The page's directory, which the embedded files (@jsos/) are in. */
+  base: string;
   /** When the page started, on performance.timeOrigin's clock: timeNow() counts from it. */
   origin: number;
 };
@@ -302,6 +304,8 @@ export type ToPage =
   | { type: "print"; agent: number; text: string }
   | { type: "spawn"; agent: number; parent: number; entry: string }
   | { type: "kill"; agent: number }
+  /** A file it downloaded (its modules, the embedded files'). */
+  | { type: "fetched"; name: string; bytes: number }
   | {
       type: "give";
       to: number;

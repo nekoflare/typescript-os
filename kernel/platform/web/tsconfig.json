@@ -11,6 +11,7 @@
   },
   "include": [
     "agent.ts",
+    "env.d.ts",
     "intrinsics.ts",
     "page.ts",
     "promise.ts",

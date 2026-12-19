@@ -24,7 +24,15 @@ import {
   whenGiven,
 } from "./intrinsics";
 import { Agents, BELL } from "./shared";
-import type { Give, Init } from "./shared";
+import type { Give, Init, ToPage } from "./shared";
+import entries from "virtual:jsos-entries";
+
+// What it downloads, for the page to show.
+const toPage = globalThis.postMessage.bind(globalThis) as (m: ToPage) => void;
+new PerformanceObserver((list) => {
+  for (const e of list.getEntries() as PerformanceResourceTiming[])
+    toPage({ type: "fetched", name: e.name, bytes: e.encodedBodySize });
+}).observe({ type: "resource", buffered: true });
 
 // The browser's, before the kernel's globals replace them.
 const browserTimeout = globalThis.setTimeout.bind(globalThis);
@@ -140,9 +148,11 @@ function start(init: Init): void {
   setup(init);
   // The browser's own promises (import()'s), not ours.
   import("@/globals")
-    .then((globals) =>
-      import(/* @vite-ignore */ init.entry).then(() => globals),
-    )
+    .then((globals) => {
+      const load = entries[init.entry];
+      if (!load) throw new Error(`No agent module ${init.entry}`);
+      return load().then(() => globals);
+    })
     .then(
       (globals) => {
         drain(init);

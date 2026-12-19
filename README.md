@@ -102,6 +102,21 @@ The desktop runs in a browser too, without hardware (`kernel/platform/web/`):
     cd kernel && npm install
     cd platform/web && npm install
     npm run dev        # then open the address Vite gives
+    npm run build      # or: dist/, for a server of your own
+
+`dist/` can go anywhere on a server that sends every file of it with
+`Cross-Origin-Opener-Policy: same-origin` and
+`Cross-Origin-Embedder-Policy: require-corp` (without them there's no
+SharedArrayBuffer). Netlify and Cloudflare Pages take them from
+`dist/_headers`; nginx is
+
+    add_header Cross-Origin-Opener-Policy same-origin always;
+    add_header Cross-Origin-Embedder-Policy require-corp always;
+
+and Caddy
+
+    header Cross-Origin-Opener-Policy same-origin
+    header Cross-Origin-Embedder-Policy require-corp
 
 
 Hardware/host functions come from the special module `jsos:intrinsics`
