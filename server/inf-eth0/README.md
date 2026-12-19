@@ -76,7 +76,11 @@ Callers stay IPv4's alone: 10.64.0.5 is also 2a00:ccc1:102:31c::a40:5,
 and what reaches that is translated (`nat64.py`) and given to the caller
 from an address of 100.64.0.0/10 that stands for the IPv6 host. The /96
 has to be the server's: routed to it, or on its link (the server answers
-neighbour solicitations for callers' addresses then). The server has to
+neighbour solicitations for callers' addresses then, and solicits the
+router from each of them, every 30 seconds: some providers' routers learn
+a neighbour only from that, as their own solicitations don't reach the
+server, and anti-spoofing drops what it sends from its link-local
+address). The server has to
 forward IPv6, and where its own IPv6 address comes from router
 advertisements, to keep taking them while it forwards:
 

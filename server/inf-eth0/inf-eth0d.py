@@ -44,6 +44,7 @@ import os
 import re
 import secrets
 import signal
+import socket
 import struct
 import subprocess
 import sys
@@ -137,6 +138,39 @@ def default_dev(family: str):
     r = subprocess.run(["ip", family, "route", "show", "default"], capture_output=True, text=True)
     w = r.stdout.split()
     return w[w.index("dev") + 1] if "dev" in w[:-1] else None
+
+
+def default_router6():
+    """IPv6's default route: (interface, router), or None."""
+    r = subprocess.run(["ip", "-6", "route", "show", "default"], capture_output=True, text=True)
+    w = r.stdout.split()
+    if "dev" not in w[:-1] or "via" not in w[:-1]:
+        return None
+    return w[w.index("dev") + 1], w[w.index("via") + 1]
+
+
+IPV6_TRANSPARENT = 75
+
+
+def solicit(src: str, dev: str, router: str) -> None:
+    """A neighbour solicitation for `router` from `src` (not an address of
+    ours: a caller's), with `dev`'s MAC as its source link-layer address,
+    so the router has `src` in its neighbour cache. Routers that never
+    solicit the link themselves (or whose solicitations don't reach us)
+    learn addresses only so; once they have it, their unicast probes are
+    what proxy NDP answers."""
+    idx = socket.if_nametoindex(dev)
+    with open("/sys/class/net/%s/address" % dev) as f:
+        mac = bytes.fromhex(f.read().strip().replace(":", ""))
+    target = ipaddress.IPv6Address(router.split("%")[0]).packed
+    group = b"\xff\x02" + b"\0" * 9 + b"\x01\xff" + target[13:]
+    with socket.socket(socket.AF_INET6, socket.SOCK_RAW, socket.IPPROTO_ICMPV6) as s:
+        s.setsockopt(socket.IPPROTO_IPV6, IPV6_TRANSPARENT, 1)
+        s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_HOPS, 255)
+        s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_IF, idx)
+        s.bind((src, 0))
+        ns = struct.pack("!BBHI", 135, 0, 0, 0) + target + bytes([1, 1]) + mac
+        s.sendto(ns, (str(ipaddress.IPv6Address(group)), 0, 0, idx))
 
 
 def tap_mac() -> bytes:
@@ -437,9 +471,23 @@ class Server:
                     want.add((str(self.address6(c)), dev))
         for a, d in self.proxied - want:
             subprocess.run(["ip", "-6", "neigh", "del", "proxy", a, "dev", d], stderr=subprocess.DEVNULL)
-        for a, d in want - self.proxied:
+        new = want - self.proxied
+        for a, d in new:
             subprocess.run(["ip", "-6", "neigh", "replace", "proxy", a, "dev", d], stderr=subprocess.DEVNULL)
         self.proxied = want
+        self.announce6(new)
+
+    def announce6(self, which=None) -> None:
+        """Tells the IPv6 router of proxied addresses (`which`, or all of
+        them): see solicit()."""
+        r = default_router6()
+        if r is None:
+            return
+        for a, d in self.proxied if which is None else which:
+            try:
+                solicit(a, d, r[1])
+            except OSError as e:
+                log.warning("%%NAT64-4-SOLICIT: %s: %s", a, e)
 
     def forward4(self) -> None:
         """DNAT_CHAIN, as the configuration's static forwards say, but for
@@ -757,6 +805,7 @@ async def pinger(server: Server) -> None:
             ws_send(c.writer, 9, b"")
         server.save_usage()
         server.nat64.expire()
+        server.announce6()
 
 
 async def load_config():
