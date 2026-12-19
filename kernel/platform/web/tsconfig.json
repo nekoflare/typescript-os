@@ -1,0 +1,21 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": "../..",
+    "lib": ["es2024", "dom"],
+    "paths": {
+      "@/*": ["../../src/*"],
+      "jsos:intrinsics": ["./intrinsics.ts"]
+    }
+  },
+  "include": [
+    "agent.ts",
+    "intrinsics.ts",
+    "page.ts",
+    "promise.ts",
+    "shared.ts",
+    "../../src/arch.d.ts",
+    "../../src/packages.d.ts"
+  ]
+}

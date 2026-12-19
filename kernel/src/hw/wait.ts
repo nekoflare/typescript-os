@@ -6,7 +6,13 @@
 // hw/driver-agent.ts) and, at boot,
 // waitFor, which runs interrupts, workers' messages and promise jobs until a promise settles
 // (drivers' `ready`, before the desktop starts: device.ts settleDevices).
-import { irqWait, print, runMicrotasks, timeNow } from "jsos:intrinsics";
+import {
+  agentWait,
+  irqWait,
+  print,
+  runMicrotasks,
+  timeNow,
+} from "jsos:intrinsics";
 import { deliverMessages } from "@/globals";
 import { dispatch, interruptsRunning } from "./irq/irq";
 
@@ -88,6 +94,8 @@ export function waitFor(p: Promise<unknown>, ms: number): boolean {
     if (timeNow() >= until) return false;
     const next = Math.min(until, nextTimer());
     if (irqs) irqWait(next);
+    // The web's agents have no interrupts but messages (the page's input).
+    else if (__JSOS_ARCH__ === "web") agentWait(next);
     else while (timeNow() < next) {}
   }
 }

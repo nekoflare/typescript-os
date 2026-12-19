@@ -422,6 +422,16 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 - [ ] Minesweeper: preferences and best times last as long as its window (each is an agent of its own), and the window's position isn't remembered; its clock runs on while the window is minimized (winmine's stops)
 - [ ] Chess: not tried interactively since its engine moved to a worker (about 2 s a move at Hard, level 3, about 3.5x slower than under node). You always play white, pawns always become queens (the engine's rule), and the window borrows the `programs` icon (there is no chess icon among the Windows 95 ones)
 
+## The web
+
+- [ ] No production build (`vite build`): the workers' `new URL(...)` and the embedded files' middleware (`/@jsos/`) are the dev server's only
+- [ ] A SharedArrayBuffer that comes while the agent waits inside a task (`waitFor`, a call to a peer) isn't there until that task ends: a message that passes one, there, waits that long
+- [ ] Firefox has no `Atomics.waitAsync`: an idle agent polls its bell every 4 ms there
+- [ ] The screen is the window's size at boot; resizing the window doesn't resize it
+- [ ] No sound (`/dev/dsp`, the desktop's sounds), network, POSIX userland or disks; Doom's WAD and the Segoe fonts are fetched if they're there
+- [ ] The clock is the browser's local time, not UTC with the user's zone
+- [ ] Nothing is kept: the root is a tmpfs, anew each load (IndexedDB or OPFS as a disk)
+
 ## DOM and CSS (planned)
 
 - [ ] DOM (TS, `kernel/src/dom/`):

@@ -1,0 +1,164 @@
+// An agent's worker: told what it is by the page (page.ts), it becomes a
+// world as the kernel's agents are (platform/agent.c), and runs its module
+// and then its event loop. Promises are ours (promise.ts), so that the
+// kernel drains their jobs itself; and what the kernel doesn't have and npm
+// packages would prefer to its own (MessageChannel for React's scheduler)
+// isn't there.
+//
+// The event loop returns whenever it would wait (src/globals.ts Host), so
+// that the browser has its turn: the page can give the worker
+// SharedArrayBuffers then, which is the only way it can. It runs again at a
+// message, as the buffers a message passes arrive, or when it said
+// (agentNextTimer). Waits inside a task (hw/wait.ts waitFor, callPeer)
+// block the worker.
+import { JsPromise, queueMicrotask, runMicrotasks } from "./promise";
+import {
+  agentKill,
+  agentPost,
+  give,
+  print,
+  setup,
+  takeDeadline,
+  takeLoop,
+  timeNow,
+  whenGiven,
+} from "./intrinsics";
+import { Agents, BELL } from "./shared";
+import type { Give, Init } from "./shared";
+
+// The browser's, before the kernel's globals replace them.
+const browserTimeout = globalThis.setTimeout.bind(globalThis);
+const browserClearTimeout = globalThis.clearTimeout.bind(globalThis);
+
+const scope = globalThis as unknown as Record<string, unknown>;
+for (const name of [
+  "MessageChannel",
+  "MessagePort",
+  "BroadcastChannel",
+  "setImmediate",
+  "requestAnimationFrame",
+  "cancelAnimationFrame",
+  "requestIdleCallback",
+  "cancelIdleCallback",
+])
+  delete scope[name];
+// The kernel's globals set `self` (and `window`) as a browser's are, and
+// workers' modules `onmessage`, which is the kernel's (src/globals.ts): a
+// worker's are its own accessors.
+for (const name of ["self", "onmessage"])
+  Object.defineProperty(globalThis, name, {
+    value: name === "self" ? globalThis : null,
+    writable: true,
+    configurable: true,
+  });
+scope.Promise = JsPromise;
+scope.queueMicrotask = queueMicrotask;
+
+const MESSAGE_ERROR = 1;
+
+function uncaught(init: Init, e: unknown): void {
+  const text = e instanceof Error && e.stack ? `${e}\n${e.stack}` : String(e);
+  if (init.parent >= 0)
+    agentPost(init.parent, MESSAGE_ERROR, new TextEncoder().encode(String(e)));
+  print(`Uncaught ${text}`);
+}
+
+function drain(init: Init): void {
+  for (;;) {
+    try {
+      runMicrotasks();
+      return;
+    } catch (e) {
+      uncaught(init, e);
+    }
+  }
+}
+
+/** Runs the event loop, and again whenever there's something for it. */
+function turns(init: Init, loop: () => void): void {
+  const agents = new Agents(init.shared, true);
+  const bell = agents.at(init.agent, BELL);
+  const waitAsync = (
+    Atomics as unknown as {
+      waitAsync?: (
+        a: Int32Array,
+        i: number,
+        v: number,
+        ms?: number,
+      ) => { async: boolean; value: Promise<string> | string };
+    }
+  ).waitAsync;
+  let waiting = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const turn = (): void => {
+    if (!waiting) return;
+    waiting = false;
+    whenGiven(null);
+    if (timer !== undefined) browserClearTimeout(timer);
+    timer = undefined;
+    agents.setIdle(init.agent, false);
+    // What it had before it ran is looked at again after.
+    const rung = agents.bell(init.agent);
+    try {
+      loop();
+    } catch (e) {
+      uncaught(init, e);
+    }
+    const until = takeDeadline();
+    waiting = true;
+    whenGiven(turn);
+    if (agents.bell(init.agent) !== rung) {
+      browserTimeout(turn, 0);
+      return;
+    }
+    agents.setIdle(init.agent, until === Infinity);
+    const ms = until - timeNow();
+    if (ms <= 0) {
+      browserTimeout(turn, 0);
+      return;
+    }
+    if (ms !== Infinity) timer = browserTimeout(turn, ms);
+    if (waitAsync) {
+      const w = waitAsync(agents.ctl, bell, rung);
+      if (w.async) (w.value as Promise<string>).then(turn);
+      else browserTimeout(turn, 0);
+    } else {
+      // No Atomics.waitAsync (Firefox): it looks at the bell now and then.
+      const poll = (): void => {
+        if (!waiting) return;
+        if (agents.bell(init.agent) !== rung) turn();
+        else browserTimeout(poll, 4);
+      };
+      browserTimeout(poll, 4);
+    }
+  };
+  waiting = true;
+  turn();
+}
+
+function start(init: Init): void {
+  setup(init);
+  // The browser's own promises (import()'s), not ours.
+  import("@/globals")
+    .then((globals) =>
+      import(/* @vite-ignore */ init.entry).then(() => globals),
+    )
+    .then(
+      (globals) => {
+        drain(init);
+        // A worker's module has given its loop; agent 0's (src/main.ts)
+        // ran the loop itself, which came back at its first wait.
+        turns(init, takeLoop() ?? globals.runEventLoop);
+      },
+      (err) => {
+        uncaught(init, err);
+        agentKill(init.agent);
+      },
+    );
+}
+
+addEventListener("message", (e: MessageEvent<Init | Give>) => {
+  const m = e.data;
+  if ("entry" in m) start(m);
+  else if (m.type === "give") give(m.handles);
+});

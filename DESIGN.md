@@ -69,6 +69,13 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 - Only windows have the keyboard: the desktop, the taskbar and the menus don't take it from the one in front. A window dragged to an edge of the screen fills that half of it, to a corner that quarter, to the top all of it; Meta and the arrow keys do halves and the whole.
 - A sound plays in a session, and whose it is the system says, never the app. Every output has a mixer.
 
+## The web
+
+- The system runs in a browser too, as a platform of its own (`kernel/platform/web/`, `__JSOS_ARCH__` `"web"`): the kernel's TypeScript as it is, in the browser's engine, not compiled by `jsosc`. Vite serves it (`npm run dev` in `kernel/platform/web/`, which has a `package.json` of its own, so the kernel's packages stay the kernel's), with `jsos:intrinsics` the platform's own module. It has no hardware: no drivers, network, sound or userland; the root is a tmpfs.
+- An agent is a Web Worker. Mailboxes and the agents' table are SharedArrayBuffers every worker has; what a message passes of its own goes through the page by `postMessage`, and the message waits until it's there.
+- Promise jobs are the platform's own queue, which the kernel drains, as the runtime's are: async functions and generators are lowered to generators that await through it.
+- On the web an agent's event loop doesn't block when it has nothing to do: it gives the browser its turn, having said when it wants to run again (`agentNextTimer`), and runs again then or at a message. Waits inside a task block.
+
 ## DOM and CSS (planned)
 
 - Real, unmodified `react-dom`, on a DOM we implement; not `react-fb` host components that look like one.

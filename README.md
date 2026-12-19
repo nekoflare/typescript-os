@@ -97,6 +97,12 @@ There's one filesystem (`kernel/src/fs/`), which an agent of its own has, for th
 
 `ports/README.md` says how to build, change and try single packages.
 
+The desktop runs in a browser too, without hardware (`kernel/platform/web/`):
+
+    cd kernel && npm install
+    cd platform/web && npm install
+    npm run dev        # then open the address Vite gives
+
 
 Hardware/host functions come from the special module `jsos:intrinsics`
 (for the host: `print`, which writes ToString of its argument and a newline, and `gc`, which forces a collection; the kernel's are in `kernel/src/intrinsics.d.ts`).

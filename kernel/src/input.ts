@@ -3,7 +3,7 @@
 // react-fb dispatches (KeyboardEvent-like keys with modifiers, repeated
 // while held; the one pointer, with its cursor drawn), and the Host that
 // runs the event loop in real time.
-import { irqWait, timeNow } from "jsos:intrinsics";
+import { agentNextTimer, irqWait, timeNow } from "jsos:intrinsics";
 import { pointerAt, screen } from "./fb";
 import type { Host } from "./globals";
 import {
@@ -318,15 +318,20 @@ export function machineHost(): Host {
       runTimers();
     },
     // Drivers' sleeps (hw/wait.ts) wake it too.
-    wait: irqs
-      ? (until: number) => {
-          const t = timeNow();
-          irqWait(Math.min(until, nextTimer()));
-          idle += timeNow() - t;
-        }
-      : (until: number) => {
-          const end = Math.min(until, nextTimer());
-          while (timeNow() < end && !inputPending()) {}
-        },
+    // The web's input is news from the page (platform/web/page.ts), a
+    // message; the browser waits for it (globals.ts Host).
+    wait:
+      __JSOS_ARCH__ === "web"
+        ? (until: number) => agentNextTimer(Math.min(until, nextTimer()))
+        : irqs
+          ? (until: number) => {
+              const t = timeNow();
+              irqWait(Math.min(until, nextTimer()));
+              idle += timeNow() - t;
+            }
+          : (until: number) => {
+              const end = Math.min(until, nextTimer());
+              while (timeNow() < end && !inputPending()) {}
+            },
   };
 }

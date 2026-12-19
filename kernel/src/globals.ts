@@ -52,7 +52,12 @@ export type Host = {
   now(): number;
   /** Handles the input that has arrived. */
   poll(): void;
-  /** Returns when there may be input, or at `until` (Infinity: only for input). */
+  /**
+   * Returns when there may be input, or at `until` (Infinity: only for
+   * input). On the web it doesn't wait but says when the loop is to run
+   * again (agentNextTimer), and the loop returns: the browser has its turn
+   * (platform/web/agent.ts runs the loop again then, or at a message).
+   */
   wait(until: number): void;
 };
 
@@ -565,7 +570,8 @@ function drainMicrotasks(): void {
 
 /**
  * Runs timers, microtasks and (with a Host) input. Without a Host it returns
- * when nothing is left to do; with one it never returns.
+ * when nothing is left to do; with one it never returns, but on the web,
+ * where it returns whenever it would wait (Host.wait).
  */
 export function runEventLoop(): void {
   if (host === null) clockSet(clock);
@@ -593,6 +599,7 @@ export function runEventLoop(): void {
     if (host !== null) {
       if (next === null || next.at > host.now()) {
         host.wait(next === null ? Infinity : next.at);
+        if (__JSOS_ARCH__ === "web") return;
         continue;
       }
     } else {
@@ -676,6 +683,7 @@ if (inWorker) {
     now: () => (virtual() ? clockNow() + 0.001 : timeNow()),
     poll() {},
     wait: (until) => {
+      if (__JSOS_ARCH__ === "web") return agentNextTimer(until);
       const was = onVirtual;
       if (!virtual()) return agentWait(until);
       // (`until` is the other clock's: the loop looks again.)

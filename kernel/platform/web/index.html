@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>TypeScriptOS</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: #000;
+      }
+      #screen {
+        position: fixed;
+        inset: 0;
+        width: 100vw;
+        height: 100vh;
+        image-rendering: pixelated;
+        touch-action: none;
+        outline: none;
+      }
+      #pointer,
+      #pointer-xor {
+        position: fixed;
+        pointer-events: none;
+        image-rendering: pixelated;
+      }
+      #pointer-xor {
+        mix-blend-mode: difference;
+      }
+      #log {
+        position: fixed;
+        inset: 0;
+        margin: 0;
+        padding: 8px;
+        overflow: auto;
+        color: #c0c0c0;
+        background: #000;
+        font: 14px/1.3 monospace;
+        white-space: pre-wrap;
+        pointer-events: none;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="screen" tabindex="0"></canvas>
+    <canvas id="pointer" hidden></canvas>
+    <canvas id="pointer-xor" hidden></canvas>
+    <pre id="log"></pre>
+    <script type="module" src="./page.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,13 @@
+{
+  "name": "jsos-web",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "vite"
+  },
+  "devDependencies": {
+    "@oxc-project/runtime": "^0.163.0",
+    "vite": "^8.4.4"
+  }
+}
