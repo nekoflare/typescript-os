@@ -68,6 +68,7 @@ import { FILE_COMMANDS, completions, pathOf, reason } from "./terminal-files";
 import { ftpCommand } from "./ftp";
 import { telnetCommand } from "./telnet";
 import { speedtestCommand } from "./speedtest";
+import { httpdCommand } from "./httpd";
 import { formatDate, formatDuration } from "@/shell/clock";
 import { useSystem } from "@/store";
 import { log } from "@/shell/log";
@@ -1410,6 +1411,10 @@ const COMMANDS: Record<string, Command> = {
   speedtest: {
     help: "speedtest: latency, download and upload speed, against speed.cloudflare.com",
     run: (a, c) => speedtestCommand(a, c),
+  },
+  httpd: {
+    help: "httpd [-p port] [directory]: serve a directory over HTTP (port 8000), until Ctrl+C",
+    run: (a, c) => httpdCommand(a, c),
   },
   telnet: {
     help: "telnet host [port]: a Telnet session, a line at a time (Ctrl+C closes it)",
