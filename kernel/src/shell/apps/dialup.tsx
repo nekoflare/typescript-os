@@ -604,7 +604,7 @@ function Sheet({
   children?: ReactNode;
   testID: string;
 }) {
-  // Its height is its content's: the window fits it.
+  // Its size is its content's: the window fits it.
   return (
     <OwnedWindow title={title} onClose={onClose} testID={testID}>
       <FormView
@@ -612,7 +612,6 @@ function Sheet({
         onEnter={onOk}
         onEscape={onClose}
         style={{
-          width: LABEL_W + FIELD_W + 6 + 3 * 12 + 84,
           flexDirection: "row",
           padding: 12,
           gap: 12,
@@ -621,7 +620,7 @@ function Sheet({
           color: BLACK,
         }}
       >
-        <View style={{ gap: 7, flexGrow: 1 }}>
+        <View style={{ gap: 7, width: LABEL_W + 6 + FIELD_W }}>
           <View
             style={{
               flexDirection: "row",
