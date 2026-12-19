@@ -1,8 +1,9 @@
 // httpd: a web server for a directory, as Python's `python -m http.server`
 // is one: GET and HEAD of its files, a listing of a directory without an
 // index.html, and a line of log for each request. It runs until Ctrl+C.
-// Files are read as who's logged on reads them; nothing outside the
-// directory is served, through `..` or through links (realpath).
+// Files are read as who's logged on reads them; `..` doesn't leave the
+// directory, but links in it are followed, as http.server follows them
+// (the desktop's pictures are links to /usr/share/pictures).
 //
 // What comes from the network isn't trusted: a request's head is at most
 // HEAD_MAX bytes and has REQUEST_TIMEOUT ms to come, and there are at most
@@ -200,14 +201,9 @@ async function serve(
   }
   if (wanted.includes("\0")) return log(line, await error(s, 400, head));
 
-  let path = join(root, wanted.slice(1));
-  try {
-    path = await files.realpath(path);
-  } catch {
-    return log(line, await error(s, 404, head));
-  }
-  if (path !== root && !path.startsWith(root === "/" ? "/" : `${root}/`))
-    return log(line, await error(s, 403, head));
+  // `..` is resolved against "/" first, so that it stops at the directory;
+  // links in it are followed wherever they go, as http.server follows them.
+  let path = join(root, join("/", wanted).slice(1));
 
   try {
     let st = await files.stat(path);
