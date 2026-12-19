@@ -55,8 +55,7 @@ const SAYS: Record<DialState, string> = {
 };
 
 type Sheet =
-  | { kind: "edit"; was: string | null }
-  | { kind: "connect"; name: string };
+  { kind: "edit"; was: string | null } | { kind: "connect"; name: string };
 
 export function DialUpNetworking({ width, height }: AppProps) {
   const wm = useWM();
@@ -164,7 +163,12 @@ export function DialUpNetworking({ width, height }: AppProps) {
       </View>
       <View
         testID="dialup-pane"
-        style={{ width, height: paneH, backgroundColor: WHITE, bevel: "sunken" }}
+        style={{
+          width,
+          height: paneH,
+          backgroundColor: WHITE,
+          bevel: "sunken",
+        }}
         onMouseDown={() => setSel(null)}
       >
         {items.map((it, i) => {
@@ -229,7 +233,11 @@ export function DialUpNetworking({ width, height }: AppProps) {
             justifyContent: "center",
           }}
         >
-          <Text testID="dialup-status" numberOfLines={1} style={{ fontSize: FONT }}>
+          <Text
+            testID="dialup-status"
+            numberOfLines={1}
+            style={{ fontSize: FONT }}
+          >
             {state === "connected"
               ? `Connected to ${calling}`
               : `${items.length} object(s)`}
@@ -280,9 +288,7 @@ function EditSheet({
   onDone: (name: string) => void;
 }) {
   const form = useForm(["name", "number"]);
-  const [name, setName] = useState(
-    connection?.name ?? "TypeScriptOS Online",
-  );
+  const [name, setName] = useState(connection?.name ?? "TypeScriptOS Online");
   const [number, setNumber] = useState(connection?.number ?? defaultNumber());
   const ok = (): void => {
     const c: Connection = {
@@ -519,7 +525,10 @@ export function DialUpStatus({ id }: AppProps) {
   const state = useDialUp((s) => s.state);
   const name = useDialUp((s) => s.name);
   useEffect(() => {
-    wm.setTitle(id, state === "connected" ? `Connected to ${name}` : "Dial-Up Networking");
+    wm.setTitle(
+      id,
+      state === "connected" ? `Connected to ${name}` : "Dial-Up Networking",
+    );
     wm.fit(id, 330, 150);
   }, [state, name]);
   // It goes when the connection does.
@@ -595,20 +604,15 @@ function Sheet({
   children?: ReactNode;
   testID: string;
 }) {
-  const rows = Array.isArray(children) ? children.length : 1;
+  // Its height is its content's: the window fits it.
   return (
-    <OwnedWindow
-      title={title}
-      width={LABEL_W + FIELD_W + 6 + 3 * 12 + 84}
-      height={24 + 42 + rows * 27}
-      onClose={onClose}
-      testID={testID}
-    >
+    <OwnedWindow title={title} onClose={onClose} testID={testID}>
       <FormView
         form={form}
         onEnter={onOk}
         onEscape={onClose}
         style={{
+          width: LABEL_W + FIELD_W + 6 + 3 * 12 + 84,
           flexDirection: "row",
           padding: 12,
           gap: 12,
