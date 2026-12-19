@@ -518,7 +518,9 @@ MAX_MESSAGE = 65536
 
 
 async def ws_read(reader, writer):
-    """The next message, (opcode, bytes); pings are answered. None: it's closed."""
+    """The next message, (opcode, bytes); pings are answered, and pongs
+    given as (10, b""), since they're what says a quiet caller is still
+    there. None: it's closed."""
     parts, first = [], None
     while True:
         b0, b1 = await reader.readexactly(2)
@@ -543,7 +545,7 @@ async def ws_read(reader, writer):
             ws_send(writer, 10, bytes(data))
             continue
         if op == 10:
-            continue
+            return 10, b""
         if op != 0:
             first, parts = op, []
         parts.append(bytes(data))
