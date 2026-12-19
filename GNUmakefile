@@ -667,6 +667,18 @@ untap:
 	-sudo iptables -D FORWARD -i $(TAP_BRIDGE) -o $(TAP_BRIDGE) -j ACCEPT
 	-! $(ufw_active) || sudo ufw delete allow in on $(TAP_BRIDGE)
 
+# The web build (kernel/platform/web/, npm install'ed there and in kernel/)
+# in site/, and that put on a server: what's in DEPLOY_DIR on DEPLOY_HOST is
+# replaced, as root's, by ssh. Old builds' assets stay there; they're named
+# by their hashes and do no harm.
+DEPLOY_HOST := root@pornhub
+DEPLOY_DIR := /root/TSOS
+.PHONY: site deploy
+site:
+	cd kernel/platform/web && npm run build -- --outDir ../../../site --emptyOutDir
+deploy: site
+	tar -czf - --owner=0 --group=0 -C site . | ssh $(DEPLOY_HOST) "mkdir -p $(DEPLOY_DIR) && tar -xzf - -C $(DEPLOY_DIR)"
+
 .PHONY: clean
 clean:
 	$(MAKE) -C kernel clean

@@ -104,6 +104,9 @@ The desktop runs in a browser too, without hardware (`kernel/platform/web/`):
     npm run dev        # then open the address Vite gives
     npm run build      # or: dist/, for a server of your own
 
+`make deploy` (at the top level) builds it into `site/` and puts that on
+`DEPLOY_HOST`, in `DEPLOY_DIR`, by ssh.
+
 `dist/` can go anywhere on a server that sends every file of it with
 `Cross-Origin-Opener-Policy: same-origin` and
 `Cross-Origin-Embedder-Policy: require-corp` (without them there's no
