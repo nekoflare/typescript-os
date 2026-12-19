@@ -14,7 +14,10 @@ abbreviated as far as they're unambiguous, with `?` for help.
 
 Accounts may have limits of their own: a bandwidth, a quota of data (in
 MB, 10^6 bytes, both ways) for each day, week or month, and calls at
-once. What they've used is kept (usage.json, next to the startup
+once. They may have an address of their own, ports of the server's IPv4
+address forwarded to it (`ip nat inside source static`), and, where
+there's a NAT64 prefix (`nat64 prefix stateful`), what comes to its IPv6
+address let in (`ipv6 inbound`). What they've used is kept (usage.json, next to the startup
 configuration), so it lasts a restart; a quota used up hangs up and keeps
 them from calling until the period's over (UTC).
 
@@ -52,6 +55,9 @@ BLOCK_WINDOW = 300
 LINE_MAX = 512
 LINES_MAX = 256
 USERS_MAX = 1000
+FORWARDS_MAX = 256
+# Ports nobody's forwarded: mail, and the console's.
+FORWARD_REFUSED = {25, 2323}
 CONFIG_MAX = 1 << 20
 
 # ------------------------------------------------------------ secrets
@@ -124,14 +130,20 @@ class Account:
         self.quota = None
         self.period = "monthly"
         self.sessions = None
+        # Its own address (an IPv4Address of the pool), and whether its IPv6
+        # address lets anything in.
+        self.address = None
+        self.inbound6 = False
 
     def copy(self):
         a = Account(self.priv, self.secret)
-        a.bandwidth, a.quota, a.period, a.sessions = (
+        a.bandwidth, a.quota, a.period, a.sessions, a.address, a.inbound6 = (
             self.bandwidth,
             self.quota,
             self.period,
             self.sessions,
+            self.address,
+            self.inbound6,
         )
         return a
 
@@ -146,7 +158,51 @@ class Account:
             w.append("quota %d %s" % (self.quota, self.period))
         if self.sessions:
             w.append("max-sessions %d" % self.sessions)
+        if self.address:
+            w.append("ip address %s" % self.address)
+        if self.inbound6:
+            w.append("ipv6 inbound")
         return " ".join(w)
+
+
+class Forward:
+    """A static forward: the server's IPv4 port `outside` (TCP or UDP) to
+    `inside`'s `port`."""
+
+    def __init__(self, proto: str, inside, port: int, outside: int):
+        self.proto, self.inside, self.port, self.outside = proto, inside, port, outside
+
+    def __eq__(self, o):
+        return isinstance(o, Forward) and self.words() == o.words()
+
+    def words(self) -> str:
+        return "ip nat inside source static %s %s %d interface Ethernet0 %d" % (
+            self.proto,
+            self.inside,
+            self.port,
+            self.outside,
+        )
+
+
+def listening(proto: str) -> set:
+    """The ports (TCP: listening; UDP: bound) this host has sockets on
+    other than its loopback's: forwarded, they'd be taken from it."""
+    ports = set()
+    for v in ("", "6"):
+        try:
+            with open("/proc/net/%s%s" % (proto, v)) as f:
+                rows = f.read().splitlines()[1:]
+        except OSError:
+            continue
+        for row in rows:
+            w = row.split()
+            if len(w) < 4 or (proto == "tcp" and w[3] != "0A"):
+                continue
+            addr, _, port = w[1].partition(":")
+            if addr in ("0100007F", "00000000000000000000000001000000"):
+                continue
+            ports.add(int(port, 16))
+    return ports
 
 
 def period_bounds(period: str, now: float):
@@ -249,8 +305,16 @@ class Config:
         self.shutdown = False
         self.dns = [ipaddress.IPv4Address("1.1.1.1"), ipaddress.IPv4Address("9.9.9.9")]
         self.lease = 86400
+        # The /96 callers' IPv6 addresses are in (an IPv6Network), or None.
+        self.nat64 = None
+        self.forwards = []
         # The console's idle sessions end (s; 0: never).
         self.exec_timeout = 600
+
+    def reserved(self) -> set:
+        """The pool's addresses that are kept: accounts' own, and forwards'."""
+        r = {a.address for a in self.users.values() if a.address is not None}
+        return r | {f.inside for f in self.forwards}
 
     @property
     def rate(self) -> int:
@@ -296,6 +360,10 @@ class Config:
         if self.shutdown:
             c.append(" shutdown")
         c.append("!")
+        if self.nat64 is not None:
+            c += ["nat64 prefix stateful %s" % self.nat64, "!"]
+        if self.forwards:
+            c += [f.words() for f in self.forwards] + ["!"]
         if self.motd:
             c += ["banner motd ^C%s^C" % self.motd, "!"]
         c += [
@@ -421,6 +489,19 @@ HELP = {
     "enable secret": "Assign the privileged level secret",
     "end": "Exit from configure mode",
     "exec-timeout": "Set the EXEC timeout",
+    "ethernet0": "The server's own interface (its IPv4 address)",
+    "inside": "Inside address translation",
+    "nat": "NAT configuration commands",
+    "nat64": "NAT64 configuration and status",
+    "prefix": "NAT64 prefix (callers' IPv6 addresses)",
+    "show ip nat translations": "Translation entries",
+    "source": "Source address translation",
+    "static": "Static NAT mappings",
+    "stateful": "The /96 callers' addresses are in",
+    "statistics": "NAT64 counters",
+    "tcp": "Transmission Control Protocol",
+    "translations": "Translation entries",
+    "udp": "User Datagram Protocol",
     "hostname": "Set system's network name",
     "interface": "Select an interface to configure",
     "interfaces": "Interface status and configuration",
@@ -927,7 +1008,7 @@ def secret_of(rest: str):
     if kind == "8" and more:
         return (None, more) if parse_hash(more) and " " not in more else "% That isn't a hash of ours."
     if kind in ("5", "7", "9") and more:
-        return "% Type %s secrets aren't kept here: give it as 0 (plain) or 8." % kind
+        return "%% Type %s secrets aren't kept here: give it as 0 (plain) or 8." % kind
     plain = more if kind == "0" and more else rest.strip()
     if not 1 <= len(plain) <= 128:
         return "% A secret is 1 to 128 characters."
@@ -1087,6 +1168,12 @@ async def c_show_caller(sh, who=None):
             sh.out("  User: %s, line Di%d, service Dial-Up" % (c.user, c.line))
             sh.out("        Active time %s, Idle time %s" % (hms(now - c.since), hms(now - c.last)))
             sh.out("  IP: Peer %s, MAC %s, calling from %s" % (c.ip, dotted_mac(c.mac), c.peer))
+            a6 = sh.server.address6(c)
+            if a6 is not None:
+                sh.out(
+                    "  IPv6: %s, inbound %s"
+                    % (a6, "permitted" if sh.server.inbound6(c.user) else "refused")
+                )
             sh.out("  Counts: %d packets input, %d bytes" % (c.in_packets, c.in_bytes))
             sh.out("          %d packets output, %d bytes" % (c.out_packets, c.out_bytes))
             a = sh.config.users.get(c.user)
@@ -1147,6 +1234,8 @@ async def c_show_interfaces(sh):
     if cfg.description:
         sh.out("  Description: %s" % cfg.description)
     sh.out("  Internet address is %s/%d" % (cfg.gateway, cfg.net.prefixlen))
+    if cfg.nat64 is not None:
+        sh.out("  Callers' IPv6 addresses are in %s (NAT64)" % cfg.nat64)
     sh.out("  MTU %d bytes, BW %d Kbit/sec a call, each way" % (srv.mtu if srv else 1500, cfg.bandwidth))
     sh.out(
         "  %s up, %d at most, %d a user"
@@ -1175,7 +1264,9 @@ async def c_show_dhcp_binding(sh):
     wall = time.time() - time.monotonic()
     for c in sh.server.callers() if sh.server else []:
         expires = time.strftime("%b %d %Y %I:%M %p", time.gmtime(wall + c.since + sh.config.lease))
-        sh.out("%-15s %-19s %-24s %-10s %s" % (c.ip, dotted_mac(c.mac), expires, "Automatic", c.user))
+        a = sh.config.users.get(c.user)
+        kind = "Manual" if a is not None and a.address == c.ip else "Automatic"
+        sh.out("%-15s %-19s %-24s %-10s %s" % (c.ip, dotted_mac(c.mac), expires, kind, c.user))
 
 
 async def c_show_logging(sh):
@@ -1328,8 +1419,27 @@ async def c_no_enable_secret(sh):
 
 USERNAME_HELP = (
     "[privilege 0-15] [bandwidth KBPS] [quota MB daily|weekly|monthly] "
-    "[max-sessions 1-16] secret [0|8] SECRET"
+    "[max-sessions 1-16] [ip address A.B.C.D] [ipv6 inbound] secret [0|8] SECRET"
 )
+LIMITS = "bandwidth | quota | max-sessions | ip address | ipv6 inbound"
+
+
+def pool_address(sh, name, tok):
+    """`tok` as an address of the pool for `name`'s own, or None (said why)."""
+    cfg = sh.config
+    try:
+        ip = ipaddress.IPv4Address(tok)
+    except ValueError:
+        sh.out("%% %s isn't an IPv4 address." % tok)
+        return None
+    if ip not in cfg.net or ip in (cfg.net.network_address, cfg.net.broadcast_address, cfg.gateway):
+        sh.out("%% %s isn't an address of the pool (%s)." % (ip, cfg.net))
+        return None
+    for other, a in cfg.users.items():
+        if other != name and a.address == ip:
+            sh.out("%% %s is %s's." % (ip, other))
+            return None
+    return ip
 
 
 def number(toks, i, lo, hi):
@@ -1385,6 +1495,21 @@ async def c_username(sh, name, rest):
                 return
             a.sessions = n
             i += 2
+        elif word == "ip":
+            if i + 2 >= len(toks) or not "address".startswith(toks[i + 1][0].lower()):
+                sh.out("% ip takes address A.B.C.D.")
+                return
+            ip = pool_address(sh, name, toks[i + 2][0])
+            if ip is None:
+                return
+            a.address = ip
+            i += 3
+        elif word == "ipv6":
+            if i + 1 >= len(toks) or not "inbound".startswith(toks[i + 1][0].lower()):
+                sh.out("% ipv6 takes inbound.")
+                return
+            a.inbound6 = True
+            i += 2
         elif len(word) >= 2 and ("secret".startswith(word) or "password".startswith(word)):
             if i + 1 >= len(toks):
                 sh.out("% A secret is needed.")
@@ -1407,6 +1532,7 @@ async def c_username(sh, name, rest):
     sh.configured()
     if sh.server:
         sh.server.enforce(name)
+        sh.server.reconfigure()
 
 
 async def c_no_username(sh, name):
@@ -1422,6 +1548,7 @@ async def c_no_username(sh, name):
                 sh.server.hang_up(c, "Your account was removed.")
         sh.server.usage.clear(name)
         sh.console.kick(name)
+        sh.server.reconfigure()
     if not any(a.priv >= 15 for a in cfg.users.values()) and not isinstance(sh, Replay):
         sh.out("% Warning: no user has privilege 15 now.")
 
@@ -1431,18 +1558,32 @@ async def c_no_username_limit(sh, name, what):
     if a is None:
         sh.out("%% There's no user %s." % name)
         return
-    for tok, _ in tokens(what):
-        t = tok.lower()
-        if "bandwidth".startswith(t):
+    toks = [t.lower() for t, _ in tokens(what)]
+    i = 0
+    while i < len(toks):
+        t = toks[i]
+        nxt = toks[i + 1] if i + 1 < len(toks) else ""
+        if t == "ip" and nxt and "address".startswith(nxt):
+            a.address = None
+            i += 2
+        elif t == "ipv6" and nxt and "inbound".startswith(nxt):
+            a.inbound6 = False
+            i += 2
+        elif "bandwidth".startswith(t):
             a.bandwidth = None
+            i += 1
         elif "quota".startswith(t):
             a.quota = None
+            i += 1
         elif "max-sessions".startswith(t):
             a.sessions = None
+            i += 1
         else:
-            sh.out("%% %s: bandwidth, quota or max-sessions." % tok)
+            sh.out("%% %s: %s." % (toks[i], LIMITS))
             return
     sh.configured()
+    if sh.server:
+        sh.server.reconfigure()
 
 
 async def c_show_quota(sh):
@@ -1473,6 +1614,126 @@ async def c_clear_quota(sh, who):
         sh.server.usage.clear(who)
     log.info("%%QUOTA-5-CLEARED: %s's usage cleared by %s%s", who, sh.user, sh.where())
     sh.out("[OK]")
+
+
+async def c_nat64_prefix(sh, text):
+    try:
+        net = ipaddress.IPv6Network(text)
+    except ValueError:
+        sh.out("%% %s isn't an IPv6 prefix (with its host bits 0)." % text)
+        return
+    if net.prefixlen != 96:
+        sh.out("% The prefix is a /96: callers' IPv4 addresses are its last 32 bits.")
+        return
+    if not net.is_global or net.subnet_of(ipaddress.IPv6Network("64:ff9b::/96")):
+        sh.out("% The prefix is a global one of this server's (not the well-known 64:ff9b::/96).")
+        return
+    sh.config.nat64 = net
+    sh.configured()
+    if sh.server:
+        sh.server.reconfigure()
+
+
+async def c_no_nat64_prefix(sh):
+    sh.config.nat64 = None
+    sh.configured()
+    if sh.server:
+        sh.server.reconfigure()
+
+
+async def c_forward(sh, proto, inside, port, outside):
+    cfg = sh.config
+    f = Forward(proto, inside, port, outside)
+    if f in cfg.forwards:
+        return
+    if inside not in cfg.net or inside in (cfg.net.network_address, cfg.net.broadcast_address, cfg.gateway):
+        sh.out("%% %s isn't an address of the pool (%s)." % (inside, cfg.net))
+        return
+    if not isinstance(sh, Replay) and not any(a.address == inside for a in cfg.users.values()):
+        sh.out("%% %s is nobody's: give it to a user first (username NAME ip address %s)." % (inside, inside))
+        return
+    if outside in FORWARD_REFUSED or port == 25:
+        sh.out("%% %s port %d isn't forwarded." % (proto, outside if outside in FORWARD_REFUSED else port))
+        return
+    for g in cfg.forwards:
+        if g.proto == proto and g.outside == outside:
+            sh.out("%% %s port %d goes to %s:%d already." % (proto, outside, g.inside, g.port))
+            return
+    if not isinstance(sh, Replay) and outside in listening(proto):
+        sh.out("%% %s port %d is the server's own." % (proto, outside))
+        return
+    if len(cfg.forwards) >= FORWARDS_MAX:
+        sh.out("% There are too many forwards.")
+        return
+    cfg.forwards.append(f)
+    sh.configured()
+    if sh.server:
+        sh.server.reconfigure()
+
+
+async def c_no_forward(sh, proto, inside, port, outside):
+    f = Forward(proto, inside, port, outside)
+    if f not in sh.config.forwards:
+        sh.out("% There's no such forward.")
+        return
+    sh.config.forwards.remove(f)
+    sh.configured()
+    if sh.server:
+        sh.server.reconfigure()
+
+
+async def c_show_nat(sh):
+    fs = sh.config.forwards
+    if not fs:
+        sh.out("No translations.")
+        return
+    sh.out("Pro  Inside global         Inside local          Outside local         Outside global")
+    for f in fs:
+        sh.out(
+            "%-4s %-21s %-21s %-21s %s"
+            % (f.proto, "Ethernet0:%d" % f.outside, "%s:%d" % (f.inside, f.port), "---", "---")
+        )
+
+
+async def c_show_nat64(sh):
+    srv = sh.server
+    if not srv or srv.nat64.prefix is None:
+        sh.out("NAT64 isn't on (nat64 prefix stateful).")
+        return
+    now = time.monotonic()
+    any_ = False
+    for c in srv.callers():
+        t = getattr(c, "nat64", None)
+        sh.out(
+            "Di%d %s: %s (%s), inbound %s"
+            % (c.line, c.user, srv.address6(c), c.ip, "permitted" if srv.inbound6(c.user) else "refused")
+        )
+        if t is not None and t.by6:
+            sh.out("  %-40s %-15s %s" % ("Remote IPv6", "Seen as", "Idle"))
+            for a6, (a4, last) in reversed(t.by6.items()):
+                sh.out(
+                    "  %-40s %-15s %s"
+                    % (ipaddress.IPv6Address(a6), ipaddress.IPv4Address(a4), hms(now - last))
+                )
+        any_ = True
+    if not any_:
+        sh.out("No callers.")
+
+
+async def c_show_nat64_stats(sh):
+    srv = sh.server
+    cfg = sh.config
+    sh.out("NAT64 prefix: %s" % (cfg.nat64 or "none"))
+    if not srv:
+        return
+    st = srv.nat64.stats
+    sh.out("  Translated: %d packets to callers, %d from them" % (st["in"], st["out"]))
+    sh.out("  Refused: %d (to nobody, or to an account without ipv6 inbound)" % st["refused"])
+    sh.out("  Dropped: %d malformed, untranslatable or mail" % st["dropped"])
+    sh.out("  Unmapped: %d from callers to no host they know" % st["unmapped"])
+    sh.out("  Too big for IPv6: %d" % st["too_big"])
+    n = sum(len(getattr(c, "nat64").by6) for c in srv.callers() if getattr(c, "nat64", None))
+    sh.out("  Mappings: %d" % n)
 
 
 async def c_interface(sh):
@@ -1659,6 +1920,9 @@ TABLES = {
         Cmd("show ip dhcp binding", c_show_dhcp_binding),
         Cmd("show logging", c_show_logging),
         Cmd("show quota", c_show_quota),
+        Cmd("show ip nat translations", c_show_nat),
+        Cmd("show nat64 translations", c_show_nat64),
+        Cmd("show nat64 statistics", c_show_nat64_stats),
         Cmd("show running-config", c_show_running),
         Cmd("show startup-config", c_show_startup),
         Cmd("write", c_write_memory),
@@ -1681,7 +1945,13 @@ TABLES = {
         Cmd("no enable secret", c_no_enable_secret),
         Cmd("username WORD LINE", c_username, arg=USERNAME_HELP),
         Cmd("no username WORD", c_no_username),
-        Cmd("no username WORD LINE", c_no_username_limit, arg="bandwidth | quota | max-sessions"),
+        Cmd("no username WORD LINE", c_no_username_limit, arg=LIMITS),
+        Cmd("nat64 prefix stateful WORD", c_nat64_prefix, arg="X:X:X:X::/96"),
+        Cmd("no nat64 prefix stateful", c_no_nat64_prefix),
+        Cmd("ip nat inside source static tcp A.B.C.D <1-65535> interface Ethernet0 <1-65535>", lambda sh, *a: c_forward(sh, "tcp", *a)),
+        Cmd("ip nat inside source static udp A.B.C.D <1-65535> interface Ethernet0 <1-65535>", lambda sh, *a: c_forward(sh, "udp", *a)),
+        Cmd("no ip nat inside source static tcp A.B.C.D <1-65535> interface Ethernet0 <1-65535>", lambda sh, *a: c_no_forward(sh, "tcp", *a)),
+        Cmd("no ip nat inside source static udp A.B.C.D <1-65535> interface Ethernet0 <1-65535>", lambda sh, *a: c_no_forward(sh, "udp", *a)),
         Cmd("interface Dialer0", c_interface),
         Cmd("ip dhcp pool WORD", c_dhcp_pool),
         Cmd("banner motd LINE", c_banner),

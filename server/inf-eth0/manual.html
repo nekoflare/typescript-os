@@ -2,7 +2,7 @@
 <HTML>
 <HEAD>
 <TITLE>inf-eth0 Operator's Manual</TITLE>
-<META NAME="description" CONTENT="How to run the inf-eth0 access server from its console: users, limits, usage, callers.">
+<META NAME="description" CONTENT="How to run the inf-eth0 access server from its console: users, limits, usage, callers, ports and IPv6.">
 </HEAD>
 <BODY BGCOLOR="#FFFFFF" TEXT="#000000" LINK="#0000EE" VLINK="#551A8B" ALINK="#FF0000">
 
@@ -29,6 +29,7 @@
 <LI><A HREF="#usage">Watching and resetting usage</A>
 <LI><A HREF="#callers">Who's online, and hanging people up</A>
 <LI><A HREF="#service">Settings for everybody</A>
+<LI><A HREF="#ports">Addresses, ports and IPv6</A>
 <LI><A HREF="#watch">Keeping an eye on things</A>
 <LI><A HREF="#trouble">When things go wrong</A>
 <LI><A HREF="#cheat">Cheat sheet</A>
@@ -390,7 +391,67 @@ sessions after 30 minutes (minutes, seconds; <TT>0 0</TT> is never).</TD></TR>
 <HR>
 
 <!-- ============================================================ -->
-<H2><A NAME="watch">9. Keeping an eye on things</A></H2>
+<H2><A NAME="ports">9. Addresses, ports and IPv6</A></H2>
+
+<P>Callers are behind the server: on their own they can call out, but nobody can call
+<I>them</I>. You can open that up a user at a time, two ways. Neither changes anything
+for TypeScriptOS: it only ever sees IPv4.</P>
+
+<H3>Give a user an address of their own</H3>
+<PRE>
+inf-eth0(config)#<B>username alice ip address 10.64.0.5</B>
+</PRE>
+<P>Her calls get 10.64.0.5 from now on (her <I>first</I> call, if she has more than one at
+once; the others get any address). Nobody else is ever given it. <TT>no username alice ip
+address</TT> takes it away again. <TT>show ip dhcp binding</TT> says <TT>Manual</TT> for
+calls on an address of their own.</P>
+
+<H3>Forward a port of the server to them (IPv4)</H3>
+<PRE>
+inf-eth0(config)#<B>ip nat inside source static tcp 10.64.0.5 80 interface Ethernet0 8080</B>
+inf-eth0(config)#<B>ip nat inside source static udp 10.64.0.5 27015 interface Ethernet0 27015</B>
+</PRE>
+<P>The first sends whatever reaches the server's own IPv4 address on TCP port 8080 to alice's
+port 80. The address has to be somebody's own first. Each port of the server goes to one
+place only. These are refused:</P>
+<UL>
+<LI>port 25 (mail), either side;
+<LI>ports the server uses itself (SSH, the web server, the console), since they'd stop
+working. <TT>show logging</TT> says <TT>%NAT-4-PORT</TT> if one that was forwarded
+becomes the server's later: it isn't forwarded while that's so.
+</UL>
+<P><TT>no ip nat inside source static ...</TT> (the same line) removes one;
+<TT>show ip nat translations</TT> lists them.</P>
+
+<H3>IPv6: an address for everybody, with every port</H3>
+<P>Tell the server which part of its IPv6 addresses callers get, once:</P>
+<PRE>
+inf-eth0(config)#<B>nat64 prefix stateful 2a00:ccc1:102:31c::/96</B>
+</PRE>
+<P>Every caller's address is then an IPv6 address too: 10.64.0.5 is
+<TT>2a00:ccc1:102:31c::a40:5</TT> (its four numbers, in hexadecimal, at the end).
+<TT>show caller user NAME</TT> shows it. But nothing gets in until you let it, a user at a
+time:</P>
+<PRE>
+inf-eth0(config)#<B>username alice ipv6 inbound</B>
+</PRE>
+<P>Now anyone on the IPv6 Internet can reach any port of hers but 25. The server
+translates (<B>NAT64</B>): what she gets is IPv4, from an address like 100.64.0.1 that
+stands for the IPv6 computer while they talk. So her programs don't see the real IPv6
+address: <TT>show nat64 translations</TT> does. With an address of her own, her IPv6
+address stays the same every time she calls. <TT>no username alice ipv6 inbound</TT> shuts
+it again; <TT>show nat64 statistics</TT> counts what was translated and what was turned
+away.</P>
+<P><B>Good to know:</B> what comes in counts toward her quota, and the Internet's scanners
+will find her. Whatever she runs answers from <I>your</I> server's addresses, so complaints
+about it come to you. And callers still can't reach computers that have IPv6 alone: only
+ones that called them first.</P>
+
+<P ALIGN=RIGHT><FONT SIZE=2><A HREF="#contents">Back to Contents</A></FONT></P>
+<HR>
+
+<!-- ============================================================ -->
+<H2><A NAME="watch">10. Keeping an eye on things</A></H2>
 
 <TABLE BORDER=1 CELLPADDING=5 CELLSPACING=0>
 <TR BGCOLOR="#C0C0C0"><TH>Command</TH><TH>Shows</TH></TR>
@@ -413,7 +474,7 @@ Dec 19 16:02:44.091: %QUOTA-4-EXCEEDED: alice (10.64.0.2) hung up: quota used up
 <HR>
 
 <!-- ============================================================ -->
-<H2><A NAME="trouble">10. When things go wrong</A></H2>
+<H2><A NAME="trouble">11. When things go wrong</A></H2>
 
 <DL>
 <DT><B>I forgot the password / locked myself out</B>
@@ -438,6 +499,13 @@ the console and not saved with <TT>write memory</TT> are lost.
 Dialer0 is shut down (<TT>show ip interface brief</TT>).
 <P>
 
+<DT><B>Nothing reaches a user over IPv6</B>
+<DD>Check <TT>show nat64 statistics</TT>: if nothing is counted at all, it isn't getting to
+the server. <TT>show logging</TT> says <TT>%NAT64-4-FORWARDING</TT> if the server's IPv6
+forwarding is off (the README says how to turn it on). If it's counted as refused, the
+user doesn't have <TT>ipv6 inbound</TT>, or isn't dialed in.
+<P>
+
 <DT><B>Where are the files?</B>
 <DD>
 <UL>
@@ -452,7 +520,7 @@ Dialer0 is shut down (<TT>show ip interface brief</TT>).
 <HR>
 
 <!-- ============================================================ -->
-<H2><A NAME="cheat">11. Cheat sheet</A></H2>
+<H2><A NAME="cheat">12. Cheat sheet</A></H2>
 
 <TABLE BORDER=1 CELLPADDING=4 CELLSPACING=0 WIDTH="100%">
 <TR BGCOLOR="#000080"><TH><FONT COLOR="#FFFFFF">I want to...</FONT></TH><TH><FONT COLOR="#FFFFFF">Type</FONT></TH></TR>
@@ -472,6 +540,10 @@ Dialer0 is shut down (<TT>show ip interface brief</TT>).
 <TR BGCOLOR="#E0E0E0"><TD>Reset someone's usage</TD><TD><TT>clear quota user NAME</TT></TD></TR>
 <TR><TD>See who's online</TD><TD><TT>show caller</TT></TD></TR>
 <TR BGCOLOR="#E0E0E0"><TD>Hang someone up</TD><TD><TT>clear line N</TT> or <TT>clear caller user NAME</TT></TD></TR>
+<TR><TD>Give someone an address of their own</TD><TD><TT>username NAME ip address 10.64.0.5</TT></TD></TR>
+<TR BGCOLOR="#E0E0E0"><TD>Forward the server's port 8080 to them</TD><TD><TT>ip nat inside source static tcp 10.64.0.5 80 interface Ethernet0 8080</TT></TD></TR>
+<TR><TD>Let IPv6 in to someone</TD><TD><TT>username NAME ipv6 inbound</TT></TD></TR>
+<TR BGCOLOR="#E0E0E0"><TD>See what's translated</TD><TD><TT>show nat64 translations</TT></TD></TR>
 <TR><TD>See what happened</TD><TD><TT>show logging</TT></TD></TR>
 <TR BGCOLOR="#E0E0E0"><TD>Get help</TD><TD><TT>?</TT></TD></TR>
 <TR><TD>Leave</TD><TD><TT>exit</TT></TD></TR>

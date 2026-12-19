@@ -10,7 +10,14 @@ address (10.64.0.1/24) is their gateway; the kernel routes them out, NATed
 tap goes to the caller its destination MAC (an ARP request: its target
 address) is, and nothing else; a caller's frames go out only with its own
 MAC and address. DHCP is answered here, from the caller's address, which
-is chosen when it connects.
+is chosen when it connects: its account's own, if it has one and it's
+free, or any other that isn't anybody's.
+
+Callers have IPv4 alone, but where the configuration has a NAT64 prefix
+each one's address is an IPv6 address too, which what's let in reaches
+(nat64.py; the tun inf-eth0-64 has the prefix's route). An account may
+also have ports of the server's IPv4 address forwarded to its own address
+(an iptables chain of DNATs this keeps as the configuration says).
 
 The accounts, limits and the rest are a configuration of IOS's kind
 (console.py), kept in /etc/inf-eth0/startup-config (INF_ETH0_CONFIG
@@ -42,10 +49,15 @@ import subprocess
 import sys
 import time
 
-from console import MB, PERIOD_NOUN, Account, Config, Console, Usage, hash_password, check_password
+from console import MB, PERIOD_NOUN, Account, Config, Console, Usage, hash_password, check_password, listening
+from nat64 import Nat64
 
 LISTEN = ("127.0.0.1", 8601)
 TAP = "inf-eth0"
+# IPv6 to and from callers' addresses (NAT64), and the nat table's chain of
+# forwarded ports (firewall.sh makes it).
+TUN6 = "inf-eth0-64"
+DNAT_CHAIN = "INF-ETH0-DNAT"
 NET = ipaddress.ip_network("10.64.0.0/24")
 GATEWAY = ipaddress.ip_address("10.64.0.1")
 CONFIG = os.environ.get("INF_ETH0_CONFIG", "/etc/inf-eth0/startup-config")
@@ -69,6 +81,7 @@ log = logging.getLogger("inf-eth0")
 # ------------------------------------------------------------ the tap
 
 TUNSETIFF = 0x400454CA
+IFF_TUN = 0x0001
 IFF_TAP = 0x0002
 IFF_NO_PI = 0x1000
 
@@ -89,6 +102,41 @@ def open_tap() -> int:
     ):
         subprocess.run(cmd, check=True)
     return fd
+
+
+def open_tun():
+    """The tun IPv6 to callers' addresses is routed to (None: there's no IPv6)."""
+    if not os.path.exists("/proc/sys/net/ipv6"):
+        return None
+    fd = os.open("/dev/net/tun", os.O_RDWR | os.O_NONBLOCK)
+    fcntl.ioctl(fd, TUNSETIFF, struct.pack("16sH", TUN6.encode(), IFF_TUN | IFF_NO_PI))
+    sysctl("net/ipv6/conf/%s/disable_ipv6" % TUN6, "0")
+    for cmd in (
+        ["ip", "link", "set", TUN6, "mtu", "1500"],
+        ["ip", "link", "set", TUN6, "up"],
+    ):
+        subprocess.run(cmd, check=True)
+    return fd
+
+
+def sysctl(name: str, value=None):
+    """/proc/sys/`name`, after it's set to `value` if that's given (None: it isn't there)."""
+    path = "/proc/sys/" + name
+    try:
+        if value is not None:
+            with open(path, "w") as f:
+                f.write(value)
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return None
+
+
+def default_dev(family: str):
+    """The interface IPv4's (-4) or IPv6's (-6) default route is on, or None."""
+    r = subprocess.run(["ip", family, "route", "show", "default"], capture_output=True, text=True)
+    w = r.stdout.split()
+    return w[w.index("dev") + 1] if "dev" in w[:-1] else None
 
 
 def tap_mac() -> bytes:
@@ -214,6 +262,10 @@ class Caller:
                     return self.dhcp(frame[14 + ihl + 8 :])
             if src != self.ip.packed:
                 return False
+            # 100.64.0.0/10: an IPv6 host, through NAT64.
+            if frame[30] == 100 and frame[31] & 0xC0 == 64:
+                self.server.nat64.from_caller(self, frame[14:])
+                return None
         else:
             return False
         self.server.to_tap(frame)
@@ -288,15 +340,133 @@ class Server:
         self.config = config
         self.usage = Usage(USAGE)
         self.fd = open_tap()
+        self.tun = open_tun()
+        self.nat64 = Nat64(self, GATEWAY.packed)
+        # What reconfigure() has done: the prefix routed to the tun, the
+        # addresses proxied (NDP) on the IPv6 default route's interface,
+        # the forwards in DNAT_CHAIN.
+        self.routed = None
+        self.proxied = set()
+        self.forwarded = None
+        self.mac = (-10.0, b"")
         self.by_mac: dict[bytes, Caller] = {}
         self.by_ip: dict[bytes, Caller] = {}
         self.stats = dict.fromkeys(
             ("in_packets", "in_bytes", "in_drops", "out_packets", "out_bytes", "out_drops"), 0
         )
 
-    @staticmethod
-    def tap_mac() -> bytes:
-        return tap_mac()
+    def tap_mac(self) -> bytes:
+        """The tap's MAC, read again every few seconds."""
+        t, mac = self.mac
+        if time.monotonic() - t > 5:
+            mac = tap_mac()
+            self.mac = (time.monotonic(), mac)
+        return mac
+
+    def inbound6(self, user: str) -> bool:
+        a = self.config.users.get(user)
+        return a is not None and a.inbound6
+
+    def address6(self, c):
+        """`c`'s IPv6 address, or None."""
+        if self.nat64.prefix is None:
+            return None
+        return ipaddress.IPv6Address(self.nat64.address6(c.ip.packed))
+
+    def to_caller(self, c, packet: bytes) -> None:
+        c.send_frame(c.mac + self.tap_mac() + struct.pack("!H", ETH_IP) + packet)
+
+    def to_tun(self, packet: bytes) -> None:
+        try:
+            os.write(self.tun, packet)
+        except OSError:
+            pass
+
+    def from_tun(self) -> None:
+        while True:
+            try:
+                packet = os.read(self.tun, 65536)
+            except BlockingIOError:
+                return
+            self.nat64.from_net(packet)
+
+    # ---- what the configuration has the host do: NAT64's route and
+    # proxies, and the forwarded ports
+
+    def reconfigure(self) -> None:
+        self.route6()
+        self.proxy6()
+        self.forward4()
+
+    def route6(self) -> None:
+        net = self.config.nat64 if self.tun is not None else None
+        if net == self.routed:
+            return
+        if self.routed is not None:
+            subprocess.run(["ip", "-6", "route", "del", str(self.routed), "dev", TUN6], stderr=subprocess.DEVNULL)
+            log.info("%%NAT64-5-PREFIX: %s isn't translated now", self.routed)
+        self.routed = None
+        self.nat64.prefix = None
+        if net is None:
+            if self.config.nat64 is not None:
+                log.warning("%NAT64-3-NOIPV6: this server has no IPv6: no prefix is translated")
+            return
+        r = subprocess.run(["ip", "-6", "route", "replace", str(net), "dev", TUN6], capture_output=True, text=True)
+        if r.returncode:
+            log.warning("%%NAT64-3-ROUTE: %s: %s", net, r.stderr.strip())
+            return
+        self.routed = net
+        self.nat64.prefix = net.network_address.packed[:12]
+        log.info("%%NAT64-5-PREFIX: %s is translated to callers' addresses", net)
+        if sysctl("net/ipv6/conf/all/forwarding") != "1":
+            log.warning("%NAT64-4-FORWARDING: net.ipv6.conf.all.forwarding is off: nothing reaches callers")
+        dev = default_dev("-6")
+        if dev is not None:
+            sysctl("net/ipv6/conf/%s/proxy_ndp" % dev, "1")
+
+    def proxy6(self) -> None:
+        """Answers neighbour solicitations for the addresses of the callers
+        who let anything in, on the IPv6 default route's interface: needed
+        where the prefix is on that link rather than routed here, harmless
+        where it's routed."""
+        want = set()
+        dev = default_dev("-6") if self.nat64.prefix is not None else None
+        if dev is not None:
+            for c in self.callers():
+                if self.inbound6(c.user):
+                    want.add((str(self.address6(c)), dev))
+        for a, d in self.proxied - want:
+            subprocess.run(["ip", "-6", "neigh", "del", "proxy", a, "dev", d], stderr=subprocess.DEVNULL)
+        for a, d in want - self.proxied:
+            subprocess.run(["ip", "-6", "neigh", "replace", "proxy", a, "dev", d], stderr=subprocess.DEVNULL)
+        self.proxied = want
+
+    def forward4(self) -> None:
+        """DNAT_CHAIN, as the configuration's static forwards say, but for
+        ports the server listens on itself."""
+        want = []
+        busy = {"tcp": listening("tcp"), "udp": listening("udp")}
+        for f in self.config.forwards:
+            if f.outside in busy[f.proto]:
+                log.warning("%%NAT-4-PORT: %s port %d is the server's own: not forwarded", f.proto, f.outside)
+                continue
+            want.append(f)
+        if want == self.forwarded:
+            return
+        rules = ["*nat", ":%s - [0:0]" % DNAT_CHAIN]
+        for f in want:
+            rules.append(
+                "-A %s -p %s --dport %d -j DNAT --to-destination %s:%d"
+                % (DNAT_CHAIN, f.proto, f.outside, f.inside, f.port)
+            )
+        rules.append("COMMIT")
+        r = subprocess.run(
+            ["iptables-restore", "--noflush"], input="\n".join(rules) + "\n", capture_output=True, text=True
+        )
+        if r.returncode:
+            log.warning("%%NAT-3-TABLE: %s: %s", DNAT_CHAIN, r.stderr.strip() or "iptables-restore failed")
+            return
+        self.forwarded = want
 
     def callers(self) -> list:
         return sorted(self.by_mac.values(), key=lambda c: c.line)
@@ -367,10 +537,20 @@ class Server:
                 c.send_frame(frame)
 
     def free_ip(self):
+        """An address that's nobody's: no call's, account's own or forward's."""
+        kept = self.config.reserved()
         for ip in NET.hosts():
-            if ip != GATEWAY and ip.packed not in self.by_ip:
+            if ip != GATEWAY and ip.packed not in self.by_ip and ip not in kept:
                 return ip
         return None
+
+    def address_for(self, user: str):
+        """The address a call of `user`'s has: its account's own, if that's
+        free (another call of theirs may have it), or else a free one."""
+        a = self.config.users.get(user)
+        if a is not None and a.address is not None and a.address.packed not in self.by_ip:
+            return a.address
+        return self.free_ip()
 
     def add(self, c: Caller) -> None:
         self.by_mac[c.mac] = c
@@ -380,6 +560,7 @@ class Server:
             ["ip", "neigh", "del", str(c.ip), "dev", TAP],
             stderr=subprocess.DEVNULL,
         )
+        self.proxy6()
 
     def remove(self, c: Caller) -> None:
         self.save_usage()
@@ -391,6 +572,7 @@ class Server:
             ["ip", "neigh", "del", str(c.ip), "dev", TAP],
             stderr=subprocess.DEVNULL,
         )
+        self.proxy6()
 
     def save_usage(self) -> None:
         try:
@@ -457,7 +639,7 @@ class Server:
                     user,
                     account.sessions or self.config.per_user,
                 )
-            elif len(self.by_mac) >= self.config.max_calls or self.free_ip() is None:
+            elif len(self.by_mac) >= self.config.max_calls or self.address_for(user) is None:
                 error = "All lines are busy. Try again later."
             if error is not None:
                 log.info("%s: %s refused (%s)", peer, user, error)
@@ -465,7 +647,7 @@ class Server:
                 ws_send(writer, 8, struct.pack("!H", 1008))
                 await writer.drain()
                 return
-            ip = self.free_ip()
+            ip = self.address_for(user)
             mac = b"\x02" + secrets.token_bytes(5)
             while mac in self.by_mac:
                 mac = b"\x02" + secrets.token_bytes(5)
@@ -574,6 +756,7 @@ async def pinger(server: Server) -> None:
         for c in list(server.by_mac.values()):
             ws_send(c.writer, 9, b"")
         server.save_usage()
+        server.nat64.expire()
 
 
 async def load_config():
@@ -589,6 +772,9 @@ async def main() -> None:
     console = Console(server.config, server, CONFIG)
     loop = asyncio.get_running_loop()
     loop.add_reader(server.fd, server.from_tap)
+    if server.tun is not None:
+        loop.add_reader(server.tun, server.from_tun)
+    server.reconfigure()
 
     async def reload():
         config = await load_config()
@@ -599,6 +785,7 @@ async def main() -> None:
                 server.hang_up(c, "Your account was removed.")
         for user in {c.user for c in server.callers()}:
             server.enforce(user)
+        server.reconfigure()
 
     loop.add_signal_handler(signal.SIGHUP, lambda: asyncio.ensure_future(reload()))
 
@@ -615,6 +802,8 @@ async def main() -> None:
         )
     asyncio.create_task(pinger(server))
     log.info("listening on %s:%d, %s %s/%d", *LISTEN, TAP, GATEWAY, NET.prefixlen)
+    if server.tun is None:
+        log.info("no IPv6 here: callers have no IPv6 addresses")
     log.info("console on %s", ", ".join("%s:%d" % a for a in CONSOLE))
     async with s:
         await s.serve_forever()

@@ -3,13 +3,14 @@
 The access server the web version of TypeScriptOS dials (Dial-Up
 Networking, `kernel/src/net/dialup.ts`): a WebSocket, behind nginx at
 `/inf-eth0`, that takes a user name and password and then the caller's
-Ethernet frames, onto a tap device whose traffic is NATed to the Internet.
+Ethernet frames, onto a tap device whose traffic is NATed to the Internet
+(and, where it's let in, from it: forwarded IPv4 ports, and IPv6 by NAT64).
 
 Install it (as root, on a Linux server with `/dev/net/tun`, iptables and
 Python 3):
 
     mkdir -p /opt/inf-eth0
-    cp inf-eth0d.py console.py firewall.sh /opt/inf-eth0/
+    cp inf-eth0d.py console.py nat64.py firewall.sh /opt/inf-eth0/
     cp inf-eth0.service /etc/systemd/system/
     systemctl daemon-reload && systemctl enable --now inf-eth0
 
@@ -63,8 +64,31 @@ and `clear caller user NAME` hang up. The command line has `passwd NAME
 `make deploy-inf-eth0` (at the top level) copies it to `DEPLOY_HOST` and
 restarts it. Its log is the service's: `journalctl -u inf-eth0`.
 
+Ports and IPv6: an account may have an address of its own, ports of the
+server's IPv4 address forwarded to it, and, once the server has a NAT64
+prefix, what comes to its IPv6 address let in:
+
+    inf-eth0(config)#nat64 prefix stateful 2a00:ccc1:102:31c::/96
+    inf-eth0(config)#username alice ip address 10.64.0.5 ipv6 inbound
+    inf-eth0(config)#ip nat inside source static tcp 10.64.0.5 80 interface Ethernet0 8080
+
+Callers stay IPv4's alone: 10.64.0.5 is also 2a00:ccc1:102:31c::a40:5,
+and what reaches that is translated (`nat64.py`) and given to the caller
+from an address of 100.64.0.0/10 that stands for the IPv6 host. The /96
+has to be the server's: routed to it, or on its link (the server answers
+neighbour solicitations for callers' addresses then). The server has to
+forward IPv6, and where its own IPv6 address comes from router
+advertisements, to keep taking them while it forwards:
+
+    echo 'net.ipv6.conf.all.forwarding = 1' > /etc/sysctl.d/90-inf-eth0.conf
+    echo 'net.ipv6.conf.eth0.accept_ra = 2' >> /etc/sysctl.d/90-inf-eth0.conf
+    sysctl --system
+
+(`eth0`: the interface IPv6's default route is on.)
+
 Callers get 10.64.0.2 to .254 by DHCP, the server's 10.64.0.1 as their
 gateway and public DNS servers; each may move 10 Mbit/s each way unless
 Dialer0's bandwidth says otherwise. `firewall.sh` keeps them from the
 server (but its pings and the console), from private networks, from each
-other and from sending mail.
+other and from sending mail (25 isn't forwarded, or let in over IPv6,
+either).

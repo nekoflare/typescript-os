@@ -1,14 +1,21 @@
 #!/bin/sh
 # What inf-eth0's callers may reach: the Internet, NATed out of the
 # interface the default route is on, and nothing of this server's (but the
-# console and pings on 10.64.0.1) or of any private network. No mail (port 25) and at most 256 connections being
-# opened at once a caller; callers don't reach each other. Run again
+# console and pings on 10.64.0.1) or of any private network. No mail (port
+# 25) and at most 256 connections being opened at once a caller; callers
+# don't reach each other. What reaches them: what the daemon forwards to
+# them (INF-ETH0-DNAT, whose rules it keeps), and over IPv6 what its NAT64
+# lets in through the tun inf-eth0-64 (no mail there either). Run again
 # whenever (it replaces its own rules): the service runs it as it starts.
-# ip_forward is left as it is: forwarding has to be on.
+# ip_forward and IPv6's forwarding are left as they are: they have to be on.
 set -eu
 TAP=inf-eth0
+TUN6=inf-eth0-64
 NET=10.64.0.0/24
-OUT=$(ip -4 route show default | awk '{ for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit } }')
+dev() { ip "$1" route show default | awk '{ for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit } }'; }
+OUT=$(dev -4)
+OUT6=$(dev -6 2>/dev/null || true)
+HAVE6=$(command -v ip6tables >/dev/null && [ -d /proc/sys/net/ipv6 ] && echo 1 || true)
 
 # --remove: takes it all away again.
 if [ "${1:-}" = --remove ]; then
@@ -17,6 +24,16 @@ if [ "${1:-}" = --remove ]; then
     iptables -F "${c##*:}" 2>/dev/null || true
     iptables -X "${c##*:}" 2>/dev/null || true
   done
+  if [ -n "$HAVE6" ]; then
+    for c in FORWARD:INF-ETH0-FWD6 INPUT:INF-ETH0-IN6; do
+      ip6tables -D "${c%%:*}" -j "${c##*:}" 2>/dev/null || true
+      ip6tables -F "${c##*:}" 2>/dev/null || true
+      ip6tables -X "${c##*:}" 2>/dev/null || true
+    done
+  fi
+  iptables -t nat -D PREROUTING -m addrtype --dst-type LOCAL ! -i $TAP -j INF-ETH0-DNAT 2>/dev/null || true
+  iptables -t nat -F INF-ETH0-DNAT 2>/dev/null || true
+  iptables -t nat -X INF-ETH0-DNAT 2>/dev/null || true
   iptables -t mangle -D PREROUTING -j INF-ETH0-PRE 2>/dev/null || true
   iptables -t mangle -F INF-ETH0-PRE 2>/dev/null || true
   iptables -t mangle -X INF-ETH0-PRE 2>/dev/null || true
@@ -24,9 +41,12 @@ if [ "${1:-}" = --remove ]; then
   exit 0
 fi
 
+# chain NAME HOOK [TABLE]: a chain of ours, empty, that HOOK jumps to
+# first (IPT: iptables or ip6tables).
+IPT=iptables
 chain() {
-  iptables ${3:+-t $3} -N "$1" 2>/dev/null || iptables ${3:+-t $3} -F "$1"
-  iptables ${3:+-t $3} -C "$2" -j "$1" 2>/dev/null || iptables ${3:+-t $3} -I "$2" 1 -j "$1"
+  $IPT ${3:+-t $3} -N "$1" 2>/dev/null || $IPT ${3:+-t $3} -F "$1"
+  $IPT ${3:+-t $3} -C "$2" -j "$1" 2>/dev/null || $IPT ${3:+-t $3} -I "$2" 1 -j "$1"
 }
 
 # First, before any NAT (a DNAT of Docker's, say, to a published port):
@@ -47,6 +67,7 @@ done
 
 chain INF-ETH0-FWD FORWARD
 iptables -A INF-ETH0-FWD -o $TAP -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+iptables -A INF-ETH0-FWD -o $TAP -m conntrack --ctstate DNAT -j ACCEPT
 iptables -A INF-ETH0-FWD -o $TAP -j DROP
 for d in 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 \
          172.16.0.0/12 192.0.0.0/24 192.168.0.0/16 198.18.0.0/15 224.0.0.0/3; do
@@ -66,4 +87,27 @@ iptables -A INF-ETH0-IN -i $TAP -j DROP
 
 iptables -t nat -C POSTROUTING -s $NET -o "$OUT" -j MASQUERADE 2>/dev/null ||
   iptables -t nat -A POSTROUTING -s $NET -o "$OUT" -j MASQUERADE
+
+# Ports forwarded to callers: the daemon fills the chain (its rules are
+# DNATs of the server's own addresses' ports, from anywhere but the tap);
+# it's only made here, and left as it is when it's there.
+iptables -t nat -N INF-ETH0-DNAT 2>/dev/null || true
+iptables -t nat -C PREROUTING -m addrtype --dst-type LOCAL ! -i $TAP -j INF-ETH0-DNAT 2>/dev/null ||
+  iptables -t nat -I PREROUTING 1 -m addrtype --dst-type LOCAL ! -i $TAP -j INF-ETH0-DNAT
+
+# IPv6: callers' addresses are routed to the tun, where the daemon
+# translates them; what comes back out of it goes out of the IPv6 default
+# route's interface, and nothing of the server's is reached from it.
+if [ -n "$HAVE6" ] && [ -n "$OUT6" ]; then
+  IPT=ip6tables
+  chain INF-ETH0-FWD6 FORWARD
+  ip6tables -A INF-ETH0-FWD6 -i $TUN6 -o "$OUT6" -j ACCEPT
+  ip6tables -A INF-ETH0-FWD6 -i $TUN6 -j DROP
+  ip6tables -A INF-ETH0-FWD6 -o $TUN6 -p tcp --dport 25 -j REJECT --reject-with tcp-reset
+  ip6tables -A INF-ETH0-FWD6 -o $TUN6 -i "$OUT6" -j ACCEPT
+  ip6tables -A INF-ETH0-FWD6 -o $TUN6 -j DROP
+  chain INF-ETH0-IN6 INPUT
+  ip6tables -A INF-ETH0-IN6 -i $TUN6 -j DROP
+  [ "$(cat /proc/sys/net/ipv6/conf/all/forwarding)" = 1 ] || echo "firewall.sh: net.ipv6.conf.all.forwarding is off" >&2
+fi
 [ "$(cat /proc/sys/net/ipv4/ip_forward)" = 1 ] || echo "firewall.sh: net.ipv4.ip_forward is off" >&2
