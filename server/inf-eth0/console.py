@@ -12,16 +12,24 @@ address (10.64.0.1, which only callers reach) and on the server's loopback
 IOS has them (show, configure terminal, interface Dialer0, ...),
 abbreviated as far as they're unambiguous, with `?` for help.
 
+Accounts may have limits of their own: a bandwidth, a quota of data (in
+MB, 10^6 bytes, both ways) for each day, week or month, and calls at
+once. What they've used is kept (usage.json, next to the startup
+configuration), so it lasts a restart; a quota used up hangs up and keeps
+them from calling until the period's over (UTC).
+
 Nothing typed is trusted: lines are bounded, values checked, logins slowed
 and, after too many failures from one address, refused for a while.
 """
 
 import asyncio
 import base64
+import calendar
 import collections
 import hashlib
 import hmac
 import ipaddress
+import json
 import logging
 import os
 import platform
@@ -100,13 +108,137 @@ def printable(s: str, n: int) -> str:
     return "".join(ch for ch in s if ch.isprintable())[:n].strip()
 
 
+PERIODS = ("daily", "weekly", "monthly")
+PERIOD_NOUN = {"daily": "day", "weekly": "week", "monthly": "month"}
+MB = 1_000_000
+
+
+class Account:
+    """An account: its privilege and secret, and its own limits (None:
+    Dialer0's; no quota)."""
+
+    def __init__(self, priv: int = 1, secret=None):
+        self.priv = priv
+        self.secret = secret
+        self.bandwidth = None
+        self.quota = None
+        self.period = "monthly"
+        self.sessions = None
+
+    def copy(self):
+        a = Account(self.priv, self.secret)
+        a.bandwidth, a.quota, a.period, a.sessions = (
+            self.bandwidth,
+            self.quota,
+            self.period,
+            self.sessions,
+        )
+        return a
+
+    def words(self) -> str:
+        """What the username line says of it but the secret."""
+        w = []
+        if self.priv != 1:
+            w.append("privilege %d" % self.priv)
+        if self.bandwidth:
+            w.append("bandwidth %d" % self.bandwidth)
+        if self.quota:
+            w.append("quota %d %s" % (self.quota, self.period))
+        if self.sessions:
+            w.append("max-sessions %d" % self.sessions)
+        return " ".join(w)
+
+
+def period_bounds(period: str, now: float):
+    """The period `now` is in (UTC): its start and end."""
+    t = time.gmtime(now)
+    day = calendar.timegm((t.tm_year, t.tm_mon, t.tm_mday, 0, 0, 0))
+    if period == "daily":
+        return day, day + 86400
+    if period == "weekly":
+        start = day - t.tm_wday * 86400
+        return start, start + 7 * 86400
+    start = calendar.timegm((t.tm_year, t.tm_mon, 1, 0, 0, 0))
+    y, m = (t.tm_year + 1, 1) if t.tm_mon == 12 else (t.tm_year, t.tm_mon + 1)
+    return start, calendar.timegm((y, m, 1, 0, 0, 0))
+
+
+class Usage:
+    """What each account with a quota has used this period: {name: [period,
+    start, end, bytes]}, kept in a file."""
+
+    def __init__(self, path: str):
+        self.path = path
+        self.used = {}
+        self.dirty = False
+        try:
+            with open(path) as f:
+                raw = json.loads(f.read(CONFIG_MAX))
+            for name, e in list(raw.items())[:USERS_MAX]:
+                if (
+                    isinstance(name, str)
+                    and isinstance(e, list)
+                    and len(e) == 4
+                    and e[0] in PERIODS
+                    and all(isinstance(x, (int, float)) and x >= 0 for x in e[1:])
+                ):
+                    self.used[name] = [e[0], float(e[1]), float(e[2]), int(e[3])]
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError, AttributeError) as e:
+            log.warning("%s: %s; usage starts again", path, e)
+
+    def entry(self, name: str, period: str):
+        now = time.time()
+        e = self.used.get(name)
+        if e is None or e[0] != period or not e[1] <= now < e[2]:
+            start, end = period_bounds(period, now)
+            e = self.used[name] = [period, start, end, 0]
+            self.dirty = True
+        return e
+
+    def of(self, name: str, period: str) -> int:
+        return self.entry(name, period)[3]
+
+    def add(self, name: str, period: str, n: int) -> int:
+        e = self.entry(name, period)
+        e[3] += n
+        self.dirty = True
+        return e[3]
+
+    def clear(self, name: str) -> None:
+        if self.used.pop(name, None) is not None:
+            self.dirty = True
+
+    def save(self, names=None) -> None:
+        if names is not None:
+            for name in [n for n in self.used if n not in names]:
+                del self.used[name]
+                self.dirty = True
+        if not self.dirty:
+            return
+        d = os.path.dirname(self.path)
+        if d:
+            os.makedirs(d, mode=0o700, exist_ok=True)
+        tmp = self.path + ".new"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump(self.used, f)
+        os.replace(tmp, self.path)
+        self.dirty = False
+
+
+def megabytes(n: int) -> str:
+    return "%.1f MB" % (n / MB)
+
+
 class Config:
     def __init__(self, net, gateway):
         self.net = net
         self.gateway = gateway
         self.hostname = "inf-eth0"
         self.enable = None
-        # name: (privilege, hash)
+        # name: Account
         self.users = {}
         self.motd = "Welcome to inf-eth0, TypeScriptOS's access server."
         self.description = ""
@@ -139,9 +271,9 @@ class Config:
         c += ["!", "version %s" % VERSION.split("(")[0], "!", "hostname %s" % self.hostname, "!"]
         if self.enable:
             c += ["enable secret 8 %s" % self.enable, "!"]
-        for name, (priv, h) in sorted(self.users.items()):
-            p = " privilege %d" % priv if priv != 1 else ""
-            c.append("username %s%s secret 8 %s" % (name, p, h))
+        for name, a in sorted(self.users.items()):
+            w = a.words()
+            c.append("username %s %ssecret 8 %s" % (name, w + " " if w else "", a.secret))
         if self.users:
             c.append("!")
         c += [
@@ -185,11 +317,13 @@ class Cmd:
     (the rest, or nothing), <LO-HI>, A.B.C.D for what's given), what does
     it, and the privilege it needs."""
 
-    def __init__(self, pattern: str, fn, priv: int = 15, hidden: bool = False):
+    def __init__(self, pattern: str, fn, priv: int = 15, hidden: bool = False, arg: str = ""):
         self.words = pattern.split()
         self.fn = fn
         self.priv = priv
         self.hidden = hidden
+        # What its WORD, LINE or the like is, for help.
+        self.arg = arg
 
 
 def is_keyword(w: str) -> bool:
@@ -308,6 +442,8 @@ HELP = {
     "no": "Negate a command or set its defaults",
     "pool": "Configure DHCP address pools",
     "quit": "Exit from the EXEC",
+    "quota": "Users' limits and what they've used",
+    "clear quota": "Start a user's quota again",
     "running-config": "Current operating configuration",
     "secret": "Specify the secret",
     "show": "Show running system information",
@@ -441,6 +577,8 @@ class Shell:
                 path = " ".join(x.lower() for x in c.words[: i + 1] if is_keyword(x))
                 if w == "exit":
                     h = "Exit from the EXEC" if self.mode == "exec" else "Exit from the current mode"
+                elif not is_keyword(w) and c.arg:
+                    h = c.arg
                 else:
                     h = HELP.get(path, HELP.get(w.lower(), ""))
                 words.append((w, h))
@@ -637,7 +775,7 @@ class Session(Shell):
             user = (await self.read_line("Username: ", timeout=LOGIN_WAIT)).strip()
             password = await self.read_line("Password: ", False, LOGIN_WAIT)
             account = self.config.users.get(user)
-            ok = await blocking(check_password, account and account[1], password)
+            ok = await blocking(check_password, account and account.secret, password)
             if ok:
                 break
             log.info(
@@ -657,7 +795,7 @@ class Session(Shell):
             self.out("% Bad passwords")
             return
         self.user = user
-        self.priv = 15 if account[0] >= 15 else 1
+        self.priv = 15 if account.priv >= 15 else 1
         log.info(
             "%%SEC_LOGIN-5-LOGIN_SUCCESS: Login Success [user: %s] [Source: %s] [localport: %d]",
             user,
@@ -951,6 +1089,15 @@ async def c_show_caller(sh, who=None):
             sh.out("  IP: Peer %s, MAC %s, calling from %s" % (c.ip, dotted_mac(c.mac), c.peer))
             sh.out("  Counts: %d packets input, %d bytes" % (c.in_packets, c.in_bytes))
             sh.out("          %d packets output, %d bytes" % (c.out_packets, c.out_bytes))
+            a = sh.config.users.get(c.user)
+            if a is not None:
+                sh.out("  Bandwidth: %d Kbit/sec each way" % (a.bandwidth or sh.config.bandwidth))
+                if a.quota:
+                    e = sh.server.usage.entry(c.user, a.period)
+                    sh.out(
+                        "  Quota: %s of %d MB used this %s, which ends %s UTC"
+                        % (megabytes(e[3]), a.quota, PERIOD_NOUN[a.period], time.strftime("%b %d %H:%M", time.gmtime(e[2])))
+                    )
             sh.out()
         return
     if not callers:
@@ -1179,22 +1326,64 @@ async def c_no_enable_secret(sh):
     sh.configured()
 
 
+USERNAME_HELP = (
+    "[privilege 0-15] [bandwidth KBPS] [quota MB daily|weekly|monthly] "
+    "[max-sessions 1-16] secret [0|8] SECRET"
+)
+
+
+def number(toks, i, lo, hi):
+    """toks[i] as a number from lo to hi, or None."""
+    if i < len(toks) and toks[i][0].isdigit() and len(toks[i][0]) <= 10:
+        n = int(toks[i][0])
+        if lo <= n <= hi:
+            return n
+    return None
+
+
 async def c_username(sh, name, rest):
     cfg = sh.config
     if not USERNAME.match(name):
         sh.out("% A user name is 1 to 64 characters, without spaces.")
         return
     old = cfg.users.get(name)
-    priv, h = old if old else (1, None)
+    a = old.copy() if old else Account()
     toks = tokens(rest)
     i = 0
     while i < len(toks):
         word = toks[i][0].lower()
         if len(word) >= 2 and "privilege".startswith(word):
-            if i + 1 >= len(toks) or not toks[i + 1][0].isdigit() or int(toks[i + 1][0]) > 15:
+            n = number(toks, i + 1, 0, 15)
+            if n is None:
                 sh.out("% privilege takes a level, 0 to 15.")
                 return
-            priv = int(toks[i + 1][0])
+            a.priv = n
+            i += 2
+        elif len(word) >= 1 and "bandwidth".startswith(word):
+            n = number(toks, i + 1, 8, 1_000_000)
+            if n is None:
+                sh.out("% bandwidth takes Kbit/sec, 8 to 1000000 (each way).")
+                return
+            a.bandwidth = n
+            i += 2
+        elif len(word) >= 1 and "quota".startswith(word):
+            n = number(toks, i + 1, 1, 10_000_000)
+            if n is None:
+                sh.out("% quota takes MB, 1 to 10000000, and daily, weekly or monthly.")
+                return
+            a.quota = n
+            i += 2
+            if i < len(toks):
+                p = [x for x in PERIODS if x.startswith(toks[i][0].lower())]
+                if len(p) == 1:
+                    a.period = p[0]
+                    i += 1
+        elif len(word) >= 1 and "max-sessions".startswith(word):
+            n = number(toks, i + 1, 1, 16)
+            if n is None:
+                sh.out("% max-sessions takes 1 to 16.")
+                return
+            a.sessions = n
             i += 2
         elif len(word) >= 2 and ("secret".startswith(word) or "password".startswith(word)):
             if i + 1 >= len(toks):
@@ -1203,18 +1392,21 @@ async def c_username(sh, name, rest):
             h = await hashed(sh, rest[toks[i + 1][1] :])
             if h is None:
                 return
+            a.secret = h
             break
         else:
-            sh.out("% Invalid input: %s (privilege LEVEL, secret [0|8] SECRET)" % toks[i][0])
+            sh.out("%% Invalid input: %s (%s)" % (toks[i][0], USERNAME_HELP))
             return
-    if h is None:
+    if a.secret is None:
         sh.out("% A new user needs a secret.")
         return
     if old is None and len(cfg.users) >= USERS_MAX:
         sh.out("% There are too many users.")
         return
-    cfg.users[name] = (priv, h)
+    cfg.users[name] = a
     sh.configured()
+    if sh.server:
+        sh.server.enforce(name)
 
 
 async def c_no_username(sh, name):
@@ -1228,9 +1420,59 @@ async def c_no_username(sh, name):
         for c in sh.server.callers():
             if c.user == name:
                 sh.server.hang_up(c, "Your account was removed.")
+        sh.server.usage.clear(name)
         sh.console.kick(name)
-    if not any(p >= 15 for p, _ in cfg.users.values()) and not isinstance(sh, Replay):
+    if not any(a.priv >= 15 for a in cfg.users.values()) and not isinstance(sh, Replay):
         sh.out("% Warning: no user has privilege 15 now.")
+
+
+async def c_no_username_limit(sh, name, what):
+    a = sh.config.users.get(name)
+    if a is None:
+        sh.out("%% There's no user %s." % name)
+        return
+    for tok, _ in tokens(what):
+        t = tok.lower()
+        if "bandwidth".startswith(t):
+            a.bandwidth = None
+        elif "quota".startswith(t):
+            a.quota = None
+        elif "max-sessions".startswith(t):
+            a.sessions = None
+        else:
+            sh.out("%% %s: bandwidth, quota or max-sessions." % tok)
+            return
+    sh.configured()
+
+
+async def c_show_quota(sh):
+    cfg, srv = sh.config, sh.server
+    if not cfg.users:
+        sh.out("No users.")
+        return
+    sh.out("%-16s %-12s %-16s %-10s %-5s %s" % ("User", "Bandwidth", "Quota", "Used", "Calls", "Resets (UTC)"))
+    for name, a in sorted(cfg.users.items()):
+        bw = "%d Kb/s" % a.bandwidth if a.bandwidth else "(%d)" % cfg.bandwidth
+        calls = "%d" % a.sessions if a.sessions else "(%d)" % cfg.per_user
+        if a.quota and srv:
+            e = srv.usage.entry(name, a.period)
+            quota = "%d MB/%s" % (a.quota, PERIOD_NOUN[a.period])
+            used = megabytes(e[3])
+            resets = time.strftime("%b %d %H:%M", time.gmtime(e[2]))
+        else:
+            quota, used, resets = "none", "-", "-"
+        sh.out("%-16s %-12s %-16s %-10s %-5s %s" % (name[:16], bw, quota, used, calls, resets))
+    sh.out("(In parentheses: Dialer0's, which the user has no limit of their own instead of.)")
+
+
+async def c_clear_quota(sh, who):
+    if who not in sh.config.users:
+        sh.out("%% There's no user %s." % who)
+        return
+    if sh.server:
+        sh.server.usage.clear(who)
+    log.info("%%QUOTA-5-CLEARED: %s's usage cleared by %s%s", who, sh.user, sh.where())
+    sh.out("[OK]")
 
 
 async def c_interface(sh):
@@ -1416,6 +1658,7 @@ TABLES = {
         Cmd("show ip interface brief", c_show_ip_brief),
         Cmd("show ip dhcp binding", c_show_dhcp_binding),
         Cmd("show logging", c_show_logging),
+        Cmd("show quota", c_show_quota),
         Cmd("show running-config", c_show_running),
         Cmd("show startup-config", c_show_startup),
         Cmd("write", c_write_memory),
@@ -1425,6 +1668,7 @@ TABLES = {
         Cmd("clear line <1-254>", c_clear_line),
         Cmd("clear line vty <0-%d>" % (VTYS - 1), c_clear_vty),
         Cmd("clear caller user WORD", c_clear_caller),
+        Cmd("clear quota user WORD", c_clear_quota),
         Cmd("configure terminal", c_configure),
     ],
     "config": [
@@ -1435,8 +1679,9 @@ TABLES = {
         Cmd("hostname WORD", c_hostname),
         Cmd("enable secret LINE", c_enable_secret),
         Cmd("no enable secret", c_no_enable_secret),
-        Cmd("username WORD LINE", c_username),
+        Cmd("username WORD LINE", c_username, arg=USERNAME_HELP),
         Cmd("no username WORD", c_no_username),
+        Cmd("no username WORD LINE", c_no_username_limit, arg="bandwidth | quota | max-sessions"),
         Cmd("interface Dialer0", c_interface),
         Cmd("ip dhcp pool WORD", c_dhcp_pool),
         Cmd("banner motd LINE", c_banner),

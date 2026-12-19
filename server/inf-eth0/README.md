@@ -37,6 +37,17 @@ read when the server starts (or is reloaded: SIGHUP):
     inf-eth0#clear line 1
     inf-eth0#write memory
 
+An account may have limits of its own, which take the place of Dialer0's:
+
+    inf-eth0(config)#username alice bandwidth 512 quota 2000 monthly max-sessions 1 secret hunter2
+    inf-eth0(config)#no username alice quota
+
+bandwidth is in Kbit/sec each way, quota in MB (10^6 bytes, both ways)
+each day, week or month (UTC). A quota used up hangs the user up, and
+they can't call again until the period's over. `show quota` lists
+everyone's limits and use; `clear quota user NAME` starts it again. Use
+is kept in `/etc/inf-eth0/usage.json`, so it lasts restarts.
+
 `?` lists what can come next; commands are abbreviated as far as they're
 unambiguous. `show running-config` has all there is to set: the host name,
 an enable secret, accounts, the DHCP pool's DNS servers and lease, the

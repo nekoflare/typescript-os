@@ -42,13 +42,15 @@ import subprocess
 import sys
 import time
 
-from console import Config, Console, hash_password, check_password
+from console import MB, PERIOD_NOUN, Account, Config, Console, Usage, hash_password, check_password
 
 LISTEN = ("127.0.0.1", 8601)
 TAP = "inf-eth0"
 NET = ipaddress.ip_network("10.64.0.0/24")
 GATEWAY = ipaddress.ip_address("10.64.0.1")
 CONFIG = os.environ.get("INF_ETH0_CONFIG", "/etc/inf-eth0/startup-config")
+# What accounts with quotas have used, next to it.
+USAGE = os.path.join(os.path.dirname(CONFIG), "usage.json")
 # The console's Telnet: callers', and the server's own.
 CONSOLE = [(str(GATEWAY), 23), ("127.0.0.1", 2323)]
 MTU = 1500
@@ -123,14 +125,15 @@ def udp(src: bytes, dst: bytes, sport: int, dport: int, data: bytes) -> bytes:
 
 
 class Bucket:
-    def __init__(self, server):
-        self.server = server
+    def __init__(self, rate):
+        # Bytes a second, as it is now (the configuration can change it).
+        self.rate = rate
         self.tokens = BURST
         self.at = time.monotonic()
 
     def take(self, n: int) -> bool:
         now = time.monotonic()
-        rate = self.server.config.rate
+        rate = self.rate()
         self.tokens = min(BURST, self.tokens + (now - self.at) * rate)
         self.at = now
         if self.tokens < n:
@@ -153,8 +156,16 @@ class Caller:
         self.line = line
         self.since = self.last = time.monotonic()
         self.in_packets = self.in_bytes = self.out_packets = self.out_bytes = 0
-        self.down = Bucket(server)
-        self.up = Bucket(server)
+        rate = lambda: server.rate_of(user)
+        self.down = Bucket(rate)
+        self.up = Bucket(rate)
+
+    def count(self, n: int) -> None:
+        """`n` bytes more of its account's quota, if it has one."""
+        a = self.server.config.users.get(self.user)
+        if a is not None and a.quota:
+            if self.server.usage.add(self.user, a.period, n) >= a.quota * MB:
+                self.server.enforce(self.user)
 
     def send_frame(self, frame: bytes) -> None:
         st = self.server.stats
@@ -166,6 +177,7 @@ class Caller:
         self.out_bytes += len(frame)
         st["out_packets"] += 1
         st["out_bytes"] += len(frame)
+        self.count(len(frame))
 
     def from_caller(self, frame: bytes) -> None:
         st = self.server.stats
@@ -176,6 +188,8 @@ class Caller:
         st["in_bytes"] += len(frame)
         if self.check(frame) is False:
             st["in_drops"] += 1
+        else:
+            self.count(len(frame))
 
     def check(self, frame: bytes):
         if len(frame) < 14 or len(frame) > 14 + MTU or not self.up.take(len(frame)):
@@ -272,6 +286,7 @@ class Server:
 
     def __init__(self, config: Config):
         self.config = config
+        self.usage = Usage(USAGE)
         self.fd = open_tap()
         self.by_mac: dict[bytes, Caller] = {}
         self.by_ip: dict[bytes, Caller] = {}
@@ -292,6 +307,31 @@ class Server:
         while n in used:
             n += 1
         return n
+
+    def rate_of(self, user: str) -> int:
+        """A call's bytes a second, each way: its account's bandwidth, or Dialer0's."""
+        a = self.config.users.get(user)
+        return (a.bandwidth if a is not None and a.bandwidth else self.config.bandwidth) * 125
+
+    def over_quota(self, user: str):
+        """Why `user` can't call (its quota's used up), or None."""
+        a = self.config.users.get(user)
+        if a is None or not a.quota or self.usage.of(user, a.period) < a.quota * MB:
+            return None
+        end = self.usage.entry(user, a.period)[2]
+        return "You've used up your data for this %s. It's back on %s UTC." % (
+            PERIOD_NOUN[a.period],
+            time.strftime("%b %d %H:%M", time.gmtime(end)),
+        )
+
+    def enforce(self, user: str) -> None:
+        """Hangs up `user`'s calls if they're over what their account allows now."""
+        why = self.over_quota(user)
+        if why is not None:
+            for c in self.callers():
+                if c.user == user:
+                    log.info("%%QUOTA-4-EXCEEDED: %s (%s) hung up: quota used up", user, c.ip)
+                    self.hang_up(c, why)
 
     def hang_up(self, c: Caller, reason: str) -> None:
         """Ends `c`'s call, telling it why (its Dial-Up Networking shows it)."""
@@ -342,6 +382,7 @@ class Server:
         )
 
     def remove(self, c: Caller) -> None:
+        self.save_usage()
         if self.by_mac.get(c.mac) is c:
             del self.by_mac[c.mac]
         if self.by_ip.get(c.ip.packed) is c:
@@ -350,6 +391,12 @@ class Server:
             ["ip", "neigh", "del", str(c.ip), "dev", TAP],
             stderr=subprocess.DEVNULL,
         )
+
+    def save_usage(self) -> None:
+        try:
+            self.usage.save(set(self.config.users))
+        except OSError as e:
+            log.warning("%s: %s", USAGE, e)
 
     def calls_of(self, user: str) -> int:
         return sum(1 for c in self.by_mac.values() if c.user == user)
@@ -388,7 +435,7 @@ class Server:
                 return
             account = self.config.users.get(user)
             ok = await asyncio.get_running_loop().run_in_executor(
-                None, check_password, account and account[1], password
+                None, check_password, account and account.secret, password
             )
             error = None
             if not ok:
@@ -403,8 +450,13 @@ class Server:
                     "The computer you are dialing in to is not accepting calls. "
                     "Try again later."
                 )
-            elif self.calls_of(user) >= self.config.per_user:
-                error = "%s is connected %d times already." % (user, self.config.per_user)
+            elif self.over_quota(user) is not None:
+                error = self.over_quota(user)
+            elif self.calls_of(user) >= (account.sessions or self.config.per_user):
+                error = "%s is connected %d times already." % (
+                    user,
+                    account.sessions or self.config.per_user,
+                )
             elif len(self.by_mac) >= self.config.max_calls or self.free_ip() is None:
                 error = "All lines are busy. Try again later."
             if error is not None:
@@ -519,6 +571,7 @@ async def pinger(server: Server) -> None:
         await asyncio.sleep(PING)
         for c in list(server.by_mac.values()):
             ws_send(c.writer, 9, b"")
+        server.save_usage()
 
 
 async def load_config():
@@ -539,8 +592,20 @@ async def main() -> None:
         config = await load_config()
         server.config = console.config = config
         log.info("%%SYS-5-CONFIG_I: Configured from %s by SIGHUP", CONFIG)
+        for c in server.callers():
+            if c.user not in config.users:
+                server.hang_up(c, "Your account was removed.")
+        for user in {c.user for c in server.callers()}:
+            server.enforce(user)
 
     loop.add_signal_handler(signal.SIGHUP, lambda: asyncio.ensure_future(reload()))
+
+    def stop():
+        server.save_usage()
+        os._exit(0)
+
+    loop.add_signal_handler(signal.SIGTERM, stop)
+    loop.add_signal_handler(signal.SIGINT, stop)
     s = await asyncio.start_server(server.serve, *LISTEN)
     for host, port in CONSOLE:
         await asyncio.start_server(
@@ -587,8 +652,10 @@ if __name__ == "__main__":
             sys.exit("They're not the same.")
 
         def f(config):
-            old = config.users.get(name, (1, None))[0]
-            config.users[name] = (int(args[2]) if len(args) == 3 else old, hash_password(p))
+            a = config.users.setdefault(name, Account())
+            if len(args) == 3:
+                a.priv = int(args[2])
+            a.secret = hash_password(p)
 
         edit(f)
     elif args[0] == "remove" and len(args) == 2:
@@ -598,8 +665,9 @@ if __name__ == "__main__":
         async def show():
             console = Console(Config(NET, GATEWAY), None, CONFIG)
             await console.load()
-            for name, (priv, _) in sorted(console.config.users.items()):
-                print(name if priv == 1 else "%s (privilege %d)" % (name, priv))
+            for name, a in sorted(console.config.users.items()):
+                w = a.words()
+                print("%s (%s)" % (name, w) if w else name)
 
         asyncio.run(show())
     else:
