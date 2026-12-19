@@ -58,7 +58,11 @@ function print(agent: number, text: string): void {
 // first imported, and the embedded files), shown in a corner as it comes,
 // until a while after the last (and the desktop's first frame).
 const loading = document.getElementById("loading") as HTMLDivElement;
-const from = location.host || "this computer";
+const loadingFrom = document.getElementById("loading-from") as HTMLDivElement;
+const loadingCount = document.getElementById("loading-count") as HTMLDivElement;
+const loadingFile = document.getElementById("loading-file") as HTMLDivElement;
+loadingFrom.textContent =
+  `Downloading TypeScriptOS from ${location.host || "this computer"}`;
 let files = 0;
 let bytes = 0;
 let quiet: ReturnType<typeof setTimeout> | undefined;
@@ -89,9 +93,9 @@ function fetched(url: string, n: number): void {
     const at = parts.indexOf("@jsos");
     name = at >= 0 ? parts.slice(at + 1).join(" ") : (parts.pop() ?? url);
   } catch {}
-  loading.textContent =
-    `Downloading TypeScriptOS from ${from}: ${files} files, ` +
-    `${size(bytes)} (${decodeURIComponent(name)})`;
+  // A line each, in a box of its own width, so that it doesn't jump about.
+  loadingCount.textContent = `${files} files, ${size(bytes)}`;
+  loadingFile.textContent = decodeURIComponent(name);
   loading.hidden = false;
   settle();
 }

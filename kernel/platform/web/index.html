@@ -42,18 +42,21 @@
         white-space: pre-wrap;
         pointer-events: none;
       }
+      #loading div {
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
       #loading {
         position: fixed;
         right: 8px;
         bottom: 36px;
+        width: 44ch;
         max-width: calc(100vw - 32px);
         padding: 4px 8px;
-        overflow: hidden;
         color: #fff;
         background: rgb(0 0 0 / 70%);
         font: 12px/1.3 monospace;
         white-space: nowrap;
-        text-overflow: ellipsis;
         pointer-events: none;
       }
     </style>
@@ -63,7 +66,11 @@
     <canvas id="pointer" hidden></canvas>
     <canvas id="pointer-xor" hidden></canvas>
     <pre id="log"></pre>
-    <div id="loading">Downloading TypeScriptOS…</div>
+    <div id="loading">
+      <div id="loading-from">Downloading TypeScriptOS…</div>
+      <div id="loading-count"></div>
+      <div id="loading-file"></div>
+    </div>
     <script type="module" src="./page.ts"></script>
   </body>
 </html>
