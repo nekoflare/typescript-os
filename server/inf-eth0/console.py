@@ -45,12 +45,17 @@ log = logging.getLogger("inf-eth0")
 ITERATIONS = 200_000
 VTYS = 8
 VERSION = "1.0(1)"
-# Login: tries a connection has, how long each takes at most (s), and how
-# many failures from one address in BLOCK_WINDOW (s) close it to logins.
+# Login: tries a connection has, how long each takes at most (s), how long
+# the whole of it may take (s), and how many failures from one address in
+# BLOCK_WINDOW (s) close it to logins (the enable secret's count too).
 LOGIN_TRIES = 3
 LOGIN_WAIT = 30
+LOGIN_DEADLINE = 60
 BLOCK_FAILURES = 5
 BLOCK_WINDOW = 300
+# Vtys one address may hold before it has logged in; the last vty is kept
+# for the server's own loopback, so callers can't take every line.
+PENDING_PER_PEER = 2
 # What a line and the lines not yet taken can be.
 LINE_MAX = 512
 LINES_MAX = 256
@@ -102,6 +107,35 @@ def check_password(h, password: str) -> bool:
 
 async def blocking(f, *args):
     return await asyncio.get_running_loop().run_in_executor(None, f, *args)
+
+
+class Failures:
+    """Failed logins by address: BLOCK_FAILURES of them in BLOCK_WINDOW
+    close the address to logins for the rest of it."""
+
+    def __init__(self):
+        self.by_peer = {}
+
+    def failed(self, peer: str) -> None:
+        q = self.by_peer.setdefault(peer, collections.deque(maxlen=BLOCK_FAILURES))
+        q.append(time.monotonic())
+        if len(self.by_peer) > 4096:
+            self.by_peer.pop(next(iter(self.by_peer)))
+
+    def blocked(self, peer: str) -> bool:
+        q = self.by_peer.get(peer)
+        return (
+            q is not None
+            and len(q) >= BLOCK_FAILURES
+            and time.monotonic() - q[0] < BLOCK_WINDOW
+        )
+
+
+def is_loopback(peer: str) -> bool:
+    try:
+        return ipaddress.ip_address(peer).is_loopback
+    except ValueError:
+        return False
 
 
 # ------------------------------------------------------------ the configuration
@@ -852,6 +886,26 @@ class Session(Shell):
             self.out()
         self.out("User Access Verification")
         self.out()
+        account = await asyncio.wait_for(self.login(), LOGIN_DEADLINE)
+        if account is None:
+            return
+        self.priv = 15 if account.priv >= 15 else 1
+        log.info(
+            "%%SEC_LOGIN-5-LOGIN_SUCCESS: Login Success [user: %s] [Source: %s] [localport: %d]",
+            self.user,
+            self.peer,
+            self.port,
+        )
+        while not self.closed:
+            timeout = self.config.exec_timeout or None
+            line = await self.read_line(self.prompt(), timeout=timeout)
+            self.active = time.monotonic()
+            await self.execute(line)
+            await self.writer.drain()
+
+    async def login(self):
+        """The account logged in to (self.user is its name), or None."""
+        c = self.console
         for _ in range(LOGIN_TRIES):
             user = (await self.read_line("Username: ", timeout=LOGIN_WAIT)).strip()
             password = await self.read_line("Password: ", False, LOGIN_WAIT)
@@ -865,30 +919,18 @@ class Session(Shell):
                 self.peer,
                 self.port,
             )
-            c.failed(self.peer)
+            c.failures.failed(self.peer)
             await asyncio.sleep(2)
             self.out("% Login invalid")
             self.out()
-            if c.blocked(self.peer):
+            if c.failures.blocked(self.peer):
                 log.info("%%SEC_LOGIN-1-QUIET_MODE_ON: Logins from %s refused for a while", self.peer)
-                return
+                return None
         else:
             self.out("% Bad passwords")
-            return
+            return None
         self.user = user
-        self.priv = 15 if account.priv >= 15 else 1
-        log.info(
-            "%%SEC_LOGIN-5-LOGIN_SUCCESS: Login Success [user: %s] [Source: %s] [localport: %d]",
-            user,
-            self.peer,
-            self.port,
-        )
-        while not self.closed:
-            timeout = self.config.exec_timeout or None
-            line = await self.read_line(self.prompt(), timeout=timeout)
-            self.active = time.monotonic()
-            await self.execute(line)
-            await self.writer.drain()
+        return account
 
 
 class Ring(logging.Handler):
@@ -910,7 +952,7 @@ class Console:
         self.server = server
         self.path = path
         self.sessions = [None] * VTYS
-        self.failures = {}
+        self.failures = Failures()
         self.started = time.time()
         self.dirty = False
         self.ring = collections.deque(maxlen=200)
@@ -948,20 +990,6 @@ class Console:
 
     # ---- logins
 
-    def failed(self, peer: str) -> None:
-        q = self.failures.setdefault(peer, collections.deque(maxlen=BLOCK_FAILURES))
-        q.append(time.monotonic())
-        if len(self.failures) > 4096:
-            self.failures.pop(next(iter(self.failures)))
-
-    def blocked(self, peer: str) -> bool:
-        q = self.failures.get(peer)
-        return (
-            q is not None
-            and len(q) >= BLOCK_FAILURES
-            and time.monotonic() - q[0] < BLOCK_WINDOW
-        )
-
     def kick(self, user: str) -> None:
         """Ends `user`'s console sessions (not the current one's command)."""
         for s in self.sessions:
@@ -972,16 +1000,18 @@ class Console:
 
     async def serve(self, reader, writer, port: int) -> None:
         peer = (writer.get_extra_info("peername") or ("?",))[0]
-        if self.blocked(peer):
+        if self.failures.blocked(peer):
             writer.write(b"\r\n% Too many failed logins; try again later.\r\n")
             writer.close()
             return
-        try:
-            vty = self.sessions.index(None)
-        except ValueError:
+        local = is_loopback(peer)
+        free = [i for i, s in enumerate(self.sessions) if s is None and (local or i < VTYS - 1)]
+        pending = sum(1 for s in self.sessions if s is not None and s.peer == peer and not s.user)
+        if not free or (not local and pending >= PENDING_PER_PEER):
             writer.write(b"\r\n% All vty lines are busy.\r\n")
             writer.close()
             return
+        vty = free[0]
         s = Session(self, reader, writer, peer, port, vty)
         self.sessions[vty] = s
         try:
@@ -1041,7 +1071,15 @@ async def c_enable(sh):
             sh.priv = 15
             log.info("%%SYS-5-PRIV_AUTH_PASS: Privilege level set to 15 by %s%s", sh.user, sh.where())
             return
+        log.info("%%SYS-4-PRIV_AUTH_FAIL: Authentication to privilege level 15 failed by %s%s", sh.user, sh.where())
+        failures = sh.console.failures
+        failures.failed(sh.peer)
         await asyncio.sleep(1)
+        if failures.blocked(sh.peer):
+            log.info("%%SEC_LOGIN-1-QUIET_MODE_ON: Logins from %s refused for a while", sh.peer)
+            sh.out("% Too many failed attempts.")
+            sh.close()
+            return
     sh.out("% Bad secrets")
     sh.out()
 

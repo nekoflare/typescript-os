@@ -78,8 +78,12 @@ in this manual.
 In TypeScriptOS's Terminal, <B>Ctrl+C</B> also closes the connection.</P>
 
 <P><FONT COLOR="#800000"><B>Note:</B></FONT> after 5 wrong passwords from one
-address, logins from there are refused for 5 minutes. A console you leave
-alone is closed after 10 minutes.</P>
+address (at the console's login or at <TT>enable</TT>), logins from there are
+refused for 5 minutes; dialing in counts the same, by the address the call comes
+from. A login has a minute to finish. Of the 8 lines, one is kept for
+<TT>telnet 127.0.0.1 2323</TT> on the server itself, and an address that's dialed
+in can have only 2 that haven't logged in yet. A console you leave alone is
+closed after 10 minutes.</P>
 
 <P ALIGN=RIGHT><FONT SIZE=2><A HREF="#contents">Back to Contents</A></FONT></P>
 <HR>

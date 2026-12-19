@@ -14,8 +14,9 @@ Python 3):
     cp inf-eth0.service /etc/systemd/system/
     systemctl daemon-reload && systemctl enable --now inf-eth0
 
-put `nginx.conf`'s location in the site's HTTPS server block, and give
-yourself an account that administers it (privilege 15):
+put `nginx.conf`'s location in the site's HTTPS server block (and the
+zones it names, in the http block: they limit how often each address
+calls), and give yourself an account that administers it (privilege 15):
 
     /opt/inf-eth0/inf-eth0d.py passwd NAME 15
     systemctl reload inf-eth0

@@ -34,6 +34,7 @@ server's running.
 
 import asyncio
 import base64
+import concurrent.futures
 import fcntl
 import getpass
 import hashlib
@@ -50,7 +51,7 @@ import subprocess
 import sys
 import time
 
-from console import MB, PERIOD_NOUN, Account, Config, Console, Usage, hash_password, check_password, listening
+from console import MB, PERIOD_NOUN, Account, Config, Console, Failures, Usage, hash_password, check_password, listening
 from nat64 import Nat64
 
 LISTEN = ("127.0.0.1", 8601)
@@ -72,6 +73,14 @@ BURST = 256 * 1024
 # Before the user name and password, and between pings (s).
 LOGIN_TIMEOUT = 20
 PING = 30
+# Dial-in passwords are checked by threads of their own, so a flood of
+# logins doesn't hold up the console's; past this many waiting, callers
+# are told the lines are busy, unchecked.
+CHECKERS = 2
+CHECKS_MAX = 8
+# What may wait to be sent to a caller (bytes): frames past it are dropped,
+# and a caller that's sent something with it full is hung up.
+SEND_BUFFER = 4 << 20
 
 ETH_IP = 0x0800
 ETH_ARP = 0x0806
@@ -251,7 +260,7 @@ class Caller:
 
     def send_frame(self, frame: bytes) -> None:
         st = self.server.stats
-        if not self.down.take(len(frame)):
+        if self.writer.transport.get_write_buffer_size() > SEND_BUFFER or not self.down.take(len(frame)):
             st["out_drops"] += 1
             return
         ws_send(self.writer, 2, frame)
@@ -385,6 +394,11 @@ class Server:
         self.mac = (-10.0, b"")
         self.by_mac: dict[bytes, Caller] = {}
         self.by_ip: dict[bytes, Caller] = {}
+        # Failed dial-in logins by address (X-Forwarded-For), and the
+        # password checks running or waiting.
+        self.failures = Failures()
+        self.checker = concurrent.futures.ThreadPoolExecutor(CHECKERS, "inf-eth0-login")
+        self.checks = 0
         self.stats = dict.fromkeys(
             ("in_packets", "in_bytes", "in_drops", "out_packets", "out_bytes", "out_drops"), 0
         )
@@ -631,6 +645,16 @@ class Server:
     def calls_of(self, user: str) -> int:
         return sum(1 for c in self.by_mac.values() if c.user == user)
 
+    async def check(self, account, password: str) -> bool:
+        """Whether `password` is `account`'s (None: there's no such account)."""
+        self.checks += 1
+        try:
+            return await asyncio.get_running_loop().run_in_executor(
+                self.checker, check_password, account and account.secret, password
+            )
+        finally:
+            self.checks -= 1
+
     async def serve(self, reader, writer) -> None:
         peer = "?"
         caller = None
@@ -664,11 +688,15 @@ class Server:
             except (ValueError, KeyError, TypeError):
                 return
             account = self.config.users.get(user)
-            ok = await asyncio.get_running_loop().run_in_executor(
-                None, check_password, account and account.secret, password
-            )
             error = None
-            if not ok:
+            if self.failures.blocked(peer):
+                error = "Too many failed attempts. Try again later."
+            elif self.checks >= CHECKS_MAX:
+                error = "All lines are busy. Try again later."
+            elif not await self.check(account, password):
+                self.failures.failed(peer)
+                if self.failures.blocked(peer):
+                    log.info("%%SEC_LOGIN-1-QUIET_MODE_ON: Dial-in logins from %s refused for a while", peer)
                 await asyncio.sleep(2)
                 error = (
                     "The computer you are dialing in to cannot establish a "
@@ -715,7 +743,7 @@ class Server:
                     return
                 if m[0] == 2:
                     caller.from_caller(m[1])
-                if writer.transport.get_write_buffer_size() > 4 << 20:
+                if writer.transport.get_write_buffer_size() > SEND_BUFFER:
                     return
         except (asyncio.TimeoutError, ConnectionError, asyncio.IncompleteReadError):
             pass
