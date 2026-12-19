@@ -67,6 +67,7 @@ import { netCommand } from "./net-command";
 import { FILE_COMMANDS, completions, pathOf, reason } from "./terminal-files";
 import { ftpCommand } from "./ftp";
 import { telnetCommand } from "./telnet";
+import { speedtestCommand } from "./speedtest";
 import { formatDate, formatDuration } from "@/shell/clock";
 import { useSystem } from "@/store";
 import { log } from "@/shell/log";
@@ -1405,6 +1406,10 @@ const COMMANDS: Record<string, Command> = {
       ftpCommand(a, c, async (line) => {
         for (const words of commandsOf(line)) await runOne(words, c);
       }),
+  },
+  speedtest: {
+    help: "speedtest: latency, download and upload speed, against speed.cloudflare.com",
+    run: (a, c) => speedtestCommand(a, c),
   },
   telnet: {
     help: "telnet host [port]: a Telnet session, a line at a time (Ctrl+C closes it)",

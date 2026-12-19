@@ -177,13 +177,16 @@ export type RequestOptions = {
   url: string | Url;
   method?: string;
   headers?: Header[];
-  body?: Uint8Array | string;
+  /** A body that's iterated is written as it comes, and needs a Content-Length header. */
+  body?: Uint8Array | string | AsyncIterable<Uint8Array>;
   /** For connecting (ms). */
   timeout?: number;
   /** What happens, as curl -v says it: "*" for what it does, ">" for what it sends. */
   trace?: (kind: "*" | ">", text: string) => void;
   /** Told the socket once there is one (to abort it: Ctrl+C). */
   onSocket?: (s: TcpSocket) => void;
+  /** Told once the connection is up (TLS too), just before the request goes. */
+  onConnected?: () => void;
   /** https: without checking the server's certificate (curl -k); until certificates are checked, https: needs it. */
   insecure?: boolean;
 };
@@ -252,6 +255,13 @@ export async function request(opts: RequestOptions): Promise<HttpResponse> {
     )
   )
     throw new HttpError("A bad method or header");
+  if (
+    opts.body !== undefined &&
+    typeof opts.body !== "string" &&
+    !(opts.body instanceof Uint8Array) &&
+    !(opts.headers ?? []).some(([k]) => k.toLowerCase() === "content-length")
+  )
+    throw new HttpError("A streamed body needs a Content-Length");
 
   const answer = await lookup(url.host);
   const ip = answer.addresses[0];
@@ -301,7 +311,7 @@ export async function request(opts: RequestOptions): Promise<HttpResponse> {
   if (!has("user-agent")) headers.push(["User-Agent", USER_AGENT]);
   if (!has("accept")) headers.push(["Accept", "*/*"]);
   if (!has("connection")) headers.push(["Connection", "close"]);
-  if (body !== undefined && !has("content-length"))
+  if (body instanceof Uint8Array && !has("content-length"))
     headers.push(["Content-Length", String(body.length)]);
   if (body !== undefined && !has("content-type"))
     headers.push(["Content-Type", "application/x-www-form-urlencoded"]);
@@ -317,8 +327,10 @@ export async function request(opts: RequestOptions): Promise<HttpResponse> {
   const head = lines.join("\r\n") + "\r\n\r\n";
   const headBytes = new Uint8Array(head.length);
   for (let k = 0; k < head.length; k++) headBytes[k] = head.charCodeAt(k) & 255;
+  opts.onConnected?.();
   await sock.write(headBytes);
-  if (body !== undefined) await sock.write(body);
+  if (body instanceof Uint8Array) await sock.write(body);
+  else if (body !== undefined) for await (const b of body) await sock.write(b);
 
   const r = new Reader(sock);
   // The status line; 1xx responses (100 Continue) come before the real one.
