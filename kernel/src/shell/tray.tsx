@@ -27,11 +27,14 @@ import {
   FACE,
   FONT,
   Pixels,
+  PushButton,
   Trackbar,
 } from "./apps/paint/widgets";
 import { useLevels } from "./apps/volume";
 import type { WM } from "./wm";
 import { useSystem } from "@/store";
+import { dialStats, hangUp, useDialUp } from "@/net/dialup";
+import { ConnectionFacts, useTicker } from "./apps/dialup";
 
 export type TrayApplet = {
   id: string;
@@ -294,7 +297,72 @@ const power: TrayApplet = {
   Flyout: PowerFlyout,
 };
 
-export const APPLETS: TrayApplet[] = [keyboard, power, volume];
+// ---- Dial-Up Networking ----
+
+/** The bytes when the icon was last drawn, for its lights. */
+let lastReceived = 0;
+let lastSent = 0;
+
+function DialUpFlyout({ close }: { close: () => void }) {
+  const name = useDialUp((s) => s.name);
+  return (
+    <View
+      testID="tray-dialup-flyout"
+      focusScope
+      autoFocus
+      style={{
+        backgroundColor: FACE,
+        bevel: "window",
+        padding: 8,
+        gap: 8,
+        color: BLACK,
+        fontFamily: "pixel",
+        fontSize: FONT,
+      }}
+      onMouseDown={(e) => e.stopPropagation()}
+      onKeyDown={(e) => e.key === "Escape" && close()}
+    >
+      <Text style={{ fontSize: FONT, fontWeight: "bold" }}>
+        {`Connected to ${name}`}
+      </Text>
+      <ConnectionFacts />
+      <View style={{ alignItems: "flex-end" }}>
+        <PushButton
+          label="Disconnect"
+          width={84}
+          onClick={() => {
+            hangUp();
+            close();
+          }}
+          testID="tray-dialup-disconnect"
+        />
+      </View>
+    </View>
+  );
+}
+
+const dialup: TrayApplet = {
+  id: "dialup",
+  icon: () => {
+    const { received, sent } = dialStats();
+    const rx = received !== lastReceived;
+    const tx = sent !== lastSent;
+    lastReceived = received;
+    lastSent = sent;
+    return rx && tx
+      ? "dialup_both"
+      : rx
+        ? "dialup_rx"
+        : tx
+          ? "dialup_tx"
+          : "dialup_idle";
+  },
+  available: () => useDialUp.getState().state === "connected",
+  Flyout: DialUpFlyout,
+  app: "dialup-status",
+};
+
+export const APPLETS: TrayApplet[] = [dialup, keyboard, power, volume];
 
 // ---- The area ----
 
@@ -313,6 +381,8 @@ export function Tray({
   useSystem((s) => s.keyboards);
   useSystem((s) => s.layouts);
   usePower();
+  // The two computers light up as bytes go.
+  useTicker(useDialUp((s) => s.state) === "connected", 300);
   const shown = APPLETS.filter((a) => a.available());
   if (!shown.length) return null;
   return (

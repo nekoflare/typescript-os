@@ -1,0 +1,13 @@
+[Unit]
+Description=inf-eth0, the access server TypeScriptOS's web version dials
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStartPre=/opt/inf-eth0/firewall.sh
+ExecStart=/usr/bin/python3 /opt/inf-eth0/inf-eth0d.py
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

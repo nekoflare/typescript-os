@@ -192,7 +192,19 @@ export default defineConfig({
       },
     },
   },
-  server: { headers: isolated, fs: { allow: [repo] } },
+  server: {
+    headers: isolated,
+    fs: { allow: [repo] },
+    // Dial-Up Networking's access server (server/inf-eth0/): one running
+    // here, or INF_ETH0's (wss://tsos.catfla.re).
+    proxy: {
+      "/inf-eth0": {
+        target: process.env.INF_ETH0 ?? "ws://127.0.0.1:8601",
+        ws: true,
+        changeOrigin: true,
+      },
+    },
+  },
   preview: { headers: isolated },
   build: { outDir: "dist", emptyOutDir: true, target: "es2016" },
   worker: { format: "es", plugins: () => [entries()] },

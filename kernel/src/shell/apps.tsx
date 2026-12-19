@@ -7,6 +7,7 @@ import { AdminBash, Bash } from "./apps/bash";
 import { Calculator } from "./apps/calculator";
 import { Chess } from "./apps/chess";
 import { Devices } from "./apps/devices";
+import { DialUpNetworking, DialUpStatus } from "./apps/dialup";
 import { DisplayProperties } from "./apps/display";
 import { VolumeControl } from "./apps/volume";
 import { DOOM_H, DOOM_W, Doom } from "./apps/doom";
@@ -186,6 +187,28 @@ export const APPS: App[] = [
     size: [520, 360],
     single: true,
     component: NetworkNeighborhood,
+  },
+  // The web's only network: a call to an access server (net/dialup.ts).
+  {
+    id: "dialup",
+    title: "Dial-Up Networking",
+    blurb: "Connect to the Internet",
+    icon: "dialup",
+    size: [420, 300],
+    single: true,
+    hidden: __JSOS_ARCH__ !== "web",
+    component: DialUpNetworking,
+  },
+  {
+    id: "dialup-status",
+    title: "Dial-Up Networking",
+    blurb: "The connection that's up",
+    icon: "dialup_conn",
+    size: [330, 150],
+    single: true,
+    fixed: true,
+    hidden: true,
+    component: DialUpStatus,
   },
   {
     id: "video",

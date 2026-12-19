@@ -943,6 +943,16 @@ export const ICONS = [
   // Windows 95's Recycle Bin, empty and full (shell32's; win95-winxp_icons: w95_32, w95_33)
   "recycle_empty",
   "recycle_full",
+  // Windows 98's Dial-Up Networking (win95-winxp_icons): its folder (w98_directory_dial-up_networking),
+  // a connection (w98_conn_dialup), Make New Connection (w98_internet_connection_wiz), and the tray's
+  // two computers, their screens lit as bytes go out (left) and come in (right): w98_conn_pcs_*
+  "dialup",
+  "dialup_conn",
+  "dialup_new",
+  "dialup_idle",
+  "dialup_tx",
+  "dialup_rx",
+  "dialup_both",
 ] as const;
 export type IconName = (typeof ICONS)[number];
 
