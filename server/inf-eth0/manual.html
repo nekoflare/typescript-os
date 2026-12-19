@@ -1,0 +1,488 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 3.2 Final//EN">
+<HTML>
+<HEAD>
+<TITLE>inf-eth0 Operator's Manual</TITLE>
+<META NAME="description" CONTENT="How to run the inf-eth0 access server from its console: users, limits, usage, callers.">
+</HEAD>
+<BODY BGCOLOR="#FFFFFF" TEXT="#000000" LINK="#0000EE" VLINK="#551A8B" ALINK="#FF0000">
+
+<CENTER>
+<TABLE BORDER=0 CELLPADDING=6 CELLSPACING=0 WIDTH="100%" BGCOLOR="#000080">
+<TR><TD ALIGN=CENTER>
+<FONT FACE="Arial,Helvetica" COLOR="#FFFFFF" SIZE=6><B>inf-eth0 Access Server</B></FONT><BR>
+<FONT FACE="Arial,Helvetica" COLOR="#FFFF00" SIZE=3><B>Operator's Manual &mdash; Software Version 1.0(1)</B></FONT>
+</TD></TR>
+</TABLE>
+<P>
+<FONT SIZE=2><I>For TypeScriptOS Dial-Up Networking &middot; Best viewed with Netscape Navigator 3.0 at 800x600</I></FONT>
+</CENTER>
+
+<HR SIZE=3 NOSHADE>
+
+<H2><A NAME="contents">Contents</A></H2>
+<OL>
+<LI><A HREF="#in">Getting in</A>
+<LI><A HREF="#moving">Finding your way around</A>
+<LI><A HREF="#saving">Saving what you did</A>
+<LI><A HREF="#users">Managing users</A>
+<LI><A HREF="#limits">Speed, data quotas and calls per user</A>
+<LI><A HREF="#usage">Watching and resetting usage</A>
+<LI><A HREF="#callers">Who's online, and hanging people up</A>
+<LI><A HREF="#service">Settings for everybody</A>
+<LI><A HREF="#watch">Keeping an eye on things</A>
+<LI><A HREF="#trouble">When things go wrong</A>
+<LI><A HREF="#cheat">Cheat sheet</A>
+</OL>
+
+<HR>
+
+<!-- ============================================================ -->
+<H2><A NAME="in">1. Getting in</A></H2>
+
+<P>The access server has a console like an old Cisco router's. You reach it
+by <B>Telnet</B>, two ways:</P>
+
+<TABLE BORDER=1 CELLPADDING=5 CELLSPACING=0>
+<TR BGCOLOR="#C0C0C0"><TH>From</TH><TH>How</TH></TR>
+<TR><TD>TypeScriptOS (in the browser)</TD>
+<TD>Dial in with <B>Dial-Up Networking</B> first, then open the <B>Terminal</B> and type
+<TT>telnet 10.64.0.1</TT></TD></TR>
+<TR><TD>The server itself</TD>
+<TD>Log in to the server with SSH, then type <TT>telnet 127.0.0.1 2323</TT></TD></TR>
+</TABLE>
+
+<P>Nobody on the Internet can reach the console: 10.64.0.1 is only there for
+people who are dialed in, and 2323 only listens on the server's loopback.</P>
+
+<P>You'll be asked who you are:</P>
+
+<PRE>
+Welcome to inf-eth0, TypeScriptOS's access server.
+
+User Access Verification
+
+Username: <B>cisco</B>
+Password: <I>(what you type isn't shown)</I>
+inf-eth0#
+</PRE>
+
+<P>The prompt tells you what you're allowed to do:</P>
+<UL>
+<LI><TT>inf-eth0&gt;</TT> &mdash; an ordinary account. It can look at the version,
+the clock and its own calls (<TT>show caller</TT>), and that's all.
+<LI><TT>inf-eth0#</TT> &mdash; an administrator (privilege 15). It can do everything
+in this manual.
+</UL>
+<P>To leave, type <TT>exit</TT> (or <TT>logout</TT>, or <TT>quit</TT>).
+In TypeScriptOS's Terminal, <B>Ctrl+C</B> also closes the connection.</P>
+
+<P><FONT COLOR="#800000"><B>Note:</B></FONT> after 5 wrong passwords from one
+address, logins from there are refused for 5 minutes. A console you leave
+alone is closed after 10 minutes.</P>
+
+<P ALIGN=RIGHT><FONT SIZE=2><A HREF="#contents">Back to Contents</A></FONT></P>
+<HR>
+
+<!-- ============================================================ -->
+<H2><A NAME="moving">2. Finding your way around</A></H2>
+
+<H3>Modes</H3>
+<P>Like a router, the console has <I>modes</I>. The prompt shows which one you're in:</P>
+
+<TABLE BORDER=1 CELLPADDING=5 CELLSPACING=0>
+<TR BGCOLOR="#C0C0C0"><TH>Prompt</TH><TH>Mode</TH><TH>How you get there</TH></TR>
+<TR><TD><TT>inf-eth0#</TT></TD><TD>EXEC: looking and doing</TD><TD>Where you start</TD></TR>
+<TR><TD><TT>inf-eth0(config)#</TT></TD><TD>Configuration</TD><TD><TT>configure terminal</TT></TD></TR>
+<TR><TD><TT>inf-eth0(config-if)#</TT></TD><TD>The dial-up interface, Dialer0</TD><TD><TT>interface Dialer0</TT></TD></TR>
+<TR><TD><TT>inf-eth0(dhcp-config)#</TT></TD><TD>The address pool</TD><TD><TT>ip dhcp pool DIALUP</TT></TD></TR>
+<TR><TD><TT>inf-eth0(config-line)#</TT></TD><TD>The console's lines</TD><TD><TT>line vty 0 7</TT></TD></TR>
+</TABLE>
+
+<UL>
+<LI><TT>exit</TT> goes back one mode; <TT>end</TT> goes straight back to <TT>inf-eth0#</TT>.
+<LI>In any configuration mode, put <TT>do</TT> in front of an EXEC command to run it
+without leaving: <TT>do show quota</TT>.
+<LI>In a sub-mode, a configuration command of the main mode (like <TT>username</TT>)
+just works; you're taken back to <TT>(config)#</TT>, as on a real router.
+</UL>
+
+<H3>Help and shortcuts</H3>
+<UL>
+<LI><TT>?</TT> lists the commands you can type here.
+<LI><TT>show ?</TT> lists what can come after <TT>show</TT> (works after any word).
+<LI><TT>sh?</TT> (no space) lists the words that begin with <TT>sh</TT>.
+<LI>Every word can be shortened as long as it's still clear:
+<TT>sh run</TT> is <TT>show running-config</TT>, <TT>conf t</TT> is
+<TT>configure terminal</TT>, <TT>int di</TT> is <TT>interface Dialer0</TT>.
+</UL>
+
+<P>When you type something wrong, a <TT>^</TT> points at where:</P>
+<PRE>
+inf-eth0#show qouta
+              ^
+% Invalid input detected at '^' marker.
+</PRE>
+
+<P ALIGN=RIGHT><FONT SIZE=2><A HREF="#contents">Back to Contents</A></FONT></P>
+<HR>
+
+<!-- ============================================================ -->
+<H2><A NAME="saving">3. Saving what you did</A></H2>
+
+<P>There are two configurations:</P>
+<UL>
+<LI>The <B>running-config</B>: what the server is doing right now. Every change you make
+goes here and takes effect <I>immediately</I>.
+<LI>The <B>startup-config</B>: what's saved on disk and loaded when the server starts.
+</UL>
+
+<P><FONT COLOR="#FF0000"><B>If you don't save, your changes are gone the next time the
+server restarts!</B></FONT> To save:</P>
+<PRE>
+inf-eth0#<B>write memory</B>
+Building configuration...
+[OK]
+</PRE>
+<P>(<TT>copy running-config startup-config</TT> does the same; press Enter when it asks
+for the file name.)</P>
+
+<UL>
+<LI><TT>show running-config</TT> &mdash; everything as it is now.
+<LI><TT>show startup-config</TT> &mdash; what's saved.
+</UL>
+
+<P ALIGN=RIGHT><FONT SIZE=2><A HREF="#contents">Back to Contents</A></FONT></P>
+<HR>
+
+<!-- ============================================================ -->
+<H2><A NAME="users">4. Managing users</A></H2>
+
+<P>Every account can dial in. Accounts with <B>privilege 15</B> can also run the console.
+All of this is done in configuration mode, so start with <TT>configure terminal</TT>.</P>
+
+<H3>Add a user</H3>
+<PRE>
+inf-eth0(config)#<B>username alice secret hunter2</B>
+</PRE>
+<P>Now <TT>alice</TT> can dial in with the password <TT>hunter2</TT>. User names have no
+spaces; passwords are 1 to 128 characters and may have spaces.</P>
+
+<H3>Add an administrator</H3>
+<PRE>
+inf-eth0(config)#<B>username bob privilege 15 secret correcthorse</B>
+</PRE>
+
+<H3>Change a password</H3>
+<PRE>
+inf-eth0(config)#<B>username alice secret newpassword</B>
+</PRE>
+<P>Only the password changes; her privilege and limits stay as they were.</P>
+
+<H3>Make someone an administrator, or not</H3>
+<PRE>
+inf-eth0(config)#<B>username alice privilege 15 secret hunter2</B>
+inf-eth0(config)#<B>username alice privilege 1 secret hunter2</B>
+</PRE>
+
+<H3>Remove a user</H3>
+<PRE>
+inf-eth0(config)#<B>no username alice</B>
+</PRE>
+<P>She's hung up at once if she's dialed in (and thrown off the console if she's on it),
+and her usage is forgotten. You're warned if nobody with privilege 15 is left.</P>
+
+<H3>See all users</H3>
+<P><TT>show quota</TT> lists them all with their limits (see <A HREF="#usage">section 6</A>);
+<TT>show running-config</TT> shows their <TT>username</TT> lines.</P>
+
+<P><FONT COLOR="#800000"><B>About passwords:</B></FONT> they're never kept as you typed
+them. In the configuration you'll see</P>
+<PRE>
+username alice secret 8 pbkdf2-sha256$200000$...
+</PRE>
+<P>The <TT>8</TT> means "this is already a hash". You can copy such a line to another
+server and it'll work; <TT>secret 0 PASSWORD</TT> or just <TT>secret PASSWORD</TT>
+means a plain password, which is hashed when you enter it.</P>
+
+<P>Don't forget: <TT>end</TT>, then <TT>write memory</TT>.</P>
+
+<P ALIGN=RIGHT><FONT SIZE=2><A HREF="#contents">Back to Contents</A></FONT></P>
+<HR>
+
+<!-- ============================================================ -->
+<H2><A NAME="limits">5. Speed, data quotas and calls per user</A></H2>
+
+<P>Each user can have three limits of their own. A user without one gets the setting
+everybody gets (<A HREF="#service">section 8</A>).</P>
+
+<TABLE BORDER=1 CELLPADDING=5 CELLSPACING=0>
+<TR BGCOLOR="#C0C0C0"><TH>Word</TH><TH>Means</TH><TH>Values</TH></TR>
+<TR><TD><TT>bandwidth</TT></TD><TD>Their speed, each way, in Kbit/sec</TD><TD>8 to 1000000</TD></TR>
+<TR><TD><TT>quota</TT></TD><TD>How much data they may use per day, week or month, in MB</TD>
+<TD>1 to 10000000, then <TT>daily</TT>, <TT>weekly</TT> or <TT>monthly</TT></TD></TR>
+<TR><TD><TT>max-sessions</TT></TD><TD>How many times they can be dialed in at once</TD><TD>1 to 16</TD></TR>
+</TABLE>
+
+<H3>A new user with limits</H3>
+<PRE>
+inf-eth0(config)#<B>username alice bandwidth 512 quota 1000 daily max-sessions 1 secret hunter2</B>
+</PRE>
+<P>The words can come in any order, but <TT>secret</TT> must come <B>last</B>,
+because everything after it is the password.</P>
+
+<H3>Add or change a limit for an existing user</H3>
+<PRE>
+inf-eth0(config)#<B>username alice quota 5000 monthly</B>
+inf-eth0(config)#<B>username alice bandwidth 2000</B>
+</PRE>
+<P>No <TT>secret</TT> needed: her password stays as it is.</P>
+
+<H3>Take a limit away</H3>
+<PRE>
+inf-eth0(config)#<B>no username alice quota</B>
+inf-eth0(config)#<B>no username alice bandwidth max-sessions</B>
+</PRE>
+
+<H3>How it's counted</H3>
+<UL>
+<LI><B>1 MB = 1,000,000 bytes</B> (as Internet providers count), so 1 GB is
+<TT>quota 1000</TT>.
+<LI>Data going <I>both</I> ways counts.
+<LI>Periods reset at midnight <B>UTC</B>: every day, every Monday (weekly), or on the
+1st of the month (monthly).
+<LI>Speed changes take effect at once, even during a call.
+</UL>
+
+<H3>When the quota runs out</H3>
+<P>The user is hung up straight away. Their Dial-Up Networking says:</P>
+<BLOCKQUOTE><TT>You've used up your data for this day. It's back on Dec 20 00:00 UTC.</TT></BLOCKQUOTE>
+<P>Dialing again is refused with the same message until the period is over, or until you
+reset them (<A HREF="#usage">next section</A>). Usage is saved on disk, so restarting the
+server doesn't reset anybody.</P>
+
+<P ALIGN=RIGHT><FONT SIZE=2><A HREF="#contents">Back to Contents</A></FONT></P>
+<HR>
+
+<!-- ============================================================ -->
+<H2><A NAME="usage">6. Watching and resetting usage</A></H2>
+
+<H3>Everybody at a glance</H3>
+<PRE>
+inf-eth0#<B>show quota</B>
+User             Bandwidth    Quota            Used       Calls Resets (UTC)
+alice            512 Kb/s     1000 MB/day      312.4 MB   1     Dec 20 00:00
+bob              (10000)      none             -          (2)   -
+cisco            (10000)      none             -          (2)   -
+</PRE>
+<P>A number in parentheses is the setting everybody gets, because that user has none of
+their own.</P>
+
+<H3>One caller in detail</H3>
+<PRE>
+inf-eth0#<B>show caller user alice</B>
+  User: alice, line Di1, service Dial-Up
+        Active time 00:42:10, Idle time 00:00:02
+  IP: Peer 10.64.0.2, MAC 02a1.b2c3.d4e5, calling from 203.0.113.7
+  Counts: 51234 packets input, 41234567 bytes
+          60123 packets output, 271234567 bytes
+  Bandwidth: 512 Kbit/sec each way
+  Quota: 312.4 of 1000 MB used this day, which ends Dec 20 00:00 UTC
+</PRE>
+
+<H3>Give someone their data back</H3>
+<PRE>
+inf-eth0#<B>clear quota user alice</B>
+[OK]
+</PRE>
+<P>Her usage starts again at 0 for this period, and she can dial in again.</P>
+
+<P ALIGN=RIGHT><FONT SIZE=2><A HREF="#contents">Back to Contents</A></FONT></P>
+<HR>
+
+<!-- ============================================================ -->
+<H2><A NAME="callers">7. Who's online, and hanging people up</A></H2>
+
+<H3>Who's dialed in</H3>
+<PRE>
+inf-eth0#<B>show caller</B>
+  Line   User             IP Address      MAC Address     Active    Idle
+  Di1    alice            10.64.0.2       02a1.b2c3.d4e5  00:42:10  00:00:02
+  Di2    bob              10.64.0.3       0211.2233.4455  00:03:51  00:00:40
+</PRE>
+<P>Also: <TT>show users</TT> (who's on the console, and who's dialed in) and
+<TT>show ip dhcp binding</TT> (which address each caller has).</P>
+
+<H3>Hang up one call</H3>
+<PRE>
+inf-eth0#<B>clear line 2</B>
+[confirm]   <I>(press Enter)</I>
+ [OK]
+</PRE>
+<P>The number is the one after <TT>Di</TT> in <TT>show caller</TT>. They're told
+"Disconnected by the administrator." They can dial in again; to stop that,
+<A HREF="#users">remove the user</A> or change their password.</P>
+
+<H3>Hang up all of a user's calls</H3>
+<PRE>
+inf-eth0#<B>clear caller user bob</B>
+</PRE>
+
+<H3>Throw someone off the console</H3>
+<PRE>
+inf-eth0#<B>clear line vty 1</B>
+</PRE>
+<P>(The vty number is in <TT>show users</TT>; the line marked <TT>*</TT> is you.)</P>
+
+<P ALIGN=RIGHT><FONT SIZE=2><A HREF="#contents">Back to Contents</A></FONT></P>
+<HR>
+
+<!-- ============================================================ -->
+<H2><A NAME="service">8. Settings for everybody</A></H2>
+
+<H3>The dial-up interface</H3>
+<PRE>
+inf-eth0(config)#<B>interface Dialer0</B>
+inf-eth0(config-if)#<B>bandwidth 10000</B>            <I>! everybody's speed, Kbit/sec each way</I>
+inf-eth0(config-if)#<B>max-calls 200</B>              <I>! calls in all</I>
+inf-eth0(config-if)#<B>max-calls per-user 2</B>       <I>! calls per user</I>
+inf-eth0(config-if)#<B>description Home lines</B>
+inf-eth0(config-if)#<B>end</B>
+</PRE>
+<P>A user's own <TT>bandwidth</TT> and <TT>max-sessions</TT> win over these.
+<TT>no bandwidth</TT>, <TT>no max-calls</TT> and <TT>no max-calls per-user</TT> go back to
+the defaults (10000, 200, 2).</P>
+
+<H3>Closing the doors</H3>
+<PRE>
+inf-eth0(config-if)#<B>shutdown</B>
+</PRE>
+<P><FONT COLOR="#FF0000"><B>This hangs up everybody</B></FONT>, and no calls are taken
+("not accepting calls") until</P>
+<PRE>
+inf-eth0(config-if)#<B>no shutdown</B>
+</PRE>
+<P>The console keeps working while it's shut down.</P>
+
+<H3>Addresses and DNS</H3>
+<PRE>
+inf-eth0(config)#<B>ip dhcp pool DIALUP</B>
+inf-eth0(dhcp-config)#<B>dns-server 1.1.1.1 9.9.9.9</B>
+inf-eth0(dhcp-config)#<B>lease 1</B>                  <I>! days [hours [minutes]]</I>
+</PRE>
+<P>Callers get the new DNS servers when they next dial in. The network
+(10.64.0.0/24) and the gateway (10.64.0.1) are fixed.</P>
+
+<H3>Other things</H3>
+<TABLE BORDER=1 CELLPADDING=5 CELLSPACING=0>
+<TR BGCOLOR="#C0C0C0"><TH>Command (in <TT>(config)#</TT>)</TH><TH>Does</TH></TR>
+<TR><TD><TT>banner motd #Hello, caller!#</TT></TD><TD>The welcome message: shown before the
+console's login, and in Dial-Up Networking's Connected To. Pick any character to put around
+it. <TT>no banner motd</TT> removes it.</TD></TR>
+<TR><TD><TT>hostname myrouter</TT></TD><TD>The name in the prompt.</TD></TR>
+<TR><TD><TT>enable secret PASSWORD</TT></TD><TD>Lets ordinary accounts type <TT>enable</TT>
+and become administrators with this password. Without it, only privilege 15 accounts
+administer. <TT>no enable secret</TT> removes it.</TD></TR>
+<TR><TD><TT>line vty 0 7</TT>, then <TT>exec-timeout 30 0</TT></TD><TD>Close idle console
+sessions after 30 minutes (minutes, seconds; <TT>0 0</TT> is never).</TD></TR>
+</TABLE>
+
+<P ALIGN=RIGHT><FONT SIZE=2><A HREF="#contents">Back to Contents</A></FONT></P>
+<HR>
+
+<!-- ============================================================ -->
+<H2><A NAME="watch">9. Keeping an eye on things</A></H2>
+
+<TABLE BORDER=1 CELLPADDING=5 CELLSPACING=0>
+<TR BGCOLOR="#C0C0C0"><TH>Command</TH><TH>Shows</TH></TR>
+<TR><TD><TT>show interfaces</TT></TD><TD>Whether Dialer0 is up, its speed, how many calls,
+and all the traffic and dropped packets since the server started</TD></TR>
+<TR><TD><TT>show ip interface brief</TT></TD><TD>The one-line summary</TD></TR>
+<TR><TD><TT>show logging</TT></TD><TD>The last 200 events: logins (and failed ones),
+calls, hang-ups, configuration changes, quotas used up</TD></TR>
+<TR><TD><TT>show version</TT></TD><TD>Software, uptime, memory, processor</TD></TR>
+<TR><TD><TT>show clock</TT></TD><TD>The server's time (UTC)</TD></TR>
+</TABLE>
+
+<P>The log lines look like a router's:</P>
+<PRE>
+Dec 19 15:48:19.512: %SYS-5-CONFIG_I: Configured from console by cisco on vty0 (10.64.0.1)
+Dec 19 16:02:44.091: %QUOTA-4-EXCEEDED: alice (10.64.0.2) hung up: quota used up
+</PRE>
+
+<P ALIGN=RIGHT><FONT SIZE=2><A HREF="#contents">Back to Contents</A></FONT></P>
+<HR>
+
+<!-- ============================================================ -->
+<H2><A NAME="trouble">10. When things go wrong</A></H2>
+
+<DL>
+<DT><B>I forgot the password / locked myself out</B>
+<DD>Log in to the server with SSH and run, as root:
+<PRE>
+/opt/inf-eth0/inf-eth0d.py passwd cisco 15
+systemctl reload inf-eth0
+</PRE>
+It asks for a new password twice. (<TT>passwd NAME</TT> without 15 sets an ordinary
+account; <TT>inf-eth0d.py list</TT> lists them; <TT>inf-eth0d.py remove NAME</TT> removes
+one.) <B>Careful:</B> <TT>reload</TT> loads the saved configuration, so changes made on
+the console and not saved with <TT>write memory</TT> are lost.
+<P>
+
+<DT><B>"% Login invalid" over and over, then the connection closes</B>
+<DD>Five wrong passwords from one address shut it out for five minutes. Wait, then try again.
+<P>
+
+<DT><B>A user says they can't dial in</B>
+<DD>Look at <TT>show logging</TT>: it says why calls were refused. Check
+<TT>show quota</TT> (quota used up? too many calls already?) and whether
+Dialer0 is shut down (<TT>show ip interface brief</TT>).
+<P>
+
+<DT><B>Where are the files?</B>
+<DD>
+<UL>
+<LI><TT>/etc/inf-eth0/startup-config</TT> &mdash; the saved configuration
+<LI><TT>/etc/inf-eth0/usage.json</TT> &mdash; what users with quotas have used
+<LI><TT>journalctl -u inf-eth0</TT> &mdash; the server's whole log
+<LI><TT>systemctl restart inf-eth0</TT> &mdash; restarts it (hangs everybody up)
+</UL>
+</DL>
+
+<P ALIGN=RIGHT><FONT SIZE=2><A HREF="#contents">Back to Contents</A></FONT></P>
+<HR>
+
+<!-- ============================================================ -->
+<H2><A NAME="cheat">11. Cheat sheet</A></H2>
+
+<TABLE BORDER=1 CELLPADDING=4 CELLSPACING=0 WIDTH="100%">
+<TR BGCOLOR="#000080"><TH><FONT COLOR="#FFFFFF">I want to...</FONT></TH><TH><FONT COLOR="#FFFFFF">Type</FONT></TH></TR>
+<TR><TD>Get in (from TypeScriptOS)</TD><TD><TT>telnet 10.64.0.1</TT></TD></TR>
+<TR BGCOLOR="#E0E0E0"><TD>Start changing things</TD><TD><TT>configure terminal</TT></TD></TR>
+<TR><TD>Add a user</TD><TD><TT>username NAME secret PASSWORD</TT></TD></TR>
+<TR BGCOLOR="#E0E0E0"><TD>Add an administrator</TD><TD><TT>username NAME privilege 15 secret PASSWORD</TT></TD></TR>
+<TR><TD>Change a password</TD><TD><TT>username NAME secret NEWPASSWORD</TT></TD></TR>
+<TR BGCOLOR="#E0E0E0"><TD>Remove a user</TD><TD><TT>no username NAME</TT></TD></TR>
+<TR><TD>Give 1 GB a day</TD><TD><TT>username NAME quota 1000 daily</TT></TD></TR>
+<TR BGCOLOR="#E0E0E0"><TD>Limit speed to 512 Kbit/s</TD><TD><TT>username NAME bandwidth 512</TT></TD></TR>
+<TR><TD>One call at a time</TD><TD><TT>username NAME max-sessions 1</TT></TD></TR>
+<TR BGCOLOR="#E0E0E0"><TD>Remove a limit</TD><TD><TT>no username NAME quota</TT></TD></TR>
+<TR><TD>Go back to the start</TD><TD><TT>end</TT></TD></TR>
+<TR BGCOLOR="#E0E0E0"><TD><B>Save!</B></TD><TD><TT><B>write memory</B></TT></TD></TR>
+<TR><TD>See limits and usage</TD><TD><TT>show quota</TT></TD></TR>
+<TR BGCOLOR="#E0E0E0"><TD>Reset someone's usage</TD><TD><TT>clear quota user NAME</TT></TD></TR>
+<TR><TD>See who's online</TD><TD><TT>show caller</TT></TD></TR>
+<TR BGCOLOR="#E0E0E0"><TD>Hang someone up</TD><TD><TT>clear line N</TT> or <TT>clear caller user NAME</TT></TD></TR>
+<TR><TD>See what happened</TD><TD><TT>show logging</TT></TD></TR>
+<TR BGCOLOR="#E0E0E0"><TD>Get help</TD><TD><TT>?</TT></TD></TR>
+<TR><TD>Leave</TD><TD><TT>exit</TT></TD></TR>
+</TABLE>
+
+<P>
+<HR SIZE=1>
+<CENTER>
+<FONT SIZE=2>inf-eth0 Access Server Software, Version 1.0(1) &middot; TypeScriptOS<BR>
+Technical Support: there is none.</FONT>
+</CENTER>
+
+</BODY>
+</HTML>

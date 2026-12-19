@@ -48,6 +48,8 @@ they can't call again until the period's over. `show quota` lists
 everyone's limits and use; `clear quota user NAME` starts it again. Use
 is kept in `/etc/inf-eth0/usage.json`, so it lasts restarts.
 
+The whole of it, for whoever runs the server, is `manual.html`.
+
 `?` lists what can come next; commands are abbreviated as far as they're
 unambiguous. `show running-config` has all there is to set: the host name,
 an enable secret, accounts, the DHCP pool's DNS servers and lease, the
