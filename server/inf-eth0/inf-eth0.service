@@ -6,6 +6,7 @@ Wants=network-online.target
 [Service]
 ExecStartPre=/opt/inf-eth0/firewall.sh
 ExecStart=/usr/bin/python3 /opt/inf-eth0/inf-eth0d.py
+ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 RestartSec=2
 

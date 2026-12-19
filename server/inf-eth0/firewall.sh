@@ -1,7 +1,7 @@
 #!/bin/sh
 # What inf-eth0's callers may reach: the Internet, NATed out of the
-# interface the default route is on, and nothing of this server's or of any
-# private network. No mail (port 25) and at most 256 connections being
+# interface the default route is on, and nothing of this server's (but the
+# console and pings on 10.64.0.1) or of any private network. No mail (port 25) and at most 256 connections being
 # opened at once a caller; callers don't reach each other. Run again
 # whenever (it replaces its own rules): the service runs it as it starts.
 # ip_forward is left as it is: forwarding has to be on.
@@ -17,14 +17,33 @@ if [ "${1:-}" = --remove ]; then
     iptables -F "${c##*:}" 2>/dev/null || true
     iptables -X "${c##*:}" 2>/dev/null || true
   done
+  iptables -t mangle -D PREROUTING -j INF-ETH0-PRE 2>/dev/null || true
+  iptables -t mangle -F INF-ETH0-PRE 2>/dev/null || true
+  iptables -t mangle -X INF-ETH0-PRE 2>/dev/null || true
   iptables -t nat -D POSTROUTING -s $NET -o "$OUT" -j MASQUERADE 2>/dev/null || true
   exit 0
 fi
 
 chain() {
-  iptables -N "$1" 2>/dev/null || iptables -F "$1"
-  iptables -C "$2" -j "$1" 2>/dev/null || iptables -I "$2" 1 -j "$1"
+  iptables ${3:+-t $3} -N "$1" 2>/dev/null || iptables ${3:+-t $3} -F "$1"
+  iptables ${3:+-t $3} -C "$2" -j "$1" 2>/dev/null || iptables ${3:+-t $3} -I "$2" 1 -j "$1"
 }
+
+# First, before any NAT (a DNAT of Docker's, say, to a published port):
+# nothing of this machine's is reached from the tap, whichever address it
+# has (public, loopback, a bridge's), but 10.64.0.1's pings and console;
+# no private, broadcast or multicast destinations either.
+chain INF-ETH0-PRE PREROUTING mangle
+iptables -t mangle -A INF-ETH0-PRE ! -i $TAP -j RETURN
+iptables -t mangle -A INF-ETH0-PRE -d 10.64.0.1 -p icmp --icmp-type echo-request -j RETURN
+iptables -t mangle -A INF-ETH0-PRE -d 10.64.0.1 -p tcp --dport 23 -j RETURN
+iptables -t mangle -A INF-ETH0-PRE -m addrtype --dst-type LOCAL -j DROP
+iptables -t mangle -A INF-ETH0-PRE -m addrtype --dst-type BROADCAST -j DROP
+iptables -t mangle -A INF-ETH0-PRE -m addrtype --dst-type MULTICAST -j DROP
+for d in 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 \
+         172.16.0.0/12 192.0.0.0/24 192.168.0.0/16 198.18.0.0/15 224.0.0.0/3 240.0.0.0/4; do
+  iptables -t mangle -A INF-ETH0-PRE -d $d -j DROP
+done
 
 chain INF-ETH0-FWD FORWARD
 iptables -A INF-ETH0-FWD -o $TAP -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
@@ -38,9 +57,11 @@ iptables -A INF-ETH0-FWD -i $TAP -p tcp --syn -m connlimit --connlimit-above 256
 iptables -A INF-ETH0-FWD -i $TAP -o "$OUT" -j ACCEPT
 iptables -A INF-ETH0-FWD -i $TAP -j DROP
 
-# The server itself: its address there answers pings, and that's all.
+# The server itself: its address there answers pings and the console's
+# Telnet (console.py), and that's all.
 chain INF-ETH0-IN INPUT
 iptables -A INF-ETH0-IN -i $TAP -p icmp --icmp-type echo-request -d 10.64.0.1 -j ACCEPT
+iptables -A INF-ETH0-IN -i $TAP -p tcp --dport 23 -d 10.64.0.1 -j ACCEPT
 iptables -A INF-ETH0-IN -i $TAP -j DROP
 
 iptables -t nat -C POSTROUTING -s $NET -o "$OUT" -j MASQUERADE 2>/dev/null ||

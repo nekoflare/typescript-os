@@ -12,10 +12,17 @@ address) is, and nothing else; a caller's frames go out only with its own
 MAC and address. DHCP is answered here, from the caller's address, which
 is chosen when it connects.
 
-Only the standard library. Run as root (the tap); INF_ETH0_USERS is the
-accounts' file instead of /etc/inf-eth0/users; `inf-eth0d.py passwd
-NAME` sets a password (asked for), `inf-eth0d.py remove NAME` takes an
-account away.
+The accounts, limits and the rest are a configuration of IOS's kind
+(console.py), kept in /etc/inf-eth0/startup-config (INF_ETH0_CONFIG
+instead), and changed from its console: `telnet 10.64.0.1` while dialed
+in, or `telnet 127.0.0.1 2323` on the server. SIGHUP reads the startup
+configuration again.
+
+Only the standard library. Run as root (the tap). `inf-eth0d.py passwd
+NAME [LEVEL]` sets a password (asked for) in the startup configuration,
+and a privilege level (15: administers the server); `inf-eth0d.py remove
+NAME` takes an account away; `list` lists them. SIGHUP then, if the
+server's running.
 """
 
 import asyncio
@@ -23,98 +30,39 @@ import base64
 import fcntl
 import getpass
 import hashlib
-import hmac
 import ipaddress
 import json
 import logging
 import os
+import re
 import secrets
+import signal
 import struct
 import subprocess
 import sys
 import time
 
+from console import Config, Console, hash_password, check_password
+
 LISTEN = ("127.0.0.1", 8601)
 TAP = "inf-eth0"
 NET = ipaddress.ip_network("10.64.0.0/24")
 GATEWAY = ipaddress.ip_address("10.64.0.1")
-DNS = [ipaddress.ip_address("1.1.1.1"), ipaddress.ip_address("9.9.9.9")]
-USERS = os.environ.get("INF_ETH0_USERS", "/etc/inf-eth0/users")
-LEASE = 86400
+CONFIG = os.environ.get("INF_ETH0_CONFIG", "/etc/inf-eth0/startup-config")
+# The console's Telnet: callers', and the server's own.
+CONSOLE = [(str(GATEWAY), 23), ("127.0.0.1", 2323)]
 MTU = 1500
-# Each caller's frames, each way: bytes a second, and the burst.
-RATE = 1_250_000
+# Each caller's frames' burst (the rate is the configuration's bandwidth).
 BURST = 256 * 1024
-# Callers per account, and in all.
-PER_USER = 2
-CALLERS = 200
 # Before the user name and password, and between pings (s).
 LOGIN_TIMEOUT = 20
 PING = 30
-BANNER = "Welcome to inf-eth0, TypeScriptOS's access server."
 
 ETH_IP = 0x0800
 ETH_ARP = 0x0806
 BROADCAST = b"\xff" * 6
 
 log = logging.getLogger("inf-eth0")
-
-# ------------------------------------------------------------ accounts
-
-ITERATIONS = 200_000
-
-
-def hash_password(password: str) -> str:
-    salt = secrets.token_bytes(16)
-    dk = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, ITERATIONS)
-    return "pbkdf2-sha256$%d$%s$%s" % (
-        ITERATIONS,
-        base64.b64encode(salt).decode(),
-        base64.b64encode(dk).decode(),
-    )
-
-
-def read_users() -> dict:
-    users = {}
-    try:
-        with open(USERS) as f:
-            for line in f:
-                line = line.strip()
-                if line and not line.startswith("#") and ":" in line:
-                    name, h = line.split(":", 1)
-                    users[name] = h
-    except FileNotFoundError:
-        pass
-    return users
-
-
-def write_users(users: dict) -> None:
-    os.makedirs(os.path.dirname(USERS), mode=0o700, exist_ok=True)
-    tmp = USERS + ".new"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        for name, h in sorted(users.items()):
-            f.write("%s:%s\n" % (name, h))
-    os.replace(tmp, USERS)
-
-
-def check_password(name: str, password: str) -> bool:
-    h = read_users().get(name)
-    if h is None:
-        # As long as a wrong password takes.
-        hashlib.pbkdf2_hmac("sha256", password.encode(), b"x" * 16, ITERATIONS)
-        return False
-    try:
-        kind, iterations, salt, dk = h.split("$")
-        if kind != "pbkdf2-sha256":
-            return False
-        got = hashlib.pbkdf2_hmac(
-            "sha256", password.encode(), base64.b64decode(salt), int(iterations)
-        )
-        return hmac.compare_digest(got, base64.b64decode(dk))
-    except ValueError:
-        return False
-
 
 # ------------------------------------------------------------ the tap
 
@@ -175,13 +123,15 @@ def udp(src: bytes, dst: bytes, sport: int, dport: int, data: bytes) -> bytes:
 
 
 class Bucket:
-    def __init__(self):
+    def __init__(self, server):
+        self.server = server
         self.tokens = BURST
         self.at = time.monotonic()
 
     def take(self, n: int) -> bool:
         now = time.monotonic()
-        self.tokens = min(BURST, self.tokens + (now - self.at) * RATE)
+        rate = self.server.config.rate
+        self.tokens = min(BURST, self.tokens + (now - self.at) * rate)
         self.at = now
         if self.tokens < n:
             return False
@@ -193,34 +143,55 @@ class Bucket:
 
 
 class Caller:
-    def __init__(self, server, writer, user: str, ip, mac: bytes):
+    def __init__(self, server, writer, user: str, ip, mac: bytes, peer: str, line: int):
         self.server = server
         self.writer = writer
         self.user = user
         self.ip = ip
         self.mac = mac
-        self.down = Bucket()
-        self.up = Bucket()
+        self.peer = peer
+        self.line = line
+        self.since = self.last = time.monotonic()
+        self.in_packets = self.in_bytes = self.out_packets = self.out_bytes = 0
+        self.down = Bucket(server)
+        self.up = Bucket(server)
 
     def send_frame(self, frame: bytes) -> None:
-        if self.down.take(len(frame)):
-            ws_send(self.writer, 2, frame)
+        st = self.server.stats
+        if not self.down.take(len(frame)):
+            st["out_drops"] += 1
+            return
+        ws_send(self.writer, 2, frame)
+        self.out_packets += 1
+        self.out_bytes += len(frame)
+        st["out_packets"] += 1
+        st["out_bytes"] += len(frame)
 
     def from_caller(self, frame: bytes) -> None:
+        st = self.server.stats
+        self.last = time.monotonic()
+        self.in_packets += 1
+        self.in_bytes += len(frame)
+        st["in_packets"] += 1
+        st["in_bytes"] += len(frame)
+        if self.check(frame) is False:
+            st["in_drops"] += 1
+
+    def check(self, frame: bytes):
         if len(frame) < 14 or len(frame) > 14 + MTU or not self.up.take(len(frame)):
-            return
+            return False
         if frame[6:12] != self.mac:
-            return
+            return False
         kind = struct.unpack("!H", frame[12:14])[0]
         if kind == ETH_ARP:
             # Only about itself: sender MAC and address its own.
             if len(frame) < 42 or frame[22:28] != self.mac:
-                return
+                return False
             if frame[28:32] not in (self.ip.packed, b"\0\0\0\0"):
-                return
+                return False
         elif kind == ETH_IP:
             if len(frame) < 34:
-                return
+                return False
             ihl = (frame[14] & 0x0F) * 4
             src = frame[26:30]
             if frame[23] == 17 and len(frame) >= 14 + ihl + 8:
@@ -228,9 +199,9 @@ class Caller:
                 if dport == 67:
                     return self.dhcp(frame[14 + ihl + 8 :])
             if src != self.ip.packed:
-                return
+                return False
         else:
-            return
+            return False
         self.server.to_tap(frame)
 
     # DHCP (RFC 2131): its address, whatever it asks for.
@@ -269,10 +240,11 @@ class Caller:
         opts = bytes([53, 1, reply, 54, 4]) + GATEWAY.packed
         if reply != 6:
             opts += bytes([1, 4]) + mask + bytes([3, 4]) + GATEWAY.packed
-            opts += bytes([6, 4 * len(DNS)]) + b"".join(d.packed for d in DNS)
+            dns = self.server.config.dns
+            opts += bytes([6, 4 * len(dns)]) + b"".join(d.packed for d in dns)
             opts += bytes([26, 2]) + struct.pack("!H", MTU)
             if kind != 8:
-                opts += bytes([51, 4]) + struct.pack("!I", LEASE)
+                opts += bytes([51, 4]) + struct.pack("!I", self.server.config.lease)
         opts += b"\xff"
         yiaddr = self.ip.packed if reply != 6 and kind != 8 else b"\0" * 4
         body = (
@@ -295,10 +267,37 @@ class Caller:
 
 
 class Server:
-    def __init__(self):
+    tap = TAP
+    mtu = MTU
+
+    def __init__(self, config: Config):
+        self.config = config
         self.fd = open_tap()
         self.by_mac: dict[bytes, Caller] = {}
         self.by_ip: dict[bytes, Caller] = {}
+        self.stats = dict.fromkeys(
+            ("in_packets", "in_bytes", "in_drops", "out_packets", "out_bytes", "out_drops"), 0
+        )
+
+    @staticmethod
+    def tap_mac() -> bytes:
+        return tap_mac()
+
+    def callers(self) -> list:
+        return sorted(self.by_mac.values(), key=lambda c: c.line)
+
+    def free_line(self) -> int:
+        used = {c.line for c in self.by_mac.values()}
+        n = 1
+        while n in used:
+            n += 1
+        return n
+
+    def hang_up(self, c: Caller, reason: str) -> None:
+        """Ends `c`'s call, telling it why (its Dial-Up Networking shows it)."""
+        ws_send(c.writer, 8, struct.pack("!H", 1000) + reason.encode()[:120])
+        c.writer.close()
+        self.remove(c)
 
     def to_tap(self, frame: bytes) -> None:
         try:
@@ -387,8 +386,9 @@ class Server:
                 password = str(login["password"])[:128]
             except (ValueError, KeyError, TypeError):
                 return
+            account = self.config.users.get(user)
             ok = await asyncio.get_running_loop().run_in_executor(
-                None, check_password, user, password
+                None, check_password, account and account[1], password
             )
             error = None
             if not ok:
@@ -398,9 +398,14 @@ class Server:
                     "Dial-Up Networking connection. Check your password, and "
                     "then try again."
                 )
-            elif self.calls_of(user) >= PER_USER:
-                error = "%s is connected %d times already." % (user, PER_USER)
-            elif len(self.by_mac) >= CALLERS or self.free_ip() is None:
+            elif self.config.shutdown:
+                error = (
+                    "The computer you are dialing in to is not accepting calls. "
+                    "Try again later."
+                )
+            elif self.calls_of(user) >= self.config.per_user:
+                error = "%s is connected %d times already." % (user, self.config.per_user)
+            elif len(self.by_mac) >= self.config.max_calls or self.free_ip() is None:
                 error = "All lines are busy. Try again later."
             if error is not None:
                 log.info("%s: %s refused (%s)", peer, user, error)
@@ -412,19 +417,19 @@ class Server:
             mac = b"\x02" + secrets.token_bytes(5)
             while mac in self.by_mac:
                 mac = b"\x02" + secrets.token_bytes(5)
-            caller = Caller(self, writer, user, ip, mac)
+            caller = Caller(self, writer, user, ip, mac, peer, self.free_line())
             self.add(caller)
             log.info("%s: %s connected as %s", peer, user, ip)
             ws_send(
                 writer,
                 1,
                 json.dumps(
-                    {"ok": True, "mac": mac.hex(":"), "banner": BANNER}
+                    {"ok": True, "mac": mac.hex(":"), "banner": self.config.motd}
                 ).encode(),
             )
             while True:
                 m = await asyncio.wait_for(ws_read(reader, writer), PING * 3)
-                if m is None:
+                if m is None or self.by_mac.get(caller.mac) is not caller:
                     return
                 if m[0] == 2:
                     caller.from_caller(m[1])
@@ -433,7 +438,7 @@ class Server:
         except (asyncio.TimeoutError, ConnectionError, asyncio.IncompleteReadError):
             pass
         finally:
-            if caller is not None:
+            if caller is not None and self.by_mac.get(caller.mac) is caller:
                 self.remove(caller)
                 log.info("%s: %s (%s) hung up", peer, caller.user, caller.ip)
             writer.close()
@@ -516,19 +521,52 @@ async def pinger(server: Server) -> None:
             ws_send(c.writer, 9, b"")
 
 
+async def load_config():
+    """The startup configuration, as a new running one."""
+    console = Console(Config(NET, GATEWAY), None, CONFIG)
+    if not await console.load():
+        log.warning("%s isn't there: nobody can log in", CONFIG)
+    return console.config
+
+
 async def main() -> None:
-    server = Server()
+    server = Server(await load_config())
+    console = Console(server.config, server, CONFIG)
     loop = asyncio.get_running_loop()
     loop.add_reader(server.fd, server.from_tap)
+
+    async def reload():
+        config = await load_config()
+        server.config = console.config = config
+        log.info("%%SYS-5-CONFIG_I: Configured from %s by SIGHUP", CONFIG)
+
+    loop.add_signal_handler(signal.SIGHUP, lambda: asyncio.ensure_future(reload()))
     s = await asyncio.start_server(server.serve, *LISTEN)
+    for host, port in CONSOLE:
+        await asyncio.start_server(
+            lambda r, w, port=port: console.serve(r, w, port), host, port
+        )
     asyncio.create_task(pinger(server))
     log.info("listening on %s:%d, %s %s/%d", *LISTEN, TAP, GATEWAY, NET.prefixlen)
+    log.info("console on %s", ", ".join("%s:%d" % a for a in CONSOLE))
     async with s:
         await s.serve_forever()
 
 
 def usage() -> None:
-    sys.exit("usage: inf-eth0d.py [passwd NAME | remove NAME | list]")
+    sys.exit("usage: inf-eth0d.py [passwd NAME [LEVEL] | remove NAME | list]")
+
+
+def edit(f) -> None:
+    """Changes the startup configuration with `f(config)`."""
+
+    async def run():
+        console = Console(Config(NET, GATEWAY), None, CONFIG)
+        await console.load()
+        f(console.config)
+        console.save()
+
+    asyncio.run(run())
 
 
 if __name__ == "__main__":
@@ -536,22 +574,33 @@ if __name__ == "__main__":
     if not args:
         logging.basicConfig(level=logging.INFO, format="%(message)s")
         asyncio.run(main())
-    elif args[0] == "passwd" and len(args) == 2:
+    elif args[0] == "passwd" and len(args) in (2, 3):
         name = args[1]
-        if not name or ":" in name or len(name) > 64 or not name.isprintable():
-            sys.exit("A user name is 1 to 64 characters, without ':'.")
+        if not re.match(r"[!-~]{1,64}$", name):
+            sys.exit("A user name is 1 to 64 characters, without spaces.")
+        if len(args) == 3 and not (args[2].isdigit() and int(args[2]) <= 15):
+            sys.exit("A privilege level is 0 to 15.")
         p = getpass.getpass("Password for %s: " % name)
+        if not 1 <= len(p) <= 128:
+            sys.exit("A password is 1 to 128 characters.")
         if p != getpass.getpass("Again: "):
             sys.exit("They're not the same.")
-        users = read_users()
-        users[name] = hash_password(p)
-        write_users(users)
+
+        def f(config):
+            old = config.users.get(name, (1, None))[0]
+            config.users[name] = (int(args[2]) if len(args) == 3 else old, hash_password(p))
+
+        edit(f)
     elif args[0] == "remove" and len(args) == 2:
-        users = read_users()
-        users.pop(args[1], None)
-        write_users(users)
+        edit(lambda config: config.users.pop(args[1], None))
     elif args[0] == "list" and len(args) == 1:
-        for name in sorted(read_users()):
-            print(name)
+
+        async def show():
+            console = Console(Config(NET, GATEWAY), None, CONFIG)
+            await console.load()
+            for name, (priv, _) in sorted(console.config.users.items()):
+                print(name if priv == 1 else "%s (privilege %d)" % (name, priv))
+
+        asyncio.run(show())
     else:
         usage()

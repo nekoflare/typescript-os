@@ -66,6 +66,7 @@ import { runArg } from "./bash";
 import { netCommand } from "./net-command";
 import { FILE_COMMANDS, completions, pathOf, reason } from "./terminal-files";
 import { ftpCommand } from "./ftp";
+import { telnetCommand } from "./telnet";
 import { formatDate, formatDuration } from "@/shell/clock";
 import { useSystem } from "@/store";
 import { log } from "@/shell/log";
@@ -1404,6 +1405,10 @@ const COMMANDS: Record<string, Command> = {
       ftpCommand(a, c, async (line) => {
         for (const words of commandsOf(line)) await runOne(words, c);
       }),
+  },
+  telnet: {
+    help: "telnet host [port]: a Telnet session, a line at a time (Ctrl+C closes it)",
+    run: (a, c) => telnetCommand(a, c),
   },
   net: {
     help: "net view, net use \\\\computer\\share, net share: the network's files, as Windows 95's",
