@@ -282,6 +282,13 @@ class Nat:
                 return s
         return None
 
+    def static_of(self, p, ihl: int) -> bool:
+        """Whether outgoing packet `p` is from a static translation's inside
+        host and port (it's translated whatever the access list says, as
+        IOS does)."""
+        k = self.ports(p, ihl)
+        return k is not None and self.static_for_in(k[0], bytes(p[12:16]), k[1]) is not None
+
     def static_for_in(self, proto, ip, port):
         for s in self.statics:
             if s[0] == proto and s[1] == ip and s[2] == port:
@@ -470,6 +477,7 @@ class Interface:
         self.mac = mac
         self.output = output
         self.ip = None  # IPv4Interface, or None
+        self.ipv6 = None  # IPv6Interface, or None
         self.shutdown = False
         self.nat = None  # "inside", "outside" or None
         self.counters = dict.fromkeys(("in_packets", "in_bytes", "out_packets", "out_bytes", "drops"), 0)
@@ -654,8 +662,9 @@ class Router(Device):
         out, hop = r
         if came_in is not None and came_in.nat == "inside" and out.nat == "outside" and out is self.nat_outside:
             src = ipaddress.IPv4Address(bytes(p[12:16]))
-            if self.nat_permits(src) and not self.nat.outbound(p, ihl, out.address, self.now):
-                return
+            if self.nat_permits(src) or self.nat.static_of(p, ihl):
+                if not self.nat.outbound(p, ihl, out.address, self.now):
+                    return
         if came_in is None:
             with_checksum(p, ihl)
         else:

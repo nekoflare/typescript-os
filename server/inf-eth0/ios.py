@@ -494,6 +494,7 @@ class Session(Shell):
         self.tstate = "data"
         self.verb = 0
         self.refused = set()
+        self.own = True
 
     def where(self):
         return " on vty%d (%s)" % (self.vty, self.peer)
@@ -509,6 +510,8 @@ class Session(Shell):
 
     def close(self) -> None:
         self.closed = True
+        if not self.own:
+            return  # a connection borrowed (connect): its owner's to close
         try:
             self.writer.close()
         except Exception:
@@ -752,21 +755,27 @@ class Console:
                 s.out("% Your account was removed.")
                 s.close()
 
-    async def serve(self, reader, writer, port: int) -> None:
+    async def serve(self, reader, writer, port: int, own: bool = True) -> None:
+        """A Telnet connection's session (`own` False: a connection that's
+        someone else's, as inf-eth0's console lends one to `connect`: it's
+        left open when the session ends)."""
         peer = (writer.get_extra_info("peername") or ("?",))[0]
         if self.failures.blocked(peer):
             writer.write(b"\r\n% Too many failed logins; try again later.\r\n")
-            writer.close()
+            if own:
+                writer.close()
             return
         local = is_loopback(peer)
         free = [i for i, s in enumerate(self.sessions) if s is None and (local or i < VTYS - 1)]
         pending = sum(1 for s in self.sessions if s is not None and s.peer == peer and not s.user)
         if not free or (not local and pending >= PENDING_PER_PEER):
             writer.write(b"\r\n% All vty lines are busy.\r\n")
-            writer.close()
+            if own:
+                writer.close()
             return
         vty = free[0]
         s = Session(self, reader, writer, peer, port, vty)
+        s.own = own
         self.sessions[vty] = s
         try:
             await s.run()

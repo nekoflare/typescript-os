@@ -27,12 +27,10 @@ and, after too many failures from one address, refused for a while.
 
 import asyncio
 import base64
-import calendar
 import collections
 import hashlib
 import hmac
 import ipaddress
-import json
 import logging
 import os
 import platform
@@ -41,6 +39,7 @@ import secrets
 import time
 
 import ios
+from isp import Usage, period_bounds  # noqa: F401 (inf-eth0d.py has them from here)
 from ios import (
     CONFIG_MAX, HOSTNAME, USERNAME, USERS_MAX, VERSION, VTYS, SUBMODE, Cmd, Failures, Replay,
     blocking, board_id, c_configure, c_copy_run_start, c_clear_vty, c_disable, c_do, c_enable,
@@ -145,85 +144,6 @@ def listening(proto: str) -> set:
                 continue
             ports.add(int(port, 16))
     return ports
-
-
-def period_bounds(period: str, now: float):
-    """The period `now` is in (UTC): its start and end."""
-    t = time.gmtime(now)
-    day = calendar.timegm((t.tm_year, t.tm_mon, t.tm_mday, 0, 0, 0))
-    if period == "daily":
-        return day, day + 86400
-    if period == "weekly":
-        start = day - t.tm_wday * 86400
-        return start, start + 7 * 86400
-    start = calendar.timegm((t.tm_year, t.tm_mon, 1, 0, 0, 0))
-    y, m = (t.tm_year + 1, 1) if t.tm_mon == 12 else (t.tm_year, t.tm_mon + 1)
-    return start, calendar.timegm((y, m, 1, 0, 0, 0))
-
-
-class Usage:
-    """What each account with a quota has used this period: {name: [period,
-    start, end, bytes]}, kept in a file."""
-
-    def __init__(self, path: str):
-        self.path = path
-        self.used = {}
-        self.dirty = False
-        try:
-            with open(path) as f:
-                raw = json.loads(f.read(CONFIG_MAX))
-            for name, e in list(raw.items())[:USERS_MAX]:
-                if (
-                    isinstance(name, str)
-                    and isinstance(e, list)
-                    and len(e) == 4
-                    and e[0] in PERIODS
-                    and all(isinstance(x, (int, float)) and x >= 0 for x in e[1:])
-                ):
-                    self.used[name] = [e[0], float(e[1]), float(e[2]), int(e[3])]
-        except FileNotFoundError:
-            pass
-        except (OSError, ValueError, AttributeError) as e:
-            log.warning("%s: %s; usage starts again", path, e)
-
-    def entry(self, name: str, period: str):
-        now = time.time()
-        e = self.used.get(name)
-        if e is None or e[0] != period or not e[1] <= now < e[2]:
-            start, end = period_bounds(period, now)
-            e = self.used[name] = [period, start, end, 0]
-            self.dirty = True
-        return e
-
-    def of(self, name: str, period: str) -> int:
-        return self.entry(name, period)[3]
-
-    def add(self, name: str, period: str, n: int) -> int:
-        e = self.entry(name, period)
-        e[3] += n
-        self.dirty = True
-        return e[3]
-
-    def clear(self, name: str) -> None:
-        if self.used.pop(name, None) is not None:
-            self.dirty = True
-
-    def save(self, names=None) -> None:
-        if names is not None:
-            for name in [n for n in self.used if n not in names]:
-                del self.used[name]
-                self.dirty = True
-        if not self.dirty:
-            return
-        d = os.path.dirname(self.path)
-        if d:
-            os.makedirs(d, mode=0o700, exist_ok=True)
-        tmp = self.path + ".new"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as f:
-            json.dump(self.used, f)
-        os.replace(tmp, self.path)
-        self.dirty = False
 
 
 def megabytes(n: int) -> str:

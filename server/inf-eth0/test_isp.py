@@ -1,0 +1,453 @@
+"""Tests of the ISP at work (isp.py): python3 -m unittest test_isp"""
+
+import asyncio
+import ipaddress
+import os
+import struct
+import tempfile
+import unittest
+
+import isp
+import net
+import tcp
+from ios import hash_password
+from isp import Isp, Refused
+from nat64 import checksum, pseudo4, pseudo6
+from net import arp, ip_header, with_checksum
+from rack import Rack
+
+T = 1_000_000.0
+LATER = T + 3600
+SECRET = hash_password("pw")
+PREFIX = "2a01:4f8:1:64::"
+
+AS1 = """\
+hostname as1
+username neko privilege 15 secret 8 {s}
+username fixed ip address 10.64.0.5 secret 8 {s}
+username open ipv6 inbound secret 8 {s}
+username capped quota 1 monthly secret 8 {s}
+isdn switch-type primary-5ess
+controller T1 0
+ framing esf
+ linecode b8zs
+ pri-group timeslots 1-24
+interface FastEthernet0
+ ip address 10.64.1.2 255.255.255.0
+interface Serial0:23
+ isdn incoming-voice modem
+ip route 0.0.0.0 0.0.0.0 10.64.1.1
+"""
+
+R1 = """\
+hostname r1
+username neko privilege 15 secret 8 {s}
+ipv6 unicast-routing
+interface FastEthernet0/0
+ ip address 10.64.1.1 255.255.255.0
+ ip nat inside
+interface FastEthernet0/1
+ ip address 10.64.255.2 255.255.255.0
+ ipv6 address fd64:ffff::2/64
+ ip nat outside
+ip nat inside source list 1 interface FastEthernet0/1 overload
+ip nat inside source static tcp 10.64.0.5 80 interface FastEthernet0/1 8080
+nat64 prefix stateful {p}/96
+ip route 0.0.0.0 0.0.0.0 10.64.255.1
+ip route 10.64.0.0 255.255.255.0 10.64.1.2
+ipv6 route ::/0 fd64:ffff::1
+access-list 1 permit 10.64.0.0 0.0.255.255
+"""
+
+SW1 = """\
+hostname sw1
+interface Vlan1
+ ip address 10.64.1.3 255.255.255.0
+ip default-gateway 10.64.1.1
+"""
+
+
+def a(s):
+    return ipaddress.ip_address(s).packed
+
+
+class Wire:
+    """The uplink's far side: the server (10.64.255.1, fd64:ffff::1), which
+    answers ARP and neighbour solicitations."""
+
+    MAC = b"\x02\0\0\0\0\x01"
+    IP = a("10.64.255.1")
+    IP6 = a("fd64:ffff::1")
+
+    def __init__(self):
+        self.frames = []
+        self.uplink = None
+        self.router_mac = None
+
+    def write(self, frame):
+        self.frames.append(frame)
+        kind = frame[12:14]
+        if kind == b"\x08\x06" and frame[38:42] == self.IP and frame[20:22] == b"\0\1":
+            self.uplink.from_wire(frame[6:12] + self.MAC + b"\x08\x06" + arp(2, self.MAC, self.IP, frame[6:12], frame[28:32]))
+        elif kind == b"\x86\xdd" and frame[20] == 58:
+            body = frame[54:]
+            if body[0] == 135 and body[8:24] == self.IP6:
+                src = frame[22:38]
+                na = bytearray(struct.pack("!BBHI", 136, 0, 0, 0x60000000) + self.IP6 + bytes([2, 1]) + self.MAC)
+                na[2:4] = struct.pack("!H", checksum(na, pseudo6(self.IP6, src, 58, len(na))))
+                p = struct.pack("!IHBB16s16s", 0x60000000, len(na), 58, 255, self.IP6, src) + bytes(na)
+                self.uplink.from_wire(frame[6:12] + self.MAC + b"\x86\xdd" + p)
+            elif body[0] == 136:
+                self.router_mac = frame[6:12]
+
+    def ip(self):
+        return [f[14:] for f in self.frames if f[12:14] == b"\x08\x00"]
+
+    def ip6(self):
+        return [f[14:] for f in self.frames if f[12:14] == b"\x86\xdd" and f[20] != 58]
+
+    def send_ip(self, p):
+        """`p` to the router's outside address (asked its MAC by ARP)."""
+        macs = [f[6:12] for f in self.frames if f[12:14] == b"\x08\x06"]
+        if not macs:
+            ask = arp(1, self.MAC, self.IP, b"\0" * 6, a("10.64.255.2"))
+            self.uplink.from_wire(net.BROADCAST + self.MAC + b"\x08\x06" + ask)
+            self.pending = p
+            return
+        self.uplink.from_wire(macs[0] + self.MAC + b"\x08\x00" + p)
+
+    def solicit(self, target):
+        group = b"\xff\x02" + b"\0" * 9 + b"\x01\xff" + target[13:]
+        ns = bytearray(struct.pack("!BBHI", 135, 0, 0, 0) + target + bytes([1, 1]) + self.MAC)
+        ns[2:4] = struct.pack("!H", checksum(ns, pseudo6(self.IP6, group, 58, len(ns))))
+        p = struct.pack("!IHBB16s16s", 0x60000000, len(ns), 58, 255, self.IP6, group) + bytes(ns)
+        self.uplink.from_wire(b"\x33\x33\xff" + target[13:] + self.MAC + b"\x86\xdd" + p)
+
+    def send_ip6(self, p):
+        self.uplink.from_wire(self.router_mac + self.MAC + b"\x86\xdd" + p)
+
+
+def udp_packet(src, dst, sport, dport, data=b"hello", ttl=64):
+    u = struct.pack("!HHHH", sport, dport, 8 + len(data), 0) + data
+    p = bytearray(ip_header(src, dst, net.UDP, len(u), ttl) + u)
+    p[6] = 0x40
+    with_checksum(p, 20)
+    return bytes(p)
+
+
+def udp6_packet(src, dst, sport, dport, data=b"hello"):
+    u = bytearray(struct.pack("!HHHH", sport, dport, 8 + len(data), 0) + data)
+    u[6:8] = struct.pack("!H", checksum(u, pseudo6(src, dst, 17, len(u))))
+    return struct.pack("!IHBB16s16s", 0x60000000, len(u), 17, 64, src, dst) + bytes(u)
+
+
+def tcp_segment(src, dst, sport, dport, seq, ack, flags, data=b"", window=8192):
+    h = bytearray(struct.pack("!HHIIBBHHH", sport, dport, seq, ack, 5 << 4, flags, window, 0, 0) + data)
+    h[16:18] = struct.pack("!H", checksum(h, pseudo4(src, dst, 6, len(h))))
+    p = bytearray(ip_header(src, dst, 6, len(h), 64) + h)
+    with_checksum(p, 20)
+    return bytes(p)
+
+
+def dhcp_discover(mac):
+    m = struct.pack("!BBBB", 1, 1, 6, 0) + b"\x12\x34\x56\x78" + b"\0" * 4 + b"\0" * 16 + mac + b"\0" * 10
+    m += b"\0" * 192 + b"\x63\x82\x53\x63" + bytes([53, 1, 1, 255])
+    return b"\xff" * 6 + mac + b"\x08\x00" + udp_packet(b"\0" * 4, b"\xff" * 4, 68, 67, m)
+
+
+class Call:
+    """A caller's end of a call: what it's been sent, and how it ended."""
+
+    def __init__(self, user, password="pw", peer="203.0.113.9"):
+        self.user, self.password, self.peer = user, password, peer
+        self.frames = []
+        self.ended = None
+        self.caller = None
+        self.gw_mac = None
+
+    def send(self, frame):
+        self.frames.append(frame)
+        if frame[12:14] == b"\x08\x06" and frame[20:22] == b"\0\2":
+            self.gw_mac = frame[22:28]
+
+    def hang_up(self, reason):
+        self.ended = reason
+
+    def ip(self):
+        return [f[14:] for f in self.frames if f[12:14] == b"\x08\x00"]
+
+    def resolve(self):
+        c = self.caller
+        self.caller.from_call(net.BROADCAST + c.mac + b"\x08\x06" + arp(1, c.mac, c.ip.packed, b"\0" * 6, a("10.64.0.1")))
+
+    def send_ip(self, p):
+        self.caller.from_call(self.gw_mac + self.caller.mac + b"\x08\x00" + p)
+
+
+def build(directory, clock):
+    r = Rack()
+    r.add("pdu-8", "A", 1, T)
+    r.add("as5300", "A", 10, T, "as1")
+    r.add("c2950-24", "A", 40, T, "sw1")
+    r.add("c2621", "A", 38, T, "r1")
+    for n, d in enumerate(("as1", "sw1", "r1"), 1):
+        r.connect("power", ("pdu1", "Outlet %d" % n), (d, "Power"), T)
+    r.connect("straight", ("demarc", "T1 1"), ("as1", "T1 0"), T)
+    r.connect("straight", ("as1", "FastEthernet0"), ("sw1", "FastEthernet0/1"), T)
+    r.connect("straight", ("r1", "FastEthernet0/0"), ("sw1", "FastEthernet0/2"), T)
+    r.connect("straight", ("r1", "FastEthernet0/1"), ("uplink", "Internet"), T)
+    r.save(os.path.join(directory, "rack.json"))
+    os.makedirs(os.path.join(directory, "devices"))
+    for name, text in (("as1", AS1), ("r1", R1), ("sw1", SW1)):
+        with open(os.path.join(directory, "devices", name), "w") as f:
+            f.write(text.format(s=SECRET, p=PREFIX))
+    wire = Wire()
+    i = Isp(directory, asyncio.get_running_loop(), wire, lambda: clock[0], isp.Usage(None))
+    i.telco.fail_delay = 0
+    wire.uplink = i.uplink
+    return i, wire
+
+
+async def settle(n=200):
+    for _ in range(n):
+        await asyncio.sleep(0)
+
+
+class IspTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.clock = [LATER]
+        self.isp, self.wire = build(self.tmp.name, self.clock)
+        await self.isp.refresh()
+        await settle()
+
+    async def asyncTearDown(self):
+        self.tmp.cleanup()
+
+    async def dial(self, user, password="pw"):
+        call = Call(user, password)
+        call.caller = await self.isp.place(call)
+        return call
+
+    async def online(self, user):
+        call = await self.dial(user)
+        call.resolve()
+        await settle()
+        self.assertIsNotNone(call.gw_mac)
+        return call
+
+    async def test_booted(self):
+        b = self.isp.net.behaviour("as1")
+        self.assertTrue(b.up)
+        self.assertEqual(b.config.hostname, "as1")
+        self.assertTrue(b.interface_up("Serial0:23"))
+        self.assertFalse(b.interface_up("Serial1:23"))
+        self.assertEqual(self.isp.net.behaviour("r1").negotiated("FastEthernet0/1"), (100, "full"))
+
+    async def test_call_dhcp_and_out(self):
+        call = await self.dial("neko")
+        c = call.caller
+        self.assertEqual(c.ip, ipaddress.IPv4Address("10.64.0.2"))
+        c.from_call(dhcp_discover(c.mac))
+        await settle()
+        offer = call.ip()[-1]
+        self.assertEqual(offer[28 + 16 : 28 + 20], c.ip.packed)  # yiaddr, past IP's and UDP's headers
+        call.resolve()
+        await settle()
+        call.send_ip(udp_packet(c.ip.packed, a("192.0.2.7"), 5000, 53))
+        await settle()
+        out = self.wire.ip()[-1]
+        self.assertEqual(out[12:16], a("10.64.255.2"))
+        self.assertEqual(out[16:20], a("192.0.2.7"))
+        sport = struct.unpack("!H", out[20:22])[0]
+        self.wire.send_ip(udp_packet(a("192.0.2.7"), a("10.64.255.2"), 53, sport, b"answer"))
+        await settle()
+        back = call.ip()[-1]
+        self.assertEqual(back[16:20], c.ip.packed)
+        self.assertEqual(back[28:], b"answer")
+
+    async def test_refusals(self):
+        with self.assertRaises(Refused) as e:
+            await self.dial("neko", "wrong")
+        self.assertTrue(e.exception.login_failed)
+        with self.assertRaises(Refused):
+            await self.dial("nobody")
+        self.isp.usage.add("capped", "monthly", 2_000_000)
+        with self.assertRaises(Refused) as e:
+            await self.dial("capped")
+        self.assertIn("used up", e.exception.why)
+
+    async def test_no_carrier(self):
+        call = await self.dial("neko")
+        cable = self.isp.rack.plugged[("demarc", "T1 1")][0]
+        self.isp.rack.throw_away(cable, LATER)
+        await self.isp.refresh()
+        self.assertEqual(call.ended, isp.NO_CARRIER)
+        with self.assertRaises(Refused) as e:
+            await self.dial("neko")
+        self.assertEqual(e.exception.why, isp.NO_CARRIER)
+
+    async def test_pri_must_match(self):
+        con = self.isp.consoles["as1"]
+        con.config.controllers[0].linecode = "ami"
+        self.isp.net.behaviour("as1").reconfigured()
+        with self.assertRaises(Refused) as e:
+            await self.dial("neko")
+        self.assertEqual(e.exception.why, isp.NO_CARRIER)
+
+    async def test_no_hairpin(self):
+        one = await self.online("neko")
+        two = await self.online("open")
+        one.send_ip(udp_packet(one.caller.ip.packed, two.caller.ip.packed, 1, 2))
+        await settle()
+        self.assertEqual(two.ip(), [])
+
+    async def test_quota_hangs_up(self):
+        call = await self.online("capped")
+        self.isp.usage.add("capped", "monthly", 999_000)
+        call.send_ip(udp_packet(call.caller.ip.packed, a("192.0.2.7"), 1, 2, b"x" * 1400))
+        await settle()
+        self.assertIn("used up", call.ended)
+
+    async def test_power_off(self):
+        call = await self.dial("neko")
+        self.isp.rack.switch("as1", False, LATER)
+        await self.isp.refresh()
+        self.assertEqual(call.ended, isp.NO_CARRIER)
+        self.isp.rack.switch("as1", True, LATER)
+        await self.isp.refresh()
+        with self.assertRaises(Refused):
+            await self.dial("neko")  # booting
+        self.clock[0] += 120
+        await self.isp.refresh()
+        await self.dial("neko")
+
+    async def test_static_forward(self):
+        call = await self.online("fixed")
+        self.assertEqual(call.caller.ip, ipaddress.IPv4Address("10.64.0.5"))
+        self.wire.send_ip(b"")  # (asks the router's MAC)
+        await settle()
+        syn = tcp_segment(a("192.0.2.7"), a("10.64.255.2"), 40000, 8080, 1, 0, tcp.SYN)
+        self.wire.send_ip(syn)
+        await settle()
+        got = call.ip()[-1]
+        self.assertEqual(got[16:20], a("10.64.0.5"))
+        self.assertEqual(struct.unpack("!H", got[22:24])[0], 80)
+
+    async def test_nat64(self):
+        self.wire.solicit(a("fd64:ffff::2"))
+        await settle()
+        self.assertIsNotNone(self.wire.router_mac)
+        shut = await self.online("neko")
+        opened = await self.online("open")
+        far = a("2001:db8::7")
+        for call in (shut, opened):
+            dst = a(PREFIX + str(call.caller.ip))
+            self.wire.send_ip6(udp6_packet(far, dst, 7000, 9000, b"from v6"))
+        await settle()
+        self.assertEqual(shut.ip(), [])
+        got = opened.ip()[-1]
+        self.assertEqual(got[12:16], a("100.64.0.1"))
+        self.assertEqual(got[28:], b"from v6")
+        opened.send_ip(udp_packet(opened.caller.ip.packed, a("100.64.0.1"), 9000, 7000, b"back"))
+        await settle()
+        out = self.wire.ip6()[-1]
+        self.assertEqual(out[8:24], a(PREFIX + str(opened.caller.ip)))
+        self.assertEqual(out[24:40], far)
+        self.assertEqual(out[48:], b"back")
+
+    async def test_ping_switch(self):
+        call = await self.online("neko")
+        echo = bytearray(ip_header(call.caller.ip.packed, a("10.64.1.3"), net.ICMP, 8, 64) + struct.pack("!BBHHH", 8, 0, 0, 1, 1))
+        with_checksum(echo, 20)
+        call.send_ip(bytes(echo))
+        await settle(400)
+        replies = [p for p in call.ip() if p[9] == net.ICMP and p[20] == 0]
+        self.assertTrue(replies)
+        self.assertEqual(replies[-1][12:16], a("10.64.1.3"))
+
+    async def test_telnet(self):
+        call = await self.online("neko")
+        me, gw = call.caller.ip.packed, a("10.64.0.1")
+        call.send_ip(tcp_segment(me, gw, 33000, 23, 100, 0, tcp.SYN))
+        await settle()
+        synack = call.ip()[-1]
+        self.assertEqual(synack[33] & (tcp.SYN | tcp.ACK), tcp.SYN | tcp.ACK)
+        their = struct.unpack("!I", synack[24:28])[0]
+        call.send_ip(tcp_segment(me, gw, 33000, 23, 101, their + 1, tcp.ACK))
+        await settle(400)
+        text = b"".join(p[40:] for p in call.ip() if p[9] == 6 and p[12:16] == gw)
+        self.assertIn(b"User Access Verification", text)
+        self.assertIn(b"Username: ", text)
+
+    async def test_tcp_retransmits_and_closes(self):
+        call = await self.online("neko")
+        me, gw = call.caller.ip.packed, a("10.64.0.1")
+        call.send_ip(tcp_segment(me, gw, 33001, 23, 500, 0, tcp.SYN))
+        await settle()
+        n = len(call.ip())
+        self.clock[0] += 1.5
+        await self.isp.tick()
+        await settle()
+        again = call.ip()[n:]
+        self.assertTrue(again and again[-1][33] & tcp.SYN)
+        their = struct.unpack("!I", again[-1][24:28])[0]
+        call.send_ip(tcp_segment(me, gw, 33001, 23, 501, their + 1, tcp.ACK))
+        await settle(400)
+        data = [p for p in call.ip() if p[9] == 6 and len(p) > 40 and not p[33] & tcp.SYN]
+        self.assertTrue(data)
+        sent = sum(len(p) - 40 for p in data)
+        # Not acknowledged: all of it comes again.
+        before = len(call.ip())
+        self.clock[0] += 1.5
+        await self.isp.tick()
+        await settle()
+        self.assertEqual(sum(len(p) - 40 for p in call.ip()[before:] if p[9] == 6), sent)
+        # Acknowledged, then closed from here: FIN, and the session ends.
+        call.send_ip(tcp_segment(me, gw, 33001, 23, 501, their + 1 + sent, tcp.ACK | tcp.FIN))
+        await settle(400)
+        last = call.ip()[-1]
+        self.assertTrue(last[33] & tcp.FIN)
+        b = self.isp.net.behaviour("as1")
+        self.assertEqual([c.state for c in b.tcp.conns.values()], ["last-ack"])
+        call.send_ip(tcp_segment(me, gw, 33001, 23, 502, struct.unpack("!I", last[24:28])[0] + 1, tcp.ACK))
+        await settle()
+        self.assertEqual(b.tcp.conns, {})
+
+    async def test_closed_port_resets(self):
+        call = await self.online("neko")
+        call.send_ip(tcp_segment(call.caller.ip.packed, a("10.64.0.1"), 33002, 80, 1, 0, tcp.SYN))
+        await settle()
+        self.assertTrue(call.ip()[-1][33] & tcp.RST)
+
+    async def test_connect(self):
+        reader = asyncio.StreamReader()
+        out = []
+
+        class W:
+            def write(self, b):
+                out.append(b)
+
+            async def drain(self):
+                pass
+
+            def close(self):
+                out.append(b"<closed>")
+
+            def is_closing(self):
+                return False
+
+            def get_extra_info(self, name, default=None):
+                return ("127.0.0.1", 1) if name == "peername" else default
+
+        sh = type("Sh", (), {"reader": reader, "writer": W(), "out": lambda self, t="": out.append(t.encode() + b"\n")})()
+        reader.feed_data(b"neko\r\npw\r\nshow version\r\nexit\r\n")
+        await self.isp.telco.connect_console(sh, "AS1")
+        text = b"".join(out)
+        self.assertIn(b"as1 uptime is", text)
+        self.assertIn(b"[Connection to as1 closed by foreign host]", text)
+        self.assertNotIn(b"<closed>", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

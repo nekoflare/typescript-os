@@ -1,0 +1,1263 @@
+"""The ISP at work (DESIGN.md, The ISP): what each of the rack's devices
+does, as its configuration (devices.py) says, on the network the rack
+makes (net.py), and the telephone company's side of a call.
+
+A device runs while it's up (rack.py: powered, and booted): when it comes
+up, its running configuration is read from its startup configuration
+(devices/ID, next to the rack), and what it was doing is gone when it
+loses power, its unsaved changes with it. While it runs, its configuration
+is what it does: its interfaces' addresses and state, the speed and duplex
+its ports negotiate with, its routes, NAT and the rest; a command that
+changes them changes what it does at once.
+
+A call is the telephone company's (Telco): it goes down a T1 of the
+demarc's to whatever's plugged into it, and an AS5300 there answers on a
+B channel of a PRI that's configured as the telephone company's is. Where
+nothing answers, the caller gets NO CARRIER. The access server checks the
+caller's user name and password against its own users, gives the call an
+address of its pool (DHCP), holds it to its bandwidth and quota, and routes
+what it sends; callers don't reach each other (no hairpinning), and what
+comes to one from the router's NAT64 reaches it only if its account lets
+it in (`ipv6 inbound`).
+
+A router (2600) routes, NATs (overload onto its outside interface, static
+forwards) and translates IPv6 to its inside hosts (NAT64, nat64.py's
+translator, the router's inside hosts standing in for its callers), with
+as much of IPv6 as that needs: its addresses, and neighbour discovery on
+its interfaces. A Catalyst bridges its ports, and has an address of its
+own on Vlan1. Every device that has an address answers ICMP echo there,
+and Telnet to its console (tcp.py).
+
+A call, as the daemon gives it (`place`): its user name and password, who
+it's from (`peer`), `send(frame)`, which gives the caller a frame, and
+`hang_up(reason)`, which ends it, saying why. What it's given back is the
+access server's Caller, whose `from_call(frame)` takes the caller's frames
+and `disconnect()` says it hung up.
+"""
+
+import asyncio
+import calendar
+import collections
+import ipaddress
+import json
+import logging
+import os
+import secrets
+import struct
+import time
+import types
+
+import devices
+import net
+import rack as rackmod
+import tcp
+from devices import B_CHANNELS, MB, PERIOD_NOUN, PERIODS, AccessServerConfig, RouterConfig, TelcoConfig, config_for
+from ios import CONFIG_MAX, USERS_MAX, Failures, check_password, dotted_mac, hms
+from nat64 import ICMP6, POOL, Nat64, checksum, pseudo6
+from net import BROADCAST, ETH_ARP, ETH_IP, ETH_IP6, MTU, TCP, UDP
+
+log = logging.getLogger("inf-eth0")
+
+# What callers' Dial-Up Networking is told.
+NO_CARRIER = "NO CARRIER"
+BAD_LOGIN = (
+    "The computer you are dialing in to cannot establish a Dial-Up Networking "
+    "connection. Check your password, and then try again."
+)
+NOT_ACCEPTING = "The computer you are dialing in to is not accepting calls. Try again later."
+BUSY = "All lines are busy. Try again later."
+BLOCKED = "Too many failed attempts. Try again later."
+REMOVED = "Your account was removed."
+CLEARED = "Disconnected by the administrator."
+# Each call's burst (bytes; its rate is its bandwidth).
+BURST = 256 * 1024
+# Password checks running or waiting at once (past it: busy), and how long
+# a wrong one waits before it's told.
+CHECKS_MAX = 8
+FAIL_DELAY = 2.0
+# How often the ISP looks at the rack (boots, links) and runs timers (s).
+TICK = 0.5
+# Inside hosts a router's NAT64 keeps tables for.
+NAT64_HOSTS = 4096
+# IPv6 neighbours: how long one's kept, how long to wait for an answer,
+# what may wait for it.
+ND_TIMEOUT = 4 * 3600
+ND_WAIT = 2
+ND_PENDING = 16
+ND_MAX = 4096
+ANY = ipaddress.IPv4Network("0.0.0.0/0")
+
+
+class Refused(Exception):
+    """A call that isn't taken, and why (what the caller is told)."""
+
+    def __init__(self, why: str, login_failed: bool = False):
+        super().__init__(why)
+        self.why = why
+        self.login_failed = login_failed
+
+
+# ------------------------------------------------------------ quotas
+
+
+def period_bounds(period: str, now: float):
+    """The period `now` is in (UTC): its start and end."""
+    t = time.gmtime(now)
+    day = calendar.timegm((t.tm_year, t.tm_mon, t.tm_mday, 0, 0, 0))
+    if period == "daily":
+        return day, day + 86400
+    if period == "weekly":
+        start = day - t.tm_wday * 86400
+        return start, start + 7 * 86400
+    start = calendar.timegm((t.tm_year, t.tm_mon, 1, 0, 0, 0))
+    y, m = (t.tm_year + 1, 1) if t.tm_mon == 12 else (t.tm_year, t.tm_mon + 1)
+    return start, calendar.timegm((y, m, 1, 0, 0, 0))
+
+
+class Usage:
+    """What each account with a quota has used this period: {name: [period,
+    start, end, bytes]}, kept in a file."""
+
+    def __init__(self, path):
+        self.path = path
+        self.used = {}
+        self.dirty = False
+        if path is None:
+            return
+        try:
+            with open(path) as f:
+                raw = json.loads(f.read(CONFIG_MAX))
+            for name, e in list(raw.items())[:USERS_MAX]:
+                if (
+                    isinstance(name, str)
+                    and isinstance(e, list)
+                    and len(e) == 4
+                    and e[0] in PERIODS
+                    and all(isinstance(x, (int, float)) and x >= 0 for x in e[1:])
+                ):
+                    self.used[name] = [e[0], float(e[1]), float(e[2]), int(e[3])]
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError, AttributeError) as e:
+            log.warning("%s: %s; usage starts again", path, e)
+
+    def entry(self, name: str, period: str):
+        now = time.time()
+        e = self.used.get(name)
+        if e is None or e[0] != period or not e[1] <= now < e[2]:
+            start, end = period_bounds(period, now)
+            e = self.used[name] = [period, start, end, 0]
+            self.dirty = True
+        return e
+
+    def of(self, name: str, period: str) -> int:
+        return self.entry(name, period)[3]
+
+    def add(self, name: str, period: str, n: int) -> int:
+        e = self.entry(name, period)
+        e[3] += n
+        self.dirty = True
+        return e[3]
+
+    def clear(self, name: str) -> None:
+        if self.used.pop(name, None) is not None:
+            self.dirty = True
+
+    def save(self, names=None) -> None:
+        if names is not None:
+            for name in [n for n in self.used if n not in names]:
+                del self.used[name]
+                self.dirty = True
+        if not self.dirty or self.path is None:
+            return
+        d = os.path.dirname(self.path)
+        if d:
+            os.makedirs(d, mode=0o700, exist_ok=True)
+        tmp = self.path + ".new"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump(self.used, f)
+        os.replace(tmp, self.path)
+        self.dirty = False
+
+
+class Bucket:
+    """A token bucket: `rate()` bytes a second, as it is now."""
+
+    def __init__(self, rate, clock=time.monotonic):
+        self.rate = rate
+        self.clock = clock
+        self.tokens = BURST
+        self.at = clock()
+
+    def take(self, n: int) -> bool:
+        now = self.clock()
+        self.tokens = min(BURST, self.tokens + (now - self.at) * self.rate())
+        self.at = now
+        if self.tokens < n:
+            return False
+        self.tokens -= n
+        return True
+
+
+# ------------------------------------------------------------ packets
+
+
+def udp4(src: bytes, dst: bytes, sport: int, dport: int, data: bytes, ident: int = 0) -> bytes:
+    u = bytearray(struct.pack("!HHHH", sport, dport, 8 + len(data), 0) + data)
+    p = bytearray(net.ip_header(src, dst, UDP, len(u), 64, ident) + u)
+    net.with_checksum(p, 20)
+    return bytes(p)
+
+
+def dhcp_reply(cfg, server_ip: bytes, server_mac: bytes, ip, mac: bytes, m: bytes):
+    """The answer (an Ethernet frame) to DHCP message `m` from the caller
+    whose address is `ip` and MAC `mac` (RFC 2131): its address, whatever
+    it asks for. None: nothing's answered."""
+    if len(m) < 240 or m[0] != 1 or m[236:240] != b"\x63\x82\x53\x63" or m[28:34] != mac:
+        return None
+    xid, flags = m[4:8], struct.unpack("!H", m[10:12])[0]
+    options, i, kind, wanted = m[240:], 0, 0, None
+    while i < len(options) and options[i] != 255:
+        if options[i] == 0:
+            i += 1
+            continue
+        if i + 1 >= len(options):
+            break
+        code, n = options[i], options[i + 1]
+        v = options[i + 2 : i + 2 + n]
+        if code == 53 and n == 1:
+            kind = v[0]
+        elif code == 50 and n == 4:
+            wanted = v
+        i += 2 + n
+    if kind == 1:
+        reply = 2  # OFFER
+    elif kind == 3:
+        asked = wanted or m[12:16]
+        reply = 5 if asked in (ip.packed, b"\0\0\0\0") else 6  # ACK, NAK
+    elif kind == 8:
+        reply = 5  # INFORM's ACK
+    else:
+        return None
+    opts = bytes([53, 1, reply, 54, 4]) + server_ip
+    if reply != 6:
+        opts += bytes([1, 4]) + cfg.pool_net.netmask.packed + bytes([3, 4]) + cfg.default_router.packed
+        opts += bytes([6, 4 * len(cfg.dns)]) + b"".join(d.packed for d in cfg.dns)
+        opts += bytes([26, 2]) + struct.pack("!H", MTU)
+        if kind != 8:
+            opts += bytes([51, 4]) + struct.pack("!I", cfg.lease)
+    opts += b"\xff"
+    yiaddr = ip.packed if reply != 6 and kind != 8 else b"\0" * 4
+    body = (
+        struct.pack("!BBBB", 2, 1, 6, 0) + xid + struct.pack("!HH", 0, flags) + m[12:16]
+        + yiaddr + server_ip + b"\0" * 4 + m[28:44] + b"\0" * 192 + b"\x63\x82\x53\x63" + opts
+    )
+    dst = b"\xff" * 4 if flags & 0x8000 or reply == 6 else ip.packed
+    dst_mac = BROADCAST if dst == b"\xff" * 4 else mac
+    return dst_mac + server_mac + struct.pack("!H", ETH_IP) + udp4(server_ip, dst, 67, 68, body)
+
+
+# ------------------------------------------------------------ every device
+
+
+class Managed:
+    """What every device of the rack's has besides what it does with
+    frames: its configuration and console (`console`, its `config`), and
+    what the console's commands ask of it."""
+
+    console = None
+
+    @property
+    def config(self):
+        return self.console.config
+
+    @property
+    def booted(self):
+        """When it came up (time.time()), or None."""
+        d = self.isp.rack.devices.get(self.id)
+        if d is None or d["since"] is None:
+            return None
+        return d["since"] + self.isp.rack.model(self.id).boot
+
+    def mac_of(self, name: str):
+        names = list(self.config.interfaces)
+        return net.device_mac(self.id, names.index(name)) if name in names else None
+
+    def link_at(self, port: str):
+        return self.isp.rack.link_from((self.id, port), self.isp.clock())
+
+    def negotiated(self, name: str):
+        """An Ethernet interface's link: (speed, its duplex), or None (down)."""
+        i = self.config.interfaces.get(name)
+        if i is None or i.port is None:
+            return None
+        link = self.link_at(i.port)
+        if link is None or not link.up or link.b is None:
+            return None
+        return link.speed, link.duplex[0]
+
+    def push_ports(self) -> None:
+        """Its Ethernet ports' configuration, into the rack's (what they
+        negotiate with)."""
+        now = self.isp.clock()
+        for port, s in self.config.port_settings().items():
+            self.isp.rack.configure((self.id, port), now, **s)
+
+    def reconfigured(self, user=None, removed=False) -> None:
+        self.apply()
+        self.isp.net.refresh()
+
+    def counters(self, name: str):
+        return None
+
+    def halt(self) -> None:
+        """Its console's sessions end: it's lost power."""
+        if self.console is None:
+            return
+        for s in self.console.sessions:
+            if s is not None:
+                s.close()
+
+    def tick(self, now: float) -> None:
+        pass
+
+
+class Telnet:
+    """A device's own TCP, with Telnet to its console (port 23); `local`
+    is net.Router's hook for what comes to its addresses."""
+
+    def init_telnet(self) -> None:
+        self.tcp = tcp.Stack(self.tcp_out, self.net.clock, {23: self.telnet})
+        self.local = self.local_packet
+
+    def local_packet(self, router, i, p: bytes) -> None:
+        ihl = (p[0] & 0x0F) * 4
+        if p[9] == TCP and not (p[6] & 0x3F or p[7]):
+            n = struct.unpack("!H", p[2:4])[0]
+            self.tcp.input(p[12:16], p[16:20], p[ihl:n])
+
+    def tcp_out(self, src: bytes, dst: bytes, seg: bytes) -> None:
+        self.ident = (self.ident + 1) & 0xFFFF
+        q = bytearray(net.ip_header(src, dst, TCP, len(seg), 255, self.ident) + seg)
+        q[6] = 0x40
+        self.output(q, 20, None)
+
+    async def telnet(self, reader, writer) -> None:
+        await self.console.serve(reader, writer, 23)
+
+
+# ------------------------------------------------------------ routers
+
+
+class Routed(Managed, Telnet, net.Router):
+    """A device that routes (an access server, a router): its interfaces,
+    routes and Telnet, as its configuration says."""
+
+    def __init__(self, isp, id):
+        net.Router.__init__(self, isp.net, id)
+        self.isp = isp
+        self.init_telnet()
+
+    def output_for(self, ci):
+        """What an interface that isn't on a port gives its packets to."""
+        return None
+
+    def apply(self) -> None:
+        cfg = self.config
+        for idx, (name, ci) in enumerate(cfg.interfaces.items()):
+            if ci.kind == "dchannel":
+                continue
+            ni = self.interfaces.get(name)
+            if ni is None:
+                ni = self.add_interface(net.Interface(name, ci.port, net.device_mac(self.id, idx), self.output_for(ci)))
+            ni.ip, ni.ipv6, ni.shutdown, ni.nat = ci.ip, ci.ipv6, ci.shutdown, ci.nat
+        self.routes = [(n, hop, None) for n, hop in cfg.routes]
+        self.push_ports()
+
+    def stop(self) -> None:
+        net.Router.stop(self)
+        self.tcp.clear()
+        self.halt()
+
+    def interface_up(self, name: str) -> bool:
+        ci = self.config.interfaces.get(name)
+        if ci is None or ci.shutdown or not self.up:
+            return False
+        return ci.port is None or self.linked(ci.port)
+
+    def counters(self, name: str):
+        i = self.interfaces.get(name)
+        return i.counters if i is not None else None
+
+    def arp_rows(self) -> list:
+        now = self.now
+        rows = []
+        for i in self.interfaces.values():
+            if i.port is not None and i.ip is not None and self.iface_up(i):
+                rows.append((str(i.ip.ip), "-", i.mac, i.name))
+        for (i, ip), (mac, until) in self.arp_cache.items():
+            if until > now:
+                age = int((net.ARP_TIMEOUT - (until - now)) // 60)
+                rows.append((str(ipaddress.IPv4Address(ip)), str(age), mac, i.name))
+        return sorted(rows, key=lambda r: ipaddress.IPv4Address(r[0]))
+
+    def tick(self, now: float) -> None:
+        self.tcp.tick(now)
+
+
+class Router(Routed):
+    """A 2600: NAT, NAT64 and the IPv6 that needs."""
+
+    def __init__(self, isp, id):
+        super().__init__(isp, id)
+        self.hosts = Nat64Hosts(self)
+        self.nat64 = Nat64(self.hosts, b"\0" * 4)
+        self.routes6 = []
+        self.nd = {}  # (interface, IPv6 address): (mac, until)
+        self.nd_pending = {}  # (interface name, IPv6 address): ([packets], since)
+        self.expired = 0
+
+    def apply(self) -> None:
+        super().apply()
+        cfg = self.config
+        acl = cfg.acls.get(cfg.overload[0]) if cfg.overload else None
+        self.nat_acl = [(permit, n or ANY) for permit, n in acl.entries] if acl else None
+        outside = cfg.overload[1] if cfg.overload else (cfg.statics[0][3] if cfg.statics else None)
+        self.nat_outside = self.interfaces.get(outside) if outside else None
+        self.nat.statics = [
+            (TCP if proto == "tcp" else UDP, ip.packed, port, out)
+            for proto, ip, port, name, out in cfg.statics if name == outside
+        ]
+        self.routes6 = list(cfg.routes6)
+        on = cfg.nat64 is not None and cfg.ipv6_routing
+        self.nat64.prefix = cfg.nat64.network_address.packed[:12] if on else None
+        inside = next((i for i in self.interfaces.values() if i.nat == "inside" and i.ip is not None), None)
+        self.nat64.gateway = inside.address if inside is not None else b"\0" * 4
+
+    def stop(self) -> None:
+        super().stop()
+        self.nd.clear()
+        self.nd_pending.clear()
+        self.hosts.clear()
+
+    # ---- what the console shows
+
+    def translations(self) -> list:
+        out = self.nat_outside.address if self.nat_outside is not None and self.nat_outside.ip else None
+        g = str(ipaddress.IPv4Address(out)) if out else "---"
+        name = {TCP: "tcp", UDP: "udp", net.ICMP: "icmp"}
+        rows = []
+        for proto, ip, port, op in self.nat.statics:
+            rows.append((name[proto], "%s:%d" % (g, op), "%s:%d" % (ipaddress.IPv4Address(ip), port), "---", "---"))
+        for e in self.nat.translations():
+            if (e["proto"], e["out"]) not in self.nat.by_out:
+                continue  # a static's, shown above
+            far = "%s:%d" % (ipaddress.IPv4Address(e["far"]), e["fport"])
+            rows.append((name[e["proto"]], "%s:%d" % (g, e["out"]), "%s:%d" % (ipaddress.IPv4Address(e["ip"]), e["port"]), far, far))
+        return rows
+
+    def nat_stats(self) -> dict:
+        st = self.nat.stats
+        return {"active": len(self.nat.by_out), "hits": st["hits"], "misses": st["misses"], "expired": self.expired}
+
+    def clear_translations(self) -> None:
+        self.nat.clear()
+
+    def nat64_rows(self) -> list:
+        now = time.monotonic()
+        rows = []
+        for h in self.hosts.callers():
+            for a6, (a4, last) in h.nat64.by6.items():
+                rows.append((str(ipaddress.IPv6Address(a6)), str(ipaddress.IPv4Address(a4)), str(h.ip), hms(now - last)))
+        return rows
+
+    def nat64_stats(self) -> dict:
+        return self.nat64.stats
+
+    def tick(self, now: float) -> None:
+        super().tick(now)
+        n = len(self.nat.by_out)
+        self.nat.expire(now)
+        self.expired += n - len(self.nat.by_out)
+        self.nat64.expire()
+        self.hosts.expire()
+
+    # ---- IPv4: what's for NAT64's pool goes to IPv6
+
+    def input(self, i, p: bytearray, ihl: int) -> None:
+        if self.nat64.prefix is not None and i.nat != "outside" and ipaddress.IPv4Address(bytes(p[16:20])) in POOL:
+            h = self.hosts.by_ip.get(bytes(p[12:16]))
+            if h is not None:
+                self.nat64.from_caller(h, bytes(p))
+            return
+        super().input(i, p, ihl)
+
+    # ---- IPv6: its addresses, neighbour discovery, and NAT64's prefix
+
+    def iface6_up(self, i) -> bool:
+        return self.up and not i.shutdown and i.ipv6 is not None and (i.port is None or self.linked(i.port))
+
+    def receive(self, port, frame) -> None:
+        if len(frame) >= 54 and frame[12:14] == b"\x86\xdd":
+            i = self.interface_of(port)
+            if i is not None and self.iface6_up(i) and (frame[0:6] == i.mac or frame[0:2] == b"\x33\x33"):
+                self.receive_ip6(i, frame)
+            return
+        super().receive(port, frame)
+
+    def receive_ip6(self, i, frame) -> None:
+        p = frame[14:]
+        if len(p) < 40 or p[0] >> 4 != 6:
+            return
+        n = struct.unpack("!H", p[4:6])[0]
+        if len(p) < 40 + n:
+            return
+        p = p[: 40 + n]
+        i.counters["in_packets"] += 1
+        i.counters["in_bytes"] += len(p)
+        src, dst = p[8:24], p[24:40]
+        mine = dst == i.ipv6.ip.packed
+        if p[6] == ICMP6:
+            body = p[40:]
+            if len(body) < 4 or checksum(body, pseudo6(src, dst, ICMP6, len(body))):
+                return
+            if self.icmp6(i, frame[6:12], p, body, mine):
+                return
+        if mine:
+            return
+        if self.nat64.prefix is not None and dst[:12] == self.nat64.prefix:
+            if p[7] <= 1:
+                return
+            self.nat64.from_net(p[:7] + bytes([p[7] - 1]) + p[8:])
+
+    def icmp6(self, i, smac: bytes, p: bytes, body: bytes, mine: bool) -> bool:
+        """Neighbour discovery and echo: True if it's dealt with."""
+        kind, src = body[0], p[8:24]
+        own = i.ipv6.ip.packed
+        if kind in (135, 136):
+            if p[7] != 255 or len(body) < 24:
+                return True
+            target = body[8:24]
+            mac = self.nd_option(body[24:], 1 if kind == 135 else 2) or smac
+            if kind == 135 and target == own:
+                if src != bytes(16):
+                    self.nd_learn(i, src, mac)
+                    to, to_mac = src, mac
+                else:
+                    to, to_mac = ipaddress.IPv6Address("ff02::1").packed, b"\x33\x33\0\0\0\x01"
+                flags = 0x60000000 if src != bytes(16) else 0x20000000  # solicited, override
+                na = struct.pack("!BBHI", 136, 0, 0, flags) + own + bytes([2, 1]) + i.mac
+                self.send6_to(i, to_mac, own, to, na)
+            elif kind == 136 and ((i, target) in self.nd or (i.name, target) in self.nd_pending):
+                self.nd_learn(i, target, mac)
+            return True
+        if kind == 128 and mine:
+            self.send6(own, src, struct.pack("!BBH", 129, 0, 0) + body[4:], ICMP6)
+            return True
+        return mine
+
+    @staticmethod
+    def nd_option(opts: bytes, want: int):
+        while len(opts) >= 8:
+            n = opts[1] * 8
+            if n == 0 or n > len(opts):
+                return None
+            if opts[0] == want and n >= 8:
+                return opts[2:8]
+            opts = opts[n:]
+        return None
+
+    def nd_learn(self, i, ip: bytes, mac: bytes) -> None:
+        if mac[0] & 1 or (len(self.nd) >= ND_MAX and (i, ip) not in self.nd):
+            return
+        self.nd[(i, ip)] = (mac, self.now + ND_TIMEOUT)
+        waiting = self.nd_pending.pop((i.name, ip), None)
+        if waiting:
+            for q in waiting[0]:
+                self.frame(i, mac, ETH_IP6, q)
+
+    def send6_to(self, i, mac: bytes, src: bytes, dst: bytes, icmp: bytes) -> None:
+        """An ICMPv6 message of its own, hop limit 255, to `mac` (ND's)."""
+        msg = bytearray(icmp)
+        msg[2:4] = struct.pack("!H", checksum(msg, pseudo6(src, dst, ICMP6, len(msg))))
+        q = struct.pack("!IHBB16s16s", 0x60000000, len(msg), ICMP6, 255, src, dst) + bytes(msg)
+        self.frame(i, mac, ETH_IP6, q)
+
+    def send6(self, src: bytes, dst: bytes, body: bytes, proto: int) -> None:
+        if proto == ICMP6:
+            msg = bytearray(body)
+            msg[2:4] = b"\0\0"
+            msg[2:4] = struct.pack("!H", checksum(msg, pseudo6(src, dst, ICMP6, len(msg))))
+            body = bytes(msg)
+        self.output6(struct.pack("!IHBB16s16s", 0x60000000, len(body), proto, 64, src, dst) + body)
+
+    def route6(self, dst: bytes):
+        """(interface, next hop) for IPv6 address `dst`, or None."""
+        a = ipaddress.IPv6Address(dst)
+        best = None
+        for i in self.interfaces.values():
+            if self.iface6_up(i) and a in i.ipv6.network and (best is None or i.ipv6.network.prefixlen > best[0]):
+                best = (i.ipv6.network.prefixlen, i, dst)
+        for n, hop in self.routes6:
+            if a in n and (best is None or n.prefixlen > best[0]):
+                for i in self.interfaces.values():
+                    if self.iface6_up(i) and hop in i.ipv6.network:
+                        best = (n.prefixlen, i, hop.packed)
+                        break
+        return None if best is None else best[1:]
+
+    def output6(self, p: bytes) -> None:
+        r = self.route6(p[24:40])
+        if r is None:
+            return
+        i, hop = r
+        e = self.nd.get((i, hop))
+        if e is not None and e[1] > self.now:
+            self.frame(i, e[0], ETH_IP6, p)
+            return
+        key = (i.name, hop)
+        w = self.nd_pending.get(key)
+        if w is None or self.now - w[1] > ND_WAIT:
+            w = self.nd_pending[key] = ([], self.now)
+            group = b"\xff\x02" + b"\0" * 9 + b"\x01\xff" + hop[13:]
+            ns = struct.pack("!BBHI", 135, 0, 0, 0) + hop + bytes([1, 1]) + i.mac
+            self.send6_to(i, b"\x33\x33\xff" + hop[13:], i.ipv6.ip.packed, group, ns)
+        if len(w[0]) < ND_PENDING:
+            w[0].append(p)
+
+
+class Nat64Hosts:
+    """What nat64.Nat64 takes for its server, on a router: the inside hosts
+    (those whose route is out of an inside interface) stand for its
+    callers, every one letting in what comes; the access server in front
+    of them decides that."""
+
+    def __init__(self, router):
+        self.router = router
+        self.by_ip = self
+        self.hosts = collections.OrderedDict()  # IPv4 address: host
+
+    def get(self, a4: bytes):
+        h = self.hosts.get(a4)
+        if h is not None:
+            self.hosts.move_to_end(a4)
+            return h
+        r = self.router.route(a4)
+        if r is None or r[0].nat != "inside":
+            return None
+        if len(self.hosts) >= NAT64_HOSTS:
+            self.hosts.popitem(last=False)
+        h = self.hosts[a4] = types.SimpleNamespace(ip=ipaddress.IPv4Address(a4), user=None, nat64=None)
+        return h
+
+    def inbound6(self, user) -> bool:
+        return True
+
+    def callers(self) -> list:
+        return list(self.hosts.values())
+
+    def to_caller(self, h, packet: bytes) -> None:
+        self.router.output(bytearray(packet), 20, None)
+
+    def to_tun(self, packet: bytes) -> None:
+        self.router.output6(packet)
+
+    def expire(self) -> None:
+        for a4, h in list(self.hosts.items()):
+            if h.nat64 is None or not h.nat64.by6:
+                del self.hosts[a4]
+
+    def clear(self) -> None:
+        self.hosts.clear()
+
+
+# ------------------------------------------------------------ the access server
+
+
+class Caller:
+    """A call an access server has answered."""
+
+    def __init__(self, server, call, user: str, ip, mac: bytes, line: int, t1: int):
+        self.server = server
+        self.call = call
+        self.user = user
+        self.ip = ip
+        self.mac = mac
+        self.line = line
+        self.t1 = t1
+        self.peer = getattr(call, "peer", "?")
+        self.since = self.last = time.monotonic()
+        self.in_packets = self.in_bytes = self.out_packets = self.out_bytes = self.drops = 0
+        rate = lambda: server.rate_of(user)
+        self.down = Bucket(rate)
+        self.up = Bucket(rate)
+        self.connected = True
+
+    def from_call(self, frame: bytes) -> None:
+        """A frame the caller sent."""
+        self.server.from_caller(self, frame)
+
+    def disconnect(self) -> None:
+        """The caller hung up."""
+        self.server.remove(self, "hung up")
+
+
+class AccessServer(Routed):
+    """An AS5300: its PRIs' calls, on Dialer0."""
+
+    def __init__(self, isp, id):
+        super().__init__(isp, id)
+        self.by_ip = {}
+        self.by_mac = {}
+
+    @property
+    def usage(self):
+        return self.isp.usage
+
+    def output_for(self, ci):
+        return self.to_dialer if ci.kind == "dialer" else None
+
+    @property
+    def dialer(self):
+        return self.interfaces.get("Dialer0")
+
+    def callers(self) -> list:
+        return sorted(self.by_mac.values(), key=lambda c: c.line)
+
+    # ---- the T1s
+
+    def t1_state(self, n: int) -> str:
+        """"up", or why T1 `n` isn't."""
+        link = self.link_at("T1 %d" % n)
+        if link is None:
+            return "nothing's plugged into T1 %d" % n
+        return "up" if link.up else link.why
+
+    def calls_on(self, n: int) -> int:
+        return sum(1 for c in self.by_mac.values() if c.t1 == n)
+
+    def interface_up(self, name: str) -> bool:
+        ci = self.config.interfaces.get(name)
+        if ci is not None and ci.kind == "dchannel":
+            n = int(name[len("Serial")])
+            return self.up and self.config.pri_ready(n) is None and self.t1_state(n) == "up"
+        return super().interface_up(name)
+
+    def can_take(self, n: int) -> bool:
+        """Whether a call can come in on T1 `n` now: its PRI's up, and has a
+        B channel free."""
+        return self.up and self.config.pri_ready(n) is None and self.t1_state(n) == "up" and self.calls_on(n) < B_CHANNELS
+
+    # ---- answering
+
+    def rate_of(self, user: str) -> int:
+        """A call's bytes a second, each way: its account's bandwidth, or Dialer0's."""
+        a = self.config.users.get(user)
+        return (a.bandwidth if a is not None and a.bandwidth else self.config.bandwidth) * 125
+
+    def over_quota(self, user: str):
+        """Why `user` can't call (its quota's used up), or None."""
+        a = self.config.users.get(user)
+        if a is None or not a.quota or self.usage.of(user, a.period) < a.quota * MB:
+            return None
+        end = self.usage.entry(user, a.period)[2]
+        return "You've used up your data for this %s. It's back on %s UTC." % (
+            PERIOD_NOUN[a.period], time.strftime("%b %d %H:%M", time.gmtime(end)))
+
+    def calls_of(self, user: str) -> int:
+        return sum(1 for c in self.by_mac.values() if c.user == user)
+
+    def free_line(self) -> int:
+        used = {c.line for c in self.by_mac.values()}
+        n = 1
+        while n in used:
+            n += 1
+        return n
+
+    def address_for(self, user: str):
+        """The address a call of `user`'s has: its account's own, if that's
+        free, or else one of the pool's that's nobody's."""
+        cfg = self.config
+        a = cfg.users.get(user)
+        if a is not None and a.address is not None and a.address.packed not in self.by_ip:
+            return a.address
+        kept = cfg.reserved() | {cfg.default_router}
+        d = self.dialer
+        if d is not None and d.ip is not None:
+            kept.add(d.ip.ip)
+        for ip in cfg.pool_net.hosts():
+            if ip.packed not in self.by_ip and ip not in kept:
+                return ip
+        return None
+
+    async def answer(self, call, t1: int) -> Caller:
+        """Takes `call` on T1 `t1`'s PRI, or raises Refused."""
+        account = self.config.users.get(call.user)
+        ok = await self.isp.check(account.secret if account else None, call.password)
+        if not self.can_take(t1):
+            raise Refused(NO_CARRIER)
+        if not ok:
+            raise Refused(BAD_LOGIN, True)
+        cfg, d = self.config, self.dialer
+        if d is None or d.shutdown or d.ip is None:
+            raise Refused(NOT_ACCEPTING)
+        why = self.over_quota(call.user)
+        if why is not None:
+            raise Refused(why)
+        limit = account.sessions or cfg.per_user
+        if self.calls_of(call.user) >= limit:
+            raise Refused("%s is connected %d times already." % (call.user, limit))
+        ip = self.address_for(call.user)
+        if len(self.by_mac) >= cfg.max_calls or ip is None:
+            raise Refused(BUSY)
+        mac = b"\x02" + secrets.token_bytes(5)
+        while mac in self.by_mac:
+            mac = b"\x02" + secrets.token_bytes(5)
+        c = Caller(self, call, call.user, ip, mac, self.free_line(), t1)
+        self.by_mac[mac] = c
+        self.by_ip[ip.packed] = c
+        self.console.log("%%ISDN-6-CONNECT: Interface Serial%d:%d is now connected to %s %s, Di%d %s",
+                         t1, self.calls_on(t1) - 1, call.user, getattr(call, "peer", "?"), c.line, ip)
+        return c
+
+    def remove(self, c: Caller, why: str) -> None:
+        if not c.connected:
+            return
+        c.connected = False
+        if self.by_mac.get(c.mac) is c:
+            del self.by_mac[c.mac]
+        if self.by_ip.get(c.ip.packed) is c:
+            del self.by_ip[c.ip.packed]
+        self.isp.save_usage()
+        self.console.log("%%ISDN-6-DISCONNECT: Di%d (%s, %s) disconnected: %s", c.line, c.user, c.ip, why)
+
+    def hang_up(self, c: Caller, reason: str) -> None:
+        """Ends `c`'s call, telling it why."""
+        if c.connected:
+            c.call.hang_up(reason)
+            self.remove(c, reason)
+
+    def enforce(self, user: str) -> None:
+        why = self.over_quota(user)
+        if why is not None:
+            for c in self.callers():
+                if c.user == user:
+                    self.console.log("%%QUOTA-4-EXCEEDED: %s (%s) hung up: quota used up", user, c.ip)
+                    self.hang_up(c, why)
+
+    def count(self, c: Caller, n: int) -> None:
+        a = self.config.users.get(c.user)
+        if a is not None and a.quota and self.usage.add(c.user, a.period, n) >= a.quota * MB:
+            self.enforce(c.user)
+
+    def describe(self, c: Caller) -> list:
+        a = self.config.users.get(c.user)
+        now = time.monotonic()
+        quota = "none"
+        if a is not None and a.quota:
+            quota = "%.1f of %d MB this %s" % (self.usage.of(c.user, a.period) / MB, a.quota, PERIOD_NOUN[a.period])
+        return [
+            "  User: %s, line Di%d, T1 %d, from %s" % (c.user, c.line, c.t1, c.peer),
+            "  Active time %s, idle %s" % (hms(now - c.since), hms(now - c.last)),
+            "  IP address %s, MAC address %s" % (c.ip, dotted_mac(c.mac)),
+            "  Bandwidth %d Kbit/s each way, quota %s" % (self.rate_of(c.user) // 125, quota),
+            "  %d packets input, %d bytes; %d packets output, %d bytes; %d dropped" % (
+                c.in_packets, c.in_bytes, c.out_packets, c.out_bytes, c.drops),
+        ]
+
+    # ---- what it's told
+
+    def reconfigured(self, user=None, removed=False) -> None:
+        if user is not None:
+            for c in self.callers():
+                if c.user == user and removed:
+                    self.hang_up(c, REMOVED)
+            if not removed:
+                self.enforce(user)
+            return
+        super().reconfigured()
+        d = self.dialer
+        for c in self.callers():
+            if d is None or d.shutdown or self.config.pri_ready(c.t1) is not None:
+                self.hang_up(c, NO_CARRIER)
+
+    def link(self, port: str, up: bool) -> None:
+        if port.startswith("T1 ") and not up:
+            for c in self.callers():
+                if c.t1 == int(port[3:]):
+                    self.hang_up(c, NO_CARRIER)
+
+    def stop(self) -> None:
+        for c in self.callers():
+            self.hang_up(c, NO_CARRIER)
+        super().stop()
+
+    # ---- frames: a caller's, and to callers
+
+    def from_caller(self, c: Caller, frame: bytes) -> None:
+        if not c.connected or not self.up:
+            return
+        c.last = time.monotonic()
+        c.in_packets += 1
+        c.in_bytes += len(frame)
+        d = self.dialer
+        if len(frame) < 14 or len(frame) > 14 + MTU or frame[6:12] != c.mac or not c.up.take(len(frame)):
+            c.drops += 1
+            return
+        self.count(c, len(frame))
+        if not c.connected:
+            return
+        kind = struct.unpack("!H", frame[12:14])[0]
+        if kind == ETH_ARP:
+            self.caller_arp(c, frame[14:])
+        elif kind == ETH_IP:
+            p = frame[14:]
+            ihl = net.valid_ip(p)
+            if ihl is None:
+                c.drops += 1
+                return
+            if p[9] == UDP and len(p) >= ihl + 8 and p[ihl + 2 : ihl + 4] == b"\0\x43":
+                reply = dhcp_reply(self.config, d.address or b"\0" * 4, d.mac, c.ip, c.mac, p[ihl + 8 :])
+                if reply is not None:
+                    self.deliver(c, reply)
+                return
+            if p[12:16] != c.ip.packed:
+                c.drops += 1
+                return
+            self.receive_ip(d, p)
+        else:
+            c.drops += 1
+
+    def caller_arp(self, c: Caller, a: bytes) -> None:
+        """Only the gateway answers: callers don't see each other."""
+        d = self.dialer
+        if len(a) < 28 or a[0:8] != struct.pack("!HHBBH", 1, ETH_IP, 6, 4, 1) or a[8:14] != c.mac:
+            return
+        if a[14:18] not in (c.ip.packed, b"\0\0\0\0"):
+            return
+        tip = a[24:28]
+        if d is not None and d.ip is not None and tip in (d.address, self.config.default_router.packed):
+            self.deliver(c, c.mac + d.mac + struct.pack("!H", ETH_ARP) + net.arp(2, d.mac, tip, c.mac, a[14:18]))
+
+    def input(self, i, p: bytearray, ihl: int) -> None:
+        d = self.dialer
+        if i is d and d.ip is not None:
+            dst = bytes(p[16:20])
+            if ipaddress.IPv4Address(dst) in d.ip.network and not self.own(dst):
+                d.counters["drops"] += 1
+                return  # no hairpinning: callers don't reach each other
+        super().input(i, p, ihl)
+
+    def to_dialer(self, p: bytes, hop: bytes) -> None:
+        c = self.by_ip.get(p[16:20])
+        if c is None:
+            return
+        if p[12] == 100 and p[13] & 0xC0 == 64:
+            a = self.config.users.get(c.user)
+            if a is None or not a.inbound6:
+                c.drops += 1
+                return  # from IPv6, through NAT64: only for those who let it in
+        self.deliver(c, c.mac + self.dialer.mac + struct.pack("!H", ETH_IP) + p)
+
+    def deliver(self, c: Caller, frame: bytes) -> None:
+        if not c.down.take(len(frame)):
+            c.drops += 1
+            return
+        if c.call.send(frame) is False:
+            c.drops += 1
+            return
+        c.out_packets += 1
+        c.out_bytes += len(frame)
+        self.count(c, len(frame))
+
+
+# ------------------------------------------------------------ the Catalyst
+
+
+class Svi(Telnet, net.Router):
+    """A Catalyst's own address, on Vlan1: a host on its bridge."""
+
+    def __init__(self, switch, index: int):
+        net.Router.__init__(self, switch.net, switch.id)
+        self.switch = switch
+        self.vlan = self.add_interface(net.Interface("Vlan1", "Vlan1", net.device_mac(switch.id, index)))
+        self.init_telnet()
+
+    @property
+    def console(self):
+        return self.switch.console
+
+    def linked(self, port: str) -> bool:
+        return port == "Vlan1"
+
+    def send(self, port: str, frame: bytes) -> None:
+        if self.up and self.switch.up:
+            self.net.loop.call_soon(self.switch.receive_if_up, "Vlan1", frame)
+
+
+class Switch(Managed, net.Bridge):
+    """A Catalyst 2950: a learning bridge across its ports and Vlan1."""
+
+    def __init__(self, isp, id):
+        ports = [p.name for p in isp.rack.model(id).ports if p.family == "ethernet"]
+        net.Bridge.__init__(self, isp.net, id, ports + ["Vlan1"])
+        self.isp = isp
+        self.svi = Svi(self, len(ports))
+
+    def apply(self) -> None:
+        cfg = self.config
+        ci = cfg.interfaces["Vlan1"]
+        self.svi.vlan.ip, self.svi.vlan.shutdown = ci.ip, ci.shutdown
+        self.svi.routes = [(ANY, cfg.gateway, None)] if cfg.gateway is not None else []
+        self.push_ports()
+
+    def start(self) -> None:
+        net.Bridge.start(self)
+        self.svi.start()
+
+    def stop(self) -> None:
+        net.Bridge.stop(self)
+        self.svi.stop()
+        self.svi.tcp.clear()
+        self.halt()
+
+    def linked(self, port: str) -> bool:
+        if port == "Vlan1":
+            return not self.svi.vlan.shutdown
+        return net.Bridge.linked(self, port)
+
+    def send(self, port: str, frame: bytes) -> None:
+        if port == "Vlan1":
+            if self.up:
+                self.net.loop.call_soon(self.svi.receive_if_up, "Vlan1", frame)
+            return
+        net.Bridge.send(self, port, frame)
+
+    def interface_up(self, name: str) -> bool:
+        ci = self.config.interfaces.get(name)
+        if ci is None or ci.shutdown or not self.up:
+            return False
+        return ci.port is None or self.linked(ci.port)
+
+    def mac_rows(self) -> list:
+        now = self.now
+        return sorted(
+            (mac, port) for mac, (port, t) in self.macs.items() if port != "Vlan1" and now - t < net.MAC_AGING
+        )
+
+    def arp_rows(self) -> list:
+        return Routed.arp_rows(self.svi)
+
+    def counters(self, name: str):
+        return self.svi.vlan.counters if name == "Vlan1" else None
+
+    def tick(self, now: float) -> None:
+        self.svi.tcp.tick(now)
+
+
+KINDS = {"access-server": AccessServer, "router": Router, "switch": Switch}
+
+
+# ------------------------------------------------------------ the telephone company
+
+
+class Telco:
+    """inf-eth0 itself, as its console's commands see it (the rack, and
+    `connect`), and as callers do: it puts calls through to the demarc."""
+
+    fail_delay = FAIL_DELAY
+
+    def __init__(self, isp):
+        self.isp = isp
+        self.booted = time.time()
+        self.failures = Failures()
+        # Told the IPv6 prefix routed into the uplink when it changes (the
+        # daemon routes it).
+        self.on_prefix6 = None
+
+    def reconfigured(self, user=None, removed=False) -> None:
+        if user is None and self.on_prefix6 is not None:
+            self.on_prefix6(self.isp.telco_console.config.prefix6)
+
+    def rack_text(self) -> str:
+        return self.isp.rack.show(self.isp.clock())
+
+    def trunks(self) -> list:
+        """The access servers on the demarc's T1s whose links are up: (its
+        behaviour, which of its T1s)."""
+        out = []
+        now = self.isp.clock()
+        for n in range(1, rackmod.DEMARC_T1S + 1):
+            link = self.isp.rack.link_from(("demarc", "T1 %d" % n), now)
+            if link is None or not link.up or link.b is None:
+                continue
+            b = self.isp.net.behaviour(link.b[0])
+            if isinstance(b, AccessServer) and b.up:
+                out.append((b, int(link.b[1].split()[1])))
+        return out
+
+    async def place(self, call):
+        """Puts `call` through: the Caller that answers it, or Refused."""
+        if self.failures.blocked(call.peer):
+            raise Refused(BLOCKED)
+        for server, t1 in self.trunks():
+            if server.can_take(t1):
+                break
+        else:
+            raise Refused(NO_CARRIER)
+        try:
+            return await server.answer(call, t1)
+        except Refused as e:
+            if e.login_failed:
+                self.failures.failed(call.peer)
+                if self.failures.blocked(call.peer):
+                    log.info("%%SEC_LOGIN-1-QUIET_MODE_ON: Dial-in logins from %s refused for a while", call.peer)
+                await asyncio.sleep(self.fail_delay)
+            raise
+
+    async def connect_console(self, sh, name: str) -> None:
+        """`connect DEVICE`: the session goes to that device's console until
+        it's left."""
+        try:
+            id = self.isp.rack.device(name)
+        except rackmod.RackError as e:
+            sh.out("%% %s" % e)
+            return
+        b = self.isp.net.behaviour(id)
+        con = self.isp.consoles.get(id)
+        if con is None or b is None:
+            sh.out("%% %s has no console." % id)
+            return
+        if not b.up:
+            sh.out("%% %s is %s." % (id, self.isp.rack.state(id, self.isp.clock())))
+            return
+        sh.out("Trying %s ... Open" % id)
+        await con.serve(sh.reader, sh.writer, 0, own=False)
+        sh.out()
+        sh.out("[Connection to %s closed by foreign host]" % id)
+
+
+# ------------------------------------------------------------ the whole
+
+
+class Isp:
+    """The rack (rack.json in `directory`), its network, and its devices
+    at work: their configurations' files are devices/ID there, inf-eth0's
+    own `telco_path`. `wire` is the uplink's far side (the server's tap),
+    `clock` the time (time.time), `checker` the executor passwords are
+    checked in (None: asyncio's default)."""
+
+    def __init__(self, directory: str, loop, wire=None, clock=time.time, usage=None, telco_path=None, checker=None):
+        self.dir = directory
+        self.clock = clock
+        self.rack_path = os.path.join(directory, "rack.json")
+        self.rack = rackmod.Rack.load(self.rack_path)
+        self.net = net.Net(self.rack, loop, clock)
+        self.usage = usage if usage is not None else Usage(os.path.join(directory, "usage.json"))
+        self.checker = checker
+        self.checks = 0
+        self.uplink = net.Uplink(self.net, "uplink", wire)
+        self.net.attach("uplink", self.uplink)
+        self.telco = Telco(self)
+        self.telco_console = devices.console_for(
+            "", TelcoConfig(), telco_path or os.path.join(directory, "startup-config"), self.telco)
+        self.consoles = {}
+        # The power-on (rack's `since`) each device's running configuration
+        # is from.
+        self.loaded = {}
+        self.sync()
+
+    def config_path(self, id: str) -> str:
+        return os.path.join(self.dir, "devices", id)
+
+    def reload_rack(self) -> None:
+        """Takes in rack.json as it is now (changed by `inf-eth0d.py rack`)."""
+        self.rack = rackmod.Rack.load(self.rack_path)
+        self.net.rack = self.rack
+        self.sync()
+
+    def save_rack(self) -> None:
+        self.rack.save(self.rack_path)
+
+    def sync(self) -> None:
+        """A behaviour and console for each device that has them, as the
+        rack is now."""
+        for id in list(self.consoles):
+            if id not in self.rack.devices:
+                del self.consoles[id]
+                self.loaded.pop(id, None)
+        for id, d in self.rack.devices.items():
+            if id in self.consoles:
+                continue
+            cls = KINDS.get(self.rack.model(id).kind)
+            if cls is None:
+                continue
+            b = cls(self, id)
+            b.console = devices.console_for(id, config_for(d["model"], id), self.config_path(id), b)
+            self.consoles[id] = b.console
+            self.net.attach(id, b)
+
+    async def boot(self, id: str, since: float) -> None:
+        """`id` has come up: its running configuration is its startup one."""
+        b, con = self.net.behaviour(id), self.consoles[id]
+        self.loaded[id] = since
+        con.config = config_for(self.rack.devices[id]["model"], id)
+        con.started = time.time()
+        # Read as a whole, then done: not a command at a time.
+        con.device = None
+        try:
+            await con.load()
+        finally:
+            con.device = b
+        b.apply()
+
+    async def refresh(self) -> None:
+        """Boots what's come up, and takes in the links as they are."""
+        self.sync()
+        now = self.clock()
+        for id in list(self.consoles):
+            since = self.rack.devices[id]["since"]
+            if since is not None and self.rack.state(id, now) == "up" and self.loaded.get(id) != since:
+                await self.boot(id, since)
+        self.net.refresh()
+
+    async def tick(self) -> None:
+        await self.refresh()
+        now = self.clock()
+        for b in list(self.net.devices.values()):
+            if isinstance(b, Managed):
+                b.tick(now)
+
+    async def run(self) -> None:
+        n = 0
+        while True:
+            await self.tick()
+            n += 1
+            if n % int(30 / TICK) == 0:
+                self.save_usage()
+            await asyncio.sleep(TICK)
+
+    async def check(self, secret, password: str) -> bool:
+        """Whether `password` is `secret`'s, checked in another thread (so
+        a flood of calls doesn't hold the consoles up)."""
+        if self.checks >= CHECKS_MAX:
+            raise Refused(BUSY)
+        self.checks += 1
+        try:
+            return await asyncio.get_running_loop().run_in_executor(self.checker, check_password, secret, password)
+        finally:
+            self.checks -= 1
+
+    def save_usage(self) -> None:
+        names = set()
+        for con in self.consoles.values():
+            if isinstance(con.config, AccessServerConfig):
+                names |= set(con.config.users)
+        try:
+            self.usage.save(names or None)
+        except OSError as e:
+            log.warning("%s: %s", self.usage.path, e)
+
+    def place(self, call):
+        return self.telco.place(call)
