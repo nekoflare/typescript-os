@@ -1,13 +1,17 @@
 // Dial-Up Networking, the web's (platform/web): the browser has no NIC, so
-// a call to an access server (server/inf-eth0/) gives it one. What's
-// dialed is a WebSocket's address ("tsos.catfla.re/inf-eth0"); the user
-// name and password go first, and once the server takes them, Ethernet
-// frames go both ways, a binary message each, through a NIC of ours, the
-// Dial-Up Adapter: DHCP gives it its address from the server as from any.
-// The modem is make-believe, its speed included.
+// a call to an ISP (server/inf-eth0/) gives it one. What's dialed is a
+// WebSocket's address ("tsos.catfla.re/inf-eth0"). The modem is a V.90
+// one, and the ISP's trains with it, which takes a while (the time a real
+// pair takes) and settles at a rate the line allows, which the call then
+// goes at; then the user name and password go, and once the ISP takes
+// them, Ethernet frames go both ways, a binary message each, through a NIC
+// of ours, the Dial-Up Adapter: DHCP gives it its address as any does.
 //
-//   client: {"user": "...", "password": "..."}       (text)
-//   server: {"ok": true, "mac": "02:..:..", "banner": "..."}
+//   client: {"modem": "V.90"}                         (text)
+//   server: {"connect": 49333, "tx": 31200, "modulation": "V.90", ...}
+//        or {"ok": false, "error": "..."}, and it closes
+//   client: {"user": "...", "password": "..."}
+//   server: {"ok": true, "mac": "02:..:..", "banner": "...", "speed": 49333}
 //        or {"ok": false, "error": "..."}, and it closes
 //   then:   frames, both ways                         (binary)
 //
@@ -39,11 +43,7 @@ export type Connection = {
 };
 
 export type DialState =
-  | "idle"
-  | "dialing"
-  | "verifying"
-  | "logging-on"
-  | "connected";
+  "idle" | "dialing" | "verifying" | "logging-on" | "connected";
 
 export type DialUp = {
   connections: Connection[];
@@ -56,17 +56,21 @@ export type DialUp = {
   since: number;
   address: string;
   banner: string;
+  /** The rate the modems trained at, as Windows 95 said it ("49,333 bps"), or "". */
+  speed: string;
   /** Bytes, for the Connected To dialog and the tray's lights. */
   received: number;
   sent: number;
 };
 
-/** The modem's speed, as Windows 95 said it. */
-export const DIAL_SPEED = "56,000 bps";
+/** The modem: what it tells the ISP's it can do. */
+const MODEM = "V.90";
 
 const CONNECTIONS_MAX = 32;
 /** How long the server has to answer, at each step (ms). */
 const PATIENCE = 20000;
+/** How long the modems have to train, as Windows 95 waited for a carrier (ms). */
+const CARRIER_WAIT = 60000;
 /** Frames waiting for the next turn, at most (more are dropped, as a full ring's). */
 const QUEUE_MAX = 1024;
 
@@ -81,14 +85,14 @@ export const useDialUp = create<DialUp>()(() => ({
   since: 0,
   address: "",
   banner: "",
+  speed: "",
   received: 0,
   sent: 0,
 }));
 
 /** The number a new connection has: this page's own access server. */
 export function defaultNumber(): string {
-  const host = (globalThis as { location?: { host?: string } }).location
-    ?.host;
+  const host = (globalThis as { location?: { host?: string } }).location?.host;
   return `${host || "tsos.catfla.re"}/inf-eth0`;
 }
 
@@ -147,11 +151,16 @@ function set(s: Partial<DialUp>): void {
   useDialUp.setState(s);
 }
 
-function patience(c: Call, what: string): void {
+function patience(c: Call, what: string, ms = PATIENCE): void {
   if (c.timer !== null) clearTimeout(c.timer);
   c.timer = setTimeout(() => {
     if (call === c) end(c, what);
-  }, PATIENCE);
+  }, ms);
+}
+
+/** A rate, as Windows 95 said it: "49,333 bps". */
+export function formatSpeed(bps: number): string {
+  return `${String(Math.round(bps)).replace(/\B(?=(\d{3})+$)/g, ",")} bps`;
 }
 
 /** Calls `c`, with `password` (the saved one, or what was typed). */
@@ -165,6 +174,7 @@ export function dial(c: Connection, password: string): void {
     error: "",
     address: "",
     banner: "",
+    speed: "",
     received: 0,
     sent: 0,
   });
@@ -238,19 +248,15 @@ handle("dialup.inbox", () => {
     if ("frame" in m) {
       if (c.nic !== null) c.nic.received(m.frame);
     } else if ("opened" in m) {
-      // The modem's noises take their time.
+      // Dialing takes its time; then the ISP's modem answers, and they train.
       const wait = Math.max(0, DIALING - (timeNow() - m.opened));
       setTimeout(() => {
         if (c.over) return;
-        set({ state: "verifying" });
-        const p = pending;
-        pending = null;
-        c.ws.send(
-          JSON.stringify({ user: p?.user ?? "", password: p?.password ?? "" }),
-        );
+        c.ws.send(JSON.stringify({ modem: MODEM }));
         patience(
           c,
           "The computer you are dialing in to is not answering. Try again later.",
+          CARRIER_WAIT,
         );
       }, wait);
     } else if ("text" in m) answered(c, m.text);
@@ -269,11 +275,32 @@ const MAC = /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i;
 
 function answered(c: Call, text: string): void {
   if (c.nic !== null) return;
-  let a: { ok?: unknown; mac?: unknown; banner?: unknown; error?: unknown };
+  let a: {
+    ok?: unknown;
+    mac?: unknown;
+    banner?: unknown;
+    error?: unknown;
+    connect?: unknown;
+    speed?: unknown;
+  };
   try {
     a = JSON.parse(text) as typeof a;
   } catch {
     return end(c, "The computer you are dialing in to answered nonsense.");
+  }
+  if (typeof a.connect === "number" && a.ok === undefined) {
+    // The modems have trained: now who's calling.
+    if (useDialUp.getState().state !== "dialing") return;
+    set({ state: "verifying", speed: formatSpeed(a.connect) });
+    const p = pending;
+    pending = null;
+    c.ws.send(
+      JSON.stringify({ user: p?.user ?? "", password: p?.password ?? "" }),
+    );
+    return patience(
+      c,
+      "The computer you are dialing in to is not answering. Try again later.",
+    );
   }
   if (a.ok !== true || typeof a.mac !== "string" || !MAC.test(a.mac))
     return end(
@@ -283,9 +310,14 @@ function answered(c: Call, text: string): void {
         : "The computer you are dialing in to cannot establish a Dial-Up Networking connection. Check your password, and then try again.",
     );
   const mac = new Uint8Array(a.mac.split(":").map((h) => parseInt(h, 16)));
+  const speed =
+    typeof a.speed === "number"
+      ? formatSpeed(a.speed)
+      : useDialUp.getState().speed;
   set({
     state: "logging-on",
     banner: typeof a.banner === "string" ? a.banner.slice(0, 200) : "",
+    speed,
   });
   c.nic = addNic(root, {
     mac,
@@ -296,7 +328,7 @@ function answered(c: Call, text: string): void {
       return true;
     },
   });
-  c.nic.setLink(true, DIAL_SPEED);
+  c.nic.setLink(true, speed);
   patience(
     c,
     "The computer you are dialing in to didn't give this one an address.",

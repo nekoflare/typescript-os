@@ -5,16 +5,18 @@ Networking, `kernel/src/net/dialup.ts`), and the ISP behind it, a rack of
 hardware (DESIGN.md, The ISP). A caller opens a WebSocket, behind nginx
 at `/inf-eth0`, and sends a user name and password and then its Ethernet
 frames; the call goes down a T1 of the rack's demarc to what's plugged
-into it. Where that's an access server, it answers; where nothing is, the
-caller gets NO CARRIER. Beyond the rack is the uplink, the server's tap,
-whose traffic is NATed to the Internet (and, where it's let in, from it:
-forwarded IPv4 ports, and IPv6 by the rack's NAT64).
+into it. Where that's an access server, one of its modems answers and
+trains with the caller's, and the call goes at the rate they settle at;
+where nothing answers, the caller gets NO CARRIER. Beyond the rack is
+the uplink, the server's tap, whose traffic is NATed to the Internet
+(and, where it's let in, from it: forwarded IPv4 ports, and IPv6 by the
+rack's NAT64).
 
 Install it (as root, on a Linux server with `/dev/net/tun`, iptables and
 Python 3):
 
     mkdir -p /opt/inf-eth0
-    cp inf-eth0d.py migrate.py ios.py devices.py isp.py tcp.py nat64.py rack.py net.py firewall.sh /opt/inf-eth0/
+    cp inf-eth0d.py migrate.py ios.py devices.py isp.py tcp.py modem.py nat64.py rack.py net.py firewall.sh /opt/inf-eth0/
     cp inf-eth0.service /etc/systemd/system/
     systemctl daemon-reload && systemctl enable --now inf-eth0
 
@@ -55,7 +57,8 @@ the rack from its configuration (`migrate.py`; the old one is kept as
 
     pdu1  8-outlet PDU, powering the rest
     as1   AS5300 on the demarc's T1 1: the old configuration's users,
-          limits, DHCP pool, Dialer0 (10.64.0.1/24, the callers'), banner
+          limits, DHCP pool, Dialer0 (10.64.0.1/24, the callers'), banner;
+          its 96 modems' lines answer (line 1 96, modem InOut)
     sw1   Catalyst 2950, joining as1 and r1 (10.64.1.3)
     r1    2621: NAT of 10.64.0.0/16 out of the uplink (10.64.255.2), the
           old configuration's forwards and NAT64 prefix
@@ -89,6 +92,16 @@ router advertisements, to keep taking them while it forwards:
 
 ## Callers
 
+A call rings on a B channel of the AS5300's PRI, and one of its modems
+(MICA's: 96, in slots 1 and 2, each on an async line, tty 1 to 96)
+answers, if its line says so (`modem InOut` or `modem Dialin`). It trains
+with the caller's as real ones do: V.8, line probing, the equalizers, the
+final training and V.42, about 12 seconds for V.90, at a rate the call's
+telephone line allows (`modem.py`: its noise, and whether it has the
+digital path V.90 needs; 44000 to 52000 is usual, V.34's 28800 to 33600
+where it hasn't). Each way goes no faster than that, with a modem's delay;
+`show modem` and `show modem summary` tell. Then the caller logs in.
+
 The access server's own users dial in, with its limits: Dialer0's
 bandwidth (each call's, each way), calls in all and per user, and each
 account's own (bandwidth, a quota each day, week or month, sessions, an
@@ -111,5 +124,6 @@ over IPv6, either); callers don't reach each other (as1 doesn't hairpin).
 `rack.py` is the physical model, `net.py` what frames do on it,
 `devices.py` each device's configuration and console (on `ios.py`), and
 `isp.py` what the devices do with them: calls, DHCP, routing, NAT, NAT64
-(`nat64.py`), Telnet to their consoles (on `tcp.py`). The tests are
-`python3 -m unittest test_rack test_net test_devices test_isp`.
+(`nat64.py`), Telnet to their consoles (on `tcp.py`); `modem.py` is how
+modems train and the pace calls go at. The tests are `python3 -m unittest
+test_rack test_net test_devices test_isp test_modem`.

@@ -9,7 +9,6 @@ import type { ReactNode } from "react";
 import { timeNow } from "jsos:intrinsics";
 import { Text, View } from "@/react-fb";
 import {
-  DIAL_SPEED,
   defaultNumber,
   deleteConnection,
   dial,
@@ -493,6 +492,7 @@ export function ConnectionFacts() {
   const since = useDialUp((s) => s.since);
   const address = useDialUp((s) => s.address);
   const banner = useDialUp((s) => s.banner);
+  const speed = useDialUp((s) => s.speed);
   useTicker(state === "connected");
   const { received, sent } = dialStats();
   const line = (label: string, value: string, id: string): ReactNode => (
@@ -507,7 +507,7 @@ export function ConnectionFacts() {
     return <Text style={{ fontSize: FONT }}>Not connected.</Text>;
   return (
     <View style={{ gap: 3 }}>
-      {line("Connected at", DIAL_SPEED, "speed")}
+      {line("Connected at", speed, "speed")}
       {line("Duration:", duration(timeNow() - since), "duration")}
       {line("Address:", address, "address")}
       {line("Received:", bytes(received), "received")}

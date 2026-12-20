@@ -10,15 +10,19 @@ is what it does: its interfaces' addresses and state, the speed and duplex
 its ports negotiate with, its routes, NAT and the rest; a command that
 changes them changes what it does at once.
 
-A call is the telephone company's (Telco): it goes down a T1 of the
-demarc's to whatever's plugged into it, and an AS5300 there answers on a
-B channel of a PRI that's configured as the telephone company's is. Where
-nothing answers, the caller gets NO CARRIER. The access server checks the
-caller's user name and password against its own users, gives the call an
-address of its pool (DHCP), holds it to its bandwidth and quota, and routes
-what it sends; callers don't reach each other (no hairpinning), and what
-comes to one from the router's NAT64 reaches it only if its account lets
-it in (`ipv6 inbound`).
+A call is the telephone company's (Telco): it comes in on a telephone
+line of its own (modem.py's: how good it is) and goes down a T1 of the
+demarc's to whatever's plugged into it, and an AS5300 there takes it on a
+B channel of a PRI that's configured as the telephone company's is. One of
+its modems answers, if its async line says to (`modem InOut`), and trains
+with the caller's, which takes the time it takes and settles at a rate;
+where nothing answers, the caller gets NO CARRIER. Then the access server
+checks the caller's user name and password against its own users, gives
+the call an address of its pool (DHCP), holds it to the rate it trained
+at, its bandwidth and its quota, and routes what it sends; callers don't
+reach each other (no hairpinning), and what comes to one from the
+router's NAT64 reaches it only if its account lets it in (`ipv6
+inbound`).
 
 A router (2600) routes, NATs (overload onto its outside interface, static
 forwards) and translates IPv6 to its inside hosts (NAT64, nat64.py's
@@ -28,11 +32,14 @@ its interfaces. A Catalyst bridges its ports, and has an address of its
 own on Vlan1. Every device that has an address answers ICMP echo there,
 and Telnet to its console (tcp.py).
 
-A call, as the daemon gives it (`place`): its user name and password, who
-it's from (`peer`), `send(frame)`, which gives the caller a frame, and
-`hang_up(reason)`, which ends it, saying why. What it's given back is the
-access server's Caller, whose `from_call(frame)` takes the caller's frames
-and `disconnect()` says it hung up.
+A call, as the daemon gives it (`place`): who it's from (`peer`), the
+modem it's from (`modem`: modem.CALLER_MODEMS), `send(frame)`, which gives
+the caller a frame, and `hang_up(reason)`, which ends it, saying why.
+`place` gives back the Modem that answered it, once it's trained (its
+`training`); then, with the call's `user` and `password` set, `log_in`
+gives back the access server's Caller, whose `from_call(frame)` takes the
+caller's frames and `disconnect()` says it hung up. A modem that's given
+up before that is `release`d.
 """
 
 import asyncio
@@ -42,12 +49,14 @@ import ipaddress
 import json
 import logging
 import os
+import random
 import secrets
 import struct
 import time
 import types
 
 import devices
+import modem as modemmod
 import net
 import rack as rackmod
 import tcp
@@ -69,8 +78,9 @@ BUSY = "All lines are busy. Try again later."
 BLOCKED = "Too many failed attempts. Try again later."
 REMOVED = "Your account was removed."
 CLEARED = "Disconnected by the administrator."
-# Each call's burst (bytes; its rate is its bandwidth).
-BURST = 256 * 1024
+# How long a call rings where no modem's line answers, before the
+# caller's modem gives up (s).
+NO_ANSWER = 8.0
 # Password checks running or waiting at once (past it: busy), and how long
 # a wrong one waits before it's told.
 CHECKS_MAX = 8
@@ -179,25 +189,6 @@ class Usage:
             json.dump(self.used, f)
         os.replace(tmp, self.path)
         self.dirty = False
-
-
-class Bucket:
-    """A token bucket: `rate()` bytes a second, as it is now."""
-
-    def __init__(self, rate, clock=time.monotonic):
-        self.rate = rate
-        self.clock = clock
-        self.tokens = BURST
-        self.at = clock()
-
-    def take(self, n: int) -> bool:
-        now = self.clock()
-        self.tokens = min(BURST, self.tokens + (now - self.at) * self.rate())
-        self.at = now
-        if self.tokens < n:
-            return False
-        self.tokens -= n
-        return True
 
 
 # ------------------------------------------------------------ packets
@@ -675,28 +666,57 @@ class Nat64Hosts:
 # ------------------------------------------------------------ the access server
 
 
-class Caller:
-    """A call an access server has answered."""
+class Modem:
+    """One of an access server's modems (MICA's, slot/port), on its async
+    line (tty, the line's number): idle, or answering a call (its state:
+    ringing, a phase of training, or connected)."""
 
-    def __init__(self, server, call, user: str, ip, mac: bytes, line: int, t1: int):
+    def __init__(self, slot: int, port: int, tty: int):
+        self.slot = slot
+        self.port = port
+        self.tty = tty
+        self.name = "%d/%d" % (slot, port)
+        self.server = None
+        self.incoming = self.connected = 0
+        self.reset()
+
+    def reset(self) -> None:
+        self.state = "idle"
+        self.call = None
+        self.t1 = None
+        self.channel = None
+        self.training = None
+        self.caller = None
+        self.since = time.monotonic()
+
+
+class Caller:
+    """A call an access server has answered, and its caller logged in."""
+
+    def __init__(self, server, call, user: str, ip, mac: bytes, m: Modem):
         self.server = server
         self.call = call
         self.user = user
         self.ip = ip
         self.mac = mac
-        self.line = line
-        self.t1 = t1
+        self.modem = m
+        self.line = m.tty
+        self.t1 = m.t1
         self.peer = getattr(call, "peer", "?")
         self.since = self.last = time.monotonic()
         self.in_packets = self.in_bytes = self.out_packets = self.out_bytes = self.drops = 0
-        rate = lambda: server.rate_of(user)
-        self.down = Bucket(rate)
-        self.up = Bucket(rate)
         self.connected = True
+        isp, tr = server.isp, m.training
+        # Each way no faster than it trained at, nor its bandwidth.
+        self.rx = modemmod.Pipe(isp.loop, lambda: min(tr.tx, server.rate_of(user) * 8),
+                                lambda f: server.from_caller(self, f), isp.latency, paced=isp.paced)
+        self.tx = modemmod.Pipe(isp.loop, lambda: min(tr.rx, server.rate_of(user) * 8),
+                                lambda f: server.to_caller(self, f), isp.latency, paced=isp.paced)
 
     def from_call(self, frame: bytes) -> None:
         """A frame the caller sent."""
-        self.server.from_caller(self, frame)
+        if self.connected and not self.rx.send(frame):
+            self.drops += 1
 
     def disconnect(self) -> None:
         """The caller hung up."""
@@ -710,6 +730,11 @@ class AccessServer(Routed):
         super().__init__(isp, id)
         self.by_ip = {}
         self.by_mac = {}
+        n = isp.rack.model(id).modems
+        # MICA's carrier cards, in slots 1 and 2, 48 modems each.
+        self.modems = [Modem(1 + i // 48, i % 48, i + 1) for i in range(n)]
+        for m in self.modems:
+            m.server = self
 
     @property
     def usage(self):
@@ -735,7 +760,11 @@ class AccessServer(Routed):
         return "up" if link.up else link.why
 
     def calls_on(self, n: int) -> int:
-        return sum(1 for c in self.by_mac.values() if c.t1 == n)
+        """B channels of T1 `n` in use: calls ringing, training or connected."""
+        return sum(1 for m in self.modems if m.call is not None and m.t1 == n)
+
+    def free_modem(self):
+        return next((m for m in self.modems if m.call is None), None)
 
     def interface_up(self, name: str) -> bool:
         ci = self.config.interfaces.get(name)
@@ -744,10 +773,13 @@ class AccessServer(Routed):
             return self.up and self.config.pri_ready(n) is None and self.t1_state(n) == "up"
         return super().interface_up(name)
 
+    def pri_up(self, n: int) -> bool:
+        return self.up and self.config.pri_ready(n) is None and self.t1_state(n) == "up"
+
     def can_take(self, n: int) -> bool:
         """Whether a call can come in on T1 `n` now: its PRI's up, and has a
-        B channel free."""
-        return self.up and self.config.pri_ready(n) is None and self.t1_state(n) == "up" and self.calls_on(n) < B_CHANNELS
+        B channel free, and there's a modem free."""
+        return self.pri_up(n) and self.calls_on(n) < B_CHANNELS and self.free_modem() is not None
 
     # ---- answering
 
@@ -768,13 +800,6 @@ class AccessServer(Routed):
     def calls_of(self, user: str) -> int:
         return sum(1 for c in self.by_mac.values() if c.user == user)
 
-    def free_line(self) -> int:
-        used = {c.line for c in self.by_mac.values()}
-        n = 1
-        while n in used:
-            n += 1
-        return n
-
     def address_for(self, user: str):
         """The address a call of `user`'s has: its account's own, if that's
         free, or else one of the pool's that's nobody's."""
@@ -791,11 +816,58 @@ class AccessServer(Routed):
                 return ip
         return None
 
-    async def answer(self, call, t1: int) -> Caller:
-        """Takes `call` on T1 `t1`'s PRI, or raises Refused."""
+    async def ring(self, call, t1: int) -> Modem:
+        """Takes `call` on a B channel of T1 `t1`'s PRI: the modem that
+        answers it, once it's trained, or Refused."""
+        m = self.free_modem()
+        if m is None:
+            raise Refused(BUSY)
+        used = {x.channel for x in self.modems if x.call is not None and x.t1 == t1}
+        m.call, m.t1, m.state, m.since = call, t1, "ring", time.monotonic()
+        m.channel = next(ch for ch in range(B_CHANNELS) if ch not in used)
+        m.incoming += 1
+        try:
+            if not self.config.answers(m.tty):
+                await self.isp.sleep(NO_ANSWER)
+                raise Refused(NO_CARRIER)
+            m.training = tr = modemmod.train(self.isp.telco.line_for(call), getattr(call, "modem", "V.90"), self.isp.rng)
+            for state, seconds in tr.phases:
+                if m.call is not call or not self.pri_up(t1):
+                    raise Refused(NO_CARRIER)
+                m.state = state
+                await self.isp.sleep(seconds)
+            if m.call is not call or not self.pri_up(t1):
+                raise Refused(NO_CARRIER)
+        except BaseException:
+            if m.call is call:
+                m.reset()
+            raise
+        m.state, m.since = "conn", time.monotonic()
+        m.connected += 1
+        self.console.log("%%ISDN-6-CONNECT: Interface Serial%d:%d is now connected to %s N/A",
+                         t1, m.channel, getattr(call, "peer", "?"))
+        self.console.log("%%MODEM-5-CONNECT: Modem %s (As%d) connected, %s %d/%d bps, LAPM, V.42bis",
+                         m.name, m.tty, tr.modulation, tr.rx, tr.tx)
+        return m
+
+    def release(self, m: Modem) -> None:
+        """`m` hangs up (its call never logged in, or has ended)."""
+        if m.call is None:
+            return
+        if m.state == "conn":
+            self.console.log("%%ISDN-6-DISCONNECT: Interface Serial%d:%d disconnected from %s, call lasted %d seconds",
+                             m.t1, m.channel, getattr(m.call, "peer", "?"), int(time.monotonic() - m.since))
+        m.reset()
+
+    async def log_in(self, m: Modem) -> Caller:
+        """The trained call on `m` logs in (its user name and password: the
+        call's): its Caller, or Refused."""
+        call = m.call
+        if call is None:
+            raise Refused(NO_CARRIER)
         account = self.config.users.get(call.user)
         ok = await self.isp.check(account.secret if account else None, call.password)
-        if not self.can_take(t1):
+        if m.call is not call or not self.pri_up(m.t1):
             raise Refused(NO_CARRIER)
         if not ok:
             raise Refused(BAD_LOGIN, True)
@@ -814,11 +886,12 @@ class AccessServer(Routed):
         mac = b"\x02" + secrets.token_bytes(5)
         while mac in self.by_mac:
             mac = b"\x02" + secrets.token_bytes(5)
-        c = Caller(self, call, call.user, ip, mac, self.free_line(), t1)
+        c = Caller(self, call, call.user, ip, mac, m)
+        m.caller = c
         self.by_mac[mac] = c
         self.by_ip[ip.packed] = c
-        self.console.log("%%ISDN-6-CONNECT: Interface Serial%d:%d is now connected to %s %s, Di%d %s",
-                         t1, self.calls_on(t1) - 1, call.user, getattr(call, "peer", "?"), c.line, ip)
+        self.console.log("%%LINK-3-UPDOWN: Interface Async%d, changed state to up", m.tty)
+        self.console.log("%%DIALIN-6-USER: As%d is %s (%s), from %s", m.tty, call.user, ip, getattr(call, "peer", "?"))
         return c
 
     def remove(self, c: Caller, why: str) -> None:
@@ -829,8 +902,12 @@ class AccessServer(Routed):
             del self.by_mac[c.mac]
         if self.by_ip.get(c.ip.packed) is c:
             del self.by_ip[c.ip.packed]
+        c.rx.close()
+        c.tx.close()
         self.isp.save_usage()
-        self.console.log("%%ISDN-6-DISCONNECT: Di%d (%s, %s) disconnected: %s", c.line, c.user, c.ip, why)
+        self.console.log("%%LINK-3-UPDOWN: Interface Async%d, changed state to down (%s, %s: %s)", c.line, c.user, c.ip, why)
+        if c.modem.caller is c:
+            self.release(c.modem)
 
     def hang_up(self, c: Caller, reason: str) -> None:
         """Ends `c`'s call, telling it why."""
@@ -858,10 +935,13 @@ class AccessServer(Routed):
         if a is not None and a.quota:
             quota = "%.1f of %d MB this %s" % (self.usage.of(c.user, a.period) / MB, a.quota, PERIOD_NOUN[a.period])
         return [
-            "  User: %s, line Di%d, T1 %d, from %s" % (c.user, c.line, c.t1, c.peer),
+            "  User: %s, line As%d, T1 %d, from %s" % (c.user, c.line, c.t1, c.peer),
+            "  Modem %s: %s, %d/%d bps, LAPM, V.42bis" % (
+                c.modem.name, c.modem.training.modulation, c.modem.training.rx, c.modem.training.tx),
             "  Active time %s, idle %s" % (hms(now - c.since), hms(now - c.last)),
             "  IP address %s, MAC address %s" % (c.ip, dotted_mac(c.mac)),
-            "  Bandwidth %d Kbit/s each way, quota %s" % (self.rate_of(c.user) // 125, quota),
+            "  Bandwidth %d Kbit/s each way (the modem's: %s), quota %s" % (
+                self.rate_of(c.user) // 125, "%.1f/%.1f" % (c.modem.training.rx / 1000, c.modem.training.tx / 1000), quota),
             "  %d packets input, %d bytes; %d packets output, %d bytes; %d dropped" % (
                 c.in_packets, c.in_bytes, c.out_packets, c.out_bytes, c.drops),
         ]
@@ -881,16 +961,25 @@ class AccessServer(Routed):
         for c in self.callers():
             if d is None or d.shutdown or self.config.pri_ready(c.t1) is not None:
                 self.hang_up(c, NO_CARRIER)
+        for m in self.modems:
+            if m.call is not None and m.caller is None and self.config.pri_ready(m.t1) is not None:
+                m.reset()
 
     def link(self, port: str, up: bool) -> None:
         if port.startswith("T1 ") and not up:
+            n = int(port[3:])
             for c in self.callers():
-                if c.t1 == int(port[3:]):
+                if c.t1 == n:
                     self.hang_up(c, NO_CARRIER)
+            for m in self.modems:
+                if m.call is not None and m.caller is None and m.t1 == n:
+                    m.reset()
 
     def stop(self) -> None:
         for c in self.callers():
             self.hang_up(c, NO_CARRIER)
+        for m in self.modems:
+            m.reset()
         super().stop()
 
     # ---- frames: a caller's, and to callers
@@ -902,7 +991,7 @@ class AccessServer(Routed):
         c.in_packets += 1
         c.in_bytes += len(frame)
         d = self.dialer
-        if len(frame) < 14 or len(frame) > 14 + MTU or frame[6:12] != c.mac or not c.up.take(len(frame)):
+        if len(frame) < 14 or len(frame) > 14 + MTU or frame[6:12] != c.mac:
             c.drops += 1
             return
         self.count(c, len(frame))
@@ -961,8 +1050,12 @@ class AccessServer(Routed):
         self.deliver(c, c.mac + self.dialer.mac + struct.pack("!H", ETH_IP) + p)
 
     def deliver(self, c: Caller, frame: bytes) -> None:
-        if not c.down.take(len(frame)):
+        if not c.connected or not c.tx.send(frame):
             c.drops += 1
+
+    def to_caller(self, c: Caller, frame: bytes) -> None:
+        """`frame` reaches the caller, at the modem's pace."""
+        if not c.connected:
             return
         if c.call.send(frame) is False:
             c.drops += 1
@@ -1097,19 +1190,33 @@ class Telco:
                 out.append((b, int(link.b[1].split()[1])))
         return out
 
+    def line_for(self, call) -> modemmod.Line:
+        """The telephone line `call` comes in on."""
+        return modemmod.random_line(self.isp.rng)
+
     async def place(self, call):
-        """Puts `call` through: the Caller that answers it, or Refused."""
+        """Puts `call` through: the Modem that answers it, trained, or
+        Refused (NO CARRIER where nothing answers, busy where everything
+        that would is busy)."""
         if self.failures.blocked(call.peer):
             raise Refused(BLOCKED)
-        for server, t1 in self.trunks():
+        trunks = self.trunks()
+        for server, t1 in trunks:
             if server.can_take(t1):
                 break
         else:
-            raise Refused(NO_CARRIER)
+            raise Refused(BUSY if any(s.pri_up(t) for s, t in trunks) else NO_CARRIER)
+        return await server.ring(call, t1)
+
+    async def log_in(self, m):
+        """The call on `m` logs in: its Caller, or Refused (and `m` hangs up)."""
+        call, server = m.call, m.server
         try:
-            return await server.answer(call, t1)
-        except Refused as e:
-            if e.login_failed:
+            return await server.log_in(m)
+        except BaseException as e:
+            if m.call is call:
+                server.release(m)
+            if isinstance(e, Refused) and e.login_failed and call is not None:
                 self.failures.failed(call.peer)
                 if self.failures.blocked(call.peer):
                     log.info("%%SEC_LOGIN-1-QUIET_MODE_ON: Dial-in logins from %s refused for a while", call.peer)
@@ -1150,7 +1257,14 @@ class Isp:
 
     def __init__(self, directory: str, loop, wire=None, clock=time.time, usage=None, telco_path=None, checker=None):
         self.dir = directory
+        self.loop = loop
         self.clock = clock
+        # How calls' time passes (training, ringing), how lines are drawn,
+        # and whether callers' bytes are paced (as modems would) and delayed.
+        self.sleep = asyncio.sleep
+        self.rng = random.Random()
+        self.paced = True
+        self.latency = modemmod.LATENCY
         self.rack_path = os.path.join(directory, "rack.json")
         self.rack = rackmod.Rack.load(self.rack_path)
         self.net = net.Net(self.rack, loop, clock)
@@ -1261,3 +1375,10 @@ class Isp:
 
     def place(self, call):
         return self.telco.place(call)
+
+    def log_in(self, m):
+        return self.telco.log_in(m)
+
+    def release(self, m) -> None:
+        if m.server is not None:
+            m.server.release(m)

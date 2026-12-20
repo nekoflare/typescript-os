@@ -115,7 +115,7 @@ class PortSpec:
 
 
 class Model:
-    def __init__(self, key, name, kind, units, ports, boot=0, switch=True, fixed=False, passive=False, prefix="dev"):
+    def __init__(self, key, name, kind, units, ports, boot=0, switch=True, fixed=False, passive=False, prefix="dev", modems=0):
         self.key = key
         self.name = name
         self.kind = kind
@@ -130,6 +130,9 @@ class Model:
         self.fixed = fixed
         self.passive = passive
         self.prefix = prefix
+        # Modems inside it (an access server's carrier cards), each on an
+        # async line of its own.
+        self.modems = modems
 
 
 def _fe(name, role, side="back", shutdown=False):
@@ -179,7 +182,7 @@ CATALOGUE = {
             [_e10("Ethernet0", "mdi", shutdown=True), _fe("FastEthernet0", "mdi", shutdown=True)]
             + [PortSpec("T1 %d" % i, "rj45", "t1", "cpe") for i in range(4)]
             + _console() + [_inlet()],
-            boot=95, prefix="as",
+            boot=95, prefix="as", modems=96,
         ),
         Model(
             "c2950-24", "Cisco Catalyst 2950-24", "switch", 1,

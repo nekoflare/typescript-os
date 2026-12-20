@@ -117,6 +117,8 @@ async def migrate(directory: str, config_path: str, now: float, log=None) -> boo
     t1.framing, t1.linecode, t1.pri = devices.TELCO_FRAMING, devices.TELCO_LINECODE, True
     t1.description = "PRI from the telephone company"
     as1.interfaces["Serial0:23"].modem = True
+    for n in as1.lines:
+        as1.lines[n] = "InOut"
     for i in ("Serial1:23", "Serial2:23", "Serial3:23", "Ethernet0"):
         as1.interfaces[i].shutdown = True
     fa = as1.interfaces["FastEthernet0"]

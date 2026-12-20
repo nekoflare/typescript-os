@@ -372,6 +372,18 @@ as1(config-if)#<B>no shutdown</B>
 </PRE>
 <P>The console keeps working while it's shut down.</P>
 
+<H3>The modems</H3>
+<P>as1 has 96 modems, 1/0 to 2/47, each on an async line, As1 to As96. A modem answers
+only if its line says so:</P>
+<PRE>
+as1(config)#<B>line 1 96</B>
+as1(config-line)#<B>modem InOut</B>
+</PRE>
+<P><TT>no modem InOut</TT> on some lines (<TT>line 49 96</TT>, say) takes their modems out
+of service: calls go to the others, and when none answers, callers get <TT>NO CARRIER</TT>.
+A call trains for about 12 seconds before the caller can log in, and goes at the rate it
+trained at, or its bandwidth, whichever is less.</P>
+
 <H3>Addresses and DNS</H3>
 <PRE>
 as1(config)#<B>ip dhcp pool DIALUP</B>
@@ -469,6 +481,9 @@ ones that called them first.</P>
 <TR><TD><TT>show interfaces</TT></TD><TD>Whether Dialer0 is up, its speed, how many calls,
 and all the traffic and dropped packets since the server started</TD></TR>
 <TR><TD><TT>show ip interface brief</TT></TD><TD>The one-line summary</TD></TR>
+<TR><TD><TT>show modem</TT></TD><TD>Each modem: what it's doing (ringing, training,
+connected), the rates it trained at (to the caller/from the caller), how long, and its calls</TD></TR>
+<TR><TD><TT>show modem summary</TT></TD><TD>All the modems' calls, and how many are in use</TD></TR>
 <TR><TD><TT>show logging</TT></TD><TD>The last 200 events: logins (and failed ones),
 calls, hang-ups, configuration changes, quotas used up</TD></TR>
 <TR><TD><TT>show version</TT></TD><TD>Software, uptime, memory, processor</TD></TR>
@@ -508,7 +523,8 @@ configuration, so changes made on its console and not saved are lost.
 <DT><B>A user says they can't dial in</B>
 <DD>Look at as1's <TT>show logging</TT>: it says why calls were refused. Check
 <TT>show quota</TT> (quota used up? too many calls already?), whether
-Dialer0 is shut down (<TT>show ip interface brief</TT>), and whether its T1 is up
+Dialer0 is shut down (<TT>show ip interface brief</TT>), whether the modems' lines answer
+(<TT>show modem summary</TT>: <I>Off</I>), and whether its T1 is up
 (<TT>show controllers t1</TT>, <TT>show isdn status</TT>). If callers get
 <TT>NO CARRIER</TT>, nothing answers on the demarc: is as1 powered, and cabled to it
 (<TT>show rack</TT> on inf-eth0's console)?
@@ -561,6 +577,8 @@ user doesn't have <TT>ipv6 inbound</TT>, or isn't dialed in.
 <TR BGCOLOR="#E0E0E0"><TD>Forward the server's port 8080 to them (r1)</TD><TD><TT>ip nat inside source static tcp 10.64.0.5 80 interface FastEthernet0/1 8080</TT></TD></TR>
 <TR><TD>Let IPv6 in to someone</TD><TD><TT>username NAME ipv6 inbound</TT></TD></TR>
 <TR BGCOLOR="#E0E0E0"><TD>See what's translated (r1)</TD><TD><TT>show nat64 translations</TT></TD></TR>
+<TR><TD>See the modems, and the rates calls trained at</TD><TD><TT>show modem</TT></TD></TR>
+<TR BGCOLOR="#E0E0E0"><TD>How many modems are in use</TD><TD><TT>show modem summary</TT></TD></TR>
 <TR><TD>See what happened</TD><TD><TT>show logging</TT></TD></TR>
 <TR BGCOLOR="#E0E0E0"><TD>Get help</TD><TD><TT>?</TT></TD></TR>
 <TR><TD>Leave</TD><TD><TT>exit</TT></TD></TR>

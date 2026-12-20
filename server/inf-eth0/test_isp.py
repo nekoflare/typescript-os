@@ -3,6 +3,7 @@
 import asyncio
 import ipaddress
 import os
+import random
 import struct
 import tempfile
 import unittest
@@ -13,6 +14,7 @@ import tcp
 from ios import hash_password
 from isp import Isp, Refused
 from migrate import migrate
+from test_devices import Term
 from nat64 import checksum, pseudo4, pseudo6
 from net import arp, ip_header, with_checksum
 from rack import Rack
@@ -38,6 +40,8 @@ interface FastEthernet0
 interface Serial0:23
  isdn incoming-voice modem
 ip route 0.0.0.0 0.0.0.0 10.64.1.1
+line 1 96
+ modem InOut
 """
 
 R1 = """\
@@ -205,8 +209,20 @@ def build(directory, clock):
     wire = Wire()
     i = Isp(directory, asyncio.get_running_loop(), wire, lambda: clock[0], isp.Usage(None))
     i.telco.fail_delay = 0
+    fast(i)
     wire.uplink = i.uplink
     return i, wire
+
+
+async def no_wait(seconds):
+    await asyncio.sleep(0)
+
+
+def fast(i):
+    """Calls ring and train at once, and go unpaced."""
+    i.sleep = no_wait
+    i.paced = False
+    i.rng = random.Random(7)
 
 
 async def settle(n=200):
@@ -227,7 +243,7 @@ class IspTest(unittest.IsolatedAsyncioTestCase):
 
     async def dial(self, user, password="pw"):
         call = Call(user, password)
-        call.caller = await self.isp.place(call)
+        call.caller = await self.isp.log_in(await self.isp.place(call))
         return call
 
     async def online(self, user):
@@ -450,9 +466,98 @@ class IspTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(b"<closed>", text)
 
 
-if __name__ == "__main__":
-    unittest.main()
 
+    async def as1(self, *lines):
+        t = Term(self.isp.consoles["as1"])
+        for line in lines:
+            await t.execute(line)
+        return "\n".join(t.lines)
+
+    async def test_trains(self):
+        b = self.isp.net.behaviour("as1")
+        seen = []
+
+        async def sleep(seconds):
+            seen.append((b.modems[0].state, seconds))
+            await asyncio.sleep(0)
+
+        self.isp.sleep = sleep
+        call = await self.online("neko")
+        m = call.caller.modem
+        self.assertEqual(seen, m.training.phases)
+        self.assertEqual((m.name, m.tty, m.state, call.caller.line), ("1/0", 1, "conn", 1))
+        self.assertEqual(b.calls_on(0), 1)
+        out = await self.as1("show modem")
+        self.assertIn("* 1/0  %s" % m.training.modulation, out)
+        self.assertIn("%d/%d" % (m.training.rx, m.training.tx), out)
+        self.assertIn("Conn", out)
+        self.assertIn("As1", await self.as1("show caller"))
+        self.assertIn("Modem 1/0", "\n".join(b.describe(call.caller)))
+        call.caller.disconnect()
+        self.assertEqual((m.state, m.call), ("idle", None))
+        self.assertEqual(b.calls_on(0), 0)
+
+    async def test_paced_at_the_trained_rate(self):
+        call = await self.online("neko")
+        c = call.caller
+        tr = c.modem.training
+        self.assertEqual((c.tx.rate(), c.rx.rate()), (tr.rx, tr.tx))
+        self.isp.net.behaviour("as1").config.users["neko"].bandwidth = 16
+        self.assertEqual((c.tx.rate(), c.rx.rate()), (16000, 16000))
+
+    async def test_lines_must_answer(self):
+        b = self.isp.net.behaviour("as1")
+        for n in b.config.lines:
+            b.config.lines[n] = None
+        with self.assertRaises(Refused) as e:
+            await self.isp.place(Call("neko"))
+        self.assertEqual(e.exception.why, isp.NO_CARRIER)
+        self.assertTrue(all(m.call is None for m in b.modems))
+        self.assertEqual(b.modems[0].incoming, 1)
+        self.assertIn("Off", await self.as1("show modem"))
+
+    async def test_line_config(self):
+        out = await self.as1("configure terminal", "line 5 8", "no modem InOut", "end", "show running-config")
+        self.assertIn("line 1 4\n modem InOut", out)
+        self.assertIn("line 9 96\n modem InOut", out)
+        self.assertFalse(self.isp.net.behaviour("as1").config.answers(6))
+
+    async def test_failed_login_frees_the_modem(self):
+        b = self.isp.net.behaviour("as1")
+        call = Call("neko", "wrong")
+        m = await self.isp.place(call)
+        self.assertEqual(m.state, "conn")
+        with self.assertRaises(Refused):
+            await self.isp.log_in(m)
+        self.assertEqual(m.state, "idle")
+        self.assertEqual(b.calls_on(0), 0)
+
+    async def test_t1_down_while_training(self):
+        b = self.isp.net.behaviour("as1")
+        gate = asyncio.Event()
+
+        async def sleep(seconds):
+            await gate.wait()
+
+        self.isp.sleep = sleep
+        placing = asyncio.ensure_future(self.isp.place(Call("neko")))
+        await settle()
+        self.assertEqual(b.modems[0].state, "ring")
+        b.link("T1 0", False)
+        gate.set()
+        with self.assertRaises(Refused) as e:
+            await placing
+        self.assertEqual(e.exception.why, isp.NO_CARRIER)
+        self.assertEqual(b.modems[0].state, "idle")
+
+    async def test_busy_when_modems_are(self):
+        b = self.isp.net.behaviour("as1")
+        for m in b.modems:
+            m.call = object()
+            m.t1 = 9
+        with self.assertRaises(Refused) as e:
+            await self.isp.place(Call("neko"))
+        self.assertEqual(e.exception.why, isp.BUSY)
 
 LEGACY = """\
 hostname inf-eth0
@@ -490,6 +595,7 @@ class MigrateTest(unittest.IsolatedAsyncioTestCase):
         self.wire = Wire()
         self.isp = Isp(d, asyncio.get_running_loop(), self.wire, lambda: self.clock[0], isp.Usage(None), self.config)
         self.isp.telco.fail_delay = 0
+        fast(self.isp)
         self.wire.uplink = self.isp.uplink
         await self.isp.telco_console.load()
         await self.isp.refresh()
@@ -523,7 +629,7 @@ class MigrateTest(unittest.IsolatedAsyncioTestCase):
 
     async def dial(self, user):
         call = Call(user)
-        call.caller = await self.isp.place(call)
+        call.caller = await self.isp.log_in(await self.isp.place(call))
         call.resolve()
         await settle()
         return call
@@ -549,3 +655,7 @@ class MigrateTest(unittest.IsolatedAsyncioTestCase):
         await settle()
         out = self.wire.ip()[-1]
         self.assertEqual((out[12:16], out[16:20]), (a("10.64.255.2"), a("192.0.2.9")))
+
+
+if __name__ == "__main__":
+    unittest.main()

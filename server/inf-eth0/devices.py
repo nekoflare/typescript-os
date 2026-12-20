@@ -205,7 +205,8 @@ class DeviceConfig:
         c += self.render_after()
         if self.motd:
             c += ["banner motd ^C%s^C" % self.motd, "!"]
-        c += ["line con 0", "line vty 0 %d" % (ios.VTYS - 1), " exec-timeout %d %d" % divmod(self.exec_timeout, 60),
+        c += ["line con 0"] + self.render_lines()
+        c += ["line vty 0 %d" % (ios.VTYS - 1), " exec-timeout %d %d" % divmod(self.exec_timeout, 60),
               " login local", " transport input telnet", "!", "end"]
         return c
 
@@ -216,6 +217,9 @@ class DeviceConfig:
         return []
 
     def render_after(self) -> list:
+        return []
+
+    def render_lines(self) -> list:
         return []
 
     def render_interface(self, i: Interface) -> list:
@@ -304,6 +308,12 @@ class AccessServerConfig(DeviceConfig):
         self.bandwidth = 10_000
         self.max_calls = 200
         self.per_user = 2
+        # The modems' async lines (tty 1, ...): how each answers ("InOut",
+        # "Dialin": it does; None: it doesn't).
+        self.lines = {n: None for n in range(1, self.model.modems + 1)}
+
+    def answers(self, tty: int) -> bool:
+        return self.lines.get(tty) is not None
 
     @property
     def dialer(self) -> Interface:
@@ -357,6 +367,19 @@ class AccessServerConfig(DeviceConfig):
             if t.pri:
                 c.append(" pri-group timeslots 1-24")
             c.append("!")
+        return c
+
+    def render_lines(self) -> list:
+        """The async lines that answer, as IOS groups them: runs alike."""
+        c, run = [], None
+        for n in sorted(self.lines) + [None]:
+            mode = self.lines.get(n) if n is not None else None
+            if run is not None and (mode != run[2] or n != run[1] + 1):
+                c.append("line %d" % run[0] if run[0] == run[1] else "line %d %d" % run[:2])
+                c += [" modem %s" % run[2], " transport input all", " autoselect ppp"]
+                run = None
+            if mode is not None:
+                run = (run[0], n, mode) if run is not None else (n, n, mode)
         return c
 
     def render_interface_more(self, i) -> list:
@@ -967,6 +990,60 @@ async def c_controller_description(sh, text):
     sh.configured()
 
 
+async def c_line_tty(sh, a, b=None):
+    b = a if b is None else b
+    if b < a or b > len(sh.config.lines):
+        sh.out("%% This access server's lines are 1 to %d." % len(sh.config.lines))
+        return
+    sh.ttys = (a, b)
+    sh.mode = "config-tty"
+
+
+async def c_line_modem(sh, mode):
+    a, b = sh.ttys
+    for n in range(a, b + 1):
+        sh.config.lines[n] = mode
+    sh.configured()
+
+
+MODEM_STATES = {"idle": "Idle", "ring": "Ring", "v8": "V.8", "probing": "Probe", "train": "Train",
+                "final": "Final", "lapm": "LAPM", "conn": "Conn"}
+
+
+async def c_show_modem(sh):
+    d = sh.device
+    if d is None:
+        return
+    now = time.monotonic()
+    sh.out("    Mdm  Typ      Status  Tx/Rx          Duration  Line  Inc calls  Succ")
+    for m in d.modems:
+        tr = m.training
+        rates = "%d/%d" % (tr.rx, tr.tx) if tr is not None and m.state == "conn" else "-"
+        succ = "%d%%" % (100 * m.connected // m.incoming) if m.incoming else "-"
+        sh.out("  %s %-4s %-8s %-7s %-14s %-9s %-5s %5d/%-4d %s" % (
+            "*" if m.call is not None else " ", m.name, tr.modulation if tr is not None and m.call is not None else "-",
+            MODEM_STATES[m.state] if sh.config.answers(m.tty) or m.state != "idle" else "Off", rates,
+            hms(now - m.since) if m.call is not None else "00:00:00",
+            "As%d" % m.tty, m.connected, m.incoming - m.connected, succ))
+
+
+async def c_show_modem_summary(sh):
+    d = sh.device
+    if d is None:
+        return
+    ms = d.modems
+    inc = sum(m.incoming for m in ms)
+    ok = sum(m.connected for m in ms)
+    sh.out("  Incoming calls      Modems")
+    sh.out("  Succ   Fail  Pct.   In use  Training  Idle  Off")
+    sh.out("  %-6d %-5d %3s%%   %-7d %-9d %-5d %d" % (
+        ok, inc - ok, 100 * ok // inc if inc else 0,
+        sum(1 for m in ms if m.state == "conn"),
+        sum(1 for m in ms if m.call is not None and m.state != "conn"),
+        sum(1 for m in ms if m.call is None and sh.config.answers(m.tty)),
+        sum(1 for m in ms if m.call is None and not sh.config.answers(m.tty))))
+
+
 async def c_incoming_modem(sh):
     i = iface(sh, "dchannel")
     if i:
@@ -1137,7 +1214,7 @@ async def c_show_caller(sh, who=None):
     now = time.monotonic()
     sh.out("  %-6s %-16s %-15s %-15s %-9s %-9s" % ("Line", "User", "IP Address", "MAC Address", "Active", "Idle"))
     for c in callers:
-        sh.out("  Di%-4d %-16s %-15s %-15s %-9s %-9s" % (c.line, c.user[:16], c.ip, dotted_mac(c.mac), hms(now - c.since), hms(now - c.last)))
+        sh.out("  As%-4d %-16s %-15s %-15s %-9s %-9s" % (c.line, c.user[:16], c.ip, dotted_mac(c.mac), hms(now - c.since), hms(now - c.last)))
 
 
 async def c_show_dhcp_binding(sh):
@@ -1160,10 +1237,10 @@ async def c_clear_line(sh, n):
             if a is None or a.strip().lower() not in ("", "y", "yes"):
                 return
             d.hang_up(c, "Disconnected by the administrator.")
-            sh.console.log("%%LINE-5-CLEARED: Di%d (%s) cleared by %s%s", n, c.user, sh.user, sh.where())
+            sh.console.log("%%LINE-5-CLEARED: As%d (%s) cleared by %s%s", n, c.user, sh.user, sh.where())
             sh.out(" [OK]")
             return
-    sh.out("%% Line Di%d isn't in use." % n)
+    sh.out("%% Line As%d isn't in use." % n)
 
 
 async def c_clear_caller(sh, who):
@@ -1512,6 +1589,13 @@ HELP.update({
     "isdn": "ISDN Interface configuration commands",
     "incoming-voice": "Specify options for incoming calls",
     "linecode": "Specify the line encoding method for a T1 or E1",
+    "modem": "Modem information and configuration",
+    "inout": "Allow incoming and outgoing calls",
+    "dialin": "Allow incoming calls only",
+    "summary": "Totals for all of them",
+    "autoselect": "Set line to autoselect",
+    "flowcontrol": "Set the flow control",
+    "transport": "Define transport protocols for line",
     "mac": "MAC configuration",
     "mac address-table": "MAC forwarding table",
     "outside": "Outside interface for address translation",
@@ -1528,7 +1612,7 @@ HELP.update({
 })
 
 MODES = dict(ios.MODES)
-MODES.update({"config-controller": "(config-controller)"})
+MODES.update({"config-controller": "(config-controller)", "config-tty": "(config-line)"})
 
 
 def common_tables():
@@ -1616,6 +1700,20 @@ def access_server_tables():
         Cmd("no isdn switch-type", c_no_switch_type),
         Cmd("controller T1 <0-3>", c_controller),
         Cmd("ip dhcp pool WORD", c_dhcp_pool),
+        Cmd("line <1-96>", c_line_tty),
+        Cmd("line <1-96> <1-96>", c_line_tty),
+    ]
+    t["config-tty"] = SUBMODE + [
+        Cmd("modem InOut", lambda sh: c_line_modem(sh, "InOut")),
+        Cmd("modem Dialin", lambda sh: c_line_modem(sh, "Dialin")),
+        Cmd("no modem InOut", lambda sh: c_line_modem(sh, None)),
+        Cmd("no modem Dialin", lambda sh: c_line_modem(sh, None)),
+        Cmd("transport input all", c_ignore),
+        Cmd("transport input telnet", c_ignore),
+        Cmd("autoselect ppp", c_ignore),
+        Cmd("autoselect during-login", c_ignore),
+        Cmd("speed <300-115200>", c_ignore, hidden=True),
+        Cmd("flowcontrol hardware", c_ignore, hidden=True),
     ]
     t["exec"] += [
         Cmd("show caller", c_show_caller, 1),
@@ -1624,6 +1722,8 @@ def access_server_tables():
         Cmd("show quota", c_show_quota),
         Cmd("show controllers t1", c_show_controllers),
         Cmd("show isdn status", c_show_isdn_status),
+        Cmd("show modem", c_show_modem),
+        Cmd("show modem summary", c_show_modem_summary),
         Cmd("clear line <1-254>", c_clear_line),
         Cmd("clear caller user WORD", c_clear_caller),
         Cmd("clear quota user WORD", c_clear_quota),

@@ -3,9 +3,15 @@
 (kernel/src/net/dialup.ts), and the ISP's rack behind it (DESIGN.md, The
 ISP).
 
-A caller opens a WebSocket (nginx passes /inf-eth0 here), sends its user
-name and password as JSON, and, once the call's answered, Ethernet frames,
-a binary message each. The call goes down a T1 of the demarc's to what's
+A caller opens a WebSocket (nginx passes /inf-eth0 here) and says what
+modem it has ({"modem": "V.90"}: modem.CALLER_MODEMS); the modems train,
+and it's told what they came to ({"connect": 49333, "tx": 31200,
+"modulation": "V.90", ...}). Then it sends its user name and password
+({"user": ..., "password": ...}), is told it's in ({"ok": true, "mac":
+..., "banner": ..., "speed": 49333}) or why not ({"ok": false, "error":
+...}), and then Ethernet frames go both ways, a binary message each. A
+client that sends its user name and password first, from before modems
+trained, is taken as V.90's, and told only the rest. The call goes down a T1 of the demarc's to what's
 plugged into it (isp.py): an access server there answers it, or the
 caller gets NO CARRIER. What the rack is (rack.json), what its devices do
 and how they're configured (devices/ID, each device's startup
@@ -59,6 +65,7 @@ import rack
 from devices import TelcoConfig
 from ios import hash_password
 from isp import AccessServer, Refused, Router
+from modem import CALLER_MODEMS
 from migrate import ROUTER_OUTSIDE6, UPLINK6, UPLINK_HOST, UPLINK_NET
 
 LISTEN = ("127.0.0.1", 8601)
@@ -342,11 +349,11 @@ class Host:
 class WsCall:
     """A call, as isp.py takes it: its WebSocket's end."""
 
-    def __init__(self, writer, user: str, password: str, peer: str):
+    def __init__(self, writer, peer: str, modem: str):
         self.writer = writer
-        self.user = user
-        self.password = password
         self.peer = peer
+        self.modem = modem
+        self.user = self.password = ""
         self.ended = None
 
     def send(self, frame: bytes) -> bool:
@@ -361,14 +368,42 @@ class WsCall:
         self.writer.close()
 
 
+def credentials(m):
+    """(user, password) from a message, or None."""
+    if m is None or m[0] != 1:
+        return None
+    try:
+        login = json.loads(m[1].decode())
+        return str(login["user"])[:64], str(login["password"])[:128]
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
 class Server:
     def __init__(self, isp, host):
         self.isp = isp
         self.host = host
 
+    async def train(self, reader, writer, call):
+        """The call rings and trains (isp.place), while the caller may hang
+        up: the modem that answered, or None (it hung up)."""
+        placing = asyncio.ensure_future(self.isp.place(call))
+        while True:
+            reading = asyncio.ensure_future(ws_read(reader, writer))
+            done, _ = await asyncio.wait({placing, reading}, return_when=asyncio.FIRST_COMPLETED)
+            if placing in done:
+                # Gone before the next read starts (it'd be a second reader).
+                reading.cancel()
+                await asyncio.gather(reading, return_exceptions=True)
+                return placing.result()
+            if reading.exception() is not None or reading.result() is None:
+                placing.cancel()
+                return None
+            # (Anything else it says while the modems train is noise.)
+
     async def serve(self, reader, writer) -> None:
         peer = "?"
-        caller = None
+        caller = modem = None
         try:
             headers = await asyncio.wait_for(read_request(reader), LOGIN_TIMEOUT)
             if headers is None:
@@ -385,27 +420,43 @@ class Server:
                 "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
                 "Connection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n" % accept
             ).encode())
+            # Its modem ({"modem": ...}), or, from a client from before
+            # modems trained, its user name and password at once.
             m = await asyncio.wait_for(ws_read(reader, writer), LOGIN_TIMEOUT)
-            if m is None or m[0] != 1:
-                return
+            early = credentials(m)
+            kind = "V.90"
+            if early is None:
+                try:
+                    kind = json.loads(m[1].decode())["modem"] if m and m[0] == 1 else None
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    kind = None
+                if kind not in CALLER_MODEMS:
+                    return
+            call = WsCall(writer, peer, kind)
             try:
-                login = json.loads(m[1].decode())
-                user = str(login["user"])[:64]
-                password = str(login["password"])[:128]
-            except (ValueError, KeyError, TypeError):
-                return
-            call = WsCall(writer, user, password, peer)
-            try:
-                caller = await self.isp.place(call)
+                modem = await self.train(reader, writer, call)
+                if modem is None:
+                    return
+                tr = modem.training
+                if early is None:
+                    ws_send(writer, 1, json.dumps(
+                        {"connect": tr.rx, "tx": tr.tx, "modulation": tr.modulation, "protocol": "LAPM", "compression": "V.42bis"}
+                    ).encode())
+                    early = credentials(await asyncio.wait_for(ws_read(reader, writer), LOGIN_TIMEOUT))
+                    if early is None:
+                        return
+                call.user, call.password = early
+                caller = await self.isp.log_in(modem)
+                modem = None
             except Refused as e:
-                log.info("%s: %s refused (%s)", peer, user, e.why)
+                log.info("%s: %s refused (%s)", peer, call.user or "a call", e.why)
                 ws_send(writer, 1, json.dumps({"ok": False, "error": e.why}).encode())
                 ws_send(writer, 8, struct.pack("!H", 1008))
                 await writer.drain()
                 return
-            log.info("%s: %s connected as %s", peer, user, caller.ip)
+            log.info("%s: %s connected as %s, %s %d/%d", peer, call.user, caller.ip, tr.modulation, tr.rx, tr.tx)
             ws_send(writer, 1, json.dumps(
-                {"ok": True, "mac": caller.mac.hex(":"), "banner": caller.server.config.motd}
+                {"ok": True, "mac": caller.mac.hex(":"), "banner": caller.server.config.motd, "speed": tr.rx}
             ).encode())
             self.host.proxy6()
             while True:
@@ -419,6 +470,8 @@ class Server:
         except (asyncio.TimeoutError, ConnectionError, asyncio.IncompleteReadError):
             pass
         finally:
+            if modem is not None:
+                self.isp.release(modem)
             if caller is not None:
                 if caller.connected:
                     caller.disconnect()
