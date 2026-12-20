@@ -98,8 +98,8 @@ class Links(unittest.TestCase):
         self.assertIn("rollover", link(self.r, ("r1", "Aux")).why)
 
     def test_t1_to_the_demarc(self):
-        self.r.connect("straight", ("demarc", "T1 1"), ("as1", "Serial0:0"), T)
-        self.assertTrue(link(self.r, ("as1", "Serial0:0")).up)
+        self.r.connect("straight", ("demarc", "T1 1"), ("as1", "T1 0"), T)
+        self.assertTrue(link(self.r, ("as1", "T1 0")).up)
 
     def test_a_routers_interface_is_shut_down_at_first(self):
         self.r.connect("straight", ("sw1", "FastEthernet0/2"), ("as1", "FastEthernet0"), T)
@@ -134,17 +134,17 @@ class Links(unittest.TestCase):
 class Power(unittest.TestCase):
     def setUp(self):
         self.r = built()
-        self.r.connect("straight", ("demarc", "T1 1"), ("as1", "Serial0:0"), T)
+        self.r.connect("straight", ("demarc", "T1 1"), ("as1", "T1 0"), T)
 
     def test_boot(self):
         self.assertEqual(self.r.state("as1", T + 1), "booting")
-        self.assertIn("booting", link(self.r, ("as1", "Serial0:0"), T + 1).why)
+        self.assertIn("booting", link(self.r, ("as1", "T1 0"), T + 1).why)
         self.assertEqual(self.r.state("as1", T + 95), "up")
 
     def test_switch_off_and_on(self):
         self.r.switch("as1", False, LATER)
         self.assertEqual(self.r.state("as1", LATER), "off")
-        self.assertIn("off", link(self.r, ("as1", "Serial0:0")).why)
+        self.assertIn("off", link(self.r, ("as1", "T1 0")).why)
         self.r.switch("as1", True, LATER)
         self.assertEqual(self.r.state("as1", LATER + 1), "booting")
 
@@ -194,7 +194,7 @@ class Changes(unittest.TestCase):
 
     def test_abbreviations(self):
         self.assertEqual(self.r.end("SW1:fa0/12"), ("sw1", "FastEthernet0/12"))
-        self.assertEqual(self.r.end("as1:se0:3"), ("as1", "Serial0:3"))
+        self.assertEqual(self.r.end("as1:t1 3"), ("as1", "T1 3"))
         self.assertEqual(self.r.end("pp1:back 4"), ("pp1", "Back 4"))
         with self.assertRaises(RackError):
             self.r.end("sw1:fa0/25")

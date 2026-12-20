@@ -681,7 +681,7 @@ deploy: site
 # The access server it dials (server/inf-eth0/README.md), there too.
 .PHONY: deploy-inf-eth0
 deploy-inf-eth0:
-	tar -czf - --owner=0 --group=0 -C server/inf-eth0 inf-eth0d.py console.py ios.py nat64.py rack.py net.py firewall.sh inf-eth0.service | ssh $(DEPLOY_HOST) \
+	tar -czf - --owner=0 --group=0 -C server/inf-eth0 inf-eth0d.py console.py ios.py devices.py nat64.py rack.py net.py firewall.sh inf-eth0.service | ssh $(DEPLOY_HOST) \
 	  "mkdir -p /opt/inf-eth0 && tar -xzf - -C /opt/inf-eth0 && mv /opt/inf-eth0/inf-eth0.service /etc/systemd/system/ && systemctl daemon-reload && systemctl enable inf-eth0 && systemctl restart inf-eth0"
 
 .PHONY: clean

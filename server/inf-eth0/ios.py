@@ -344,6 +344,10 @@ class Shell:
     def server(self):
         return self.console.server
 
+    @property
+    def device(self):
+        return self.console.device
+
     def out(self, text: str = "") -> None:
         raise NotImplementedError
 

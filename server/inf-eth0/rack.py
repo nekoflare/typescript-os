@@ -158,7 +158,7 @@ def _patch_panel(n):
 
 
 DEMARC_LINES = 8
-DEMARC_T1S = 2
+DEMARC_T1S = 4
 
 CATALOGUE = {
     m.key: m
@@ -177,7 +177,7 @@ CATALOGUE = {
         Model(
             "as5300", "Cisco AS5300 Universal Access Server", "access-server", 2,
             [_e10("Ethernet0", "mdi", shutdown=True), _fe("FastEthernet0", "mdi", shutdown=True)]
-            + [PortSpec("Serial0:%d" % i, "rj45", "t1", "cpe") for i in range(4)]
+            + [PortSpec("T1 %d" % i, "rj45", "t1", "cpe") for i in range(4)]
             + _console() + [_inlet()],
             boot=95, prefix="as",
         ),
@@ -349,7 +349,7 @@ class Rack:
 
     def port(self, id: str, name: str) -> str:
         """The port of `id`'s that `name` names: its whole name, or IOS's
-        abbreviation of it (Fa0/1, se0:0), case and spaces aside."""
+        abbreviation of it (Fa0/1, t1 0), case and spaces aside."""
         ports = self.model(id).ports
         key = name.replace(" ", "").lower()
         for p in ports:
