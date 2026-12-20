@@ -10,7 +10,7 @@ Install it (as root, on a Linux server with `/dev/net/tun`, iptables and
 Python 3):
 
     mkdir -p /opt/inf-eth0
-    cp inf-eth0d.py console.py nat64.py rack.py firewall.sh /opt/inf-eth0/
+    cp inf-eth0d.py console.py nat64.py rack.py net.py firewall.sh /opt/inf-eth0/
     cp inf-eth0.service /etc/systemd/system/
     systemctl daemon-reload && systemctl enable --now inf-eth0
 
@@ -73,8 +73,9 @@ ISP). Its model is `rack.py`, which the server doesn't use yet;
     inf-eth0d.py rack connect crossover sw1:fa0/24 uplink:internet
     inf-eth0d.py rack show
 
-`rack catalogue` lists the models and cables; its tests are
-`python3 -m unittest test_rack`.
+`rack catalogue` lists the models and cables. What frames do on it is
+`net.py`'s (not used yet either). Their tests are `python3 -m unittest
+test_rack test_net`.
 
 `make deploy-inf-eth0` (at the top level) copies it to `DEPLOY_HOST` and
 restarts it. Its log is the service's: `journalctl -u inf-eth0`.

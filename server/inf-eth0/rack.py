@@ -193,6 +193,12 @@ CATALOGUE = {
             boot=50, prefix="r",
         ),
         Model(
+            "c2621", "Cisco 2621 Router", "router", 1,
+            [_fe("FastEthernet0/0", "mdi", shutdown=True), _fe("FastEthernet0/1", "mdi", shutdown=True)]
+            + _console() + [_inlet()],
+            boot=50, prefix="r",
+        ),
+        Model(
             "patch-24", "24-port Category 5 patch panel", "patch-panel", 1,
             _patch_panel(24), switch=False, passive=True, prefix="pp",
         ),
