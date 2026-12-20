@@ -9,7 +9,9 @@ a duplex mismatch loses frames, as one does: late collisions on the half
 duplex side, and what's sent into them.
 
 The behaviours here are the ones every kind of device needs: a Catalyst's
-learning bridge, IPv4 routing with ARP, ICMP's errors and NAT (IOS's:
+learning bridge, with 802.1Q's VLANs (what each port carries is the
+switch's to say: its access VLAN, or a trunk's native and tagged ones),
+IPv4 routing with ARP, on interfaces and 802.1Q subinterfaces, ICMP's errors and NAT (IOS's:
 inside and outside interfaces, overload onto an interface's address by a
 standard access list, static forwards of ports), and the uplink, whose
 port is the Internet: a tap device of the server's (or anything with
@@ -30,6 +32,7 @@ from nat64 import checksum, ones, pseudo4
 ETH_IP = 0x0800
 ETH_ARP = 0x0806
 ETH_IP6 = 0x86DD
+ETH_8021Q = 0x8100
 BROADCAST = b"\xff" * 6
 MTU = 1500
 TCP, UDP, ICMP = 6, 17, 1
@@ -77,6 +80,9 @@ class Net:
         # Links that aren't the rack's cables (tests' hosts): port: far port.
         self.extra = {}
         self.stats = {"frames": 0, "lost": 0}
+        # Goes up whenever what's up, linked or configured may have changed
+        # (what devices work out of all that can be kept until it does).
+        self.generation = 0
 
     def behaviour(self, id):
         return self.devices.get(id)
@@ -86,6 +92,7 @@ class Net:
 
     def refresh(self) -> None:
         """Takes in the rack as it is now: who's up, which links are."""
+        self.generation += 1
         now = self.clock()
         for id in list(self.states):
             if id not in self.rack.devices:
@@ -117,6 +124,7 @@ class Net:
                 b = self.devices.get(port[0])
                 if b is not None and b.up:
                     b.link(port[1], port in peer)
+        self.generation += 1
 
     def send(self, id: str, port: str, frame: bytes) -> None:
         """Puts `frame` on the wire at `id`'s `port`: it reaches whatever
@@ -173,14 +181,42 @@ class Device:
 # ------------------------------------------------------------ a switch
 
 
+def tag(frame: bytes, vlan: int) -> bytes:
+    """`frame` with an 802.1Q tag for `vlan` (priority 0)."""
+    return frame[:12] + struct.pack("!HH", ETH_8021Q, vlan & 0xFFF) + frame[12:]
+
+
+def untag(frame: bytes):
+    """(the VLAN `frame`'s tagged with or None, the frame untagged), or
+    None if it's too short to be one."""
+    if len(frame) < 14:
+        return None
+    if frame[12:14] != b"\x81\x00":
+        return None, frame
+    if len(frame) < 18:
+        return None
+    return struct.unpack("!H", frame[14:16])[0] & 0xFFF, frame[:12] + frame[16:]
+
+
 class Bridge(Device):
-    """A learning bridge across `ports` (802.1D, without spanning tree):
-    what it's learnt goes where it was learnt, the rest everywhere else."""
+    """A learning bridge across `ports` (802.1D), a table for each VLAN:
+    what it's learnt goes where it was learnt, the rest everywhere else in
+    the VLAN. What a port carries is `carries(port)`'s (by default VLAN 1,
+    untagged), and whether it forwards a VLAN `forwards(port, vlan)`'s
+    (a spanning tree's: by default, all of them)."""
 
     def __init__(self, net, id, ports):
         super().__init__(net, id)
         self.ports = list(ports)
-        self.macs = {}  # mac: (port, last seen)
+        self.macs = {}  # (vlan, mac): (port, last seen)
+
+    def carries(self, port: str):
+        """(the VLAN it carries untagged or None, those it takes tagged: a
+        trunk's, its native one among them), or None: it carries nothing."""
+        return 1, ()
+
+    def forwards(self, port: str, vlan: int) -> bool:
+        return True
 
     def stop(self) -> None:
         super().stop()
@@ -188,24 +224,51 @@ class Bridge(Device):
 
     def link(self, port, up) -> None:
         if not up:
-            self.macs = {m: e for m, e in self.macs.items() if e[0] != port}
+            self.macs = {k: e for k, e in self.macs.items() if e[0] != port}
+
+    def vlan_in(self, port: str, vid):
+        """The VLAN a frame that came in on `port` (tagged `vid`, or None)
+        is on, or None: it's dropped."""
+        c = self.carries(port)
+        if c is None:
+            return None
+        native, tagged = c
+        if vid is None:
+            return native
+        return vid if vid in tagged else None
+
+    def put(self, port: str, vlan: int, frame: bytes) -> None:
+        """`frame` (untagged) out of `port`, tagged as the port has it."""
+        c = self.carries(port)
+        if c is None or not self.forwards(port, vlan):
+            return
+        if vlan == c[0]:
+            self.send(port, frame)
+        elif vlan in c[1]:
+            self.send(port, tag(frame, vlan))
 
     def receive(self, port, frame) -> None:
-        if len(frame) < 14 or port not in self.ports:
+        u = untag(frame)
+        if u is None or port not in self.ports:
+            return
+        vid, frame = u
+        vlan = self.vlan_in(port, vid)
+        if vlan is None or not self.forwards(port, vlan):
             return
         now = self.now
         src, dst = frame[6:12], frame[0:6]
         if not src[0] & 1:
-            if src in self.macs or len(self.macs) < MACS_MAX:
-                self.macs[src] = (port, now)
-        e = self.macs.get(dst)
+            key = (vlan, src)
+            if key in self.macs or len(self.macs) < MACS_MAX:
+                self.macs[key] = (port, now)
+        e = self.macs.get((vlan, dst))
         if e is not None and now - e[1] < MAC_AGING:
             if e[0] != port:
-                self.send(e[0], frame)
+                self.put(e[0], vlan, frame)
             return
         for p in self.ports:
             if p != port and self.linked(p):
-                self.send(p, frame)
+                self.put(p, vlan, frame)
 
 
 # ------------------------------------------------------------ packets
@@ -471,9 +534,13 @@ class Interface:
     """A router's interface: on a port of its device (Ethernet: frames go
     out of it), or something of its own (`output`, given IP packets)."""
 
-    def __init__(self, name, port=None, mac=None, output=None):
+    def __init__(self, name, port=None, mac=None, output=None, vlan=None, native=False):
         self.name = name
         self.port = port
+        # An 802.1Q subinterface's VLAN (None: the port's own, untagged),
+        # and whether it's the native one (its frames go untagged).
+        self.vlan = vlan
+        self.native = native
         self.mac = mac
         self.output = output
         self.ip = None  # IPv4Interface, or None
@@ -554,17 +621,37 @@ class Router(Device):
                 return i
         return None
 
-    def interface_of(self, port: str):
+    def interface_of(self, port: str, vid=None):
+        """The interface on `port` that a frame tagged `vid` (None:
+        untagged) is for: a subinterface of that VLAN's, or the port's own
+        (untagged frames: a native subinterface first), or None."""
+        own = None
         for i in self.interfaces.values():
-            if i.port == port:
+            if i.port != port:
+                continue
+            if vid is None:
+                if i.native:
+                    return i
+                if i.vlan is None:
+                    own = i
+            elif i.vlan == vid:
                 return i
-        return None
+        return own
 
     # ---- frames in
 
     def receive(self, port, frame) -> None:
-        i = self.interface_of(port)
-        if i is None or not self.iface_up(i) or len(frame) < 14:
+        u = untag(frame)
+        if u is None:
+            return
+        vid, frame = u
+        i = self.interface_of(port, vid)
+        if i is not None:
+            self.receive_on(i, frame)
+
+    def receive_on(self, i, frame) -> None:
+        """An untagged `frame` that came in on interface `i`."""
+        if not self.iface_up(i):
             return
         if frame[0:6] not in (i.mac, BROADCAST):
             return
@@ -604,7 +691,8 @@ class Router(Device):
     def frame(self, i, dst_mac: bytes, kind: int, payload: bytes) -> None:
         i.counters["out_packets"] += 1
         i.counters["out_bytes"] += len(payload) + 14
-        self.send(i.port, dst_mac + i.mac + struct.pack("!H", kind) + payload)
+        f = dst_mac + i.mac + struct.pack("!H", kind) + payload
+        self.send(i.port, tag(f, i.vlan) if i.vlan is not None and not i.native else f)
 
     # ---- IPv4
 

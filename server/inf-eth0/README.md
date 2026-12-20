@@ -63,6 +63,10 @@ the rack from its configuration (`migrate.py`; the old one is kept as
     r1    2621: NAT of 10.64.0.0/16 out of the uplink (10.64.255.2), the
           old configuration's forwards and NAT64 prefix
 
+Switches have VLANs, access and trunk ports (802.1Q, with DTP), and a
+spanning tree for each VLAN; routers route between VLANs on 802.1Q
+subinterfaces (`manual.html`, The switch and VLANs).
+
 Their network is 10.64.1.0/24 (r1 .1, as1 .2, sw1 .3), the uplink's
 10.64.255.0/24 and fd64:ffff::/64, where the server is .1 and ::1. Who had
 privilege 15 has it on every device, and in inf-eth0's own configuration.
@@ -126,4 +130,4 @@ over IPv6, either); callers don't reach each other (as1 doesn't hairpin).
 `isp.py` what the devices do with them: calls, DHCP, routing, NAT, NAT64
 (`nat64.py`), Telnet to their consoles (on `tcp.py`); `modem.py` is how
 modems train and the pace calls go at. The tests are `python3 -m unittest
-test_rack test_net test_devices test_isp test_modem`.
+test_rack test_net test_devices test_isp test_modem test_vlan`.

@@ -135,8 +135,8 @@ class Bridging(unittest.TestCase):
     def test_learns_and_forwards(self):
         r, n, loop, clock, sw, rt, host, wire = isp()
         self.assertEqual(host.gw_mac, net.device_mac("r1", 0))
-        self.assertEqual(sw.macs[host.mac][0], "FastEthernet0/2")
-        self.assertEqual(sw.macs[host.gw_mac][0], "FastEthernet0/1")
+        self.assertEqual(sw.macs[(1, host.mac)][0], "FastEthernet0/2")
+        self.assertEqual(sw.macs[(1, host.gw_mac)][0], "FastEthernet0/1")
 
     def test_power_loss_forgets(self):
         r, n, loop, clock, sw, rt, host, wire = isp()

@@ -28,8 +28,12 @@ A router (2600) routes, NATs (overload onto its outside interface, static
 forwards) and translates IPv6 to its inside hosts (NAT64, nat64.py's
 translator, the router's inside hosts standing in for its callers), with
 as much of IPv6 as that needs: its addresses, and neighbour discovery on
-its interfaces. A Catalyst bridges its ports, and has an address of its
-own on Vlan1. Every device that has an address answers ICMP echo there,
+its interfaces, and its subinterfaces' VLANs. A Catalyst bridges each of
+its VLANs across the ports that carry it (access ports, and trunks, which
+dynamic ports become where DTP agrees with the switch at the other end),
+with a spanning tree for each, worked out from the rack as 802.1D's would
+settle (no timers: a port forwards or blocks as soon as its link is up),
+and has an address of its own on a VLAN interface. Every device that has an address answers ICMP echo there,
 and Telnet to its console (tcp.py).
 
 A call, as the daemon gives it (`place`): who it's from (`peer`), the
@@ -272,7 +276,11 @@ class Managed:
         return d["since"] + self.isp.rack.model(self.id).boot
 
     def mac_of(self, name: str):
-        names = list(self.config.interfaces)
+        cfg = self.config
+        i = cfg.interfaces.get(name)
+        if i is not None and i.parent is not None:
+            name = i.parent
+        names = list(cfg.interfaces)
         return net.device_mac(self.id, names.index(name)) if name in names else None
 
     def link_at(self, port: str):
@@ -356,13 +364,21 @@ class Routed(Managed, Telnet, net.Router):
 
     def apply(self) -> None:
         cfg = self.config
-        for idx, (name, ci) in enumerate(cfg.interfaces.items()):
+        for name in list(self.interfaces):
+            if name not in cfg.interfaces:
+                del self.interfaces[name]
+        for name, ci in cfg.interfaces.items():
             if ci.kind == "dchannel":
                 continue
             ni = self.interfaces.get(name)
             if ni is None:
-                ni = self.add_interface(net.Interface(name, ci.port, net.device_mac(self.id, idx), self.output_for(ci)))
+                ni = self.add_interface(net.Interface(name, ci.port, self.mac_of(name), self.output_for(ci)))
             ni.ip, ni.ipv6, ni.shutdown, ni.nat = ci.ip, ci.ipv6, ci.shutdown, ci.nat
+            if ci.kind == "sub":
+                parent = cfg.interfaces[ci.parent]
+                # A subinterface without its VLAN takes nothing.
+                ni.shutdown = ci.shutdown or parent.shutdown or ci.dot1q is None
+                ni.vlan, ni.native = ci.dot1q, ci.dot1q_native
         self.routes = [(n, hop, None) for n, hop in cfg.routes]
         self.push_ports()
 
@@ -374,6 +390,8 @@ class Routed(Managed, Telnet, net.Router):
     def interface_up(self, name: str) -> bool:
         ci = self.config.interfaces.get(name)
         if ci is None or ci.shutdown or not self.up:
+            return False
+        if ci.kind == "sub" and self.config.interfaces[ci.parent].shutdown:
             return False
         return ci.port is None or self.linked(ci.port)
 
@@ -489,13 +507,12 @@ class Router(Routed):
     def iface6_up(self, i) -> bool:
         return self.up and not i.shutdown and i.ipv6 is not None and (i.port is None or self.linked(i.port))
 
-    def receive(self, port, frame) -> None:
+    def receive_on(self, i, frame) -> None:
         if len(frame) >= 54 and frame[12:14] == b"\x86\xdd":
-            i = self.interface_of(port)
-            if i is not None and self.iface6_up(i) and (frame[0:6] == i.mac or frame[0:2] == b"\x33\x33"):
+            if self.iface6_up(i) and (frame[0:6] == i.mac or frame[0:2] == b"\x33\x33"):
                 self.receive_ip6(i, frame)
             return
-        super().receive(port, frame)
+        super().receive_on(i, frame)
 
     def receive_ip6(self, i, frame) -> None:
         p = frame[14:]
@@ -1069,39 +1086,67 @@ class AccessServer(Routed):
 
 
 class Svi(Telnet, net.Router):
-    """A Catalyst's own address, on Vlan1: a host on its bridge."""
+    """A Catalyst's own addresses, on its VLAN interfaces: a host on each
+    of those VLANs (its port, inside the switch, is the interface's
+    name)."""
 
-    def __init__(self, switch, index: int):
+    def __init__(self, switch, mac: bytes):
         net.Router.__init__(self, switch.net, switch.id)
         self.switch = switch
-        self.vlan = self.add_interface(net.Interface("Vlan1", "Vlan1", net.device_mac(switch.id, index)))
+        self.mac = mac
         self.init_telnet()
 
     @property
     def console(self):
         return self.switch.console
 
+    def sync(self, cfg) -> None:
+        names = [n for n, i in cfg.interfaces.items() if i.kind == "vlan"]
+        for n in list(self.interfaces):
+            if n not in names:
+                del self.interfaces[n]
+        for n in names:
+            ci = cfg.interfaces[n]
+            ni = self.interfaces.get(n) or self.add_interface(net.Interface(n, n, self.mac))
+            ni.ip, ni.shutdown = ci.ip, ci.shutdown
+
     def linked(self, port: str) -> bool:
-        return port == "Vlan1"
+        return self.switch.svi_up(port)
 
     def send(self, port: str, frame: bytes) -> None:
         if self.up and self.switch.up:
-            self.net.loop.call_soon(self.switch.receive_if_up, "Vlan1", frame)
+            self.net.loop.call_soon(self.switch.receive_if_up, port, frame)
+
+
+def svi_vlan(port: str):
+    """The VLAN a VLAN interface's port is (Vlan10: 10), or None."""
+    return int(port[4:]) if port.startswith("Vlan") and port[4:].isdigit() else None
 
 
 class Switch(Managed, net.Bridge):
-    """A Catalyst 2950: a learning bridge across its ports and Vlan1."""
+    """A Catalyst 2950: a learning bridge for each of its VLANs, across the
+    ports that carry it and its VLAN interface's."""
 
     def __init__(self, isp, id):
-        ports = [p.name for p in isp.rack.model(id).ports if p.family == "ethernet"]
-        net.Bridge.__init__(self, isp.net, id, ports + ["Vlan1"])
+        self.physical = [p.name for p in isp.rack.model(id).ports if p.family == "ethernet"]
+        net.Bridge.__init__(self, isp.net, id, self.physical)
         self.isp = isp
-        self.svi = Svi(self, len(ports))
+        self.base_mac = net.device_mac(id, len(self.physical))
+        self.svi = Svi(self, self.base_mac)
+
+    @property
+    def ports(self):
+        if self.console is None:
+            return self.physical
+        return self.physical + [n for n, i in self.config.interfaces.items() if i.kind == "vlan"]
+
+    @ports.setter
+    def ports(self, value):
+        pass
 
     def apply(self) -> None:
         cfg = self.config
-        ci = cfg.interfaces["Vlan1"]
-        self.svi.vlan.ip, self.svi.vlan.shutdown = ci.ip, ci.shutdown
+        self.svi.sync(cfg)
         self.svi.routes = [(ANY, cfg.gateway, None)] if cfg.gateway is not None else []
         self.push_ports()
 
@@ -1115,15 +1160,75 @@ class Switch(Managed, net.Bridge):
         self.svi.tcp.clear()
         self.halt()
 
+    # ---- what its ports carry
+
+    def trunking(self, port: str) -> bool:
+        """Whether `port` is a trunk: configured as one, or a dynamic port
+        that DTP makes one with the switch at the other end."""
+        ci = self.config.interfaces.get(port)
+        if ci is None or ci.kind != "ethernet" or ci.mode == "access":
+            return False
+        if ci.mode == "trunk":
+            return True
+        far = self.net.peer.get((self.id, port))
+        if far is None:
+            return False
+        fb = self.net.behaviour(far[0][0])
+        if not isinstance(fb, Switch) or not fb.up:
+            return False
+        fc = fb.config.interfaces.get(far[0][1])
+        if fc is None or fc.shutdown or fc.nonegotiate or fc.mode == "access":
+            return False
+        if ci.mode == "dynamic desirable":
+            return True
+        return fc.mode in ("trunk", "dynamic desirable")
+
+    def trunk_vlans(self, port: str) -> list:
+        """The VLANs a trunk carries: those it allows that the switch has."""
+        ci = self.config.interfaces[port]
+        return [v for v in self.config.vlan_names() if ci.allowed is None or v in ci.allowed]
+
+    def carries(self, port: str):
+        cfg = self.config
+        v = svi_vlan(port)
+        if v is not None:
+            return (v, ()) if port in cfg.interfaces and cfg.has_vlan(v) else None
+        ci = cfg.interfaces.get(port)
+        if ci is None or ci.shutdown:
+            return None
+        if self.trunking(port):
+            vlans = self.trunk_vlans(port)
+            return (ci.native_vlan if ci.native_vlan in vlans else None), frozenset(vlans)
+        return (ci.access_vlan, ()) if cfg.has_vlan(ci.access_vlan) else None
+
+    def carries_vlan(self, port: str, vlan: int) -> bool:
+        c = self.carries(port)
+        return c is not None and (vlan == c[0] or vlan in c[1])
+
+    def forwards(self, port: str, vlan: int) -> bool:
+        if svi_vlan(port) is not None:
+            return True
+        return (self.id, port, vlan) not in self.isp.spanning_tree().blocked
+
+    def svi_up(self, port: str) -> bool:
+        """A VLAN interface's line protocol: its VLAN is there, and a port
+        that's up forwards it."""
+        v = svi_vlan(port)
+        ci = self.config.interfaces.get(port)
+        if not self.up or v is None or ci is None or ci.shutdown or not self.config.has_vlan(v):
+            return False
+        return any(self.linked(p) and self.carries_vlan(p, v) and self.forwards(p, v) for p in self.physical)
+
     def linked(self, port: str) -> bool:
-        if port == "Vlan1":
-            return not self.svi.vlan.shutdown
+        if svi_vlan(port) is not None:
+            ci = self.config.interfaces.get(port)
+            return ci is not None and not ci.shutdown
         return net.Bridge.linked(self, port)
 
     def send(self, port: str, frame: bytes) -> None:
-        if port == "Vlan1":
+        if svi_vlan(port) is not None:
             if self.up:
-                self.net.loop.call_soon(self.svi.receive_if_up, "Vlan1", frame)
+                self.net.loop.call_soon(self.svi.receive_if_up, port, frame)
             return
         net.Bridge.send(self, port, frame)
 
@@ -1131,22 +1236,129 @@ class Switch(Managed, net.Bridge):
         ci = self.config.interfaces.get(name)
         if ci is None or ci.shutdown or not self.up:
             return False
+        if ci.kind == "vlan":
+            return self.svi_up(name)
         return ci.port is None or self.linked(ci.port)
+
+    # ---- what its console shows
 
     def mac_rows(self) -> list:
         now = self.now
         return sorted(
-            (mac, port) for mac, (port, t) in self.macs.items() if port != "Vlan1" and now - t < net.MAC_AGING
+            (vlan, mac, port) for (vlan, mac), (port, t) in self.macs.items()
+            if svi_vlan(port) is None and now - t < net.MAC_AGING
         )
+
+    def spanning_tree(self) -> dict:
+        return self.isp.spanning_tree().trees.get(self.id, {})
 
     def arp_rows(self) -> list:
         return Routed.arp_rows(self.svi)
 
     def counters(self, name: str):
-        return self.svi.vlan.counters if name == "Vlan1" else None
+        i = self.svi.interfaces.get(name)
+        return i.counters if i is not None else None
 
     def tick(self, now: float) -> None:
         self.svi.tcp.tick(now)
+
+
+class SpanningTree:
+    """802.1D's outcome, for each VLAN, across the rack's switches: the
+    root (the lowest bridge ID: priority plus the VLAN, then the MAC), each
+    switch's root port (the cheapest path to it: 19 a port at 100 Mb/s,
+    100 at 10), the designated port of each link between switches (the
+    cheaper side's, then the lower bridge ID's and port's), and the other
+    ports between switches blocked. `blocked` has (switch, port, vlan);
+    `trees` what each switch's console shows: {switch: {vlan: ...}}."""
+
+    def __init__(self, switches: dict, net_):
+        self.blocked = set()
+        self.trees = {}
+        vlans = set()
+        for b in switches.values():
+            vlans |= set(b.config.vlan_names())
+        for v in sorted(vlans):
+            self.vlan(v, {id: b for id, b in switches.items() if b.config.has_vlan(v)}, net_)
+
+    @staticmethod
+    def port_id(b, port: str) -> int:
+        return b.physical.index(port) + 1
+
+    def vlan(self, v: int, members: dict, net_) -> None:
+        bid = {id: (b.config.stp_priority.get(v, devices.STP_PRIORITY) + v, b.base_mac) for id, b in members.items()}
+        edges = {}  # (switch, port): (far switch, far port, cost)
+        ports = {id: [] for id in members}  # the ports that carry v and are up
+        for id, b in members.items():
+            for p in b.physical:
+                if not b.linked(p) or not b.carries_vlan(p, v):
+                    continue
+                link = b.link_at(p)
+                cost = 100 if link is not None and link.speed == 10 else 19
+                ports[id].append((p, cost))
+                far = net_.peer.get((id, p))
+                if far is None:
+                    continue
+                fid, fport = far[0]
+                fb = members.get(fid)
+                if fb is not None and fb.linked(fport) and fb.carries_vlan(fport, v):
+                    edges[(id, p)] = (fid, fport, cost)
+        if not members:
+            return
+        root = min(members, key=lambda id: bid[id])
+        # Dijkstra's, on (cost, the bridge ID it came from) as 802.1D compares.
+        dist = {root: 0}
+        todo = [root]
+        while todo:
+            todo.sort(key=lambda id: (dist[id], bid[id]))
+            a = todo.pop(0)
+            for (id, p), (fid, fport, cost) in edges.items():
+                if fid != a:
+                    continue
+                d = dist[a] + cost
+                if id not in dist or d < dist[id]:
+                    dist[id] = d
+                    todo.append(id)
+        root_port = {}
+        for id in members:
+            if id == root or id not in dist:
+                continue
+            best = None
+            for p, cost in ports[id]:
+                e = edges.get((id, p))
+                if e is None or e[0] not in dist:
+                    continue
+                fid, fport, _ = e
+                key = (dist[fid] + cost, bid[fid], self.port_id(members[fid], fport), self.port_id(members[id], p))
+                if best is None or key < best[0]:
+                    best = (key, p)
+            if best is not None:
+                root_port[id] = best[1]
+        for id, b in members.items():
+            rows = []
+            for p, cost in ports[id]:
+                e = edges.get((id, p))
+                if root_port.get(id) == p:
+                    role = "Root"
+                elif e is None:
+                    role = "Desg"
+                else:
+                    fid, fport, _ = e
+                    mine = (dist.get(id, 1 << 30), bid[id], self.port_id(b, p))
+                    theirs = (dist.get(fid, 1 << 30), bid[fid], self.port_id(members[fid], fport))
+                    role = "Desg" if mine < theirs else "Altn"
+                if role == "Altn":
+                    self.blocked.add((id, p, v))
+                rows.append((p, role, cost, self.port_id(b, p)))
+            rp = root_port.get(id)
+            self.trees.setdefault(id, {})[v] = {
+                "root": bid[root if id in dist else id],
+                "bridge": bid[id],
+                "cost": dist.get(id, 0),
+                "root_port": rp and devices.short_name(rp),
+                "root_port_id": self.port_id(b, rp) if rp else 0,
+                "ports": rows,
+            }
 
 
 KINDS = {"access-server": AccessServer, "router": Router, "switch": Switch}
@@ -1268,6 +1480,7 @@ class Isp:
         self.rack_path = os.path.join(directory, "rack.json")
         self.rack = rackmod.Rack.load(self.rack_path)
         self.net = net.Net(self.rack, loop, clock)
+        self.stp_generation, self.stp = None, None
         self.usage = usage if usage is not None else Usage(os.path.join(directory, "usage.json"))
         self.checker = checker
         self.checks = 0
@@ -1372,6 +1585,16 @@ class Isp:
             self.usage.save(names or None)
         except OSError as e:
             log.warning("%s: %s", self.usage.path, e)
+
+    def spanning_tree(self) -> SpanningTree:
+        """The switches' spanning trees, as the rack is now."""
+        if self.stp_generation != self.net.generation:
+            self.stp_generation = self.net.generation
+            self.stp = SpanningTree({
+                id: b for id, b in self.net.devices.items()
+                if isinstance(b, Switch) and b.up and b.console is not None
+            }, self.net)
+        return self.stp
 
     def place(self, call):
         return self.telco.place(call)

@@ -30,6 +30,7 @@
 <LI><A HREF="#callers">Who's online, and hanging people up</A>
 <LI><A HREF="#service">Settings for everybody</A>
 <LI><A HREF="#ports">Addresses, ports and IPv6</A>
+<LI><A HREF="#vlans">The switch and VLANs</A>
 <LI><A HREF="#watch">Keeping an eye on things</A>
 <LI><A HREF="#trouble">When things go wrong</A>
 <LI><A HREF="#cheat">Cheat sheet</A>
@@ -474,7 +475,56 @@ ones that called them first.</P>
 <HR>
 
 <!-- ============================================================ -->
-<H2><A NAME="watch">10. Keeping an eye on things</A></H2>
+<H2><A NAME="vlans">10. The switch and VLANs</A></H2>
+
+<P>sw1 is a Catalyst 2950. Each of its ports is in a VLAN, and what's on one VLAN doesn't see
+the others: a VLAN is a switch (or a few, joined by trunks) of its own. At first every port
+is in VLAN 1. The VLANs are kept in its configuration (<TT>vtp mode transparent</TT>):</P>
+<PRE>
+sw1(config)#<B>vlan 10</B>
+sw1(config-vlan)#<B>name SALES</B>
+sw1(config-vlan)#<B>exit</B>
+sw1(config)#<B>interface fa0/5</B>
+sw1(config-if)#<B>switchport mode access</B>
+sw1(config-if)#<B>switchport access vlan 10</B>
+</PRE>
+<P>A <I>trunk</I> carries many VLANs over one cable, each frame tagged with its VLAN (802.1Q),
+but for the native VLAN's (VLAN 1 unless <TT>switchport trunk native vlan</TT> says
+otherwise), which go untagged:</P>
+<PRE>
+sw1(config-if)#<B>switchport mode trunk</B>
+sw1(config-if)#<B>switchport trunk allowed vlan 1,10,20</B>     <I>(or add 30, remove 20, all)</I>
+</PRE>
+<P>A port that's neither (<TT>dynamic auto</TT>, as they come, or <TT>dynamic desirable</TT>)
+becomes a trunk only if the switch at the other end of its cable asks for one (DTP): desirable
+asks, auto only agrees. Two auto ports stay access ports. <TT>switchport nonegotiate</TT> stops
+a trunk or access port from speaking DTP at all.</P>
+<P>Where switches are cabled to each other more than once, spanning tree keeps one path in
+each VLAN and blocks the rest, so frames don't go round for ever. The switch with the lowest
+priority is the root (<TT>spanning-tree vlan 10 priority 4096</TT> makes it this one).</P>
+<P>A router routes between VLANs on one cable with a subinterface for each, tagged with its
+VLAN:</P>
+<PRE>
+r1(config)#<B>interface fa0/0.10</B>
+r1(config-subif)#<B>encapsulation dot1Q 10</B>
+r1(config-subif)#<B>ip address 10.10.0.1 255.255.255.0</B>
+</PRE>
+<P>The switch's own address is on a VLAN interface (Vlan1 at first); a 2950 has one of them up
+at a time, so <TT>no shutdown</TT> on another shuts the one that was.</P>
+<TABLE BORDER=1 CELLPADDING=5 CELLSPACING=0>
+<TR BGCOLOR="#C0C0C0"><TH>Command (sw1)</TH><TH>Shows</TH></TR>
+<TR><TD><TT>show vlan brief</TT></TD><TD>The VLANs, and which ports are in each</TD></TR>
+<TR><TD><TT>show interfaces status</TT></TD><TD>Each port: connected or not, its VLAN (or <I>trunk</I>), speed and duplex</TD></TR>
+<TR><TD><TT>show interfaces trunk</TT></TD><TD>The trunks, and the VLANs each carries</TD></TR>
+<TR><TD><TT>show spanning-tree</TT></TD><TD>Each VLAN's root, and which ports forward or block</TD></TR>
+<TR><TD><TT>show mac address-table</TT></TD><TD>Which computer is behind which port, in which VLAN</TD></TR>
+</TABLE>
+
+<P ALIGN=RIGHT><FONT SIZE=2><A HREF="#contents">Back to Contents</A></FONT></P>
+<HR>
+
+<!-- ============================================================ -->
+<H2><A NAME="watch">11. Keeping an eye on things</A></H2>
 
 <TABLE BORDER=1 CELLPADDING=5 CELLSPACING=0>
 <TR BGCOLOR="#C0C0C0"><TH>Command</TH><TH>Shows</TH></TR>
@@ -500,7 +550,7 @@ Dec 19 16:02:44.091: %QUOTA-4-EXCEEDED: alice (10.64.0.2) hung up: quota used up
 <HR>
 
 <!-- ============================================================ -->
-<H2><A NAME="trouble">11. When things go wrong</A></H2>
+<H2><A NAME="trouble">12. When things go wrong</A></H2>
 
 <DL>
 <DT><B>I forgot the password / locked myself out</B>
@@ -553,7 +603,7 @@ user doesn't have <TT>ipv6 inbound</TT>, or isn't dialed in.
 <HR>
 
 <!-- ============================================================ -->
-<H2><A NAME="cheat">12. Cheat sheet</A></H2>
+<H2><A NAME="cheat">13. Cheat sheet</A></H2>
 
 <TABLE BORDER=1 CELLPADDING=4 CELLSPACING=0 WIDTH="100%">
 <TR BGCOLOR="#000080"><TH><FONT COLOR="#FFFFFF">I want to...</FONT></TH><TH><FONT COLOR="#FFFFFF">Type</FONT></TH></TR>

@@ -211,11 +211,43 @@ class Switch(unittest.TestCase):
         self.assertEqual(self.cfg.port_settings()["FastEthernet0/5"]["duplex"], "half")
         round_trip(self, self.cfg, devices.config_for("c2950-24", "x"))
 
+    def test_vlans_round_trip(self):
+        out = run(self.con, "conf t", "vlan 10", " name SALES", " exit", "vlan 3000", "exit",
+                  "spanning-tree vlan 10 priority 8192", "spanning-tree vlan 20 priority 100",
+                  "interface fa0/1", " switchport mode trunk", " switchport trunk native vlan 10",
+                  " switchport trunk allowed vlan 1,10,1002-1005", " switchport nonegotiate",
+                  "interface fa0/2", " switchport access vlan 3000", " switchport mode access",
+                  "interface fa0/3", " switchport mode dynamic desirable", " switchport nonegotiate",
+                  "interface vlan 10", " ip address 10.10.0.2 255.255.255.0", "end")
+        self.assertEqual([l for l in out if l.startswith(("%", "Command"))], [
+            "% Bridge Priority must be in increments of 4096.", "% Allowed values are:",
+            "Command rejected: Conflict between 'nonegotiate' and 'dynamic' status on this interface: Fa0/3",
+        ])
+        text = "\n".join(self.cfg.render())
+        self.assertIn("interface FastEthernet0/1\n switchport trunk native vlan 10\n switchport trunk allowed vlan 1,10,1002-1005\n"
+                      " switchport mode trunk\n switchport nonegotiate", text)
+        self.assertIn("interface Vlan10\n ip address 10.10.0.2 255.255.255.0\n shutdown", text)
+        round_trip(self, self.cfg, devices.config_for("c2950-24", "x"))
+
     def test_no_routing(self):
         out = run(self.con, "conf t", "interface fa0/1", " ip address 10.0.0.1 255.255.255.0")
-        self.assertIn("% A switch port has no address: give Vlan1 one.", out)
+        self.assertIn("% A switch port has no address: give a VLAN interface one.", out)
         out = run(self.con, "conf t", "ip route 0.0.0.0 0.0.0.0 10.64.1.1")
         self.assertTrue(any("Invalid input" in l for l in out))
+
+
+class Subinterfaces(unittest.TestCase):
+    def test_round_trip(self):
+        cfg = devices.config_for("c2621", "r1")
+        con = console(cfg, "r1")
+        out = run(con, "conf t", "interface fa0/0.10", " encapsulation dot1Q 10", " ip address 10.10.0.1 255.255.255.0",
+                  "interface fa0/0.1", " encapsulation dot1Q 1 native", "interface fa0/1.5", " encapsulation dot1Q 5",
+                  " ip nat inside", "interface fa0/0.99", "exit", "no interface fa0/0.99", "end")
+        self.assertFalse([l for l in out if l.startswith("%")], out)
+        self.assertEqual([n for n in cfg.interfaces], ["FastEthernet0/0", "FastEthernet0/0.10", "FastEthernet0/0.1",
+                                                     "FastEthernet0/1", "FastEthernet0/1.5"])
+        self.assertNotIn("FastEthernet0/0.10", cfg.port_settings())
+        round_trip(self, cfg, devices.config_for("c2621", "x"))
 
 
 class Telco(unittest.TestCase):

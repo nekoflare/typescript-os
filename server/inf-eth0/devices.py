@@ -17,7 +17,13 @@ on what the device is:
   their own;
 - a router (2600) has NAT (access lists, overload onto an interface,
   static forwards) and NAT64 (`nat64 prefix stateful`);
-- a Catalyst has its ports, Vlan1 (its own address) and a default gateway;
+- a Catalyst has its VLANs (in its configuration, as VTP's transparent
+  mode keeps them), its ports (access or trunk ports, or dynamic ones that
+  DTP makes trunks of where the switch at the other end wants one), its
+  spanning tree's priorities, its VLAN interfaces (one of them up at a
+  time, as a 2950 has it: its own address) and a default gateway; a
+  router's and an access server's Ethernet interfaces have 802.1Q
+  subinterfaces (FastEthernet0/0.10, `encapsulation dot1Q 10`);
 - inf-eth0 has the accounts that build the rack, and the IPv6 prefix it
   routes into the uplink.
 
@@ -57,6 +63,12 @@ TELCO_SWITCH = "primary-5ess"
 SWITCH_TYPES = ("primary-4ess", "primary-5ess", "primary-dms100", "primary-ni", "primary-net5")
 # B channels a PRI on a T1 has (the 24th timeslot is its D-channel).
 B_CHANNELS = 23
+# A Catalyst's VLANs: those that are always there, how many it has room
+# for, and its spanning tree's default priority.
+DEFAULT_VLANS = {1: "default", 1002: "fddi-default", 1003: "token-ring-default", 1004: "fddinet-default", 1005: "trnet-default"}
+VLANS_MAX = 250
+STP_PRIORITY = 32768
+SWITCHPORT_MODES = ("access", "trunk", "dynamic auto", "dynamic desirable")
 
 
 # ------------------------------------------------------------ configurations
@@ -116,6 +128,46 @@ class Interface:
         self.nat = None
         # A D-channel's: whether its calls are modem calls.
         self.modem = False
+        # A switch port's: its mode, access VLAN, a trunk's native VLAN and
+        # those it allows (None: all), and whether it speaks DTP.
+        self.mode = "dynamic auto"
+        self.access_vlan = 1
+        self.native_vlan = 1
+        self.allowed = None
+        self.nonegotiate = False
+        # A subinterface's: the interface it's of, and its 802.1Q VLAN.
+        self.parent = None
+        self.dot1q = None
+        self.dot1q_native = False
+
+
+def vlan_ranges(vlans) -> str:
+    """1,10,20-30: IOS's way of writing a set of VLANs."""
+    out, run = [], []
+    for v in sorted(vlans):
+        if run and v == run[-1] + 1:
+            run.append(v)
+            continue
+        if run:
+            out.append(str(run[0]) if len(run) == 1 else "%d-%d" % (run[0], run[-1]))
+        run = [v]
+    if run:
+        out.append(str(run[0]) if len(run) == 1 else "%d-%d" % (run[0], run[-1]))
+    return ",".join(out)
+
+
+def parse_vlans(text: str):
+    """The VLANs `text` lists (1,10,20-30), or None if it doesn't."""
+    vlans = set()
+    for part in text.split(","):
+        m = re.fullmatch(r"(\d+)(?:-(\d+))?", part.strip())
+        if not m:
+            return None
+        a, b = int(m.group(1)), int(m.group(2) or m.group(1))
+        if not 1 <= a <= b <= 4094:
+            return None
+        vlans.update(range(a, b + 1))
+    return vlans
 
 
 def short_name(name: str) -> str:
@@ -178,8 +230,25 @@ class DeviceConfig:
         """What the rack's ports are configured as: {port: {speed, duplex, shutdown}}."""
         return {
             i.port: {"speed": i.speed, "duplex": i.duplex, "shutdown": i.shutdown}
-            for i in self.interfaces.values() if i.port is not None
+            for i in self.interfaces.values() if i.port is not None and i.kind == "ethernet"
         }
+
+    def create_interface(self, text: str):
+        """The interface `text` names, made (a subinterface, a VLAN
+        interface), or None if it isn't one that can be; or a str: why."""
+        return create_subinterface(self, text) if self.routed else None
+
+    def insert(self, i: Interface, after: str = None) -> None:
+        """Puts `i` among the interfaces: after `after` and those of its
+        that follow it, or last."""
+        items = list(self.interfaces.items())
+        at = len(items)
+        if after is not None:
+            for n, (name, x) in enumerate(items):
+                if name == after or x.parent == after:
+                    at = n + 1
+        items.insert(at, (i.name, i))
+        self.interfaces = collections.OrderedDict(items)
 
     # ---- writing it out
 
@@ -226,6 +295,8 @@ class DeviceConfig:
         c = ["interface %s" % i.name]
         if i.description:
             c.append(" description %s" % i.description)
+        if i.kind == "sub" and i.dot1q is not None:
+            c.append(" encapsulation dot1Q %d%s" % (i.dot1q, " native" if i.dot1q_native else ""))
         if self.routed or i.kind == "vlan":
             if i.ip is not None:
                 c.append(" ip address %s %s" % (i.ip.ip, i.ip.netmask))
@@ -247,6 +318,22 @@ class DeviceConfig:
 
     def render_interface_more(self, i: Interface) -> list:
         return []
+
+
+def create_subinterface(cfg, text: str):
+    """A routed device's subinterface, FastEthernet0/0.10: of an Ethernet
+    interface of its."""
+    key = text.replace(" ", "")
+    if "." not in key:
+        return None
+    base, _, n = key.rpartition(".")
+    parent = cfg.interface(base)
+    if parent is None or parent.kind != "ethernet" or not n.isdigit() or not 0 < int(n) < 2**32:
+        return None
+    i = Interface("%s.%d" % (parent.name, int(n)), parent.port, kind="sub")
+    i.parent = parent.name
+    cfg.insert(i, parent.name)
+    return i
 
 
 class TelcoConfig(DeviceConfig):
@@ -452,7 +539,8 @@ class RouterConfig(DeviceConfig):
 
 
 class SwitchConfig(DeviceConfig):
-    """A Catalyst's: its ports, Vlan1 and a default gateway."""
+    """A Catalyst's: its VLANs, ports, VLAN interfaces, spanning tree and
+    default gateway."""
 
     version = "12.1"
     routed = False
@@ -462,6 +550,56 @@ class SwitchConfig(DeviceConfig):
         v = self.interfaces["Vlan1"] = Interface("Vlan1", kind="vlan")
         v.shutdown = True
         self.gateway = None
+        self.vlans = {}  # those made (not the defaults): vlan: name
+        self.stp_priority = {}  # vlan: priority, where it isn't the default
+
+    def vlan_names(self) -> dict:
+        """Every VLAN it has: vlan: name."""
+        v = dict(DEFAULT_VLANS)
+        v.update(self.vlans)
+        return dict(sorted(v.items()))
+
+    def has_vlan(self, n: int) -> bool:
+        return n in DEFAULT_VLANS or n in self.vlans
+
+    def create_interface(self, text: str):
+        m = re.fullmatch(r"v[a-z]*\s*(\d+)", text.strip().lower())
+        if not m or not "vlan".startswith(re.match(r"[a-z]+", text.strip().lower()).group(0)):
+            return None
+        n = int(m.group(1))
+        if not 1 <= n <= 4094:
+            return "% VLAN interfaces are Vlan1 to Vlan4094."
+        i = Interface("Vlan%d" % n, kind="vlan", shutdown=True)
+        self.insert(i)
+        return i
+
+    def render_globals(self) -> list:
+        c = ["vtp mode transparent"]
+        for v, p in sorted(self.stp_priority.items()):
+            c.append("spanning-tree vlan %d priority %d" % (v, p))
+        c.append("!")
+        for v, name in sorted(self.vlans.items()):
+            c.append("vlan %d" % v)
+            if name != "VLAN%04d" % v:
+                c.append(" name %s" % name)
+            c.append("!")
+        return c
+
+    def render_interface_more(self, i: Interface) -> list:
+        if i.kind != "ethernet":
+            return []
+        c = []
+        if i.access_vlan != 1:
+            c.append(" switchport access vlan %d" % i.access_vlan)
+        if i.native_vlan != 1:
+            c.append(" switchport trunk native vlan %d" % i.native_vlan)
+        if i.allowed is not None:
+            c.append(" switchport trunk allowed vlan %s" % (vlan_ranges(i.allowed) or "none"))
+        if i.mode != "dynamic auto":
+            c.append(" switchport mode %s" % i.mode)
+        if i.nonegotiate:
+            c.append(" switchport nonegotiate")
+        return c
 
     def render_after(self) -> list:
         if self.gateway is None:
@@ -716,10 +854,29 @@ def changed(sh) -> None:
 async def c_interface(sh, text):
     i = sh.config.interface(text)
     if i is None:
+        i = sh.config.create_interface(text)
+        if isinstance(i, str):
+            sh.out(i)
+            return
+        if i is None:
+            sh.out("%% Invalid input detected: there's no interface %s here." % text.strip())
+            return
+        changed(sh)
+    sh.iface = i
+    sh.mode = "config-subif" if i.kind == "sub" else "config-if"
+
+
+async def c_no_interface(sh, text):
+    cfg = sh.config
+    i = cfg.interface(text)
+    if i is None:
         sh.out("%% Invalid input detected: there's no interface %s here." % text.strip())
         return
-    sh.iface = i
-    sh.mode = "config-if"
+    if i.kind not in ("sub", "vlan") or i.name == "Vlan1":
+        sh.out("% Removal of physical interfaces is not permitted" if i.kind == "ethernet" else "%% %s can't be removed." % i.name)
+        return
+    del cfg.interfaces[i.name]
+    changed(sh)
 
 
 def iface(sh, *kinds):
@@ -745,11 +902,15 @@ async def c_no_description(sh):
 
 
 async def c_ip_address(sh, ip, mask):
-    i = iface(sh, "ethernet", "dialer", "vlan")
+    i = iface(sh, "ethernet", "dialer", "vlan", "sub")
     if not i:
         return
     if i.kind == "ethernet" and not sh.config.routed:
-        sh.out("% A switch port has no address: give Vlan1 one.")
+        sh.out("% A switch port has no address: give a VLAN interface one.")
+        return
+    if i.kind == "sub" and i.dot1q is None:
+        sh.out("% Configuring IP routing on a LAN subinterface is only allowed if that subinterface "
+               "is already configured as part of an IEEE 802.10, IEEE 802.1Q, or ISL vLAN.")
         return
     try:
         a = ipaddress.IPv4Interface("%s/%s" % (ip, mask))
@@ -775,7 +936,7 @@ async def c_no_ip_address(sh, *args):
 
 
 async def c_ipv6_address(sh, text):
-    i = iface(sh, "ethernet")
+    i = iface(sh, "ethernet", "sub")
     if not i:
         return
     try:
@@ -809,7 +970,195 @@ async def c_no_shutdown(sh):
     i = iface(sh)
     if i and i.shutdown:
         i.shutdown = False
+        if i.kind == "vlan":
+            # A 2950 has one VLAN interface up at a time.
+            for other in sh.config.interfaces.values():
+                if other.kind == "vlan" and other is not i and not other.shutdown:
+                    other.shutdown = True
+                    sh.console.log("%%LINK-5-CHANGED: Interface %s, changed state to administratively down", other.name)
         changed(sh)
+
+
+# ---- 802.1Q subinterfaces
+
+
+async def c_encapsulation(sh, vlan, native=False):
+    i = iface(sh, "sub")
+    if not i:
+        return
+    for other in sh.config.interfaces.values():
+        if other is not i and other.parent == i.parent and other.dot1q == vlan:
+            sh.out("%% Configuration of multiple subinterfaces of the same main interface with the same "
+                   "VID (%d) is not permitted. This VID is already configured on %s." % (vlan, other.name))
+            return
+        if native and other is not i and other.parent == i.parent and other.dot1q_native:
+            sh.out("%% %s is the native VLAN's subinterface already." % other.name)
+            return
+    i.dot1q, i.dot1q_native = vlan, native
+    changed(sh)
+
+
+async def c_no_encapsulation(sh, *args):
+    i = iface(sh, "sub")
+    if i:
+        i.dot1q, i.dot1q_native, i.ip, i.ipv6 = None, False, None, None
+        changed(sh)
+
+
+# ---- a Catalyst's VLANs and ports
+
+
+async def c_vlan(sh, n):
+    cfg = sh.config
+    if not cfg.has_vlan(n):
+        if len(cfg.vlans) + len(DEFAULT_VLANS) >= VLANS_MAX:
+            sh.out("%% The switch has room for %d VLANs." % VLANS_MAX)
+            return
+        cfg.vlans[n] = "VLAN%04d" % n
+        changed(sh)
+    sh.vlan = n
+    sh.mode = "config-vlan"
+
+
+async def c_no_vlan(sh, n):
+    cfg = sh.config
+    if n in DEFAULT_VLANS:
+        sh.out("%%Default VLAN %d may not be deleted." % n)
+        return
+    if cfg.vlans.pop(n, None) is not None:
+        cfg.stp_priority.pop(n, None)
+        changed(sh)
+
+
+async def c_vlan_name(sh, name):
+    if sh.vlan in DEFAULT_VLANS:
+        sh.out("%%Default VLAN %d may not have its name changed." % sh.vlan)
+        return
+    if len(name) > 32 or not printable(name, 32) == name:
+        sh.out("% A VLAN's name is 1 to 32 characters.")
+        return
+    sh.config.vlans[sh.vlan] = name
+    sh.configured()
+
+
+async def c_no_vlan_name(sh):
+    if sh.vlan not in DEFAULT_VLANS:
+        sh.config.vlans[sh.vlan] = "VLAN%04d" % sh.vlan
+        sh.configured()
+
+
+async def c_stp_priority(sh, vlan, prio):
+    if prio % 4096:
+        sh.out("% Bridge Priority must be in increments of 4096.")
+        sh.out("% Allowed values are:")
+        sh.out("  " + " ".join(str(p) for p in range(0, 61441, 4096)))
+        return
+    if prio == STP_PRIORITY:
+        sh.config.stp_priority.pop(vlan, None)
+    else:
+        sh.config.stp_priority[vlan] = prio
+    changed(sh)
+
+
+async def c_no_stp_priority(sh, vlan):
+    sh.config.stp_priority.pop(vlan, None)
+    changed(sh)
+
+
+def switchport(sh):
+    return iface(sh, "ethernet")
+
+
+async def c_switchport_mode(sh, mode):
+    i = switchport(sh)
+    if not i:
+        return
+    if mode.startswith("dynamic") and i.nonegotiate:
+        sh.out("Command rejected: Conflict between 'nonegotiate' and 'dynamic' status on this interface: %s" % short_name(i.name))
+        return
+    i.mode = mode
+    changed(sh)
+
+
+async def c_access_vlan(sh, n):
+    i = switchport(sh)
+    if not i:
+        return
+    if not sh.config.has_vlan(n):
+        if len(sh.config.vlans) + len(DEFAULT_VLANS) >= VLANS_MAX:
+            sh.out("%% The switch has room for %d VLANs." % VLANS_MAX)
+            return
+        sh.out("%% Access VLAN does not exist. Creating vlan %d" % n)
+        sh.config.vlans[n] = "VLAN%04d" % n
+    i.access_vlan = n
+    changed(sh)
+
+
+async def c_no_access_vlan(sh, *args):
+    i = switchport(sh)
+    if i:
+        i.access_vlan = 1
+        changed(sh)
+
+
+async def c_native_vlan(sh, n):
+    i = switchport(sh)
+    if i:
+        i.native_vlan = n
+        changed(sh)
+
+
+async def c_no_native_vlan(sh, *args):
+    i = switchport(sh)
+    if i:
+        i.native_vlan = 1
+        changed(sh)
+
+
+async def c_allowed_vlan(sh, text):
+    i = switchport(sh)
+    if not i:
+        return
+    words = text.split()
+    every = set(range(1, 4095))
+    now = every if i.allowed is None else set(i.allowed)
+    if words == ["all"]:
+        new = None
+    elif words == ["none"]:
+        new = set()
+    elif len(words) == 2 and words[0] in ("add", "remove", "except"):
+        v = parse_vlans(words[1])
+        if v is None:
+            sh.out("Command rejected: Bad VLAN allowed list. You have to include all default vlans, e.g. 1-2,1002-1005.")
+            return
+        new = {"add": now | v, "remove": now - v, "except": every - v}[words[0]]
+    elif len(words) == 1 and parse_vlans(words[0]) is not None:
+        new = parse_vlans(words[0])
+    else:
+        sh.out("% Invalid input detected: a list of VLANs (1,10,20-30), all, none, or add, remove or except and a list.")
+        return
+    if new is not None and new == every:
+        new = None
+    i.allowed = None if new is None else frozenset(new)
+    changed(sh)
+
+
+async def c_no_allowed_vlan(sh, *args):
+    i = switchport(sh)
+    if i:
+        i.allowed = None
+        changed(sh)
+
+
+async def c_nonegotiate(sh, on):
+    i = switchport(sh)
+    if not i:
+        return
+    if on and i.mode.startswith("dynamic"):
+        sh.out("Command rejected: Conflict between 'nonegotiate' and 'dynamic' status on this interface: %s" % short_name(i.name))
+        return
+    i.nonegotiate = on
+    changed(sh)
 
 
 async def c_speed(sh, v):
@@ -832,14 +1181,14 @@ async def c_duplex(sh, v):
 
 
 async def c_ip_nat_side(sh, side):
-    i = iface(sh, "ethernet")
+    i = iface(sh, "ethernet", "sub")
     if i:
         i.nat = side
         changed(sh)
 
 
 async def c_no_ip_nat_side(sh, side):
-    i = iface(sh, "ethernet")
+    i = iface(sh, "ethernet", "sub")
     if i and i.nat == side:
         i.nat = None
         changed(sh)
@@ -890,6 +1239,8 @@ def interface_status(sh, i):
         return "administratively down", "down"
     d = sh.device
     up = d is not None and d.interface_up(i.name)
+    if i.kind == "vlan":
+        return "up", "up" if up else "down"
     return ("up", "up") if up else ("down", "down")
 
 
@@ -906,13 +1257,16 @@ async def c_show_interfaces(sh, text=""):
     for i in show:
         st, proto = interface_status(sh, i)
         sh.out("%s is %s, line protocol is %s" % (i.name, st, proto))
-        hw = {"ethernet": "Fast Ethernet" if "Fast" in i.name else "Lance", "dialer": "Unknown", "vlan": "EtherSVI", "dchannel": "D-channel"}[i.kind]
+        fast = "Fast Ethernet" if "Fast" in i.name else "Lance"
+        hw = {"ethernet": fast, "sub": fast, "dialer": "Unknown", "vlan": "EtherSVI", "dchannel": "D-channel"}[i.kind]
         mac = d.mac_of(i.name) if d is not None else None
         sh.out("  Hardware is %s%s" % (hw, ", address is %s (bia %s)" % (dotted_mac(mac), dotted_mac(mac)) if mac else ""))
         if i.description:
             sh.out("  Description: %s" % i.description)
         if i.ip is not None:
             sh.out("  Internet address is %s" % i.ip.with_prefixlen)
+        if i.kind == "sub" and i.dot1q is not None:
+            sh.out("  Encapsulation 802.1Q Virtual LAN, Vlan ID  %d." % i.dot1q)
         if i.kind == "ethernet" and d is not None:
             l = d.negotiated(i.name)
             if l is not None:
@@ -1518,9 +1872,17 @@ async def c_show_macs(sh):
     sh.out("Vlan    Mac Address       Type        Ports")
     sh.out("----    -----------       --------    -----")
     rows = d.mac_rows() if d is not None else []
-    for mac, port in rows:
-        sh.out("%4d    %-17s %-11s %s" % (1, dotted_mac(mac), "DYNAMIC", short_name(port)))
+    for vlan, mac, port in rows:
+        sh.out("%4d    %-17s %-11s %s" % (vlan, dotted_mac(mac), "DYNAMIC", short_name(port)))
     sh.out("Total Mac Addresses for this criterion: %d" % len(rows))
+
+
+def port_vlan(sh, i) -> str:
+    """What `show interfaces status` says a port's VLAN is."""
+    d = sh.device
+    if d is not None and d.trunking(i.name):
+        return "trunk"
+    return str(i.access_vlan)
 
 
 async def c_show_status(sh):
@@ -1530,10 +1892,107 @@ async def c_show_status(sh):
         if i.kind != "ethernet":
             continue
         neg = d.negotiated(i.name) if d is not None else None
-        st = "disabled" if i.shutdown else ("connected" if neg else "notconnect")
+        trunk = d is not None and d.trunking(i.name)
+        if i.shutdown:
+            st = "disabled"
+        elif not trunk and not sh.config.has_vlan(i.access_vlan):
+            st = "inactive"
+        else:
+            st = "connected" if neg else "notconnect"
         dup = ("a-" + neg[1] if i.duplex == "auto" else neg[1]) if neg else i.duplex
         spd = ("a-%d" % neg[0] if i.speed == "auto" else str(neg[0])) if neg else str(i.speed)
-        sh.out("%-9s %-18s %-12s %-10s %-7s %-5s 10/100BaseTX" % (short_name(i.name), i.description[:18], st, "1", dup, spd))
+        sh.out("%-9s %-18s %-12s %-10s %-7s %-5s 10/100BaseTX" % (short_name(i.name), i.description[:18], st, port_vlan(sh, i), dup, spd))
+
+
+async def c_show_vlan(sh, brief=False):
+    cfg, d = sh.config, sh.device
+    sh.out("VLAN Name                             Status    Ports")
+    sh.out("---- -------------------------------- --------- -------------------------------")
+    for v, name in cfg.vlan_names().items():
+        ports = [
+            short_name(i.name) for i in cfg.interfaces.values()
+            if i.kind == "ethernet" and i.access_vlan == v and not (d is not None and d.trunking(i.name))
+        ]
+        status = "act/unsup" if v in (1002, 1003, 1004, 1005) else "active"
+        rows = [", ".join(ports[k : k + 4]) for k in range(0, len(ports), 4)] or [""]
+        sh.out(("%-4d %-32s %-9s %s" % (v, name, status, rows[0])).rstrip())
+        for r in rows[1:]:
+            sh.out("%48s%s" % ("", r))
+    if brief:
+        return
+    sh.out()
+    sh.out("VLAN Type  SAID       MTU   Parent RingNo BridgeNo Stp  BrdgMode Trans1 Trans2")
+    sh.out("---- ----- ---------- ----- ------ ------ -------- ---- -------- ------ ------")
+    kinds = {1002: "fddi", 1003: "tr", 1004: "fdnet", 1005: "trnet"}
+    for v in cfg.vlan_names():
+        stp = {1004: "ieee", 1005: "ibm"}.get(v, "-")
+        sh.out("%-4d %-5s %-10d %-5d %-6s %-6s %-8s %-4s %-8s %-6d %-6d" % (v, kinds.get(v, "enet"), 100000 + v, 1500, "-", "-", "-", stp, "-", 0, 0))
+
+
+async def c_show_trunk(sh):
+    cfg, d = sh.config, sh.device
+    trunks = [i for i in cfg.interfaces.values() if i.kind == "ethernet" and d is not None and d.trunking(i.name)]
+    if not trunks:
+        return
+    mode = {"trunk": "on", "dynamic desirable": "desirable", "dynamic auto": "auto"}
+    sh.out()
+    sh.out("Port      Mode         Encapsulation  Status        Native vlan")
+    for i in trunks:
+        sh.out("%-9s %-12s %-14s %-13s %d" % (short_name(i.name), mode.get(i.mode, i.mode), "802.1q", "trunking", i.native_vlan))
+    sh.out()
+    sh.out("Port      Vlans allowed on trunk")
+    for i in trunks:
+        sh.out("%-9s %s" % (short_name(i.name), vlan_ranges(range(1, 4095) if i.allowed is None else i.allowed) or "none"))
+    sh.out()
+    sh.out("Port      Vlans allowed and active in management domain")
+    for i in trunks:
+        sh.out("%-9s %s" % (short_name(i.name), vlan_ranges(d.trunk_vlans(i.name)) or "none"))
+    sh.out()
+    sh.out("Port      Vlans in spanning tree forwarding state and not pruned")
+    for i in trunks:
+        sh.out("%-9s %s" % (short_name(i.name), vlan_ranges(v for v in d.trunk_vlans(i.name) if d.forwards(i.name, v)) or "none"))
+
+
+def bridge_id(prio_mac) -> tuple:
+    return prio_mac[0], dotted_mac(prio_mac[1])
+
+
+async def c_show_spanning_tree(sh, vlan=None):
+    d = sh.device
+    if d is None or not d.up:
+        return
+    trees = d.spanning_tree()
+    shown = False
+    for v, t in sorted(trees.items()):
+        if vlan is not None and v != vlan:
+            continue
+        shown = True
+        sh.out()
+        sh.out("VLAN%04d" % v)
+        sh.out("  Spanning tree enabled protocol ieee")
+        rp, ra = bridge_id(t["root"])
+        sh.out("  Root ID    Priority    %d" % rp)
+        sh.out("             Address     %s" % ra)
+        if t["root"] == t["bridge"]:
+            sh.out("             This bridge is the root")
+        else:
+            sh.out("             Cost        %d" % t["cost"])
+            sh.out("             Port        %d (%s)" % (t["root_port_id"], t["root_port"]))
+        sh.out("             Hello Time   2 sec  Max Age 20 sec  Forward Delay 15 sec")
+        sh.out()
+        bp, ba = bridge_id(t["bridge"])
+        sh.out("  Bridge ID  Priority    %d  (priority %d sys-id-ext %d)" % (bp, bp - v, v))
+        sh.out("             Address     %s" % ba)
+        sh.out("             Hello Time   2 sec  Max Age 20 sec  Forward Delay 15 sec")
+        sh.out("             Aging Time 300")
+        sh.out()
+        sh.out("Interface        Role Sts Cost      Prio.Nbr Type")
+        sh.out("---------------- ---- --- --------- -------- --------------------------------")
+        for port, role, cost, pid in t["ports"]:
+            sts = "BLK" if role == "Altn" else "FWD"
+            sh.out("%-16s %-4s %-3s %-9d 128.%-4d P2p" % (short_name(port), role, sts, cost, pid))
+    if vlan is not None and not shown:
+        sh.out("Spanning tree instance(s) for vlan %d does not exist." % vlan)
 
 
 # ---- inf-eth0's
@@ -1590,6 +2049,25 @@ HELP.update({
     "incoming-voice": "Specify options for incoming calls",
     "linecode": "Specify the line encoding method for a T1 or E1",
     "modem": "Modem information and configuration",
+    "vlan": "VLAN commands",
+    "vtp": "Configure global VTP state",
+    "name": "Ascii name of the VLAN",
+    "switchport": "Set switching mode characteristics",
+    "switchport trunk": "Set trunking characteristics of the interface",
+    "switchport mode trunk": "Set trunking mode to TRUNK unconditionally",
+    "switchport trunk native": "Set trunking native characteristics",
+    "encapsulation dot1q native": "Make this as native vlan",
+    "allowed": "Set allowed VLAN characteristics when interface is in trunking mode",
+    "switchport access": "Set access mode characteristics of the interface",
+    "switchport mode access": "Set trunking mode to ACCESS unconditionally",
+    "switchport mode dynamic": "Set trunking mode to dynamically negotiate access or trunk mode",
+    "switchport mode dynamic desirable": "Set trunking mode dynamic negotiation parameter to desirable",
+    "switchport mode dynamic auto": "Set trunking mode dynamic negotiation parameter to auto",
+    "nonegotiate": "Device will not engage in negotiation protocol on this interface",
+    "spanning-tree": "Spanning Tree Subsystem",
+    "priority": "Set the bridge priority for the spanning tree",
+    "encapsulation": "Set encapsulation type for an interface",
+    "dot1q": "IEEE 802.1Q Virtual LAN",
     "inout": "Allow incoming and outgoing calls",
     "dialin": "Allow incoming calls only",
     "summary": "Totals for all of them",
@@ -1612,7 +2090,7 @@ HELP.update({
 })
 
 MODES = dict(ios.MODES)
-MODES.update({"config-controller": "(config-controller)", "config-tty": "(config-line)"})
+MODES.update({"config-controller": "(config-controller)", "config-tty": "(config-line)", "config-vlan": "(config-vlan)", "config-subif": "(config-subif)"})
 
 
 def common_tables():
@@ -1670,6 +2148,7 @@ def routing_tables(t):
     ]
     t["config"] += [
         Cmd("interface LINE", c_interface, arg="Fa0/0, Dialer0, Serial0:23, ..."),
+        Cmd("no interface LINE", c_no_interface),
         Cmd("ip route A.B.C.D A.B.C.D A.B.C.D", c_ip_route),
         Cmd("no ip route A.B.C.D A.B.C.D A.B.C.D", c_no_ip_route),
     ]
@@ -1691,8 +2170,18 @@ def routing_tables(t):
     return t
 
 
+def subinterface_tables(t):
+    t["config-if"] += [
+        Cmd("encapsulation dot1Q <1-4094>", c_encapsulation),
+        Cmd("encapsulation dot1Q <1-4094> native", lambda sh, v: c_encapsulation(sh, v, True)),
+        Cmd("no encapsulation dot1Q", c_no_encapsulation),
+        Cmd("no encapsulation dot1Q [LINE]", c_no_encapsulation, hidden=True),
+    ]
+    return t
+
+
 def access_server_tables():
-    t = routing_tables(common_tables())
+    t = subinterface_tables(routing_tables(common_tables()))
     t["config"] = [c for c in t["config"] if c.fn is not c_username] + [
         Cmd("username WORD LINE", c_username, arg=DIALIN_HELP),
         Cmd("no username WORD LINE", c_no_username_limit, arg=LIMITS),
@@ -1764,7 +2253,7 @@ def access_server_tables():
 
 
 def router_tables():
-    t = routing_tables(common_tables())
+    t = subinterface_tables(routing_tables(common_tables()))
     t["config"] += [
         Cmd("access-list <1-99> permit LINE", lambda sh, n, x: c_access_list(sh, n, "permit", x)),
         Cmd("access-list <1-99> deny LINE", lambda sh, n, x: c_access_list(sh, n, "deny", x)),
@@ -1808,9 +2297,46 @@ def switch_tables():
         Cmd("no ip default-gateway", c_no_default_gateway),
         Cmd("no ip default-gateway [LINE]", c_no_default_gateway, hidden=True),
     ]
+    t["config"] += [
+        Cmd("vlan <1-4094>", c_vlan),
+        Cmd("no vlan <1-4094>", c_no_vlan),
+        Cmd("vtp mode transparent", c_ignore),
+        Cmd("spanning-tree vlan <1-4094> priority <0-61440>", c_stp_priority),
+        Cmd("no spanning-tree vlan <1-4094> priority", c_no_stp_priority),
+        Cmd("no spanning-tree vlan <1-4094> priority [LINE]", c_no_stp_priority, hidden=True),
+    ]
+    t["config-vlan"] = SUBMODE + [
+        Cmd("name WORD", c_vlan_name),
+        Cmd("no name", c_no_vlan_name),
+        Cmd("no name [LINE]", c_no_vlan_name, hidden=True),
+    ]
+    t["config-if"] += [
+        Cmd("switchport mode access", lambda sh: c_switchport_mode(sh, "access")),
+        Cmd("switchport mode trunk", lambda sh: c_switchport_mode(sh, "trunk")),
+        Cmd("switchport mode dynamic auto", lambda sh: c_switchport_mode(sh, "dynamic auto")),
+        Cmd("switchport mode dynamic desirable", lambda sh: c_switchport_mode(sh, "dynamic desirable")),
+        Cmd("no switchport mode", lambda sh: c_switchport_mode(sh, "dynamic auto")),
+        Cmd("no switchport mode [LINE]", lambda sh, *a: c_switchport_mode(sh, "dynamic auto"), hidden=True),
+        Cmd("switchport access vlan <1-4094>", c_access_vlan),
+        Cmd("no switchport access vlan", c_no_access_vlan),
+        Cmd("no switchport access vlan [LINE]", c_no_access_vlan, hidden=True),
+        Cmd("switchport trunk native vlan <1-4094>", c_native_vlan),
+        Cmd("no switchport trunk native vlan", c_no_native_vlan),
+        Cmd("no switchport trunk native vlan [LINE]", c_no_native_vlan, hidden=True),
+        Cmd("switchport trunk allowed vlan LINE", c_allowed_vlan, arg="1,10,20-30, all, none, add/remove/except LIST"),
+        Cmd("no switchport trunk allowed vlan", c_no_allowed_vlan),
+        Cmd("no switchport trunk allowed vlan [LINE]", c_no_allowed_vlan, hidden=True),
+        Cmd("switchport nonegotiate", lambda sh: c_nonegotiate(sh, True)),
+        Cmd("no switchport nonegotiate", lambda sh: c_nonegotiate(sh, False)),
+    ]
     t["exec"] = [c for c in t["exec"] if c.fn not in (c_show_ip_route,)] + [
         Cmd("show mac address-table", c_show_macs),
         Cmd("show interfaces status", c_show_status),
+        Cmd("show interfaces trunk", c_show_trunk),
+        Cmd("show vlan", c_show_vlan),
+        Cmd("show vlan brief", lambda sh: c_show_vlan(sh, True)),
+        Cmd("show spanning-tree", c_show_spanning_tree),
+        Cmd("show spanning-tree vlan <1-4094>", c_show_spanning_tree),
     ]
     return t
 
@@ -1835,6 +2361,9 @@ TABLES = {
     "switch": switch_tables(),
     "telco": telco_tables(),
 }
+for _t in TABLES.values():
+    if "config-if" in _t:
+        _t["config-subif"] = _t["config-if"]
 
 
 class Console(ios.Console):
