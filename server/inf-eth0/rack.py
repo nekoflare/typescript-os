@@ -202,6 +202,16 @@ CATALOGUE = {
             boot=50, prefix="r",
         ),
         Model(
+            # The 2511-RJ: sixteen async lines on RJ-45s (consoles, by
+            # rollover cables), and its Ethernet's AUI with a 10BASE-T
+            # transceiver on it.
+            "c2511-rj", "Cisco 2511-RJ Access Server", "terminal-server", 1,
+            [_e10("Ethernet0", "mdi", shutdown=True)]
+            + [PortSpec("Line %d" % i, "rj45", "console", "async") for i in range(1, 17)]
+            + _console() + [_inlet()],
+            boot=40, prefix="ts",
+        ),
+        Model(
             "patch-24", "24-port Category 5 patch panel", "patch-panel", 1,
             _patch_panel(24), switch=False, passive=True, prefix="pp",
         ),

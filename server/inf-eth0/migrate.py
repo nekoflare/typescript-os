@@ -14,7 +14,7 @@ routed into the uplink. The old one is kept beside it (.legacy).
 The addresses:
 
   10.64.0.0/24    callers (Dialer0, as1: 10.64.0.1)
-  10.64.1.0/24    the ISP's own (r1 .1, as1 .2, sw1 .3)
+  10.64.1.0/24    the ISP's own (r1 .1, as1 .2, sw1 .3, ts1 .4)
   10.64.255.0/24  the uplink (the server .1, r1 .2), and fd64:ffff::/64
 """
 
@@ -25,14 +25,16 @@ import shutil
 
 import devices
 import rack as rackmod
-from devices import Account, AccessServerConfig, Acl, RouterConfig, SwitchConfig, TelcoConfig
+from devices import Account, AccessServerConfig, Acl, RouterConfig, SwitchConfig, TelcoConfig, TerminalServerConfig
 
 UPLINK_NET = ipaddress.IPv4Network("10.64.255.0/24")
 UPLINK_HOST = ipaddress.IPv4Address("10.64.255.1")
 ROUTER_OUTSIDE = ipaddress.IPv4Interface("10.64.255.2/24")
 UPLINK6 = ipaddress.IPv6Interface("fd64:ffff::1/64")
 ROUTER_OUTSIDE6 = ipaddress.IPv6Interface("fd64:ffff::2/64")
-LAN = {"r1": "10.64.1.1/24", "as1": "10.64.1.2/24", "sw1": "10.64.1.3/24"}
+LAN = {"r1": "10.64.1.1/24", "as1": "10.64.1.2/24", "sw1": "10.64.1.3/24", "ts1": "10.64.1.4/24"}
+# The terminal server's lines, to the consoles: line, device.
+CONSOLES = ((1, "as1"), (2, "sw1"), (3, "r1"))
 CALLERS = ipaddress.IPv4Network("10.64.0.0/24")
 
 NAT64_LINE = re.compile(r"\s*nat64 prefix stateful (\S+)\s*$")
@@ -74,14 +76,18 @@ def build_rack(now: float) -> rackmod.Rack:
     r.add("as5300", "A", 10, now, "as1")
     r.add("c2950-24", "A", 40, now, "sw1")
     r.add("c2621", "A", 38, now, "r1")
-    for n, d in enumerate(("as1", "sw1", "r1"), 1):
+    r.add("c2511-rj", "A", 36, now, "ts1")
+    for n, d in enumerate(("as1", "sw1", "r1", "ts1"), 1):
         r.connect("power", ("pdu1", "Outlet %d" % n), (d, "Power"), now)
     r.connect("straight", ("demarc", "T1 1"), ("as1", "T1 0"), now)
     r.connect("straight", ("as1", "FastEthernet0"), ("sw1", "FastEthernet0/1"), now)
     r.connect("straight", ("r1", "FastEthernet0/0"), ("sw1", "FastEthernet0/2"), now)
     r.connect("straight", ("r1", "FastEthernet0/1"), ("uplink", "Internet"), now)
+    r.connect("straight", ("ts1", "Ethernet0"), ("sw1", "FastEthernet0/3"), now)
+    for n, d in CONSOLES:
+        r.connect("rollover", ("ts1", "Line %d" % n), (d, "Console"), now)
     # As the devices' configurations have them.
-    for end in (("as1", "FastEthernet0"), ("r1", "FastEthernet0/0"), ("r1", "FastEthernet0/1")):
+    for end in (("as1", "FastEthernet0"), ("r1", "FastEthernet0/0"), ("r1", "FastEthernet0/1"), ("ts1", "Ethernet0")):
         r.configure(end, now, shutdown=False)
     # Up already: they've been running all along.
     for id, d in r.devices.items():
@@ -154,17 +160,28 @@ async def migrate(directory: str, config_path: str, now: float, log=None) -> boo
     v.ip, v.shutdown = ipaddress.IPv4Interface(LAN["sw1"]), False
     sw1.gateway = ipaddress.IPv4Address(LAN["r1"].split("/")[0])
 
+    # ts1: the consoles, by name (ip host), on lines that start no exec.
+    ts1 = TerminalServerConfig("c2511-rj", "ts1")
+    ts1.users = dict(staff)
+    e = ts1.interfaces["Ethernet0"]
+    e.ip, e.shutdown, e.description = ipaddress.IPv4Interface(LAN["ts1"]), False, "to sw1"
+    ts1.routes = [(ipaddress.IPv4Network("0.0.0.0/0"), ipaddress.IPv4Address(LAN["r1"].split("/")[0]))]
+    for n, d in CONSOLES:
+        ts1.hosts[d] = (devices.REVERSE_BASE + n, e.ip.ip)
+    for t in ts1.ttys.values():
+        t.exec, t.transport = False, "telnet"
+
     # inf-eth0's own.
     telco = TelcoConfig()
     telco.users = dict(staff)
     if prefix is not None and prefix.prefixlen == 96 and prefix.is_global:
         telco.prefix6 = prefix
 
-    for cfg in (as1, r1, sw1, telco):
+    for cfg in (as1, r1, sw1, ts1, telco):
         cfg.enable = as1.enable
         cfg.exec_timeout = as1.exec_timeout
     shutil.copy2(config_path, config_path + ".legacy")
-    for id, cfg in (("as1", as1), ("r1", r1), ("sw1", sw1)):
+    for id, cfg in (("as1", as1), ("r1", r1), ("sw1", sw1), ("ts1", ts1)):
         # Their console ports ask who it is: a factory's don't.
         cfg.con_login = "local"
         devices.console_for(id, cfg, path(id)).save()

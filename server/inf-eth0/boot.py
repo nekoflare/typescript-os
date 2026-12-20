@@ -47,6 +47,12 @@ def crlf(text: str) -> str:
     return text.replace("\r\n", "\n").replace("\n", "\r\n")
 
 
+def image_name(image: str) -> str:
+    """IOS's name for an image's file: C2600-IS-M for c2600-is-mz (compressed,
+    run from RAM), C2500-IS-L for c2500-is-l (run from flash)."""
+    return image[:-3].upper() + "-M" if image.endswith("-mz") else image.upper()
+
+
 def ios_banner(kind: str) -> str:
     plat, image, version = IMAGES[kind]
     return (
@@ -54,7 +60,7 @@ def ios_banner(kind: str) -> str:
         "IOS (tm) %s Software (%s), Version %s, RELEASE SOFTWARE (fc1)\n"
         "Copyright (c) 1986-2003 by cisco Systems, Inc.\n"
         "Compiled Tue 11-Mar-03 17:47 by ccai\n"
-        "Image text-base: 0x8000808C, data-base: 0x81A0E8E0\n\n" % (plat, image[:-3].upper() + "-M", version)
+        "Image text-base: 0x8000808C, data-base: 0x81A0E8E0\n\n" % (plat, image_name(image), version)
     )
 
 

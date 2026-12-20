@@ -306,31 +306,73 @@ class ConsoleLine:
 
 
 class Terminal:
-    """A Telnet connection's end of a serial line, while it's put through."""
+    """A Telnet connection's end of a serial line, while it's put through:
+    shown what the line sends while it's in the foreground (`live`), and
+    holding a little of it while it's suspended. `name` and `address` are
+    what it was opened to; `owned`, whether ending it closes the connection
+    (a reverse Telnet's) rather than going back to a prompt."""
 
-    def __init__(self, writer, speed: int = DEFAULT_SPEED):
+    def __init__(self, writer, speed: int = DEFAULT_SPEED, name: str = "", address: str = "", owned: bool = False):
         self.writer = writer
         self.speed = speed
+        self.name = name
+        self.address = address
+        self.owned = owned
+        self.live = True
+        self.buf = bytearray()
+        self.closed = False
+        self.ended = asyncio.Event()
 
     def heard(self, data: bytes) -> None:
-        if not self.writer.is_closing():
+        if self.closed:
+            return
+        if not self.live:
+            self.buf += data[: max(0, INPUT_MAX - len(self.buf))]
+        elif not self.writer.is_closing():
             self.writer.write(data.replace(b"\xff", b"\xff\xff"))
 
+    def close(self) -> None:
+        """The line's end closes it (clear line, power lost)."""
+        if self.closed:
+            return
+        self.closed = True
+        self.ended.set()
+        if self.owned:
+            self.writer.close()
+        elif self.live and not self.writer.is_closing():
+            self.writer.write(b"\r\n[Connection to %s closed by foreign host]\r\n" % self.name.encode())
 
-async def relay(reader, writer, attach, detach, send, speed: int = DEFAULT_SPEED) -> bool:
-    """Puts a Telnet connection through to a serial line until it's
-    escaped (Ctrl+^ x: True) or it ends (False). `attach(terminal)` and
-    `detach(terminal)` connect what the line sends to it; `send(bytes)`
-    puts what's typed on the line, at `speed`."""
+
+async def relay(reader, writer, term, send, escape: bool = True) -> str:
+    """Puts a Telnet connection through to a serial line, `term` its end,
+    until it's escaped (Ctrl+^ x, if `escape`: "escape"), the line's end
+    closes it ("closed") or the connection ends ("eof"). `send(bytes)`
+    puts what's typed on the line."""
     writer.write(bytes([IAC, WILL, ECHO, IAC, WILL, SGA]))
-    term = Terminal(writer, speed)
-    attach(term)
+    term.writer = writer
+    if term.buf:
+        writer.write(bytes(term.buf).replace(b"\xff", b"\xff\xff"))
+        term.buf.clear()
+    term.live = True
     state, esc = "data", False
     try:
         while True:
-            data = await reader.read(1024)
+            if term.closed:
+                return "closed"
+            reading = asyncio.ensure_future(reader.read(1024))
+            ending = asyncio.ensure_future(term.ended.wait())
+            try:
+                await asyncio.wait({reading, ending}, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                ending.cancel()
+                if not reading.done():
+                    reading.cancel()
+                    await asyncio.gather(reading, return_exceptions=True)
+            if term.closed:
+                return "closed"
+            data = reading.result()
             if not data:
-                return False
+                return "eof"
             out = bytearray()
             for b in data:
                 if state == "iac":
@@ -354,15 +396,15 @@ async def relay(reader, writer, attach, detach, send, speed: int = DEFAULT_SPEED
                     if b in (ord("x"), ord("X")):
                         if out:
                             send(bytes(out))
-                        return True
+                        return "escape"
                     out.append(ESCAPE)
-                if b == ESCAPE:
+                if b == ESCAPE and escape:
                     esc = True
                 else:
                     out.append(b)
             if out:
                 send(bytes(out))
     finally:
-        detach(term)
+        term.live = False
         if not writer.is_closing():
             writer.write(bytes([IAC, WONT, ECHO, IAC, WONT, SGA]))

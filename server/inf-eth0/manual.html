@@ -31,6 +31,7 @@
 <LI><A HREF="#service">Settings for everybody</A>
 <LI><A HREF="#ports">Addresses, ports and IPv6</A>
 <LI><A HREF="#vlans">The switch and VLANs</A>
+<LI><A HREF="#ts">The terminal server and the consoles</A>
 <LI><A HREF="#watch">Keeping an eye on things</A>
 <LI><A HREF="#trouble">When things go wrong</A>
 <LI><A HREF="#cheat">Cheat sheet</A>
@@ -52,7 +53,9 @@ that's what they are. You reach them by <B>Telnet</B>, two ways:</P>
 <TR BGCOLOR="#C0C0C0"><TH>From</TH><TH>How</TH></TR>
 <TR><TD>TypeScriptOS (in the browser)</TD>
 <TD>Dial in with <B>Dial-Up Networking</B> first, then open the <B>Terminal</B> and type
-<TT>telnet 10.64.0.1</TT> (as1; r1 is <TT>10.64.1.1</TT>, sw1 <TT>10.64.1.3</TT>)</TD></TR>
+<TT>telnet 10.64.0.1</TT> (as1; r1 is <TT>10.64.1.1</TT>, sw1 <TT>10.64.1.3</TT>, the
+terminal server ts1 <TT>10.64.1.4</TT>, which reaches their console ports:
+<A HREF="#ts">section 11</A>)</TD></TR>
 <TR><TD>The server itself</TD>
 <TD>Log in to the server with SSH, then type <TT>telnet 127.0.0.1 2323</TT>: that's
 inf-eth0's own console. There, <TT>connect as1</TT> (or <TT>r1</TT>, <TT>sw1</TT>) is a
@@ -567,7 +570,54 @@ calls. <TT>no username alice vlan</TT> routes her again.</P>
 <HR>
 
 <!-- ============================================================ -->
-<H2><A NAME="watch">11. Keeping an eye on things</A></H2>
+<H2><A NAME="ts">11. The terminal server and the consoles</A></H2>
+
+<P><B>ts1</B> is a terminal server, a Cisco 2511 (10.64.1.4). Its sixteen async lines are
+serial ports, and rollover cables join them to the other devices' console ports: line 1
+to as1, 2 to sw1, 3 to r1. Through it you reach a device's console even when its network
+is broken, and you see it boot. From TypeScriptOS, dialed in:</P>
+<PRE>
+telnet 10.64.1.4 2002        <I>! line 2: sw1's console (2000 + the line)</I>
+</PRE>
+<P>or Telnet to ts1 itself, log in, and type the device's name (its <TT>ip host</TT>):</P>
+<PRE>
+ts1#<B>sw1</B>
+Trying sw1 (10.64.1.4, 2002)... Open
+
+sw1>
+</PRE>
+<P>Press <B>Enter</B> to get a console's prompt; it asks who you are (the rack's consoles
+have <TT>login local</TT>). A connection made from ts1's prompt is put aside with
+<B>Ctrl+^</B> then <B>x</B>, and you're back at ts1's: <TT>show sessions</TT> lists them,
+<B>Enter</B> on an empty line (or <TT>resume N</TT>) goes back to the last one, and
+<TT>disconnect</TT> ends it. TypeScriptOS's Terminal can't type Ctrl+^: there, connect with
+<TT>telnet 10.64.1.4 200N</TT> and leave with Ctrl+C. The Terminal sends a line at a time,
+and the console echoes what it gets, so what you type there shows when you press Enter.</P>
+<P>A line takes one connection at a time; another is refused ("Connection refused"), and so
+is anything on a line with <TT>transport input none</TT>. A line whose <TT>exec</TT> is on
+(as a new 2511's are) starts an exec of ts1's as soon as its device sends anything, and is
+busy with it from then on, so lines to consoles want <TT>no exec</TT>. A line's
+<TT>speed</TT> has to be its console's (9600, unless <TT>line con 0</TT> says otherwise),
+or what comes through is garbage.</P>
+<PRE>
+ts1(config)#<B>ip host r1 2003 10.64.1.4</B>
+ts1(config)#<B>line 1 16</B>
+ts1(config-line)#<B>no exec</B>
+ts1(config-line)#<B>transport input telnet</B>
+</PRE>
+<TABLE BORDER=1 CELLPADDING=5 CELLSPACING=0>
+<TR BGCOLOR="#C0C0C0"><TH>Command (ts1)</TH><TH>Does</TH></TR>
+<TR><TD><TT>show line</TT></TD><TD>Each line: in use (<TT>*</TT>) or not, its speed, how often it's been connected to</TD></TR>
+<TR><TD><TT>show hosts</TT></TD><TD>The names (<TT>ip host</TT>) and what they connect to</TD></TR>
+<TR><TD><TT>clear line N</TT></TD><TD>Frees line N: ends the connection on it, or its exec</TD></TR>
+<TR><TD><TT>login</TT> / <TT>login local</TT> (under <TT>line</TT>)</TD><TD>Ask for the line's <TT>password</TT>, or for a user of ts1's, before putting a connection through</TD></TR>
+</TABLE>
+
+<P ALIGN=RIGHT><FONT SIZE=2><A HREF="#contents">Back to Contents</A></FONT></P>
+<HR>
+
+<!-- ============================================================ -->
+<H2><A NAME="watch">12. Keeping an eye on things</A></H2>
 
 <TABLE BORDER=1 CELLPADDING=5 CELLSPACING=0>
 <TR BGCOLOR="#C0C0C0"><TH>Command</TH><TH>Shows</TH></TR>
@@ -593,7 +643,7 @@ Dec 19 16:02:44.091: %QUOTA-4-EXCEEDED: alice (10.64.0.2) hung up: quota used up
 <HR>
 
 <!-- ============================================================ -->
-<H2><A NAME="trouble">12. When things go wrong</A></H2>
+<H2><A NAME="trouble">13. When things go wrong</A></H2>
 
 <DL>
 <DT><B>I forgot the password / locked myself out</B>
@@ -647,7 +697,7 @@ user doesn't have <TT>ipv6 inbound</TT>, or isn't dialed in.
 <HR>
 
 <!-- ============================================================ -->
-<H2><A NAME="cheat">13. Cheat sheet</A></H2>
+<H2><A NAME="cheat">14. Cheat sheet</A></H2>
 
 <TABLE BORDER=1 CELLPADDING=4 CELLSPACING=0 WIDTH="100%">
 <TR BGCOLOR="#000080"><TH><FONT COLOR="#FFFFFF">I want to...</FONT></TH><TH><FONT COLOR="#FFFFFF">Type</FONT></TH></TR>
@@ -674,9 +724,10 @@ user doesn't have <TT>ipv6 inbound</TT>, or isn't dialed in.
 <TR><TD>See what's translated (r1)</TD><TD><TT>show nat64 translations</TT></TD></TR>
 <TR BGCOLOR="#E0E0E0"><TD>See the modems, and the rates calls trained at</TD><TD><TT>show modem</TT></TD></TR>
 <TR><TD>How many modems are in use</TD><TD><TT>show modem summary</TT></TD></TR>
-<TR BGCOLOR="#E0E0E0"><TD>See what happened</TD><TD><TT>show logging</TT></TD></TR>
-<TR><TD>Get help</TD><TD><TT>?</TT></TD></TR>
-<TR BGCOLOR="#E0E0E0"><TD>Leave</TD><TD><TT>exit</TT></TD></TR>
+<TR BGCOLOR="#E0E0E0"><TD>Reach a device's console</TD><TD><TT>telnet 10.64.1.4 2001</TT> (as1; sw1 2002, r1 2003)</TD></TR>
+<TR><TD>See what happened</TD><TD><TT>show logging</TT></TD></TR>
+<TR BGCOLOR="#E0E0E0"><TD>Get help</TD><TD><TT>?</TT></TD></TR>
+<TR><TD>Leave</TD><TD><TT>exit</TT></TD></TR>
 </TABLE>
 
 <P>

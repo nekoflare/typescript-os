@@ -65,12 +65,18 @@ the rack from its configuration (`migrate.py`; the old one is kept as
     sw1   Catalyst 2950, joining as1 and r1 (10.64.1.3)
     r1    2621: NAT of 10.64.0.0/16 out of the uplink (10.64.255.2), the
           old configuration's forwards and NAT64 prefix
+    ts1   2511 terminal server (10.64.1.4): its lines 1 to 3 are as1's,
+          sw1's and r1's consoles, by rollover cables, reached by Telnet
+          to 2001 to 2003 or by name from its exec
 
 Switches have VLANs, access and trunk ports (802.1Q, with DTP), and a
 spanning tree for each VLAN; routers route between VLANs on 802.1Q
-subinterfaces (`manual.html`, The switch and VLANs).
+subinterfaces (`manual.html`, The switch and VLANs). A terminal server's
+lines are serial ports, which rollover cables join to consoles: Telnet
+to its address at 2000 plus a line's number is put through to it
+(reverse Telnet), and so is a host's name (`ip host`) at its prompt.
 
-Their network is 10.64.1.0/24 (r1 .1, as1 .2, sw1 .3), the uplink's
+Their network is 10.64.1.0/24 (r1 .1, as1 .2, sw1 .3, ts1 .4), the uplink's
 10.64.255.0/24 and fd64:ffff::/64, where the server is .1 and ::1. Who had
 privilege 15 has it on every device (their console ports ask, `login
 local`), and in inf-eth0's own configuration.
@@ -139,4 +145,5 @@ on a VLAN are one segment, with what the switches put on it.
 (`nat64.py`), Telnet to their consoles (on `tcp.py`); `modem.py` is how
 modems train and the pace calls go at, `lines.py` the console ports'
 serial lines and `boot.py` what they show as devices boot. The tests are `python3 -m unittest
-test_rack test_net test_devices test_isp test_modem test_vlan`.
+test_rack test_net test_devices test_isp test_modem test_vlan
+test_ts`.

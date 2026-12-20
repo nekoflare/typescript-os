@@ -292,5 +292,21 @@ class Telco(unittest.TestCase):
         self.assertIn("% There's no rack here.", run(con, "connect r1"))
 
 
+
+class TerminalServer(unittest.TestCase):
+    def test_round_trip(self):
+        cfg = devices.config_for("c2511-rj", "ts1")
+        con = console(cfg, "ts1")
+        out = run(con, "conf t", "ip host as1 2001 10.64.1.4", "ip host r1 10.64.1.1", "line 1 8", "no exec",
+                  "transport input telnet", "line 9 16", "login", "password 0 x", "speed 19200", "line 17", "end")
+        self.assertIn("% Invalid input detected at '^' marker.", out)
+        self.assertEqual(cfg.hosts["r1"][0], 23)
+        self.assertFalse(cfg.ttys[8].exec)
+        self.assertTrue(cfg.ttys[9].exec)
+        text = "\n".join(cfg.render())
+        self.assertIn("ip host as1 2001 10.64.1.4", text)
+        self.assertIn("line 1 8\n no exec\n transport input telnet\nline 9 16\n password 8 ", text)
+        round_trip(self, cfg, devices.config_for("c2511-rj", "x"))
+
 if __name__ == "__main__":
     unittest.main()

@@ -70,8 +70,9 @@ import modem as modemmod
 import net
 import rack as rackmod
 import tcp
+import ios
 from devices import B_CHANNELS, MB, PERIOD_NOUN, PERIODS, AccessServerConfig, RouterConfig, TelcoConfig, config_for
-from ios import CONFIG_MAX, USERS_MAX, Failures, check_password, dotted_mac, hms
+from ios import CONFIG_MAX, LOGIN_DEADLINE, LOGIN_WAIT, USERS_MAX, Failures, check_password, dotted_mac, hms
 from nat64 import ICMP6, POOL, Nat64, checksum, pseudo6
 from net import BROADCAST, ETH_ARP, ETH_IP, ETH_IP6, MTU, TCP, UDP
 
@@ -1493,7 +1494,256 @@ class SpanningTree:
             }
 
 
-KINDS = {"access-server": AccessServer, "router": Router, "switch": Switch}
+# ------------------------------------------------------------ the terminal server
+
+
+class Tty:
+    """A terminal server's async line, at work: what holds it (a
+    connection's lines.Terminal, or an exec that started on it), and how
+    often it's been connected to."""
+
+    def __init__(self, n: int):
+        self.n = n
+        self.holder = None
+        self.exec = False
+        self.uses = 0
+
+
+class Listeners(dict):
+    """A terminal server's TCP ports: Telnet's, and reverse Telnet's to
+    each line (2000 + N), which are there only while the line can take a
+    connection; otherwise a connection is refused (RST)."""
+
+    def __init__(self, ts):
+        super().__init__({23: ts.telnet})
+        self.ts = ts
+
+    def tty(self, port):
+        n = port - devices.REVERSE_BASE if isinstance(port, int) else None
+        return n if n in self.ts.ttys else None
+
+    def __contains__(self, port):
+        if dict.__contains__(self, port):
+            return True
+        n = self.tty(port)
+        return n is not None and self.ts.available(n, "telnet")
+
+    def get(self, port, default=None):
+        if dict.__contains__(self, port):
+            return dict.get(self, port)
+        n = self.tty(port)
+        if n is None:
+            return default
+        return lambda reader, writer: self.ts.reverse(n, reader, writer)
+
+
+class TerminalServer(Routed):
+    """A 2511: its lines go to consoles, by rollover cables, and are
+    reached by Telnet to its address at 2000 + the line's number (reverse
+    Telnet), or from its own exec by a host's name (ip host) or `telnet`,
+    with IOS's escape (Ctrl+^ x) to suspend a connection, and `resume`,
+    `disconnect` and `show sessions`. A line whose exec is on starts one
+    when its device sends anything, and is busy with it until it's
+    cleared: lines to consoles want `no exec`."""
+
+    def __init__(self, isp, id):
+        super().__init__(isp, id)
+        n = sum(1 for p in isp.rack.model(id).ports if p.name.startswith("Line "))
+        self.ttys = {i: Tty(i) for i in range(1, n + 1)}
+        self.tcp.listeners = Listeners(self)
+
+    def available(self, n: int, transport: str) -> bool:
+        """Whether line `n` takes a connection (over `transport`: telnet,
+        or local, from its own exec)."""
+        c, t = self.config.ttys[n], self.ttys[n]
+        if not self.up or t.holder is not None or t.exec:
+            return False
+        return transport == "local" or c.transport in ("telnet", "all")
+
+    def serial_heard(self, port: str, data: bytes, speed: int) -> None:
+        """What the far end of line `port`'s cable sent, at `speed`."""
+        if not self.up or not port.startswith("Line "):
+            return
+        n = int(port.split()[1])
+        c, t = self.config.ttys[n], self.ttys[n]
+        data = lines.garble(data, speed, c.speed)
+        if t.holder is not None:
+            t.holder.heard(data)
+        elif c.exec:
+            t.exec = True  # an exec starts on the line, and holds it
+
+    def tty_send(self, n: int, data: bytes) -> None:
+        """Out of line `n`, down its cable."""
+        link = self.isp.rack.link_from((self.id, "Line %d" % n), self.isp.clock())
+        if not self.up or link is None or not link.up or link.b is None:
+            return
+        far = self.isp.net.behaviour(link.b[0])
+        speed = self.config.ttys[n].speed
+        if link.b[1] == "Console" and getattr(far, "con_line", None) is not None:
+            far.con_line.heard(data, speed)
+        elif hasattr(far, "serial_heard"):
+            far.serial_heard(link.b[1], data, speed)
+
+    def clear_tty(self, n: int) -> bool:
+        """`clear line N`: whatever holds it goes. Whether anything did."""
+        t = self.ttys[n]
+        if t.holder is None and not t.exec:
+            return False
+        if t.holder is not None:
+            t.holder.close()
+        t.holder, t.exec = None, False
+        return True
+
+    def stop(self) -> None:
+        for n in self.ttys:
+            self.clear_tty(n)
+        super().stop()
+
+    async def tty_login(self, n: int, s) -> bool:
+        """Line `n`'s login, if it has one, on session `s`'s connection."""
+        c = self.config.ttys[n]
+        if not c.login:
+            return True
+        if c.login == "line" and not c.password:
+            s.write(lines.NO_PASSWORD)
+            return False
+        s.out()
+        s.out("User Access Verification")
+        s.out()
+        if c.login == "local":
+            return await asyncio.wait_for(s.login(), LOGIN_DEADLINE) is not None
+        for _ in range(3):
+            p = await s.read_line("Password: ", False, LOGIN_WAIT)
+            if await self.isp.check(c.password, p):
+                return True
+        s.out("% Bad passwords")
+        return False
+
+    async def reverse(self, n: int, reader, writer) -> None:
+        """A Telnet connection to 2000 + `n`: put through to line `n`."""
+        t = self.ttys[n]
+        if not self.available(n, "telnet"):
+            writer.close()
+            return
+        peer = (writer.get_extra_info("peername") or ("?",))[0]
+        term = lines.Terminal(writer, name=self.config.hostname, owned=True)
+        t.holder = term
+        t.uses += 1
+        try:
+            s = ios.Session(self.console, reader, writer, peer, devices.REVERSE_BASE + n, -1)
+            if await self.tty_login(n, s):
+                await lines.relay(reader, writer, term, lambda d: self.tty_send(n, d), escape=False)
+        except (EOFError, asyncio.TimeoutError, ConnectionError, OSError):
+            pass
+        finally:
+            if t.holder is term:
+                t.holder = None
+            term.closed = True
+            writer.close()
+
+    # ---- connections from its own exec
+
+    def own_address(self, ip) -> bool:
+        return any(i.ip is not None and i.ip.ip == ip for i in self.config.interfaces.values())
+
+    async def open_connection(self, sh, host: str, port) -> None:
+        """`telnet HOST [PORT]`, or a host's name: to one of its own lines."""
+        cfg = self.config
+        if host in cfg.hosts:
+            hport, ip = cfg.hosts[host]
+            port = port or hport
+        else:
+            try:
+                ip = ipaddress.IPv4Address(host)
+            except ValueError:
+                sh.out('Translating "%s"' % host)
+                sh.out("% Unknown command or computer name, or unable to find computer address")
+                return
+            port = port or 23
+        sh.out("Trying %s (%s, %d)... " % (host, ip, port) if host in cfg.hosts else "Trying %s, %d ... " % (ip, port))
+        n = port - devices.REVERSE_BASE
+        if not self.own_address(ip) or n not in self.ttys:
+            sh.out("% Telnet to other hosts isn't there yet: only to this one's lines.")
+            return
+        if not self.available(n, "local"):
+            sh.out("% Connection refused by remote host")
+            return
+        sh.out("Open")
+        t = self.ttys[n]
+        term = lines.Terminal(sh.writer, name=host, address=str(ip))
+        term.tty = n
+        t.holder = term
+        t.uses += 1
+        if not hasattr(sh, "conns"):
+            sh.conns = []
+            sh.cleanups = getattr(sh, "cleanups", [])
+            sh.cleanups.append(lambda: self.release_all(sh))
+        sh.conns.append(term)
+        try:
+            ok = await self.tty_login(n, sh)
+        except asyncio.TimeoutError:
+            ok = False
+        if not ok:
+            self.release(sh, term)
+            return
+        await self.run_connection(sh, term)
+
+    async def run_connection(self, sh, term) -> None:
+        how = await lines.relay(sh.reader, sh.writer, term, lambda d: self.tty_send(term.tty, d))
+        if how == "escape":
+            sh.out()
+            return
+        self.release(sh, term)
+        if how == "eof":
+            raise EOFError
+
+    def live_conns(self, sh) -> list:
+        sh.conns = [c for c in getattr(sh, "conns", []) if not c.closed]
+        return sh.conns
+
+    def pick(self, sh, n):
+        conns = self.live_conns(sh)
+        if not conns:
+            sh.out("% No connections open")
+            return None
+        if n is None:
+            return conns[-1]
+        if not 1 <= n <= len(conns):
+            sh.out("% No connection %d" % n)
+            return None
+        return conns[n - 1]
+
+    async def resume(self, sh, n) -> None:
+        term = self.pick(sh, n)
+        if term is None:
+            return
+        sh.conns.remove(term)
+        sh.conns.append(term)
+        sh.out("[Resuming connection %d to %s ... ]" % (len(sh.conns), term.name))
+        sh.out()
+        await self.run_connection(sh, term)
+
+    def disconnect(self, sh, n) -> None:
+        term = self.pick(sh, n)
+        if term is None:
+            return
+        sh.out("Closing connection to %s [confirm]" % term.name)
+        self.release(sh, term)
+
+    def release(self, sh, term) -> None:
+        term.closed = True
+        t = self.ttys.get(getattr(term, "tty", None))
+        if t is not None and t.holder is term:
+            t.holder = None
+        if term in getattr(sh, "conns", []):
+            sh.conns.remove(term)
+
+    def release_all(self, sh) -> None:
+        for term in list(getattr(sh, "conns", [])):
+            self.release(sh, term)
+
+
+KINDS = {"access-server": AccessServer, "router": Router, "switch": Switch, "terminal-server": TerminalServer}
 
 
 # ------------------------------------------------------------ the telephone company
@@ -1584,10 +1834,13 @@ class Telco:
         sh.out()
         await sh.writer.drain()
         line = b.con_line
-        escaped = await lines.relay(
-            sh.reader, sh.writer, line.taps.append, line.taps.remove,
-            lambda data: line.heard(data, lines.DEFAULT_SPEED))
-        if not escaped:
+        term = lines.Terminal(sh.writer, name=id)
+        line.taps.append(term)
+        try:
+            how = await lines.relay(sh.reader, sh.writer, term, lambda data: line.heard(data, lines.DEFAULT_SPEED))
+        finally:
+            line.taps.remove(term)
+        if how == "eof":
             raise EOFError
         sh.out()
 

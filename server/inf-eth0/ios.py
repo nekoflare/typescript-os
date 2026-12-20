@@ -367,6 +367,9 @@ class Shell:
             line = "end"
         indent = len(line) - len(line.lstrip())
         line = line.strip()
+        fallback = getattr(self.console, "exec_fallback", None) if self.mode == "exec" else None
+        if not line and fallback is not None and await fallback(self, line):
+            return
         if not line or line.startswith("!"):
             return
         if line.endswith("?"):
@@ -379,6 +382,8 @@ class Shell:
             if g.cmd is not None:
                 self.mode = "config"
                 m = g
+        if m.cmd is None and fallback is not None and await fallback(self, line):
+            return
         if m.cmd is None:
             return self.error(m, line, indent)
         await m.cmd.fn(self, *m.args)
@@ -510,6 +515,9 @@ class Session(Shell):
 
     def close(self) -> None:
         self.closed = True
+        for f in getattr(self, "cleanups", ()):
+            f()
+        self.cleanups = []
         if not self.own:
             return  # a connection borrowed (connect): its owner's to close
         try:

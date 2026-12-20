@@ -757,10 +757,19 @@ class MigrateTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(os.path.exists(self.config + ".legacy"))
 
     async def test_up_at_once(self):
-        for id in ("as1", "sw1", "r1"):
+        for id in ("as1", "sw1", "r1", "ts1"):
             self.assertTrue(self.isp.net.behaviour(id).up, id)
         links = {(l.a, l.b): l.up for l in self.isp.rack.links(LATER)}
         self.assertTrue(all(links.values()), links)
+        self.assertIn((("as1", "Console"), ("ts1", "Line 1")), links)
+
+    async def test_consoles_through_ts1(self):
+        ts = self.isp.net.behaviour("ts1")
+        self.assertEqual(ts.config.hosts["sw1"], (2002, ipaddress.IPv4Address("10.64.1.4")))
+        self.isp.net.behaviour("as1").con_line.write("as1 talks\n")
+        self.assertFalse(ts.ttys[1].exec)  # no exec on its lines
+        self.assertIn(2001, ts.tcp.listeners)
+        self.assertEqual(self.isp.net.behaviour("as1").config.con_login, "local")
 
     async def test_accounts(self):
         telco = self.isp.telco_console.config

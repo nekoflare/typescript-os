@@ -671,7 +671,73 @@ class SwitchConfig(DeviceConfig):
         return ["ip default-gateway %s" % self.gateway, "!"]
 
 
-CONFIGS = {"access-server": AccessServerConfig, "router": RouterConfig, "switch": SwitchConfig}
+class TtyConfig:
+    """A terminal server's async line: whether an exec starts on it,
+    what may connect to it (reverse Telnet), how it's logged in to, and
+    its speed."""
+
+    def __init__(self):
+        self.exec = True
+        self.transport = "all"
+        self.login = None  # None, "line" or "local"
+        self.password = None
+        self.speed = lines.DEFAULT_SPEED
+
+    def key(self):
+        return (self.exec, self.transport, self.login, self.password, self.speed)
+
+    def render(self) -> list:
+        c = []
+        if not self.exec:
+            c.append(" no exec")
+        if self.password:
+            c.append(" password 8 %s" % self.password)
+        if self.login:
+            c.append(" login local" if self.login == "local" else " login")
+        if self.speed != lines.DEFAULT_SPEED:
+            c.append(" speed %d" % self.speed)
+        if self.transport != "all":
+            c.append(" transport input %s" % self.transport)
+        return c
+
+
+HOSTS_MAX = 64
+# Reverse Telnet to line N is TCP port 2000 + N, as IOS has it.
+REVERSE_BASE = 2000
+
+
+class TerminalServerConfig(DeviceConfig):
+    """A 2511's: its async lines, and names for them (ip host)."""
+
+    def __init__(self, model_key="c2511-rj", hostname="ts1"):
+        super().__init__(model_key, hostname)
+        n = sum(1 for p in self.model.ports if p.name.startswith("Line "))
+        self.ttys = {i: TtyConfig() for i in range(1, n + 1)}
+        self.hosts = collections.OrderedDict()  # name: (port, IPv4Address)
+
+    def render_globals(self) -> list:
+        c = ["ip host %s %d %s" % (name, port, ip) for name, (port, ip) in self.hosts.items()]
+        return c + ["!"] if c else c
+
+    def render_lines(self) -> list:
+        """Its lines, as IOS groups them: runs alike."""
+        c, start = [], None
+        ns = sorted(self.ttys)
+        for i, n in enumerate(ns):
+            if start is None:
+                start = n
+            last = i + 1 == len(ns) or self.ttys[ns[i + 1]].key() != self.ttys[n].key()
+            if last:
+                c.append("line %d" % n if start == n else "line %d %d" % (start, n))
+                c += self.ttys[n].render()
+                start = None
+        return c
+
+
+CONFIGS = {
+    "access-server": AccessServerConfig, "router": RouterConfig, "switch": SwitchConfig,
+    "terminal-server": TerminalServerConfig,
+}
 
 
 def config_for(model_key: str, hostname: str):
@@ -701,7 +767,7 @@ async def c_show_version(sh):
     up = int(time.time() - booted)
     for line in (
         "Cisco Internetwork Operating System Software",
-        "IOS (tm) %s Software (%s), Version %s, RELEASE SOFTWARE (fc1)" % (plat, image[:-3].upper() + "-M", version),
+        "IOS (tm) %s Software (%s), Version %s, RELEASE SOFTWARE (fc1)" % (plat, boot.image_name(image), version),
         "Copyright (c) 1986-2003 by cisco Systems, Inc.",
         "",
         "%s uptime is %s" % (cfg.hostname, ios_uptime(max(0, up))),
@@ -2191,6 +2257,137 @@ async def c_clear_con(sh):
     line.clear()
 
 
+# ---- a terminal server's lines and hosts
+
+
+def tty_range(sh):
+    return [sh.config.ttys[n] for n in sh.ttys]
+
+
+async def c_ts_line(sh, a, b=None):
+    b = a if b is None else b
+    n = len(sh.config.ttys)
+    if not 1 <= a <= b <= n:
+        sh.out("%% Lines are 1 to %d." % n)
+        return
+    sh.ttys = range(a, b + 1)
+    sh.mode = "config-async"
+
+
+async def c_tty_set(sh, **kw):
+    for t in tty_range(sh):
+        for k, v in kw.items():
+            setattr(t, k, v)
+    sh.configured()
+
+
+async def c_tty_login(sh, how):
+    await c_tty_set(sh, login=how)
+    if how == "line" and not isinstance(sh, Replay):
+        for n, t in zip(sh.ttys, tty_range(sh)):
+            if not t.password:
+                sh.out("Login disabled on line %d, until 'password' is set" % n)
+
+
+async def c_tty_password(sh, rest):
+    h = await hashed(sh, rest)
+    if h is not None:
+        await c_tty_set(sh, password=h)
+
+
+async def c_tty_speed(sh, n):
+    if n not in lines.SPEEDS:
+        sh.out("%% Speeds are %s." % ", ".join(map(str, lines.SPEEDS)))
+        return
+    await c_tty_set(sh, speed=n)
+
+
+async def c_ip_host(sh, name, a, b=None):
+    port, ip = (23, a) if b is None else (a, b)
+    hosts = sh.config.hosts
+    if not re.match(r"[A-Za-z][A-Za-z0-9_.-]{0,62}$", name):
+        sh.out("% A host's name starts with a letter.")
+        return
+    if name not in hosts and len(hosts) >= HOSTS_MAX:
+        sh.out("%% There are %d hosts already." % HOSTS_MAX)
+        return
+    hosts[name] = (port, ip)
+    changed(sh)
+
+
+async def c_no_ip_host(sh, name, *rest):
+    if sh.config.hosts.pop(name, None) is None:
+        sh.out("%% There's no host %s." % name)
+        return
+    changed(sh)
+
+
+async def c_show_hosts(sh):
+    sh.out("Default domain is not set")
+    sh.out("Name/address lookup uses static mappings")
+    sh.out()
+    sh.out("Host                      Port  Flags      Age Type   Address(es)")
+    for name, (port, ip) in sh.config.hosts.items():
+        sh.out("%-25s %-5d (perm, OK)  0   IP    %s" % (name, port, ip))
+
+
+async def c_show_line(sh):
+    d = sh.device
+    sh.out("   Tty Typ     Tx/Rx    A Modem  Roty AccO AccI   Uses   Noise  Overruns   Int")
+    con = d.con_line.session if d is not None and d.con_line is not None else None
+    sh.out("%s    0 CTY              -    -      -    -    -  %5d       0     0/0       -" % ("*" if con else " ", 0))
+    for n, t in sh.config.ttys.items():
+        st = d.ttys[n] if d is not None else None
+        busy = st is not None and (st.holder is not None or st.exec)
+        sh.out("%s%5d TTY %6d/%-6d -    -      -    -    -  %5d       0     0/0       -" % (
+            "*" if busy else " ", n, t.speed, t.speed, st.uses if st else 0))
+    base = len(sh.config.ttys) + 1
+    sh.out("  %4d AUX   9600/9600  -    -      -    -    -      0       0     0/0       -" % base)
+    for i, s in enumerate(sh.console.sessions):
+        sh.out("%s%5d VTY              -    -      -    -    -  %5d       0     0/0       -" % ("*" if s else " ", base + 1 + i, 0))
+    sh.out()
+
+
+async def c_clear_tty(sh, n):
+    d = sh.device
+    if d is None or n not in d.ttys:
+        sh.out("%% There's no line %d." % n)
+        return
+    a = await sh.ask("[confirm]")
+    if a is None or a.strip().lower() not in ("", "y", "yes"):
+        return
+    if not d.clear_tty(n):
+        sh.out("%% Line %d isn't in use." % n)
+        return
+    sh.console.log("%%LINE-5-CLEARED: tty%d cleared by %s%s", n, sh.user, sh.where())
+    sh.out(" [OK]")
+
+
+async def c_telnet(sh, host, port=None):
+    if sh.device is not None:
+        await sh.device.open_connection(sh, host, port)
+
+
+async def c_resume(sh, n=None):
+    if sh.device is not None:
+        await sh.device.resume(sh, n)
+
+
+async def c_disconnect(sh, n=None):
+    if sh.device is not None:
+        sh.device.disconnect(sh, n)
+
+
+async def c_show_sessions(sh):
+    conns = [c for c in getattr(sh, "conns", []) if not c.closed]
+    if not conns:
+        sh.out("% No connections open")
+        return
+    sh.out("Conn Host                Address             Byte  Idle Conn Name")
+    for i, c in enumerate(conns, 1):
+        sh.out("%s%4d %-19s %-19s %4d %5d %s" % ("*" if c is conns[-1] else " ", i, c.name, c.address, len(c.buf), 0, c.name))
+
+
 async def c_connect(sh, name):
     d = sh.device
     if d is None:
@@ -2256,7 +2453,7 @@ HELP.update({
 })
 
 MODES = dict(ios.MODES)
-MODES.update({"config-controller": "(config-controller)", "config-tty": "(config-line)", "config-vlan": "(config-vlan)", "config-subif": "(config-subif)", "config-con": "(config-line)"})
+MODES.update({"config-controller": "(config-controller)", "config-tty": "(config-line)", "config-vlan": "(config-vlan)", "config-subif": "(config-subif)", "config-con": "(config-line)", "config-async": "(config-line)"})
 
 
 def common_tables():
@@ -2537,10 +2734,55 @@ def telco_tables():
     return t
 
 
+def terminal_server_tables():
+    t = routing_tables(common_tables())
+    t["config"] += [
+        Cmd("line <1-16>", c_ts_line),
+        Cmd("line <1-16> <1-16>", c_ts_line),
+        Cmd("ip host WORD <1-65535> A.B.C.D", c_ip_host, arg="NAME, then a port, then an address"),
+        Cmd("ip host WORD A.B.C.D", c_ip_host),
+        Cmd("no ip host WORD", c_no_ip_host),
+        Cmd("no ip host WORD LINE", c_no_ip_host, hidden=True),
+    ]
+    t["config-async"] = SUBMODE + [
+        Cmd("exec", lambda sh: c_tty_set(sh, exec=True)),
+        Cmd("no exec", lambda sh: c_tty_set(sh, exec=False)),
+        Cmd("transport input telnet", lambda sh: c_tty_set(sh, transport="telnet")),
+        Cmd("transport input all", lambda sh: c_tty_set(sh, transport="all")),
+        Cmd("transport input none", lambda sh: c_tty_set(sh, transport="none")),
+        Cmd("login local", lambda sh: c_tty_login(sh, "local")),
+        Cmd("login", lambda sh: c_tty_login(sh, "line")),
+        Cmd("no login", lambda sh: c_tty_login(sh, None)),
+        Cmd("password LINE", c_tty_password, arg="[0|8] PASSWORD"),
+        Cmd("no password", lambda sh: c_tty_set(sh, password=None)),
+        Cmd("speed <300-115200>", c_tty_speed),
+        Cmd("no speed", lambda sh: c_tty_speed(sh, lines.DEFAULT_SPEED)),
+        Cmd("stopbits LINE", c_ignore, hidden=True),
+        Cmd("flowcontrol LINE", c_ignore, hidden=True),
+        Cmd("exec-timeout LINE", c_ignore, hidden=True),
+    ]
+    t["exec"] += [
+        Cmd("show line", c_show_line, 1),
+        Cmd("show hosts", c_show_hosts, 1),
+        Cmd("show sessions", c_show_sessions, 1),
+        Cmd("clear line <1-16>", c_clear_tty),
+        Cmd("telnet WORD", c_telnet, 1),
+        Cmd("telnet WORD <1-65535>", c_telnet, 1),
+        Cmd("connect WORD", c_telnet, 1),
+        Cmd("connect WORD <1-65535>", c_telnet, 1),
+        Cmd("resume", c_resume, 1),
+        Cmd("resume <1-16>", c_resume, 1),
+        Cmd("disconnect", c_disconnect, 1),
+        Cmd("disconnect <1-16>", c_disconnect, 1),
+    ]
+    return t
+
+
 TABLES = {
     "access-server": access_server_tables(),
     "router": router_tables(),
     "switch": switch_tables(),
+    "terminal-server": terminal_server_tables(),
     "telco": telco_tables(),
 }
 for _t in TABLES.values():
@@ -2550,6 +2792,24 @@ for _t in TABLES.values():
 
 class Console(ios.Console):
     """A device's console (or inf-eth0's: kind "telco")."""
+
+    async def exec_fallback(self, sh, line: str) -> bool:
+        """An exec's line that isn't a command: a host's name connects to
+        it, and an empty line resumes the last connection, on a device that
+        makes connections (a terminal server)."""
+        d = self.device
+        if not hasattr(d, "open_connection"):
+            return False
+        if not line:
+            if any(not c.closed for c in getattr(sh, "conns", [])):
+                await d.resume(sh, None)
+                return True
+            return False
+        name = line.split()[0]
+        if len(line.split()) == 1 and name in self.config.hosts:
+            await d.open_connection(sh, name, None)
+            return True
+        return False
 
     modes = MODES
     help = HELP
