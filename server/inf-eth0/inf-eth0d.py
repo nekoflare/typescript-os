@@ -38,6 +38,10 @@ NAME [LEVEL]` sets a password (asked for) in inf-eth0's configuration, and
 a privilege level (15: builds the rack); `inf-eth0d.py remove NAME` takes
 an account away; `list` lists them; `rack ...` changes the rack. SIGHUP
 then, if the server's running.
+
+The rack's page (site/rack.html) opens a WebSocket at /inf-eth0/rack,
+which nginx passes here too: view.py shows it the rack, live, and takes
+the changes of who builds it.
 """
 
 import asyncio
@@ -62,6 +66,7 @@ import devices
 import isp as ispmod
 import migrate
 import rack
+import view
 from devices import TelcoConfig
 from ios import hash_password
 from isp import AccessServer, Refused, Router
@@ -69,6 +74,8 @@ from modem import CALLER_MODEMS
 from migrate import ROUTER_OUTSIDE6, UPLINK6, UPLINK_HOST, UPLINK_NET
 
 LISTEN = ("127.0.0.1", 8601)
+# The rack's page's WebSocket (view.py); anything else is a call.
+RACK_PATH = "/inf-eth0/rack"
 TAP = "inf-eth0"
 DNAT_CHAIN = "INF-ETH0-DNAT"
 CONFIG = os.environ.get("INF_ETH0_CONFIG", "/etc/inf-eth0/startup-config")
@@ -383,6 +390,7 @@ class Server:
     def __init__(self, isp, host):
         self.isp = isp
         self.host = host
+        self.hub = view.Hub(isp)
 
     async def train(self, reader, writer, call):
         """The call rings and trains (isp.place), while the caller may hang
@@ -420,6 +428,9 @@ class Server:
                 "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
                 "Connection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n" % accept
             ).encode())
+            if headers[":path"].split("?")[0] == RACK_PATH:
+                await self.hub.session(reader, writer, ws_read, ws_send, peer)
+                return
             # Its modem ({"modem": ...}), or, from a client from before
             # modems trained, its user name and password at once.
             m = await asyncio.wait_for(ws_read(reader, writer), LOGIN_TIMEOUT)
@@ -484,10 +495,12 @@ class Server:
 
 
 async def read_request(reader):
+    """The request's headers, by lower-case name, and its path as
+    ":path"; None if it isn't a GET."""
     line = await reader.readline()
     if not line.startswith(b"GET "):
         return None
-    headers = {}
+    headers = {":path": line.split(b" ")[1].decode("latin-1") if line.count(b" ") >= 2 else "/"}
     while True:
         line = await reader.readline()
         if line in (b"\r\n", b"\n", b""):
@@ -611,6 +624,7 @@ async def main() -> None:
     await asyncio.start_server(lambda r, w: isp.telco_console.serve(r, w, CONSOLE[1]), *CONSOLE)
     asyncio.create_task(isp.run())
     asyncio.create_task(housekeeping(server))
+    asyncio.create_task(server.hub.run())
     log.info("listening on %s:%d; the uplink is %s, %s/%d", *LISTEN, TAP, UPLINK_HOST, UPLINK_NET.prefixlen)
     log.info("console on %s:%d", *CONSOLE)
     async with s:

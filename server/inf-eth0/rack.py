@@ -605,6 +605,26 @@ class Rack:
         if o is not None:
             raise RackError("%s is in the way." % o)
 
+    def new_rack(self, name: str, units: int = RACK_UNITS) -> None:
+        if not re.match(r"[A-Za-z0-9]{1,8}$", name):
+            raise RackError("A rack's name is letters and digits (8 at most).")
+        if any(r.lower() == name.lower() for r in self.racks):
+            raise RackError("There's a rack %s already." % name)
+        if len(self.racks) >= LIMITS["racks"]:
+            raise RackError("There's no room for another rack.")
+        if not 4 <= units <= RACK_UNITS:
+            raise RackError("A rack has 4 to %d units." % RACK_UNITS)
+        self.racks[name] = units
+
+    def remove_rack(self, name: str) -> None:
+        if name not in self.racks:
+            raise RackError("There's no rack %s." % name)
+        if any(d.get("rack") == name for d in self.devices.values()):
+            raise RackError("Rack %s isn't empty." % name)
+        if len(self.racks) == 1:
+            raise RackError("Rack %s is the only one." % name)
+        del self.racks[name]
+
     def move(self, id: str, rack: str, u: int) -> None:
         """Moves a device to another place; its cables come with it."""
         if self.model(id).fixed:
@@ -746,6 +766,8 @@ class Rack:
 USAGE = """\
 rack show
 rack catalogue
+rack new-rack NAME [UNITS]         another rack (42U unless said)
+rack remove-rack NAME              an empty one
 rack add MODEL RACK U [NAME]       racks a device, its lowest unit at U
 rack move DEVICE RACK U
 rack remove DEVICE                 (its cables unplugged first)
@@ -789,6 +811,13 @@ def command(rack: Rack, args: list, now: float) -> str:
         for k, c in CABLES.items():
             lines.append("  %-9s %s" % (k, c["name"]))
         return "\n".join(lines)
+    if verb == "new-rack" and len(a) in (1, 2):
+        rack.new_rack(a[0], unit(a[1]) if len(a) == 2 else RACK_UNITS)
+        return "Rack %s." % a[0]
+    if verb == "remove-rack":
+        n(1)
+        rack.remove_rack(a[0])
+        return ""
     if verb == "add" and len(a) in (3, 4):
         return "Racked %s." % rack.add(a[0], a[1], unit(a[2]), now, a[3] if len(a) == 4 else None)
     if verb == "move":

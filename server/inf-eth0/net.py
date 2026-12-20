@@ -80,6 +80,9 @@ class Net:
         # Links that aren't the rack's cables (tests' hosts): port: far port.
         self.extra = {}
         self.stats = {"frames": 0, "lost": 0}
+        # Frames each port has put on the wire or taken off it (the rack
+        # page's activity lights): port: count.
+        self.activity = {}
         # Goes up whenever what's up, linked or configured may have changed
         # (what devices work out of all that can be kept until it does).
         self.generation = 0
@@ -134,6 +137,9 @@ class Net:
             return
         (fid, fport), mismatch = p
         self.stats["frames"] += 1
+        act = self.activity
+        act[(id, port)] = act.get((id, port), 0) + 1
+        act[p[0]] = act.get(p[0], 0) + 1
         if mismatch and self.random.random() < MISMATCH_LOSS:
             self.stats["lost"] += 1
             return

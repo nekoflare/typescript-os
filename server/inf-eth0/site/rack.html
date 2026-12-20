@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TSOnline Network</title>
+<link rel="stylesheet" href="rack.css">
+</head>
+<body>
+
+<header class="top">
+  <a class="brand" href="index.html" title="Back to TSOnline">TSOnline <span>Network</span></a>
+  <span class="pill" id="conn"><i></i><b>Connecting</b></span>
+  <span class="grow"></span>
+  <span class="stat" id="summary"></span>
+  <button class="ghost" id="account">Log in</button>
+</header>
+
+<div class="app">
+  <aside class="side left" id="left">
+    <section>
+      <h2>Devices</h2>
+      <input type="search" id="find" placeholder="Find a device or cable" autocomplete="off">
+      <ul class="list" id="devices"></ul>
+    </section>
+    <section class="builder" hidden>
+      <h2>Catalogue</h2>
+      <p class="hint">Drag one into a rack, or click it and then a slot.</p>
+      <ul class="cards" id="catalogue"></ul>
+    </section>
+    <section class="builder" hidden>
+      <h2>Cables</h2>
+      <p class="hint">Pick one, then click the two ports it joins.</p>
+      <div class="chips" id="cables"></div>
+    </section>
+    <section class="builder" hidden>
+      <h2>Racks</h2>
+      <ul class="list" id="racks"></ul>
+      <button class="wide" id="newrack">Add a rack</button>
+    </section>
+  </aside>
+
+  <main class="stage" id="stage">
+    <div class="mode" id="mode" hidden><span id="modetext"></span><button class="ghost small" id="modecancel">Cancel <kbd>Esc</kbd></button></div>
+    <div id="view" class="view"></div>
+    <div class="tools">
+      <button class="icon" id="zoomout" title="Zoom out">&minus;</button>
+      <span id="zoomlevel">100%</span>
+      <button class="icon" id="zoomin" title="Zoom in">+</button>
+      <button class="ghost small" id="fit" title="Fit the whole rack">Fit</button>
+      <label class="toggle"><input type="checkbox" id="showcables" checked> Cables</label>
+      <button class="ghost small" id="sidetoggle" title="Panels">Panels</button>
+    </div>
+  </main>
+
+  <aside class="side right" id="inspector">
+    <div class="empty">
+      <h2>Nothing selected</h2>
+      <p>Click a device, a port or a cable to see what it's doing. Drag the background to pan; scroll or pinch to zoom.</p>
+    </div>
+  </aside>
+</div>
+
+<div class="toasts" id="toasts"></div>
+
+<dialog id="login">
+  <form method="dialog" id="loginform">
+    <h2>Log in to build</h2>
+    <p class="hint">Anyone can watch the rack. Only accounts of inf-eth0's with privilege 15 can change it.</p>
+    <label>User name <input id="user" autocomplete="username" required></label>
+    <label>Password <input id="password" type="password" autocomplete="current-password" required></label>
+    <p class="error" id="loginerr"></p>
+    <div class="row"><button type="button" class="ghost" id="logincancel">Cancel</button><button type="submit" class="primary">Log in</button></div>
+  </form>
+</dialog>
+
+<dialog id="ask">
+  <form method="dialog" id="askform">
+    <h2 id="asktitle"></h2>
+    <p id="asktext"></p>
+    <label id="askfield" hidden><span id="asklabel"></span> <input id="askinput" autocomplete="off"></label>
+    <div class="row"><button type="button" class="ghost" id="askno">Cancel</button><button type="submit" class="primary" id="askyes">OK</button></div>
+  </form>
+</dialog>
+
+<script src="rack.js"></script>
+</body>
+</html>

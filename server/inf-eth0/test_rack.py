@@ -216,5 +216,27 @@ class Changes(unittest.TestCase):
         self.assertTrue(again.link_from(("uplink", "Internet"), LATER).up)
 
 
+
+class Racks(unittest.TestCase):
+    def test_new_and_remove(self):
+        r = Rack()
+        self.assertEqual(command(r, ["new-rack", "B", "24"], T), "Rack B.")
+        self.assertEqual(r.racks, {"A": 42, "B": 24})
+        for args, why in ((["new-rack", "b"], "There's a rack b already."),
+                          (["new-rack", "C", "50"], "A rack has 4 to 42 units."),
+                          (["new-rack", "no way"], "A rack's name is letters and digits (8 at most).")):
+            with self.assertRaises(RackError) as e:
+                command(r, args, T)
+            self.assertEqual(str(e.exception), why)
+        command(r, ["add", "c2620", "B", "24"], T)
+        with self.assertRaises(RackError) as e:
+            command(r, ["remove-rack", "B"], T)
+        self.assertEqual(str(e.exception), "Rack B isn't empty.")
+        command(r, ["remove", "r1"], T)
+        command(r, ["remove-rack", "B"], T)
+        with self.assertRaises(RackError) as e:
+            command(r, ["remove-rack", "A"], T)
+        self.assertEqual(str(e.exception), "Rack A is the only one.")
+
 if __name__ == "__main__":
     unittest.main()

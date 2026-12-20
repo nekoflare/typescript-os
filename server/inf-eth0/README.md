@@ -16,11 +16,13 @@ Install it (as root, on a Linux server with `/dev/net/tun`, iptables and
 Python 3):
 
     mkdir -p /opt/inf-eth0
-    cp inf-eth0d.py migrate.py ios.py devices.py isp.py lines.py boot.py tcp.py modem.py nat64.py rack.py net.py firewall.sh /opt/inf-eth0/
+    cp inf-eth0d.py migrate.py ios.py devices.py isp.py lines.py boot.py view.py tcp.py modem.py nat64.py rack.py net.py firewall.sh /opt/inf-eth0/
     cp inf-eth0.service /etc/systemd/system/
     systemctl daemon-reload && systemctl enable --now inf-eth0
 
-put `nginx.conf`'s location in the site's HTTPS server block (and the
+copy `site/` there too (`/opt/inf-eth0/site`; `make deploy-inf-eth0`
+at the top level does all of it), and put `nginx.conf`'s locations in
+the site's HTTPS server block (and the
 zones it names, in the http block: they limit how often each address
 calls), and give yourself an account that builds the rack (privilege
 15):
@@ -42,7 +44,18 @@ rack ...` changes (then `systemctl reload inf-eth0`):
     inf-eth0d.py rack connect crossover sw1:fa0/24 sw2:fa0/24
     inf-eth0d.py rack show
 
-`rack catalogue` lists the models and cables. A link comes up where a
+`rack catalogue` lists the models and cables. The site's `rack.html`
+draws the rack, live, for everyone: each rack's front and back, the
+devices as they look, the cables, and the lights as they are (links,
+traffic, ports the spanning tree blocks, the access server's modems), with
+no caller's name or address. Who has an account of inf-eth0's with
+privilege 15 logs on there and builds it: racks devices from the
+catalogue, drags them to move them, runs cables between ports, plugs and
+unplugs them and switches devices on and off. What they ask for is
+`rack ...`'s commands, which the daemon checks, does, saves and shows
+every page at once (`view.py`, by the WebSocket nginx passes at
+`/inf-eth0/rack`); `rack new-rack NAME` and `rack remove-rack NAME` add
+and take away racks. A link comes up where a
 cable of the right kind joins ports that agree; a device boots when it's
 powered, and its running configuration is then its startup one,
 `/etc/inf-eth0/devices/ID`. Each is configured as the real one is, from
@@ -144,6 +157,7 @@ on a VLAN are one segment, with what the switches put on it.
 `isp.py` what the devices do with them: calls, DHCP, routing, NAT, NAT64
 (`nat64.py`), Telnet to their consoles (on `tcp.py`); `modem.py` is how
 modems train and the pace calls go at, `lines.py` the console ports'
-serial lines and `boot.py` what they show as devices boot. The tests are `python3 -m unittest
-test_rack test_net test_devices test_isp test_modem test_vlan
-test_ts`.
+serial lines and `boot.py` what they show as devices boot; `view.py` is
+the rack page's side (`site/rack.html`, `rack.css` and `rack.js` the page's). The
+tests are `python3 -m unittest test_rack test_net test_devices test_isp
+test_modem test_vlan test_ts test_view`.
