@@ -824,6 +824,9 @@ async def c_enable(sh):
     if sh.priv >= 15:
         return
     if not sh.config.enable:
+        if getattr(sh, "console_line", False):
+            sh.priv = 15  # the console needs none, as IOS's doesn't
+            return
         sh.out("% No password set")
         return
     for _ in range(3):

@@ -437,7 +437,8 @@ class IspTest(unittest.IsolatedAsyncioTestCase):
         await settle()
         self.assertTrue(call.ip()[-1][33] & tcp.RST)
 
-    async def test_connect(self):
+    def laptop(self):
+        """A Telnet connection's ends, for inf-eth0's connect."""
         reader = asyncio.StreamReader()
         out = []
 
@@ -458,14 +459,87 @@ class IspTest(unittest.IsolatedAsyncioTestCase):
                 return ("127.0.0.1", 1) if name == "peername" else default
 
         sh = type("Sh", (), {"reader": reader, "writer": W(), "out": lambda self, t="": out.append(t.encode() + b"\n")})()
-        reader.feed_data(b"neko\r\npw\r\nshow version\r\nexit\r\n")
-        await self.isp.telco.connect_console(sh, "AS1")
+        return sh, reader, out
+
+    async def test_connect(self):
+        sh, reader, out = self.laptop()
+        task = asyncio.ensure_future(self.isp.telco.connect_console(sh, "AS1"))
+        reader.feed_data(b"\r\nshow version\r\n")
+        await settle()
+        reader.feed_data(b"\x1ex")
+        await task
         text = b"".join(out)
+        self.assertIn(b"\xff\xfb\x01", text)  # WILL ECHO: the console echoes
+        self.assertIn(b"as1>show version", text)
         self.assertIn(b"as1 uptime is", text)
-        self.assertIn(b"[Connection to as1 closed by foreign host]", text)
         self.assertNotIn(b"<closed>", text)
+        # The exec is the line's: it's still there for whoever's next.
+        sh, reader, out = self.laptop()
+        task = asyncio.ensure_future(self.isp.telco.connect_console(sh, "as1"))
+        reader.feed_data(b"\r\nenable\r\n")
+        await settle()
+        reader.feed_data(b"\x1ex")
+        await task
+        text = b"".join(out)
+        self.assertNotIn(b"Press RETURN", text)
+        self.assertIn(b"as1#", text)  # no enable secret: the console needs none
 
+    async def test_console_login_and_speed(self):
+        await self.as1("configure terminal", "line con 0", "login local", "end")
+        line = self.isp.net.behaviour("as1").con_line
+        heard = []
+        tap = type("Tap", (), {"speed": 9600, "heard": lambda self, b: heard.append(b)})()
+        line.taps.append(tap)
+        line.heard(b"\r", 9600)
+        await settle()
+        self.assertIn(b"Username: ", b"".join(heard))
+        line.heard(b"neko\r", 9600)
+        await settle()
+        line.heard(b"pw\r", 9600)
+        for _ in range(500):  # the password's checked in a thread
+            if b"".join(heard).endswith(b"#"):
+                break
+            await asyncio.sleep(0.01)
+        text = b"".join(heard)
+        self.assertNotIn(b"pw", text.split(b"Password: ")[-1])  # not echoed
+        self.assertTrue(text.endswith(b"as1#"), text[-40:])
+        # At the wrong speed, what's sent is garbage both ways.
+        heard.clear()
+        tap.speed = 19200
+        line.write("hello\n")
+        self.assertNotIn(b"hello", b"".join(heard))
+        line.heard(b"show version\r", 19200)
+        await settle()
+        self.assertNotIn(b"as1 uptime", b"".join(heard))
 
+    async def test_boot(self):
+        b = self.isp.net.behaviour("as1")
+        heard = []
+        tap = type("Tap", (), {"speed": 9600, "heard": lambda self, d: heard.append(d)})()
+        b.con_line.taps.append(tap)
+        self.isp.rack.switch("as1", False, self.clock[0])
+        await self.isp.tick()
+        self.assertFalse(b.up)
+        self.isp.rack.switch("as1", True, self.clock[0])
+        await self.isp.tick()
+        text = b"".join(heard)
+        self.assertIn(b"System Bootstrap", text)
+        self.assertNotIn(b"[OK]", text)
+        b.con_line.heard(b"\r", 9600)  # nobody's listening yet
+        self.clock[0] += 60
+        await self.isp.tick()
+        self.assertIn(b"#" * 10 + b" [OK]", b"".join(heard))
+        self.assertNotIn(b"Press RETURN", b"".join(heard))
+        self.assertIsNone(b.con_line.session)
+        self.clock[0] += 40
+        await self.isp.tick()
+        await settle()
+        text = b"".join(heard)
+        self.assertTrue(b.up)
+        self.assertIn(b"IOS (tm) 5300 Software", text)
+        self.assertIn(b"Press RETURN to get started!", text)
+        self.assertGreater(text.index(b"%LINK-3-UPDOWN: Interface FastEthernet0, changed state to up"),
+                           text.index(b"Press RETURN"))
 
     async def as1(self, *lines):
         t = Term(self.isp.consoles["as1"])

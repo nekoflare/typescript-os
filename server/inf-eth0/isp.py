@@ -65,6 +65,7 @@ import time
 import types
 
 import devices
+import lines
 import modem as modemmod
 import net
 import rack as rackmod
@@ -270,6 +271,8 @@ class Managed:
     what the console's commands ask of it."""
 
     console = None
+    # Its console port's line (lines.py).
+    con_line = None
 
     @property
     def config(self):
@@ -320,11 +323,31 @@ class Managed:
 
     def halt(self) -> None:
         """Its console's sessions end: it's lost power."""
+        if self.con_line is not None:
+            self.con_line.end()
         if self.console is None:
             return
         for s in self.console.sessions:
             if s is not None:
                 s.close()
+
+    def link(self, port: str, up: bool) -> None:
+        """Logs what a link's coming up or going down does to an interface
+        or controller of its."""
+        super().link(port, up)
+        if self.console is None:
+            return
+        st = "up" if up else "down"
+        if port.startswith("T1 "):
+            self.console.log("%%CONTROLLER-5-UPDOWN: Controller T1 %s, changed state to %s", port[3:], st)
+            return
+        for i in self.config.interfaces.values():
+            if i.port == port and i.kind == "ethernet":
+                if up and i.shutdown:
+                    return
+                self.console.log("%%LINK-3-UPDOWN: Interface %s, changed state to %s", i.name, st)
+                self.console.log("%%LINEPROTO-5-UPDOWN: Line protocol on Interface %s, changed state to %s", i.name, st)
+                return
 
     def tick(self, now: float) -> None:
         pass
@@ -1007,6 +1030,7 @@ class AccessServer(Routed):
                 m.reset()
 
     def link(self, port: str, up: bool) -> None:
+        super().link(port, up)
         if port.startswith("T1 ") and not up:
             n = int(port[3:])
             for c in self.callers():
@@ -1544,25 +1568,28 @@ class Telco:
             raise
 
     async def connect_console(self, sh, name: str) -> None:
-        """`connect DEVICE`: the session goes to that device's console until
-        it's left."""
+        """`connect DEVICE`: a terminal at 9600 plugged into the device's
+        console port, at the rack, until Ctrl+^ x (or the connection ends)."""
         try:
             id = self.isp.rack.device(name)
         except rackmod.RackError as e:
             sh.out("%% %s" % e)
             return
         b = self.isp.net.behaviour(id)
-        con = self.isp.consoles.get(id)
-        if con is None or b is None:
-            sh.out("%% %s has no console." % id)
+        line = getattr(b, "con_line", None)
+        if line is None:
+            sh.out("%% %s has no console port." % id)
             return
-        if not b.up:
-            sh.out("%% %s is %s." % (id, self.isp.rack.state(id, self.isp.clock())))
-            return
-        sh.out("Trying %s ... Open" % id)
-        await con.serve(sh.reader, sh.writer, 0, own=False)
+        sh.out("Trying %s's console ... Open" % id)
         sh.out()
-        sh.out("[Connection to %s closed by foreign host]" % id)
+        await sh.writer.drain()
+        line = b.con_line
+        escaped = await lines.relay(
+            sh.reader, sh.writer, line.taps.append, line.taps.remove,
+            lambda data: line.heard(data, lines.DEFAULT_SPEED))
+        if not escaped:
+            raise EOFError
+        sh.out()
 
 
 # ------------------------------------------------------------ the whole
@@ -1630,6 +1657,7 @@ class Isp:
                 continue
             b = cls(self, id)
             b.console = devices.console_for(id, config_for(d["model"], id), self.config_path(id), b)
+            b.con_line = lines.ConsoleLine(b)
             self.consoles[id] = b.console
             self.net.attach(id, b)
 
@@ -1646,6 +1674,8 @@ class Isp:
         finally:
             con.device = b
         b.apply()
+        b.con_line.tick(self.clock())
+        con.log("%SYS-5-RESTART: System restarted --")
 
     async def refresh(self) -> None:
         """Boots what's come up, and takes in the links as they are."""
@@ -1663,6 +1693,8 @@ class Isp:
         for b in list(self.net.devices.values()):
             if isinstance(b, Managed):
                 b.tick(now)
+                if b.con_line is not None:
+                    b.con_line.tick(now)
 
     async def run(self) -> None:
         n = 0

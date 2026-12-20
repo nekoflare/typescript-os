@@ -165,6 +165,8 @@ async def migrate(directory: str, config_path: str, now: float, log=None) -> boo
         cfg.exec_timeout = as1.exec_timeout
     shutil.copy2(config_path, config_path + ".legacy")
     for id, cfg in (("as1", as1), ("r1", r1), ("sw1", sw1)):
+        # Their console ports ask who it is: a factory's don't.
+        cfg.con_login = "local"
         devices.console_for(id, cfg, path(id)).save()
     devices.console_for("", telco, config_path).save()
     build_rack(now).save(rack_path)

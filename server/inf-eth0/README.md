@@ -16,7 +16,7 @@ Install it (as root, on a Linux server with `/dev/net/tun`, iptables and
 Python 3):
 
     mkdir -p /opt/inf-eth0
-    cp inf-eth0d.py migrate.py ios.py devices.py isp.py tcp.py modem.py nat64.py rack.py net.py firewall.sh /opt/inf-eth0/
+    cp inf-eth0d.py migrate.py ios.py devices.py isp.py lines.py boot.py tcp.py modem.py nat64.py rack.py net.py firewall.sh /opt/inf-eth0/
     cp inf-eth0.service /etc/systemd/system/
     systemctl daemon-reload && systemctl enable --now inf-eth0
 
@@ -47,9 +47,12 @@ cable of the right kind joins ports that agree; a device boots when it's
 powered, and its running configuration is then its startup one,
 `/etc/inf-eth0/devices/ID`. Each is configured as the real one is, from
 its console: `telnet` to one of its addresses while dialed in (as1's
-10.64.0.1 is the callers' gateway), or `connect ID` from inf-eth0's own
-console, `telnet 127.0.0.1 2323` on the server. `write memory` keeps
-what's typed there.
+10.64.0.1 is the callers' gateway), or on its console port: `connect
+ID` from inf-eth0's own console, `telnet 127.0.0.1 2323` on the server,
+is a terminal plugged into it at the rack (Ctrl+^ x leaves it). A
+console port is a serial line: it shows the device booting, and its
+exec is the device's, logged in until its exec-timeout whoever comes
+and goes. `write memory` keeps what's typed there.
 
 The first start of a server that was the access server itself builds
 the rack from its configuration (`migrate.py`; the old one is kept as
@@ -69,7 +72,8 @@ subinterfaces (`manual.html`, The switch and VLANs).
 
 Their network is 10.64.1.0/24 (r1 .1, as1 .2, sw1 .3), the uplink's
 10.64.255.0/24 and fd64:ffff::/64, where the server is .1 and ::1. Who had
-privilege 15 has it on every device, and in inf-eth0's own configuration.
+privilege 15 has it on every device (their console ports ask, `login
+local`), and in inf-eth0's own configuration.
 
 ## inf-eth0's own configuration
 
@@ -133,5 +137,6 @@ on a VLAN are one segment, with what the switches put on it.
 `devices.py` each device's configuration and console (on `ios.py`), and
 `isp.py` what the devices do with them: calls, DHCP, routing, NAT, NAT64
 (`nat64.py`), Telnet to their consoles (on `tcp.py`); `modem.py` is how
-modems train and the pace calls go at. The tests are `python3 -m unittest
+modems train and the pace calls go at, `lines.py` the console ports'
+serial lines and `boot.py` what they show as devices boot. The tests are `python3 -m unittest
 test_rack test_net test_devices test_isp test_modem test_vlan`.

@@ -55,12 +55,26 @@ that's what they are. You reach them by <B>Telnet</B>, two ways:</P>
 <TT>telnet 10.64.0.1</TT> (as1; r1 is <TT>10.64.1.1</TT>, sw1 <TT>10.64.1.3</TT>)</TD></TR>
 <TR><TD>The server itself</TD>
 <TD>Log in to the server with SSH, then type <TT>telnet 127.0.0.1 2323</TT>: that's
-inf-eth0's own console. There, <TT>connect as1</TT> (or <TT>r1</TT>, <TT>sw1</TT>) takes you
-to a device's, until you leave it.</TD></TR>
+inf-eth0's own console. There, <TT>connect as1</TT> (or <TT>r1</TT>, <TT>sw1</TT>) is a
+terminal plugged into that device's console port, at the rack (see below).</TD></TR>
 </TABLE>
 
 <P>Nobody on the Internet can reach the consoles: the devices' addresses are only there for
 people who are dialed in, and 2323 only listens on the server's loopback.</P>
+
+<H3>The console port</H3>
+<P>Each device also has a console port on the back (on a switch, the front): a serial line,
+as on the real ones. <TT>connect</TT> puts you on it. You see what the device prints there,
+its boot as well; when it's up, press <B>Enter</B> to get started. It asks who you are if
+its <TT>line con 0</TT> says <TT>login local</TT> (the rack built from the old
+configuration's consoles do; a new device's don't, and need no <TT>enable</TT> secret
+there either, as a real one's don't). To leave, press <B>Ctrl+^</B> (Ctrl+Shift+6) and
+then <B>x</B>: you're back at inf-eth0's prompt.</P>
+<P>The session on a console port belongs to the device, not to you: leave it without
+<TT>exit</TT> and it stays logged in, for whoever connects next, until its exec-timeout
+(10 minutes, unless <TT>line con 0</TT> says otherwise). <TT>clear line console 0</TT>
+ends it from elsewhere. If the device's console speed isn't 9600 (<TT>speed</TT> under
+<TT>line con 0</TT>), what you see is garbage, and so is what it hears.</P>
 
 <P>You'll be asked who you are:</P>
 
@@ -105,7 +119,7 @@ minutes.</P>
 <TR><TD><TT>as1(config)#</TT></TD><TD>Configuration</TD><TD><TT>configure terminal</TT></TD></TR>
 <TR><TD><TT>as1(config-if)#</TT></TD><TD>The dial-up interface, Dialer0</TD><TD><TT>interface Dialer0</TT></TD></TR>
 <TR><TD><TT>as1(dhcp-config)#</TT></TD><TD>The address pool</TD><TD><TT>ip dhcp pool DIALUP</TT></TD></TR>
-<TR><TD><TT>as1(config-line)#</TT></TD><TD>The console's lines</TD><TD><TT>line vty 0 7</TT></TD></TR>
+<TR><TD><TT>as1(config-line)#</TT></TD><TD>The console's lines</TD><TD><TT>line vty 0 7</TT>, <TT>line con 0</TT></TD></TR>
 </TABLE>
 
 <UL>
@@ -590,7 +604,8 @@ systemctl reload inf-eth0
 </PRE>
 It asks for a new password twice, for inf-eth0's own console (<TT>inf-eth0d.py list</TT>
 lists its accounts; <TT>inf-eth0d.py remove NAME</TT> removes one). A device asks for its
-own accounts, even through <TT>connect</TT>; there's no password recovery on them yet, so
+own accounts, and through <TT>connect</TT> too if its console port says <TT>login
+local</TT>; there's no password recovery on them yet, so
 keep an account of yours on each. <B>Careful:</B> <TT>reload</TT> loads inf-eth0's saved
 configuration, so changes made on its console and not saved are lost.
 <P>

@@ -513,8 +513,10 @@ class Rack:
                 why += ": a console needs a rollover cable"
             return Link(pa.family, a, b, False, why)
         for e in (a, b):
-            if not self.model(e[0]).fixed and self.state(e[0], now) != "up":
-                return Link(pa.family, a, b, False, "%s is %s" % (e[0], self.state(e[0], now)))
+            st = self.state(e[0], now)
+            # A serial line carries what a booting device prints, too.
+            if not self.model(e[0]).fixed and st != "up" and not (pa.family == "console" and st == "booting"):
+                return Link(pa.family, a, b, False, "%s is %s" % (e[0], st))
         if pa.family != "ethernet":
             return Link(pa.family, a, b, True)
         sa, sb = self.settings(a), self.settings(b)

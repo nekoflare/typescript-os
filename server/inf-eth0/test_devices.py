@@ -125,6 +125,20 @@ class AccessServer(unittest.TestCase):
         self.assertIsNone(cfg.pools["LAN10"].net)
         self.assertEqual(cfg.peer_pool, "OLD")
 
+    def test_console_line(self):
+        run(self.con, *ACCESS)
+        out = run(self.con, "conf t", "line con 0", "login", "exec-timeout 0 0", "speed 19200", "speed 1234", "end")
+        self.assertIn("Login disabled on line 0, until 'password' is set", out)
+        self.assertIn("% Speeds are 300, 600, 1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200.", out)
+        run(self.con, "conf t", "line con 0", "password 0 cisco", "end")
+        c = self.cfg
+        self.assertEqual((c.con_login, c.con_timeout, c.con_speed), ("line", 0, 19200))
+        self.assertTrue(c.con_password.startswith("pbkdf2-sha256$"))
+        text = "\n".join(c.render())
+        self.assertIn("line con 0\n exec-timeout 0 0\n password 8 ", text)
+        self.assertIn(" login\n speed 19200\nline vty", text)
+        round_trip(self, self.cfg, devices.config_for("as5300", "x"))
+
     def test_pool_addresses(self):
         run(self.con, *ACCESS)
         out = run(self.con, "conf t", "username bob ip address 10.64.0.5 secret 0 x")

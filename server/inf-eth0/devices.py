@@ -40,7 +40,9 @@ import os
 import re
 import time
 
+import boot
 import ios
+import lines
 import rack as rackmod
 from ios import (
     HOSTNAME, SUBMODE, USERNAME, USERS_MAX, Cmd, Replay, c_banner, c_clear_vty, c_configure,
@@ -197,6 +199,13 @@ class DeviceConfig:
     version = "12.2"
     # Whether its interfaces have IP (a Catalyst's ports don't).
     routed = True
+    # Its console's line (line con 0): exec-timeout, how it's logged in to
+    # (None, "line": its password, "local": its users), the password, and
+    # its speed.
+    con_timeout = 600
+    con_login = None
+    con_password = None
+    con_speed = lines.DEFAULT_SPEED
 
     def __init__(self, model_key: str, hostname: str):
         self.model = rackmod.CATALOGUE[model_key]
@@ -281,7 +290,7 @@ class DeviceConfig:
         c += self.render_after()
         if self.motd:
             c += ["banner motd ^C%s^C" % self.motd, "!"]
-        c += ["line con 0"] + self.render_lines()
+        c += ["line con 0"] + self.render_con() + self.render_lines()
         c += ["line vty 0 %d" % (ios.VTYS - 1), " exec-timeout %d %d" % divmod(self.exec_timeout, 60),
               " login local", " transport input telnet", "!", "end"]
         return c
@@ -297,6 +306,18 @@ class DeviceConfig:
 
     def render_lines(self) -> list:
         return []
+
+    def render_con(self) -> list:
+        c = []
+        if self.con_timeout != 600:
+            c.append(" exec-timeout %d %d" % divmod(self.con_timeout, 60))
+        if self.con_password:
+            c.append(" password 8 %s" % self.con_password)
+        if self.con_login:
+            c.append(" login local" if self.con_login == "local" else " login")
+        if self.con_speed != lines.DEFAULT_SPEED:
+            c.append(" speed %d" % self.con_speed)
+        return c
 
     def render_interface(self, i: Interface) -> list:
         c = ["interface %s" % i.name]
@@ -669,12 +690,7 @@ def plain_config(sh):
 
 
 # What `show version` says each kind runs: (platform, image, version).
-IMAGES = {
-    "access-server": ("5300", "c5300-is-mz", "12.2(13)T"),
-    "router": ("C2600", "c2600-is-mz", "12.2(13)"),
-    "switch": ("C2950", "c2950-i6q4l2-mz", "12.1(22)EA1"),
-    "telco": ("INF-ETH0", "inf-eth0d", "12.2(13)"),
-}
+IMAGES = boot.IMAGES
 
 
 async def c_show_version(sh):
@@ -703,15 +719,17 @@ async def c_show_version(sh):
 
 
 def board_serial(sh) -> str:
-    """A serial number for the device, from its name (stable, not secret)."""
-    import hashlib
-    h = hashlib.sha1(("board:" + (sh.console.name or "inf-eth0")).encode()).hexdigest()
-    return "JAB%04d%04d" % (int(h[:4], 16) % 10000, int(h[4:8], 16) % 10000)
+    return boot.serial(sh.console.name or "inf-eth0")
 
 
 async def c_show_users(sh):
     now = time.monotonic()
     sh.out("    Line       User       Host(s)              Idle       Location")
+    line = getattr(sh.device, "con_line", None)
+    s = line.session if line is not None else None
+    if s is not None:
+        mark = "*" if s is sh else " "
+        sh.out("%s   0 con 0     %-10s idle                 %s" % (mark, (s.user or "")[:10], hms(now - s.active)))
     for s in sh.console.sessions:
         if s is None:
             continue
@@ -2116,6 +2134,63 @@ async def c_show_rack(sh):
         sh.out(line)
 
 
+# ---- line con 0
+
+
+async def c_line_con(sh):
+    sh.mode = "config-con"
+
+
+async def c_con_timeout(sh, m, s=0):
+    sh.config.con_timeout = min(m * 60 + s, 35791 * 60)
+    sh.configured()
+
+
+async def c_no_con_timeout(sh):
+    sh.config.con_timeout = 600
+    sh.configured()
+
+
+async def c_con_login(sh, how):
+    sh.config.con_login = how
+    if how == "line" and not sh.config.con_password and not isinstance(sh, Replay):
+        sh.out("Login disabled on line 0, until 'password' is set")
+    sh.configured()
+
+
+async def c_con_password(sh, rest):
+    h = await hashed(sh, rest)
+    if h is None:
+        return
+    sh.config.con_password = h
+    sh.configured()
+
+
+async def c_no_con_password(sh):
+    sh.config.con_password = None
+    sh.configured()
+
+
+async def c_con_speed(sh, n):
+    if n not in lines.SPEEDS:
+        sh.out("%% Speeds are %s." % ", ".join(map(str, lines.SPEEDS)))
+        return
+    sh.config.con_speed = n
+    sh.configured()
+
+
+async def c_clear_con(sh):
+    line = getattr(sh.device, "con_line", None)
+    if line is None or line.session is None:
+        sh.out("% The console isn't in use.")
+        return
+    if line.session is sh:
+        sh.close()
+        return
+    sh.console.log("%%LINE-5-CLEARED: con 0 (%s) cleared by %s%s", line.session.user, sh.user, sh.where())
+    line.clear()
+
+
 async def c_connect(sh, name):
     d = sh.device
     if d is None:
@@ -2181,7 +2256,7 @@ HELP.update({
 })
 
 MODES = dict(ios.MODES)
-MODES.update({"config-controller": "(config-controller)", "config-tty": "(config-line)", "config-vlan": "(config-vlan)", "config-subif": "(config-subif)"})
+MODES.update({"config-controller": "(config-controller)", "config-tty": "(config-line)", "config-vlan": "(config-vlan)", "config-subif": "(config-subif)", "config-con": "(config-line)"})
 
 
 def common_tables():
@@ -2202,6 +2277,7 @@ def common_tables():
         Cmd("write terminal", c_show_running),
         Cmd("copy running-config startup-config", c_copy_run_start),
         Cmd("clear line vty <0-%d>" % (ios.VTYS - 1), c_clear_vty),
+        Cmd("clear line console 0", c_clear_con),
         Cmd("configure terminal", c_configure),
     ]
     config = SUBMODE + [
@@ -2216,7 +2292,21 @@ def common_tables():
         Cmd("banner motd LINE", c_banner),
         Cmd("no banner motd", c_no_banner),
         Cmd("line vty <0-%d> <0-%d>" % (ios.VTYS - 1, ios.VTYS - 1), c_line_vty),
-        Cmd("line con 0", lambda sh: c_line_vty(sh, 0, 0)),
+        Cmd("line con 0", c_line_con),
+    ]
+    con = SUBMODE + [
+        Cmd("exec-timeout <0-35791>", c_con_timeout),
+        Cmd("exec-timeout <0-35791> <0-59>", c_con_timeout),
+        Cmd("no exec-timeout", c_no_con_timeout),
+        Cmd("login local", lambda sh: c_con_login(sh, "local")),
+        Cmd("login", lambda sh: c_con_login(sh, "line")),
+        Cmd("no login", lambda sh: c_con_login(sh, None)),
+        Cmd("password LINE", c_con_password, arg="[0|8] PASSWORD"),
+        Cmd("no password", c_no_con_password),
+        Cmd("speed <300-115200>", c_con_speed),
+        Cmd("no speed", lambda sh: c_con_speed(sh, lines.DEFAULT_SPEED)),
+        Cmd("logging synchronous", c_ignore, hidden=True),
+        Cmd("transport input LINE", c_ignore, hidden=True),
     ]
     line = SUBMODE + [
         Cmd("exec-timeout <0-35791>", c_exec_timeout),
@@ -2226,7 +2316,7 @@ def common_tables():
         Cmd("login", c_ignore),
         Cmd("transport input telnet", c_ignore),
     ]
-    return {"exec": exec_, "config": config, "config-line": line}
+    return {"exec": exec_, "config": config, "config-line": line, "config-con": con}
 
 
 def routing_tables(t):
@@ -2474,6 +2564,19 @@ class Console(ios.Console):
             return False
         self.config.unshut()
         return await super().load()
+
+    def log(self, fmt: str, *args) -> None:
+        super().log(fmt, *args)
+        line = getattr(self.device, "con_line", None)
+        if line is not None and self.name and self.ring:
+            line.log(self.ring[-1])
+
+    def kick(self, user: str) -> None:
+        super().kick(user)
+        line = getattr(self.device, "con_line", None)
+        if line is not None and line.session is not None and line.session.user == user:
+            line.write("\n% Your account was removed.\n")
+            line.clear()
 
 
 def console_for(device_id: str, config, path: str, device=None):
