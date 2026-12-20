@@ -75,11 +75,16 @@ input[type="search"], input:not([type]), input[type="password"] {
 .brand span { color: var(--accent); font-weight: 600; }
 .grow { flex: 1; }
 .stat { color: var(--muted); font-size: 13px; }
-.pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 3px 10px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--line); }
-.pill i { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
-.pill.live i { background: var(--good); box-shadow: 0 0 6px var(--good); }
-.pill.lost i { background: var(--bad); }
-.pill b { font-weight: 500; }
+.pill { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; color: var(--muted); padding-left: 12px; border-left: 1px solid var(--line); }
+/* A light as the rack's are: a lens in a dark rim. */
+.pill i {
+  width: 7px; height: 7px; border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #ffe9a8 0, var(--warn) 45%, #6b4a08 100%);
+  box-shadow: 0 0 0 1.5px #05070a;
+}
+.pill.live i { background: radial-gradient(circle at 35% 30%, #d8ffd8 0, #3cdc3c 45%, #14581a 100%); }
+.pill.lost i { background: radial-gradient(circle at 35% 30%, #ffd0cc 0, var(--bad) 45%, #5a1410 100%); animation: pulse 1s infinite; }
+.pill b { font-weight: 400; }
 
 /* The panels and the stage. */
 .app { flex: 1; display: flex; min-height: 0; }
