@@ -29,7 +29,8 @@ Only the standard library. Run as root (the tap). `inf-eth0d.py passwd
 NAME [LEVEL]` sets a password (asked for) in the startup configuration,
 and a privilege level (15: administers the server); `inf-eth0d.py remove
 NAME` takes an account away; `list` lists them. SIGHUP then, if the
-server's running.
+server's running. `inf-eth0d.py rack ...` changes the ISP's rack, as a
+model (rack.py), which the server doesn't use yet.
 """
 
 import asyncio
@@ -53,6 +54,7 @@ import time
 
 from console import MB, PERIOD_NOUN, Account, Config, Console, Failures, Usage, hash_password, check_password, listening
 from nat64 import Nat64
+import rack
 
 LISTEN = ("127.0.0.1", 8601)
 TAP = "inf-eth0"
@@ -63,8 +65,9 @@ DNAT_CHAIN = "INF-ETH0-DNAT"
 NET = ipaddress.ip_network("10.64.0.0/24")
 GATEWAY = ipaddress.ip_address("10.64.0.1")
 CONFIG = os.environ.get("INF_ETH0_CONFIG", "/etc/inf-eth0/startup-config")
-# What accounts with quotas have used, next to it.
+# What accounts with quotas have used, next to it, and the rack.
 USAGE = os.path.join(os.path.dirname(CONFIG), "usage.json")
+RACK = os.environ.get("INF_ETH0_RACK", os.path.join(os.path.dirname(CONFIG), "rack.json"))
 # The console's Telnet: callers', and the server's own.
 CONSOLE = [(str(GATEWAY), 23), ("127.0.0.1", 2323)]
 MTU = 1500
@@ -887,7 +890,7 @@ async def main() -> None:
 
 
 def usage() -> None:
-    sys.exit("usage: inf-eth0d.py [passwd NAME [LEVEL] | remove NAME | list]")
+    sys.exit("usage: inf-eth0d.py [passwd NAME [LEVEL] | remove NAME | list | rack ...]")
 
 
 def edit(f) -> None:
@@ -938,5 +941,17 @@ if __name__ == "__main__":
                 print("%s (%s)" % (name, w) if w else name)
 
         asyncio.run(show())
+    elif args[0] == "rack":
+        # The rack's model (rack.py), in RACK: nothing the running server
+        # uses yet.
+        try:
+            r = rack.Rack.load(RACK)
+            out = rack.command(r, args[1:], time.time())
+        except rack.RackError as e:
+            sys.exit(str(e))
+        if args[1:2] not in (["show"], ["catalogue"]):
+            r.save(RACK)
+        if out:
+            print(out)
     else:
         usage()

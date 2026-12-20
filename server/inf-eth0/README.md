@@ -10,7 +10,7 @@ Install it (as root, on a Linux server with `/dev/net/tun`, iptables and
 Python 3):
 
     mkdir -p /opt/inf-eth0
-    cp inf-eth0d.py console.py nat64.py firewall.sh /opt/inf-eth0/
+    cp inf-eth0d.py console.py nat64.py rack.py firewall.sh /opt/inf-eth0/
     cp inf-eth0.service /etc/systemd/system/
     systemctl daemon-reload && systemctl enable --now inf-eth0
 
@@ -61,6 +61,20 @@ exec-timeout. `show caller`, `show users`, `show interfaces`, `show ip
 dhcp binding` and `show logging` tell what's going on; `clear line N`
 and `clear caller user NAME` hang up. The command line has `passwd NAME
 [LEVEL]`, `remove NAME` and `list`, for the startup configuration.
+
+The ISP behind the server is to be a rack of hardware (DESIGN.md, The
+ISP). Its model is `rack.py`, which the server doesn't use yet;
+`inf-eth0d.py rack ...` builds one in `/etc/inf-eth0/rack.json`
+(`INF_ETH0_RACK` instead) and shows what its cables make of it:
+
+    inf-eth0d.py rack add pdu-8 A 1
+    inf-eth0d.py rack add c2950-24 A 40
+    inf-eth0d.py rack connect power pdu1:outlet1 sw1:power
+    inf-eth0d.py rack connect crossover sw1:fa0/24 uplink:internet
+    inf-eth0d.py rack show
+
+`rack catalogue` lists the models and cables; its tests are
+`python3 -m unittest test_rack`.
 
 `make deploy-inf-eth0` (at the top level) copies it to `DEPLOY_HOST` and
 restarts it. Its log is the service's: `journalctl -u inf-eth0`.
