@@ -2,14 +2,14 @@
 <HTML>
 <HEAD>
 <TITLE>inf-eth0 Operator's Manual</TITLE>
-<META NAME="description" CONTENT="How to run the inf-eth0 access server from its console: users, limits, usage, callers, ports and IPv6.">
+<META NAME="description" CONTENT="How to run the ISP behind inf-eth0 from its devices' consoles: users, limits, usage, callers, ports and IPv6.">
 </HEAD>
 <BODY BGCOLOR="#FFFFFF" TEXT="#000000" LINK="#0000EE" VLINK="#551A8B" ALINK="#FF0000">
 
 <CENTER>
 <TABLE BORDER=0 CELLPADDING=6 CELLSPACING=0 WIDTH="100%" BGCOLOR="#000080">
 <TR><TD ALIGN=CENTER>
-<FONT FACE="Arial,Helvetica" COLOR="#FFFFFF" SIZE=6><B>inf-eth0 Access Server</B></FONT><BR>
+<FONT FACE="Arial,Helvetica" COLOR="#FFFFFF" SIZE=6><B>inf-eth0 and the ISP</B></FONT><BR>
 <FONT FACE="Arial,Helvetica" COLOR="#FFFF00" SIZE=3><B>Operator's Manual &mdash; Software Version 1.0(1)</B></FONT>
 </TD></TR>
 </TABLE>
@@ -40,38 +40,44 @@
 <!-- ============================================================ -->
 <H2><A NAME="in">1. Getting in</A></H2>
 
-<P>The access server has a console like an old Cisco router's. You reach it
-by <B>Telnet</B>, two ways:</P>
+<P>Callers dial inf-eth0, the telephone company, which puts each call through to the
+ISP's rack. There an access server, <B>as1</B> (an AS5300), answers: it has the users,
+their limits and their calls, and it's what most of this manual is about. Behind it are a
+switch, <B>sw1</B>, and a router, <B>r1</B>, which takes callers out to the Internet
+(<A HREF="#ports">section 9</A>). Each has a console like an old Cisco router's, because
+that's what they are. You reach them by <B>Telnet</B>, two ways:</P>
 
 <TABLE BORDER=1 CELLPADDING=5 CELLSPACING=0>
 <TR BGCOLOR="#C0C0C0"><TH>From</TH><TH>How</TH></TR>
 <TR><TD>TypeScriptOS (in the browser)</TD>
 <TD>Dial in with <B>Dial-Up Networking</B> first, then open the <B>Terminal</B> and type
-<TT>telnet 10.64.0.1</TT></TD></TR>
+<TT>telnet 10.64.0.1</TT> (as1; r1 is <TT>10.64.1.1</TT>, sw1 <TT>10.64.1.3</TT>)</TD></TR>
 <TR><TD>The server itself</TD>
-<TD>Log in to the server with SSH, then type <TT>telnet 127.0.0.1 2323</TT></TD></TR>
+<TD>Log in to the server with SSH, then type <TT>telnet 127.0.0.1 2323</TT>: that's
+inf-eth0's own console. There, <TT>connect as1</TT> (or <TT>r1</TT>, <TT>sw1</TT>) takes you
+to a device's, until you leave it.</TD></TR>
 </TABLE>
 
-<P>Nobody on the Internet can reach the console: 10.64.0.1 is only there for
+<P>Nobody on the Internet can reach the consoles: the devices' addresses are only there for
 people who are dialed in, and 2323 only listens on the server's loopback.</P>
 
 <P>You'll be asked who you are:</P>
 
 <PRE>
-Welcome to inf-eth0, TypeScriptOS's access server.
+Welcome to the ISP!
 
 User Access Verification
 
 Username: <B>cisco</B>
 Password: <I>(what you type isn't shown)</I>
-inf-eth0#
+as1#
 </PRE>
 
 <P>The prompt tells you what you're allowed to do:</P>
 <UL>
-<LI><TT>inf-eth0&gt;</TT> &mdash; an ordinary account. It can look at the version,
+<LI><TT>as1&gt;</TT> &mdash; an ordinary account. It can look at the version,
 the clock and its own calls (<TT>show caller</TT>), and that's all.
-<LI><TT>inf-eth0#</TT> &mdash; an administrator (privilege 15). It can do everything
+<LI><TT>as1#</TT> &mdash; an administrator (privilege 15). It can do everything
 in this manual.
 </UL>
 <P>To leave, type <TT>exit</TT> (or <TT>logout</TT>, or <TT>quit</TT>).
@@ -80,10 +86,8 @@ In TypeScriptOS's Terminal, <B>Ctrl+C</B> also closes the connection.</P>
 <P><FONT COLOR="#800000"><B>Note:</B></FONT> after 5 wrong passwords from one
 address (at the console's login or at <TT>enable</TT>), logins from there are
 refused for 5 minutes; dialing in counts the same, by the address the call comes
-from. A login has a minute to finish. Of the 8 lines, one is kept for
-<TT>telnet 127.0.0.1 2323</TT> on the server itself, and an address that's dialed
-in can have only 2 that haven't logged in yet. A console you leave alone is
-closed after 10 minutes.</P>
+from. A login has a minute to finish. A console you leave alone is closed after 10
+minutes.</P>
 
 <P ALIGN=RIGHT><FONT SIZE=2><A HREF="#contents">Back to Contents</A></FONT></P>
 <HR>
@@ -96,15 +100,15 @@ closed after 10 minutes.</P>
 
 <TABLE BORDER=1 CELLPADDING=5 CELLSPACING=0>
 <TR BGCOLOR="#C0C0C0"><TH>Prompt</TH><TH>Mode</TH><TH>How you get there</TH></TR>
-<TR><TD><TT>inf-eth0#</TT></TD><TD>EXEC: looking and doing</TD><TD>Where you start</TD></TR>
-<TR><TD><TT>inf-eth0(config)#</TT></TD><TD>Configuration</TD><TD><TT>configure terminal</TT></TD></TR>
-<TR><TD><TT>inf-eth0(config-if)#</TT></TD><TD>The dial-up interface, Dialer0</TD><TD><TT>interface Dialer0</TT></TD></TR>
-<TR><TD><TT>inf-eth0(dhcp-config)#</TT></TD><TD>The address pool</TD><TD><TT>ip dhcp pool DIALUP</TT></TD></TR>
-<TR><TD><TT>inf-eth0(config-line)#</TT></TD><TD>The console's lines</TD><TD><TT>line vty 0 7</TT></TD></TR>
+<TR><TD><TT>as1#</TT></TD><TD>EXEC: looking and doing</TD><TD>Where you start</TD></TR>
+<TR><TD><TT>as1(config)#</TT></TD><TD>Configuration</TD><TD><TT>configure terminal</TT></TD></TR>
+<TR><TD><TT>as1(config-if)#</TT></TD><TD>The dial-up interface, Dialer0</TD><TD><TT>interface Dialer0</TT></TD></TR>
+<TR><TD><TT>as1(dhcp-config)#</TT></TD><TD>The address pool</TD><TD><TT>ip dhcp pool DIALUP</TT></TD></TR>
+<TR><TD><TT>as1(config-line)#</TT></TD><TD>The console's lines</TD><TD><TT>line vty 0 7</TT></TD></TR>
 </TABLE>
 
 <UL>
-<LI><TT>exit</TT> goes back one mode; <TT>end</TT> goes straight back to <TT>inf-eth0#</TT>.
+<LI><TT>exit</TT> goes back one mode; <TT>end</TT> goes straight back to <TT>as1#</TT>.
 <LI>In any configuration mode, put <TT>do</TT> in front of an EXEC command to run it
 without leaving: <TT>do show quota</TT>.
 <LI>In a sub-mode, a configuration command of the main mode (like <TT>username</TT>)
@@ -123,7 +127,7 @@ just works; you're taken back to <TT>(config)#</TT>, as on a real router.
 
 <P>When you type something wrong, a <TT>^</TT> points at where:</P>
 <PRE>
-inf-eth0#show qouta
+as1#show qouta
               ^
 % Invalid input detected at '^' marker.
 </PRE>
@@ -136,15 +140,15 @@ inf-eth0#show qouta
 
 <P>There are two configurations:</P>
 <UL>
-<LI>The <B>running-config</B>: what the server is doing right now. Every change you make
+<LI>The <B>running-config</B>: what the device is doing right now. Every change you make
 goes here and takes effect <I>immediately</I>.
-<LI>The <B>startup-config</B>: what's saved on disk and loaded when the server starts.
+<LI>The <B>startup-config</B>: what's saved, and loaded when the device starts.
 </UL>
 
 <P><FONT COLOR="#FF0000"><B>If you don't save, your changes are gone the next time the
-server restarts!</B></FONT> To save:</P>
+device loses power, or the server restarts!</B></FONT> Each device has its own. To save:</P>
 <PRE>
-inf-eth0#<B>write memory</B>
+as1#<B>write memory</B>
 Building configuration...
 [OK]
 </PRE>
@@ -167,31 +171,31 @@ All of this is done in configuration mode, so start with <TT>configure terminal<
 
 <H3>Add a user</H3>
 <PRE>
-inf-eth0(config)#<B>username alice secret hunter2</B>
+as1(config)#<B>username alice secret hunter2</B>
 </PRE>
 <P>Now <TT>alice</TT> can dial in with the password <TT>hunter2</TT>. User names have no
 spaces; passwords are 1 to 128 characters and may have spaces.</P>
 
 <H3>Add an administrator</H3>
 <PRE>
-inf-eth0(config)#<B>username bob privilege 15 secret correcthorse</B>
+as1(config)#<B>username bob privilege 15 secret correcthorse</B>
 </PRE>
 
 <H3>Change a password</H3>
 <PRE>
-inf-eth0(config)#<B>username alice secret newpassword</B>
+as1(config)#<B>username alice secret newpassword</B>
 </PRE>
 <P>Only the password changes; her privilege and limits stay as they were.</P>
 
 <H3>Make someone an administrator, or not</H3>
 <PRE>
-inf-eth0(config)#<B>username alice privilege 15 secret hunter2</B>
-inf-eth0(config)#<B>username alice privilege 1 secret hunter2</B>
+as1(config)#<B>username alice privilege 15 secret hunter2</B>
+as1(config)#<B>username alice privilege 1 secret hunter2</B>
 </PRE>
 
 <H3>Remove a user</H3>
 <PRE>
-inf-eth0(config)#<B>no username alice</B>
+as1(config)#<B>no username alice</B>
 </PRE>
 <P>She's hung up at once if she's dialed in (and thrown off the console if she's on it),
 and her usage is forgotten. You're warned if nobody with privilege 15 is left.</P>
@@ -230,22 +234,22 @@ everybody gets (<A HREF="#service">section 8</A>).</P>
 
 <H3>A new user with limits</H3>
 <PRE>
-inf-eth0(config)#<B>username alice bandwidth 512 quota 1000 daily max-sessions 1 secret hunter2</B>
+as1(config)#<B>username alice bandwidth 512 quota 1000 daily max-sessions 1 secret hunter2</B>
 </PRE>
 <P>The words can come in any order, but <TT>secret</TT> must come <B>last</B>,
 because everything after it is the password.</P>
 
 <H3>Add or change a limit for an existing user</H3>
 <PRE>
-inf-eth0(config)#<B>username alice quota 5000 monthly</B>
-inf-eth0(config)#<B>username alice bandwidth 2000</B>
+as1(config)#<B>username alice quota 5000 monthly</B>
+as1(config)#<B>username alice bandwidth 2000</B>
 </PRE>
 <P>No <TT>secret</TT> needed: her password stays as it is.</P>
 
 <H3>Take a limit away</H3>
 <PRE>
-inf-eth0(config)#<B>no username alice quota</B>
-inf-eth0(config)#<B>no username alice bandwidth max-sessions</B>
+as1(config)#<B>no username alice quota</B>
+as1(config)#<B>no username alice bandwidth max-sessions</B>
 </PRE>
 
 <H3>How it's counted</H3>
@@ -273,7 +277,7 @@ server doesn't reset anybody.</P>
 
 <H3>Everybody at a glance</H3>
 <PRE>
-inf-eth0#<B>show quota</B>
+as1#<B>show quota</B>
 User             Bandwidth    Quota            Used       Calls Resets (UTC)
 alice            512 Kb/s     1000 MB/day      312.4 MB   1     Dec 20 00:00
 bob              (10000)      none             -          (2)   -
@@ -284,7 +288,7 @@ their own.</P>
 
 <H3>One caller in detail</H3>
 <PRE>
-inf-eth0#<B>show caller user alice</B>
+as1#<B>show caller user alice</B>
   User: alice, line Di1, service Dial-Up
         Active time 00:42:10, Idle time 00:00:02
   IP: Peer 10.64.0.2, MAC 02a1.b2c3.d4e5, calling from 203.0.113.7
@@ -296,7 +300,7 @@ inf-eth0#<B>show caller user alice</B>
 
 <H3>Give someone their data back</H3>
 <PRE>
-inf-eth0#<B>clear quota user alice</B>
+as1#<B>clear quota user alice</B>
 [OK]
 </PRE>
 <P>Her usage starts again at 0 for this period, and she can dial in again.</P>
@@ -309,7 +313,7 @@ inf-eth0#<B>clear quota user alice</B>
 
 <H3>Who's dialed in</H3>
 <PRE>
-inf-eth0#<B>show caller</B>
+as1#<B>show caller</B>
   Line   User             IP Address      MAC Address     Active    Idle
   Di1    alice            10.64.0.2       02a1.b2c3.d4e5  00:42:10  00:00:02
   Di2    bob              10.64.0.3       0211.2233.4455  00:03:51  00:00:40
@@ -319,7 +323,7 @@ inf-eth0#<B>show caller</B>
 
 <H3>Hang up one call</H3>
 <PRE>
-inf-eth0#<B>clear line 2</B>
+as1#<B>clear line 2</B>
 [confirm]   <I>(press Enter)</I>
  [OK]
 </PRE>
@@ -329,12 +333,12 @@ inf-eth0#<B>clear line 2</B>
 
 <H3>Hang up all of a user's calls</H3>
 <PRE>
-inf-eth0#<B>clear caller user bob</B>
+as1#<B>clear caller user bob</B>
 </PRE>
 
 <H3>Throw someone off the console</H3>
 <PRE>
-inf-eth0#<B>clear line vty 1</B>
+as1#<B>clear line vty 1</B>
 </PRE>
 <P>(The vty number is in <TT>show users</TT>; the line marked <TT>*</TT> is you.)</P>
 
@@ -346,12 +350,12 @@ inf-eth0#<B>clear line vty 1</B>
 
 <H3>The dial-up interface</H3>
 <PRE>
-inf-eth0(config)#<B>interface Dialer0</B>
-inf-eth0(config-if)#<B>bandwidth 10000</B>            <I>! everybody's speed, Kbit/sec each way</I>
-inf-eth0(config-if)#<B>max-calls 200</B>              <I>! calls in all</I>
-inf-eth0(config-if)#<B>max-calls per-user 2</B>       <I>! calls per user</I>
-inf-eth0(config-if)#<B>description Home lines</B>
-inf-eth0(config-if)#<B>end</B>
+as1(config)#<B>interface Dialer0</B>
+as1(config-if)#<B>bandwidth 10000</B>            <I>! everybody's speed, Kbit/sec each way</I>
+as1(config-if)#<B>max-calls 200</B>              <I>! calls in all</I>
+as1(config-if)#<B>max-calls per-user 2</B>       <I>! calls per user</I>
+as1(config-if)#<B>description Home lines</B>
+as1(config-if)#<B>end</B>
 </PRE>
 <P>A user's own <TT>bandwidth</TT> and <TT>max-sessions</TT> win over these.
 <TT>no bandwidth</TT>, <TT>no max-calls</TT> and <TT>no max-calls per-user</TT> go back to
@@ -359,23 +363,24 @@ the defaults (10000, 200, 2).</P>
 
 <H3>Closing the doors</H3>
 <PRE>
-inf-eth0(config-if)#<B>shutdown</B>
+as1(config-if)#<B>shutdown</B>
 </PRE>
 <P><FONT COLOR="#FF0000"><B>This hangs up everybody</B></FONT>, and no calls are taken
 ("not accepting calls") until</P>
 <PRE>
-inf-eth0(config-if)#<B>no shutdown</B>
+as1(config-if)#<B>no shutdown</B>
 </PRE>
 <P>The console keeps working while it's shut down.</P>
 
 <H3>Addresses and DNS</H3>
 <PRE>
-inf-eth0(config)#<B>ip dhcp pool DIALUP</B>
-inf-eth0(dhcp-config)#<B>dns-server 1.1.1.1 9.9.9.9</B>
-inf-eth0(dhcp-config)#<B>lease 1</B>                  <I>! days [hours [minutes]]</I>
+as1(config)#<B>ip dhcp pool DIALUP</B>
+as1(dhcp-config)#<B>dns-server 1.1.1.1 9.9.9.9</B>
+as1(dhcp-config)#<B>lease 1</B>                  <I>! days [hours [minutes]]</I>
 </PRE>
-<P>Callers get the new DNS servers when they next dial in. The network
-(10.64.0.0/24) and the gateway (10.64.0.1) are fixed.</P>
+<P>Callers get the new DNS servers when they next dial in. <TT>network</TT> and
+<TT>default-router</TT> are the pool's network and gateway (10.64.0.0/24 and 10.64.0.1,
+Dialer0's address): change them together, and r1's route to the callers with them.</P>
 
 <H3>Other things</H3>
 <TABLE BORDER=1 CELLPADDING=5 CELLSPACING=0>
@@ -397,13 +402,13 @@ sessions after 30 minutes (minutes, seconds; <TT>0 0</TT> is never).</TD></TR>
 <!-- ============================================================ -->
 <H2><A NAME="ports">9. Addresses, ports and IPv6</A></H2>
 
-<P>Callers are behind the server: on their own they can call out, but nobody can call
-<I>them</I>. You can open that up a user at a time, two ways. Neither changes anything
-for TypeScriptOS: it only ever sees IPv4.</P>
+<P>Callers are behind r1, which NATs them out of the server's addresses: on their own they
+can call out, but nobody can call <I>them</I>. You can open that up a user at a time, two
+ways. Neither changes anything for TypeScriptOS: it only ever sees IPv4.</P>
 
 <H3>Give a user an address of their own</H3>
 <PRE>
-inf-eth0(config)#<B>username alice ip address 10.64.0.5</B>
+as1(config)#<B>username alice ip address 10.64.0.5</B>
 </PRE>
 <P>Her calls get 10.64.0.5 from now on (her <I>first</I> call, if she has more than one at
 once; the others get any address). Nobody else is ever given it. <TT>no username alice ip
@@ -411,38 +416,40 @@ address</TT> takes it away again. <TT>show ip dhcp binding</TT> says <TT>Manual<
 calls on an address of their own.</P>
 
 <H3>Forward a port of the server to them (IPv4)</H3>
+<P>On <B>r1</B>:</P>
 <PRE>
-inf-eth0(config)#<B>ip nat inside source static tcp 10.64.0.5 80 interface Ethernet0 8080</B>
-inf-eth0(config)#<B>ip nat inside source static udp 10.64.0.5 27015 interface Ethernet0 27015</B>
+r1(config)#<B>ip nat inside source static tcp 10.64.0.5 80 interface FastEthernet0/1 8080</B>
+r1(config)#<B>ip nat inside source static udp 10.64.0.5 27015 interface FastEthernet0/1 27015</B>
 </PRE>
 <P>The first sends whatever reaches the server's own IPv4 address on TCP port 8080 to alice's
-port 80. The address has to be somebody's own first. Each port of the server goes to one
-place only. These are refused:</P>
+port 80 (FastEthernet0/1 is r1's port to the uplink, the server). Give her an address of
+her own first. Each port of the server goes to one place only. These aren't forwarded:</P>
 <UL>
 <LI>port 25 (mail), either side;
 <LI>ports the server uses itself (SSH, the web server, the console), since they'd stop
-working. <TT>show logging</TT> says <TT>%NAT-4-PORT</TT> if one that was forwarded
-becomes the server's later: it isn't forwarded while that's so.
+working. The server's log (<TT>journalctl -u inf-eth0</TT>) says <TT>%NAT-4-PORT</TT>
+then.
 </UL>
 <P><TT>no ip nat inside source static ...</TT> (the same line) removes one;
-<TT>show ip nat translations</TT> lists them.</P>
+<TT>show ip nat translations</TT> lists them. Don't forget r1's <TT>write memory</TT>.</P>
 
 <H3>IPv6: an address for everybody, with every port</H3>
-<P>Tell the server which part of its IPv6 addresses callers get, once:</P>
+<P>Tell r1 which part of the server's IPv6 addresses callers get, and inf-eth0 to route it
+there, once:</P>
 <PRE>
-inf-eth0(config)#<B>nat64 prefix stateful 2a00:ccc1:102:31c::/96</B>
+r1(config)#<B>nat64 prefix stateful 2a00:ccc1:102:31c::/96</B>
+inf-eth0(config)#<B>ipv6 route 2a00:ccc1:102:31c::/96 Uplink</B>
 </PRE>
 <P>Every caller's address is then an IPv6 address too: 10.64.0.5 is
-<TT>2a00:ccc1:102:31c::a40:5</TT> (its four numbers, in hexadecimal, at the end).
-<TT>show caller user NAME</TT> shows it. But nothing gets in until you let it, a user at a
-time:</P>
+<TT>2a00:ccc1:102:31c::a40:5</TT> (its four numbers, in hexadecimal, at the end). But
+nothing gets in until you let it, a user at a time, on as1:</P>
 <PRE>
-inf-eth0(config)#<B>username alice ipv6 inbound</B>
+as1(config)#<B>username alice ipv6 inbound</B>
 </PRE>
-<P>Now anyone on the IPv6 Internet can reach any port of hers but 25. The server
+<P>Now anyone on the IPv6 Internet can reach any port of hers but 25. r1
 translates (<B>NAT64</B>): what she gets is IPv4, from an address like 100.64.0.1 that
 stands for the IPv6 computer while they talk. So her programs don't see the real IPv6
-address: <TT>show nat64 translations</TT> does. With an address of her own, her IPv6
+address: r1's <TT>show nat64 translations</TT> does. With an address of her own, her IPv6
 address stays the same every time she calls. <TT>no username alice ipv6 inbound</TT> shuts
 it again; <TT>show nat64 statistics</TT> counts what was translated and what was turned
 away.</P>
@@ -470,7 +477,7 @@ calls, hang-ups, configuration changes, quotas used up</TD></TR>
 
 <P>The log lines look like a router's:</P>
 <PRE>
-Dec 19 15:48:19.512: %SYS-5-CONFIG_I: Configured from console by cisco on vty0 (10.64.0.1)
+Dec 19 15:48:19.512: %SYS-5-CONFIG_I: Configured from console by cisco on vty0 (10.64.0.2)
 Dec 19 16:02:44.091: %QUOTA-4-EXCEEDED: alice (10.64.0.2) hung up: quota used up
 </PRE>
 
@@ -487,10 +494,11 @@ Dec 19 16:02:44.091: %QUOTA-4-EXCEEDED: alice (10.64.0.2) hung up: quota used up
 /opt/inf-eth0/inf-eth0d.py passwd cisco 15
 systemctl reload inf-eth0
 </PRE>
-It asks for a new password twice. (<TT>passwd NAME</TT> without 15 sets an ordinary
-account; <TT>inf-eth0d.py list</TT> lists them; <TT>inf-eth0d.py remove NAME</TT> removes
-one.) <B>Careful:</B> <TT>reload</TT> loads the saved configuration, so changes made on
-the console and not saved with <TT>write memory</TT> are lost.
+It asks for a new password twice, for inf-eth0's own console (<TT>inf-eth0d.py list</TT>
+lists its accounts; <TT>inf-eth0d.py remove NAME</TT> removes one). A device asks for its
+own accounts, even through <TT>connect</TT>; there's no password recovery on them yet, so
+keep an account of yours on each. <B>Careful:</B> <TT>reload</TT> loads inf-eth0's saved
+configuration, so changes made on its console and not saved are lost.
 <P>
 
 <DT><B>"% Login invalid" over and over, then the connection closes</B>
@@ -498,22 +506,27 @@ the console and not saved with <TT>write memory</TT> are lost.
 <P>
 
 <DT><B>A user says they can't dial in</B>
-<DD>Look at <TT>show logging</TT>: it says why calls were refused. Check
-<TT>show quota</TT> (quota used up? too many calls already?) and whether
-Dialer0 is shut down (<TT>show ip interface brief</TT>).
+<DD>Look at as1's <TT>show logging</TT>: it says why calls were refused. Check
+<TT>show quota</TT> (quota used up? too many calls already?), whether
+Dialer0 is shut down (<TT>show ip interface brief</TT>), and whether its T1 is up
+(<TT>show controllers t1</TT>, <TT>show isdn status</TT>). If callers get
+<TT>NO CARRIER</TT>, nothing answers on the demarc: is as1 powered, and cabled to it
+(<TT>show rack</TT> on inf-eth0's console)?
 <P>
 
 <DT><B>Nothing reaches a user over IPv6</B>
-<DD>Check <TT>show nat64 statistics</TT>: if nothing is counted at all, it isn't getting to
-the server. <TT>show logging</TT> says <TT>%NAT64-4-FORWARDING</TT> if the server's IPv6
-forwarding is off (the README says how to turn it on). If it's counted as refused, the
+<DD>Check r1's <TT>show nat64 statistics</TT>: if nothing is counted at all, it isn't getting
+to r1. The server's log says <TT>%IPV6-4-FORWARDING</TT> if its IPv6 forwarding is off
+(the README says how to turn it on). If it's counted as refused, the
 user doesn't have <TT>ipv6 inbound</TT>, or isn't dialed in.
 <P>
 
 <DT><B>Where are the files?</B>
 <DD>
 <UL>
-<LI><TT>/etc/inf-eth0/startup-config</TT> &mdash; the saved configuration
+<LI><TT>/etc/inf-eth0/devices/as1</TT> (and <TT>r1</TT>, <TT>sw1</TT>) &mdash; each device's saved configuration
+<LI><TT>/etc/inf-eth0/startup-config</TT> &mdash; inf-eth0's own
+<LI><TT>/etc/inf-eth0/rack.json</TT> &mdash; what's in the rack, and how it's cabled
 <LI><TT>/etc/inf-eth0/usage.json</TT> &mdash; what users with quotas have used
 <LI><TT>journalctl -u inf-eth0</TT> &mdash; the server's whole log
 <LI><TT>systemctl restart inf-eth0</TT> &mdash; restarts it (hangs everybody up)
@@ -545,9 +558,9 @@ user doesn't have <TT>ipv6 inbound</TT>, or isn't dialed in.
 <TR><TD>See who's online</TD><TD><TT>show caller</TT></TD></TR>
 <TR BGCOLOR="#E0E0E0"><TD>Hang someone up</TD><TD><TT>clear line N</TT> or <TT>clear caller user NAME</TT></TD></TR>
 <TR><TD>Give someone an address of their own</TD><TD><TT>username NAME ip address 10.64.0.5</TT></TD></TR>
-<TR BGCOLOR="#E0E0E0"><TD>Forward the server's port 8080 to them</TD><TD><TT>ip nat inside source static tcp 10.64.0.5 80 interface Ethernet0 8080</TT></TD></TR>
+<TR BGCOLOR="#E0E0E0"><TD>Forward the server's port 8080 to them (r1)</TD><TD><TT>ip nat inside source static tcp 10.64.0.5 80 interface FastEthernet0/1 8080</TT></TD></TR>
 <TR><TD>Let IPv6 in to someone</TD><TD><TT>username NAME ipv6 inbound</TT></TD></TR>
-<TR BGCOLOR="#E0E0E0"><TD>See what's translated</TD><TD><TT>show nat64 translations</TT></TD></TR>
+<TR BGCOLOR="#E0E0E0"><TD>See what's translated (r1)</TD><TD><TT>show nat64 translations</TT></TD></TR>
 <TR><TD>See what happened</TD><TD><TT>show logging</TT></TD></TR>
 <TR BGCOLOR="#E0E0E0"><TD>Get help</TD><TD><TT>?</TT></TD></TR>
 <TR><TD>Leave</TD><TD><TT>exit</TT></TD></TR>

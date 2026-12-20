@@ -1,17 +1,21 @@
 #!/bin/sh
-# What inf-eth0's callers may reach: the Internet, NATed out of the
-# interface the default route is on, and nothing of this server's (but the
-# console and pings on 10.64.0.1) or of any private network. No mail (port
-# 25) and at most 256 connections being opened at once a caller; callers
-# don't reach each other. What reaches them: what the daemon forwards to
-# them (INF-ETH0-DNAT, whose rules it keeps), and over IPv6 what its NAT64
-# lets in through the tun inf-eth0-64 (no mail there either). Run again
-# whenever (it replaces its own rules): the service runs it as it starts.
-# ip_forward and IPv6's forwarding are left as they are: they have to be on.
+# What the rack's uplink (the tap inf-eth0: the server is 10.64.255.1 and
+# fd64:ffff::1 there) may reach: the Internet, NATed out of the interface
+# the default route is on, and nothing of this server's (but pings of
+# 10.64.255.1, and IPv6's neighbour discovery) or of any private network.
+# No mail (port 25), and at most 4096 connections being opened at once
+# (what the ISP's routers NAT behind 10.64.255.2: each caller's are
+# limited there). What reaches it: what the daemon forwards to a router
+# there (INF-ETH0-DNAT, whose rules it keeps), and over IPv6 what's routed
+# to the rack's NAT64 prefix (no mail there either). Run again whenever (it
+# replaces its own rules): the service runs it as it starts. ip_forward
+# and IPv6's forwarding are left as they are: they have to be on.
 set -eu
 TAP=inf-eth0
-TUN6=inf-eth0-64
-NET=10.64.0.0/24
+NET=10.64.255.0/24
+HOST=10.64.255.1
+# What came before the rack (the access server's callers on the tap).
+OLD_NET=10.64.0.0/24
 dev() { ip "$1" route show default | awk '{ for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit } }'; }
 OUT=$(dev -4)
 OUT6=$(dev -6 2>/dev/null || true)
@@ -37,7 +41,9 @@ if [ "${1:-}" = --remove ]; then
   iptables -t mangle -D PREROUTING -j INF-ETH0-PRE 2>/dev/null || true
   iptables -t mangle -F INF-ETH0-PRE 2>/dev/null || true
   iptables -t mangle -X INF-ETH0-PRE 2>/dev/null || true
-  iptables -t nat -D POSTROUTING -s $NET -o "$OUT" -j MASQUERADE 2>/dev/null || true
+  for n in $NET $OLD_NET; do
+    iptables -t nat -D POSTROUTING -s $n -o "$OUT" -j MASQUERADE 2>/dev/null || true
+  done
   exit 0
 fi
 
@@ -51,12 +57,13 @@ chain() {
 
 # First, before any NAT (a DNAT of Docker's, say, to a published port):
 # nothing of this machine's is reached from the tap, whichever address it
-# has (public, loopback, a bridge's), but 10.64.0.1's pings and console;
-# no private, broadcast or multicast destinations either.
+# has (public, loopback, a bridge's), but pings of 10.64.255.1 and what
+# answers the server's own connections; no private, broadcast or
+# multicast destinations either.
 chain INF-ETH0-PRE PREROUTING mangle
 iptables -t mangle -A INF-ETH0-PRE ! -i $TAP -j RETURN
-iptables -t mangle -A INF-ETH0-PRE -d 10.64.0.1 -p icmp --icmp-type echo-request -j RETURN
-iptables -t mangle -A INF-ETH0-PRE -d 10.64.0.1 -p tcp --dport 23 -j RETURN
+iptables -t mangle -A INF-ETH0-PRE -d $HOST -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
+iptables -t mangle -A INF-ETH0-PRE -d $HOST -p icmp --icmp-type echo-request -j RETURN
 iptables -t mangle -A INF-ETH0-PRE -m addrtype --dst-type LOCAL -j DROP
 iptables -t mangle -A INF-ETH0-PRE -m addrtype --dst-type BROADCAST -j DROP
 iptables -t mangle -A INF-ETH0-PRE -m addrtype --dst-type MULTICAST -j DROP
@@ -74,17 +81,18 @@ for d in 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 \
   iptables -A INF-ETH0-FWD -i $TAP -d $d -j DROP
 done
 iptables -A INF-ETH0-FWD -i $TAP -p tcp --dport 25 -j REJECT --reject-with tcp-reset
-iptables -A INF-ETH0-FWD -i $TAP -p tcp --syn -m connlimit --connlimit-above 256 --connlimit-mask 32 -j REJECT
+iptables -A INF-ETH0-FWD -i $TAP -p tcp --syn -m connlimit --connlimit-above 4096 --connlimit-mask 32 -j REJECT
 iptables -A INF-ETH0-FWD -i $TAP -o "$OUT" -j ACCEPT
 iptables -A INF-ETH0-FWD -i $TAP -j DROP
 
-# The server itself: its address there answers pings and the console's
-# Telnet (console.py), and that's all.
+# The server itself: its address there answers pings, and that's all
+# (the devices' consoles are theirs, in the rack).
 chain INF-ETH0-IN INPUT
-iptables -A INF-ETH0-IN -i $TAP -p icmp --icmp-type echo-request -d 10.64.0.1 -j ACCEPT
-iptables -A INF-ETH0-IN -i $TAP -p tcp --dport 23 -d 10.64.0.1 -j ACCEPT
+iptables -A INF-ETH0-IN -i $TAP -p icmp --icmp-type echo-request -d $HOST -j ACCEPT
+iptables -A INF-ETH0-IN -i $TAP -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
 iptables -A INF-ETH0-IN -i $TAP -j DROP
 
+iptables -t nat -D POSTROUTING -s $OLD_NET -o "$OUT" -j MASQUERADE 2>/dev/null || true
 iptables -t nat -C POSTROUTING -s $NET -o "$OUT" -j MASQUERADE 2>/dev/null ||
   iptables -t nat -A POSTROUTING -s $NET -o "$OUT" -j MASQUERADE
 
@@ -95,19 +103,24 @@ iptables -t nat -N INF-ETH0-DNAT 2>/dev/null || true
 iptables -t nat -C PREROUTING -m addrtype --dst-type LOCAL ! -i $TAP -j INF-ETH0-DNAT 2>/dev/null ||
   iptables -t nat -I PREROUTING 1 -m addrtype --dst-type LOCAL ! -i $TAP -j INF-ETH0-DNAT
 
-# IPv6: callers' addresses are routed to the tun, where the daemon
-# translates them; what comes back out of it goes out of the IPv6 default
-# route's interface, and nothing of the server's is reached from it.
+# IPv6: the rack's NAT64 prefix is routed to the router on the tap
+# (fd64:ffff::2), which translates it; what comes back out of it goes out
+# of the IPv6 default route's interface, and nothing of the server's is
+# reached from it but neighbour discovery and pings.
 if [ -n "$HAVE6" ] && [ -n "$OUT6" ]; then
   IPT=ip6tables
   chain INF-ETH0-FWD6 FORWARD
-  ip6tables -A INF-ETH0-FWD6 -i $TUN6 -o "$OUT6" -j ACCEPT
-  ip6tables -A INF-ETH0-FWD6 -i $TUN6 -j DROP
-  ip6tables -A INF-ETH0-FWD6 -o $TUN6 -p tcp --dport 25 -j REJECT --reject-with tcp-reset
-  ip6tables -A INF-ETH0-FWD6 -o $TUN6 -i "$OUT6" -j ACCEPT
-  ip6tables -A INF-ETH0-FWD6 -o $TUN6 -j DROP
+  ip6tables -A INF-ETH0-FWD6 -i $TAP -o "$OUT6" -j ACCEPT
+  ip6tables -A INF-ETH0-FWD6 -i $TAP -j DROP
+  ip6tables -A INF-ETH0-FWD6 -o $TAP -p tcp --dport 25 -j REJECT --reject-with tcp-reset
+  ip6tables -A INF-ETH0-FWD6 -o $TAP -i "$OUT6" -j ACCEPT
+  ip6tables -A INF-ETH0-FWD6 -o $TAP -j DROP
   chain INF-ETH0-IN6 INPUT
-  ip6tables -A INF-ETH0-IN6 -i $TUN6 -j DROP
+  for t in neighbour-solicitation neighbour-advertisement echo-request; do
+    ip6tables -A INF-ETH0-IN6 -i $TAP -p ipv6-icmp --icmpv6-type $t -j ACCEPT
+  done
+  ip6tables -A INF-ETH0-IN6 -i $TAP -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+  ip6tables -A INF-ETH0-IN6 -i $TAP -j DROP
   [ "$(cat /proc/sys/net/ipv6/conf/all/forwarding)" = 1 ] || echo "firewall.sh: net.ipv6.conf.all.forwarding is off" >&2
 fi
 [ "$(cat /proc/sys/net/ipv4/ip_forward)" = 1 ] || echo "firewall.sh: net.ipv4.ip_forward is off" >&2

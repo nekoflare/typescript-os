@@ -12,6 +12,7 @@ import net
 import tcp
 from ios import hash_password
 from isp import Isp, Refused
+from migrate import migrate
 from nat64 import checksum, pseudo4, pseudo6
 from net import arp, ip_header, with_checksum
 from rack import Rack
@@ -451,3 +452,100 @@ class IspTest(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+LEGACY = """\
+hostname inf-eth0
+enable secret 0 hunter2
+username neko privilege 15 secret 0 pw
+username alice bandwidth 512 quota 2000 monthly max-sessions 1 ip address 10.64.0.5 ipv6 inbound secret 0 pw
+ip dhcp pool DIALUP
+ dns-server 1.1.1.1 8.8.8.8
+ lease 0 12
+interface Dialer0
+ description callers
+ bandwidth 2000
+ max-calls per-user 1
+nat64 prefix stateful {p}/96
+ip nat inside source static tcp 10.64.0.5 80 interface Ethernet0 8080
+banner motd ^CHello there^C
+line vty 0 7
+ exec-timeout 30 0
+"""
+
+
+class MigrateTest(unittest.IsolatedAsyncioTestCase):
+    """The first start of a server that was the access server itself."""
+
+    async def asyncSetUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        d = self.tmp.name
+        self.config = os.path.join(d, "startup-config")
+        with open(self.config, "w") as f:
+            f.write(LEGACY.format(p=PREFIX))
+        errors = []
+        self.assertTrue(await migrate(d, self.config, LATER, errors.append))
+        self.assertEqual(errors, [])
+        self.clock = [LATER]
+        self.wire = Wire()
+        self.isp = Isp(d, asyncio.get_running_loop(), self.wire, lambda: self.clock[0], isp.Usage(None), self.config)
+        self.isp.telco.fail_delay = 0
+        self.wire.uplink = self.isp.uplink
+        await self.isp.telco_console.load()
+        await self.isp.refresh()
+        await settle()
+
+    async def asyncTearDown(self):
+        self.tmp.cleanup()
+
+    async def test_once(self):
+        self.assertFalse(await migrate(self.tmp.name, self.config, LATER))
+        self.assertTrue(os.path.exists(self.config + ".legacy"))
+
+    async def test_up_at_once(self):
+        for id in ("as1", "sw1", "r1"):
+            self.assertTrue(self.isp.net.behaviour(id).up, id)
+        links = {(l.a, l.b): l.up for l in self.isp.rack.links(LATER)}
+        self.assertTrue(all(links.values()), links)
+
+    async def test_accounts(self):
+        telco = self.isp.telco_console.config
+        self.assertEqual(sorted(telco.users), ["neko"])
+        self.assertEqual(telco.users["neko"].priv, 15)
+        self.assertEqual(str(telco.prefix6), PREFIX + "/96")
+        as1 = self.isp.net.behaviour("as1").config
+        self.assertEqual(sorted(as1.users), ["alice", "neko"])
+        alice = as1.users["alice"]
+        self.assertEqual((alice.bandwidth, alice.quota, alice.sessions, alice.inbound6), (512, 2000, 1, True))
+        self.assertEqual(as1.motd, "Hello there")
+        for id in ("r1", "sw1"):
+            self.assertEqual(sorted(self.isp.net.behaviour(id).config.users), ["neko"])
+
+    async def dial(self, user):
+        call = Call(user)
+        call.caller = await self.isp.place(call)
+        call.resolve()
+        await settle()
+        return call
+
+    async def test_forward_and_nat64(self):
+        call = await self.dial("alice")
+        self.assertEqual(call.caller.ip, ipaddress.IPv4Address("10.64.0.5"))
+        self.wire.send_ip(b"")
+        await settle()
+        self.wire.send_ip(tcp_segment(a("192.0.2.7"), a("10.64.255.2"), 40000, 8080, 1, 0, tcp.SYN))
+        await settle()
+        got = call.ip()[-1]
+        self.assertEqual((got[16:20], struct.unpack("!H", got[22:24])[0]), (a("10.64.0.5"), 80))
+        self.wire.solicit(a("fd64:ffff::2"))
+        await settle()
+        self.wire.send_ip6(udp6_packet(a("2001:db8::7"), a(PREFIX + "10.64.0.5"), 7000, 9000, b"v6"))
+        await settle()
+        self.assertEqual(call.ip()[-1][28:], b"v6")
+
+    async def test_out(self):
+        call = await self.dial("neko")
+        call.send_ip(udp_packet(call.caller.ip.packed, a("192.0.2.9"), 5000, 53, b"q"))
+        await settle()
+        out = self.wire.ip()[-1]
+        self.assertEqual((out[12:16], out[16:20]), (a("10.64.255.2"), a("192.0.2.9")))
