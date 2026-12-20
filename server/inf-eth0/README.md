@@ -10,7 +10,7 @@ Install it (as root, on a Linux server with `/dev/net/tun`, iptables and
 Python 3):
 
     mkdir -p /opt/inf-eth0
-    cp inf-eth0d.py console.py nat64.py rack.py net.py firewall.sh /opt/inf-eth0/
+    cp inf-eth0d.py console.py ios.py nat64.py rack.py net.py firewall.sh /opt/inf-eth0/
     cp inf-eth0.service /etc/systemd/system/
     systemctl daemon-reload && systemctl enable --now inf-eth0
 
