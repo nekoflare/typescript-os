@@ -1,0 +1,180 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 3.2 Final//EN">
+<HTML>
+<HEAD>
+<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=iso-8859-1">
+<META NAME="keywords" CONTENT="TSOnline, ISP, internet, dial-up, TypeScriptOS, inf-eth0, web hosting, free">
+<LINK REL="stylesheet" TYPE="text/css" HREF="style.css">
+<TITLE>Help Desk - TSOnline</TITLE>
+</HEAD>
+<BODY BGCOLOR="#008080" TEXT="#000000" LINK="#0000FF" VLINK="#800080" ALINK="#FF0000">
+
+<TABLE WIDTH="100%" BORDER="0" CELLPADDING="0" CELLSPACING="0" CLASS="win">
+<TR><TD>
+<TABLE WIDTH="100%" BORDER="0" CELLPADDING="10" CELLSPACING="0">
+<TR><TD BGCOLOR="#000080" ALIGN="CENTER" CLASS="banner">
+<FONT FACE="Arial, Helvetica" SIZE="7" COLOR="#FFFF00" CLASS="logo"><B><I>TSOnline</I></B></FONT><BR>
+<FONT FACE="Arial, Helvetica" SIZE="2" COLOR="#FFFFFF"><B>Your On-Ramp to the Information Superhighway!</B></FONT>
+</TD></TR>
+<TR><TD BGCOLOR="#000000" CLASS="ticker">
+<FONT FACE="Courier New, Courier" COLOR="#00FF00"><MARQUEE SCROLLAMOUNT="4">*** HELP DESK OPEN *** Have you tried hanging up and dialing again? *** show quota tells you where you stand ***</MARQUEE></FONT>
+</TD></TR>
+</TABLE>
+</TD></TR>
+</TABLE>
+
+<TABLE WIDTH="100%" BORDER="0" CELLPADDING="0" CELLSPACING="10">
+<TR>
+
+<TD WIDTH="170" VALIGN="TOP">
+<TABLE WIDTH="100%" BORDER="0" CELLPADDING="0" CELLSPACING="0" CLASS="win">
+<TR><TD BGCOLOR="#000080" CLASS="title"><FONT SIZE="2" COLOR="#FFFFFF"><B>Main Menu</B></FONT></TD></TR>
+<TR><TD BGCOLOR="#C0C0C0" CLASS="menu">
+<A HREF="index.html" CLASS="btn"><FONT SIZE="2">Home</FONT></A>
+<A HREF="index.html#plans" CLASS="btn"><FONT SIZE="2">Plans &amp; Rates</FONT></A>
+<A HREF="index.html#dial" CLASS="btn"><FONT SIZE="2">How to Dial In</FONT></A>
+<A HREF="index.html#host" CLASS="btn"><FONT SIZE="2">Free Home Pages</FONT></A>
+<A HREF="signup.html" CLASS="btn"><FONT SIZE="2">Sign Up!</FONT></A>
+<A HREF="support.html" CLASS="btn here"><FONT SIZE="2">Help Desk</FONT></A>
+<A HREF="support.html#rules" CLASS="btn"><FONT SIZE="2">The Rules</FONT></A>
+<A HREF="guestbook.html" CLASS="btn"><FONT SIZE="2">Guestbook</FONT></A>
+</TD></TR>
+</TABLE>
+<BR>
+<TABLE WIDTH="100%" BORDER="0" CELLPADDING="0" CELLSPACING="0" CLASS="win">
+<TR><TD BGCOLOR="#800000" CLASS="title red"><FONT SIZE="2" COLOR="#FFFFFF"><B>Hot Deal!</B></FONT></TD></TR>
+<TR><TD BGCOLOR="#FFFF00" CLASS="pane" ALIGN="CENTER">
+<FONT SIZE="2"><B>Sign up today and get</B></FONT><BR>
+<FONT SIZE="5" COLOR="#FF0000"><B>FREE</B></FONT><BR>
+<FONT SIZE="2"><B>Internet access<BR>FOREVER!!</B></FONT><BR><BR>
+<FONT SIZE="2"><A HREF="signup.html"><B>Click here!</B></A></FONT>
+</TD></TR>
+</TABLE>
+</TD>
+
+<TD VALIGN="TOP">
+<TABLE WIDTH="100%" BORDER="0" CELLPADDING="0" CELLSPACING="0" CLASS="win">
+<TR><TD BGCOLOR="#000080" CLASS="title"><FONT SIZE="2" COLOR="#FFFFFF"><B>Frequently Asked Questions</B></FONT></TD></TR>
+<TR><TD BGCOLOR="#FFFFFF" CLASS="pane">
+<FONT SIZE="5" COLOR="#000080"><B>Frequently Asked Questions</B></FONT>
+<DL>
+<DT><B>It says the computer I'm dialing in to isn't answering.</B>
+<DD>The access server may be down for maintenance, or not taking calls. Try again later.<BR><BR>
+<DT><B>It says I'm connected too many times already.</B>
+<DD>Your account can only be on so many lines at once. Hang up on your other computer, or ask the sysop for more.<BR><BR>
+<DT><B>It hung me up!</B>
+<DD>Your quota ran out (you can call again when the day, week or month is over), the line was quiet for a minute and a half, or the sysop hung you up.<BR><BR>
+<DT><B>Can I send e-mail?</B>
+<DD>Through a webmail site, yes. Straight to a mail server, no: port 25 is closed.
+</DL>
+</TD></TR>
+</TABLE>
+<BR>
+
+<A NAME="console"></A>
+<TABLE WIDTH="100%" BORDER="0" CELLPADDING="0" CELLSPACING="0" CLASS="win">
+<TR><TD BGCOLOR="#000080" CLASS="title"><FONT SIZE="2" COLOR="#FFFFFF"><B>The Sysop's Console</B></FONT></TD></TR>
+<TR><TD BGCOLOR="#FFFFFF" CLASS="pane">
+<FONT SIZE="5" COLOR="#000080"><B>The Sysop's Console</B></FONT>
+<P>Our access server, inf-eth0, is a Cisco router. While you're dialed in, anyone with an account can log on and look around:</P>
+<TABLE BORDER="2" CELLPADDING="8" CELLSPACING="0" BGCOLOR="#000000" WIDTH="100%">
+<TR><TD><FONT COLOR="#C0C0C0"><PRE>$ telnet 10.64.0.1
+
+User Access Verification
+
+Username: alice
+Password:
+inf-eth0&gt;show caller
+inf-eth0&gt;show quota
+inf-eth0&gt;show ip dhcp binding</PRE></FONT></TD></TR>
+</TABLE>
+</TD></TR>
+</TABLE>
+<BR>
+
+<A NAME="rules"></A>
+<TABLE WIDTH="100%" BORDER="0" CELLPADDING="0" CELLSPACING="0" CLASS="win">
+<TR><TD BGCOLOR="#000080" CLASS="title"><FONT SIZE="2" COLOR="#FFFFFF"><B>The Rules</B></FONT></TD></TR>
+<TR><TD BGCOLOR="#FFFFFF" CLASS="pane">
+<FONT SIZE="5" COLOR="#000080"><B>The Rules</B></FONT>
+<UL>
+<LI><B>No mail servers.</B> Port 25 is closed, in and out, over IPv4 and IPv6.
+<LI><B>Your connection is private.</B> Other customers can't see your traffic, and you can't see theirs.
+<LI><B>No spoofing.</B> Traffic from any address but your own is dropped.
+<LI><B>No private networks.</B> The server and its neighbors are off limits, except the console and pings to 10.64.0.1.
+<LI><B>Play nice.</B> At most 256 connections opening at once.
+</UL>
+</TD></TR>
+</TABLE>
+<BR>
+
+<A NAME="ticket"></A>
+<TABLE WIDTH="100%" BORDER="0" CELLPADDING="0" CELLSPACING="0" CLASS="win">
+<TR><TD BGCOLOR="#000080" CLASS="title"><FONT SIZE="2" COLOR="#FFFFFF"><B>Ask the Help Desk</B></FONT></TD></TR>
+<TR><TD BGCOLOR="#FFFFFF" CLASS="pane">
+<FONT SIZE="5" COLOR="#000080"><B>Ask the Help Desk</B></FONT>
+<P>Couldn't find your answer? Send us a trouble ticket.</P>
+<FORM ACTION="thanks.html" METHOD="GET">
+<INPUT TYPE="hidden" NAME="form" VALUE="ticket">
+<CENTER>
+<TABLE BORDER="0" CELLPADDING="0" CELLSPACING="0" CLASS="win">
+<TR><TD BGCOLOR="#000080" CLASS="title"><FONT SIZE="2" COLOR="#FFFFFF"><B>Trouble Ticket</B></FONT></TD></TR>
+<TR><TD BGCOLOR="#C0C0C0" CLASS="dlg">
+<TABLE BORDER="0" CELLPADDING="3" CELLSPACING="0">
+<TR><TD ALIGN="RIGHT" VALIGN="TOP"><FONT SIZE="2">User name:</FONT></TD><TD><INPUT TYPE="text" NAME="user" SIZE="20"></TD></TR>
+<TR><TD ALIGN="RIGHT" VALIGN="TOP"><FONT SIZE="2">What's wrong:</FONT></TD><TD><SELECT NAME="kind">
+<OPTION>I can't connect
+<OPTION>It keeps hanging up
+<OPTION>It's slow
+<OPTION>I need a port forwarded
+<OPTION>I forgot my password
+<OPTION>Something else
+</SELECT></TD></TR>
+<TR><TD ALIGN="RIGHT" VALIGN="TOP"><FONT SIZE="2">Details:</FONT></TD><TD><TEXTAREA NAME="details" ROWS="5" COLS="40" WRAP="VIRTUAL"></TEXTAREA></TD></TR>
+</TABLE>
+<BR><FONT SIZE="2"><B>How bad is it?</B></FONT><BR>
+<FONT SIZE="2"><INPUT TYPE="radio" NAME="urgency" VALUE="low" CHECKED> Whenever</FONT><BR>
+<FONT SIZE="2"><INPUT TYPE="radio" NAME="urgency" VALUE="medium"> Soon, please</FONT><BR>
+<FONT SIZE="2"><INPUT TYPE="radio" NAME="urgency" VALUE="high"> My Home Page is down!!</FONT><BR><BR>
+<DIV ALIGN="RIGHT"><INPUT TYPE="reset" VALUE="Clear"> <INPUT TYPE="submit" VALUE="Send"></DIV>
+</TD></TR>
+</TABLE>
+</CENTER>
+</FORM>
+</TD></TR>
+</TABLE>
+<BR>
+
+</TD>
+</TR>
+</TABLE>
+
+<TABLE WIDTH="100%" BORDER="0" CELLPADDING="0" CELLSPACING="0" CLASS="win">
+<TR><TD>
+<TABLE WIDTH="100%" BORDER="0" CELLPADDING="10" CELLSPACING="0">
+<TR><TD ALIGN="CENTER">
+<TABLE BORDER="0" CELLPADDING="0" CELLSPACING="4"><TR>
+<TD CLASS="badge" BGCOLOR="#000080"><FONT SIZE="1" COLOR="#FFFF00"><B>MADE WITH<BR>TYPESCRIPT</B></FONT></TD>
+<TD CLASS="badge" BGCOLOR="#000000"><FONT SIZE="1" COLOR="#00FF00"><B>56K<BR>FRIENDLY!</B></FONT></TD>
+<TD CLASS="badge" BGCOLOR="#FFFFFF"><FONT SIZE="1" COLOR="#FF0000"><B>NO SPAM<BR>ZONE</B></FONT></TD>
+<TD CLASS="badge" BGCOLOR="#FFFF00"><FONT SIZE="1" COLOR="#000000"><B>IPv6<BR>READY!</B></FONT></TD>
+<TD CLASS="badge" BGCOLOR="#800000"><FONT SIZE="1" COLOR="#FFFFFF"><B>BEST VIEWED<BR>AT 800x600</B></FONT></TD>
+</TR></TABLE>
+<BR>
+<FONT SIZE="2">You are visitor number</FONT><BR>
+<TABLE BORDER="2" CELLPADDING="2" CELLSPACING="0" BGCOLOR="#000000"><TR><TD><FONT FACE="Courier New" COLOR="#FF0000"><B>004096</B></FONT></TD></TR></TABLE>
+<BR>
+<TABLE BORDER="2" CELLPADDING="4" CELLSPACING="0" BGCOLOR="#FFFFFF"><TR>
+<TD><FONT SIZE="2"><A HREF="index.html">&lt;&lt; Prev</A></FONT></TD>
+<TD ALIGN="CENTER"><FONT SIZE="2">This site is a member of the<BR><B>Homebrew OS Webring</B></FONT></TD>
+<TD><FONT SIZE="2"><A HREF="index.html">Next &gt;&gt;</A></FONT></TD>
+</TR></TABLE>
+<BR>
+<FONT SIZE="2">[ <A HREF="index.html">Home</A> | <A HREF="signup.html">Sign Up</A> | <A HREF="support.html">Help Desk</A> | <A HREF="guestbook.html">Guestbook</A> ]</FONT><BR><BR>
+<FONT SIZE="1">Copyright &copy; 2026 TSOnline. All rights reserved. Powered by inf-eth0.<BR>Last updated: December 19, 2026</FONT>
+</TD></TR>
+</TABLE>
+</TD></TR>
+</TABLE>
+
+</BODY>
+</HTML>

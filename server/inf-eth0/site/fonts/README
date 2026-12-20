@@ -1,0 +1,4 @@
+The fonts are Wine's replacements for MS Sans Serif and Fixedsys, made into
+TrueType fonts whose outlines are their pixels by kernel/tools/pixelfont.py
+(copies of kernel/fonts/'s). They're under the GNU LGPL 2.1 or later: see
+SansSerif.LICENSE.

@@ -14,5 +14,5 @@ stick.img
 /profiles/
 /ftp-root/
 kernel/platform/web/dist/
-site/
+/site/
 __pycache__/

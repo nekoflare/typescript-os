@@ -1,0 +1,232 @@
+/* TSOnline: what a Windows 95 machine would have shown. The pages are
+   HTML 3.2 (FONT, BGCOLOR, tables); this only puts back what today's
+   browsers changed: the fonts (Wine's MS Sans Serif and Fixedsys, whose
+   outlines are pixels, at their own sizes or whole multiples of them) and
+   the form controls (Windows 95's, beveled). */
+
+@font-face { font-family: "MS Sans Serif 8"; src: url("fonts/SansSerif8-Regular.ttf"); }
+@font-face { font-family: "MS Sans Serif 8"; src: url("fonts/SansSerif8-Bold.ttf"); font-weight: bold; }
+@font-face { font-family: "MS Sans Serif 8"; src: url("fonts/SansSerif8-Italic.ttf"); font-style: italic; }
+@font-face { font-family: "MS Sans Serif 8"; src: url("fonts/SansSerif8-BoldItalic.ttf"); font-weight: bold; font-style: italic; }
+@font-face { font-family: "MS Sans Serif 10"; src: url("fonts/SansSerif10-Regular.ttf"); }
+@font-face { font-family: "MS Sans Serif 10"; src: url("fonts/SansSerif10-Bold.ttf"); font-weight: bold; }
+@font-face { font-family: "MS Sans Serif 10"; src: url("fonts/SansSerif10-Italic.ttf"); font-style: italic; }
+@font-face { font-family: "MS Sans Serif 10"; src: url("fonts/SansSerif10-BoldItalic.ttf"); font-weight: bold; font-style: italic; }
+@font-face { font-family: "MS Sans Serif 12"; src: url("fonts/SansSerif12-Regular.ttf"); }
+@font-face { font-family: "MS Sans Serif 12"; src: url("fonts/SansSerif12-Bold.ttf"); font-weight: bold; }
+@font-face { font-family: "MS Sans Serif 12"; src: url("fonts/SansSerif12-Italic.ttf"); font-style: italic; }
+@font-face { font-family: "MS Sans Serif 12"; src: url("fonts/SansSerif12-BoldItalic.ttf"); font-weight: bold; font-style: italic; }
+@font-face { font-family: "Fixedsys"; src: url("fonts/Fixedsys-Regular.ttf"); }
+@font-face { font-family: "Fixedsys"; src: url("fonts/Fixedsys-Bold.ttf"); font-weight: bold; }
+
+/* Text: FONT's sizes, each in the strike that's drawn pixel for pixel.
+   1 is 8 point, 2 is 10, 3 (the default) is 12; the big ones are 2 or 3
+   times a strike, so each pixel is a square of 2 or 3. */
+body, td, th, p, li, dd, dt, font {
+  font-family: "MS Sans Serif 12", sans-serif;
+  font-size: 16px;
+  -webkit-font-smoothing: none;
+  font-smooth: never;
+}
+font[size="1"] { font-family: "MS Sans Serif 8", sans-serif; font-size: 11px; }
+font[size="2"] { font-family: "MS Sans Serif 10", sans-serif; font-size: 13px; }
+font[size="4"] { font-family: "MS Sans Serif 8", sans-serif; font-size: 22px; }
+font[size="5"] { font-family: "MS Sans Serif 10", sans-serif; font-size: 26px; }
+font[size="6"] { font-family: "MS Sans Serif 12", sans-serif; font-size: 32px; }
+font[size="7"] { font-family: "MS Sans Serif 12", sans-serif; font-size: 48px; }
+tt, pre, code, kbd, samp, font[face^="Courier"] {
+  font-family: "Fixedsys", monospace;
+  font-size: 12px;
+  line-height: 15px;
+}
+pre { margin: 0; }
+
+/* Form controls: Windows 95's. Fields are sunk two pixels, buttons stand
+   out two, and their text is MS Sans Serif 8. */
+input, select, textarea, button {
+  font-family: "MS Sans Serif 8", sans-serif;
+  font-size: 11px;
+  color: #000000;
+  -webkit-font-smoothing: none;
+  font-smooth: never;
+}
+
+input[type="text"], input[type="password"], textarea, select {
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
+  background-color: #ffffff;
+  border: 1px solid;
+  border-color: #808080 #ffffff #ffffff #808080;
+  box-shadow: inset 1px 1px 0 #000000, inset -1px -1px 0 #dfdfdf;
+  border-radius: 0;
+  padding: 3px 4px;
+  margin: 0;
+}
+textarea {
+  resize: none;
+  scrollbar-color: #c0c0c0 #dfdfdf;
+}
+select {
+  padding-right: 20px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' shape-rendering='crispEdges'%3E%3Crect width='16' height='16' fill='%23c0c0c0'/%3E%3Cpath d='M0 0h15v1H1v14H0z' fill='%23dfdfdf'/%3E%3Cpath d='M1 1h13v1H2v12H1z' fill='%23ffffff'/%3E%3Cpath d='M15 0h1v16H0v-1h15z' fill='%23000000'/%3E%3Cpath d='M14 1h1v14H1v-1h13z' fill='%23808080'/%3E%3Cpath d='M4 6h7v1h-1v1h-1v1h-1v1H7V9H6V8H5V7H4z' fill='%23000000'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 2px center;
+}
+select:focus { outline: 0; }
+select:focus-visible { background-color: #000080; color: #ffffff; }
+
+input[type="submit"], input[type="reset"], input[type="button"], button {
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
+  min-width: 75px;
+  padding: 4px 10px;
+  background-color: #c0c0c0;
+  border: 1px solid;
+  border-color: #ffffff #000000 #000000 #ffffff;
+  box-shadow: inset 1px 1px 0 #dfdfdf, inset -1px -1px 0 #808080;
+  border-radius: 0;
+}
+input[type="submit"]:active, input[type="reset"]:active, input[type="button"]:active, button:active {
+  border-color: #000000 #ffffff #ffffff #000000;
+  box-shadow: inset 1px 1px 0 #808080, inset -1px -1px 0 #dfdfdf;
+  padding: 5px 9px 3px 11px;
+}
+input[type="submit"]:focus-visible, input[type="reset"]:focus-visible, input[type="button"]:focus-visible, button:focus-visible {
+  outline: 1px dotted #000000;
+  outline-offset: -5px;
+}
+
+input[type="checkbox"], input[type="radio"] {
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  margin: 0 4px 0 0;
+  vertical-align: -2px;
+  background-color: #ffffff;
+  border: 1px solid;
+  border-color: #808080 #ffffff #ffffff #808080;
+  box-shadow: inset 1px 1px 0 #000000, inset -1px -1px 0 #dfdfdf;
+}
+input[type="checkbox"]:checked {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' shape-rendering='crispEdges'%3E%3Cpath d='M8 2h1v3H8v1H7v1H6v1H5v1H4V8H3V7H2V6H1V3h1v1h1v1h1v1h1V5h1V4h1V3h1z' fill='%23000000'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: 0 0;
+}
+input[type="radio"] {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border-color: #808080 #ffffff #ffffff #808080;
+  box-shadow: inset 1px 1px 0 #000000, inset -1px -1px 0 #dfdfdf;
+}
+input[type="radio"]:checked {
+  background-image: radial-gradient(circle, #000000 0, #000000 2px, #ffffff 2.5px);
+}
+input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible {
+  outline: 1px dotted #000000;
+  outline-offset: 2px;
+}
+
+/* Pixels on whole pixels: where the screen is scaled (1.25, a page zoomed
+   to 110%, ...), a pixel of the fonts would fall between the screen's and
+   be smeared. The page is zoomed back by as much, to 1 or 2 of the
+   screen's pixels to each of its own. */
+@media (min-resolution: 1.05dppx) and (max-resolution: 1.15dppx) { body { zoom: 0.90909; } }
+@media (min-resolution: 1.15dppx) and (max-resolution: 1.22dppx) { body { zoom: 0.83333; } }
+@media (min-resolution: 1.22dppx) and (max-resolution: 1.28dppx) { body { zoom: 0.8; } }
+@media (min-resolution: 1.28dppx) and (max-resolution: 1.4dppx) { body { zoom: 0.75; } }
+@media (min-resolution: 1.4dppx) and (max-resolution: 1.55dppx) { body { zoom: 1.33333; } }
+@media (min-resolution: 1.55dppx) and (max-resolution: 1.65dppx) { body { zoom: 1.25; } }
+@media (min-resolution: 1.65dppx) and (max-resolution: 1.72dppx) { body { zoom: 1.17647; } }
+@media (min-resolution: 1.72dppx) and (max-resolution: 1.8dppx) { body { zoom: 1.14286; } }
+@media (min-resolution: 1.8dppx) and (max-resolution: 1.95dppx) { body { zoom: 1.11111; } }
+@media (min-resolution: 2.15dppx) and (max-resolution: 2.3dppx) { body { zoom: 0.88889; } }
+@media (min-resolution: 2.3dppx) and (max-resolution: 2.45dppx) { body { zoom: 0.83333; } }
+@media (min-resolution: 2.45dppx) and (max-resolution: 2.6dppx) { body { zoom: 0.8; } }
+@media (max-resolution: 0.95dppx) and (min-resolution: 0.85dppx) { body { zoom: 1.11111; } }
+@media (max-resolution: 0.85dppx) and (min-resolution: 0.75dppx) { body { zoom: 1.25; } }
+
+/* The desktop: Windows 95's teal, dithered with a darker one. */
+body {
+  margin: 10px;
+  background-color: #008080;
+  background-image:
+    linear-gradient(45deg, #006e6e 25%, transparent 25%, transparent 75%, #006e6e 75%),
+    linear-gradient(45deg, #006e6e 25%, transparent 25%, transparent 75%, #006e6e 75%);
+  background-size: 4px 4px;
+  background-position: 0 0, 2px 2px;
+}
+p { margin: 8px 0; }
+
+/* Windows: a gray frame standing out two pixels, a title bar, a pane. */
+.win {
+  background-color: #c0c0c0;
+  border: 1px solid;
+  border-color: #dfdfdf #000000 #000000 #dfdfdf;
+  box-shadow: inset 1px 1px 0 #ffffff, inset -1px -1px 0 #808080;
+  padding: 3px;
+}
+.title {
+  background: linear-gradient(90deg, #000080, #1084d0);
+  padding: 3px 5px;
+}
+.title.red { background: linear-gradient(90deg, #800000, #e04040); }
+.pane {
+  padding: 10px 14px;
+  border: 1px solid;
+  border-color: #808080 #ffffff #ffffff #808080;
+  margin-top: 2px;
+}
+.dlg { padding: 10px 12px; }
+
+/* The menu: a column of buttons; where you are is pushed in. */
+.menu { padding: 6px; }
+a.btn {
+  display: block;
+  margin: 0 0 4px 0;
+  padding: 4px 6px;
+  text-align: center;
+  color: #000000;
+  text-decoration: none;
+  background-color: #c0c0c0;
+  border: 1px solid;
+  border-color: #ffffff #000000 #000000 #ffffff;
+  box-shadow: inset 1px 1px 0 #dfdfdf, inset -1px -1px 0 #808080;
+}
+a.btn:visited { color: #000000; }
+a.btn:hover { color: #000080; text-decoration: underline; }
+a.btn:active, a.btn.here {
+  border-color: #000000 #ffffff #ffffff #000000;
+  box-shadow: inset 1px 1px 0 #808080;
+  background-color: #dfdfdf;
+  font-weight: bold;
+}
+
+/* The banner's logo, with a hard shadow a pixel of its own wide. */
+.logo { text-shadow: 3px 3px 0 #ff0000, 6px 6px 0 #000000; }
+.banner { padding: 14px 10px 12px 10px; }
+.ticker { padding: 3px 6px; }
+
+/* The yellow call-out and the sign over what's being built. */
+.offer { border: 3px dashed #ff0000; }
+.construction {
+  border: 6px solid transparent;
+  border-image: repeating-linear-gradient(45deg, #000000 0, #000000 6px, #ffff00 6px, #ffff00 12px) 6;
+}
+
+/* 88x31 buttons, as every site had a row of. */
+.badge {
+  width: 88px;
+  height: 31px;
+  box-sizing: border-box;
+  text-align: center;
+  vertical-align: middle;
+  border: 1px solid;
+  border-color: #ffffff #000000 #000000 #ffffff;
+  line-height: 11px;
+}
+.badge font { line-height: 11px; }
