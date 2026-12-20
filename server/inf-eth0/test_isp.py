@@ -559,6 +559,80 @@ class IspTest(unittest.IsolatedAsyncioTestCase):
             await self.isp.place(Call("neko"))
         self.assertEqual(e.exception.why, isp.BUSY)
 
+    async def vlan10(self):
+        """VLAN 10, from as1 (its Fa0.10, 10.64.10.2, and a pool) through
+        sw1's trunks to r1 (its Fa0/0.10, 10.64.10.1, the gateway), and
+        alice and bob on it."""
+        await self.as1("configure terminal", "interface FastEthernet0.10", "encapsulation dot1Q 10",
+                       "ip address 10.64.10.2 255.255.255.0", "exit", "ip dhcp pool LAN10",
+                       " network 10.64.10.0 255.255.255.0", " default-router 10.64.10.1", " dns-server 1.1.1.1", "exit",
+                       "username alice vlan 10 secret 0 pw", "username bob vlan 10 secret 0 pw", "end")
+        for id, lines in (("sw1", ("vlan 10", "exit", "interface fa0/1", "switchport mode trunk",
+                                   "interface fa0/2", "switchport mode trunk")),
+                          ("r1", ("interface fa0/0.10", "encapsulation dot1Q 10", "ip address 10.64.10.1 255.255.255.0",
+                                  "ip nat inside"))):
+            t = Term(self.isp.consoles[id])
+            for line in ("configure terminal",) + lines + ("end",):
+                await t.execute(line)
+            self.assertFalse([l for l in t.lines if l.startswith("%")], t.lines)
+
+    def vlan_arp(self, call, ip):
+        c = call.caller
+        call.caller.from_call(net.BROADCAST + c.mac + b"\x08\x06" + arp(1, c.mac, c.ip.packed, b"\0" * 6, a(ip)))
+
+    async def test_vlan_callers(self):
+        await self.vlan10()
+        alice, bob = await self.dial("alice"), await self.dial("bob")
+        carol = await self.online("neko")
+        self.assertIn(alice.caller.ip, ipaddress.ip_network("10.64.10.0/24"))
+        self.assertNotIn(alice.caller.ip, (ipaddress.ip_address("10.64.10.1"), ipaddress.ip_address("10.64.10.2")))
+        # Its address is the VLAN's pool's, with its router.
+        alice.caller.from_call(dhcp_discover(alice.caller.mac))
+        await settle()
+        offer = alice.ip()[-1]
+        self.assertEqual(offer[28 + 16 : 28 + 20], alice.caller.ip.packed)
+        self.assertIn(bytes([3, 4]) + a("10.64.10.1"), offer)
+        # One segment: bob sees alice's broadcast; carol, on Dialer0, doesn't.
+        n = len(carol.frames)
+        self.vlan_arp(alice, str(bob.caller.ip))
+        await settle()
+        self.assertTrue(any(f[12:14] == b"\x08\x06" and f[6:12] == alice.caller.mac for f in bob.frames))
+        self.assertEqual(len(carol.frames), n)
+        # And alice reaches bob directly.
+        alice.caller.from_call(bob.caller.mac + alice.caller.mac + b"\x08\x00" +
+                               udp_packet(alice.caller.ip.packed, bob.caller.ip.packed, 1, 2, b"hi bob"))
+        await settle()
+        self.assertTrue(any(p[28:] == b"hi bob" for p in bob.ip()))
+        out = await self.as1("show caller user alice")
+        self.assertIn("bridged onto VLAN 10", out)
+
+    async def test_vlan_caller_out_through_its_gateway(self):
+        await self.vlan10()
+        alice = await self.dial("alice")
+        self.vlan_arp(alice, "10.64.10.1")  # r1, across sw1
+        await settle(400)
+        self.assertEqual(alice.gw_mac, net.device_mac("r1", 0))
+        echo = bytearray(ip_header(alice.caller.ip.packed, a("10.64.1.3"), net.ICMP, 8, 64) + struct.pack("!BBHHH", 8, 0, 0, 1, 1))
+        with_checksum(echo, 20)
+        alice.send_ip(bytes(echo))  # sw1's own address, routed by r1
+        await settle(600)
+        replies = [p for p in alice.ip() if p[9] == net.ICMP and p[20] == 0]
+        self.assertTrue(replies)
+        self.assertEqual(replies[-1][12:16], a("10.64.1.3"))
+
+    async def test_callers_still_dont_meet(self):
+        await self.vlan10()
+        alice, carol = await self.dial("alice"), await self.online("neko")
+        carol.send_ip(udp_packet(carol.caller.ip.packed, alice.caller.ip.packed, 1, 2, b"hi alice"))
+        await settle(400)
+        self.assertFalse(any(p[28:] == b"hi alice" for p in alice.ip()))
+
+    async def test_vlan_without_its_subinterface(self):
+        await self.as1("configure terminal", "username alice vlan 20 secret 0 pw", "end")
+        with self.assertRaises(Refused) as e:
+            await self.dial("alice")
+        self.assertEqual(e.exception.why, isp.NOT_ACCEPTING)
+
 LEGACY = """\
 hostname inf-eth0
 enable secret 0 hunter2

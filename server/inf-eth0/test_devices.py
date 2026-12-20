@@ -92,7 +92,7 @@ class AccessServer(unittest.TestCase):
         self.assertTrue(a.inbound6)
         self.assertEqual(c.bandwidth, 56)
         self.assertEqual(c.per_user, 1)
-        self.assertEqual(c.lease, 12 * 3600)
+        self.assertEqual(c.pools["DIALUP"].lease, 12 * 3600)
         self.assertEqual(c.exec_timeout, 1800)
         self.assertEqual(c.port_settings()["FastEthernet0"], {"speed": 100, "duplex": "full", "shutdown": False})
         self.assertTrue(c.port_settings()["Ethernet0"]["shutdown"])
@@ -110,6 +110,20 @@ class AccessServer(unittest.TestCase):
         self.assertIn("switch type", self.cfg.pri_ready(0))
         run(self.con, "conf t", "isdn switch-type primary-5ess", "controller t1 0", " framing sf", "end")
         self.assertIn("framing", self.cfg.pri_ready(0))
+
+    def test_pools_are_the_configuration_s(self):
+        text = "ip dhcp pool CALLERS\n network 10.64.0.0 255.255.255.0\n default-router 10.64.0.1\n" \
+               "interface Dialer0\n peer default ip address pool CALLERS\n"
+        errors = asyncio.run(devices.read_config(text, self.con))
+        self.assertEqual(errors, [])
+        self.assertEqual(list(self.cfg.pools), ["CALLERS"])
+        self.assertEqual(self.cfg.peer_pool, "CALLERS")
+        # Defaults an older configuration didn't say stay the factory's.
+        cfg = devices.config_for("as5300", "as1")
+        asyncio.run(devices.read_config("ip dhcp pool OLD\n lease 0 12\nip dhcp pool LAN10\n", console(cfg, "as1")))
+        self.assertEqual(str(cfg.pools["OLD"].net), "10.64.0.0/24")
+        self.assertIsNone(cfg.pools["LAN10"].net)
+        self.assertEqual(cfg.peer_pool, "OLD")
 
     def test_pool_addresses(self):
         run(self.con, *ACCESS)

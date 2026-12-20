@@ -393,7 +393,11 @@ as1(dhcp-config)#<B>lease 1</B>                  <I>! days [hours [minutes]]</I>
 </PRE>
 <P>Callers get the new DNS servers when they next dial in. <TT>network</TT> and
 <TT>default-router</TT> are the pool's network and gateway (10.64.0.0/24 and 10.64.0.1,
-Dialer0's address): change them together, and r1's route to the callers with them.</P>
+Dialer0's address): change them together, and r1's route to the callers with them.
+Dialer0's callers get their addresses from the pool its <TT>peer default ip address pool
+NAME</TT> names; there can be more pools (up to 16, which mustn't overlap), for callers on
+VLANs (see <A HREF="#vlans">The switch and VLANs</A>). <TT>no ip dhcp pool NAME</TT>
+removes one.</P>
 
 <H3>Other things</H3>
 <TABLE BORDER=1 CELLPADDING=5 CELLSPACING=0>
@@ -520,6 +524,31 @@ at a time, so <TT>no shutdown</TT> on another shuts the one that was.</P>
 <TR><TD><TT>show mac address-table</TT></TD><TD>Which computer is behind which port, in which VLAN</TD></TR>
 </TABLE>
 
+<H3>Callers on a VLAN</H3>
+<P>Callers are normally routed by as1 and never see each other. Someone whose account has a
+VLAN is put on it instead: as1 bridges their calls onto the VLAN, through its subinterface
+of it, so everybody on that VLAN (other callers on it, and whatever the switches put there)
+is one network, and sees each other's broadcasts, as if they were on one hub. Their
+addresses come from the pool that the subinterface's address is in, and their gateway is
+that pool's <TT>default-router</TT>. For VLAN 10, routed by r1:</P>
+<PRE>
+as1(config)#<B>interface FastEthernet0.10</B>
+as1(config-subif)#<B>encapsulation dot1Q 10</B>
+as1(config-subif)#<B>ip address 10.64.10.2 255.255.255.0</B>
+as1(config-subif)#<B>exit</B>
+as1(config)#<B>ip dhcp pool LAN10</B>
+as1(dhcp-config)#<B>network 10.64.10.0 255.255.255.0</B>
+as1(dhcp-config)#<B>default-router 10.64.10.1</B>
+as1(dhcp-config)#<B>dns-server 1.1.1.1</B>
+as1(dhcp-config)#<B>exit</B>
+as1(config)#<B>username alice vlan 10</B>
+</PRE>
+<P>and on sw1, <TT>vlan 10</TT> and <TT>switchport mode trunk</TT> on the ports to as1 and
+r1, and on r1 a subinterface <TT>fa0/0.10</TT> with 10.64.10.1 (and <TT>ip nat inside</TT>,
+so they reach the Internet). Until as1 has a subinterface of the VLAN that's up and has an
+address in a pool, those on it can't dial in: they're told the computer isn't accepting
+calls. <TT>no username alice vlan</TT> routes her again.</P>
+
 <P ALIGN=RIGHT><FONT SIZE=2><A HREF="#contents">Back to Contents</A></FONT></P>
 <HR>
 
@@ -626,12 +655,13 @@ user doesn't have <TT>ipv6 inbound</TT>, or isn't dialed in.
 <TR><TD>Give someone an address of their own</TD><TD><TT>username NAME ip address 10.64.0.5</TT></TD></TR>
 <TR BGCOLOR="#E0E0E0"><TD>Forward the server's port 8080 to them (r1)</TD><TD><TT>ip nat inside source static tcp 10.64.0.5 80 interface FastEthernet0/1 8080</TT></TD></TR>
 <TR><TD>Let IPv6 in to someone</TD><TD><TT>username NAME ipv6 inbound</TT></TD></TR>
-<TR BGCOLOR="#E0E0E0"><TD>See what's translated (r1)</TD><TD><TT>show nat64 translations</TT></TD></TR>
-<TR><TD>See the modems, and the rates calls trained at</TD><TD><TT>show modem</TT></TD></TR>
-<TR BGCOLOR="#E0E0E0"><TD>How many modems are in use</TD><TD><TT>show modem summary</TT></TD></TR>
-<TR><TD>See what happened</TD><TD><TT>show logging</TT></TD></TR>
-<TR BGCOLOR="#E0E0E0"><TD>Get help</TD><TD><TT>?</TT></TD></TR>
-<TR><TD>Leave</TD><TD><TT>exit</TT></TD></TR>
+<TR BGCOLOR="#E0E0E0"><TD>Put someone's calls on VLAN 10 (as1)</TD><TD><TT>username NAME vlan 10</TT></TD></TR>
+<TR><TD>See what's translated (r1)</TD><TD><TT>show nat64 translations</TT></TD></TR>
+<TR BGCOLOR="#E0E0E0"><TD>See the modems, and the rates calls trained at</TD><TD><TT>show modem</TT></TD></TR>
+<TR><TD>How many modems are in use</TD><TD><TT>show modem summary</TT></TD></TR>
+<TR BGCOLOR="#E0E0E0"><TD>See what happened</TD><TD><TT>show logging</TT></TD></TR>
+<TR><TD>Get help</TD><TD><TT>?</TT></TD></TR>
+<TR BGCOLOR="#E0E0E0"><TD>Leave</TD><TD><TT>exit</TT></TD></TR>
 </TABLE>
 
 <P>

@@ -12,9 +12,11 @@ on what the device is:
 - an access server (AS5300) has its T1 controllers and their PRI's
   D-channels, which the telephone company's calls come in on (framing
   ESF, line code B8ZS, switch type primary-5ess, as the demarc's are),
-  Dialer0, the callers' interface, with their limits, and the pool their
-  addresses come from; its users are who may dial in, with limits of
-  their own;
+  Dialer0, the callers' interface, with their limits, and the DHCP pools
+  their addresses come from (Dialer0's callers' from the one it names, a
+  VLAN's from the one its subinterface's address is in); its users are
+  who may dial in, with limits of their own, and a VLAN they're bridged
+  onto rather than routed;
 - a router (2600) has NAT (access lists, overload onto an interface,
   static forwards) and NAT64 (`nat64 prefix stateful`);
 - a Catalyst has its VLANs (in its configuration, as VTP's transparent
@@ -88,6 +90,9 @@ class Account:
         self.sessions = None
         self.address = None
         self.inbound6 = False
+        # The VLAN their calls are bridged onto (an access server's 802.1Q
+        # subinterface of it), or None: routed, on Dialer0.
+        self.vlan = None
 
     def copy(self):
         a = Account(self.priv, self.secret)
@@ -108,6 +113,8 @@ class Account:
             w.append("ip address %s" % self.address)
         if self.inbound6:
             w.append("ipv6 inbound")
+        if self.vlan:
+            w.append("vlan %d" % self.vlan)
         return " ".join(w)
 
 
@@ -373,6 +380,41 @@ class Controller:
         self.description = ""
 
 
+POOLS_MAX = 16
+
+
+class Pool:
+    """A DHCP pool: its network, default router, DNS servers and lease."""
+
+    def __init__(self, name: str):
+        self.name = name
+        self.net = None  # IPv4Network
+        self.default_router = None
+        self.dns = []
+        self.lease = 86400
+
+    def lease_words(self) -> str:
+        d, r = divmod(self.lease, 86400)
+        h, m = divmod(r // 60, 60)
+        if m:
+            return "%d %d %d" % (d, h, m)
+        if h:
+            return "%d %d" % (d, h)
+        return "%d" % d
+
+    def render(self) -> list:
+        c = ["ip dhcp pool %s" % self.name]
+        if self.net is not None:
+            c.append(" network %s %s" % (self.net.network_address, mask_of(self.net)))
+        if self.default_router is not None:
+            c.append(" default-router %s" % self.default_router)
+        if self.dns:
+            c.append(" dns-server %s" % " ".join(str(d) for d in self.dns))
+        if self.lease != 86400:
+            c.append(" lease %s" % self.lease_words())
+        return c + ["!"]
+
+
 class AccessServerConfig(DeviceConfig):
     """An AS5300's: its T1s, their D-channels, Dialer0 and its callers."""
 
@@ -386,11 +428,13 @@ class AccessServerConfig(DeviceConfig):
             self.interfaces["Serial%d:23" % n] = Interface("Serial%d:23" % n, kind="dchannel")
         d = self.interfaces["Dialer0"] = Interface("Dialer0", kind="dialer")
         d.ip = ipaddress.IPv4Interface("10.64.0.1/24")
-        self.pool = "DIALUP"
-        self.pool_net = ipaddress.IPv4Network("10.64.0.0/24")
-        self.default_router = ipaddress.IPv4Address("10.64.0.1")
-        self.dns = [ipaddress.IPv4Address("1.1.1.1"), ipaddress.IPv4Address("9.9.9.9")]
-        self.lease = 86400
+        p = Pool("DIALUP")
+        p.net = ipaddress.IPv4Network("10.64.0.0/24")
+        p.default_router = ipaddress.IPv4Address("10.64.0.1")
+        p.dns = [ipaddress.IPv4Address("1.1.1.1"), ipaddress.IPv4Address("9.9.9.9")]
+        self.pools = collections.OrderedDict([(p.name, p)])
+        # The pool Dialer0's callers' addresses come from.
+        self.peer_pool = p.name
         # Each call's (kbit/s, each way), calls in all, a user's at once.
         self.bandwidth = 10_000
         self.max_calls = 200
@@ -425,27 +469,26 @@ class AccessServerConfig(DeviceConfig):
     def reserved(self) -> set:
         return {a.address for a in self.users.values() if a.address is not None}
 
-    def lease_words(self) -> str:
-        d, r = divmod(self.lease, 86400)
-        h, m = divmod(r // 60, 60)
-        if m:
-            return "%d %d %d" % (d, h, m)
-        if h:
-            return "%d %d" % (d, h)
-        return "%d" % d
+    def pool_of(self, ip):
+        """The pool whose network `ip` is in, or None."""
+        for p in self.pools.values():
+            if p.net is not None and ip in p.net:
+                return p
+        return None
+
+    def vlan_interface(self, vlan: int):
+        """The subinterface of VLAN `vlan`'s, or None."""
+        for i in self.interfaces.values():
+            if i.kind == "sub" and i.dot1q == vlan:
+                return i
+        return None
 
     def render_globals(self) -> list:
         c = []
         if self.switch_type:
             c += ["isdn switch-type %s" % self.switch_type, "!"]
-        c += [
-            "ip dhcp pool %s" % self.pool,
-            " network %s %s" % (self.pool_net.network_address, mask_of(self.pool_net)),
-            " default-router %s" % self.default_router,
-            " dns-server %s" % " ".join(str(d) for d in self.dns),
-            " lease %s" % self.lease_words(),
-            "!",
-        ]
+        for p in self.pools.values():
+            c += p.render()
         for t in self.controllers:
             c.append("controller T1 %d" % t.n)
             if t.description:
@@ -474,7 +517,7 @@ class AccessServerConfig(DeviceConfig):
             return [" isdn incoming-voice modem"] if i.modem else []
         if i.kind == "dialer":
             return [
-                " peer default ip address pool %s" % self.pool,
+                " peer default ip address pool %s" % self.peer_pool,
                 " bandwidth %d" % self.bandwidth,
                 " max-calls %d" % self.max_calls,
                 " max-calls per-user %d" % self.per_user,
@@ -688,9 +731,9 @@ def number(toks, i, lo, hi):
 USERNAME_HELP = "[privilege 0-15] secret [0|8] SECRET"
 DIALIN_HELP = (
     "[privilege 0-15] [bandwidth KBPS] [quota MB daily|weekly|monthly] "
-    "[max-sessions 1-16] [ip address A.B.C.D] [ipv6 inbound] secret [0|8] SECRET"
+    "[max-sessions 1-16] [ip address A.B.C.D] [ipv6 inbound] [vlan 1-4094] secret [0|8] SECRET"
 )
-LIMITS = "bandwidth | quota | max-sessions | ip address | ipv6 inbound"
+LIMITS = "bandwidth | quota | max-sessions | ip address | ipv6 inbound | vlan"
 
 
 def pool_address(cfg, name, tok, out):
@@ -699,10 +742,19 @@ def pool_address(cfg, name, tok, out):
     except ValueError:
         out("%% %s isn't an IPv4 address." % tok)
         return None
-    net = cfg.pool_net
-    if ip not in net or ip in (net.network_address, net.broadcast_address, cfg.default_router):
-        out("%% %s isn't an address of the pool (%s)." % (ip, net))
+    if not ip.is_private or ip.is_loopback or ip.is_multicast or ip.is_unspecified:
+        out("%% %s can't be a caller's." % ip)
         return None
+    # (Pools and interfaces come after users in a configuration: when one's
+    # read, those it doesn't have yet aren't checked here.)
+    p = cfg.pool_of(ip)
+    if p is not None and ip in (p.net.network_address, p.net.broadcast_address, p.default_router):
+        out("%% %s isn't an address of the pool (%s)." % (ip, p.net))
+        return None
+    for i in cfg.interfaces.values():
+        if i.ip is not None and i.ip.ip == ip:
+            out("%% %s is %s's." % (ip, i.name))
+            return None
     for other, a in cfg.users.items():
         if other != name and a.address == ip:
             out("%% %s is %s's." % (ip, other))
@@ -764,6 +816,13 @@ async def c_username(sh, name, rest):
                 return
             a.address = ip
             i += 3
+        elif dialin and word == "vlan":
+            n = number(toks, i + 1, 1, 4094)
+            if n is None:
+                sh.out("% vlan takes 1 to 4094.")
+                return
+            a.vlan = n
+            i += 2
         elif dialin and word == "ipv6":
             if i + 1 >= len(toks) or not "inbound".startswith(toks[i + 1][0].lower()):
                 sh.out("% ipv6 takes inbound.")
@@ -824,6 +883,9 @@ async def c_no_username_limit(sh, name, what):
         elif t == "ipv6" and nxt and "inbound".startswith(nxt):
             a.inbound6 = False
             i += 2
+        elif t == "vlan":
+            a.vlan = None
+            i += 1
         elif "bandwidth".startswith(t):
             a.bandwidth = None
             i += 1
@@ -1453,20 +1515,45 @@ async def c_no_per_user(sh):
 
 
 async def c_peer_pool(sh, name):
-    if dialer(sh) and name != sh.config.pool:
-        sh.out("%% There's one pool here, %s." % sh.config.pool)
+    if dialer(sh):
+        sh.config.peer_pool = name
+        changed(sh)
 
 
 async def c_dhcp_pool(sh, name):
     cfg = sh.config
-    if name != cfg.pool:
-        cfg.pool = name if USERNAME.match(name) and len(name) <= 32 else cfg.pool
+    if isinstance(sh, Replay) and not getattr(sh, "pools_read", False):
+        # The first pool a configuration that's read names is the factory's,
+        # with its defaults (which older configurations left unsaid), under
+        # that name.
+        sh.pools_read = True
+        if name not in cfg.pools and list(cfg.pools) == ["DIALUP"]:
+            p = cfg.pools.pop("DIALUP")
+            p.name = name
+            cfg.pools[name] = p
+            if cfg.peer_pool == "DIALUP":
+                cfg.peer_pool = name
+    if name not in cfg.pools:
+        if not USERNAME.match(name) or len(name) > 32:
+            sh.out("% A pool's name is 1 to 32 characters, without spaces.")
+            return
+        if len(cfg.pools) >= POOLS_MAX:
+            sh.out("%% There are %d pools already." % POOLS_MAX)
+            return
+        cfg.pools[name] = Pool(name)
         sh.configured()
+    sh.pool = cfg.pools[name]
     sh.mode = "config-dhcp"
 
 
+async def c_no_dhcp_pool(sh, name):
+    if sh.config.pools.pop(name, None) is None:
+        sh.out("%% There's no pool %s." % name)
+        return
+    changed(sh)
+
+
 async def c_network(sh, ip, mask):
-    cfg = sh.config
     try:
         n = ipaddress.IPv4Network("%s/%s" % (ip, mask))
     except ValueError:
@@ -1475,12 +1562,16 @@ async def c_network(sh, ip, mask):
     if n.prefixlen > 30 or n.prefixlen < 16:
         sh.out("% A pool is a /16 to a /30.")
         return
-    cfg.pool_net = n
+    for other in sh.config.pools.values():
+        if other is not sh.pool and other.net is not None and other.net.overlaps(n):
+            sh.out("%% %s overlaps with pool %s." % (n, other.name))
+            return
+    sh.pool.net = n
     changed(sh)
 
 
 async def c_default_router(sh, ip):
-    sh.config.default_router = ip
+    sh.pool.default_router = ip
     changed(sh)
 
 
@@ -1495,12 +1586,12 @@ async def c_dns(sh, text):
     if not 1 <= len(servers) <= 8:
         sh.out("% 1 to 8 DNS servers.")
         return
-    sh.config.dns = servers
+    sh.pool.dns = servers
     sh.configured()
 
 
 async def c_no_dns(sh):
-    sh.config.dns = AccessServerConfig().dns
+    sh.pool.dns = []
     sh.configured()
 
 
@@ -1509,7 +1600,7 @@ async def c_lease(sh, d, h=0, m=0):
     if s < 60:
         sh.out("% A lease is a minute at least.")
         return
-    sh.config.lease = s
+    sh.pool.lease = s
     sh.configured()
 
 
@@ -1577,7 +1668,7 @@ async def c_show_dhcp_binding(sh):
     sh.out("IP address      Hardware address    Lease expiration         Type       User")
     wall = time.time() - time.monotonic()
     for c in d.callers() if d is not None else []:
-        expires = time.strftime("%b %d %Y %I:%M %p", time.gmtime(wall + c.since + sh.config.lease))
+        expires = time.strftime("%b %d %Y %I:%M %p", time.gmtime(wall + c.since + c.pool.lease))
         a = sh.config.users.get(c.user)
         kind = "Manual" if a is not None and a.address == c.ip else "Automatic"
         sh.out("%-15s %-19s %-24s %-10s %s" % (c.ip, dotted_mac(c.mac), expires, kind, c.user))
@@ -2189,6 +2280,7 @@ def access_server_tables():
         Cmd("no isdn switch-type", c_no_switch_type),
         Cmd("controller T1 <0-3>", c_controller),
         Cmd("ip dhcp pool WORD", c_dhcp_pool),
+        Cmd("no ip dhcp pool WORD", c_no_dhcp_pool),
         Cmd("line <1-96>", c_line_tty),
         Cmd("line <1-96> <1-96>", c_line_tty),
     ]

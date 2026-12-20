@@ -121,7 +121,11 @@ server listens on itself and 25:
 
 `firewall.sh` keeps the uplink from the server (but its pings), from
 private networks and from sending mail (25 isn't forwarded, or let in
-over IPv6, either); callers don't reach each other (as1 doesn't hairpin).
+over IPv6, either); callers don't reach each other (as1 doesn't hairpin),
+unless their accounts put them on one VLAN (`username NAME vlan 10`):
+as1 bridges their calls onto it by its subinterface of it, and gives
+them addresses from the pool that subinterface's address is in. Those
+on a VLAN are one segment, with what the switches put on it.
 
 ## Code
 

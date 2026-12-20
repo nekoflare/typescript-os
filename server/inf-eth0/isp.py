@@ -22,7 +22,12 @@ the call an address of its pool (DHCP), holds it to the rate it trained
 at, its bandwidth and its quota, and routes what it sends; callers don't
 reach each other (no hairpinning), and what comes to one from the
 router's NAT64 reaches it only if its account lets it in (`ipv6
-inbound`).
+inbound`). A caller whose account has a VLAN (`username NAME vlan 10`) is
+bridged onto it instead, by the access server's subinterface of that
+VLAN, and its address comes from the pool that subinterface's address is
+in: the callers of a VLAN are one segment, with whatever else the
+switches put on it, and see each other's broadcasts; still no other
+caller.
 
 A router (2600) routes, NATs (overload onto its outside interface, static
 forwards) and translates IPv6 to its inside hosts (NAT64, nat64.py's
@@ -205,10 +210,10 @@ def udp4(src: bytes, dst: bytes, sport: int, dport: int, data: bytes, ident: int
     return bytes(p)
 
 
-def dhcp_reply(cfg, server_ip: bytes, server_mac: bytes, ip, mac: bytes, m: bytes):
+def dhcp_reply(pool, server_ip: bytes, server_mac: bytes, ip, mac: bytes, m: bytes):
     """The answer (an Ethernet frame) to DHCP message `m` from the caller
-    whose address is `ip` and MAC `mac` (RFC 2131): its address, whatever
-    it asks for. None: nothing's answered."""
+    whose address is `ip` (of `pool`) and MAC `mac` (RFC 2131): its
+    address, whatever it asks for. None: nothing's answered."""
     if len(m) < 240 or m[0] != 1 or m[236:240] != b"\x63\x82\x53\x63" or m[28:34] != mac:
         return None
     xid, flags = m[4:8], struct.unpack("!H", m[10:12])[0]
@@ -237,11 +242,14 @@ def dhcp_reply(cfg, server_ip: bytes, server_mac: bytes, ip, mac: bytes, m: byte
         return None
     opts = bytes([53, 1, reply, 54, 4]) + server_ip
     if reply != 6:
-        opts += bytes([1, 4]) + cfg.pool_net.netmask.packed + bytes([3, 4]) + cfg.default_router.packed
-        opts += bytes([6, 4 * len(cfg.dns)]) + b"".join(d.packed for d in cfg.dns)
+        opts += bytes([1, 4]) + pool.net.netmask.packed
+        if pool.default_router is not None:
+            opts += bytes([3, 4]) + pool.default_router.packed
+        if pool.dns:
+            opts += bytes([6, 4 * len(pool.dns)]) + b"".join(d.packed for d in pool.dns)
         opts += bytes([26, 2]) + struct.pack("!H", MTU)
         if kind != 8:
-            opts += bytes([51, 4]) + struct.pack("!I", cfg.lease)
+            opts += bytes([51, 4]) + struct.pack("!I", pool.lease)
     opts += b"\xff"
     yiaddr = ip.packed if reply != 6 and kind != 8 else b"\0" * 4
     body = (
@@ -710,12 +718,17 @@ class Modem:
 class Caller:
     """A call an access server has answered, and its caller logged in."""
 
-    def __init__(self, server, call, user: str, ip, mac: bytes, m: Modem):
+    def __init__(self, server, call, user: str, ip, mac: bytes, m: Modem, pool=None, iface=None, vlan=None):
         self.server = server
         self.call = call
         self.user = user
         self.ip = ip
         self.mac = mac
+        # Where it is: the pool its address is of, the interface it's
+        # behind (Dialer0, or its VLAN's subinterface), and its VLAN.
+        self.pool = pool
+        self.iface = iface
+        self.vlan = vlan
         self.modem = m
         self.line = m.tty
         self.t1 = m.t1
@@ -817,18 +830,18 @@ class AccessServer(Routed):
     def calls_of(self, user: str) -> int:
         return sum(1 for c in self.by_mac.values() if c.user == user)
 
-    def address_for(self, user: str):
-        """The address a call of `user`'s has: its account's own, if that's
-        free, or else one of the pool's that's nobody's."""
+    def address_for(self, user: str, pool, gateway):
+        """The address a call of `user`'s has, of `pool` (behind interface
+        `gateway`): its account's own, if it's the pool's and free, or else
+        one of the pool's that's nobody's."""
         cfg = self.config
         a = cfg.users.get(user)
-        if a is not None and a.address is not None and a.address.packed not in self.by_ip:
+        if a is not None and a.address is not None and a.address in pool.net and a.address.packed not in self.by_ip:
             return a.address
-        kept = cfg.reserved() | {cfg.default_router}
-        d = self.dialer
-        if d is not None and d.ip is not None:
-            kept.add(d.ip.ip)
-        for ip in cfg.pool_net.hosts():
+        kept = cfg.reserved() | {pool.default_router}
+        if gateway.ip is not None:
+            kept.add(gateway.ip.ip)
+        for ip in pool.net.hosts():
             if ip.packed not in self.by_ip and ip not in kept:
                 return ip
         return None
@@ -891,19 +904,30 @@ class AccessServer(Routed):
         cfg, d = self.config, self.dialer
         if d is None or d.shutdown or d.ip is None:
             raise Refused(NOT_ACCEPTING)
+        vlan = account.vlan
+        if vlan:
+            sub = cfg.vlan_interface(vlan)
+            gateway = self.interfaces.get(sub.name) if sub is not None else None
+            if gateway is None or not self.iface_up(gateway):
+                raise Refused(NOT_ACCEPTING)
+            pool = cfg.pool_of(gateway.ip.ip)
+        else:
+            gateway, pool = d, cfg.pools.get(cfg.peer_pool)
+        if pool is None or pool.net is None:
+            raise Refused(NOT_ACCEPTING)
         why = self.over_quota(call.user)
         if why is not None:
             raise Refused(why)
         limit = account.sessions or cfg.per_user
         if self.calls_of(call.user) >= limit:
             raise Refused("%s is connected %d times already." % (call.user, limit))
-        ip = self.address_for(call.user)
+        ip = self.address_for(call.user, pool, gateway)
         if len(self.by_mac) >= cfg.max_calls or ip is None:
             raise Refused(BUSY)
         mac = b"\x02" + secrets.token_bytes(5)
         while mac in self.by_mac:
             mac = b"\x02" + secrets.token_bytes(5)
-        c = Caller(self, call, call.user, ip, mac, m)
+        c = Caller(self, call, call.user, ip, mac, m, pool, gateway, vlan)
         m.caller = c
         self.by_mac[mac] = c
         self.by_ip[ip.packed] = c
@@ -956,7 +980,7 @@ class AccessServer(Routed):
             "  Modem %s: %s, %d/%d bps, LAPM, V.42bis" % (
                 c.modem.name, c.modem.training.modulation, c.modem.training.rx, c.modem.training.tx),
             "  Active time %s, idle %s" % (hms(now - c.since), hms(now - c.last)),
-            "  IP address %s, MAC address %s" % (c.ip, dotted_mac(c.mac)),
+            "  IP address %s, MAC address %s%s" % (c.ip, dotted_mac(c.mac), ", bridged onto VLAN %d" % c.vlan if c.vlan else ""),
             "  Bandwidth %d Kbit/s each way (the modem's: %s), quota %s" % (
                 self.rate_of(c.user) // 125, "%.1f/%.1f" % (c.modem.training.rx / 1000, c.modem.training.tx / 1000), quota),
             "  %d packets input, %d bytes; %d packets output, %d bytes; %d dropped" % (
@@ -1016,7 +1040,7 @@ class AccessServer(Routed):
             return
         kind = struct.unpack("!H", frame[12:14])[0]
         if kind == ETH_ARP:
-            self.caller_arp(c, frame[14:])
+            self.caller_arp(c, frame)
         elif kind == ETH_IP:
             p = frame[14:]
             ihl = net.valid_ip(p)
@@ -1024,36 +1048,120 @@ class AccessServer(Routed):
                 c.drops += 1
                 return
             if p[9] == UDP and len(p) >= ihl + 8 and p[ihl + 2 : ihl + 4] == b"\0\x43":
-                reply = dhcp_reply(self.config, d.address or b"\0" * 4, d.mac, c.ip, c.mac, p[ihl + 8 :])
+                g = c.iface
+                reply = dhcp_reply(c.pool, g.address or b"\0" * 4, g.mac, c.ip, c.mac, p[ihl + 8 :])
                 if reply is not None:
                     self.deliver(c, reply)
                 return
             if p[12:16] != c.ip.packed:
                 c.drops += 1
                 return
-            self.receive_ip(d, p)
+            if c.vlan:
+                self.bridge(c.vlan, frame, c)
+            else:
+                self.receive_ip(d, p)
+        elif kind == ETH_IP6 and c.vlan:
+            self.bridge(c.vlan, frame, c)
         else:
             c.drops += 1
 
-    def caller_arp(self, c: Caller, a: bytes) -> None:
-        """Only the gateway answers: callers don't see each other."""
-        d = self.dialer
-        if len(a) < 28 or a[0:8] != struct.pack("!HHBBH", 1, ETH_IP, 6, 4, 1) or a[8:14] != c.mac:
+    def caller_arp(self, c: Caller, frame: bytes) -> None:
+        """A routed caller's: only the gateway answers, as callers don't
+        see each other. A bridged one's goes onto its VLAN."""
+        d, a = self.dialer, frame[14:]
+        if len(a) < 28 or a[0:6] != struct.pack("!HHBB", 1, ETH_IP, 6, 4) or a[8:14] != c.mac:
             return
         if a[14:18] not in (c.ip.packed, b"\0\0\0\0"):
             return
+        if c.vlan:
+            self.bridge(c.vlan, frame, c)
+            return
+        if a[6:8] != b"\0\1":
+            return
         tip = a[24:28]
-        if d is not None and d.ip is not None and tip in (d.address, self.config.default_router.packed):
+        gw = c.pool.default_router
+        if d is not None and d.ip is not None and tip in (d.address, gw.packed if gw else d.address):
             self.deliver(c, c.mac + d.mac + struct.pack("!H", ETH_ARP) + net.arp(2, d.mac, tip, c.mac, a[14:18]))
 
     def input(self, i, p: bytearray, ihl: int) -> None:
         d = self.dialer
+        dst = bytes(p[16:20])
         if i is d and d.ip is not None:
-            dst = bytes(p[16:20])
             if ipaddress.IPv4Address(dst) in d.ip.network and not self.own(dst):
                 d.counters["drops"] += 1
                 return  # no hairpinning: callers don't reach each other
+        a, b = self.by_ip.get(bytes(p[12:16])), self.by_ip.get(dst)
+        if a is not None and b is not None and (a.vlan is None or a.vlan != b.vlan):
+            i.counters["drops"] += 1
+            return  # nor through another router, or a VLAN of theirs
         super().input(i, p, ihl)
+
+    # ---- callers bridged onto VLANs
+
+    def vlan_callers(self, vlan: int) -> list:
+        return [c for c in self.by_mac.values() if c.vlan == vlan]
+
+    def bridge(self, vlan: int, frame: bytes, came=None) -> None:
+        """`frame` (untagged), from caller `came`, on VLAN `vlan`'s segment
+        here: to its other callers, to this access server's own interface
+        on it, and out of the subinterface's port (to the switch)."""
+        dst = frame[0:6]
+        group = dst[0] & 1
+        for o in self.vlan_callers(vlan):
+            if o is not came and (group or o.mac == dst):
+                self.to_vlan_caller(o, frame)
+                if not group:
+                    return
+        sub = self.config.vlan_interface(vlan)
+        i = self.interfaces.get(sub.name) if sub is not None else None
+        if i is None or not self.iface_up(i):
+            return
+        if group or dst == i.mac:
+            net.Router.receive_on(self, i, frame)
+            if not group:
+                return
+        i.counters["out_packets"] += 1
+        i.counters["out_bytes"] += len(frame)
+        self.send(i.port, net.tag(frame, vlan) if not i.native else frame)
+
+    def to_vlan_caller(self, c: Caller, frame: bytes) -> None:
+        if frame[12:14] == b"\x08\x00" and len(frame) >= 34 and frame[26] == 100 and frame[27] & 0xC0 == 64:
+            a = self.config.users.get(c.user)
+            if a is None or not a.inbound6:
+                c.drops += 1
+                return  # from IPv6, through NAT64: only for those who let it in
+        self.deliver(c, frame)
+
+    def receive(self, port, frame) -> None:
+        u = net.untag(frame)
+        if u is None:
+            return
+        vid, f = u
+        i = self.interface_of(port, vid)
+        if i is None:
+            return
+        if i.vlan is not None and self.iface_up(i):
+            dst = f[0:6]
+            group = dst[0] & 1
+            for o in self.vlan_callers(i.vlan):
+                if group or o.mac == dst:
+                    self.to_vlan_caller(o, f)
+                    if not group:
+                        return
+        self.receive_on(i, f)
+
+    def frame(self, i, dst_mac: bytes, kind: int, payload: bytes) -> None:
+        if i.vlan is not None:
+            f = dst_mac + i.mac + struct.pack("!H", kind) + payload
+            group = dst_mac[0] & 1
+            for o in self.vlan_callers(i.vlan):
+                if group or o.mac == dst_mac:
+                    self.to_vlan_caller(o, f)
+                    if not group:
+                        i.counters["out_packets"] += 1
+                        i.counters["out_bytes"] += len(f)
+                        return
+        super().frame(i, dst_mac, kind, payload)
 
     def to_dialer(self, p: bytes, hop: bytes) -> None:
         c = self.by_ip.get(p[16:20])
