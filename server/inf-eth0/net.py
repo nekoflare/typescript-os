@@ -551,6 +551,9 @@ class Interface:
         self.output = output
         self.ip = None  # IPv4Interface, or None
         self.ipv6 = None  # IPv6Interface, or None
+        # The prefix last advertised there, and when it's to be again (ip6.py).
+        self.ra_prefix = None
+        self.ra_next = 0.0
         self.shutdown = False
         self.nat = None  # "inside", "outside" or None
         self.counters = dict.fromkeys(("in_packets", "in_bytes", "out_packets", "out_bytes", "drops"), 0)

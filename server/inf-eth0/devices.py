@@ -17,8 +17,11 @@ on what the device is:
   VLAN's from the one its subinterface's address is in); its users are
   who may dial in, with limits of their own, and a VLAN they're bridged
   onto rather than routed;
-- a router (2600) has NAT (access lists, overload onto an interface,
-  static forwards) and NAT64 (`nat64 prefix stateful`);
+- both, and a router (2600), have IPv6 addresses and routes, and
+  `ipv6 unicast-routing`, with which they forward IPv6 and advertise their
+  interfaces' /64s; a call gets an address in Dialer0's;
+- a router has NAT (access lists, overload onto an interface, static
+  forwards) and NAT64 (`nat64 prefix stateful`);
 - a Catalyst has its VLANs (in its configuration, as VTP's transparent
   mode keeps them), its ports (access or trunk ports, or dynamic ones that
   DTP makes trunks of where the switch at the other end wants one), its
@@ -26,8 +29,8 @@ on what the device is:
   time, as a 2950 has it: its own address) and a default gateway; a
   router's and an access server's Ethernet interfaces have 802.1Q
   subinterfaces (FastEthernet0/0.10, `encapsulation dot1Q 10`);
-- inf-eth0 has the accounts that build the rack, and the IPv6 prefix it
-  routes into the uplink.
+- inf-eth0 has the accounts that build the rack, and the IPv6 prefixes it
+  routes into the uplink: NAT64's, and callers' own.
 
 What the commands show of what's going on (callers, translations, MAC
 tables) is the device's behaviour's (Console.device; None while there's
@@ -42,6 +45,7 @@ import time
 
 import boot
 import ios
+import ip6
 import lines
 import rack as rackmod
 from ios import (
@@ -81,7 +85,7 @@ SWITCHPORT_MODES = ("access", "trunk", "dynamic auto", "dynamic desirable")
 class Account:
     """A user: their privilege and secret, and (an access server's) their
     own limits (None: Dialer0's; no quota), address and whether what comes
-    to their IPv6 address (NAT64) reaches them."""
+    to their IPv6 addresses (their own, and NAT64's) unasked reaches them."""
 
     def __init__(self, priv: int = 1, secret=None):
         self.priv = priv
@@ -219,6 +223,8 @@ class DeviceConfig:
             if p.family == "ethernet":
                 self.interfaces[p.name] = Interface(p.name, p.name, p.shutdown)
         self.routes = []  # (IPv4Network, IPv4Address)
+        self.ipv6_routing = False
+        self.routes6 = []  # (IPv6Network, IPv6Address)
 
     def interface(self, text: str):
         """The interface `text` names (IOS's abbreviations: fa0/1, fa 0/1,
@@ -304,6 +310,12 @@ class DeviceConfig:
     def render_after(self) -> list:
         return []
 
+    def render_ipv6_routing(self) -> list:
+        return ["ipv6 unicast-routing", "!"] if self.ipv6_routing else []
+
+    def render_routes6(self) -> list:
+        return ["ipv6 route %s %s" % r for r in self.routes6] + ["!"] if self.routes6 else []
+
     def render_lines(self) -> list:
         return []
 
@@ -378,16 +390,18 @@ class TelcoConfig(DeviceConfig):
         self.exec_timeout = ios.EXEC_TIMEOUT
         self.interfaces = collections.OrderedDict()
         self.routes = []
-        # The IPv6 prefix routed into the uplink (to the router there), or None.
+        # The IPv6 prefixes routed into the uplink (to the router there), or
+        # None: NAT64's (a /96), and the one callers' own addresses are in
+        # (a /64, which may be the server's link's: only theirs are routed).
         self.prefix6 = None
+        self.callers6 = None
 
     def port_settings(self) -> dict:
         return {}
 
     def render_routing(self) -> list:
-        if self.prefix6 is None:
-            return []
-        return ["ipv6 route %s Uplink" % self.prefix6, "!"]
+        c = ["ipv6 route %s Uplink" % n for n in (self.prefix6, self.callers6) if n is not None]
+        return c + ["!"] if c else []
 
 
 class Controller:
@@ -520,6 +534,12 @@ class AccessServerConfig(DeviceConfig):
             c.append("!")
         return c
 
+    def render_routing(self) -> list:
+        return self.render_ipv6_routing()
+
+    def render_after(self) -> list:
+        return self.render_routes6()
+
     def render_lines(self) -> list:
         """The async lines that answer, as IOS groups them: runs alike."""
         c, run = [], None
@@ -560,7 +580,7 @@ class Acl:
 
 
 class RouterConfig(DeviceConfig):
-    """A 2600's: NAT, NAT64, IPv6 routes."""
+    """A 2600's: NAT, NAT64."""
 
     version = "12.2"
 
@@ -570,13 +590,9 @@ class RouterConfig(DeviceConfig):
         self.overload = None  # (acl number, interface name)
         self.statics = []  # (proto, inside IPv4Address, port, interface name, outside port)
         self.nat64 = None  # IPv6Network, a /96
-        self.ipv6_routing = False
-        self.routes6 = []  # (IPv6Network, IPv6Address)
 
     def render_routing(self) -> list:
-        c = []
-        if self.ipv6_routing:
-            c += ["ipv6 unicast-routing", "!"]
+        c = self.render_ipv6_routing()
         if self.overload:
             c.append("ip nat inside source list %d interface %s overload" % self.overload)
         for proto, ip, port, name, outside in self.statics:
@@ -588,11 +604,7 @@ class RouterConfig(DeviceConfig):
         return c
 
     def render_after(self) -> list:
-        c = []
-        for net, hop in self.routes6:
-            c.append("ipv6 route %s %s" % (net, hop))
-        if self.routes6:
-            c.append("!")
+        c = self.render_routes6()
         for n, acl in sorted(self.acls.items()):
             for permit, net in acl.entries:
                 what = "any" if net is None else ("host %s" % net.network_address if net.prefixlen == 32 else "%s %s" % (net.network_address, wildcard_of(net)))
@@ -1082,7 +1094,7 @@ async def c_no_ip_address(sh, *args):
 
 
 async def c_ipv6_address(sh, text):
-    i = iface(sh, "ethernet", "sub")
+    i = iface(sh, "ethernet", "sub", "dialer")
     if not i:
         return
     try:
@@ -1092,6 +1104,9 @@ async def c_ipv6_address(sh, text):
         return
     if a.network.prefixlen > 126 or a.ip.is_multicast or a.ip.is_link_local:
         sh.out("% That address can't be an interface's.")
+        return
+    if i.kind == "dialer" and (a.network.prefixlen != 64 or a.ip == a.network.network_address):
+        sh.out("% Callers make their addresses in it: it takes an address of its own in a /64.")
         return
     i.ipv6 = a
     changed(sh)
@@ -1442,6 +1457,39 @@ async def c_show_ip_route(sh):
         rows.append((n, "S%s   %s [1/0] via %s" % ("*" if n.prefixlen == 0 else " ", n, h)))
     for _, line in sorted(rows, key=lambda r: (int(r[0].network_address), r[0].prefixlen)):
         sh.out(line)
+
+
+async def c_show_ipv6_route(sh):
+    cfg = sh.config
+    sh.out("Codes: C - Connected, S - Static")
+    rows = []
+    for i in cfg.interfaces.values():
+        if i.ipv6 is not None and interface_status(sh, i)[1] == "up":
+            rows.append((i.ipv6.network, "C", "via ::, %s" % i.name))
+    rows += [(n, "S", "via %s" % h) for n, h in cfg.routes6]
+    for n, code, via in sorted(rows, key=lambda r: (int(r[0].network_address), r[0].prefixlen)):
+        sh.out("%s   %s [%d/0]" % (code, n, code == "S"))
+        sh.out("     %s" % via)
+
+
+async def c_show_ipv6_brief(sh):
+    for i in sh.config.interfaces.values():
+        if i.kind == "dchannel":
+            continue
+        sh.out("%-26s [%s/%s]" % ((i.name,) + interface_status(sh, i)))
+        mac = sh.device.mac_of(i.name) if sh.device is not None else None
+        if i.ipv6 is None:
+            sh.out("    unassigned")
+            continue
+        if mac is not None:
+            sh.out("    %s" % str(ipaddress.IPv6Address(ip6.link_local(mac))).upper())
+        sh.out("    %s" % str(i.ipv6.ip).upper())
+
+
+async def c_show_ipv6_neighbors(sh):
+    sh.out("%-39s %3s %-14s %-5s %s" % ("IPv6 Address", "Age", "Link-layer Addr", "State", "Interface"))
+    for ip, age, mac, name in sh.device.neighbors6() if sh.device is not None else []:
+        sh.out("%-39s %3d %-15s %-5s %s" % (ip.upper(), age, dotted_mac(mac), "REACH" if not age else "STALE", short_name(name)))
 
 
 # ---- the access server's
@@ -2179,15 +2227,28 @@ async def c_telco_route6(sh, text):
     except ValueError:
         sh.out("%% %s isn't an IPv6 prefix (with its host bits 0)." % text)
         return
-    if net.prefixlen != 96 or not net.is_global or net.subnet_of(ipaddress.IPv6Network("64:ff9b::/96")):
-        sh.out("% It's a /96 of this server's, global (not the well-known 64:ff9b::/96).")
+    if net.prefixlen not in (64, 96) or not net.is_global or net.subnet_of(ipaddress.IPv6Network("64:ff9b::/96")):
+        sh.out("% It's a /96 of this server's, global (not the well-known 64:ff9b::/96), or the /64 of callers' own addresses.")
         return
-    sh.config.prefix6 = net
+    if net.prefixlen == 96:
+        sh.config.prefix6 = net
+    else:
+        sh.config.callers6 = net
     changed(sh)
 
 
-async def c_no_telco_route6(sh, *args):
-    sh.config.prefix6 = None
+async def c_no_telco_route6(sh, text):
+    try:
+        net = ipaddress.IPv6Network(text.split()[0])
+    except (ValueError, IndexError):
+        net = None
+    if net is None or net not in (sh.config.prefix6, sh.config.callers6):
+        sh.out("%No matching route to delete")
+        return
+    if net == sh.config.prefix6:
+        sh.config.prefix6 = None
+    else:
+        sh.config.callers6 = None
     changed(sh)
 
 
@@ -2438,6 +2499,7 @@ HELP.update({
     "flowcontrol": "Set the flow control",
     "transport": "Define transport protocols for line",
     "mac": "MAC configuration",
+    "neighbors": "Show IPv6 neighbor cache entries",
     "mac address-table": "MAC forwarding table",
     "outside": "Outside interface for address translation",
     "overload": "Overload an address translation",
@@ -2548,6 +2610,26 @@ def routing_tables(t):
     return t
 
 
+def ipv6_tables(t):
+    t["config"] += [
+        Cmd("ipv6 unicast-routing", c_ipv6_routing),
+        Cmd("no ipv6 unicast-routing", c_no_ipv6_routing),
+        Cmd("ipv6 route WORD WORD", c_ipv6_route, arg="X:X::X/LEN, then X:X::X"),
+        Cmd("no ipv6 route WORD WORD", c_no_ipv6_route),
+    ]
+    t["config-if"] += [
+        Cmd("ipv6 address WORD", c_ipv6_address, arg="X:X::X/LEN"),
+        Cmd("no ipv6 address", c_no_ipv6_address),
+        Cmd("no ipv6 address [LINE]", c_no_ipv6_address, hidden=True),
+    ]
+    t["exec"] += [
+        Cmd("show ipv6 interface brief", c_show_ipv6_brief),
+        Cmd("show ipv6 route", c_show_ipv6_route),
+        Cmd("show ipv6 neighbors", c_show_ipv6_neighbors),
+    ]
+    return t
+
+
 def subinterface_tables(t):
     t["config-if"] += [
         Cmd("encapsulation dot1Q <1-4094>", c_encapsulation),
@@ -2559,7 +2641,7 @@ def subinterface_tables(t):
 
 
 def access_server_tables():
-    t = subinterface_tables(routing_tables(common_tables()))
+    t = ipv6_tables(subinterface_tables(routing_tables(common_tables())))
     t["config"] = [c for c in t["config"] if c.fn is not c_username] + [
         Cmd("username WORD LINE", c_username, arg=DIALIN_HELP),
         Cmd("no username WORD LINE", c_no_username_limit, arg=LIMITS),
@@ -2632,7 +2714,7 @@ def access_server_tables():
 
 
 def router_tables():
-    t = subinterface_tables(routing_tables(common_tables()))
+    t = ipv6_tables(subinterface_tables(routing_tables(common_tables())))
     t["config"] += [
         Cmd("access-list <1-99> permit LINE", lambda sh, n, x: c_access_list(sh, n, "permit", x)),
         Cmd("access-list <1-99> deny LINE", lambda sh, n, x: c_access_list(sh, n, "deny", x)),
@@ -2645,19 +2727,12 @@ def router_tables():
         Cmd("no ip nat inside source static udp A.B.C.D <1-65535> interface WORD <1-65535>", lambda sh, *a: c_no_nat_static(sh, "udp", *a)),
         Cmd("nat64 prefix stateful WORD", c_nat64_prefix, arg="X:X:X:X::/96"),
         Cmd("no nat64 prefix stateful", c_no_nat64_prefix),
-        Cmd("ipv6 unicast-routing", c_ipv6_routing),
-        Cmd("no ipv6 unicast-routing", c_no_ipv6_routing),
-        Cmd("ipv6 route WORD WORD", c_ipv6_route, arg="X:X::X/LEN, then X:X::X"),
-        Cmd("no ipv6 route WORD WORD", c_no_ipv6_route),
     ]
     t["config-if"] += [
         Cmd("ip nat inside", lambda sh: c_ip_nat_side(sh, "inside")),
         Cmd("ip nat outside", lambda sh: c_ip_nat_side(sh, "outside")),
         Cmd("no ip nat inside", lambda sh: c_no_ip_nat_side(sh, "inside")),
         Cmd("no ip nat outside", lambda sh: c_no_ip_nat_side(sh, "outside")),
-        Cmd("ipv6 address WORD", c_ipv6_address, arg="X:X::X/LEN"),
-        Cmd("no ipv6 address", c_no_ipv6_address),
-        Cmd("no ipv6 address [LINE]", c_no_ipv6_address, hidden=True),
     ]
     t["exec"] += [
         Cmd("show ip nat translations", c_show_nat),
@@ -2723,7 +2798,7 @@ def switch_tables():
 def telco_tables():
     t = common_tables()
     t["config"] += [
-        Cmd("ipv6 route WORD Uplink", c_telco_route6, arg="X:X::/96, the prefix routed into the uplink"),
+        Cmd("ipv6 route WORD Uplink", c_telco_route6, arg="X:X::/96, NAT64's prefix, or X:X::/64, callers' own"),
         Cmd("no ipv6 route WORD Uplink", c_no_telco_route6),
         Cmd("no ipv6 route [LINE]", c_no_telco_route6, hidden=True),
     ]

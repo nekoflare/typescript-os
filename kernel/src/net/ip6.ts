@@ -1,6 +1,5 @@
-// IPv6 (RFC 8200), and what comes with it, over every interface but those
-// that carry IPv4 alone. Packets go to and from the same protocols as
-// IPv4's (iface.ts's transports).
+// IPv6 (RFC 8200), and what comes with it, over every interface. Packets go
+// to and from the same protocols as IPv4's (iface.ts's transports).
 //
 // What it does:
 // - Addresses (RFC 4862): a link-local one as the link comes up, and one in
@@ -186,7 +185,7 @@ function discover(
   out(i, mac, src, dst, IP_ICMP6, HERE, icmp6(src, dst, ...parts));
 }
 
-const usable = (i: Iface): boolean => i.nic.link && !i.nic.ip4Only;
+const usable = (i: Iface): boolean => i.nic.link;
 /** Its link-local address, or :: while there's none that can be used. */
 const linkLocal = (i: Iface): Ip6 =>
   i.ip6.find((a) => isLinkLocal(a.ip))?.ip ?? ANY6;

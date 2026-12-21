@@ -8,6 +8,7 @@ import struct
 import tempfile
 import unittest
 
+import ip6
 import isp
 import net
 import tcp
@@ -189,7 +190,7 @@ class Call:
         self.caller.from_call(self.gw_mac + self.caller.mac + b"\x08\x00" + p)
 
 
-def build(directory, clock):
+def build(directory, clock, as1=AS1, r1=R1):
     r = Rack()
     r.add("pdu-8", "A", 1, T)
     r.add("as5300", "A", 10, T, "as1")
@@ -203,7 +204,7 @@ def build(directory, clock):
     r.connect("straight", ("r1", "FastEthernet0/1"), ("uplink", "Internet"), T)
     r.save(os.path.join(directory, "rack.json"))
     os.makedirs(os.path.join(directory, "devices"))
-    for name, text in (("as1", AS1), ("r1", R1), ("sw1", SW1)):
+    for name, text in (("as1", as1), ("r1", r1), ("sw1", SW1)):
         with open(os.path.join(directory, "devices", name), "w") as f:
             f.write(text.format(s=SECRET, p=PREFIX))
     wire = Wire()
@@ -693,6 +694,44 @@ class IspTest(unittest.IsolatedAsyncioTestCase):
         replies = [p for p in alice.ip() if p[9] == net.ICMP and p[20] == 0]
         self.assertTrue(replies)
         self.assertEqual(replies[-1][12:16], a("10.64.1.3"))
+
+    async def test_vlan_ipv6(self):
+        """A VLAN with a /64 of its own, r1's to advertise: its callers have
+        addresses in it, reach each other and the Internet, and only what
+        answers them comes in."""
+        await self.vlan10()
+        t = Term(self.isp.consoles["r1"])
+        for line in ("configure terminal", "interface fa0/0.10", "ipv6 address 2a01:4f8:1:65::1/64", "end"):
+            await t.execute(line)
+        self.assertFalse([l for l in t.lines if l.startswith("%")], t.lines)
+        self.wire.solicit(a("fd64:ffff::2"))
+        alice, bob = await self.dial("alice"), await self.dial("bob")
+        r1 = self.isp.net.devices["r1"]
+        r1.tick(r1.now + 1000)
+        await settle(600)
+        far, own = a("2600:1f18::7"), {}
+        for call in (alice, bob):
+            ra, = [f for f in call.frames if f[12:14] == b"\x86\xdd" and f[54] == 134]
+            self.assertEqual(ra[6:12], net.device_mac("r1", 0))
+            self.assertEqual(ra[14 + 72 + 3], 0xC0)
+            own[call] = ra[14 + 88 : 14 + 96] + ip6.eui64(call.caller.mac)
+            # Who asks for it is told (r1 asks before it sends anything on).
+            na = struct.pack("!BBHI", 136, 0, 0, 0x60000000) + own[call] + b"\2\1" + call.caller.mac
+            gw = a("2a01:4f8:1:65::1")
+            r1.nd[(r1.interfaces["FastEthernet0/0.10"], own[call])] = (call.caller.mac, r1.now + 1000)
+            call.caller.from_call(ra[6:12] + call.caller.mac + b"\x86\xdd" + ip6.packet(own[call], gw, 58, 255, ip6.icmp6_message(own[call], gw, na)))
+        got = lambda call: [f[62:] for f in call.frames if f[12:14] == b"\x86\xdd" and f[20] == 17]
+        c = alice.caller
+        c.from_call(net.device_mac("r1", 0) + c.mac + b"\x86\xdd" + udp6_packet(own[alice], far, 5000, 53, b"ask"))
+        c.from_call(bob.caller.mac + c.mac + b"\x86\xdd" + udp6_packet(own[alice], own[bob], 1, 2, b"hi bob"))
+        await settle(600)
+        self.assertEqual(self.wire.ip6()[-1][48:], b"ask")
+        self.assertEqual(got(bob), [b"hi bob"])
+        self.wire.send_ip6(udp6_packet(far, own[alice], 53, 5000, b"answer"))
+        self.wire.send_ip6(udp6_packet(far, own[alice], 53, 5001, b"unasked"))
+        self.wire.send_ip6(udp6_packet(far, own[bob], 53, 5000, b"unasked"))
+        await settle(600)
+        self.assertEqual((got(alice), got(bob)), ([b"answer"], [b"hi bob"]))
 
     async def test_callers_still_dont_meet(self):
         await self.vlan10()

@@ -1280,17 +1280,6 @@ same(
   same("nor where another asks for it at the same time", x.iface.ip6.length, 0);
   A.nic.removeNic(x.nic);
 }
-{
-  const wire = new Wire();
-  const x = plug(A, wire, "52:54:00:00:02:02", { ip4Only: true });
-  await pass(20_000);
-  same(
-    "nothing of it goes over what carries IPv4 alone",
-    wire.frames.length + x.iface.link6.addresses.length,
-    0,
-  );
-  A.nic.removeNic(x.nic);
-}
 
 // ---------------------------------------------------------------- what shouldn't come
 

@@ -10,36 +10,37 @@ is what it does: its interfaces' addresses and state, the speed and duplex
 its ports negotiate with, its routes, NAT and the rest; a command that
 changes them changes what it does at once.
 
-A call is the telephone company's (Telco): it comes in on a telephone
-line of its own (modem.py's: how good it is) and goes down a T1 of the
-demarc's to whatever's plugged into it, and an AS5300 there takes it on a
-B channel of a PRI that's configured as the telephone company's is. One of
-its modems answers, if its async line says to (`modem InOut`), and trains
-with the caller's, which takes the time it takes and settles at a rate;
-where nothing answers, the caller gets NO CARRIER. Then the access server
-checks the caller's user name and password against its own users, gives
-the call an address of its pool (DHCP), holds it to the rate it trained
-at, its bandwidth and its quota, and routes what it sends; callers don't
-reach each other (no hairpinning), and what comes to one from the
-router's NAT64 reaches it only if its account lets it in (`ipv6
-inbound`). A caller whose account has a VLAN (`username NAME vlan 10`) is
-bridged onto it instead, by the access server's subinterface of that
-VLAN, and its address comes from the pool that subinterface's address is
-in: the callers of a VLAN are one segment, with whatever else the
-switches put on it, and see each other's broadcasts; still no other
-caller.
+A call is the telephone company's (Telco): it comes in on a telephone line
+of its own (modem.py's: how good it is) and goes down a T1 of the demarc's
+to whatever's plugged into it, and an AS5300 there takes it on a B channel
+of a PRI that's configured as the telephone company's is. One of its modems
+answers, if its async line says to (`modem InOut`), and trains with the
+caller's, which takes the time it takes and settles at a rate; where
+nothing answers, the caller gets NO CARRIER. Then the access server checks
+the caller's user name and password against its own users, gives the call
+an address of its pool (DHCP) and, where Dialer0 has a /64, the prefix of
+an IPv6 address of its own (ip6.py), holds it to the rate it trained at,
+its bandwidth and its quota, and routes what it sends; callers don't reach
+each other (no hairpinning), and what comes to one over IPv6 that answers
+nothing it sent, or from the router's NAT64, reaches it only if its account
+lets it in (`ipv6 inbound`). A caller whose account has a VLAN (`username
+NAME vlan 10`) is bridged onto it instead, by the access server's
+subinterface of that VLAN, and its address comes from the pool that
+subinterface's address is in: the callers of a VLAN are one segment, with
+whatever else the switches put on it, and see each other's broadcasts;
+still no other caller.
 
-A router (2600) routes, NATs (overload onto its outside interface, static
-forwards) and translates IPv6 to its inside hosts (NAT64, nat64.py's
-translator, the router's inside hosts standing in for its callers), with
-as much of IPv6 as that needs: its addresses, and neighbour discovery on
-its interfaces, and its subinterfaces' VLANs. A Catalyst bridges each of
-its VLANs across the ports that carry it (access ports, and trunks, which
-dynamic ports become where DTP agrees with the switch at the other end),
-with a spanning tree for each, worked out from the rack as 802.1D's would
-settle (no timers: a port forwards or blocks as soon as its link is up),
-and has an address of its own on a VLAN interface. Every device that has an address answers ICMP echo there,
-and Telnet to its console (tcp.py).
+A router (2600) routes (IPv6 too, as an access server does), NATs (overload
+onto its outside interface, static forwards) and translates IPv6 to its
+inside hosts (NAT64, nat64.py's translator, the router's inside hosts
+standing in for its callers), on its interfaces and its subinterfaces'
+VLANs. A Catalyst bridges each of its VLANs across the ports that carry it
+(access ports, and trunks, which dynamic ports become where DTP agrees with
+the switch at the other end), with a spanning tree for each, worked out
+from the rack as 802.1D's would settle (no timers: a port forwards or
+blocks as soon as its link is up), and has an address of its own on a VLAN
+interface. Every device that has an address answers ICMP echo there, and
+Telnet to its console (tcp.py).
 
 A call, as the daemon gives it (`place`): who it's from (`peer`), the
 modem it's from (`modem`: modem.CALLER_MODEMS), `send(frame)`, which gives
@@ -65,6 +66,7 @@ import time
 import types
 
 import devices
+import ip6
 import lines
 import modem as modemmod
 import net
@@ -73,7 +75,7 @@ import tcp
 import ios
 from devices import B_CHANNELS, MB, PERIOD_NOUN, PERIODS, AccessServerConfig, RouterConfig, TelcoConfig, config_for
 from ios import CONFIG_MAX, LOGIN_DEADLINE, LOGIN_WAIT, USERS_MAX, Failures, check_password, dotted_mac, hms
-from nat64 import ICMP6, POOL, Nat64, checksum, pseudo6
+from nat64 import POOL, Nat64
 from net import BROADCAST, ETH_ARP, ETH_IP, ETH_IP6, MTU, TCP, UDP
 
 log = logging.getLogger("inf-eth0")
@@ -100,12 +102,6 @@ FAIL_DELAY = 2.0
 TICK = 0.5
 # Inside hosts a router's NAT64 keeps tables for.
 NAT64_HOSTS = 4096
-# IPv6 neighbours: how long one's kept, how long to wait for an answer,
-# what may wait for it.
-ND_TIMEOUT = 4 * 3600
-ND_WAIT = 2
-ND_PENDING = 16
-ND_MAX = 4096
 ANY = ipaddress.IPv4Network("0.0.0.0/0")
 
 
@@ -381,14 +377,15 @@ class Telnet:
 # ------------------------------------------------------------ routers
 
 
-class Routed(Managed, Telnet, net.Router):
+class Routed(Managed, Telnet, ip6.Ip6, net.Router):
     """A device that routes (an access server, a router): its interfaces,
-    routes and Telnet, as its configuration says."""
+    routes, IPv6 (ip6.py) and Telnet, as its configuration says."""
 
     def __init__(self, isp, id):
         net.Router.__init__(self, isp.net, id)
         self.isp = isp
         self.init_telnet()
+        self.init_ip6()
 
     def output_for(self, ci):
         """What an interface that isn't on a port gives its packets to."""
@@ -412,10 +409,19 @@ class Routed(Managed, Telnet, net.Router):
                 ni.shutdown = ci.shutdown or parent.shutdown or ci.dot1q is None
                 ni.vlan, ni.native = ci.dot1q, ci.dot1q_native
         self.routes = [(n, hop, None) for n, hop in cfg.routes]
+        self.routes6, self.routing6 = list(cfg.routes6), cfg.ipv6_routing
         self.push_ports()
+
+    def receive_on(self, i, frame) -> None:
+        if len(frame) >= 54 and frame[12:14] == b"\x86\xdd":
+            if self.iface6_up(i) and (frame[0:6] == i.mac or frame[0:2] == b"\x33\x33"):
+                self.receive_ip6(i, frame)
+            return
+        super().receive_on(i, frame)
 
     def stop(self) -> None:
         net.Router.stop(self)
+        self.stop_ip6()
         self.tcp.clear()
         self.halt()
 
@@ -445,18 +451,16 @@ class Routed(Managed, Telnet, net.Router):
 
     def tick(self, now: float) -> None:
         self.tcp.tick(now)
+        self.tick6(now)
 
 
 class Router(Routed):
-    """A 2600: NAT, NAT64 and the IPv6 that needs."""
+    """A 2600: NAT and NAT64."""
 
     def __init__(self, isp, id):
         super().__init__(isp, id)
         self.hosts = Nat64Hosts(self)
         self.nat64 = Nat64(self.hosts, b"\0" * 4)
-        self.routes6 = []
-        self.nd = {}  # (interface, IPv6 address): (mac, until)
-        self.nd_pending = {}  # (interface name, IPv6 address): ([packets], since)
         self.expired = 0
 
     def apply(self) -> None:
@@ -470,7 +474,6 @@ class Router(Routed):
             (TCP if proto == "tcp" else UDP, ip.packed, port, out)
             for proto, ip, port, name, out in cfg.statics if name == outside
         ]
-        self.routes6 = list(cfg.routes6)
         on = cfg.nat64 is not None and cfg.ipv6_routing
         self.nat64.prefix = cfg.nat64.network_address.packed[:12] if on else None
         inside = next((i for i in self.interfaces.values() if i.nat == "inside" and i.ip is not None), None)
@@ -478,8 +481,6 @@ class Router(Routed):
 
     def stop(self) -> None:
         super().stop()
-        self.nd.clear()
-        self.nd_pending.clear()
         self.hosts.clear()
 
     # ---- what the console shows
@@ -534,137 +535,15 @@ class Router(Routed):
             return
         super().input(i, p, ihl)
 
-    # ---- IPv6: its addresses, neighbour discovery, and NAT64's prefix
+    # ---- IPv6: what's for NAT64's prefix goes to IPv4
 
-    def iface6_up(self, i) -> bool:
-        return self.up and not i.shutdown and i.ipv6 is not None and (i.port is None or self.linked(i.port))
-
-    def receive_on(self, i, frame) -> None:
-        if len(frame) >= 54 and frame[12:14] == b"\x86\xdd":
-            if self.iface6_up(i) and (frame[0:6] == i.mac or frame[0:2] == b"\x33\x33"):
-                self.receive_ip6(i, frame)
+    def input6(self, i, p: bytes) -> None:
+        if self.nat64.prefix is not None and p[24:36] == self.nat64.prefix:
+            # (Not from inside: callers would reach each other by it.)
+            if i.nat != "inside" and p[7] > 1:
+                self.nat64.from_net(p[:7] + bytes([p[7] - 1]) + p[8:])
             return
-        super().receive_on(i, frame)
-
-    def receive_ip6(self, i, frame) -> None:
-        p = frame[14:]
-        if len(p) < 40 or p[0] >> 4 != 6:
-            return
-        n = struct.unpack("!H", p[4:6])[0]
-        if len(p) < 40 + n:
-            return
-        p = p[: 40 + n]
-        i.counters["in_packets"] += 1
-        i.counters["in_bytes"] += len(p)
-        src, dst = p[8:24], p[24:40]
-        mine = dst == i.ipv6.ip.packed
-        if p[6] == ICMP6:
-            body = p[40:]
-            if len(body) < 4 or checksum(body, pseudo6(src, dst, ICMP6, len(body))):
-                return
-            if self.icmp6(i, frame[6:12], p, body, mine):
-                return
-        if mine:
-            return
-        if self.nat64.prefix is not None and dst[:12] == self.nat64.prefix:
-            if p[7] <= 1:
-                return
-            self.nat64.from_net(p[:7] + bytes([p[7] - 1]) + p[8:])
-
-    def icmp6(self, i, smac: bytes, p: bytes, body: bytes, mine: bool) -> bool:
-        """Neighbour discovery and echo: True if it's dealt with."""
-        kind, src = body[0], p[8:24]
-        own = i.ipv6.ip.packed
-        if kind in (135, 136):
-            if p[7] != 255 or len(body) < 24:
-                return True
-            target = body[8:24]
-            mac = self.nd_option(body[24:], 1 if kind == 135 else 2) or smac
-            if kind == 135 and target == own:
-                if src != bytes(16):
-                    self.nd_learn(i, src, mac)
-                    to, to_mac = src, mac
-                else:
-                    to, to_mac = ipaddress.IPv6Address("ff02::1").packed, b"\x33\x33\0\0\0\x01"
-                flags = 0x60000000 if src != bytes(16) else 0x20000000  # solicited, override
-                na = struct.pack("!BBHI", 136, 0, 0, flags) + own + bytes([2, 1]) + i.mac
-                self.send6_to(i, to_mac, own, to, na)
-            elif kind == 136 and ((i, target) in self.nd or (i.name, target) in self.nd_pending):
-                self.nd_learn(i, target, mac)
-            return True
-        if kind == 128 and mine:
-            self.send6(own, src, struct.pack("!BBH", 129, 0, 0) + body[4:], ICMP6)
-            return True
-        return mine
-
-    @staticmethod
-    def nd_option(opts: bytes, want: int):
-        while len(opts) >= 8:
-            n = opts[1] * 8
-            if n == 0 or n > len(opts):
-                return None
-            if opts[0] == want and n >= 8:
-                return opts[2:8]
-            opts = opts[n:]
-        return None
-
-    def nd_learn(self, i, ip: bytes, mac: bytes) -> None:
-        if mac[0] & 1 or (len(self.nd) >= ND_MAX and (i, ip) not in self.nd):
-            return
-        self.nd[(i, ip)] = (mac, self.now + ND_TIMEOUT)
-        waiting = self.nd_pending.pop((i.name, ip), None)
-        if waiting:
-            for q in waiting[0]:
-                self.frame(i, mac, ETH_IP6, q)
-
-    def send6_to(self, i, mac: bytes, src: bytes, dst: bytes, icmp: bytes) -> None:
-        """An ICMPv6 message of its own, hop limit 255, to `mac` (ND's)."""
-        msg = bytearray(icmp)
-        msg[2:4] = struct.pack("!H", checksum(msg, pseudo6(src, dst, ICMP6, len(msg))))
-        q = struct.pack("!IHBB16s16s", 0x60000000, len(msg), ICMP6, 255, src, dst) + bytes(msg)
-        self.frame(i, mac, ETH_IP6, q)
-
-    def send6(self, src: bytes, dst: bytes, body: bytes, proto: int) -> None:
-        if proto == ICMP6:
-            msg = bytearray(body)
-            msg[2:4] = b"\0\0"
-            msg[2:4] = struct.pack("!H", checksum(msg, pseudo6(src, dst, ICMP6, len(msg))))
-            body = bytes(msg)
-        self.output6(struct.pack("!IHBB16s16s", 0x60000000, len(body), proto, 64, src, dst) + body)
-
-    def route6(self, dst: bytes):
-        """(interface, next hop) for IPv6 address `dst`, or None."""
-        a = ipaddress.IPv6Address(dst)
-        best = None
-        for i in self.interfaces.values():
-            if self.iface6_up(i) and a in i.ipv6.network and (best is None or i.ipv6.network.prefixlen > best[0]):
-                best = (i.ipv6.network.prefixlen, i, dst)
-        for n, hop in self.routes6:
-            if a in n and (best is None or n.prefixlen > best[0]):
-                for i in self.interfaces.values():
-                    if self.iface6_up(i) and hop in i.ipv6.network:
-                        best = (n.prefixlen, i, hop.packed)
-                        break
-        return None if best is None else best[1:]
-
-    def output6(self, p: bytes) -> None:
-        r = self.route6(p[24:40])
-        if r is None:
-            return
-        i, hop = r
-        e = self.nd.get((i, hop))
-        if e is not None and e[1] > self.now:
-            self.frame(i, e[0], ETH_IP6, p)
-            return
-        key = (i.name, hop)
-        w = self.nd_pending.get(key)
-        if w is None or self.now - w[1] > ND_WAIT:
-            w = self.nd_pending[key] = ([], self.now)
-            group = b"\xff\x02" + b"\0" * 9 + b"\x01\xff" + hop[13:]
-            ns = struct.pack("!BBHI", 135, 0, 0, 0) + hop + bytes([1, 1]) + i.mac
-            self.send6_to(i, b"\x33\x33\xff" + hop[13:], i.ipv6.ip.packed, group, ns)
-        if len(w[0]) < ND_PENDING:
-            w[0].append(p)
+        super().input6(i, p)
 
 
 class Nat64Hosts:
@@ -758,6 +637,8 @@ class Caller:
         self.t1 = m.t1
         self.peer = getattr(call, "peer", "?")
         self.since = self.last = time.monotonic()
+        # What it has started over IPv6.
+        self.flows = ip6.Flows()
         self.in_packets = self.in_bytes = self.out_packets = self.out_bytes = self.drops = 0
         self.connected = True
         isp, tr = server.isp, m.training
@@ -999,12 +880,14 @@ class AccessServer(Routed):
         quota = "none"
         if a is not None and a.quota:
             quota = "%.1f of %d MB this %s" % (self.usage.of(c.user, a.period) / MB, a.quota, PERIOD_NOUN[a.period])
+        own6 = self.address6(c)
         return [
             "  User: %s, line As%d, T1 %d, from %s" % (c.user, c.line, c.t1, c.peer),
             "  Modem %s: %s, %d/%d bps, LAPM, V.42bis" % (
                 c.modem.name, c.modem.training.modulation, c.modem.training.rx, c.modem.training.tx),
             "  Active time %s, idle %s" % (hms(now - c.since), hms(now - c.last)),
             "  IP address %s, MAC address %s%s" % (c.ip, dotted_mac(c.mac), ", bridged onto VLAN %d" % c.vlan if c.vlan else ""),
+        ] + (["  IPv6 address %s" % ipaddress.IPv6Address(own6)] if own6 is not None else []) + [
             "  Bandwidth %d Kbit/s each way (the modem's: %s), quota %s" % (
                 self.rate_of(c.user) // 125, "%.1f/%.1f" % (c.modem.training.rx / 1000, c.modem.training.tx / 1000), quota),
             "  %d packets input, %d bytes; %d packets output, %d bytes; %d dropped" % (
@@ -1086,9 +969,74 @@ class AccessServer(Routed):
             else:
                 self.receive_ip(d, p)
         elif kind == ETH_IP6 and c.vlan:
+            p = ip6.valid(frame[14:])
+            if p is not None:
+                c.flows.sent(p, self.now)
             self.bridge(c.vlan, frame, c)
+        elif kind == ETH_IP6 and d is not None and self.iface6_up(d):
+            self.caller_ip6(c, d, frame)
         else:
             c.drops += 1
+
+    # ---- IPv6: a routed caller's address is Dialer0's /64 with its MAC's
+    # identifier, and no other: the MAC is what the call was given
+
+    def address6(self, c: Caller):
+        """`c`'s IPv6 address, or None."""
+        d = self.dialer
+        n = self.advertised(d) if d is not None and c.vlan is None else None
+        return n.network_address.packed[:8] + ip6.eui64(c.mac) if n is not None else None
+
+    def caller6(self, a: bytes):
+        """The routed caller whose IPv6 address is `a`, or None."""
+        c = self.by_mac.get(ip6.mac_of_eui64(a[8:]))
+        return c if c is not None and self.address6(c) == a else None
+
+    def lets_in6(self, c: Caller, p: bytes) -> bool:
+        """Whether `p`, from beyond its link, may reach `c`: whatever its
+        account lets in, or else only what answers it."""
+        a = self.config.users.get(c.user)
+        return (a is not None and a.inbound6) or c.flows.answers(p, self.now)
+
+    def caller_ip6(self, c: Caller, d, frame: bytes) -> None:
+        p = ip6.valid(frame[14:])
+        if p is None or (frame[0:6] != d.mac and frame[0:2] != b"\x33\x33"):
+            c.drops += 1
+            return
+        src, dst = p[8:24], p[24:40]
+        if src == self.address6(c):
+            if dst[0] != 0xFF:
+                c.flows.sent(p, self.now)
+        elif src not in (ip6.UNSPECIFIED, ip6.link_local(c.mac)):
+            c.drops += 1
+            return
+        self.receive_ip6(d, frame)
+
+    def nodes6(self, i) -> list:
+        if i is self.dialer:
+            return [c.mac for c in self.callers() if c.vlan is None]
+        return super().nodes6(i)
+
+    def input6(self, i, p: bytes) -> None:
+        d = self.dialer
+        if i is d and self.routing6 and ipaddress.IPv6Address(p[24:40]) in d.ipv6.network:
+            d.counters["drops"] += 1
+            self.icmp6_error(p, 1, 1)  # callers don't reach each other
+            return
+        super().input6(i, p)
+
+    def transmit6(self, i, hop: bytes, p: bytes) -> None:
+        if i is not self.dialer:
+            super().transmit6(i, hop, p)
+            return
+        c = self.caller6(p[24:40])
+        if c is None:
+            return
+        # (What's this device's own is an answer, or an error about its.)
+        if not self.own6(i, p[8:24]) and not self.lets_in6(c, p):
+            c.drops += 1
+            return
+        self.frame(i, c.mac, ETH_IP6, p)
 
     def caller_arp(self, c: Caller, frame: bytes) -> None:
         """A routed caller's: only the gateway answers, as callers don't
@@ -1142,7 +1090,7 @@ class AccessServer(Routed):
         if i is None or not self.iface_up(i):
             return
         if group or dst == i.mac:
-            net.Router.receive_on(self, i, frame)
+            super().receive_on(i, frame)
             if not group:
                 return
         i.counters["out_packets"] += 1
@@ -1155,6 +1103,12 @@ class AccessServer(Routed):
             if a is None or not a.inbound6:
                 c.drops += 1
                 return  # from IPv6, through NAT64: only for those who let it in
+        if frame[12:14] == b"\x86\xdd" and len(frame) >= 54 and frame[38] != 0xFF:
+            # Beyond the segment is another /64 of the Internet's.
+            p = frame[14:]
+            if ip6.is_global(p[8:24]) and p[8:16] != p[24:32] and not self.lets_in6(c, p):
+                c.drops += 1
+                return
         self.deliver(c, frame)
 
     def receive(self, port, frame) -> None:
@@ -1176,6 +1130,13 @@ class AccessServer(Routed):
         self.receive_on(i, f)
 
     def frame(self, i, dst_mac: bytes, kind: int, payload: bytes) -> None:
+        if i is self.dialer:
+            c = self.by_mac.get(dst_mac)
+            if c is not None:
+                i.counters["out_packets"] += 1
+                i.counters["out_bytes"] += len(payload)
+                self.deliver(c, dst_mac + i.mac + struct.pack("!H", kind) + payload)
+            return
         if i.vlan is not None:
             f = dst_mac + i.mac + struct.pack("!H", kind) + payload
             group = dst_mac[0] & 1

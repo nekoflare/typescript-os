@@ -7,13 +7,15 @@
 # (what the ISP's routers NAT behind 10.64.255.2: each caller's are
 # limited there). What reaches it: what the daemon forwards to a router
 # there (INF-ETH0-DNAT, whose rules it keeps), and over IPv6 what's routed
-# to the rack's NAT64 prefix (no mail there either). Run again whenever (it
+# to the rack: its NAT64 prefix and callers' own addresses (no mail there
+# either); which callers it's let in to, the rack's access server decides. Run again whenever (it
 # replaces its own rules): the service runs it as it starts. ip_forward
 # and IPv6's forwarding are left as they are: they have to be on.
 set -eu
 TAP=inf-eth0
 NET=10.64.255.0/24
 HOST=10.64.255.1
+HOST6=fd64:ffff::1
 # What came before the rack (the access server's callers on the tap).
 OLD_NET=10.64.0.0/24
 dev() { ip "$1" route show default | awk '{ for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit } }'; }
@@ -34,6 +36,9 @@ if [ "${1:-}" = --remove ]; then
       ip6tables -F "${c##*:}" 2>/dev/null || true
       ip6tables -X "${c##*:}" 2>/dev/null || true
     done
+    ip6tables -t mangle -D PREROUTING -j INF-ETH0-PRE6 2>/dev/null || true
+    ip6tables -t mangle -F INF-ETH0-PRE6 2>/dev/null || true
+    ip6tables -t mangle -X INF-ETH0-PRE6 2>/dev/null || true
   fi
   iptables -t nat -D PREROUTING -m addrtype --dst-type LOCAL ! -i $TAP -j INF-ETH0-DNAT 2>/dev/null || true
   iptables -t nat -F INF-ETH0-DNAT 2>/dev/null || true
@@ -103,22 +108,38 @@ iptables -t nat -N INF-ETH0-DNAT 2>/dev/null || true
 iptables -t nat -C PREROUTING -m addrtype --dst-type LOCAL ! -i $TAP -j INF-ETH0-DNAT 2>/dev/null ||
   iptables -t nat -I PREROUTING 1 -m addrtype --dst-type LOCAL ! -i $TAP -j INF-ETH0-DNAT
 
-# IPv6: the rack's NAT64 prefix is routed to the router on the tap
-# (fd64:ffff::2), which translates it; what comes back out of it goes out
-# of the IPv6 default route's interface, and nothing of the server's is
-# reached from it but neighbour discovery and pings.
+# IPv6: the rack's NAT64 prefix and the addresses of callers who are there
+# are routed to the router on the tap (fd64:ffff::2). What comes out of it
+# comes from those (nobody else's address is let out), and goes out of the
+# IPv6 default route's interface, to the Internet's addresses alone (not
+# private ones, nor those with IPv4's in them, 6to4's and Teredo's); no
+# mail, and as many connections being opened as over IPv4. Nothing of the
+# server's is reached but neighbour discovery and pings of its address
+# there.
 if [ -n "$HAVE6" ] && [ -n "$OUT6" ]; then
   IPT=ip6tables
+  chain INF-ETH0-PRE6 PREROUTING mangle
+  ip6tables -t mangle -A INF-ETH0-PRE6 ! -i $TAP -j RETURN
+  ip6tables -t mangle -A INF-ETH0-PRE6 -s fe80::/10 -j RETURN
+  ip6tables -t mangle -A INF-ETH0-PRE6 -s ::/128 -j RETURN
+  ip6tables -t mangle -A INF-ETH0-PRE6 -m rpfilter --invert -j DROP
   chain INF-ETH0-FWD6 FORWARD
+  for d in 2002::/16 2001::/32 2001:db8::/32; do
+    ip6tables -A INF-ETH0-FWD6 -i $TAP -d $d -j DROP
+  done
+  ip6tables -A INF-ETH0-FWD6 -i $TAP ! -d 2000::/3 -j DROP
+  ip6tables -A INF-ETH0-FWD6 -i $TAP -p tcp --dport 25 -j REJECT --reject-with tcp-reset
+  ip6tables -A INF-ETH0-FWD6 -i $TAP -p tcp --syn -m connlimit --connlimit-above 4096 --connlimit-mask 64 -j REJECT
   ip6tables -A INF-ETH0-FWD6 -i $TAP -o "$OUT6" -j ACCEPT
   ip6tables -A INF-ETH0-FWD6 -i $TAP -j DROP
   ip6tables -A INF-ETH0-FWD6 -o $TAP -p tcp --dport 25 -j REJECT --reject-with tcp-reset
   ip6tables -A INF-ETH0-FWD6 -o $TAP -i "$OUT6" -j ACCEPT
   ip6tables -A INF-ETH0-FWD6 -o $TAP -j DROP
   chain INF-ETH0-IN6 INPUT
-  for t in neighbour-solicitation neighbour-advertisement echo-request; do
+  for t in neighbour-solicitation neighbour-advertisement; do
     ip6tables -A INF-ETH0-IN6 -i $TAP -p ipv6-icmp --icmpv6-type $t -j ACCEPT
   done
+  ip6tables -A INF-ETH0-IN6 -i $TAP -p ipv6-icmp --icmpv6-type echo-request -d $HOST6 -j ACCEPT
   ip6tables -A INF-ETH0-IN6 -i $TAP -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
   ip6tables -A INF-ETH0-IN6 -i $TAP -j DROP
   [ "$(cat /proc/sys/net/ipv6/conf/all/forwarding)" = 1 ] || echo "firewall.sh: net.ipv6.conf.all.forwarding is off" >&2

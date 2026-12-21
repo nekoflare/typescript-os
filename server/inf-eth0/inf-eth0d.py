@@ -22,13 +22,14 @@ fd64:ffff::1 there, and NATs what comes from it out of its default route's
 interface (firewall.sh). Ports of the server's IPv4 address that a router
 on the uplink forwards (its static translations on the interface there)
 are forwarded to it (an iptables chain of DNATs this keeps), and the IPv6
-prefix inf-eth0's configuration routes into the uplink is routed to the
-router there, fd64:ffff::2, with the addresses of the callers who let
-anything in proxied (NDP) where the prefix is on the server's own link.
+prefixes inf-eth0's configuration routes into the uplink are routed to the
+router there, fd64:ffff::2: NAT64's whole, with the addresses of the
+callers who let anything in proxied (NDP) where it's on the server's own
+link, and of callers' own /64 the addresses of who's there, proxied too.
 
 inf-eth0's own configuration is of IOS's kind, in /etc/inf-eth0/
 startup-config (INF_ETH0_CONFIG instead): who builds the rack (privilege
-15) and the prefix. Its console is `telnet 127.0.0.1 2323` on the server,
+15) and the prefixes. Its console is `telnet 127.0.0.1 2323` on the server,
 where `connect DEVICE` reaches a device's console. SIGHUP reads it and the
 rack again. The first start where there's a startup configuration but no
 rack builds one from it (migrate.py).
@@ -69,6 +70,7 @@ import rack
 import view
 from devices import TelcoConfig
 from ios import hash_password
+from ip6 import mac_of_eui64
 from isp import AccessServer, Refused, Router
 from modem import CALLER_MODEMS
 from migrate import ROUTER_OUTSIDE6, UPLINK6, UPLINK_HOST, UPLINK_NET
@@ -223,18 +225,23 @@ def listening(proto: str) -> set:
 
 
 class Host:
-    """What the rack has the server do outside the model: route the IPv6
-    prefix to the uplink's router, proxy callers' addresses in it, and
-    forward the ports a router on the uplink forwards."""
+    """What the rack has the server do outside the model: route NAT64's
+    IPv6 prefix and callers' own IPv6 addresses to the uplink's router,
+    proxy the addresses that are used, and forward the ports a router on
+    the uplink forwards."""
 
     def __init__(self, isp):
         self.isp = isp
         self.routed = None
+        # The /64 callers' own addresses are in, and those routed.
+        self.callers = None
+        self.routes = set()
         self.proxied = set()
         self.forwarded = None
 
     def update(self) -> None:
         self.route6(self.isp.telco_console.config.prefix6)
+        self.own6(self.isp.telco_console.config.callers6)
         self.proxy6()
         self.forward4()
 
@@ -259,6 +266,26 @@ class Host:
             return
         self.routed = net
         log.info("%%IPV6-5-ROUTE: %s is routed into the uplink, via %s", net, ROUTER_OUTSIDE6.ip)
+        self.enable_proxy(net)
+
+    def own6(self, net) -> None:
+        """Callers' own addresses are in `net` (None: they've none). It may
+        be the /64 the server itself is in: only the addresses of who's
+        there are routed (proxy6)."""
+        if net == self.callers:
+            return
+        self.callers = None
+        if net is None:
+            log.info("%IPV6-5-CALLERS: callers' own addresses aren't routed into the uplink now")
+            return
+        if sysctl("net/ipv6/conf/%s/disable_ipv6" % TAP) != "0":
+            log.warning("%IPV6-3-NOIPV6: this server has no IPv6: callers' own addresses aren't routed")
+            return
+        self.callers = net
+        log.info("%%IPV6-5-CALLERS: callers' own addresses in %s are routed into the uplink, via %s", net, ROUTER_OUTSIDE6.ip)
+        self.enable_proxy(net)
+
+    def enable_proxy(self, net) -> None:
         if sysctl("net/ipv6/conf/all/forwarding") != "1":
             log.warning("%IPV6-4-FORWARDING: net.ipv6.conf.all.forwarding is off: nothing reaches callers")
         dev = default_dev("-6")
@@ -267,7 +294,8 @@ class Host:
             self.unproxy_stale(net, dev)
 
     def unproxy_stale(self, net, dev) -> None:
-        """Proxies in the prefix left from before (an earlier run's)."""
+        """Proxies in the prefix left from before (an earlier run's): in
+        callers' /64, which may have others', those a caller's MAC made."""
         r = subprocess.run(["ip", "-6", "neigh", "show", "proxy", "dev", dev], capture_output=True, text=True)
         for line in r.stdout.splitlines():
             w = line.split()
@@ -275,11 +303,26 @@ class Host:
                 a = ipaddress.IPv6Address(w[0])
             except (ValueError, IndexError):
                 continue
+            mac = mac_of_eui64(a.packed[8:])
+            if net.prefixlen == 64 and (mac is None or mac[0] != 2):
+                continue
             if a in net and (str(a), dev) not in self.proxied:
                 subprocess.run(["ip", "-6", "neigh", "del", "proxy", str(a), "dev", dev], stderr=subprocess.DEVNULL)
 
-    def callers6(self):
-        """The IPv6 addresses (in the routed prefix) of callers who let anything in."""
+    def native6(self) -> set:
+        """Callers' own IPv6 addresses."""
+        out = set()
+        for b in self.isp.net.devices.values():
+            if self.callers is None or not isinstance(b, AccessServer) or not b.up:
+                continue
+            for c in b.callers():
+                a = b.address6(c)
+                if a is not None and ipaddress.IPv6Address(a) in self.callers:
+                    out.add(str(ipaddress.IPv6Address(a)))
+        return out
+
+    def callers6(self) -> set:
+        """The IPv6 addresses (in NAT64's prefix) of callers who let anything in."""
         if self.routed is None:
             return set()
         out = set()
@@ -294,8 +337,19 @@ class Host:
         return out
 
     def proxy6(self) -> None:
-        dev = default_dev("-6") if self.routed is not None else None
-        want = {(a, dev) for a in self.callers6()} if dev is not None else set()
+        own = self.native6()
+        for a in self.routes - own:
+            subprocess.run(["ip", "-6", "route", "del", a + "/128", "dev", TAP], stderr=subprocess.DEVNULL)
+        for a in own - self.routes:
+            r = subprocess.run(
+                ["ip", "-6", "route", "replace", a + "/128", "via", str(ROUTER_OUTSIDE6.ip), "dev", TAP],
+                capture_output=True, text=True,
+            )
+            if r.returncode:
+                log.warning("%%IPV6-3-ROUTE: %s: %s", a, r.stderr.strip())
+        self.routes = own
+        dev = default_dev("-6") if self.routed is not None or self.callers is not None else None
+        want = {(a, dev) for a in self.callers6() | own} if dev is not None else set()
         for a, d in self.proxied - want:
             subprocess.run(["ip", "-6", "neigh", "del", "proxy", a, "dev", d], stderr=subprocess.DEVNULL)
         new = want - self.proxied

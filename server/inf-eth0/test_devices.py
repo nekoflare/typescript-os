@@ -153,6 +153,18 @@ class AccessServer(unittest.TestCase):
         a = self.cfg.users["alice"]
         self.assertEqual((a.quota, a.address, a.inbound6, a.bandwidth), (None, None, False, 512))
 
+    def test_ipv6(self):
+        run(self.con, "conf t", "ipv6 unicast-routing", "interface Dialer0", " ipv6 address 2a01:4f8:1:64:5300::1/64",
+            "interface fa0", " ipv6 address fd64:1::2/64", "exit", "ipv6 route ::/0 fd64:1::1", "end")
+        self.assertTrue(self.cfg.ipv6_routing)
+        self.assertEqual(str(self.cfg.dialer.ipv6), "2a01:4f8:1:64:5300::1/64")
+        round_trip(self, self.cfg, devices.config_for("as5300", "x"))
+        # Callers' addresses are made in it: it takes a /64, and an address of its own there.
+        for bad in ("2a01:4f8:1:64::1/96", "2a01:4f8:1:64::/64", "fe80::1/64", "nonsense"):
+            out = run(self.con, "conf t", "interface Dialer0", " ipv6 address " + bad, "end")
+            self.assertTrue([l for l in out if l.startswith("%")], bad)
+        self.assertEqual(str(self.cfg.dialer.ipv6), "2a01:4f8:1:64:5300::1/64")
+
     def test_bad_interface(self):
         out = run(self.con, "conf t", "interface fa0/1")
         self.assertTrue(out[-1].startswith("% Invalid input detected"))
@@ -286,6 +298,18 @@ class Telco(unittest.TestCase):
         self.assertFalse([l for l in out if l.startswith("%")], out)
         self.assertEqual(str(cfg.prefix6), "2a01:4f8:1:64::/96")
         round_trip(self, cfg, devices.TelcoConfig())
+
+    def test_callers_prefix(self):
+        """Callers' own /64, besides NAT64's /96: each comes and goes by itself."""
+        cfg = devices.TelcoConfig()
+        con = console(cfg, "inf-eth0")
+        run(con, "conf t", "ipv6 route 2a01:4f8:1:64::/64 Uplink", "ipv6 route 2a01:4f8:1:64::/96 Uplink", "end")
+        self.assertEqual((str(cfg.callers6), str(cfg.prefix6)), ("2a01:4f8:1:64::/64", "2a01:4f8:1:64::/96"))
+        round_trip(self, cfg, devices.TelcoConfig())
+        out = run(con, "conf t", "ipv6 route 2a01:4f8:1::/48 Uplink", "ipv6 route fd00::/64 Uplink",
+                  "no ipv6 route 2a01:4f8:1:65::/64 Uplink", "no ipv6 route 2a01:4f8:1:64::/64 Uplink", "end")
+        self.assertEqual(len([l for l in out if l.startswith("%")]), 3, out)
+        self.assertEqual((cfg.callers6, str(cfg.prefix6)), (None, "2a01:4f8:1:64::/96"))
 
     def test_no_rack(self):
         con = console(devices.TelcoConfig(), "inf-eth0")

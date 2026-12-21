@@ -437,8 +437,8 @@ sessions after 30 minutes (minutes, seconds; <TT>0 0</TT> is never).</TD></TR>
 <H2><A NAME="ports">9. Addresses, ports and IPv6</A></H2>
 
 <P>Callers are behind r1, which NATs them out of the server's addresses: on their own they
-can call out, but nobody can call <I>them</I>. You can open that up a user at a time, two
-ways. Neither changes anything for TypeScriptOS: it only ever sees IPv4.</P>
+can call out, but nobody can call <I>them</I>. You can open that up a user at a time. Over
+IPv6 they have addresses of their own, and call out from those.</P>
 
 <H3>Give a user an address of their own</H3>
 <PRE>
@@ -467,7 +467,35 @@ then.
 <P><TT>no ip nat inside source static ...</TT> (the same line) removes one;
 <TT>show ip nat translations</TT> lists them. Don't forget r1's <TT>write memory</TT>.</P>
 
-<H3>IPv6: an address for everybody, with every port</H3>
+<H3>IPv6, for every caller</H3>
+<P>Give Dialer0 an address in a /64 of the server's, and each call gets an IPv6 address of
+its own in it, without any translation. The devices need a network of their own to route it
+over (here <TT>fd64:1::/64</TT>), and inf-eth0 has to be told. Once:</P>
+<PRE>
+as1(config)#<B>ipv6 unicast-routing</B>
+as1(config)#<B>interface FastEthernet0</B>
+as1(config-if)#<B>ipv6 address fd64:1::2/64</B>
+as1(config-if)#<B>interface Dialer0</B>
+as1(config-if)#<B>ipv6 address 2a00:ccc1:102:31c:5300::1/64</B>
+as1(config-if)#<B>exit</B>
+as1(config)#<B>ipv6 route ::/0 fd64:1::1</B>
+
+r1(config)#<B>ipv6 unicast-routing</B>
+r1(config)#<B>interface FastEthernet0/0</B>
+r1(config-if)#<B>ipv6 address fd64:1::1/64</B>
+r1(config-if)#<B>exit</B>
+r1(config)#<B>ipv6 route 2a00:ccc1:102:31c::/64 fd64:1::2</B>
+
+inf-eth0(config)#<B>ipv6 route 2a00:ccc1:102:31c::/64 Uplink</B>
+</PRE>
+<P>It may be the very /64 the server is in: only the addresses of callers who are there are
+taken from it. as1's <TT>show caller user alice</TT> says which address her call has; it's
+another one each time she calls. She can reach anything on the IPv6 Internet but mail, and
+only answers come back, until you let the rest in (<TT>ipv6 inbound</TT>, below). as1 and r1
+have <TT>show ipv6 interface brief</TT>, <TT>show ipv6 route</TT> and
+<TT>show ipv6 neighbors</TT>.</P>
+
+<H3>IPv6: an address that stays the same, with every port</H3>
 <P>Tell r1 which part of the server's IPv6 addresses callers get, and inf-eth0 to route it
 there, once:</P>
 <PRE>
@@ -480,8 +508,8 @@ nothing gets in until you let it, a user at a time, on as1:</P>
 <PRE>
 as1(config)#<B>username alice ipv6 inbound</B>
 </PRE>
-<P>Now anyone on the IPv6 Internet can reach any port of hers but 25. r1
-translates (<B>NAT64</B>): what she gets is IPv4, from an address like 100.64.0.1 that
+<P>Now anyone on the IPv6 Internet can reach any port of hers but 25, at this address and
+at her call's own. What comes to this one r1 translates (<B>NAT64</B>): what she gets is IPv4, from an address like 100.64.0.1 that
 stands for the IPv6 computer while they talk. So her programs don't see the real IPv6
 address: r1's <TT>show nat64 translations</TT> does. With an address of her own, her IPv6
 address stays the same every time she calls. <TT>no username alice ipv6 inbound</TT> shuts
@@ -489,8 +517,7 @@ it again; <TT>show nat64 statistics</TT> counts what was translated and what was
 away.</P>
 <P><B>Good to know:</B> what comes in counts toward her quota, and the Internet's scanners
 will find her. Whatever she runs answers from <I>your</I> server's addresses, so complaints
-about it come to you. And callers still can't reach computers that have IPv6 alone: only
-ones that called them first.</P>
+about it come to you.</P>
 
 <P ALIGN=RIGHT><FONT SIZE=2><A HREF="#contents">Back to Contents</A></FONT></P>
 <HR>
@@ -679,6 +706,13 @@ Dialer0 is shut down (<TT>show ip interface brief</TT>), whether the modems' lin
 to r1. The server's log says <TT>%IPV6-4-FORWARDING</TT> if its IPv6 forwarding is off
 (the README says how to turn it on). If it's counted as refused, the
 user doesn't have <TT>ipv6 inbound</TT>, or isn't dialed in.
+<P>
+
+<DT><B>A user has no IPv6</B>
+<DD>If as1's <TT>show caller user NAME</TT> has no IPv6 address, Dialer0 has none (it has to
+be in a /64) or <TT>ipv6 unicast-routing</TT> is off. If it has one but nothing answers,
+look at <TT>show ipv6 route</TT> on as1 and r1, and in the server's log for
+<TT>%IPV6-5-CALLERS</TT>, which says callers' addresses are routed.
 <P>
 
 <DT><B>Where are the files?</B>

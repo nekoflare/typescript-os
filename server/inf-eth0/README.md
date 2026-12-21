@@ -16,7 +16,7 @@ Install it (as root, on a Linux server with `/dev/net/tun`, iptables and
 Python 3):
 
     mkdir -p /opt/inf-eth0
-    cp inf-eth0d.py migrate.py ios.py devices.py isp.py lines.py boot.py view.py tcp.py modem.py nat64.py rack.py net.py firewall.sh /opt/inf-eth0/
+    cp inf-eth0d.py migrate.py ios.py devices.py isp.py lines.py boot.py view.py tcp.py modem.py nat64.py ip6.py rack.py net.py firewall.sh /opt/inf-eth0/
     cp inf-eth0.service /etc/systemd/system/
     systemctl daemon-reload && systemctl enable --now inf-eth0
 
@@ -98,14 +98,18 @@ local`), and in inf-eth0's own configuration.
 
 `/etc/inf-eth0/startup-config` (`INF_ETH0_CONFIG` instead) has who builds
 the rack (privilege 15; the command line's `passwd NAME [LEVEL]`, `remove
-NAME` and `list` change it) and the IPv6 prefix routed into the uplink,
-the one the routers there translate (NAT64):
+NAME` and `list` change it) and the IPv6 prefixes routed into the uplink:
+a /96 the routers there translate (NAT64), and the /64 callers' own
+addresses are in:
 
     inf-eth0(config)#ipv6 route 2a00:ccc1:102:31c::/96 Uplink
+    inf-eth0(config)#ipv6 route 2a00:ccc1:102:31c::/64 Uplink
 
-The server routes it to fd64:ffff::2 (r1). It has to be the server's:
-routed to it, or on its link; the server answers neighbour solicitations
-for the addresses of callers who let anything in (`username NAME ipv6
+The server routes the /96 to fd64:ffff::2 (r1), and of the /64 the address
+of each caller while the call lasts, so it may be the /64 the server is in
+itself. They have to be the server's: routed to it, or on its link; the
+server answers neighbour solicitations for callers' own addresses, and in
+the /96 for those of callers who let anything in (`username NAME ipv6
 inbound`, as1's), and solicits the router from each of them every 30
 seconds, as some providers' routers learn a neighbour only from that.
 The server has to forward IPv6, and where its own IPv6 address comes from
@@ -142,6 +146,13 @@ server listens on itself and 25:
 
     r1(config)#ip nat inside source static tcp 10.64.0.5 80 interface FastEthernet0/1 8080
 
+Callers' own IPv6 addresses are made in Dialer0's /64 (`manual.html`,
+Addresses, ports and IPv6, has the whole configuration): as1 advertises it
+to each call, whose address in it is its MAC's, the one it was given and
+no other's. They aren't translated. as1 remembers what each caller has
+started, and lets in only what answers that, or anything if the account
+has `ipv6 inbound`.
+
 `firewall.sh` keeps the uplink from the server (but its pings), from
 private networks and from sending mail (25 isn't forwarded, or let in
 over IPv6, either); callers don't reach each other (as1 doesn't hairpin),
@@ -155,9 +166,9 @@ on a VLAN are one segment, with what the switches put on it.
 `rack.py` is the physical model, `net.py` what frames do on it,
 `devices.py` each device's configuration and console (on `ios.py`), and
 `isp.py` what the devices do with them: calls, DHCP, routing, NAT, NAT64
-(`nat64.py`), Telnet to their consoles (on `tcp.py`); `modem.py` is how
-modems train and the pace calls go at, `lines.py` the console ports'
-serial lines and `boot.py` what they show as devices boot; `view.py` is
-the rack page's side (`site/rack.html`, `rack.css` and `rack.js` the page's). The
-tests are `python3 -m unittest test_rack test_net test_devices test_isp
-test_modem test_vlan test_ts test_view`.
+(`nat64.py`), IPv6 (`ip6.py`), Telnet to their consoles (on `tcp.py`);
+`modem.py` is how modems train and the pace calls go at, `lines.py` the
+console ports' serial lines and `boot.py` what they show as devices boot;
+`view.py` is the rack page's side (`site/rack.html`, `rack.css` and
+`rack.js` the page's). The tests are `python3 -m unittest test_rack test_net test_devices test_isp
+test_modem test_vlan test_ts test_view test_ip6`.

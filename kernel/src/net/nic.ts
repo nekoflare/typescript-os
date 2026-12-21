@@ -71,8 +71,6 @@ export type NicOps = {
    * that it can tell from them. A driver without it hands over all of them.
    */
   multicast?(groups: Uint8Array[]): void;
-  /** What it's on carries IPv4 alone (Dial-Up Networking's calls). */
-  ip4Only?: boolean;
   /** What the card is: "Intel 82540EM Gigabit Ethernet". */
   describe(): string;
 };
@@ -128,10 +126,6 @@ export class Nic {
 
   describe(): string {
     return this.ops.describe();
-  }
-
-  get ip4Only(): boolean {
-    return this.ops.ip4Only === true;
   }
 
   /** The multicast addresses whose frames are wanted, from now on. */
