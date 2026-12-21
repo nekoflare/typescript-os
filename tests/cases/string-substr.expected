@@ -1,0 +1,13 @@
+[fe|::2|:2|:2]
+[fec0::2|fec0::2|c0::2]
+[|||]
+[fec|:2||]
+[|fe|ec0::2|]
+[fe||ec|2|ec0|]
+[🐢|ół|d83d]
+[bcd this,start,length]
+[234]
+TypeError: String.prototype.substr called on null or undefined
+TypeError: String.prototype.substr called on null or undefined
+TypeError: Cannot convert a Symbol value to a number
+[true false true substr 2]

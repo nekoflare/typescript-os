@@ -1212,6 +1212,14 @@ NATIVE(string_slice, "slice", 2) {
   uint64_t len = jsos_string_length(s);
   return jsos_substring(s, jsos_relative_index(ARG(0), len, 0), jsos_relative_index(ARG(1), len, len));
 }
+// Annex B: `length` characters from `start`, which counts from the end if it's negative.
+NATIVE(string_substr, "substr", 2) {
+  jsval s = jsos_this_string(self, "String.prototype.substr");
+  uint64_t len = jsos_string_length(s), start = jsos_relative_index(ARG(0), len, 0);
+  double n = ARG(1) == JS_UNDEFINED ? (double)len : jsos_to_integer(ARG(1));
+  if (n <= 0) return JSOS_STR(s_empty);
+  return jsos_substring(s, start, n > (double)(len - start) ? len : start + (uint64_t)n);
+}
 NATIVE(string_substring, "substring", 2) {
   jsval s = jsos_this_string(self, "String.prototype.substring");
   uint32_t len = jsos_string_length(s);
@@ -1819,7 +1827,7 @@ void jsos_runtime_init(void) {
       &string_at_desc,         &string_char_at_desc,    &string_char_code_at_desc, &string_concat_desc,
       &string_ends_with_desc,  &string_includes_desc,   &string_index_of_desc,     &string_last_index_of_desc,
       &string_pad_end_desc,    &string_pad_start_desc,  &string_repeat_desc,       &string_slice_desc,
-      &string_starts_with_desc, &string_substring_desc,   &string_to_string_desc,
+      &string_starts_with_desc, &string_substr_desc,     &string_substring_desc,    &string_to_string_desc,
       &string_to_lower_case_desc, &string_to_upper_case_desc, &string_to_locale_lower_case_desc,
       &string_to_locale_upper_case_desc, &string_code_point_at_desc, &string_normalize_desc, &string_trim_desc,
       &string_trim_end_desc,   &string_trim_start_desc,   &string_value_of_desc,
