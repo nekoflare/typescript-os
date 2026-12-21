@@ -1,24 +1,53 @@
-// AF_INET: TCP and UDP sockets. What's for this machine (127.0.0.0/8, its own
-// addresses) never leaves the kernel: two TCP sockets are joined as AF_UNIX's
-// are, and datagrams put in their socket's inbox. The rest goes through the
-// network (network.ts).
-import { IFF, INTERFACE, IP, IPPROTO, MSG, SO, TCP } from "./abi";
+// AF_INET and AF_INET6: TCP and UDP sockets. What's for this machine
+// (127.0.0.0/8, ::1, its own addresses) never leaves the kernel: two TCP
+// sockets are joined as AF_UNIX's are, and datagrams put in their socket's
+// inbox. The rest goes through the network (network.ts).
+//
+// Addresses are net/addr.ts's. An AF_INET6 socket is for both kinds unless
+// IPV6_V6ONLY says otherwise: in here an IPv4 address is one whatever the
+// socket's family, and only programs see it as an IPv4-mapped one.
+import {
+  IFF,
+  INTERFACE,
+  INTERFACE_ADDRESS,
+  IP,
+  IPPROTO,
+  IPV6,
+  IPV6_MORE,
+  MSG,
+  SO,
+  TCP,
+} from "./abi";
 import * as E from "./errno";
 import { SysError, fail } from "./errno";
 import {
+  ANY,
+  ANY6,
   BROADCAST,
   LOOPBACK,
+  LOOPBACK6,
+  covers,
+  ip6Bytes,
+  ip6Of,
+  isAny,
+  isIp6,
+  isLinkLocal,
   isLoopback,
   isMulticast,
-  maskOf,
+  mapped,
   subnetBroadcast,
+  unmapped,
+  withZone,
+  zoneOf,
 } from "@/net/addr";
+import type { IpAddress } from "@/net/addr";
 import { Network } from "./network";
 import type { Remote } from "./network";
 import type { Kernel, Thread } from "./process";
 import type { NetIface } from "./protocol";
 import {
   AF_INET,
+  AF_INET6,
   AF_UNSPEC,
   SOCK_DGRAM,
   SOCK_RAW,
@@ -29,41 +58,48 @@ import type { Received } from "./sockets";
 import { POLLHUP, POLLOUT } from "./vfs";
 import type { OpenFile } from "./vfs";
 
-const { IPPROTO_IP, IPPROTO_TCP, IPPROTO_UDP } = IPPROTO;
+const { IPPROTO_IP, IPPROTO_IPV6, IPPROTO_TCP, IPPROTO_UDP } = IPPROTO;
 const { IP_TOS, IP_TTL } = IP;
+const { IPV6_UNICAST_HOPS, IPV6_V6ONLY } = IPV6;
+const { IPV6_TCLASS } = IPV6_MORE;
 /** Ports for sockets that don't say which: below those the desktop's programs use. */
 const EPHEMERAL_FIRST = 32768;
 const EPHEMERAL_LAST = 49151;
 const { MSG_OOB } = MSG;
-/** The longest datagram there can be, and an IP and UDP header. */
+/** The longest datagram there can be, and an IP and UDP header: IPv4's, and IPv6's. */
 const MAX_DATAGRAM = 65507;
 const UDP_HEADERS = 28;
+const MAX_DATAGRAM6 = 65527;
+const UDP_HEADERS6 = 48;
 
 const portIn = (b: Uint8Array): number => (b[2] << 8) | b[3];
-const ipIn = (b: Uint8Array): number =>
-  ((b[4] << 24) | (b[5] << 16) | (b[6] << 8) | b[7]) >>> 0;
 const familyIn = (b: Uint8Array): number =>
   b.length < 2 ? fail(E.EINVAL) : b[0] | (b[1] << 8);
-function sockaddr(ip: number, port: number): Uint8Array {
-  return Uint8Array.of(
-    AF_INET,
-    0,
-    port >>> 8,
-    port,
-    ip >>> 24,
-    ip >>> 16,
-    ip >>> 8,
-    ip,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-  );
+/** The address in a sockaddr_in, or a sockaddr_in6 (an IPv4-mapped one is the IPv4 address). */
+function ipIn(b: Uint8Array): IpAddress {
+  if (familyIn(b) !== AF_INET6)
+    return ((b[4] << 24) | (b[5] << 16) | (b[6] << 8) | b[7]) >>> 0;
+  const zone = (b[24] | (b[25] << 8) | (b[26] << 16) | (b[27] << 24)) >>> 0;
+  if (zone > 0xffff) fail(E.ENXIO);
+  return unmapped(ip6Of(b, 8, zone));
 }
+/** A sockaddr_in, or a sockaddr_in6, in which an IPv4 address is a mapped one. */
+function sockaddr(family: number, ip: IpAddress, port: number): Uint8Array {
+  const b = new Uint8Array(SOCKADDR_SIZE[family]);
+  b.set([family, 0, port >>> 8, port]);
+  if (family === AF_INET) {
+    const v4 = ip as number;
+    b.set([v4 >>> 24, v4 >>> 16, v4 >>> 8, v4], 4);
+    return b;
+  }
+  // (Any address of either kind is told as ::.)
+  const v6 = isIp6(ip) ? ip : mapped(ip);
+  if (v6 !== ANY) b.set(ip6Bytes(v6), 8);
+  const zone = v6 === ANY ? 0 : zoneOf(v6);
+  b.set([zone, zone >>> 8], 24);
+  return b;
+}
+const SOCKADDR_SIZE: Record<number, number> = { [AF_INET]: 16, [AF_INET6]: 28 };
 
 /** The sockets that have a port, by port. */
 class Ports<S extends InetSocket> {
@@ -100,11 +136,19 @@ class Ports<S extends InetSocket> {
   }
 }
 
+/** Options as they're kept: a level's and a name's. */
+const keyOf = (level: number, name: number): number =>
+  (level + 1) * 65536 + name;
+const TTL = keyOf(IPPROTO_IP, IP_TTL);
+const HOPS = keyOf(IPPROTO_IPV6, IPV6_UNICAST_HOPS);
+const TCLASS = keyOf(IPPROTO_IPV6, IPV6_TCLASS);
+const V6ONLY = keyOf(IPPROTO_IPV6, IPV6_V6ONLY);
+
 export abstract class InetSocket extends Socket {
-  /** Where it's bound to and connected to (0: nowhere). */
-  localIp = 0;
+  /** Where it's bound to (any address: nowhere yet) and connected to (0: nowhere). */
+  localIp: IpAddress;
   localPort = 0;
-  remoteIp = 0;
+  remoteIp: IpAddress = 0;
   remotePort = 0;
   /** bind() said the address, the port. */
   protected ipFixed = false;
@@ -112,25 +156,47 @@ export abstract class InetSocket extends Socket {
 
   constructor(
     protected readonly inet: Inet,
+    family: number,
     kind: number,
     protocol: number,
     flags: number,
     /** Whose it is: who made it. */
     readonly uid: number,
   ) {
-    super(inet.kernel, AF_INET, kind, protocol, flags);
+    super(inet.kernel, family, kind, protocol, flags);
+    this.localIp = this.any;
+  }
+  /** What stands for all the addresses it can have. */
+  protected get any(): IpAddress {
+    return this.family === AF_INET ? 0 : this.v6only ? ANY6 : ANY;
+  }
+  private get v6only(): boolean {
+    return this.options.get(V6ONLY) === 1;
+  }
+  /** The address a program gave to connect or send to (any: this machine). */
+  protected destination(address: Uint8Array): IpAddress {
+    if (address.length < SOCKADDR_SIZE[this.family]) fail(E.EINVAL);
+    const ip = this.zoned(ipIn(address));
+    if (!isIp6(ip) && this.v6only) fail(E.ENETUNREACH);
+    return !isAny(ip) ? ip : isIp6(ip) ? LOOPBACK6 : LOOPBACK;
+  }
+  /** A link-local address has to say of which interface, unless there's only one. */
+  private zoned(ip: IpAddress): IpAddress {
+    if (!isIp6(ip) || !isLinkLocal(ip) || zoneOf(ip) !== 0) return ip;
+    const links = this.inet.net?.ifaces.filter((i) => i.ip6.length > 0) ?? [];
+    return links.length === 1 ? withZone(ip, links[0].index) : fail(E.EINVAL);
   }
   protected abstract get ports(): Ports<InetSocket>;
   /** Whether two sockets can't both have a port they're about to share. */
   protected abstract conflicts(other: InetSocket): boolean;
 
   localAddress(): Uint8Array {
-    return sockaddr(this.localIp, this.localPort);
+    return sockaddr(this.family, this.localIp, this.localPort);
   }
   remoteAddress(accepting: boolean): Uint8Array {
     if (!accepting && (this.remotePort === 0 || !this.connected))
       fail(E.ENOTCONN);
-    return sockaddr(this.remoteIp, this.remotePort);
+    return sockaddr(this.family, this.remoteIp, this.remotePort);
   }
   get reuse(): boolean {
     return this.options.get(SO.SO_REUSEADDR) === 1;
@@ -141,22 +207,25 @@ export abstract class InetSocket extends Socket {
   /** Whether what's sent to one's address is sent to the other's. */
   protected overlaps(other: InetSocket): boolean {
     return (
-      this.localIp === 0 ||
-      other.localIp === 0 ||
-      this.localIp === other.localIp
+      covers(this.localIp, other.localIp) || covers(other.localIp, this.localIp)
     );
   }
 
   bind(t: Thread, address: Uint8Array): void {
     if (t.call.binding === true) return this.finishBind(t);
     const family = familyIn(address);
-    if (address.length < 16) fail(E.EINVAL);
-    const ip = ipIn(address);
-    const port = portIn(address);
-    if (family !== AF_INET && (family !== AF_UNSPEC || ip !== 0))
-      fail(E.EAFNOSUPPORT);
+    if (address.length < SOCKADDR_SIZE[this.family]) fail(E.EINVAL);
     if (
-      ip !== 0 &&
+      family !== this.family &&
+      (this.family !== AF_INET || family !== AF_UNSPEC || ipIn(address) !== 0)
+    )
+      fail(E.EAFNOSUPPORT);
+    let ip = this.zoned(ipIn(address));
+    const port = portIn(address);
+    if (this.v6only && !isIp6(ip)) fail(E.EINVAL);
+    if (ip === ANY6) ip = this.any;
+    if (
+      !isAny(ip) &&
       !isLoopback(ip) &&
       !this.inet.isLocal(ip) &&
       !this.inet.isBroadcast(ip) &&
@@ -169,11 +238,12 @@ export abstract class InetSocket extends Socket {
     this.localPort = port === 0 ? this.ports.free() : port;
     for (const s of this.ports.on(this.localPort))
       if (this.overlaps(s) && this.conflicts(s)) {
-        this.localIp = this.localPort = 0;
+        this.localIp = this.any;
+        this.localPort = 0;
         fail(E.EADDRINUSE);
       }
     if (this.localPort === 0) fail(E.EADDRINUSE);
-    this.ipFixed = ip !== 0;
+    this.ipFixed = !isAny(ip);
     this.portFixed = port !== 0;
     this.ports.add(this);
     this.bound();
@@ -198,20 +268,24 @@ export abstract class InetSocket extends Socket {
   }
   protected unbound(): void {}
 
-  /** The address it sends to `ip` from. Throws where there's no way there. */
-  protected source(ip: number): number {
-    if (this.inet.isLocal(ip))
-      return this.localIp !== 0 && !this.inet.isBroadcast(this.localIp)
-        ? this.localIp
-        : isLoopback(ip)
-          ? LOOPBACK
-          : ip;
-    const i = this.inet.net?.route(ip) ?? null;
-    if (i === null) return fail(E.ENETUNREACH);
-    if (isLoopback(this.localIp)) fail(E.EINVAL);
-    return this.localIp === 0 || this.inet.isBroadcast(this.localIp)
-      ? i.ip
+  /** The address of its own that it was bound to; null: any will do. */
+  protected get fixed(): IpAddress | null {
+    return isAny(this.localIp) || this.inet.isBroadcast(this.localIp)
+      ? null
       : this.localIp;
+  }
+  /** The address it sends to `ip` from. Throws where there's no way there. */
+  protected source(ip: IpAddress): IpAddress {
+    const { fixed } = this;
+    // (An address of one kind has no way to one of the other.)
+    if (!isAny(this.localIp) && isIp6(this.localIp) !== isIp6(ip))
+      fail(E.ENETUNREACH);
+    if (this.inet.isLocal(ip))
+      return fixed ?? (!isLoopback(ip) ? ip : isIp6(ip) ? LOOPBACK6 : LOOPBACK);
+    const way = this.inet.net?.route(ip) ?? null;
+    if (way === null) return fail(E.ENETUNREACH);
+    if (isLoopback(this.localIp)) fail(E.EINVAL);
+    return fixed ?? way.src;
   }
 
   /** (IP's options are kept apart from TCP's by the level.) */
@@ -219,8 +293,11 @@ export abstract class InetSocket extends Socket {
     const known =
       level === IPPROTO_IP
         ? name === IP_TOS || name === IP_TTL
-        : level === this.protocol && this.protocolOptions.includes(name);
-    return known ? (level + 1) * 65536 + name : fail(E.ENOPROTOOPT);
+        : level === IPPROTO_IPV6
+          ? this.family === AF_INET6 &&
+            [IPV6_UNICAST_HOPS, IPV6_V6ONLY, IPV6_TCLASS].includes(name as 4)
+          : level === this.protocol && this.protocolOptions.includes(name);
+    return known ? keyOf(level, name) : fail(E.ENOPROTOOPT);
   }
   protected override setProtocolOption(
     level: number,
@@ -228,27 +305,27 @@ export abstract class InetSocket extends Socket {
     v: number,
   ): void {
     const key = this.optionKey(level, name);
-    if (
-      level === IPPROTO_IP &&
-      name === IP_TTL &&
-      v !== -1 &&
-      (v < 1 || v > 255)
-    )
-      fail(E.EINVAL);
+    if (key === TTL && v !== -1 && (v < 1 || v > 255)) fail(E.EINVAL);
+    if ((key === HOPS || key === TCLASS) && (v < -1 || v > 255)) fail(E.EINVAL);
+    if (key === V6ONLY) {
+      // (What it's bound to follows from it.)
+      if (this.localPort !== 0) fail(E.EINVAL);
+      this.options.set(key, v === 0 ? 0 : 1);
+      this.localIp = this.any;
+      return;
+    }
     this.options.set(key, v);
   }
   protected override protocolOption(level: number, name: number): number[] {
     const key = this.optionKey(level, name);
-    return [
-      level === IPPROTO_IP && name === IP_TTL
-        ? this.ttl
-        : (this.options.get(key) ?? 0),
-    ];
+    if (key === TTL || key === HOPS) return [this.hops(key) ?? 64];
+    return [Math.max(0, this.options.get(key) ?? 0)];
   }
   protected abstract readonly protocolOptions: number[];
-  protected get ttl(): number {
-    const v = this.options.get(65536 + IP_TTL);
-    return v === undefined || v === -1 ? 64 : v;
+  /** The hop limit that was asked for (null: none was). */
+  protected hops(key: number): number | null {
+    const v = this.options.get(key);
+    return v === undefined || v === -1 ? null : v;
   }
   protected override closed(): void {
     super.closed();
@@ -275,8 +352,8 @@ export class TcpSocket extends InetSocket {
   private external = false;
   protected readonly protocolOptions: number[] = Object.values(TCP);
 
-  constructor(inet: Inet, flags: number, uid: number) {
-    super(inet, SOCK_STREAM, IPPROTO_TCP, flags, uid);
+  constructor(inet: Inet, family: number, flags: number, uid: number) {
+    super(inet, family, SOCK_STREAM, IPPROTO_TCP, flags, uid);
   }
   protected get ports(): Ports<InetSocket> {
     return this.inet.tcp as Ports<InetSocket>;
@@ -297,10 +374,10 @@ export class TcpSocket extends InetSocket {
       t.call.listening = true;
     }
     if (net !== null) {
-      const errno = net.listenResult(this.localPort);
+      const errno = net.listenResult(this);
       if (errno === null) t.block([net.answered]);
       if (errno !== 0) {
-        net.unlisten(this, this.localPort);
+        net.unlisten(this);
         fail(errno);
       }
     }
@@ -312,12 +389,12 @@ export class TcpSocket extends InetSocket {
   }
   /** A connection that came for this socket, from there. (Throws where there can be no more sockets.) */
   arrival(
-    localIp: number,
-    remoteIp: number,
+    localIp: IpAddress,
+    remoteIp: IpAddress,
     remotePort: number,
     external: boolean,
   ): TcpSocket {
-    const s = new TcpSocket(this.inet, 0, this.uid);
+    const s = new TcpSocket(this.inet, this.family, 0, this.uid);
     for (const [k, v] of this.options) s.options.set(k, v);
     s.localIp = localIp;
     s.localPort = this.localPort;
@@ -335,7 +412,7 @@ export class TcpSocket extends InetSocket {
   }
   override accept(t: Thread): Socket {
     const s = super.accept(t) as TcpSocket;
-    if (s.external) this.inet.net?.accepted(this.localPort);
+    if (s.external) this.inet.net?.accepted(this);
     return s;
   }
   protected override accepted(): void {
@@ -373,9 +450,8 @@ export class TcpSocket extends InetSocket {
       if (this.phase === Phase.Connected) fail(E.EISCONN);
       if (this.phase === Phase.Unconnected) {
         if (this.listening >= 0 || this.connected) fail(E.EISCONN);
-        if (address.length < 16) fail(E.EINVAL);
-        if (family !== AF_INET) fail(E.EAFNOSUPPORT);
-        this.begin(ipIn(address), portIn(address));
+        if (family !== this.family) fail(E.EAFNOSUPPORT);
+        this.begin(this.destination(address), portIn(address));
         this.phase = Phase.Connecting;
         t.call.connecting = E.EINPROGRESS;
       } else t.call.connecting = E.EALREADY;
@@ -389,10 +465,10 @@ export class TcpSocket extends InetSocket {
     this.disconnect();
     fail(e);
   }
-  private begin(ip: number, port: number): void {
-    if (ip === 0) ip = LOOPBACK;
+  private begin(ip: IpAddress, port: number): void {
     if (isMulticast(ip) || this.inet.isBroadcast(ip)) fail(E.ENETUNREACH);
     const from = this.source(ip);
+    const { fixed } = this;
     this.autobind();
     this.shutRead = this.shutWrite = false;
     this.error = 0;
@@ -402,7 +478,7 @@ export class TcpSocket extends InetSocket {
     this.remotePort = port;
     if (!this.inet.isLocal(ip)) {
       this.connecting = true;
-      this.peer = this.inet.net!.connect(this, ip, port, this.localPort);
+      this.peer = this.inet.net!.connect(this, ip, port, fixed, this.localPort);
       return;
     }
     const l = this.inet.listener(ip, port);
@@ -426,14 +502,14 @@ export class TcpSocket extends InetSocket {
     this.phase = Phase.Unconnected;
     this.connected = false;
     this.remoteIp = this.remotePort = 0;
-    if (!this.ipFixed) this.localIp = 0;
+    if (!this.ipFixed) this.localIp = this.any;
     if (!this.portFixed) this.unbind();
     this.shutRead = this.shutWrite = false;
     this.changed.wake();
   }
   private stopListening(): void {
     this.listening = -1;
-    this.inet.net?.unlisten(this, this.localPort);
+    this.inet.net?.unlisten(this);
     for (const c of this.waiting.splice(0)) c.fails(E.ECONNREFUSED);
     for (const s of this.backlog.splice(0)) {
       s.peer?.peerClosed(true);
@@ -522,8 +598,8 @@ export class TcpSocket extends InetSocket {
 export class UdpSocket extends InetSocket {
   protected readonly protocolOptions: number[] = [];
 
-  constructor(inet: Inet, flags: number, uid: number) {
-    super(inet, SOCK_DGRAM, IPPROTO_UDP, flags, uid);
+  constructor(inet: Inet, family: number, flags: number, uid: number) {
+    super(inet, family, SOCK_DGRAM, IPPROTO_UDP, flags, uid);
   }
   protected get ports(): Ports<InetSocket> {
     return this.inet.udp as Ports<InetSocket>;
@@ -553,7 +629,7 @@ export class UdpSocket extends InetSocket {
     if (errno === null) t.block([net.answered]);
     if (errno === 0) return;
     this.unbind();
-    this.localIp = 0;
+    this.localIp = this.any;
     this.ipFixed = this.portFixed = false;
     fail(errno);
   }
@@ -565,13 +641,12 @@ export class UdpSocket extends InetSocket {
     const family = familyIn(address);
     if (family === AF_UNSPEC) return this.disconnect();
     this.autobind();
-    if (address.length < 16) fail(E.EINVAL);
-    if (family !== AF_INET) fail(E.EAFNOSUPPORT);
-    const ip = ipIn(address) || LOOPBACK;
+    if (family !== this.family) fail(E.EAFNOSUPPORT);
+    const ip = this.destination(address);
     if (this.inet.isBroadcast(ip) && !this.options.get(SO.SO_BROADCAST))
       fail(E.EACCES);
     const from = this.source(ip);
-    if (this.localIp === 0) this.localIp = from;
+    if (isAny(this.localIp)) this.localIp = from;
     this.remoteIp = ip;
     this.remotePort = portIn(address);
     this.connected = true;
@@ -579,7 +654,7 @@ export class UdpSocket extends InetSocket {
   private disconnect(): void {
     this.connected = false;
     this.remoteIp = this.remotePort = 0;
-    if (!this.ipFixed) this.localIp = 0;
+    if (!this.ipFixed) this.localIp = this.any;
     if (!this.portFixed) this.unbind();
   }
   override shutdown(how: number): void {
@@ -603,23 +678,30 @@ export class UdpSocket extends InetSocket {
     let ip = this.remoteIp;
     let port = this.remotePort;
     if (to !== null) {
-      if (to.length < 16) fail(E.EINVAL);
+      if (to.length < SOCKADDR_SIZE[this.family]) fail(E.EINVAL);
       const family = familyIn(to);
-      if (family !== AF_INET && family !== AF_UNSPEC) fail(E.EAFNOSUPPORT);
-      ip = ipIn(to);
+      if (
+        family !== this.family &&
+        (this.family !== AF_INET || family !== AF_UNSPEC)
+      )
+        fail(E.EAFNOSUPPORT);
+      ip = this.destination(to);
       port = portIn(to);
       if (port === 0) fail(E.EINVAL);
     } else if (!this.connected) fail(E.EDESTADDRREQ);
-    if (ip === 0) ip = LOOPBACK;
     const from = this.source(ip);
     const broadcast = this.inet.isBroadcast(ip);
     if (broadcast && !this.options.get(SO.SO_BROADCAST)) fail(E.EACCES);
     if (isMulticast(ip)) fail(E.ENETUNREACH);
-    if (data.length > MAX_DATAGRAM) fail(E.EMSGSIZE);
+    const six = isIp6(ip);
+    if (data.length > (six ? MAX_DATAGRAM6 : MAX_DATAGRAM)) fail(E.EMSGSIZE);
     const local = this.inet.isLocal(ip);
+    const iface = local ? undefined : this.inet.net!.route(ip)?.iface;
     if (
-      !local &&
-      data.length + UDP_HEADERS > (this.inet.net!.route(ip)?.mtu ?? 1500)
+      iface !== undefined &&
+      (six
+        ? data.length + UDP_HEADERS6 > iface.mtu6
+        : data.length + UDP_HEADERS > iface.mtu)
     )
       fail(E.EMSGSIZE);
     if (this.error !== 0) fail(this.takeError());
@@ -631,23 +713,25 @@ export class UdpSocket extends InetSocket {
       return data.length;
     }
     const net = this.inet.net!;
-    if (!net.udpSend(this.localPort, ip, port, this.ttl, data))
+    const ttl = this.hops(six ? HOPS : TTL);
+    if (!net.udpSend(this.localPort, this.fixed, ip, port, ttl, data))
       this.waitToSend(t, [net.canSend], flags);
     if (broadcast) this.inet.datagram(from, this.localPort, ip, port, data);
     return data.length;
   }
   /** Who sent it goes with it. */
-  put(from: number, port: number, data: Uint8Array): void {
-    const p = { data: data.slice(), files: [], from: sockaddr(from, port) };
+  put(ip: IpAddress, port: number, data: Uint8Array): void {
+    const from = sockaddr(this.family, ip, port);
+    const p = { data: data.slice(), files: [], from };
     if (this.inbox.fits(p)) this.inbox.put(p);
   }
   /** How well it matches a datagram (-1: it isn't for this socket). */
-  score(from: number, fromPort: number, ip: number): number {
-    if (this.localIp !== 0 && this.localIp !== ip) return -1;
+  score(from: IpAddress, fromPort: number, ip: IpAddress): number {
+    if (!covers(this.localIp, ip)) return -1;
     if (this.remoteIp !== 0 && this.remoteIp !== from) return -1;
     if (this.remotePort !== 0 && this.remotePort !== fromPort) return -1;
     return (
-      (this.localIp !== 0 ? 1 : 0) +
+      (!isAny(this.localIp) ? 1 : 0) +
       (this.remoteIp !== 0 ? 1 : 0) +
       (this.remotePort !== 0 ? 1 : 0)
     );
@@ -672,6 +756,7 @@ export class UdpSocket extends InetSocket {
 
 const LO_MTU = 65536;
 const LO: NetIface = {
+  index: 1,
   name: "lo",
   mac: new Uint8Array(6),
   mtu: LO_MTU,
@@ -679,6 +764,18 @@ const LO: NetIface = {
   ip: LOOPBACK,
   prefix: 8,
   gateway: 0,
+  ip6: [
+    {
+      ip: LOOPBACK6,
+      prefix: 128,
+      ready: true,
+      preferred: Infinity,
+      valid: Infinity,
+    },
+  ],
+  prefixes: [],
+  router6: false,
+  mtu6: LO_MTU,
   rxBytes: 0,
   rxPackets: 0,
   rxDropped: 0,
@@ -700,14 +797,20 @@ export class Inet {
     this.net = post === undefined ? null : new Network(this, post);
   }
 
-  socket(kind: number, protocol: number, flags: number, uid: number): Socket {
+  socket(
+    family: number,
+    kind: number,
+    protocol: number,
+    flags: number,
+    uid: number,
+  ): Socket {
     if (kind === SOCK_STREAM)
       return protocol === 0 || protocol === IPPROTO_TCP
-        ? new TcpSocket(this, flags, uid)
+        ? new TcpSocket(this, family, flags, uid)
         : fail(E.EPROTONOSUPPORT);
     if (kind === SOCK_DGRAM)
       return protocol === 0 || protocol === IPPROTO_UDP
-        ? new UdpSocket(this, flags, uid)
+        ? new UdpSocket(this, family, flags, uid)
         : fail(E.EPROTONOSUPPORT);
     return fail(
       kind === SOCK_RAW && protocol === 0
@@ -716,10 +819,10 @@ export class Inet {
     );
   }
 
-  isLocal(ip: number): boolean {
+  isLocal(ip: IpAddress): boolean {
     return isLoopback(ip) || (this.net?.isLocal(ip) ?? false);
   }
-  isBroadcast(ip: number): boolean {
+  isBroadcast(ip: IpAddress): boolean {
     return (
       ip === BROADCAST ||
       ip === subnetBroadcast(LOOPBACK, 8) ||
@@ -727,20 +830,20 @@ export class Inet {
     );
   }
   /** Who takes connections to there. */
-  listener(ip: number, port: number): TcpSocket | null {
+  listener(ip: IpAddress, port: number): TcpSocket | null {
     let any: TcpSocket | null = null;
     for (const s of this.tcp.on(port)) {
       if (s.listening < 0) continue;
       if (s.localIp === ip) return s;
-      if (s.localIp === 0) any = s;
+      if (covers(s.localIp, ip)) any = s;
     }
     return any;
   }
   /** Gives a datagram to whom it's for; false if that's nobody. */
   datagram(
-    from: number,
+    from: IpAddress,
     fromPort: number,
-    ip: number,
+    ip: IpAddress,
     port: number,
     data: Uint8Array,
   ): boolean {
@@ -759,7 +862,12 @@ export class Inet {
     return best !== null;
   }
   /** A datagram that was sent from a port to there found nobody: the socket that's connected there is told. */
-  undelivered(port: number, ip: number, toPort: number, errno: number): void {
+  undelivered(
+    port: number,
+    ip: IpAddress,
+    toPort: number,
+    errno: number,
+  ): void {
     for (const s of this.udp.on(port)) {
       if (!s.connected || s.remoteIp !== ip || s.remotePort !== toPort)
         continue;
@@ -774,21 +882,39 @@ export class Inet {
   get ifaces(): NetIface[] {
     return [LO, ...(this.net?.ifaces ?? [])];
   }
+  /** Has what's known of interfaces be what's so now. */
+  private refresh(t: Thread): void {
+    const net = this.net;
+    if (net === null) return;
+    if (t.call.configs === undefined) {
+      t.call.configs = net.configs;
+      net.post({ type: "net-query" });
+    }
+    if (net.configs === t.call.configs) t.block([net.answered]);
+  }
+  /** Their IPv6 addresses: as many as there's room for. */
+  interfaceAddresses(t: Thread, addr: number, room: number): number {
+    this.refresh(t);
+    const list = this.ifaces.flatMap((i) => i.ip6.map((a) => ({ i, a })));
+    list.slice(0, Math.max(0, room)).forEach(({ i, a }, n) => {
+      const b = INTERFACE_ADDRESS.encode({
+        index: i.index,
+        prefix: a.prefix,
+        scope_id: zoneOf(a.ip),
+        address: ip6Bytes(a.ip),
+      });
+      t.writeBytes(addr + INTERFACE_ADDRESS.size * n, b);
+    });
+    return list.length;
+  }
   /** What there is to know about interfaces: as many as there's room for, with the counters there are now (which have to be asked for). */
   interfaces(t: Thread, addr: number, room: number): number {
-    const net = this.net;
-    if (net !== null) {
-      if (t.call.configs === undefined) {
-        t.call.configs = net.configs;
-        net.post({ type: "net-query" });
-      }
-      if (net.configs === t.call.configs) t.block([net.answered]);
-    }
+    this.refresh(t);
     const list = this.ifaces;
     list.slice(0, Math.max(0, room)).forEach((i, n) => {
       const b = INTERFACE.encode({
         name: i.name,
-        index: n + 1,
+        index: i.index,
         flags: interfaceFlags(i),
         mtu: i.mtu,
         address: i.ip,

@@ -120,14 +120,14 @@ POSIX makes of it. What's behind some of them:
 - `getpeereid` is the BSDs': whose a connected UNIX stream's other end was, as it
   connected, or listened (the effective IDs).
 - `power`, `sethostname`, `set_groups`, `available` (how much a read would
-  give), `tcsetctty`, `interfaces` (the network's) and `system` (memory,
-  processes) aren't POSIX's. `<tsos/system.h>` declares functions for the last
-  two and `power`.
+  give), `tcsetctty`, `interfaces` and `interface_addresses` (the network's,
+  and their IPv6 addresses) and `system` (memory, processes) aren't POSIX's.
+  `<tsos/system.h>` declares functions for `interfaces`, `system` and `power`.
 
 There is no brk, clone, epoll, memfd, netlink or getrandom, and no /proc or
 /sys. glibc's `flock()` locks the file as `F_OFD_SETLK` does, and its
-`getifaddrs()` asks `interfaces`. Its `malloc` has `mmap` only; `posix_spawn` is
-`fork` and `exec`; named semaphores are shared memory objects, with names that
+`getifaddrs()` asks `interfaces` and `interface_addresses`. Its `malloc` has
+`mmap` only; `posix_spawn` is `fork` and `exec`; named semaphores are shared memory objects, with names that
 begin with `sem.`.
 
 As the BSDs have them:
@@ -201,8 +201,10 @@ smaller than `AT_MINSIGSTKSZ` (ENOMEM). An invalid instruction is SIGILL with IL
   break does nothing. A break that comes is as IGNBRK and BRKINT say. A port that's
   unplugged hangs its terminal up.
 
-Sockets are AF_UNIX (streams, datagrams, sequenced packets) and AF_INET (TCP and
-UDP: no IPv6, raw sockets or multicast). 127.0.0.0/8 and the machine's own
-addresses stay in this kernel (but `MSG_OOB` works only there); the rest is the
-desktop's network stack's, as are interfaces and routes, which its DHCP client
-configures.
+Sockets are AF_UNIX (streams, datagrams, sequenced packets), AF_INET and AF_INET6
+(TCP and UDP: no raw sockets or multicast). An AF_INET6 socket is for IPv4 too, by
+IPv4-mapped addresses, unless `IPV6_V6ONLY` is set, which it can be until it's bound.
+A link-local address needs its `sin6_scope_id`, unless there's one interface only.
+127.0.0.0/8, ::1 and the machine's own addresses stay in this kernel (but `MSG_OOB`
+works only there); the rest is the desktop's network stack's, as are interfaces and
+routes, which its DHCP client and routers' advertisements configure.

@@ -1023,15 +1023,19 @@ export function tcpConnect(
   ip: IpAddress,
   port: number,
   localPort = ephemeralPort(),
+  /** One of ours to connect from (null: whichever suits). */
+  from: IpAddress | null = null,
 ): TcpConnection {
   const way = wayTo(ip);
   if (way === null || isAny(ip) || ip === BROADCAST || isMulticast(ip))
     throw new NetError("Network is unreachable");
+  if (from !== null && (isIp6(from) !== isIp6(ip) || !way.iface.has(from)))
+    throw new NetError("Cannot assign requested address");
   ip = way.dst;
   const k = key(ip, port, localPort);
   if (connections.has(k)) throw new NetError("Cannot assign requested address");
   if (!room()) throw new NetError("No buffer space available");
-  const c = new TcpConnection(way.iface, way.src, ip, port, localPort);
+  const c = new TcpConnection(way.iface, from ?? way.src, ip, port, localPort);
   connections.set(k, c);
   c.start();
   return c;

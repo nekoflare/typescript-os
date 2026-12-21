@@ -626,7 +626,7 @@ export class Kernel {
   now(): number {
     return this.host.now();
   }
-  /** AF_INET's sockets, and what's known of the network. */
+  /** AF_INET's and AF_INET6's sockets, and what's known of the network. */
   inet!: Inet;
   sound!: Sound;
   serial!: Serial;

@@ -130,6 +130,7 @@
 #define TSOS_CALL_sockatmark 135
 #define TSOS_CALL_interfaces 136
 #define TSOS_CALL_getpeereid 137
+#define TSOS_CALL_interface_addresses 138
 #define TSOS_CALL_getentropy 140
 #define TSOS_CALL_uname 141
 #define TSOS_CALL_sethostname 142
@@ -195,6 +196,14 @@ struct tsos_interface {
 	unsigned long rx_packets;
 	unsigned long tx_bytes;
 	unsigned long tx_packets;
+};
+
+/* For the interface_addresses call. */
+struct tsos_interface_address {
+	unsigned int index;
+	unsigned int prefix;
+	unsigned int scope_id;
+	unsigned char address[16];
 };
 #endif
 

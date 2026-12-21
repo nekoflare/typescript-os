@@ -1,6 +1,6 @@
 // Sockets: what all kinds have in common, the system calls, and AF_UNIX's
 // streams, sequenced packets and datagrams, with file descriptors sent along
-// (SCM_RIGHTS). AF_INET's are in inet.ts.
+// (SCM_RIGHTS). AF_INET's and AF_INET6's are in inet.ts.
 import {
   CMSGHDR,
   LINGER,
@@ -53,6 +53,7 @@ export const {
   AF_UNSPEC,
   AF_UNIX,
   AF_INET,
+  AF_INET6,
   SOCK_STREAM,
   SOCK_DGRAM,
   SOCK_RAW,
@@ -206,7 +207,7 @@ export abstract class Socket extends OpenFile implements Peer {
 
   // ------------------------------------------------------------ what families differ in
 
-  /** Addresses, as in memory (sockaddr_un, sockaddr_in). */
+  /** Addresses, as in memory (sockaddr_un, sockaddr_in, sockaddr_in6). */
   abstract localAddress(): Uint8Array;
   /** Throws where it's not connected (any more), except for accept(). */
   abstract remoteAddress(accepting: boolean): Uint8Array;
@@ -971,8 +972,8 @@ export function socketCalls(k: Kernel): void {
     if (type & ~(15 | FLAGS)) fail(E.EINVAL);
     const kind = type & 15;
     const flags = openFlags(type) & O_NONBLOCK;
-    if (domain === AF_INET)
-      return k.inet.socket(kind, protocol, flags, t.proc.euid);
+    if (domain === AF_INET || domain === AF_INET6)
+      return k.inet.socket(domain, kind, protocol, flags, t.proc.euid);
     if (domain !== AF_UNIX) fail(E.EAFNOSUPPORT);
     if (protocol !== 0) fail(E.EPROTONOSUPPORT);
     if (kind !== SOCK_STREAM && kind !== SOCK_DGRAM && kind !== SOCK_SEQPACKET)
@@ -1246,5 +1247,7 @@ export function socketCalls(k: Kernel): void {
     },
     sockatmark: (t, c) => (socketOf(t, int(c, 0)).atMark ? 1 : 0),
     interfaces: (t, c) => k.inet.interfaces(t, ulong(c, 0), int(c, 1)),
+    interface_addresses: (t, c) =>
+      k.inet.interfaceAddresses(t, ulong(c, 0), int(c, 1)),
   });
 }

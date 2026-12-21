@@ -121,6 +121,6 @@ export function connect(ip: number, port: number): Promise<Stream> {
   connections.set(id, c);
   return new Promise((resolve, reject) => {
     c.opened = (ok, reason) => (ok ? resolve(c) : reject(new Error(reason)));
-    post({ type: "tcp-connect", id, ip, port, localPort: 0 });
+    post({ type: "tcp-connect", id, ip, port, localIp: null, localPort: 0 });
   });
 }

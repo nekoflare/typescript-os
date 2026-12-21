@@ -1,4 +1,5 @@
-// Sockets: TCP and UDP on the loopback interface, and AF_UNIX ones.
+// Sockets: TCP and UDP on the loopback interface, by IPv4 and IPv6, and
+// AF_UNIX ones.
 #include "../sys.h"
 #include "../../../../ports/abi/sys/ioccom.h"
 
@@ -336,12 +337,177 @@ static void unix_sockets(void) {
   sys(unlink, AT_FDCWD, "/tmp/s", 0);
 }
 
+// ------------------------------------------------------------ IPv6
+
+struct in6 { u16 family, port; u32 flow; u8 ip[16]; u32 scope; };
+enum { INET6 = AF_INET6 };
+static const u8 ANY6[16], LOOPBACK6[16] = {[15] = 1}, GLOBAL[16] = {0x20, 1, 0xd, 0xb8, [15] = 1}, LINK[16] = {0xfe, 0x80, [15] = 1};
+static const u8 MAPPED[16] = {[10] = 0xff, 0xff, 127, 0, 0, 1}, MAPPED_ANY[16] = {[10] = 0xff, 0xff};
+
+static struct in6 at6(const u8 *ip, u16 port) {
+  struct in6 a = {INET6, port};
+  for (int i = 0; i < 16; i++) a.ip[i] = ip[i];
+  return a;
+}
+static int is6(struct in6 a, const u8 *ip) {
+  for (int i = 0; i < 16; i++)
+    if (a.ip[i] != ip[i]) return 0;
+  return a.family == INET6 && a.flow == 0 && a.scope == 0;
+}
+static i64 tcp6(void) { return sys(socket, INET6, STREAM, 0); }
+static i64 udp6(void) { return sys(socket, INET6, DGRAM | SOCK_NONBLOCK, 0); }
+static i64 bind6(i64 s, const u8 *ip, u16 port) {
+  struct in6 a = at6(ip, port);
+  return sys(bind, s, &a, sizeof a);
+}
+static i64 connect6(i64 s, const u8 *ip, u16 port) {
+  struct in6 a = at6(ip, port);
+  return sys(connect, s, &a, sizeof a);
+}
+static struct in6 name6(i64 s, int peer) {
+  struct in6 a = {0};
+  u32 len = 100;
+  if (peer) sys(getpeername, s, &a, &len);
+  else sys(getsockname, s, &a, &len);
+  return len == 28 ? a : (struct in6){0};
+}
+
+// (Each of these is to be 1.)
+static void six(void) {
+  // One that listens to both.
+  i64 l = tcp6(), c = tcp6(), s;
+  show("domain", option(l, SOL_SOCKET, SO_DOMAIN) == INET6);
+  show("no name", is6(name6(l, 0), ANY6) && name6(l, 0).port == 0);
+  show("bind", bind6(l, ANY6, 0) == 0);
+  u16 port = name6(l, 0).port;
+  show("its name", is6(name6(l, 0), ANY6) && port != 0);
+  sys(listen, l, 5);
+  show("connect", connect6(c, LOOPBACK6, port) == 0);
+  struct in6 from = {0};
+  u32 len = sizeof from;
+  s = sys(accept, l, &from, &len, 0);
+  show("accept", s >= 0 && len == 28 && is6(from, LOOPBACK6) && from.port == name6(c, 0).port);
+  show("names", is6(name6(c, 0), LOOPBACK6) && is6(name6(c, 1), LOOPBACK6) && is6(name6(s, 0), LOOPBACK6) && name6(c, 1).port == port);
+  send_(c, "over IPv6", 0);
+  got("got", s, 100, 0);
+  sys(close, c);
+  sys(close, s);
+  c = tcp();
+  show("by IPv4", connect_to(c, port) == 0);
+  s = sys(accept, l, 0, 0, 0);
+  show("mapped", is6(name6(s, 0), MAPPED) && is6(name6(s, 1), MAPPED) && name6(s, 1).port == name(c).port);
+  show("its family", option(s, SOL_SOCKET, SO_DOMAIN) == INET6);
+  send_(s, "over IPv4", 0);
+  got("got", c, 100, 0);
+  sys(close, c);
+  sys(close, s);
+  c = tcp6();
+  show("by a mapped address", connect6(c, MAPPED, port) == 0 && is6(name6(c, 0), MAPPED));
+  sys(close, c);
+  c = tcp6();
+  show("to ::", connect6(c, ANY6, port) == 0 && is6(name6(c, 1), LOOPBACK6));
+  sys(close, c);
+  c = tcp();
+  show("IPv4's is taken", bind_to(c, 0, port) == -EADDRINUSE);
+  sys(close, c);
+  sys(close, l);
+  c = tcp6();
+  show("refused", connect6(c, LOOPBACK6, port) == -ECONNREFUSED);
+  sys(close, c);
+
+  // One for IPv6 alone.
+  l = tcp6();
+  show("both by default", option(l, IPPROTO_IPV6, IPV6_V6ONLY) == 0);
+  show("IPv6 only", set(l, IPPROTO_IPV6, IPV6_V6ONLY, 1) == 0 && option(l, IPPROTO_IPV6, IPV6_V6ONLY) == 1);
+  show("no mapped address", bind6(l, MAPPED_ANY, 0) == -EINVAL);
+  bind6(l, ANY6, 0);
+  port = name6(l, 0).port;
+  show("too late", set(l, IPPROTO_IPV6, IPV6_V6ONLY, 0) == -EINVAL);
+  sys(listen, l, 5);
+  i64 other = tcp();
+  show("IPv4's is free", bind_to(other, 0, port) == 0);
+  c = tcp();
+  show("IPv4 refused", connect_to(c, port) == -ECONNREFUSED);
+  sys(listen, other, 5);
+  show("each its own", connect_to(c, port) == 0);
+  s = sys(accept, other, 0, 0, 0);
+  show("to IPv4's", name(s).family == INET && name(s).ip == LOOPBACK);
+  sys(close, s);
+  sys(close, c);
+  sys(close, other);
+  sys(close, l);
+  l = tcp6();
+  bind6(l, MAPPED_ANY, 0);
+  show("IPv4 alone", is6(name6(l, 0), MAPPED_ANY));
+  port = name6(l, 0).port;
+  sys(listen, l, 5);
+  c = tcp6();
+  show("not by IPv6", connect6(c, LOOPBACK6, port) == -ECONNREFUSED);
+  show("by IPv4", connect6(c, MAPPED, port) == 0);
+  sys(close, c);
+  sys(close, l);
+
+  // What can't be.
+  c = tcp6();
+  struct in v4 = at(LOOPBACK, 1);
+  struct in6 v6 = at6(LOOPBACK6, 1);
+  show("IPv4's address", sys(connect, c, &v4, 28) == -EAFNOSUPPORT && sys(bind, c, &v4, 28) == -EAFNOSUPPORT);
+  show("a short one", sys(connect, c, &v6, 16) == -EINVAL && sys(bind, c, &v6, 27) == -EINVAL);
+  show("not ours", bind6(c, GLOBAL, 0) == -EADDRNOTAVAIL);
+  show("no way there", connect6(c, GLOBAL, 80) == -ENETUNREACH);
+  show("of no interface", connect6(c, LINK, 80) == -EINVAL);
+  v6 = at6(LINK, 80);
+  v6.scope = 70000;
+  show("of one there can't be", sys(connect, c, &v6, 28) == -ENXIO);
+  show("hops", option(c, IPPROTO_IPV6, IPV6_UNICAST_HOPS) == 64 && set(c, IPPROTO_IPV6, IPV6_UNICAST_HOPS, 9) == 0 && option(c, IPPROTO_IPV6, IPV6_UNICAST_HOPS) == 9);
+  show("too many", set(c, IPPROTO_IPV6, IPV6_UNICAST_HOPS, 256) == -EINVAL);
+  show("no groups", set(c, IPPROTO_IPV6, IPV6_JOIN_GROUP, 0) == -ENOPROTOOPT);
+  sys(close, c);
+  c = tcp();
+  v6 = at6(LOOPBACK6, 1);
+  show("IPv6's to IPv4's", sys(connect, c, &v6, 28) == -EAFNOSUPPORT && set(c, IPPROTO_IPV6, IPV6_V6ONLY, 1) == -ENOPROTOOPT);
+  sys(close, c);
+
+  // Datagrams.
+  i64 a = udp6(), b = udp6(), d = udp();
+  bind6(a, ANY6, 0);
+  port = name6(a, 0).port;
+  v6 = at6(LOOPBACK6, port);
+  show("to", sys(sendto, b, "one", 3, 0, &v6, 28) == 3);
+  len = 28;
+  show("from", sys(recvfrom, a, buf, 100, 0, &from, &len) == 3 && len == 28 && is6(from, LOOPBACK6) && from.port == name6(b, 0).port);
+  show("back", sys(sendto, a, "two", 3, 0, &from, 28) == 3);
+  got("got", b, 100, 0);
+  v4 = at(LOOPBACK, port);
+  show("by IPv4", sys(sendto, d, "three", 5, 0, &v4, 16) == 5);
+  show("mapped", sys(recvfrom, a, buf, 100, 0, &from, &len) == 5 && is6(from, MAPPED));
+  show("back", sys(sendto, a, "four", 4, 0, &from, 28) == 4);
+  got("got", d, 100, 0);
+  show("bound to IPv6", bind6(b, LOOPBACK6, 0) == -EINVAL);
+  sys(close, b);
+  b = udp6();
+  bind6(b, LOOPBACK6, 0);
+  v6 = at6(MAPPED, port);
+  show("no way to IPv4", sys(sendto, b, "x", 1, 0, &v6, 28) == -ENETUNREACH);
+  show("connect", connect6(b, LOOPBACK6, port) == 0 && is6(name6(b, 1), LOOPBACK6));
+  sys(close, a);
+  show("nobody there", send_(b, "x", 0) == 1 && send_(b, "x", 0) == -ECONNREFUSED);
+  sys(close, b);
+  sys(close, d);
+
+  struct { u32 index, prefix, scope; u8 address[16]; } i[2] = {{0}};
+  show("an interface's", sys(interface_addresses, i, 2) == 1 && i[0].index == 1 && i[0].prefix == 128 && i[0].scope == 0 && i[0].address[15] == 1);
+  show("without room", sys(interface_addresses, 0, 0) == 1);
+}
+
 int main(int argc, char **argv) {
   on(SIGPIPE, on_pipe);
   put("TCP\n");
   streams();
   put("UDP\n");
   datagrams();
+  put("IPv6\n");
+  six();
   put("AF_UNIX\n");
   unix_sockets();
   return 0;

@@ -373,6 +373,58 @@ broadcast: -13
 too long: -53
 listen: -70
 shutdown: -65
+IPv6
+domain: 1
+no name: 1
+bind: 1
+its name: 1
+connect: 1
+accept: 1
+names: 1
+got: 9 over IPv6
+by IPv4: 1
+mapped: 1
+its family: 1
+got: 9 over IPv4
+by a mapped address: 1
+to ::: 1
+IPv4's is taken: 1
+refused: 1
+both by default: 1
+IPv6 only: 1
+no mapped address: 1
+too late: 1
+IPv4's is free: 1
+IPv4 refused: 1
+each its own: 1
+to IPv4's: 1
+IPv4 alone: 1
+not by IPv6: 1
+by IPv4: 1
+IPv4's address: 1
+a short one: 1
+not ours: 1
+no way there: 1
+of no interface: 1
+of one there can't be: 1
+hops: 1
+too many: 1
+no groups: 1
+IPv6's to IPv4's: 1
+to: 1
+from: 1
+back: 1
+got: 3 two
+by IPv4: 1
+mapped: 1
+back: 1
+got: 4 four
+bound to IPv6: 1
+no way to IPv4: 1
+connect: 1
+nobody there: 1
+an interface's: 1
+without room: 1
 AF_UNIX
 pair: 0
 stream: 3 one

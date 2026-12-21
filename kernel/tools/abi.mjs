@@ -89,7 +89,7 @@ files.set(
     .map(([n, v]) => `#define TSOS_POWER_${n} ${v}`)
     .join(
       "\n",
-    )}\n\n/* The signals that are the libc's. */\n#define TSOS_SIGCANCEL ${abi.SIGNAL.SIGCANCEL}\n#define TSOS_SIGSETXID ${abi.SIGNAL.SIGSETXID}\n\n#ifndef __ASSEMBLER__\n/* For the timer_create call. */\n${struct(abi.TIMER_NOTIFY, { value: "\tlong value;", thread: "\tint thread;" })}\n\n/* For the thread_robust call. */\n${struct(abi.ROBUST_LIST)}\n\n/* For the system call. */\n${struct(abi.SYSTEM)}\n\n/* For the interfaces call. */\n${struct(abi.INTERFACE)}\n#endif\n\n#endif /* _TSOS_CALLS_H */\n`,
+    )}\n\n/* The signals that are the libc's. */\n#define TSOS_SIGCANCEL ${abi.SIGNAL.SIGCANCEL}\n#define TSOS_SIGSETXID ${abi.SIGNAL.SIGSETXID}\n\n#ifndef __ASSEMBLER__\n/* For the timer_create call. */\n${struct(abi.TIMER_NOTIFY, { value: "\tlong value;", thread: "\tint thread;" })}\n\n/* For the thread_robust call. */\n${struct(abi.ROBUST_LIST)}\n\n/* For the system call. */\n${struct(abi.SYSTEM)}\n\n/* For the interfaces call. */\n${struct(abi.INTERFACE)}\n\n/* For the interface_addresses call. */\n${struct(abi.INTERFACE_ADDRESS)}\n#endif\n\n#endif /* _TSOS_CALLS_H */\n`,
 );
 
 // For the library itself, which goes by these names.
@@ -657,7 +657,7 @@ union sigval {
 
 #include "calls.h"
 
-${[abi.ERRNO, abi.OPEN, abi.FD, abi.FCNTL, abi.LOCK, abi.AT, abi.ACCESS, abi.SEEK, abi.PROT, abi.MAP, abi.MS, abi.POLL, abi.SIGNAL, abi.SA, abi.SIG_HOW, abi.SS, abi.SI, abi.SI_CODES, abi.SIGEV, abi.WAIT, abi.ID_TYPE, abi.PRIO, abi.RLIMIT, abi.RUSAGE, abi.CLOCK, { TIMER_ABSTIME: abi.TIMER_ABSTIME }, abi.SOCKET, abi.SOCK_FLAGS, abi.MSG, { SOL_SOCKET: abi.SOL_SOCKET }, abi.SO, abi.IPPROTO, abi.IP, abi.TCP, { NCCS: abi.NCCS }, abi.CC, abi.IFLAG, abi.OFLAG, abi.CFLAG, abi.LFLAG, abi.TC, abi.TIOCM, abi.MNT, abi.SYSARCH, abi.GDT_SEL].map((o) => defines(o)).join("\n\n")}
+${[abi.ERRNO, abi.OPEN, abi.FD, abi.FCNTL, abi.LOCK, abi.AT, abi.ACCESS, abi.SEEK, abi.PROT, abi.MAP, abi.MS, abi.POLL, abi.SIGNAL, abi.SA, abi.SIG_HOW, abi.SS, abi.SI, abi.SI_CODES, abi.SIGEV, abi.WAIT, abi.ID_TYPE, abi.PRIO, abi.RLIMIT, abi.RUSAGE, abi.CLOCK, { TIMER_ABSTIME: abi.TIMER_ABSTIME }, abi.SOCKET, abi.SOCK_FLAGS, abi.MSG, { SOL_SOCKET: abi.SOL_SOCKET }, abi.SO, abi.IPPROTO, abi.IP, abi.IPV6, abi.TCP, { NCCS: abi.NCCS }, abi.CC, abi.IFLAG, abi.OFLAG, abi.CFLAG, abi.LFLAG, abi.TC, abi.TIOCM, abi.MNT, abi.SYSARCH, abi.GDT_SEL].map((o) => defines(o)).join("\n\n")}
 
 ${[abi.IOC, abi.TTY, abi.DISK].map((o) => defines(o, (n) => `0x${n.toString(16)}UL`)).join("\n\n")}
 

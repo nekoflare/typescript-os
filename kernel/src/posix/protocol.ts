@@ -1,4 +1,6 @@
 // What the desktop's agent and the POSIX agent say to each other.
+import type { Ip6, IpAddress } from "@/net/addr";
+import type { Address6 } from "@/net/iface";
 import type { LineEvent, LineSettings, ModemStatus } from "@/serial";
 import type { FromWayland, ToWayland } from "@/wayland/messages";
 
@@ -90,15 +92,23 @@ export type ToNet =
   | {
       type: "tcp-connect";
       id: number;
-      ip: number;
+      ip: IpAddress;
       port: number;
+      /** (null: whichever suits.) */
+      localIp: IpAddress | null;
       localPort: number;
     }
-  /** Takes connections to a port (or changes how many may wait); answered by tcp-listening. */
-  | { type: "tcp-listen"; port: number; ip: number; backlog: number }
-  | { type: "tcp-unlisten"; port: number }
-  /** A connection to a port was accepted: one more may wait. */
-  | { type: "tcp-accepted"; port: number }
+  /** Takes connections to a port (or changes how many may wait); answered by tcp-listening. Listeners have numbers, as a port may have several, for different addresses. */
+  | {
+      type: "tcp-listen";
+      listener: number;
+      port: number;
+      ip: IpAddress;
+      backlog: number;
+    }
+  | { type: "tcp-unlisten"; listener: number }
+  /** A connection that came was accepted: one more may wait. */
+  | { type: "tcp-accepted"; listener: number }
   | { type: "tcp-send"; id: number; data: Uint8Array }
   /** So many bytes were read. */
   | { type: "tcp-taken"; id: number; bytes: number }
@@ -113,26 +123,29 @@ export type ToNet =
   | {
       type: "udp-send";
       port: number;
-      ip: number;
+      /** (null: whichever suits.) */
+      from: IpAddress | null;
+      ip: IpAddress;
       toPort: number;
-      ttl: number;
+      /** (null: what's usual there.) */
+      ttl: number | null;
       data: Uint8Array;
     }
   | { type: "udp-taken"; port: number; bytes: number };
 
 export type FromNet =
   | { type: "net-config"; ifaces: NetIface[] }
-  | { type: "tcp-listening"; port: number; errno: number }
+  | { type: "tcp-listening"; listener: number; errno: number }
   /** A peer has connected. */
   | {
       type: "tcp-incoming";
-      port: number;
+      listener: number;
       id: number;
-      ip: number;
+      ip: IpAddress;
       fromPort: number;
-      localIp: number;
+      localIp: IpAddress;
     }
-  | { type: "tcp-open"; id: number; localIp: number }
+  | { type: "tcp-open"; id: number; localIp: IpAddress }
   | { type: "tcp-data"; id: number; data: Uint8Array }
   /** So many bytes were taken: more may come. */
   | { type: "tcp-sent"; id: number; bytes: number }
@@ -143,9 +156,9 @@ export type FromNet =
   | {
       type: "udp-data";
       port: number;
-      ip: number;
+      ip: IpAddress;
       fromPort: number;
-      dst: number;
+      dst: IpAddress;
       data: Uint8Array;
     }
   | { type: "udp-sent"; port: number; bytes: number }
@@ -153,7 +166,7 @@ export type FromNet =
   | {
       type: "udp-error";
       port: number;
-      ip: number;
+      ip: IpAddress;
       toPort: number;
       errno: number;
     };
@@ -234,8 +247,10 @@ export type FromSerial =
   /** It's gone, or couldn't be opened. */
   | { type: "serial-gone"; id: number };
 
-/** A network interface; addresses are numbers (0: none). */
+/** A network interface; its IPv4 addresses are numbers (0: none). */
 export type NetIface = {
+  /** (1: lo.) */
+  index: number;
   name: string;
   mac: Uint8Array;
   mtu: number;
@@ -243,6 +258,12 @@ export type NetIface = {
   ip: number;
   prefix: number;
   gateway: number;
+  /** Its IPv6 addresses, those that link-local ones are on it with their zone, and which of them are to be used no more for what's new (preferred: 0). */
+  ip6: Address6[];
+  /** The prefixes that are on the link, and whether there's a router to the rest. */
+  prefixes: { ip: Ip6; length: number }[];
+  router6: boolean;
+  mtu6: number;
   rxBytes: number;
   rxPackets: number;
   rxDropped: number;

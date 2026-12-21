@@ -10,7 +10,7 @@ import {
 } from "@/net/stack";
 import { ephemeralPort, tcpConnect, tcpListen } from "@/net/tcp";
 import type { TcpConnection, TcpListener } from "@/net/tcp";
-import { isIp6 } from "@/net/addr";
+import { timeNow } from "jsos:intrinsics";
 import * as E from "./errno";
 import { TCP_WINDOW, UDP_COST, UDP_WINDOW } from "./protocol";
 import type { FromNet, ToNet } from "./protocol";
@@ -37,6 +37,7 @@ const ERRORS: [string, number][] = [
   ["Destination Port Unreachable", E.ECONNREFUSED],
   ["Frag needed", E.EMSGSIZE],
   ["Source Route Failed", E.EOPNOTSUPP],
+  ["Communication Administratively Prohibited", E.EACCES],
 ];
 function errnoOf(e: unknown): number {
   if (!(e instanceof Error)) return E.EIO;
@@ -62,6 +63,7 @@ type Connection = {
 
 export class NetService {
   private readonly connections = new Map<number, Connection>();
+  /** By their numbers. */
   private readonly listeners = new Map<number, TcpListener>();
   /** What's handed over and not yet taken, by port. */
   private readonly udpPorts = new Map<number, { outstanding: number }>();
@@ -89,11 +91,11 @@ export class NetService {
       case "tcp-listen":
         return this.listen(m);
       case "tcp-unlisten":
-        this.listeners.get(m.port)?.close();
-        this.listeners.delete(m.port);
+        this.listeners.get(m.listener)?.close();
+        this.listeners.delete(m.listener);
         return;
       case "tcp-accepted":
-        return this.listeners.get(m.port)?.accepted();
+        return this.listeners.get(m.listener)?.accepted();
       case "udp-open":
         return this.udpOpen(m.port);
       case "udp-close":
@@ -148,9 +150,11 @@ export class NetService {
   }
 
   private config(): void {
+    const now = timeNow();
     this.post({
       type: "net-config",
       ifaces: allIfaces().map((i) => ({
+        index: i.index,
         name: i.name,
         mac: i.nic.mac,
         mtu: i.nic.mtu,
@@ -158,6 +162,18 @@ export class NetService {
         ip: i.ip,
         prefix: i.prefix,
         gateway: i.gateway,
+        // (Times are this agent's: what's left is whether they've passed.)
+        ip6: i.ip6.map((a) => ({
+          ...a,
+          preferred: a.preferred > now ? Infinity : 0,
+          valid: Infinity,
+        })),
+        prefixes: [...i.link6.prefixes].map(([ip, { length }]) => ({
+          ip,
+          length,
+        })),
+        router6: i.link6.routers.size > 0,
+        mtu6: i.link6.mtu,
         ...i.nic.stats,
       })),
     });
@@ -195,6 +211,7 @@ export class NetService {
           m.ip,
           m.port,
           m.localPort === 0 ? ephemeralPort() : m.localPort,
+          m.localIp,
         ),
         false,
       );
@@ -204,38 +221,33 @@ export class NetService {
   }
 
   private listen(m: Extract<ToNet, { type: "tcp-listen" }>): void {
-    const old = this.listeners.get(m.port);
+    const { listener } = m;
+    const old = this.listeners.get(listener);
     // (That one was accepted takes a while to be said here, so a short backlog would be full of those.)
     const backlog = Math.max(m.backlog, MIN_BACKLOG);
     if (old !== undefined) {
       old.backlog = backlog;
-      return this.post({ type: "tcp-listening", port: m.port, errno: 0 });
+      return this.post({ type: "tcp-listening", listener, errno: 0 });
     }
     try {
       const l = tcpListen(m.port, m.ip, backlog, (tcp) => {
-        const { localIp, remoteIp } = tcp;
-        if (
-          this.listeners.get(m.port) !== l ||
-          isIp6(localIp) ||
-          isIp6(remoteIp)
-        )
-          return tcp.abort();
+        if (this.listeners.get(listener) !== l) return tcp.abort();
         const id = this.nextId;
         this.nextId += 2;
         this.add(id, tcp, true);
         this.post({
           type: "tcp-incoming",
-          port: m.port,
+          listener,
           id,
-          ip: remoteIp,
+          ip: tcp.remoteIp,
           fromPort: tcp.remotePort,
-          localIp,
+          localIp: tcp.localIp,
         });
       });
-      this.listeners.set(m.port, l);
-      this.post({ type: "tcp-listening", port: m.port, errno: 0 });
+      this.listeners.set(listener, l);
+      this.post({ type: "tcp-listening", listener, errno: 0 });
     } catch (e) {
-      this.post({ type: "tcp-listening", port: m.port, errno: errnoOf(e) });
+      this.post({ type: "tcp-listening", listener, errno: errnoOf(e) });
     }
   }
 
@@ -244,8 +256,7 @@ export class NetService {
     const { tcp } = c;
     if (!c.open && tcp.state !== "SYN-SENT" && tcp.state !== "CLOSED") {
       c.open = true;
-      const { localIp } = tcp;
-      if (!isIp6(localIp)) this.post({ type: "tcp-open", id: c.id, localIp });
+      this.post({ type: "tcp-open", id: c.id, localIp: tcp.localIp });
     }
     let sent = 0;
     while (c.queue.length > 0 && tcp.writable && tcp.sendSpace > 0) {
@@ -295,30 +306,26 @@ export class NetService {
       udpBind(
         port,
         (data, from) => {
-          const { src, dst } = from;
-          if (isIp6(src) || isIp6(dst)) return;
           const cost = data.length + UDP_COST;
           if (p.outstanding + cost > UDP_WINDOW) return;
           p.outstanding += cost;
           this.post({
             type: "udp-data",
             port,
-            ip: src,
+            ip: from.src,
             fromPort: from.srcPort,
-            dst,
+            dst: from.dst,
             data: data.slice(),
           });
         },
-        (e) => {
-          if (isIp6(e.dst)) return;
+        (e) =>
           this.post({
             type: "udp-error",
             port,
             ip: e.dst,
             toPort: e.dstPort,
             errno: errnoOf(new NetError(e.message)),
-          });
-        },
+          }),
       );
     } catch {
       return this.post({ type: "udp-opened", port, errno: E.EADDRINUSE });
@@ -332,7 +339,10 @@ export class NetService {
     const sent =
       this.sending > SENDING_MAX
         ? Promise.reject(new NetError("No buffer space available"))
-        : udpSend(m.ip, m.port, m.toPort, m.data, { ttl: m.ttl });
+        : udpSend(m.ip, m.port, m.toPort, m.data, {
+            ttl: m.ttl ?? undefined,
+            src: m.from ?? undefined,
+          });
     void sent
       .catch((e: unknown) =>
         this.post({

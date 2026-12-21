@@ -163,6 +163,7 @@ export const CALL = {
   sockatmark: 135, // (fd) -> 0 or 1
   interfaces: 136, // (struct tsos_interface *, n) -> how many there are; not POSIX's
   getpeereid: 137, // (fd, uid_t *, gid_t *): of a connected UNIX stream; the BSDs'
+  interface_addresses: 138, // (struct tsos_interface_address *, n) -> how many there are: IPv6's
 
   // The system.
   getentropy: 140, // (buffer, n)
@@ -628,7 +629,7 @@ export const IPV6 = {
   IPV6_LEAVE_GROUP: 13,
   IPV6_V6ONLY: 27,
 } as const;
-/** RFC 3542's, which the libc has functions for (and which are refused, too). */
+/** RFC 3542's, which the libc has functions for (and which are refused, too, but for IPV6_TCLASS). */
 export const IPV6_MORE = {
   IPV6_RECVPKTINFO: 36,
   IPV6_RECVHOPLIMIT: 37,
@@ -1248,6 +1249,14 @@ export const INTERFACE = new Layout("struct tsos_interface", {
   rx_packets: "unsigned long",
   tx_bytes: "unsigned long",
   tx_packets: "unsigned long",
+});
+
+/** An IPv6 address of an interface's; its bytes are in the network's order. */
+export const INTERFACE_ADDRESS = new Layout("struct tsos_interface_address", {
+  index: "unsigned int",
+  prefix: "unsigned int",
+  scope_id: "unsigned int",
+  address: "unsigned char[16]",
 });
 
 /**

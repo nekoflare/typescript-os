@@ -995,7 +995,7 @@ index 0000000..2ce9aac
 +#define _POSIX_MONOTONIC_CLOCK 200809L
 +#define _POSIX_CLOCK_SELECTION 200809L
 +#define _POSIX_ADVISORY_INFO 200809L
-+#define _POSIX_IPV6 (-1)
++#define _POSIX_IPV6 200809L
 +#define _POSIX_RAW_SOCKETS (-1)
 +#define _POSIX2_CHAR_TERM 200809L
 +#define _POSIX_SPORADIC_SERVER (-1)
@@ -3492,7 +3492,7 @@ new file mode 100644
 index 0000000..3f1d96e
 --- /dev/null
 +++ glibc-workdir/sysdeps/unix/sysv/tsos/ifaddrs.c
-@@ -0,0 +1,70 @@
+@@ -0,0 +1,106 @@
 +#include <errno.h>
 +#include <ifaddrs.h>
 +#include <string.h>
@@ -3503,22 +3503,50 @@ index 0000000..3f1d96e
 +struct entry
 +{
 +  struct ifaddrs ifa;
-+  struct sockaddr_in addr, netmask, other;
++  union
++  {
++    struct sockaddr sa;
++    struct sockaddr_in in;
++    struct sockaddr_in6 in6;
++  } addr, netmask, other;
 +  char name[sizeof ((struct tsos_interface *) 0)->name + 1];
 +};
++
++/* The next entry, for an address of interface I.  */
++static struct entry *
++add (struct entry *all, int *used, const struct tsos_interface *i)
++{
++  struct entry *e = &all[(*used)++];
++  memcpy (e->name, i->name, sizeof i->name);
++  e->ifa.ifa_name = e->name;
++  e->ifa.ifa_flags = i->flags;
++  e->ifa.ifa_addr = &e->addr.sa;
++  e->ifa.ifa_netmask = &e->netmask.sa;
++  if (*used > 1)
++    all[*used - 2].ifa.ifa_next = &e->ifa;
++  return e;
++}
 +
 +int
 +__getifaddrs (struct ifaddrs **ifap)
 +{
 +  struct tsos_interface *list;
++  struct tsos_interface_address *list6;
 +  int n = __interfaces (&list);
 +  if (n < 0)
 +    return -1;
++  int n6 = __interface_addresses (&list6);
++  if (n6 < 0)
++    {
++      free (list);
++      return -1;
++    }
 +
-+  struct entry *all = calloc (n > 0 ? n : 1, sizeof *all);
++  struct entry *all = calloc (n + n6 > 0 ? n + n6 : 1, sizeof *all);
 +  if (all == NULL)
 +    {
 +      free (list);
++      free (list6);
 +      return -1;
 +    }
 +  int used = 0;
@@ -3526,23 +3554,31 @@ index 0000000..3f1d96e
 +    {
 +      if (list[i].address == 0)
 +	continue;
-+      struct entry *e = &all[used++];
++      struct entry *e = add (all, &used, &list[i]);
 +      unsigned int mask = list[i].prefix == 0 ? 0 : ~0U << (32 - list[i].prefix);
-+      memcpy (e->name, list[i].name, sizeof list[i].name);
-+      e->addr.sin_family = e->netmask.sin_family = e->other.sin_family = AF_INET;
-+      e->addr.sin_addr.s_addr = htonl (list[i].address);
-+      e->netmask.sin_addr.s_addr = htonl (mask);
-+      e->other.sin_addr.s_addr = htonl (list[i].address | ~mask);
-+      e->ifa.ifa_name = e->name;
-+      e->ifa.ifa_flags = list[i].flags;
-+      e->ifa.ifa_addr = (struct sockaddr *) &e->addr;
-+      e->ifa.ifa_netmask = (struct sockaddr *) &e->netmask;
++      e->addr.in.sin_family = e->netmask.in.sin_family = AF_INET;
++      e->other.in.sin_family = AF_INET;
++      e->addr.in.sin_addr.s_addr = htonl (list[i].address);
++      e->netmask.in.sin_addr.s_addr = htonl (mask);
++      e->other.in.sin_addr.s_addr = htonl (list[i].address | ~mask);
 +      if (list[i].flags & IFF_BROADCAST)
-+	e->ifa.ifa_broadaddr = (struct sockaddr *) &e->other;
-+      if (used > 1)
-+	all[used - 2].ifa.ifa_next = &e->ifa;
++	e->ifa.ifa_broadaddr = &e->other.sa;
 +    }
++  for (int k = 0; k < n6; k++)
++    for (int i = 0; i < n; i++)
++      {
++	if (list[i].index != list6[k].index)
++	  continue;
++	struct entry *e = add (all, &used, &list[i]);
++	e->addr.in6.sin6_family = e->netmask.in6.sin6_family = AF_INET6;
++	e->addr.in6.sin6_scope_id = list6[k].scope_id;
++	memcpy (&e->addr.in6.sin6_addr, list6[k].address, 16);
++	for (unsigned int b = 0; b < list6[k].prefix && b < 128; b++)
++	  e->netmask.in6.sin6_addr.s6_addr[b / 8] |= 0x80 >> b % 8;
++	break;
++      }
 +  free (list);
++  free (list6);
 +  if (used == 0)
 +    {
 +      free (all);
@@ -3634,36 +3670,51 @@ new file mode 100644
 index 0000000..6b0cd6f
 --- /dev/null
 +++ glibc-workdir/sysdeps/unix/sysv/tsos/interfaces.h
-@@ -0,0 +1,30 @@
+@@ -0,0 +1,45 @@
 +#include <stdlib.h>
 +#include <net/if.h>
 +#include <tsos/calls.h>
 +#include <sysdep.h>
 +
-+/* All the interfaces there are (free() them): how many (-1: an error).  */
++/* All there are of what a call lists (free() them): how many (-1: an error).  */
++#define LIST_ALL(call, list) \
++  ({									      \
++    int __n = -1;							      \
++    *(list) = NULL;							      \
++    for (int __room = 8;;)						      \
++      {									      \
++	__typeof (*(list)) __more = realloc (*(list), __room * sizeof **(list)); \
++	if (__more != NULL)						      \
++	  {								      \
++	    *(list) = __more;						      \
++	    __n = INLINE_SYSCALL_CALL (call, __more, __room);		      \
++	  }								      \
++	else								      \
++	  __n = -1;							      \
++	if (__n < 0)							      \
++	  {								      \
++	    free (*(list));						      \
++	    *(list) = NULL;						      \
++	  }								      \
++	if (__n <= __room)						      \
++	  break;							      \
++	__room = __n;							      \
++      }									      \
++    __n;								      \
++  })
++
++/* The interfaces.  */
 +static inline int
 +__interfaces (struct tsos_interface **list)
 +{
-+  *list = NULL;
-+  for (int room = 8;;)
-+    {
-+      struct tsos_interface *more = realloc (*list, room * sizeof **list);
-+      if (more == NULL)
-+	{
-+	  free (*list);
-+	  return -1;
-+	}
-+      *list = more;
-+      int n = INLINE_SYSCALL_CALL (interfaces, more, room);
-+      if (n < 0)
-+	{
-+	  free (more);
-+	  return -1;
-+	}
-+      if (n <= room)
-+	return n;
-+      room = n;
-+    }
++  return LIST_ALL (interfaces, list);
++}
++
++/* Their IPv6 addresses.  */
++static inline int
++__interface_addresses (struct tsos_interface_address **list)
++{
++  return LIST_ALL (interface_addresses, list);
 +}
 diff --git glibc-workdir/sysdeps/unix/sysv/tsos/internal-signals.h glibc-workdir/sysdeps/unix/sysv/tsos/internal-signals.h
 new file mode 100644
