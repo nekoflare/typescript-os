@@ -21,14 +21,14 @@ the caller's user name and password against its own users, gives the call
 an address of its pool (DHCP) and, where Dialer0 has a /64, the prefix of
 an IPv6 address of its own (ip6.py), holds it to the rate it trained at,
 its bandwidth and its quota, and routes what it sends; callers don't reach
-each other (no hairpinning), and what comes to one over IPv6 that answers
-nothing it sent, or from the router's NAT64, reaches it only if its account
-lets it in (`ipv6 inbound`). A caller whose account has a VLAN (`username
-NAME vlan 10`) is bridged onto it instead, by the access server's
-subinterface of that VLAN, and its address comes from the pool that
-subinterface's address is in: the callers of a VLAN are one segment, with
-whatever else the switches put on it, and see each other's broadcasts;
-still no other caller.
+each other over IPv4 (no hairpinning), and what comes to one over IPv6 that
+answers nothing it sent, or from the router's NAT64, be it from the
+Internet or another caller, reaches it only if its account lets it in
+(`ipv6 inbound`). A caller whose account has a VLAN (`username NAME vlan
+10`) is bridged onto it instead, by the access server's subinterface of
+that VLAN, and its address comes from the pool that subinterface's address
+is in: the callers of a VLAN are one segment, with whatever else the
+switches put on it, and see each other's broadcasts; still no other caller.
 
 A router (2600) routes (IPv6 too, as an access server does), NATs (overload
 onto its outside interface, static forwards) and translates IPv6 to its
@@ -539,8 +539,7 @@ class Router(Routed):
 
     def input6(self, i, p: bytes) -> None:
         if self.nat64.prefix is not None and p[24:36] == self.nat64.prefix:
-            # (Not from inside: callers would reach each other by it.)
-            if i.nat != "inside" and p[7] > 1:
+            if p[7] > 1:
                 self.nat64.from_net(p[:7] + bytes([p[7] - 1]) + p[8:])
             return
         super().input6(i, p)
@@ -1018,11 +1017,16 @@ class AccessServer(Routed):
         return super().nodes6(i)
 
     def input6(self, i, p: bytes) -> None:
-        d = self.dialer
-        if i is d and self.routing6 and ipaddress.IPv6Address(p[24:40]) in d.ipv6.network:
-            d.counters["drops"] += 1
-            self.icmp6_error(p, 1, 1)  # callers don't reach each other
-            return
+        """From one caller to another: as from anywhere, it's the account's
+        to let in (which its sender is told, unlike the Internet)."""
+        r = self.route6(p[24:40]) if i is self.dialer and self.routing6 else None
+        if r is not None and r[0] is i:
+            c = self.caller6(p[24:40])
+            mail = p[6] == TCP and p[42:44] == b"\0\x19"  # (firewall.sh doesn't see this)
+            if c is None or mail or not self.lets_in6(c, p):
+                i.counters["drops"] += 1
+                self.icmp6_error(p, 1, 1)
+                return
         super().input6(i, p)
 
     def transmit6(self, i, hop: bytes, p: bytes) -> None:

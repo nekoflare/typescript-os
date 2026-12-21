@@ -8,8 +8,7 @@ one whose account doesn't let anything in.
 As IOS has it, a device with an IPv6 address answers there, and forwards
 and advertises only once it's told to (`ipv6 unicast-routing`). Nothing
 fragments, extension headers aren't looked into, and there are no
-redirects: what would go back out of the interface it came in on is
-dropped.
+redirects: what would go back out of the port it came in on is dropped.
 
 Nothing that comes from outside is trusted: lengths and checksums are
 checked before anything is read, and what's kept is bounded.
@@ -261,7 +260,7 @@ class Ip6:
         if r is None:
             self.icmp6_error(p, 1, 0)
             return
-        if r[0] is i:
+        if r[0] is i and i.port is not None:
             i.counters["drops"] += 1
             return
         if len(p) > MTU:

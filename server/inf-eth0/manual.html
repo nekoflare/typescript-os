@@ -479,6 +479,7 @@ as1(config-if)#<B>interface Dialer0</B>
 as1(config-if)#<B>ipv6 address 2a00:ccc1:102:31c:5300::1/64</B>
 as1(config-if)#<B>exit</B>
 as1(config)#<B>ipv6 route ::/0 fd64:1::1</B>
+as1(config)#<B>ipv6 route 2a00:ccc1:102:31c::/96 fd64:1::1</B>
 
 r1(config)#<B>ipv6 unicast-routing</B>
 r1(config)#<B>interface FastEthernet0/0</B>
@@ -491,7 +492,9 @@ inf-eth0(config)#<B>ipv6 route 2a00:ccc1:102:31c::/64 Uplink</B>
 <P>It may be the very /64 the server is in: only the addresses of callers who are there are
 taken from it. as1's <TT>show caller user alice</TT> says which address her call has; it's
 another one each time she calls. She can reach anything on the IPv6 Internet but mail, and
-only answers come back, until you let the rest in (<TT>ipv6 inbound</TT>, below). as1 and r1
+only answers come back, until you let the rest in (<TT>ipv6 inbound</TT>, below). (The
+second route is for the addresses r1 translates, also below, so that callers reach those
+too.) as1 and r1
 have <TT>show ipv6 interface brief</TT>, <TT>show ipv6 route</TT> and
 <TT>show ipv6 neighbors</TT>.</P>
 
@@ -508,7 +511,7 @@ nothing gets in until you let it, a user at a time, on as1:</P>
 <PRE>
 as1(config)#<B>username alice ipv6 inbound</B>
 </PRE>
-<P>Now anyone on the IPv6 Internet can reach any port of hers but 25, at this address and
+<P>Now anyone on the IPv6 Internet, other callers too, can reach any port of hers but 25, at this address and
 at her call's own. What comes to this one r1 translates (<B>NAT64</B>): what she gets is IPv4, from an address like 100.64.0.1 that
 stands for the IPv6 computer while they talk. So her programs don't see the real IPv6
 address: r1's <TT>show nat64 translations</TT> does. With an address of her own, her IPv6

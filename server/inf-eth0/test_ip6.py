@@ -21,6 +21,7 @@ interface FastEthernet0
 interface Dialer0
  ipv6 address 2a01:4f8:1:64:5300::1/64
 ipv6 route ::/0 fd64:1::1
+ipv6 route 2a01:4f8:1:64::/96 fd64:1::1
 """
 R1_6 = """\
 interface FastEthernet0/0
@@ -190,14 +191,47 @@ class Ip6Test(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.wire.ip6(), [])
 
     async def test_callers_dont_meet(self):
-        call, other = await self.dial("neko"), await self.dial("open")
+        """Unless the account lets in what comes over IPv6."""
+        shut, call = await self.dial("neko"), await self.dial("open")
         # Nor by NAT64's address of the other's, or the server's own.
-        for dst in (other.own, a(PREFIX + str(other.caller.ip)), a(PREFIX), other.ll):
+        for dst in (shut.own, a(PREFIX + str(shut.caller.ip)), a(PREFIX), shut.ll, NET6 + bytes(7) + b"\7"):
             call.send6(udp6_packet(call.own, dst, 5000, 53))
+        call.send6(udp6_packet(call.ll, shut.own, 5000, 53))
         await settle()
         self.assertEqual(self.wire.ip6(), [])
-        self.assertEqual((other.v6(), other.ip()), ([], []))
-        self.assertEqual([p[40:42] for p in call.v6()], [b"\1\1"] * 3)
+        self.assertEqual((shut.v6(), shut.ip()), ([], []))
+        self.assertEqual([(p[40:42], p[72:88]) for p in call.v6()], [(b"\1\1", shut.own)])
+
+    async def test_a_caller_that_lets_callers_in(self):
+        call, opened = await self.dial("neko"), await self.dial("open")
+        call.send6(udp6_packet(call.own, opened.own, 5000, 80, b"hello"))
+        call.send6(udp6_packet(call.ll, opened.own, 5000, 80, b"no"))
+        call.send6(tcp6(call.own, opened.own, 5000, 25))
+        await settle()
+        self.assertEqual([(p[7], p[8:24], p[48:]) for p in opened.v6()], [(63, call.own, b"hello")])
+        # What answers comes back, to one that lets nothing in; no more than that.
+        opened.send6(udp6_packet(opened.own, call.own, 80, 5000, b"hi"))
+        opened.send6(udp6_packet(opened.own, call.own, 80, 5001, b"unasked"))
+        await settle()
+        self.assertEqual([p[48:] for p in call.v6() if p[6] == 17], [b"hi"])
+        self.assertEqual(len(call.v6()), 2)  # and that mail isn't let through
+        self.assertEqual(self.wire.ip6(), [])
+
+    async def test_nat64_from_inside(self):
+        """NAT64's address of a caller that lets anything in, from another
+        and from itself."""
+        opened, other = await self.dial("open"), await self.dial("neko")
+        opened.gw_mac = opened.router
+        there = a(PREFIX + str(opened.caller.ip))
+        for call in (other, opened):
+            call.send6(udp6_packet(call.own, there, 5000, 8000, b"get"))
+            await settle()
+            p = opened.ip()[-1]
+            self.assertEqual((p[12], p[28:]), (100, b"get"))
+            opened.send_ip(udp_packet(opened.caller.ip.packed, p[12:16], 8000, 5000, b"page"))
+            await settle()
+            self.assertEqual([(q[8:24], q[48:]) for q in call.v6()], [(there, b"page")])
+        self.assertEqual(self.wire.ip6(), [])
 
     async def test_nat64_still_there(self):
         call = await self.dial("open")
