@@ -24,7 +24,7 @@
 // messages, how many bytes and at what alignment it takes in a transfer;
 // only 802.3 adapters are taken), its permanent address (else its current
 // one), the biggest frame, the link and its speed, and the packet filter:
-// frames to it, and broadcasts. After 5 s with nothing from it (Windows'
+// frames to it, broadcasts and multicasts. After 5 s with nothing from it (Windows'
 // KeepAliveTimer), a KEEPALIVE; one that fails resets it (RESET), and the
 // packet filter is set again if it says it lost it. Unbound, it's halted.
 //
@@ -88,6 +88,7 @@ const OID_802_3_PERMANENT_ADDRESS = 0x01010101;
 const OID_802_3_CURRENT_ADDRESS = 0x01010102;
 const MEDIUM_802_3 = 0x00000000;
 const PACKET_TYPE_DIRECTED = 0x01;
+const PACKET_TYPE_ALL_MULTICAST = 0x04;
 const PACKET_TYPE_BROADCAST = 0x08;
 
 // CDC 1.2 6.2.1, 6.2.2.
@@ -511,7 +512,11 @@ class Rndis extends UsbNet {
 
   private setFilter(): Promise<boolean> {
     const d = new Uint8Array(4);
-    view(d).setUint32(0, PACKET_TYPE_DIRECTED | PACKET_TYPE_BROADCAST, true);
+    view(d).setUint32(
+      0,
+      PACKET_TYPE_DIRECTED | PACKET_TYPE_ALL_MULTICAST | PACKET_TYPE_BROADCAST,
+      true,
+    );
     return this.set(OID_GEN_CURRENT_PACKET_FILTER, d);
   }
 

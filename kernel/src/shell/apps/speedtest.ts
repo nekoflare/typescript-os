@@ -107,7 +107,7 @@ export async function speedtestCommand(a: string[], c: Ctx): Promise<void> {
 
   try {
     c.out(`Retrieving ${HOST} configuration...`);
-    const ip = (await race(lookup(HOST))).addresses[0];
+    const { addresses } = await race(lookup(HOST));
     const meta = await race(
       request({
         url: `https://${HOST}/__down?bytes=0`,
@@ -135,6 +135,12 @@ export async function speedtestCommand(a: string[], c: Ctx): Promise<void> {
 
     // Latency: how long a TCP connection takes.
     const times: number[] = [];
+    // (The address that's to be measured is whichever answers.)
+    const first = await race(
+      TcpSocket.connect(addresses, 443, { timeout: 10000 }),
+    );
+    const ip = first.remoteAddress;
+    first.close();
     for (let k = 0; k < PINGS; k++) {
       const t0 = now();
       const s = await race(TcpSocket.connect(ip, 443, { timeout: 10000 }));

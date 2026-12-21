@@ -14,7 +14,7 @@
 import { print, timeNow } from "jsos:intrinsics";
 import { useHostname } from "@/config";
 import { realTime } from "@/globals";
-import { formatIp, sameSubnet, subnetBroadcast } from "@/net/addr";
+import { formatIp, isIp6, sameSubnet, subnetBroadcast } from "@/net/addr";
 import { allIfaces, udpBind, udpSend, watchIfaces } from "@/net/stack";
 import type { Iface, UdpSource } from "@/net/stack";
 import {
@@ -247,7 +247,7 @@ function liveIfaces(): Iface[] {
 
 function nameService(data: Uint8Array, from: UdpSource): void {
   try {
-    if (data.length < NBNS_HEADER) return;
+    if (data.length < NBNS_HEADER || isIp6(from.src)) return;
     const h = nbnsHeader.fromBuffer(data);
     if ((h.flags & NBNS_OPCODE) >> 11 !== 0) return; // (Only queries; not registrations, releases, ...)
     if (h.flags & NBNS_RESPONSE)
@@ -485,7 +485,7 @@ function datagramService(data: Uint8Array, from: UdpSource): void {
     const payload = smb.subarray(t.dataOffset, t.dataOffset + t.dataCount);
     // The computer is where the datagram came from, not where it says it is (that may be anywhere).
     const ip = from.src;
-    if (!sameSubnet(ip, from.iface.ip, from.iface.prefix)) return;
+    if (isIp6(ip) || !sameSubnet(ip, from.iface.ip, from.iface.prefix)) return;
     if (
       payload[0] === BROWSE_HOST_ANNOUNCEMENT &&
       payload.length >= hostAnnouncement.size()

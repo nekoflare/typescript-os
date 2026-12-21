@@ -9,7 +9,7 @@
 // HEAD_MAX bytes and has REQUEST_TIMEOUT ms to come, and there are at most
 // CONNECTIONS at once (more are answered 503). Each connection is one
 // request (Connection: close).
-import { formatIp } from "@/net/addr";
+import { ANY, formatIp } from "@/net/addr";
 import { TcpServer } from "@/net/socket";
 import type { TcpSocket } from "@/net/socket";
 import { isDirectory, join } from "@/fs/client";
@@ -301,7 +301,7 @@ export async function httpdCommand(a: string[], c: Ctx): Promise<void> {
 
   let server: TcpServer;
   try {
-    server = new TcpServer(port, 0, CONNECTIONS);
+    server = new TcpServer(port, ANY, CONNECTIONS);
   } catch (e) {
     return c.out(
       `httpd: port ${port}: ${e instanceof Error ? e.message : String(e)}`,
@@ -314,7 +314,7 @@ export async function httpdCommand(a: string[], c: Ctx): Promise<void> {
     for (const s of open) s.abort("Interrupted");
   };
   c.out(
-    `Serving HTTP on 0.0.0.0 port ${port} (http://0.0.0.0:${port}/), from ${root} ...`,
+    `Serving HTTP on :: port ${port} (http://[::]:${port}/), from ${root} ...`,
   );
 
   for (;;) {

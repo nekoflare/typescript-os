@@ -10,8 +10,9 @@
 //
 //   const res = await request({ url: "http://example.com/" });
 //   res.status; res.header("content-type"); await res.text();
-import { formatIp } from "./addr";
+import { formatEndpoint, formatIp, isIp6, parseIp } from "./addr";
 import { lookup } from "./dns";
+import type { Family } from "./dns";
 import { TcpSocket } from "./socket";
 import { ALERT, TlsError, TlsSocket } from "./tls";
 
@@ -57,11 +58,13 @@ export function parseUrl(s: string): Url {
   // No credentials in the URL.
   const at = authority.lastIndexOf("@");
   if (at >= 0) authority = authority.slice(at + 1);
-  if (authority.startsWith("["))
-    throw new HttpError("IPv6 addresses aren't supported");
   let host = authority;
   let port = defaultPort(scheme);
-  const colon = authority.lastIndexOf(":");
+  // An IPv6 address is in brackets (RFC 3986 3.2.2).
+  const literal = /^\[([^\]]*)\](?=:|$)/.exec(authority);
+  const colon = authority.indexOf(":", literal?.[0].length ?? 0);
+  if (authority.startsWith("[") && literal === null)
+    throw new HttpError("URL rejected: Bad IPv6 address");
   if (colon >= 0) {
     host = authority.slice(0, colon);
     const p = authority.slice(colon + 1);
@@ -75,7 +78,13 @@ export function parseUrl(s: string): Url {
   }
   if (host === "") throw new HttpError("No host part in the URL");
   host = host.toLowerCase();
-  if (!/^[a-z0-9._-]+$/.test(host))
+  if (literal !== null) {
+    // (A zone's % may be escaped: RFC 6874.)
+    host = literal[1].replace(/%25/, "%");
+    const ip = parseIp(host);
+    if (ip === null || !isIp6(ip))
+      throw new HttpError("URL rejected: Bad IPv6 address");
+  } else if (!/^[a-z0-9._-]+$/.test(host))
     throw new HttpError("URL rejected: Bad hostname");
   return { scheme, host, port, path: escapePath(path) };
 }
@@ -93,7 +102,12 @@ function escapePath(path: string): string {
 }
 
 export function formatUrl(u: Url): string {
-  return `${u.scheme}://${u.host}${u.port === defaultPort(u.scheme) ? "" : `:${u.port}`}${u.path}`;
+  return `${u.scheme}://${authorityOf(u)}${u.path}`;
+}
+/** Its host and, if it isn't the usual one, port, as a URL and the Host header have them (without a zone, which is nobody else's). */
+function authorityOf(u: Url): string {
+  const host = u.host.includes(":") ? `[${u.host.replace(/%.*/, "")}]` : u.host;
+  return u.port === defaultPort(u.scheme) ? host : `${host}:${u.port}`;
 }
 
 /** `ref` (a Location header) against `base`. */
@@ -187,6 +201,8 @@ export type RequestOptions = {
   onSocket?: (s: TcpSocket) => void;
   /** Told once the connection is up (TLS too), just before the request goes. */
   onConnected?: () => void;
+  /** The host's addresses that are to be used: IPv4's or IPv6's alone, or (0) any. */
+  family?: Family;
   /** https: without checking the server's certificate (curl -k); until certificates are checked, https: needs it. */
   insecure?: boolean;
 };
@@ -263,14 +279,20 @@ export async function request(opts: RequestOptions): Promise<HttpResponse> {
   )
     throw new HttpError("A streamed body needs a Content-Length");
 
-  const answer = await lookup(url.host);
-  const ip = answer.addresses[0];
+  const answer = await lookup(url.host, opts.family);
   if (answer.server !== 0)
     trace("*", `Host ${url.host}:${url.port} was resolved.`);
   if (answer.server !== 0)
-    trace("*", `IPv4: ${answer.addresses.map(formatIp).join(", ")}`);
-  trace("*", `  Trying ${formatIp(ip)}:${url.port}...`);
-  const tcp = await TcpSocket.connect(ip, url.port, { timeout: opts.timeout });
+    for (const six of [true, false]) {
+      const some = answer.addresses.filter((ip) => isIp6(ip) === six);
+      if (some.length > 0)
+        trace("*", `IPv${six ? 6 : 4}: ${some.map(formatIp).join(", ")}`);
+    }
+  const tcp = await TcpSocket.connect(answer.addresses, url.port, {
+    timeout: opts.timeout,
+    trying: (ip) => trace("*", `  Trying ${formatEndpoint(ip, url.port)}...`),
+  });
+  const ip = tcp.remoteAddress;
   opts.onSocket?.(tcp);
   trace("*", `Connected to ${url.host} (${formatIp(ip)}) port ${url.port}`);
   let sock: Stream = tcp;
@@ -301,13 +323,7 @@ export async function request(opts: RequestOptions): Promise<HttpResponse> {
   const has = (n: string) => given.some(([k]) => k.toLowerCase() === n);
   const headers: Header[] = [];
   // Given headers replace the defaults; an empty value removes one (as curl -H "Accept:").
-  if (!has("host"))
-    headers.push([
-      "Host",
-      url.port === defaultPort(url.scheme)
-        ? url.host
-        : `${url.host}:${url.port}`,
-    ]);
+  if (!has("host")) headers.push(["Host", authorityOf(url)]);
   if (!has("user-agent")) headers.push(["User-Agent", USER_AGENT]);
   if (!has("accept")) headers.push(["Accept", "*/*"]);
   if (!has("connection")) headers.push(["Connection", "close"]);

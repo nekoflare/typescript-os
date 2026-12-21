@@ -1,6 +1,6 @@
 // TCP (RFC 9293), the protocol: connections, their state machines, sequence
 // numbers, windows and retransmission. It sits on the stack (stack.ts) as
-// IP protocol 6 and knows nothing of applications: they use sockets
+// IP protocol 6, IPv4's and IPv6's alike, and knows nothing of applications: they use sockets
 // (socket.ts), which drive a TcpConnection through connect, write, take,
 // close and abort, and are told what happens through its `wake`.
 //
@@ -16,7 +16,8 @@
 //   avoidance, Reno's halving: RFC 5681) let it; the earliest unacknowledged
 //   segment is retransmitted when the retransmission timer (RFC 6298:
 //   smoothed RTT, Karn's rule, backing off) runs out or on 3 duplicate
-//   ACKs. A zero window is probed a byte at a time.
+//   ACKs. A zero window is probed a byte at a time. Where IPv6's way there
+//   takes less than the MSS, segments get smaller and go again.
 // - Receiving: in-order data goes to the connection's receive buffer (its
 //   free space is the window we advertise; reading it opens the window
 //   again), out-of-order segments wait for the gap to fill; every segment
@@ -30,8 +31,19 @@
 //   connection really is, a few per second.
 import { timeNow } from "jsos:intrinsics";
 import { sleep } from "@/hw/wait";
-import { BROADCAST, formatIp, isMulticast } from "./addr";
 import {
+  BROADCAST,
+  covers,
+  formatEndpoint,
+  isAny,
+  isIp6,
+  isMulticast,
+} from "./addr";
+import type { IpAddress } from "./addr";
+import { pathMtu } from "./ip6";
+import {
+  IP6_HEADER,
+  IP_HEADER,
   IP_TCP,
   TCP_ACK,
   TCP_FIN,
@@ -47,7 +59,7 @@ import {
   pseudoSum,
   tcp,
 } from "./packets";
-import { NetError, Rate, ipProtocol, ipSend, route } from "./stack";
+import { NetError, Rate, ipProtocol, ipSend, wayTo } from "./stack";
 import type { Iface, IpHeader } from "./stack";
 
 export type TcpState =
@@ -81,7 +93,7 @@ const MAX_OPENING = 128;
 const EPHEMERAL_FIRST = 49152;
 const DEFAULT_MSS = 536;
 /** The most data a segment the card cuts up may carry: an IP packet's 64 KiB less IP's and TCP's headers, and room for options. */
-const TSO_DATA = 65535 - 20 - 60;
+const TSO_DATA = 65535 - IP6_HEADER - 60;
 /** The smallest segments a peer gets us to send, whatever it asks for. */
 const MIN_MSS = 88;
 /** Segments past a gap that are kept: how many of them, and how many bytes. */
@@ -217,7 +229,6 @@ class ByteQueue {
 /** One connection: (local address, local port, remote address, remote port). */
 export class TcpConnection {
   state: TcpState = "SYN-SENT";
-  readonly localIp: number;
   readonly localPort: number;
   /** Why it ended, if it ended badly (reset, refused, timed out, unreachable). */
   error: NetError | null = null;
@@ -263,17 +274,19 @@ export class TcpConnection {
   private rttvar = 0;
   private timing: { seq: number; at: number } | null = null;
   private retries = 0;
+  /** Up to here, what was sent before the way there turned out to take less is sent again. */
+  private resendTo: number | null = null;
 
   /** Called when something changes for the socket: connected, data, space to write, EOF, closed. */
   wake: () => void = () => {};
 
   constructor(
     readonly iface: Iface,
-    readonly remoteIp: number,
+    readonly localIp: IpAddress,
+    readonly remoteIp: IpAddress,
     readonly remotePort: number,
     localPort: number,
   ) {
-    this.localIp = iface.ip;
     this.localPort = localPort;
     this.iss = crypto.getRandomValues(new Uint32Array(1))[0];
     this.sndUna = this.iss;
@@ -281,7 +294,7 @@ export class TcpConnection {
   }
 
   toString(): string {
-    return `${formatIp(this.localIp)}:${this.localPort} -> ${formatIp(this.remoteIp)}:${this.remotePort}`;
+    return `${formatEndpoint(this.localIp, this.localPort)} -> ${formatEndpoint(this.remoteIp, this.remotePort)}`;
   }
 
   // ---------------------------------------------------------------- what sockets call
@@ -426,7 +439,10 @@ export class TcpConnection {
   }
 
   private ourMss(): number {
-    return this.iface.nic.mtu - 40;
+    const mtu = isIp6(this.remoteIp)
+      ? this.iface.link6.mtu - IP6_HEADER
+      : this.iface.nic.mtu - IP_HEADER;
+    return mtu - TCP_HEADER;
   }
 
   /** The segments we send: as large as the peer takes, and we can. */
@@ -435,6 +451,27 @@ export class TcpConnection {
       MIN_MSS,
       Math.min(seg.mss ?? DEFAULT_MSS, this.ourMss()),
     );
+    if (isIp6(this.remoteIp)) this.shrink(pathMtu(this.iface, this.remoteIp));
+  }
+  /** Segments go in packets of no more than `mtu`: whether they get smaller. */
+  private shrink(mtu: number): boolean {
+    const mss = mtu - IP6_HEADER - TCP_HEADER;
+    if (mss >= this.mss) return false;
+    this.mss = mss;
+    return true;
+  }
+
+  /** ICMPv6 says a packet with what we sent at `seq` was too big for the way there. False: we didn't send that. */
+  tooBig(seq: number, mtu: number): boolean {
+    if (this.ended || lt(seq, this.sndUna) || !lt(seq, this.sndNxt))
+      return false;
+    // (What's in flight went in segments of that size: all of it is lost.)
+    if (this.shrink(mtu) && !this.opening) {
+      this.resendTo = this.sndNxt;
+      this.retransmit();
+      this.rearm();
+    }
+    return true;
   }
 
   /** An ACK to something that isn't right: who's really there answers it. */
@@ -471,7 +508,8 @@ export class TcpConnection {
     let offset = sub(this.sndNxt, this.sndUna);
     const limit = Math.min(this.sndWnd, this.cwnd);
     // A card that does TSO takes up to 64 KiB at once, whole segments but at the end of what's written.
-    const burst = this.iface.nic.offloads.tso
+    const { offloads } = this.iface.nic;
+    const burst = (isIp6(this.remoteIp) ? offloads.tso6 : offloads.tso)
       ? this.mss * Math.max(1, Math.floor(TSO_DATA / this.mss))
       : this.mss;
     while (offset < this.tx.length && offset < limit) {
@@ -639,6 +677,7 @@ export class TcpConnection {
       if (seg.ack !== this.sndNxt) {
         reset(
           this.iface,
+          this.localIp,
           this.remoteIp,
           this.remotePort,
           this.localPort,
@@ -682,6 +721,7 @@ export class TcpConnection {
       if (!(flags & TCP_RST))
         reset(
           this.iface,
+          this.localIp,
           this.remoteIp,
           this.remotePort,
           this.localPort,
@@ -754,6 +794,10 @@ export class TcpConnection {
       // The timer restarts for what's still in flight (output() starts it for a zero window's probe).
       if (sub(this.sndNxt, this.sndUna) > 0) this.rearm();
       else this.deadline = 0;
+      if (this.resendTo !== null) {
+        if (lt(a, this.resendTo)) this.retransmit();
+        else this.resendTo = null;
+      }
       if (finAcked) {
         if (this.state === "FIN-WAIT-1") {
           this.state = "FIN-WAIT-2";
@@ -885,7 +929,7 @@ export class TcpConnection {
   }
 
   /** An ICMP error about the segment we sent at `seq`: fatal while opening (RFC 1122 4.2.3.9 calls it soft once open). */
-  icmpError(seq: number, message: string, from: number): void {
+  icmpError(seq: number, message: string, from: IpAddress): void {
     if (this.opening && seq === this.iss)
       this.destroy(new NetError(message, from));
   }
@@ -933,8 +977,9 @@ type Segment = {
 };
 
 const connections = new Map<string, TcpConnection>();
-const listeners = new Map<number, TcpListener>();
-const key = (remoteIp: number, remotePort: number, localPort: number) =>
+/** By port: several, where they're for different addresses. */
+const listeners = new Map<number, TcpListener[]>();
+const key = (remoteIp: IpAddress, remotePort: number, localPort: number) =>
   `${remoteIp}:${remotePort}:${localPort}`;
 
 /** Whether there can be one more connection: if need be, where the oldest that has had its time was. */
@@ -953,7 +998,7 @@ export function allConnections(): TcpConnection[] {
 }
 
 export function allListeners(): TcpListener[] {
-  return [...listeners.values()];
+  return [...listeners.values()].flat();
 }
 
 /** A port nothing uses, from a random one on. */
@@ -975,17 +1020,18 @@ export function ephemeralPort(): number {
  * local port already has a connection there.
  */
 export function tcpConnect(
-  ip: number,
+  ip: IpAddress,
   port: number,
   localPort = ephemeralPort(),
 ): TcpConnection {
-  const i = route(ip);
-  if (i === null || ip === 0 || ip === BROADCAST || isMulticast(ip))
+  const way = wayTo(ip);
+  if (way === null || isAny(ip) || ip === BROADCAST || isMulticast(ip))
     throw new NetError("Network is unreachable");
+  ip = way.dst;
   const k = key(ip, port, localPort);
   if (connections.has(k)) throw new NetError("Cannot assign requested address");
   if (!room()) throw new NetError("No buffer space available");
-  const c = new TcpConnection(i, ip, port, localPort);
+  const c = new TcpConnection(way.iface, way.src, ip, port, localPort);
   connections.set(k, c);
   c.start();
   return c;
@@ -998,8 +1044,8 @@ export class TcpListener {
   waiting = 0;
   constructor(
     readonly port: number,
-    /** The address it's for (0: any of ours). */
-    readonly ip: number,
+    /** The address it's for (0: any IPv4 one of ours; ANY6, any IPv6 one; ANY, any). */
+    readonly ip: IpAddress,
     /** How many connections may wait. */
     public backlog: number,
     /** A connection has opened. */
@@ -1014,29 +1060,38 @@ export class TcpListener {
   }
   /** Takes no more. (The connections that wait are whoever's they were given to.) */
   close(): void {
-    listeners.delete(this.port);
+    const left = (listeners.get(this.port) ?? []).filter((l) => l !== this);
+    if (left.length > 0) listeners.set(this.port, left);
+    else listeners.delete(this.port);
   }
 }
 
-/** Takes connections to `port`. Throws if it's taken. */
+/** Takes connections to `port` of `ip` (as TcpListener has it). Throws if one that takes any of those is there. */
 export function tcpListen(
   port: number,
-  ip: number,
+  ip: IpAddress,
   backlog: number,
   accept: (c: TcpConnection) => void,
 ): TcpListener {
-  if (listeners.has(port)) throw new NetError("Address already in use");
+  const there = listeners.get(port) ?? [];
+  if (there.some((l) => covers(l.ip, ip) || covers(ip, l.ip)))
+    throw new NetError("Address already in use");
   const l = new TcpListener(port, ip, backlog, accept);
-  listeners.set(port, l);
+  listeners.set(port, [...there, l]);
   return l;
 }
+
+/** Who takes connections to there. */
+const listenerFor = (ip: IpAddress, port: number): TcpListener | undefined =>
+  listeners.get(port)?.find((l) => covers(l.ip, ip));
 
 const resets = new Rate(RESETS);
 
 /** A RST for a segment that has no connection (RFC 9293 3.10.7.1). */
 function reset(
   i: Iface,
-  dst: number,
+  src: IpAddress,
+  dst: IpAddress,
   dstPort: number,
   srcPort: number,
   seq: number,
@@ -1056,11 +1111,11 @@ function reset(
     urgent: 0,
   };
   const segment = tcp.toBuffer(header);
-  const c = pseudoChecksum(i.ip, dst, IP_TCP, segment);
+  const c = pseudoChecksum(src, dst, IP_TCP, segment);
   segment[16] = c >> 8;
   segment[17] = c & 255;
   tcpStats.segsOut++;
-  ipSend(dst, IP_TCP, segment, { iface: i }).catch(() => {});
+  ipSend(dst, IP_TCP, segment, { iface: i, src }).catch(() => {});
 }
 
 function parseMss(options: Uint8Array): number | null {
@@ -1086,7 +1141,7 @@ function tcpInput(
   payload: Uint8Array,
   verified: boolean,
 ): void {
-  if (payload.length < TCP_HEADER || i.ip === 0 || h.dst !== i.ip) return;
+  if (payload.length < TCP_HEADER || !i.has(h.dst)) return;
   if (!verified && pseudoChecksum(h.src, h.dst, IP_TCP, payload) !== 0)
     return void tcpStats.badChecksum++;
   tcpStats.segsIn++;
@@ -1107,13 +1162,13 @@ function tcpInput(
   const c = found?.localIp === h.dst ? found : undefined;
   const l =
     (seg.flags & (TCP_SYN | TCP_ACK | TCP_RST)) === TCP_SYN
-      ? listeners.get(seg.dstPort)
+      ? listenerFor(h.dst, seg.dstPort)
       : undefined;
   if (c !== undefined) {
     // (A new connection may take the place of one in TIME-WAIT: RFC 1122 4.2.2.13.)
     if (l === undefined || !c.giveWay(seg)) return c.input(seg);
   }
-  if (l !== undefined && (l.ip === 0 || l.ip === h.dst)) {
+  if (l !== undefined) {
     // (No room: the peer tries again.)
     if (l.full) return;
     if (l.opening.size >= MAX_OPENING)
@@ -1122,17 +1177,18 @@ function tcpInput(
         break;
       }
     if (!room()) return;
-    const n = new TcpConnection(i, h.src, seg.srcPort, seg.dstPort);
+    const n = new TcpConnection(i, h.dst, h.src, seg.srcPort, seg.dstPort);
     connections.set(key(h.src, seg.srcPort, seg.dstPort), n);
     return n.answer(seg, l);
   }
   // Nobody's: a RST, unless it is one.
   if (seg.flags & TCP_RST) return;
   if (seg.flags & TCP_ACK)
-    reset(i, h.src, seg.srcPort, seg.dstPort, seg.ack, 0, false);
+    reset(i, h.dst, h.src, seg.srcPort, seg.dstPort, seg.ack, 0, false);
   else
     reset(
       i,
+      h.dst,
       h.src,
       seg.srcPort,
       seg.dstPort,
@@ -1147,23 +1203,40 @@ function tcpInput(
     );
 }
 
-function tcpError(
+/** The connection a segment of ours was of, and its sequence number, from its first 8 bytes. */
+function sent(
   orig: IpHeader,
   head: Uint8Array,
-  message: string,
-  from: number,
-): void {
-  if (head.length < 8) return;
+): { c: TcpConnection; seq: number } | null {
+  if (head.length < 8) return null;
   const srcPort = (head[0] << 8) | head[1];
   const dstPort = (head[2] << 8) | head[3];
   const seq =
     ((head[4] << 24) | (head[5] << 16) | (head[6] << 8) | head[7]) >>> 0;
-  connections
-    .get(key(orig.dst, dstPort, srcPort))
-    ?.icmpError(seq, message, from);
+  const c = connections.get(key(orig.dst, dstPort, srcPort));
+  return c === undefined || c.localIp !== orig.src ? null : { c, seq };
+}
+
+function tcpError(
+  orig: IpHeader,
+  head: Uint8Array,
+  message: string,
+  from: IpAddress,
+): void {
+  const s = sent(orig, head);
+  s?.c.icmpError(s.seq, message, from);
+}
+
+function tcpTooBig(orig: IpHeader, head: Uint8Array, mtu: number): boolean {
+  const s = sent(orig, head);
+  return s !== null && s.c.tooBig(s.seq, mtu);
 }
 
 /** TCP joins the stack (main.ts, after startNet). */
 export function startTcp(): void {
-  ipProtocol(IP_TCP, { input: tcpInput, error: tcpError });
+  ipProtocol(IP_TCP, {
+    input: tcpInput,
+    error: tcpError,
+    tooBig: tcpTooBig,
+  });
 }

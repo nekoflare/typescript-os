@@ -3,6 +3,7 @@
 import { Files, FsError } from "./fs/client";
 import { ROOT } from "./fs/vnode";
 import { parseIp } from "./net/addr";
+import type { IpAddress } from "./net/addr";
 import { setHostnameOption } from "./net/dhcp";
 import { setHosts, setServers } from "./net/dns";
 import { setHostname as tellPosix, whenHostname } from "./posix/service";
@@ -44,12 +45,14 @@ async function read(): Promise<void> {
     said = name;
     if (NAME.test(name)) rename(name);
   }
-  const hosts = new Map<string, number>();
+  const hosts = new Map<string, IpAddress[]>();
   for (const [address, ...names] of await words("/etc/hosts")) {
     const ip = parseIp(address);
     if (ip !== null)
-      for (const n of names)
-        if (!hosts.has(n.toLowerCase())) hosts.set(n.toLowerCase(), ip);
+      for (const n of names) {
+        const key = n.toLowerCase();
+        hosts.set(key, [...(hosts.get(key) ?? []), ip]);
+      }
   }
   setHosts(hosts);
   const servers = (await words("/etc/resolv.conf")).flatMap(

@@ -19,7 +19,8 @@
 //
 // Bring-up: reset (CTRL.RST), take the MAC from receive address 0 (the
 // firmware or EEPROM loaded it; read from the EEPROM if not), set link up,
-// clear the multicast table, the rings, then receive (broadcasts taken, CRC
+// clear the multicast table (the stack says what goes in it, a hash of each
+// address), the rings, then receive (broadcasts taken, CRC
 // stripped) and transmit on, and interrupts for link changes and received
 // frames: MSI, or INTx. It knows nothing of protocols: it's a Nic
 // (net/nic.ts) to whatever stack takes it.
@@ -220,6 +221,7 @@ class E1000 {
     this.nic = addNic(this.dev, {
       mac,
       transmit: (frame) => this.transmit(frame),
+      multicast: (groups) => this.multicast(groups),
       describe: () => this.model.name,
     });
     this.w(ITR, ITR_20K);
@@ -335,6 +337,17 @@ class E1000 {
     dmaBarrier();
     this.w(TDT, this.txTail);
     return true;
+  }
+
+  /** The table has a bit for each value of an address's bits 36 to 47 (RCTL.MO 0). */
+  private multicast(groups: Uint8Array[]): void {
+    if (this.stopped) return;
+    const table = new Uint32Array(128);
+    for (const mac of groups) {
+      const hash = (mac[4] >>> 4) | (mac[5] << 4);
+      table[hash >>> 5] |= 1 << (hash & 31);
+    }
+    table.forEach((v, i) => this.w(MTA + i * 4, v));
   }
 
   stop(): void {

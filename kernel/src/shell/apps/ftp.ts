@@ -3,7 +3,8 @@
 // for word. Transfers are active (PORT), as they were then: the server
 // connects to a port we listen on. The only difference is the paths: they're
 // the system's (POSIX's), so lcd says "Local directory now /home/user."
-import { parseIp } from "@/net/addr";
+import { formatIp, isIp6, withoutZone } from "@/net/addr";
+import type { IpAddress } from "@/net/addr";
 import { DnsError, lookup as dnsLookup } from "@/net/dns";
 import { TcpServer, TcpSocket } from "@/net/socket";
 import { NetError } from "@/net/stack";
@@ -188,18 +189,16 @@ class Session {
   // ---- connecting and logging in
 
   async open(target: string, port: number): Promise<void> {
-    let ip = parseIp(target);
-    if (ip === null) {
-      try {
-        ip = (await dnsLookup(target)).addresses[0];
-      } catch (e) {
-        if (!(e instanceof DnsError)) throw e;
-        return this.out(`Unknown host ${target}.`);
-      }
+    let addresses: IpAddress[];
+    try {
+      addresses = (await dnsLookup(target)).addresses;
+    } catch (e) {
+      if (!(e instanceof DnsError)) throw e;
+      return this.out(`Unknown host ${target}.`);
     }
     let ctl: TcpSocket;
     try {
-      ctl = await TcpSocket.connect(ip, port, { timeout: 30000 });
+      ctl = await TcpSocket.connect(addresses, port, { timeout: 30000 });
     } catch (e) {
       if (!(e instanceof NetError)) throw e;
       return this.out(`> ftp: connect :${e.message}`);
@@ -247,7 +246,7 @@ class Session {
   // ---- data connections
 
   /**
-   * PORT, `cmd`, and the connection the server makes: `use` reads or writes
+   * PORT (or EPRT), `cmd`, and the connection the server makes: `use` reads or writes
    * it. Says the bytes and time (verbose). False if the server refused.
    */
   async transfer(
@@ -278,8 +277,11 @@ class Session {
       busy.server = server;
       const a = ctl.localAddress;
       const p = server.port;
+      // (Over IPv6 it's EPRT: RFC 2428.)
       const port = await this.command(
-        `PORT ${a >>> 24},${(a >>> 16) & 255},${(a >>> 8) & 255},${a & 255},${p >> 8},${p & 255}`,
+        isIp6(a)
+          ? `EPRT |2|${formatIp(withoutZone(a))}|${p}|`
+          : `PORT ${a >>> 24},${(a >>> 16) & 255},${(a >>> 8) & 255},${a & 255},${p >> 8},${p & 255}`,
       );
       if (port.code !== 200) return false;
       const started = await this.command(cmd);

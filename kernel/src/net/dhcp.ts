@@ -11,7 +11,14 @@
 // stack's UDP (ports 68 and 67).
 import { timeNow } from "jsos:intrinsics";
 import { sleep } from "@/hw/wait";
-import { BROADCAST, formatIp, isLoopback, isMulticast, prefixOf } from "./addr";
+import {
+  BROADCAST,
+  formatIp,
+  isIp6,
+  isLoopback,
+  isMulticast,
+  prefixOf,
+} from "./addr";
 import {
   BOOTREQUEST,
   DHCPACK,
@@ -44,7 +51,7 @@ import {
 } from "./packets";
 import type { DhcpOptions } from "./packets";
 import { configure, netLog, udpBind, udpSend, watchIfaces } from "./stack";
-import type { Iface } from "./stack";
+import type { Iface, UdpSource } from "./stack";
 
 let hostname = "tsos";
 /** What servers are told the system is called. */
@@ -416,9 +423,10 @@ function stop(i: Iface): void {
   i.how = "";
 }
 
-function received(data: Uint8Array, from: { iface: Iface; src: number }): void {
+function received(data: Uint8Array, from: UdpSource): void {
   const c = clients.get(from.iface);
   if (c === undefined || c.take === null || data.length < 240) return;
+  if (isIp6(from.src)) return;
   const m = dhcp.fromBuffer(data);
   if (m.op !== 2 || m.xid !== c.xid || m.magic !== DHCP_MAGIC) return;
   const mac = c.iface.nic.mac;

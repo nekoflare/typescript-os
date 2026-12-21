@@ -2,16 +2,20 @@
 // rather than callbacks, and nothing of the protocols' insides. A TcpSocket
 // is a byte stream to a host and port (tcp.ts underneath); a UdpSocket is
 // a port to send datagrams from and receive them on (the stack's UDP).
-// Addresses are numbers (addr.ts parses them; dns.ts resolves names to
-// them): looking up a name is the application's business, as with BSD
-// sockets.
+// Addresses are addr.ts's, IPv4's or IPv6's (it parses them; dns.ts resolves
+// names to them): looking up a name is the application's business, as with
+// BSD sockets. All a name's addresses can be given to connect(), which
+// tries one after another, the next before the last has given up (RFC
+// 8305), so that one that's nowhere to be reached costs little.
 //
-//   const s = await TcpSocket.connect(ip, 80);
+//   const s = await TcpSocket.connect((await lookup("example.com")).addresses, 80);
 //   await s.write("GET / HTTP/1.0\r\n\r\n");
 //   for await (const chunk of s) ...;    // or: await s.read() until null
 //   s.close();
 import { timeNow } from "jsos:intrinsics";
 import { sleep } from "@/hw/wait";
+import { isIp6 } from "./addr";
+import type { IpAddress } from "./addr";
 import { NetError, udpBind, udpBound, udpSend, udpUnbind } from "./stack";
 import type { UdpError, UdpSource } from "./stack";
 import { ephemeralPort, tcpConnect, tcpListen } from "./tcp";
@@ -59,7 +63,25 @@ function within<T>(
   });
 }
 
-export type ConnectOptions = { timeout?: number };
+export type ConnectOptions = {
+  /** Gives up after so many ms in all. */
+  timeout?: number;
+  /** Told of each address as it's tried. */
+  trying?: (ip: IpAddress) => void;
+};
+/** How long an address has before the next is tried beside it (ms; RFC 8305 8). */
+const NEXT_ATTEMPT = 250;
+
+/** The first of the first's kind, the first of the other, the second of the first's, and so on. */
+function alternate(list: readonly IpAddress[]): IpAddress[] {
+  const kind = (six: boolean) => list.filter((ip) => isIp6(ip) === six);
+  const first = list.length > 0 && isIp6(list[0]);
+  const [a, b] = [kind(first), kind(!first)];
+  const out: IpAddress[] = [];
+  for (let k = 0; k < Math.max(a.length, b.length); k++)
+    out.push(...a.slice(k, k + 1), ...b.slice(k, k + 1));
+  return out;
+}
 
 /** A TCP connection's two byte streams. */
 export class TcpSocket {
@@ -72,11 +94,57 @@ export class TcpSocket {
     conn.wake = () => this.changed.wake();
   }
 
-  /** Connects to `ip`:`port`; rejects with a NetError (refused, timed out, unreachable). */
+  /**
+   * Connects to `port` of an address, or of whichever of several answers
+   * first; rejects with a NetError (refused, timed out, unreachable: what
+   * the first to fail did of, where all do).
+   */
   static async connect(
-    ip: number,
+    to: IpAddress | readonly IpAddress[],
     port: number,
     opts: ConnectOptions = {},
+  ): Promise<TcpSocket> {
+    const list = typeof to === "object" ? alternate(to) : [to];
+    if (list.length === 1) {
+      opts.trying?.(list[0]);
+      return TcpSocket.open(list[0], port, opts.timeout);
+    }
+    const until = timeNow() + (opts.timeout ?? Infinity);
+    let open: TcpSocket | null = null;
+    let error: unknown = null;
+    let failed = 0;
+    const changed = new Signal();
+    for (let k = 0; k < list.length && open === null; k++) {
+      opts.trying?.(list[k]);
+      const before = failed;
+      TcpSocket.open(list[k], port, until - timeNow()).then(
+        (s) => {
+          // (One that comes second isn't needed.)
+          if (open !== null) return s.abort();
+          open = s;
+          changed.wake();
+        },
+        (e: unknown) => {
+          error ??= e;
+          failed++;
+          changed.wake();
+        },
+      );
+      const next = sleep(NEXT_ATTEMPT);
+      let waited = false;
+      void next.then(() => (waited = true));
+      while (open === null && failed === before && !waited)
+        await Promise.race([next, changed.wait()]);
+    }
+    while (open === null && failed < list.length) await changed.wait();
+    if (open !== null) return open;
+    throw error ?? new NetError("Network is unreachable");
+  }
+
+  private static async open(
+    ip: IpAddress,
+    port: number,
+    timeout = Infinity,
   ): Promise<TcpSocket> {
     const s = new TcpSocket(tcpConnect(ip, port));
     const open = (async () => {
@@ -87,16 +155,16 @@ export class TcpSocket {
       s.check();
       return s;
     })();
-    return within(open, opts.timeout ?? Infinity, () => s.abort());
+    return within(open, timeout, () => s.abort());
   }
 
-  get localAddress(): number {
+  get localAddress(): IpAddress {
     return this.conn.localIp;
   }
   get localPort(): number {
     return this.conn.localPort;
   }
-  get remoteAddress(): number {
+  get remoteAddress(): IpAddress {
     return this.conn.remoteIp;
   }
   get remotePort(): number {
@@ -185,8 +253,8 @@ export class TcpServer {
   private readonly listener: TcpListener;
   private closed = false;
 
-  /** Listens on `port` (0: a free one) of `ip` (0: any of ours); throws if it's taken. */
-  constructor(port = 0, ip = 0, backlog = 4) {
+  /** Listens on `port` (0: a free one) of `ip` (0: any IPv4 address of ours; ANY: any, IPv6's too); throws if it's taken. */
+  constructor(port = 0, ip: IpAddress = 0, backlog = 4) {
     this.listener = tcpListen(
       port === 0 ? ephemeralPort() : port,
       ip,
@@ -232,7 +300,7 @@ export class TcpServer {
 /** A datagram received: its bytes, who sent it from which port. */
 export type Datagram = {
   data: Uint8Array;
-  from: number;
+  from: IpAddress;
   port: number;
   source: UdpSource;
 };
@@ -276,7 +344,7 @@ export class UdpSocket {
     return s;
   }
 
-  send(ip: number, port: number, data: Uint8Array | string): Promise<void> {
+  send(ip: IpAddress, port: number, data: Uint8Array | string): Promise<void> {
     if (this.closed) return Promise.reject(new NetError("Socket is closed"));
     return udpSend(
       ip,

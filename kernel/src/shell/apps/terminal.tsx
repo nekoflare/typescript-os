@@ -24,11 +24,13 @@ import { tellDisk } from "@/block/serve";
 import { formatFat } from "@/fs/fat/mkfs";
 import type { FatKind } from "@/fs/fat/layout";
 import { cacheStats } from "@/block/cache";
-import { formatIp, parseIp } from "@/net/addr";
+import { formatEndpoint, formatIp, isIp6, withoutZone } from "@/net/addr";
+import type { IpAddress } from "@/net/addr";
 import { formatMac } from "@/net/nic";
 import { allIfaces, describeIface, ping } from "@/net/stack";
 import type { PingResult } from "@/net/stack";
 import { DnsError, dnsServers, dnsCache, lookup as dnsLookup } from "@/net/dns";
+import type { Family } from "@/net/dns";
 import {
   HttpError,
   formatUrl,
@@ -271,11 +273,14 @@ function pause(job: Job, ms: number): Promise<void> {
 }
 
 let pingId = 0x4a53;
+/** The most that fits in an IPv4 packet of an Ethernet's. */
+const PING_MAX = 1472;
 
 async function pingCommand(a: string[], c: Ctx): Promise<void> {
   let count = 4,
     size = c.classic ? 32 : 56,
     interval = 1000,
+    family: Family = 0,
     target: string | null = null;
   for (let k = 0; k < a.length; k++) {
     const flag = c.classic ? a[k].toLowerCase().replace(/^\//, "-") : a[k];
@@ -284,6 +289,7 @@ async function pingCommand(a: string[], c: Ctx): Promise<void> {
     else if (flag === "-s" || flag === "-l") size = num();
     else if (flag === "-i") interval = num() * 1000;
     else if (flag === "-t") count = Infinity;
+    else if (flag === "-4" || flag === "-6") family = flag === "-4" ? 4 : 6;
     else if (flag.startsWith("-"))
       return c.out(`ping: unknown option ${a[k]}`, "red");
     else target = a[k];
@@ -291,38 +297,36 @@ async function pingCommand(a: string[], c: Ctx): Promise<void> {
   if (target === null)
     return c.out(
       c.classic
-        ? "usage: ping [-t] [-n count] [-l size] host"
-        : "usage: ping [-c count] [-s size] [-i interval] [-t] host",
+        ? "usage: ping [-t] [-n count] [-l size] [-4] [-6] host"
+        : "usage: ping [-c count] [-s size] [-i interval] [-t] [-4] [-6] host",
       "red",
     );
   if (
     !(count >= 1) ||
     !Number.isInteger(size) ||
     size < 0 ||
-    size > 1472 ||
+    size > PING_MAX ||
     !(interval >= 200)
   )
     return c.out(
-      "ping: bad count, size (0-1472) or interval (0.2 s at least)",
+      `ping: bad count, size (0-${PING_MAX}) or interval (0.2 s at least)`,
       "red",
     );
-  let dst = parseIp(target);
-  if (dst === null) {
-    try {
-      dst = (await dnsLookup(target)).addresses[0];
-    } catch (e) {
-      if (!(e instanceof DnsError)) throw e;
-      const why =
-        e.code === "TIMEOUT"
-          ? "Temporary failure in name resolution"
-          : "Name or service not known";
-      return c.out(
-        c.classic
-          ? `Ping request could not find host ${target}. Please check the name and try again.`
-          : `ping: ${target}: ${why}`,
-        "red",
-      );
-    }
+  let dst: IpAddress;
+  try {
+    dst = (await dnsLookup(target, family)).addresses[0];
+  } catch (e) {
+    if (!(e instanceof DnsError)) throw e;
+    const why =
+      e.code === "TIMEOUT"
+        ? "Temporary failure in name resolution"
+        : "Name or service not known";
+    return c.out(
+      c.classic
+        ? `Ping request could not find host ${target}. Please check the name and try again.`
+        : `ping: ${target}: ${why}`,
+      "red",
+    );
   }
   const ip = formatIp(dst);
   const named = target !== ip;
@@ -330,7 +334,7 @@ async function pingCommand(a: string[], c: Ctx): Promise<void> {
   c.out(
     c.classic
       ? `Pinging ${named ? `${target} [${ip}]` : ip} with ${size} bytes of data:`
-      : `PING ${target} (${ip}) ${size}(${size + 28}) bytes of data.`,
+      : `PING ${target} (${ip}) ${size}(${size + (isIp6(dst) ? 48 : 28)}) bytes of data.`,
   );
   const times: number[] = [];
   let sent = 0,
@@ -412,6 +416,8 @@ async function pingCommand(a: string[], c: Ctx): Promise<void> {
 
 const CURL_USAGE = [
   "Usage: curl [options...] <url>",
+  " -4, --ipv4                 Resolve names to IPv4 addresses",
+  " -6, --ipv6                 Resolve names to IPv6 addresses",
   " -d, --data <data>          HTTP POST data",
   " -H, --header <header>      Pass custom header(s) to server",
   " -I, --head                 Show document info only",
@@ -474,6 +480,7 @@ async function curlCommand(a: string[], c: Ctx): Promise<void> {
     verbose = false,
     follow = false,
     silent = false,
+    family: Family = 0,
     maxTime = Infinity,
     maxRedirs = 50;
   const headers: Header[] = [];
@@ -489,6 +496,8 @@ async function curlCommand(a: string[], c: Ctx): Promise<void> {
     else if (f === "-v" || f === "--verbose") verbose = true;
     else if (f === "-L" || f === "--location") follow = true;
     else if (f === "-s" || f === "--silent") silent = true;
+    else if (f === "-4" || f === "--ipv4") family = 4;
+    else if (f === "-6" || f === "--ipv6") family = 6;
     else if (f === "-X" || f === "--request") method = val();
     else if (f === "-d" || f === "--data")
       data = data === undefined ? val() : `${data}&${val()}`;
@@ -557,6 +566,7 @@ async function curlCommand(a: string[], c: Ctx): Promise<void> {
           timeout: maxTime,
           trace: info,
           insecure,
+          family,
           onSocket: (s) => {
             sock = s;
             if (c.job.cancelled) s.abort("Interrupted");
@@ -712,12 +722,12 @@ function netstatCommand(c: Ctx): void {
   c.out("Proto Local Address          Foreign Address        State", "subtext");
   for (const k of conns)
     c.out(
-      `tcp   ${`${formatIp(k.localIp)}:${k.localPort}`.padEnd(22)} ${`${formatIp(k.remoteIp)}:${k.remotePort}`.padEnd(22)} ${k.describe()}`,
+      `tcp   ${formatEndpoint(k.localIp, k.localPort).padEnd(22)} ${formatEndpoint(k.remoteIp, k.remotePort).padEnd(22)} ${k.describe()}`,
     );
   const listeners = allListeners();
   for (const l of listeners)
     c.out(
-      `tcp   ${`${formatIp(l.ip)}:${l.port}`.padEnd(22)} ${"0.0.0.0:*".padEnd(22)} LISTEN`,
+      `tcp   ${formatEndpoint(l.ip, l.port).padEnd(22)} ${(isIp6(l.ip) ? "[::]:*" : "0.0.0.0:*").padEnd(22)} LISTEN`,
     );
   if (!conns.length && !listeners.length)
     c.out("(no TCP connections)", "subtext");
@@ -928,9 +938,14 @@ function ipconfigCommand(a: string[], c: Ctx): void {
       `        IP Address. . . . . . . . . . . . : ${i.ip ? formatIp(i.ip) : "0.0.0.0"}`,
     );
     c.out(`        Subnet Mask . . . . . . . . . . . : ${mask}`);
-    c.out(
-      `        Default Gateway . . . . . . . . . : ${i.gateway ? formatIp(i.gateway) : ""}`,
-    );
+    for (const a of i.ip6)
+      c.out(`        IP Address. . . . . . . . . . . . : ${formatIp(a.ip)}`);
+    const gateways = [
+      ...(i.gateway ? [i.gateway] : []),
+      ...i.link6.routers.keys(),
+    ].map(formatIp);
+    c.out(`        Default Gateway . . . . . . . . . : ${gateways[0] ?? ""}`);
+    for (const g of gateways.slice(1)) c.out(" ".repeat(44) + g);
     if (all && i.dns.length)
       c.out(
         `        DNS Servers . . . . . . . . . . . : ${i.dns.map(formatIp).join(", ")}`,
@@ -1394,7 +1409,7 @@ const COMMANDS: Record<string, Command> = {
     },
   },
   ping: {
-    help: "ping example.com: ICMP echo (-c count, -s size, -t until Ctrl+C)",
+    help: "ping example.com: ICMP echo (-c count, -s size, -4, -6, -t until Ctrl+C)",
     run: (a, c) => pingCommand(a, c),
   },
   curl: {
@@ -1468,15 +1483,17 @@ const COMMANDS: Record<string, Command> = {
     run: (a, c) => ipconfigCommand(a, c),
   },
   arp: {
-    help: "the ARP caches: addresses and the MACs they're at",
+    help: "the ARP caches, and IPv6's neighbours: addresses and the MACs they're at",
     run: (_a, c) => {
       let n = 0;
       for (const i of allIfaces())
-        for (const [ip, e] of i.arp) {
+        for (const [ip, e] of [...i.arp, ...i.link6.neighbours]) {
           if (e.mac === null) continue;
           if (n++ === 0)
             c.out("Address          HWaddress          Iface", "subtext");
-          c.out(`${formatIp(ip).padEnd(16)} ${formatMac(e.mac)}  ${i.name}`);
+          c.out(
+            `${formatIp(isIp6(ip) ? withoutZone(ip) : ip).padEnd(16)} ${formatMac(e.mac)}  ${i.name}`,
+          );
         }
       if (n === 0) c.out("arp: nothing cached");
     },

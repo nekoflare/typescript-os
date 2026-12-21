@@ -18,7 +18,7 @@
 //   it), what comes in capped at 16 KiB (SET_NTB_INPUT_SIZE), the largest
 //   datagram read (GET_MAX_DATAGRAM_SIZE).
 // Then SET_ETHERNET_PACKET_FILTER asks for what the stack takes: frames to
-// its address, and broadcasts.
+// its address, broadcasts and multicasts.
 //
 // Frames go as transfers on the bulk pipes, several queued each way, and
 // frames waiting their turn are bounded: ECM's a frame a transfer, ended by
@@ -77,6 +77,7 @@ const SET_NTB_INPUT_SIZE = 0x86;
 const GET_MAX_DATAGRAM_SIZE = 0x87;
 /** SET_ETHERNET_PACKET_FILTER's bits (CDC ECM Table 8). */
 const FILTER_PROMISCUOUS = 0x01;
+const FILTER_ALL_MULTICAST = 0x02;
 const FILTER_DIRECTED = 0x04;
 const FILTER_BROADCAST = 0x08;
 // bmNetworkCapabilities (CDC NCM Table 5-2), and bmNtbFormatsSupported's NTB-32.
@@ -1001,13 +1002,14 @@ class CdcNet extends UsbNet {
       const packet = Math.max(1, this.pipes?.packet ?? 1);
       this.rxSize = alignUp(this.rxLimit + (this.crc ? ETH_CRC : 0), packet);
     }
-    // What the stack takes: frames to its address, and broadcasts (CDC ECM 6.2.4); everything, if it doesn't know the address. Refused is as good.
+    // What the stack takes: frames to its address, broadcasts and multicasts (CDC ECM 6.2.4; it sorts those itself); everything, if it doesn't know the address. Refused is as good.
     if (this.ntb === null || this.caps & NCM_FILTER)
       await this.tried(
         this.classOut(
           SET_ETHERNET_PACKET_FILTER,
           FILTER_DIRECTED |
             FILTER_BROADCAST |
+            FILTER_ALL_MULTICAST |
             (this.known ? 0 : FILTER_PROMISCUOUS),
         ),
       );

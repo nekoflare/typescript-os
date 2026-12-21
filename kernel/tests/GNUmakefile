@@ -18,12 +18,16 @@
 #   make test-font  text (src/font) on the host: metrics, shaping and glyphs
 #                   against recorded ones (fonttest.mjs)
 #   make test-flex  flextest
+#   make test-net   nettest
 #                   each with its output in RESULTS/NAME.txt, shown if it
 #                   fails: the top level's make test runs them
 #   make usbtest    the USB core, hubs, HID, storage and serial ports on the
 #                   host, against simulated devices (hubs of every speed,
 #                   digitizers, floppies on CBI, sticks that misbehave,
 #                   serial converters and modems): V=1 prints all
+#   make nettest    the network stack on the host, two of them with a router
+#                   between that's simulated: IPv6, TCP, UDP and DNS over
+#                   either IP, damaged packets: V=1 prints all
 #   make fstest     the filesystem drivers on the host: random operations
 #                   against a model on FAT12, 16 and 32 and ext2 images,
 #                   fsck.fat or e2fsck after each (SEED=n OPS=n; needs
@@ -181,7 +185,7 @@ define host_test
 	cd .. && node tests/$(1).mjs $(2) > "$(abspath $(RESULTS))/$(1).txt" || { cat "$(abspath $(RESULTS))/$(1).txt"; exit 1; }
 endef
 
-.PHONY: test-fs test-usb test-pwr test-font test-flex
+.PHONY: test-fs test-usb test-pwr test-font test-flex test-net
 test-fs:
 	$(call host_test,fstest,1 500)
 test-usb:
@@ -192,10 +196,14 @@ test-font:
 	$(call host_test,fonttest)
 test-flex:
 	$(call host_test,flextest)
+test-net:
+	$(call host_test,nettest)
 
-.PHONY: usbtest fstest pwrtest flextest
+.PHONY: usbtest nettest fstest pwrtest flextest
 usbtest:
 	cd .. && node tests/usbtest.mjs $(if $(V),-v)
+nettest:
+	cd .. && node tests/nettest.mjs $(if $(V),-v)
 fstest:
 	cd .. && node tests/fstest.mjs $(or $(SEED),1) $(or $(OPS),1500)
 pwrtest:

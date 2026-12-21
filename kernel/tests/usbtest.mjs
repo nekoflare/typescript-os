@@ -3766,7 +3766,10 @@ const keyEvents = () =>
     "the data interface put in its setting with the bulk endpoints",
     ecm.alts.get(1) === 1,
   );
-  check("its packet filter: frames to it, and broadcasts", ecm.filter === 0x0c);
+  check(
+    "its packet filter: frames to it, broadcasts and multicasts",
+    ecm.filter === 0x0e,
+  );
   const nic = k.allNics().find((n) => n.device === ctl);
   check(
     "a NIC, with iMACAddress's address",
@@ -3857,7 +3860,7 @@ const keyEvents = () =>
       req(0x87) !== undefined &&
       at(0x87, true) < at(11, false),
   );
-  check("its packet filter (it has one)", ncm.filter === 0x0c);
+  check("its packet filter (it has one)", ncm.filter === 0x0e);
   const nnic = k.allNics().find((n) => n.device === nctl);
   check(
     "it says nothing of its link: up after a second",
@@ -4051,7 +4054,7 @@ const keyEvents = () =>
   const pnic = k.allNics().find((n) => n.device === pctl);
   check(
     "with an address made up (locally administered), and a promiscuous filter",
-    pl.filter === 0x0d &&
+    pl.filter === 0x0f &&
       pnic !== undefined &&
       (pnic.mac[0] & 3) === 2 &&
       /promiscuous/.test(pctl?.instance?.status() ?? "") &&
@@ -4175,7 +4178,10 @@ const keyEvents = () =>
       u32(init.data, 16) === 0 &&
       u32(init.data, 20) === 16384,
   );
-  check("its packet filter: directed and broadcast", rn.filter === 0x09);
+  check(
+    "its packet filter: directed, multicast and broadcast",
+    rn.filter === 0x0d,
+  );
   const rnic = k.allNics().find((n) => n.device === rctl);
   check(
     "a NIC with its permanent address, the link up at its speed",

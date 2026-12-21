@@ -3,12 +3,15 @@
 // reads a header off the front of a packet (its payload is the rest, cut
 // by the length the header or the layer below says); encoding writes one,
 // payload included where the Struct has it. IPv4 addresses are 32-bit
-// numbers here (10.0.2.15 is 0x0a00020f); addr.ts turns them into text.
+// numbers here (10.0.2.15 is 0x0a00020f), IPv6's strings of their groups,
+// without zones; addr.ts has what's to be done with either.
 //
 //   const eth = ethernet.fromBuffer(frame);           // { dst, src, type }
 //   const frame = concat(ethernet.toBuffer({ dst, src, type: ETH_IPV4 }), packet);
 import * as r from "restructure";
 import type { DecodeStream, EncodeStream, Type } from "restructure";
+import { ip6Bytes, ip6Of, isIp6 } from "./addr";
+import type { Ip6, IpAddress } from "./addr";
 
 const mac = new r.Buffer(6);
 
@@ -16,6 +19,7 @@ const mac = new r.Buffer(6);
 
 export const ETH_IPV4 = 0x0800;
 export const ETH_ARP = 0x0806;
+export const ETH_IPV6 = 0x86dd;
 export const ETH_HEADER = 14;
 
 export const ethernet = new r.Struct({
@@ -93,6 +97,152 @@ export const icmpEcho = new r.Struct({
   }),
 });
 
+// ---------------------------------------------------------------- IPv6 (RFC 8200)
+
+const address6: Type<Ip6> = {
+  decode: (stream: DecodeStream): Ip6 => ip6Of(stream.readBuffer(16)),
+  encode: (stream: EncodeStream, ip: Ip6): void =>
+    stream.writeBuffer(ip6Bytes(ip)),
+  size: () => 16,
+};
+
+export const IP6_HEADER = 40;
+/** The least MTU a link of IPv6's has. */
+export const IP6_MTU_MIN = 1280;
+
+/** Extension headers follow, by nextHeader, and the payload. */
+export const ipv6 = new r.Struct({
+  versionClassFlow: r.uint32, // 0x60000000: version 6
+  payloadLength: r.uint16,
+  nextHeader: r.uint8,
+  hopLimit: r.uint8,
+  src: address6,
+  dst: address6,
+});
+
+/** Extension headers, and what comes after the last where nothing does. */
+export const IP6_HOP_BY_HOP = 0;
+export const IP6_ROUTING = 43;
+export const IP6_FRAGMENT = 44;
+export const IP6_NONE = 59;
+export const IP6_OPTIONS = 60;
+
+/** The hop-by-hop header a group's report has: Router Alert for MLD (RFC 2711), and padding. */
+export const routerAlert = (next: number): Uint8Array =>
+  Uint8Array.of(next, 0, 5, 2, 0, 0, 1, 0);
+
+// ---------------------------------------------------------------- ICMPv6 (RFC 4443)
+
+export const IP_ICMP6 = 58;
+export const ICMP6_UNREACHABLE = 1;
+export const ICMP6_TOO_BIG = 2;
+export const ICMP6_TIME_EXCEEDED = 3;
+export const ICMP6_ECHO_REQUEST = 128;
+export const ICMP6_ECHO_REPLY = 129;
+
+// Neighbor Discovery (RFC 4861): each message's fixed part; options follow.
+export const ICMP6_ROUTER_SOLICITATION = 133;
+export const ICMP6_ROUTER_ADVERTISEMENT = 134;
+export const ICMP6_NEIGHBOR_SOLICITATION = 135;
+export const ICMP6_NEIGHBOR_ADVERTISEMENT = 136;
+
+export const NA_ROUTER = 0x80000000;
+export const NA_SOLICITED = 0x40000000;
+export const NA_OVERRIDE = 0x20000000;
+
+/** A neighbor's solicitation or advertisement (which has the flags). */
+export const ndNeighbor = new r.Struct({
+  type: r.uint8,
+  code: r.uint8,
+  checksum: r.uint16,
+  flags: r.uint32,
+  target: address6,
+});
+export const ND_NEIGHBOR = 24;
+
+export const ndRouter = new r.Struct({
+  type: r.uint8,
+  code: r.uint8,
+  checksum: r.uint16,
+  hopLimit: r.uint8,
+  flags: r.uint8, // its preference (RFC 4191) in bits 3 and 4
+  lifetime: r.uint16, // s; 0: not a default router
+  reachable: r.uint32,
+  retransmit: r.uint32,
+});
+export const ND_ROUTER = 16;
+
+/** Options' types; their lengths are in 8 bytes. */
+export const NDOPT_SOURCE = 1;
+export const NDOPT_TARGET = 2;
+export const NDOPT_PREFIX = 3;
+export const NDOPT_MTU = 5;
+
+export const PREFIX_ON_LINK = 0x80;
+export const PREFIX_AUTONOMOUS = 0x40;
+/** A prefix's option, all 32 bytes. */
+export const ndPrefix = new r.Struct({
+  type: r.uint8,
+  length: r.uint8,
+  prefixLength: r.uint8,
+  flags: r.uint8,
+  valid: r.uint32, // s; 0xffffffff: forever
+  preferred: r.uint32,
+  reserved: r.uint32,
+  prefix: address6,
+});
+
+/** The options in `b`, whole; null if they aren't right (then the message isn't). */
+export function ndOptions(
+  b: Uint8Array,
+): { type: number; data: Uint8Array }[] | null {
+  const out: { type: number; data: Uint8Array }[] = [];
+  for (let at = 0; at < b.length;) {
+    const n = (b[at + 1] ?? 0) * 8;
+    if (n === 0 || at + n > b.length) return null;
+    out.push({ type: b[at], data: b.subarray(at, at + n) });
+    at += n;
+  }
+  return out;
+}
+
+/** An option with an Ethernet address. */
+export const ndLinkOption = (type: number, address: Uint8Array): Uint8Array =>
+  concat(Uint8Array.of(type, 1), address);
+
+// Multicast Listener Discovery, version 2 (RFC 9777).
+export const ICMP6_MLD_QUERY = 130;
+export const ICMP6_MLD_REPORT = 143;
+/** A record's types: we're in the group (from any source); we've joined it; we've left it. */
+export const MLD_IS_EXCLUDE = 2;
+export const MLD_TO_INCLUDE = 3;
+export const MLD_TO_EXCLUDE = 4;
+
+/** A query's first 24 bytes. */
+export const mldQuery = new r.Struct({
+  type: r.uint8,
+  code: r.uint8,
+  checksum: r.uint16,
+  maxResponse: r.uint16,
+  reserved: r.uint16,
+  group: address6, // ::, all of them
+});
+export const MLD_QUERY = 24;
+
+export const mldReport = new r.Struct({
+  type: r.uint8,
+  code: r.uint8,
+  checksum: r.uint16,
+  reserved: r.uint16,
+  count: r.uint16,
+});
+export const mldRecord = new r.Struct({
+  type: r.uint8,
+  auxiliary: r.uint8,
+  sources: r.uint16,
+  group: address6,
+});
+
 // ---------------------------------------------------------------- UDP (RFC 768)
 
 export const udp = new r.Struct({
@@ -112,6 +262,14 @@ export const ipPseudo = new r.Struct({
   zero: r.uint8,
   protocol: r.uint8,
   length: r.uint16,
+});
+
+/** IPv6's (RFC 8200 8.1), which ICMPv6's checksum covers as well. */
+export const ip6Pseudo = new r.Struct({
+  src: address6,
+  dst: address6,
+  length: r.uint32,
+  protocol: r.uint32,
 });
 
 // ---------------------------------------------------------------- TCP (RFC 9293)
@@ -155,6 +313,7 @@ export const DNS_NXDOMAIN = 3;
 export const DNS_A = 1;
 export const DNS_CNAME = 5;
 export const DNS_SOA = 6;
+export const DNS_AAAA = 28;
 export const DNS_IN = 1;
 
 export const dnsHeader = new r.Struct({
@@ -300,17 +459,27 @@ export function checksum(...parts: Uint8Array[]): number {
   return ~sum & 0xffff;
 }
 
-/** The UDP or TCP checksum of `segment` (its checksum field 0 to compute it, as it came to check it: 0 if right). */
+function pseudoHeader(
+  src: IpAddress,
+  dst: IpAddress,
+  protocol: number,
+  length: number,
+): Uint8Array {
+  if (isIp6(src) && isIp6(dst))
+    return ip6Pseudo.toBuffer({ src, dst, length, protocol });
+  if (isIp6(src) || isIp6(dst))
+    throw new TypeError("An IPv4 and an IPv6 address in one packet");
+  return ipPseudo.toBuffer({ src, dst, zero: 0, protocol, length });
+}
+
+/** The UDP, TCP or ICMPv6 checksum of `segment` (its checksum field 0 to compute it, as it came to check it: 0 if right). */
 export function pseudoChecksum(
-  src: number,
-  dst: number,
+  src: IpAddress,
+  dst: IpAddress,
   protocol: number,
   segment: Uint8Array,
 ): number {
-  return checksum(
-    ipPseudo.toBuffer({ src, dst, zero: 0, protocol, length: segment.length }),
-    segment,
-  );
+  return checksum(pseudoHeader(src, dst, protocol, segment.length), segment);
 }
 
 /**
@@ -319,15 +488,12 @@ export function pseudoChecksum(
  * nic.ts's finishChecksum) works out the rest.
  */
 export function pseudoSum(
-  src: number,
-  dst: number,
+  src: IpAddress,
+  dst: IpAddress,
   protocol: number,
   length: number,
 ): number {
-  return (
-    ~checksum(ipPseudo.toBuffer({ src, dst, zero: 0, protocol, length })) &
-    0xffff
-  );
+  return ~checksum(pseudoHeader(src, dst, protocol, length)) & 0xffff;
 }
 
 /** `buf` decoded as a whole by `type`: a Struct whose last field takes the rest (its `_length` is the buffer's). */

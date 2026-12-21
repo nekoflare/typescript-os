@@ -5,7 +5,8 @@
 // AHEAD are taken; every other is refused (RFC 1143's rules: an answer
 // only to what changes the state, so nothing loops). Ctrl+C closes the
 // connection.
-import { formatIp, parseIp } from "@/net/addr";
+import { formatIp } from "@/net/addr";
+import type { IpAddress } from "@/net/addr";
 import { DnsError, lookup as dnsLookup } from "@/net/dns";
 import { TcpSocket } from "@/net/socket";
 import { NetError } from "@/net/stack";
@@ -38,21 +39,21 @@ export async function telnetCommand(a: string[], c: Ctx): Promise<void> {
     c.out(`telnet: ${a[1]}: bad port`);
     return;
   }
-  let ip = parseIp(target);
-  if (ip === null) {
-    try {
-      ip = (await dnsLookup(target)).addresses[0];
-    } catch (e) {
-      if (!(e instanceof DnsError)) throw e;
-      c.out(`telnet: could not resolve ${target}: ${e.message}`);
-      return;
-    }
+  let addresses: IpAddress[];
+  try {
+    addresses = (await dnsLookup(target)).addresses;
+  } catch (e) {
+    if (!(e instanceof DnsError)) throw e;
+    c.out(`telnet: could not resolve ${target}: ${e.message}`);
+    return;
   }
   if (c.job.cancelled) return;
-  c.out(`Trying ${formatIp(ip)}...`);
   let s: TcpSocket;
   try {
-    s = await TcpSocket.connect(ip, port, { timeout: 30000 });
+    s = await TcpSocket.connect(addresses, port, {
+      timeout: 30000,
+      trying: (ip) => c.out(`Trying ${formatIp(ip)}...`),
+    });
   } catch (e) {
     if (!(e instanceof NetError)) throw e;
     c.out(`telnet: Unable to connect to remote host: ${e.message}`);
@@ -222,7 +223,9 @@ export async function telnetCommand(a: string[], c: Ctx): Promise<void> {
   await pump;
   if (partial !== "") c.out(clean(partial));
   c.out(
-    c.job.cancelled ? "Connection closed." : "Connection closed by foreign host.",
+    c.job.cancelled
+      ? "Connection closed."
+      : "Connection closed by foreign host.",
   );
 }
 

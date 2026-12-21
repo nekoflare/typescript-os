@@ -14,7 +14,7 @@ import { performance } from "@/globals";
 import { idleTime } from "@/input";
 import { allNics, formatMac } from "@/net/nic";
 import { allIfaces } from "@/net/stack";
-import { formatIp, maskOf } from "@/net/addr";
+import { formatIp, maskOf, withoutZone } from "@/net/addr";
 import type { Nic } from "@/net/nic";
 import { interruptStats } from "@/hw/irq/irq";
 import type { AppProps } from "@/shell/apps";
@@ -1068,6 +1068,17 @@ function Networking({ d }: { d: Data }) {
               : "(none)"
           }
         />
+        {iface !== null && iface.ip6.length > 0 && (
+          <Figure
+            testID="tm-net-ip6"
+            label="IPv6 Address"
+            // (The one that others see, if it has one: it comes after the link's.)
+            value={iface.ip6
+              .slice(-1)
+              .map((a) => `${formatIp(withoutZone(a.ip))} / ${a.prefix}`)
+              .join("")}
+          />
+        )}
         <Figure
           label="Default Gateway"
           value={

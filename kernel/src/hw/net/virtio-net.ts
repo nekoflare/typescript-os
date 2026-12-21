@@ -13,9 +13,9 @@
 // guest, or the host, which never put it on a wire), finished here; both
 // go to the stack verified.
 //
-// With HOST_TSO4, the stack's TCP segments of up to 64 KiB go out whole,
-// gso_type TCPV4 with the MSS (gso_size) and the headers' length
-// (hdr_len), and the device cuts them up. With GUEST_TSO4 (only with
+// With HOST_TSO4 and HOST_TSO6, the stack's TCP segments of up to 64 KiB
+// go out whole, gso_type TCPV4 or TCPV6 with the MSS (gso_size) and the
+// headers' length (hdr_len), and the device cuts them up. With GUEST_TSO4 and 6 (only with
 // mergeable buffers, and GUEST_CSUM, as it needs), what comes in may be
 // segments the host put together, up to 64 KiB, over as many buffers. The legacy interface without ANY_LAYOUT wants
 // the header in a descriptor of its own. Features taken: the MAC address
@@ -36,8 +36,9 @@
 // each a class, a command, its data and an ack the device writes:
 // - the MAC address, when one was made up (MAC_ADDR_SET, or the receive
 //   filter's table), so the device's filter knows it;
-// - receive filtering: promiscuous mode off and no multicast, which is
-//   what the stack takes (its address and broadcasts);
+// - receive filtering: promiscuous mode off, and in the filter's table the
+//   multicast addresses the stack says it takes, besides its address and
+//   broadcasts;
 // - announcements: after a virtual machine migrated, the device asks (a
 //   status bit) for a gratuitous ARP, which the Nic passes on to the
 //   stack, and is told when it's been sent.
@@ -64,7 +65,9 @@ const DEVICE_NET = 1;
 const F_CSUM = 0;
 const F_GUEST_CSUM = 1;
 const F_GUEST_TSO4 = 7;
+const F_GUEST_TSO6 = 8;
 const F_HOST_TSO4 = 11;
+const F_HOST_TSO6 = 12;
 const F_MTU = 3;
 const F_MAC = 5;
 const F_MRG_RXBUF = 15;
@@ -112,12 +115,29 @@ const HDR_GSO_TYPE = 1;
 const HDR_HDR_LEN = 2;
 const HDR_GSO_SIZE = 4;
 const GSO_TCPV4 = 1;
+const GSO_TCPV6 = 4;
 const NEEDS_CSUM = 1;
 const DATA_VALID = 2;
 const BUFFER = 2048;
 /** An Ethernet header and a VLAN tag, on top of the MTU. */
 const ETHERNET = 14;
 const VLAN = 4;
+
+/** The most a filter's table may be here (bytes). */
+const CTRL_TABLE_MAX = 2046;
+/** What MAC_TABLE_SET takes: unicast addresses, then multicast ones, each list after its length (32 bits). */
+function macTable(unicast: Uint8Array[], multicast: Uint8Array[]): Uint8Array {
+  const out: number[] = [];
+  for (const list of [unicast, multicast])
+    out.push(
+      list.length & 0xff,
+      list.length >>> 8,
+      0,
+      0,
+      ...list.flatMap((mac) => [...mac]),
+    );
+  return Uint8Array.from(out);
+}
 
 /** A frame coming in pieces (mergeable buffers): what's come so far, and how many buffers are still to. */
 type Assembly = {
@@ -157,6 +177,8 @@ class VirtioNet {
   private announcing = false;
   /** What the device filters on: promiscuous mode off (or why not). */
   private filtering = "";
+  /** Its address, where the filter's table has to have it. */
+  private unicast: Uint8Array[] = [];
   private going = false;
   private stopped = false;
   nic: Nic | null = null;
@@ -181,9 +203,9 @@ class VirtioNet {
           F_CSUM,
           F_GUEST_CSUM,
           // TSO needs the checksums done; coming in, the buffers merged.
-          ...(offered.has(F_CSUM) ? [F_HOST_TSO4] : []),
+          ...(offered.has(F_CSUM) ? [F_HOST_TSO4, F_HOST_TSO6] : []),
           ...(offered.has(F_GUEST_CSUM) && offered.has(F_MRG_RXBUF)
-            ? [F_GUEST_TSO4]
+            ? [F_GUEST_TSO4, F_GUEST_TSO6]
             : []),
           F_CTRL_VQ,
           // These need the control queue.
@@ -202,9 +224,10 @@ class VirtioNet {
         68,
         t.config((c) => c.u16(CONFIG_MTU)),
       );
-    this.rxMax = t.accepted.has(F_GUEST_TSO4)
-      ? TSO_MAX_FRAME + VLAN
-      : this.mtu + ETHERNET + VLAN;
+    this.rxMax =
+      t.accepted.has(F_GUEST_TSO4) || t.accepted.has(F_GUEST_TSO6)
+        ? TSO_MAX_FRAME + VLAN
+        : this.mtu + ETHERNET + VLAN;
     const control = t.accepted.has(F_CTRL_VQ);
     t.interrupts("virtio-net", control ? 3 : 2, (cause) => this.service(cause));
     const rx = (this.rx = t.queue(RXQ));
@@ -236,7 +259,9 @@ class VirtioNet {
       offloads: {
         checksum: t.accepted.has(F_CSUM),
         tso: t.accepted.has(F_HOST_TSO4),
+        tso6: t.accepted.has(F_HOST_TSO6),
       },
+      multicast: (groups) => void this.multicast(groups),
       transmit: (frame, offload) => this.transmit(frame, offload),
       describe: () => "Virtio network device",
     });
@@ -259,8 +284,9 @@ class VirtioNet {
 
   /**
    * Tells the device a made-up MAC address, and has it filter on it:
-   * promiscuous mode and all multicasts off. Promiscuous mode stays on
-   * when the device doesn't know the address.
+   * promiscuous mode and all multicasts off (multicast() says which it
+   * takes). Promiscuous mode stays on when the device doesn't know the
+   * address.
    */
   private async filter(mac: Uint8Array): Promise<void> {
     const t = this.t;
@@ -272,11 +298,12 @@ class VirtioNet {
     if (!known && t.accepted.has(F_CTRL_MAC_ADDR))
       known = await this.command(CTRL_MAC, CTRL_MAC_ADDR_SET, mac);
     if (!known) {
-      // A table of one unicast address, and no multicast ones (each count is 32 bits).
-      const table = new Uint8Array(4 + 6 + 4);
-      table[0] = 1;
-      table.set(mac, 4);
-      known = await this.command(CTRL_MAC, CTRL_MAC_TABLE_SET, table);
+      this.unicast = [mac];
+      known = await this.command(
+        CTRL_MAC,
+        CTRL_MAC_TABLE_SET,
+        macTable(this.unicast, []),
+      );
     }
     if (!known) {
       this.filtering = "promiscuous (the device has no address)";
@@ -286,6 +313,17 @@ class VirtioNet {
       (await this.command(CTRL_RX, CTRL_RX_PROMISC, Uint8Array.of(0))) &&
       (await this.command(CTRL_RX, CTRL_RX_ALLMULTI, Uint8Array.of(0)));
     this.filtering = ok ? "" : "promiscuous (refused)";
+  }
+
+  /** Has it take frames to these multicast addresses; to all, if it won't be told which. */
+  private async multicast(groups: Uint8Array[]): Promise<void> {
+    if (this.stopped || !this.t.accepted.has(F_CTRL_RX)) return;
+    const table = macTable(this.unicast, groups);
+    if (
+      table.length > CTRL_TABLE_MAX ||
+      !(await this.command(CTRL_MAC, CTRL_MAC_TABLE_SET, table))
+    )
+      await this.command(CTRL_RX, CTRL_RX_ALLMULTI, Uint8Array.of(1));
   }
 
   /**
@@ -503,7 +541,7 @@ class VirtioNet {
           bufs.u8[off + HDR_FLAGS] = NEEDS_CSUM;
           const tso = offload.tso;
           if (tso !== undefined) {
-            bufs.u8[off + HDR_GSO_TYPE] = GSO_TCPV4;
+            bufs.u8[off + HDR_GSO_TYPE] = tso.ip6 ? GSO_TCPV6 : GSO_TCPV4;
             bufs.u8[off + HDR_HDR_LEN] = tso.headerLength & 0xff;
             bufs.u8[off + HDR_HDR_LEN + 1] = tso.headerLength >>> 8;
             bufs.u8[off + HDR_GSO_SIZE] = tso.mss & 0xff;
@@ -547,7 +585,9 @@ class VirtioNet {
     const f =
       (this.t.legacy ? ", legacy interface" : "") +
       (this.t.accepted.has(F_CSUM) ? ", checksum offload" : "") +
-      (this.t.accepted.has(F_HOST_TSO4) ? ", TSO" : "") +
+      (this.t.accepted.has(F_HOST_TSO4) || this.t.accepted.has(F_HOST_TSO6)
+        ? ", TSO"
+        : "") +
       (this.t.accepted.has(F_GUEST_TSO4) ? ", receive coalescing" : "") +
       (this.filtering === "" ? "" : `, ${this.filtering}`);
     return `${nic.name}, link ${nic.link ? nic.speed : "down"}${f}, ${this.t.describeInterrupts()}`;

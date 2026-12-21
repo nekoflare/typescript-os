@@ -10,6 +10,7 @@ import {
 } from "@/net/stack";
 import { ephemeralPort, tcpConnect, tcpListen } from "@/net/tcp";
 import type { TcpConnection, TcpListener } from "@/net/tcp";
+import { isIp6 } from "@/net/addr";
 import * as E from "./errno";
 import { TCP_WINDOW, UDP_COST, UDP_WINDOW } from "./protocol";
 import type { FromNet, ToNet } from "./protocol";
@@ -212,7 +213,13 @@ export class NetService {
     }
     try {
       const l = tcpListen(m.port, m.ip, backlog, (tcp) => {
-        if (this.listeners.get(m.port) !== l) return tcp.abort();
+        const { localIp, remoteIp } = tcp;
+        if (
+          this.listeners.get(m.port) !== l ||
+          isIp6(localIp) ||
+          isIp6(remoteIp)
+        )
+          return tcp.abort();
         const id = this.nextId;
         this.nextId += 2;
         this.add(id, tcp, true);
@@ -220,9 +227,9 @@ export class NetService {
           type: "tcp-incoming",
           port: m.port,
           id,
-          ip: tcp.remoteIp,
+          ip: remoteIp,
           fromPort: tcp.remotePort,
-          localIp: tcp.localIp,
+          localIp,
         });
       });
       this.listeners.set(m.port, l);
@@ -237,7 +244,8 @@ export class NetService {
     const { tcp } = c;
     if (!c.open && tcp.state !== "SYN-SENT" && tcp.state !== "CLOSED") {
       c.open = true;
-      this.post({ type: "tcp-open", id: c.id, localIp: tcp.localIp });
+      const { localIp } = tcp;
+      if (!isIp6(localIp)) this.post({ type: "tcp-open", id: c.id, localIp });
     }
     let sent = 0;
     while (c.queue.length > 0 && tcp.writable && tcp.sendSpace > 0) {
@@ -287,26 +295,30 @@ export class NetService {
       udpBind(
         port,
         (data, from) => {
+          const { src, dst } = from;
+          if (isIp6(src) || isIp6(dst)) return;
           const cost = data.length + UDP_COST;
           if (p.outstanding + cost > UDP_WINDOW) return;
           p.outstanding += cost;
           this.post({
             type: "udp-data",
             port,
-            ip: from.src,
+            ip: src,
             fromPort: from.srcPort,
-            dst: from.dst,
+            dst,
             data: data.slice(),
           });
         },
-        (e) =>
+        (e) => {
+          if (isIp6(e.dst)) return;
           this.post({
             type: "udp-error",
             port,
             ip: e.dst,
             toPort: e.dstPort,
             errno: errnoOf(new NetError(e.message)),
-          }),
+          });
+        },
       );
     } catch {
       return this.post({ type: "udp-opened", port, errno: E.EADDRINUSE });

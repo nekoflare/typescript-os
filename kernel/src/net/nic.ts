@@ -35,18 +35,19 @@ import { askNow, handle, isDriverAgent, tell } from "@/hw/link";
  * What's asked of the card for a frame: its transport checksum, from
  * csumStart (a byte of the frame) to its end, put at csumStart +
  * csumOffset; UDP's, where a sum of 0 goes as FFFFh (0 is none). `tso`:
- * it's a TCP segment over IPv4 to cut into segments of `mss` bytes of
- * data, after `headerLength` bytes of headers (Ethernet, IP, TCP).
+ * it's a TCP segment (over IPv6: `ip6`) to cut into segments of `mss` bytes
+ * of data, after `headerLength` bytes of headers (Ethernet, IP, TCP).
  */
 export type Offload = {
   csumStart: number;
   csumOffset: number;
   udp?: boolean;
-  tso?: { mss: number; headerLength: number };
+  tso?: { mss: number; headerLength: number; ip6: boolean };
 };
 
-/** What a card does for the stack: transport checksums, TCP segmentation (with them). */
-export type Offloads = { checksum: boolean; tso: boolean };
+/** What a card does for the stack: transport checksums, TCP segmentation (with them) over IPv4 and over IPv6. */
+export type Offloads = { checksum: boolean; tso: boolean; tso6: boolean };
+const NO_OFFLOADS: Offloads = { checksum: false, tso: false, tso6: false };
 
 /** The most a frame cut into segments by the card may be: an IP packet's 64 KiB and its Ethernet header. */
 export const TSO_MAX_FRAME = 65535 + 14;
@@ -65,6 +66,13 @@ export type NicOps = {
    * is full, the link is down): the frame is dropped.
    */
   transmit(frame: Uint8Array, offload?: Offload): boolean;
+  /**
+   * Has the card take frames to these multicast addresses, and to no others
+   * that it can tell from them. A driver without it hands over all of them.
+   */
+  multicast?(groups: Uint8Array[]): void;
+  /** What it's on carries IPv4 alone (Dial-Up Networking's calls). */
+  ip4Only?: boolean;
   /** What the card is: "Intel 82540EM Gigabit Ethernet". */
   describe(): string;
 };
@@ -111,7 +119,7 @@ export class Nic {
     if (ops.mac.length !== 6)
       throw new Error(`a MAC address is 6 bytes, not ${ops.mac.length}`);
     this.mtu = ops.mtu ?? 1500;
-    this.offloads = ops.offloads ?? { checksum: false, tso: false };
+    this.offloads = ops.offloads ?? NO_OFFLOADS;
   }
 
   get mac(): Uint8Array {
@@ -122,12 +130,24 @@ export class Nic {
     return this.ops.describe();
   }
 
+  get ip4Only(): boolean {
+    return this.ops.ip4Only === true;
+  }
+
+  /** The multicast addresses whose frames are wanted, from now on. */
+  multicast(groups: Uint8Array[]): void {
+    this.ops.multicast?.(groups);
+  }
+
   /** Sends a frame (padded to 60 bytes), the card working out its checksum if `offload` says so. Whether the driver took it. */
   send(frame: Uint8Array, offload?: Offload): boolean {
-    const tso = offload?.tso !== undefined;
-    if (tso && !this.offloads.tso)
+    const tso = offload?.tso;
+    if (
+      tso !== undefined &&
+      !(tso.ip6 ? this.offloads.tso6 : this.offloads.tso)
+    )
       throw new RangeError(`${this.name}: its card doesn't do TSO`);
-    if (frame.length > (tso ? TSO_MAX_FRAME : this.mtu + 14))
+    if (frame.length > (tso !== undefined ? TSO_MAX_FRAME : this.mtu + 14))
       throw new RangeError(
         `${this.name}: a ${frame.length}-byte frame is over the MTU (${this.mtu})`,
       );
@@ -286,7 +306,7 @@ function addRemote(device: Device, ops: NicOps): Nic {
     ops.mac,
     ops.mtu ?? 1500,
     ops.describe(),
-    ops.offloads ?? { checksum: false, tso: false },
+    ops.offloads ?? NO_OFFLOADS,
   ]) as string;
   const nic = new Nic(name, device, ops);
   nic.remote = id;
@@ -298,6 +318,11 @@ function addRemote(device: Device, ops: NicOps): Nic {
   return nic;
 }
 
+handle(
+  "nic.multicast",
+  (_from, id: number, groups: Uint8Array[]) =>
+    void remoteNics.get(id)?.multicast(groups),
+);
 handle(
   "nic.tx",
   (_from, id: number, frame: Uint8Array, offload: Offload | undefined) =>
@@ -326,6 +351,7 @@ handle(
       offloads,
       describe: () => what,
       transmit: (frame, offload) => tell(from, "nic.tx", id, frame, offload),
+      multicast: (groups) => void tell(from, "nic.multicast", id, groups),
     });
     fromAgents.set(`${from}:${id}`, nic);
     return nic.name;

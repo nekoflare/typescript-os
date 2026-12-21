@@ -1,4 +1,4 @@
-// A DNS stub resolver (RFC 1035): names to IPv4 addresses, those /etc/hosts
+// A DNS stub resolver (RFC 1035): names to addresses, those /etc/hosts
 // has (../config.ts) or else asking recursive servers over UDP: /etc/resolv.conf's,
 // or where it names none, 1.1.1.1 first and 8.8.8.8 second (DHCP's servers, kept on the
 // interface, aren't asked). A
@@ -6,14 +6,18 @@
 // fails (SERVFAIL, REFUSED, an ICMP error), for two rounds; a truncated
 // answer is asked again over TCP. CNAME chains are followed through the
 // answer, and answers are cached for their TTL (a name that doesn't exist
-// for 30 s).
+// for 30 s). A name's IPv6 addresses (AAAA) are asked for beside its IPv4
+// ones where there's a way to any, and what comes of both is put in the
+// order it's best tried in (RFC 6724).
 //
 // It's an application of the sockets (socket.ts), like any other.
 import { timeNow } from "jsos:intrinsics";
 import { sleep } from "@/hw/wait";
-import { formatIp, parseIp } from "./addr";
+import { formatIp, ip6Of, isIp6, parseIp } from "./addr";
+import type { IpAddress } from "./addr";
 import {
   DNS_A,
+  DNS_AAAA,
   DNS_CNAME,
   DNS_HEADER,
   DNS_IN,
@@ -29,30 +33,35 @@ import {
   dnsQuestion,
   dnsRecord,
 } from "./packets";
-import { NetError } from "./stack";
+import { NetError, bySuitability, hasIp6 } from "./stack";
 import { TcpSocket, UdpSocket } from "./socket";
 
-const DEFAULT_SERVERS: readonly number[] = [
+const DEFAULT_SERVERS: readonly IpAddress[] = [
   parseIp("1.1.1.1")!,
   parseIp("8.8.8.8")!,
+  parseIp("2606:4700:4700::1111")!,
 ];
 let servers = DEFAULT_SERVERS;
-let hosts: ReadonlyMap<string, number> = new Map();
+let hosts: ReadonlyMap<string, readonly IpAddress[]> = new Map();
 
 /** The servers asked, in order. */
-export const dnsServers = (): readonly number[] => servers;
+export const dnsServers = (): readonly IpAddress[] => servers;
 /** These are asked from now on (none: the ones that are asked by default). */
-export function setServers(list: readonly number[]): void {
+export function setServers(list: readonly IpAddress[]): void {
   servers = list.length > 0 ? list : DEFAULT_SERVERS;
 }
 /** Names nobody needs to be asked for, in small letters. */
-export function setHosts(names: ReadonlyMap<string, number>): void {
+export function setHosts(
+  names: ReadonlyMap<string, readonly IpAddress[]>,
+): void {
   hosts = names;
 }
 /** How long each try waits for an answer (ms), and how many rounds of the servers. */
 const TIMEOUT = 2000;
 const ROUNDS = 2;
 const NEGATIVE_TTL = 30;
+/** How much longer than its IPv4 addresses a name's IPv6 ones are waited for (ms): some servers never answer for those. */
+const AAAA_WAIT = 300;
 /** How long an answer is kept at most (s), and how many are. */
 const TTL_MAX = 86400;
 const CACHED = 1024;
@@ -63,12 +72,16 @@ const NAME_MAX = 255;
 export type DnsAnswer = {
   name: string;
   canonical: string;
-  addresses: number[];
+  addresses: IpAddress[];
   ttl: number;
-  server: number;
+  /** (0: nobody had to be asked.) */
+  server: IpAddress;
 };
 
-/** Why a name didn't resolve: it doesn't exist (NXDOMAIN), it has no A records, or no server answered. */
+/** Which addresses are wanted: IPv4's, IPv6's, or (0) any. */
+export type Family = 0 | 4 | 6;
+
+/** Why a name didn't resolve: it doesn't exist (NXDOMAIN), it has no addresses of the kind, or no server answered. */
 export class DnsError extends NetError {
   constructor(
     message: string,
@@ -155,7 +168,7 @@ function decodeName(
   return { name: labels.join("."), next };
 }
 
-function query(id: number, name: string): Uint8Array {
+function query(id: number, name: string, type: number): Uint8Array {
   return concat(
     dnsHeader.toBuffer({
       id,
@@ -166,7 +179,7 @@ function query(id: number, name: string): Uint8Array {
       arcount: 0,
     }),
     encodeName(name),
-    dnsQuestion.toBuffer({ type: DNS_A, class: DNS_IN }),
+    dnsQuestion.toBuffer({ type, class: DNS_IN }),
   );
 }
 
@@ -248,12 +261,13 @@ function negativeTtl(msg: Uint8Array, r: Response): number {
   }
 }
 
-/** The A records for `name` in a response, through the CNAMEs; a DnsError, with how long to believe it, when there are none. */
+/** The records of `type` (A, AAAA) for `name` in a response, through the CNAMEs; a DnsError, with how long to believe it, when there are none. */
 function answerOf(
   msg: Uint8Array,
   r: Response,
   name: string,
-  server: number,
+  type: number,
+  server: IpAddress,
 ): DnsAnswer | DnsError {
   if (r.rcode === DNS_NXDOMAIN)
     return new DnsError(`${name}: Name or service not known`, "NXDOMAIN");
@@ -271,21 +285,23 @@ function answerOf(
     }
     ttl = Math.min(ttl, cname.ttl);
   }
-  const addresses: number[] = [];
+  const addresses: IpAddress[] = [];
+  const size = type === DNS_AAAA ? 16 : 4;
   for (const a of r.answers) {
-    if (a.type !== DNS_A || a.data.length !== 4 || !same(a.name, canonical))
+    if (a.type !== type || a.data.length !== size || !same(a.name, canonical))
       continue;
     addresses.push(
-      ((a.data[0] << 24) | (a.data[1] << 16) | (a.data[2] << 8) | a.data[3]) >>>
-        0,
+      type === DNS_AAAA
+        ? ip6Of(a.data)
+        : ((a.data[0] << 24) |
+            (a.data[1] << 16) |
+            (a.data[2] << 8) |
+            a.data[3]) >>>
+            0,
     );
     ttl = Math.min(ttl, a.ttl);
   }
-  if (!addresses.length)
-    return new DnsError(
-      `${name}: No address associated with hostname`,
-      "NODATA",
-    );
+  if (!addresses.length) return noAddress(name);
   return {
     name,
     canonical,
@@ -306,14 +322,15 @@ const answers = (r: Response, id: number, name: string): boolean =>
 
 /** One try with one server over UDP: its response, or null (no answer in time, or an error that says to ask another). */
 async function askUdp(
-  server: number,
+  server: IpAddress,
   name: string,
+  type: number,
   timeout: number,
 ): Promise<{ msg: Uint8Array; r: Response } | null> {
   const s = UdpSocket.bind();
   try {
     const id = crypto.getRandomValues(new Uint16Array(1))[0];
-    await s.send(server, DNS_PORT, query(id, name));
+    await s.send(server, DNS_PORT, query(id, name, type));
     const until = timeNow() + timeout;
     for (;;) {
       const d = await s.receive(Math.max(0, until - timeNow()));
@@ -340,8 +357,9 @@ async function askUdp(
 
 /** The same over TCP (a truncated UDP answer): each message has a 2-byte length in front. */
 async function askTcp(
-  server: number,
+  server: IpAddress,
   name: string,
+  type: number,
   timeout: number,
 ): Promise<{ msg: Uint8Array; r: Response } | null> {
   let sock: TcpSocket | null = null;
@@ -349,7 +367,7 @@ async function askTcp(
   try {
     sock = await TcpSocket.connect(server, DNS_PORT, { timeout });
     const id = crypto.getRandomValues(new Uint16Array(1))[0];
-    const q = query(id, name);
+    const q = query(id, name, type);
     await sock.write(
       concat(new Uint8Array([q.length >> 8, q.length & 255]), q),
     );
@@ -385,21 +403,59 @@ async function askTcp(
 }
 
 /**
- * The IPv4 addresses of `name` (a dotted address is its own answer).
- * Rejects with a DnsError when it doesn't exist, has none, or no server
- * answers.
+ * The addresses of `name` (one in text is its own answer), IPv6's too
+ * where there's a way to any, the best to try first; or only those of one
+ * kind, whether there's a way or not. Rejects with a DnsError when it
+ * doesn't exist, has none, or no server answers.
  */
-export async function lookup(name: string): Promise<DnsAnswer> {
+export async function lookup(
+  name: string,
+  family: Family = 0,
+): Promise<DnsAnswer> {
+  const wanted = (ip: IpAddress): boolean =>
+    family === 0 || isIp6(ip) === (family === 6);
+  const known = (addresses: readonly IpAddress[]): DnsAnswer => {
+    const ours = bySuitability(addresses.filter(wanted));
+    if (ours.length === 0) throw noAddress(name);
+    return { name, canonical: name, addresses: ours, ttl: 0, server: 0 };
+  };
   const literal = parseIp(name);
-  if (literal !== null)
-    return { name, canonical: name, addresses: [literal], ttl: 0, server: 0 };
+  if (literal !== null) return known([literal]);
   name = name.replace(/\.$/, "");
   if (name === "" || name.length > 253)
     throw new DnsError(`${name}: not a valid name`, "BADNAME");
-  const key = name.toLowerCase();
-  const known = hosts.get(key);
-  if (known !== undefined)
-    return { name, canonical: name, addresses: [known], ttl: 0, server: 0 };
+  const host = hosts.get(name.toLowerCase());
+  if (host !== undefined) return known(host);
+  if (family !== 0) return records(name, family === 6 ? DNS_AAAA : DNS_A);
+  if (!hasIp6()) return records(name, DNS_A);
+  const settled = (p: Promise<DnsAnswer>): Promise<DnsAnswer | DnsError> =>
+    p.catch((e: unknown) => {
+      if (e instanceof DnsError) return e;
+      throw e;
+    });
+  const six = settled(records(name, DNS_AAAA));
+  const four = await settled(records(name, DNS_A));
+  const other = await (four instanceof DnsError
+    ? six
+    : Promise.race([six, sleep(AAAA_WAIT).then(() => null)]));
+  if (other === null || other instanceof DnsError) {
+    if (four instanceof DnsError) throw four;
+    return four;
+  }
+  if (four instanceof DnsError) return other;
+  return {
+    ...four,
+    addresses: bySuitability([...other.addresses, ...four.addresses]),
+    ttl: Math.min(four.ttl, other.ttl),
+  };
+}
+
+const noAddress = (name: string): DnsError =>
+  new DnsError(`${name}: No address associated with hostname`, "NODATA");
+
+/** The addresses in a name's records of that type (A, AAAA): remembered, or asked for. */
+async function records(name: string, type: number): Promise<DnsAnswer> {
+  const key = `${name.toLowerCase()}${type === DNS_AAAA ? " AAAA" : ""}`;
   const hit = cache.get(key);
   if (hit !== undefined && hit.expires > timeNow()) {
     if (hit.answer instanceof DnsError) throw hit.answer;
@@ -407,13 +463,13 @@ export async function lookup(name: string): Promise<DnsAnswer> {
   }
   for (let round = 0; round < ROUNDS; round++) {
     for (const server of servers) {
-      let got = await askUdp(server, name, TIMEOUT * (round + 1));
+      let got = await askUdp(server, name, type, TIMEOUT * (round + 1));
       if (got !== null && got.r.flags & DNS_TC)
-        got = (await askTcp(server, name, TIMEOUT * 2)) ?? got;
+        got = (await askTcp(server, name, type, TIMEOUT * 2)) ?? got;
       if (got === null) continue;
       // SERVFAIL, REFUSED, ...: the next server.
       if (got.r.rcode !== DNS_NOERROR && got.r.rcode !== DNS_NXDOMAIN) continue;
-      const answer = answerOf(got.msg, got.r, name, server);
+      const answer = answerOf(got.msg, got.r, name, type, server);
       const ttl =
         answer instanceof DnsError ? negativeTtl(got.msg, got.r) : answer.ttl;
       if (ttl > 0) remember(key, answer, ttl);
@@ -428,7 +484,7 @@ export async function lookup(name: string): Promise<DnsAnswer> {
 }
 
 /** The first address of `name`. */
-export async function resolve(name: string): Promise<number> {
+export async function resolve(name: string): Promise<IpAddress> {
   return (await lookup(name)).addresses[0];
 }
 

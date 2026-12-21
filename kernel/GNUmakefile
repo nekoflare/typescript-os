@@ -20,8 +20,8 @@
 #                  tests/bin-x86_64/posix/jsos, elsewhere
 #                  tests/bin-$(ARCH)/posix/Image
 #   make tests     both
-#   make test-fs, test-usb, test-pwr, test-font, test-flex, fstest, usbtest,
-#                pwrtest, flextest
+#   make test-fs, test-usb, test-pwr, test-font, test-flex, test-net,
+#                fstest, usbtest, nettest, pwrtest, flextest
 #                  the host's tests (tests/GNUmakefile says what they are)
 #   make install   the kernel as $(DESTDIR)$(PREFIX)/share/jsos/jsos-$(ARCH)
 #
@@ -116,7 +116,7 @@ WINFONTS := /mnt/c/Windows/Fonts
 # tests/GNUmakefile's goals, made through it (below): the test kernels, made
 # of what's made here, and the host's tests, which need nothing of it.
 override TEST_KERNEL_GOALS := cases posix
-override TEST_HOST_GOALS := test-fs test-usb test-pwr test-font test-flex fstest usbtest pwrtest flextest
+override TEST_HOST_GOALS := test-fs test-usb test-pwr test-font test-flex test-net fstest usbtest nettest pwrtest flextest
 
 # The goals other than cleaning, uninstalling and the host's tests, which
 # need neither the dependencies nor a toolchain.

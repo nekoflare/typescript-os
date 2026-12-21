@@ -322,6 +322,7 @@ function answered(c: Call, text: string): void {
   c.nic = addNic(root, {
     mac,
     describe: () => "Dial-Up Adapter",
+    ip4Only: true,
     transmit: (frame) => {
       if (c.over || c.ws.readyState !== 1) return false;
       c.ws.send(frame);

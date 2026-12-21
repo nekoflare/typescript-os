@@ -60,6 +60,7 @@ filesystem: the root is /dev/sda2 (ext2)
 eth0: Intel 82574L Gigabit Ethernet, 52:54:00:12:34:56
 eth0: link up, 1000 Mb/s full duplex
 eth0: DHCP: 10.0.2.15/24, gateway 10.0.2.2, DNS 10.0.2.3, lease 86400 s (from 10.0.2.2)
+eth0: IPv6: fec0::5054:ff:fe12:3456/64, gateway fe80::2
 hda 00:04.0: HDA 1.0, 4 output streams, codec 0: QEMU hda-output (1af4:0012), MSI
 hw0: QEMU hda-output, Line Out (green jack)
 nvme0n1: NVMe QEMU NVMe Ctrl, 64 MiB (131072 sectors of 512 bytes), write cache on, nvme0
@@ -633,7 +634,10 @@ terminal:         Physical Address. . . . . . . . . : 52-54-00-12-34-56
 terminal:         DHCP Enabled. . . . . . . . . . . : Yes
 terminal:         IP Address. . . . . . . . . . . . : 10.0.2.15
 terminal:         Subnet Mask . . . . . . . . . . . : 255.255.255.0
+terminal:         IP Address. . . . . . . . . . . . : fe80::5054:ff:fe12:3456%2
+terminal:         IP Address. . . . . . . . . . . . : fec0::5054:ff:fe12:3456
 terminal:         Default Gateway . . . . . . . . . : 10.0.2.2
+terminal:                                             fe80::2%2
 terminal:         DNS Servers . . . . . . . . . . . : 10.0.2.3
 terminal: user@tsos:/tmp/two$ audio
 terminal: $ audio

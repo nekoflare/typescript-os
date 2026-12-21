@@ -5,7 +5,8 @@
 // identifiers ($1, $$?="prompt", #, $nick...), aliases, popups, remote
 // events, users, variables and timers.
 import { print } from "jsos:intrinsics";
-import { formatIp } from "@/net/addr";
+import { ANY, formatIp } from "@/net/addr";
+import type { IpAddress } from "@/net/addr";
 import { lookup } from "@/net/dns";
 import { TcpServer, TcpSocket } from "@/net/socket";
 import { NetError } from "@/net/stack";
@@ -168,7 +169,7 @@ export class Irc {
   port = 6667;
   serverName = "";
   network = "";
-  localIp = 0;
+  localIp: IpAddress = 0;
   usermodes = "";
   away = false;
   private sock: TcpSocket | null = null;
@@ -377,9 +378,9 @@ export class Irc {
       C.info,
       0,
     );
-    let ip: number;
+    let addresses: IpAddress[];
     try {
-      ip = (await lookup(host)).addresses[0];
+      addresses = (await lookup(host)).addresses;
     } catch (e) {
       if (!(e instanceof NetError)) throw e;
       this.print(this.status, `*** Unable to resolve server`, C.info);
@@ -389,7 +390,7 @@ export class Irc {
     this.startIdentd();
     let sock: TcpSocket;
     try {
-      sock = await TcpSocket.connect(ip, this.port, { timeout: 30000 });
+      sock = await TcpSocket.connect(addresses, this.port, { timeout: 30000 });
     } catch (e) {
       if (!(e instanceof NetError)) throw e;
       this.stopIdentd();
@@ -534,7 +535,7 @@ export class Irc {
     if (!this.settings.identd || this.identd !== null) return;
     let srv: TcpServer;
     try {
-      srv = new TcpServer(113);
+      srv = new TcpServer(113, ANY);
     } catch {
       return;
     }

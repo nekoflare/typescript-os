@@ -1,11 +1,14 @@
 // The network stack: Ethernet, ARP, IPv4, ICMP and UDP over every NIC
-// (nic.ts) whatever its driver. One stack for all of them: each NIC gets an
-// interface here (its address, prefix, gateway and DNS servers, which DHCP
-// fills in, dhcp.ts, and its ARP cache), and packets go out of the one
-// whose subnet has the destination, else the first with a gateway.
+// (nic.ts) whatever its driver; IPv6 is ip6.ts's, and what's here for
+// addresses of either kind asks it for its. One stack for all of them: each
+// NIC gets an interface (iface.ts: its IPv4 address, prefix, gateway and DNS
+// servers, which DHCP fills in, dhcp.ts, its ARP cache, and what IPv6 knows
+// of its link), and packets go out of the one whose subnet has the
+// destination, else the first with a gateway.
 //
 // What it does:
-// - Ethernet: frames for our MAC or broadcast; IPv4 and ARP.
+// - Ethernet: frames for our MAC, broadcast, or multicast (IPv6's); IPv4,
+//   IPv6 and ARP.
 // - ARP: answers requests for our address, learns from what it sees of its
 //   own subnet (so many entries), and resolves next hops (3 requests, a
 //   second apart), queuing nothing: sends wait on the resolution.
@@ -15,7 +18,8 @@
 //   loopback, our own), no fragments (dropped) and no options sent.
 // - ICMP: answers echo requests; echo replies, unreachables and time
 //   exceeded go to ping().
-// - UDP: ports bound with udpBind; checksums checked when there are.
+// - UDP: ports bound with udpBind, for both IPs; checksums checked when
+//   there are.
 // - Other protocols (TCP: tcp.ts) register with ipProtocol and get their
 //   packets and the ICMP errors about the packets they sent.
 //
@@ -25,25 +29,57 @@ import { sleep } from "@/hw/wait";
 import {
   BROADCAST,
   formatIp,
+  isIp6,
   isLoopback,
   isMulticast,
+  parseIp,
   sameSubnet,
   subnetBroadcast,
+  withZone,
+  withoutZone,
 } from "./addr";
+import type { IpAddress } from "./addr";
+import { echo, echoFailed, echoReplied } from "./echo";
+import type { PingResult } from "./echo";
+import {
+  Iface,
+  NetError,
+  Rate,
+  configured,
+  ifaceWatchers,
+  ifaces,
+  netLog,
+  offloadOf,
+  sendFrame,
+  transports,
+} from "./iface";
+import type { ArpEntry, IpHeader, IpProtocol, IpSendOptions } from "./iface";
+import {
+  announce6,
+  input6,
+  route6,
+  send6,
+  sendEcho6,
+  source6,
+  start6,
+  stop6,
+} from "./ip6";
 import { formatMac, onNic } from "./nic";
-import type { Nic, Offload } from "./nic";
 import {
   ARP_REPLY,
   ARP_REQUEST,
   ETH_ARP,
   ETH_HEADER,
   ETH_IPV4,
+  ETH_IPV6,
+  ICMP6_ECHO_REQUEST,
   ICMP_ECHO_REPLY,
   ICMP_ECHO_REQUEST,
   ICMP_TIME_EXCEEDED,
   ICMP_UNREACHABLE,
   IP_HEADER,
   IP_ICMP,
+  IP_ICMP6,
   IP_MF,
   IP_OFFSET,
   IP_UDP,
@@ -59,6 +95,19 @@ import {
   pseudoSum,
   udp,
 } from "./packets";
+import { orderDestinations } from "./select";
+
+export {
+  Iface,
+  NetError,
+  Rate,
+  allIfaces,
+  flushNetLog,
+  netLog,
+  watchIfaces,
+} from "./iface";
+export type { IpHeader, IpSendOptions, NetStats } from "./iface";
+export type { PingResult } from "./echo";
 
 const BROADCAST_MAC = new Uint8Array([255, 255, 255, 255, 255, 255]);
 const ZERO_MAC = new Uint8Array(6);
@@ -71,126 +120,7 @@ const ARP_ENTRIES = 512;
 /** Where DHCP's replies come to. */
 const DHCP_CLIENT = 68;
 
-/** A cached MAC, or one being asked for: `pending` settles with it, `wake` ends the wait for the reply early. */
-type ArpEntry = {
-  mac: Uint8Array | null;
-  at: number;
-  pending: Promise<Uint8Array> | null;
-  wake: (() => void) | null;
-};
-
-export type NetStats = {
-  ipIn: number;
-  ipOut: number;
-  ipDropped: number;
-  icmpIn: number;
-  icmpOut: number;
-  udpIn: number;
-  udpOut: number;
-  udpNoPort: number;
-};
-
-/** A NIC as the stack sees it. */
-export class Iface {
-  /** Our address (0: none yet), its prefix length, the default gateway (0: none), DNS servers. */
-  ip = 0;
-  prefix = 0;
-  gateway = 0;
-  dns: number[] = [];
-  /** How it got its address, for ifconfig: "DHCP from 10.0.2.2, lease 86400 s", "DHCP: discovering". */
-  how = "";
-  readonly arp = new Map<number, ArpEntry>();
-  readonly stats: NetStats = {
-    ipIn: 0,
-    ipOut: 0,
-    ipDropped: 0,
-    icmpIn: 0,
-    icmpOut: 0,
-    udpIn: 0,
-    udpOut: 0,
-    udpNoPort: 0,
-  };
-  constructor(readonly nic: Nic) {}
-  get name(): string {
-    return this.nic.name;
-  }
-}
-
-const ifaces: Iface[] = [];
-type IfaceWatcher = {
-  added?: (i: Iface) => void;
-  removed?: (i: Iface) => void;
-  link?: (i: Iface, up: boolean) => void;
-  configured?: (i: Iface) => void;
-};
-const ifaceWatchers: IfaceWatcher[] = [];
-
-export function allIfaces(): readonly Iface[] {
-  return ifaces;
-}
-
-/** Told about every interface (those there are first), its link going up and down, its address changing, and its going away. */
-export function watchIfaces(w: IfaceWatcher): void {
-  ifaceWatchers.push(w);
-  for (const i of ifaces) {
-    w.added?.(i);
-    if (i.nic.link) w.link?.(i, true);
-  }
-}
-
-/** So many of something per second. */
-export class Rate {
-  private n = 0;
-  private from = 0;
-  constructor(private readonly perSecond: number) {}
-  /** Whether there may be one more now. */
-  allow(): boolean {
-    const now = timeNow();
-    if (now - this.from >= 1000) {
-      this.from = now;
-      this.n = 0;
-    }
-    return ++this.n <= this.perSecond;
-  }
-}
-
-// ---------------------------------------------------------------- log
-
-// Until the boot has settled, lines are kept per interface and printed in
-// order of interface (flushNetLog): drivers start concurrently, and the
-// boot log is compared line by line.
-let held: { name: string; text: string }[] | null = [];
-
-/** Prints "net eth0: ..." (held back while the boot settles). */
-export function netLog(name: string, text: string): void {
-  if (held !== null) held.push({ name, text });
-  else print(`${name}: ${text}`);
-}
-
-/** Prints what was held back, an interface at a time, and from now on prints as it comes. */
-export function flushNetLog(): void {
-  if (held === null) return;
-  const lines = held;
-  held = null;
-  const names = [...new Set(lines.map((l) => l.name))].sort();
-  for (const n of names)
-    for (const l of lines) if (l.name === n) print(`${l.name}: ${l.text}`);
-}
-
 // ---------------------------------------------------------------- Ethernet
-
-function sendFrame(
-  i: Iface,
-  dst: Uint8Array,
-  type: number,
-  payload: Uint8Array,
-  offload?: Offload,
-): boolean {
-  return i.nic.send(
-    concat(ethernet.toBuffer({ dst, src: i.nic.mac, type }), payload),
-    offload,
-  );
-}
 
 function sameMac(a: Uint8Array, b: Uint8Array): boolean {
   for (let k = 0; k < 6; k++) if (a[k] !== b[k]) return false;
@@ -204,11 +134,16 @@ function input(i: Iface, frame: Uint8Array, verified: boolean): void {
   if (frame.length < ETH_HEADER) return;
   const eth = ethernet.fromBuffer(frame);
   const broadcast = sameMac(eth.dst, BROADCAST_MAC);
-  if (!broadcast && !sameMac(eth.dst, i.nic.mac)) return;
+  // (Which groups are ours, IPv6 knows; that's all that multicast is for.)
+  const group = eth.type === ETH_IPV6 && (eth.dst[0] & 1) !== 0;
+  if (!broadcast && !group && !sameMac(eth.dst, i.nic.mac)) return;
+  // What we sent ourselves, come back.
+  if (group && sameMac(eth.src, i.nic.mac)) return;
   const payload = frame.subarray(ETH_HEADER);
   try {
     if (eth.type === ETH_ARP) arpInput(i, payload);
     else if (eth.type === ETH_IPV4) ipInput(i, payload, broadcast, verified);
+    else if (eth.type === ETH_IPV6) input6(i, payload, verified);
   } catch (e) {
     // A malformed packet is dropped, not a crash.
     i.stats.ipDropped++;
@@ -313,17 +248,6 @@ export function resolveMac(i: Iface, ip: number): Promise<Uint8Array> {
 
 // ---------------------------------------------------------------- IPv4
 
-/** A failure to send or a reply that says so: what happened and who said it. */
-export class NetError extends Error {
-  constructor(
-    message: string,
-    /** Who said so (our address when it was us: no ARP reply, no route). */
-    readonly from = 0,
-  ) {
-    super(message);
-  }
-}
-
 // Packets' identification: nothing that tells one receiver what others get.
 const ids = new Uint16Array(256);
 let idsUsed = ids.length;
@@ -346,35 +270,49 @@ export function route(dst: number): Iface | null {
 }
 
 /**
- * `checksumAt`: where the payload's TCP or UDP checksum field is, holding
- * the pseudo-header's sum (pseudoSum): the rest is worked out as the frame
- * goes, by the card if it can. `tso`: the payload is a TCP segment for the
- * card to cut into ones of `mss` bytes of data after `headerLength` bytes
- * of TCP header (only for cards that do TSO; it may be over the MTU).
+ * How packets go to `dst`, of either kind: the interface, our address they
+ * come from, and `dst` with its zone, if it needs one. Null: no route.
  */
-export type IpSendOptions = {
-  iface?: Iface;
-  src?: number;
-  ttl?: number;
-  checksumAt?: number;
-  tso?: { mss: number; headerLength: number };
-};
+export function wayTo(
+  dst: IpAddress,
+): { iface: Iface; src: IpAddress; dst: IpAddress } | null {
+  if (!isIp6(dst)) {
+    const iface = route(dst);
+    return iface === null ? null : { iface, src: iface.ip, dst };
+  }
+  const iface = route6(dst)?.iface;
+  if (iface === undefined) return null;
+  const to = withZone(dst, iface.index);
+  const src = source6(iface, to);
+  return src === null ? null : { iface, src, dst: to };
+}
+
+/** A name's addresses in the order they're best tried in (RFC 6724). */
+export const bySuitability = (list: readonly IpAddress[]): IpAddress[] =>
+  orderDestinations(list.map((dst) => ({ dst, src: wayTo(dst)?.src ?? null })));
+
+/** Whether what's beyond the link can be reached by IPv6: whether names' IPv6 addresses are any use. */
+export const hasIp6 = (): boolean => wayTo(SOMEWHERE) !== null;
+const SOMEWHERE = parseIp("2000::")!;
 
 /**
- * Sends an IPv4 packet with `payload` to `dst`, through `opts.iface` (or
+ * Sends a packet with `payload` to `dst`, through `opts.iface` (or
  * the route) to `dst` itself if it's on the link, else to the gateway.
  * Rejects with a NetError if there's no route or the next hop doesn't
- * answer ARP.
+ * say its MAC.
  */
 export async function ipSend(
-  dst: number,
+  dst: IpAddress,
   protocol: number,
   payload: Uint8Array,
   opts: IpSendOptions = {},
 ): Promise<void> {
+  if (isIp6(dst)) return send6(dst, protocol, payload, opts);
   const i = opts.iface ?? route(dst);
   if (i === undefined || i === null)
     throw new NetError("Network is unreachable");
+  const src = opts.src ?? i.ip;
+  if (isIp6(src)) throw new NetError("Cannot assign requested address");
   const onLink =
     dst === BROADCAST || (i.ip !== 0 && sameSubnet(i.ip, dst, i.prefix));
   if (!onLink && i.gateway === 0)
@@ -392,27 +330,18 @@ export async function ipSend(
     ttl: opts.ttl ?? 64,
     protocol,
     checksum: 0,
-    src: opts.src ?? i.ip,
+    src,
     dst,
   };
   header.checksum = checksum(ipv4.toBuffer(header));
   i.stats.ipOut++;
-  const offload =
-    opts.checksumAt === undefined
-      ? undefined
-      : {
-          csumStart: ETH_HEADER + IP_HEADER,
-          csumOffset: opts.checksumAt,
-          udp: protocol === IP_UDP,
-          tso:
-            opts.tso === undefined
-              ? undefined
-              : {
-                  mss: opts.tso.mss,
-                  headerLength: ETH_HEADER + IP_HEADER + opts.tso.headerLength,
-                },
-        };
-  sendFrame(i, mac, ETH_IPV4, concat(ipv4.toBuffer(header), payload), offload);
+  sendFrame(
+    i,
+    mac,
+    ETH_IPV4,
+    concat(ipv4.toBuffer(header), payload),
+    offloadOf(opts, IP_HEADER, protocol === IP_UDP, false),
+  );
 }
 
 /** Whether nobody can have sent a packet from `src`. */
@@ -464,50 +393,17 @@ function ipInput(
   )
     return void i.stats.ipDropped++;
   if (h.protocol === IP_ICMP) icmpInput(i, h, payload);
-  else if (h.protocol === IP_UDP) udpInput(i, h, payload, verified);
-  else protocols.get(h.protocol)?.input(i, h, payload, verified);
+  else transports.get(h.protocol)?.input(i, h, payload, verified);
 }
 
-export type IpHeader = ReturnType<typeof ipv4.fromBuffer>;
-
-/** A transport protocol above IP: its packets, and ICMP errors about the ones it sent (the original header and the first bytes of its payload). */
-export type IpProtocol = {
-  /** `verified`: the card checked its checksum. */
-  input: (
-    i: Iface,
-    h: IpHeader,
-    payload: Uint8Array,
-    verified: boolean,
-  ) => void;
-  error?: (
-    orig: IpHeader,
-    head: Uint8Array,
-    message: string,
-    from: number,
-  ) => void;
-};
-const protocols = new Map<number, IpProtocol>();
-
-/** Takes the packets of IP protocol `protocol` (6: TCP). */
+/** Takes the packets of IP protocol `protocol` (6: TCP), IPv4's and IPv6's. */
 export function ipProtocol(protocol: number, p: IpProtocol): void {
-  if (protocol === IP_ICMP || protocol === IP_UDP || protocols.has(protocol))
+  if (protocol === IP_ICMP || protocol === IP_ICMP6 || transports.has(protocol))
     throw new Error(`IP protocol ${protocol} is taken`);
-  protocols.set(protocol, p);
+  transports.set(protocol, p);
 }
 
 // ---------------------------------------------------------------- ICMP
-
-type PingWaiter = {
-  dst: number;
-  resolve: (r: PingResult) => void;
-  sent: number;
-};
-const pings = new Map<number, PingWaiter>();
-
-export type PingResult =
-  | { kind: "reply"; from: number; ttl: number; bytes: number; ms: number }
-  | { kind: "error"; from: number; message: string }
-  | { kind: "timeout" };
 
 const UNREACHABLE = [
   "Destination Net Unreachable",
@@ -518,7 +414,11 @@ const UNREACHABLE = [
   "Source Route Failed",
 ];
 
-function icmpInput(i: Iface, h: IpHeader, payload: Uint8Array): void {
+function icmpInput(
+  i: Iface,
+  h: IpHeader & { src: number; dst: number },
+  payload: Uint8Array,
+): void {
   if (payload.length < 8 || checksum(payload) !== 0)
     return void i.stats.ipDropped++;
   i.stats.icmpIn++;
@@ -544,18 +444,7 @@ function icmpInput(i: Iface, h: IpHeader, payload: Uint8Array): void {
   }
   if (m.type === ICMP_ECHO_REPLY) {
     const rep = decodeWhole(icmpEcho, payload);
-    const key = (rep.id << 16) | rep.seq;
-    const w = pings.get(key);
-    if (w === undefined || (w.dst !== h.src && !isBroadcast(i, w.dst))) return;
-    pings.delete(key);
-    w.resolve({
-      kind: "reply",
-      from: h.src,
-      ttl: h.ttl,
-      bytes: payload.length,
-      ms: timeNow() - w.sent,
-    });
-    return;
+    return echoReplied(rep.id, rep.seq, h.src, h.ttl, payload.length);
   }
   if (m.type === ICMP_UNREACHABLE || m.type === ICMP_TIME_EXCEEDED) {
     // The original packet's header and first 8 bytes follow: an echo request of ours?
@@ -569,33 +458,26 @@ function icmpInput(i: Iface, h: IpHeader, payload: Uint8Array): void {
         : (UNREACHABLE[m.code] ?? `Destination Unreachable (code ${m.code})`);
     if (oh.protocol !== IP_ICMP) {
       const ihl = (oh.versionIhl & 15) * 4;
-      if (oh.protocol === IP_UDP)
-        udpError(oh, orig.subarray(ihl), message, h.src);
-      else
-        protocols
-          .get(oh.protocol)
-          ?.error?.(oh, orig.subarray(ihl), message, h.src);
+      transports
+        .get(oh.protocol)
+        ?.error?.(oh, orig.subarray(ihl), message, h.src);
       return;
     }
     const oe = decodeWhole(
       icmpEcho,
       orig.subarray((oh.versionIhl & 15) * 4, (oh.versionIhl & 15) * 4 + 8),
     );
-    const key = (oe.id << 16) | oe.seq;
-    const w = pings.get(key);
-    if (w === undefined || w.dst !== oh.dst) return;
-    pings.delete(key);
-    w.resolve({ kind: "error", from: h.src, message });
+    echoFailed(oe.id, oe.seq, oh.dst, h.src, message);
   }
 }
 
 /**
- * Sends an ICMP echo request to `dst` with `size` bytes of data and waits
+ * Sends an ICMP (or ICMPv6) echo request to `dst` with `size` bytes of data and waits
  * up to `timeout` ms for the reply. Never rejects: a failure to send (no
  * route, no ARP reply) is an "error" result.
  */
 export async function ping(
-  dst: number,
+  dst: IpAddress,
   id: number,
   seq: number,
   size = 56,
@@ -604,39 +486,32 @@ export async function ping(
   const data = new Uint8Array(size);
   for (let k = 0; k < size; k++) data[k] = (k + 0x10) & 0xff;
   const msg = {
-    type: ICMP_ECHO_REQUEST,
+    type: isIp6(dst) ? ICMP6_ECHO_REQUEST : ICMP_ECHO_REQUEST,
     code: 0,
     checksum: 0,
     id: id & 0xffff,
     seq: seq & 0xffff,
     data,
   };
-  msg.checksum = checksum(icmpEcho.toBuffer(msg));
-  const key = ((id & 0xffff) << 16) | (seq & 0xffff);
-  let resolve!: (r: PingResult) => void;
-  const result = new Promise<PingResult>((res) => (resolve = res));
-  const sent = timeNow();
-  pings.set(key, { dst, resolve, sent });
+  const way = wayTo(dst);
+  const to = way?.dst ?? dst;
+  const anyone = isIp6(to)
+    ? isMulticast(to)
+    : way !== null && isBroadcast(way.iface, to);
   try {
-    await ipSend(dst, IP_ICMP, icmpEcho.toBuffer(msg));
-    const i = route(dst);
-    if (i !== null) i.stats.icmpOut++;
+    return await echo(to, anyone, id, seq, timeout, async () => {
+      if (isIp6(to)) return sendEcho6(to, icmpEcho.toBuffer(msg));
+      msg.checksum = checksum(icmpEcho.toBuffer(msg));
+      await ipSend(to, IP_ICMP, icmpEcho.toBuffer(msg));
+      if (way !== null) way.iface.stats.icmpOut++;
+    });
   } catch (e) {
-    pings.delete(key);
     return {
       kind: "error",
       from: e instanceof NetError ? e.from : 0,
       message: e instanceof Error ? e.message : String(e),
     };
   }
-  const left = Math.max(0, timeout - (timeNow() - sent));
-  void sleep(left).then(() => {
-    if (pings.get(key)?.resolve === resolve) {
-      pings.delete(key);
-      resolve({ kind: "timeout" });
-    }
-  });
-  return result;
 }
 
 // ---------------------------------------------------------------- UDP
@@ -644,16 +519,16 @@ export async function ping(
 /** Where a datagram came from, and the interface it came in on. */
 export type UdpSource = {
   iface: Iface;
-  src: number;
+  src: IpAddress;
   srcPort: number;
-  dst: number;
+  dst: IpAddress;
 };
 /** An ICMP error about a datagram sent from a port: to whom it went and what was said. */
 export type UdpError = {
-  dst: number;
+  dst: IpAddress;
   dstPort: number;
   message: string;
-  from: number;
+  from: IpAddress;
 };
 type UdpPort = {
   handler: (data: Uint8Array, from: UdpSource) => void;
@@ -661,7 +536,7 @@ type UdpPort = {
 };
 const ports = new Map<number, UdpPort>();
 
-/** Takes datagrams to `port` (from any interface), and the ICMP errors about those it sent. Throws if it's taken. */
+/** Takes datagrams to `port` (from any interface, by either IP), and the ICMP errors about those it sent. Throws if it's taken. */
 export function udpBind(
   port: number,
   handler: (data: Uint8Array, from: UdpSource) => void,
@@ -675,14 +550,20 @@ export function udpBound(port: number): boolean {
   return ports.has(port);
 }
 
+/** The ports in a datagram's header (its data may have been cut off). */
+const udpHeader = (b: Uint8Array): { srcPort: number; dstPort: number } => ({
+  srcPort: (b[0] << 8) | b[1],
+  dstPort: (b[2] << 8) | b[3],
+});
+
 function udpError(
   oh: IpHeader,
   head: Uint8Array,
   message: string,
-  from: number,
+  from: IpAddress,
 ): void {
   if (head.length < 8) return;
-  const d = udp.fromBuffer(head.subarray(0, 8));
+  const d = udpHeader(head);
   ports
     .get(d.srcPort)
     ?.error?.({ dst: oh.dst, dstPort: d.dstPort, message, from });
@@ -694,14 +575,17 @@ export function udpUnbind(port: number): void {
 
 /** Sends a datagram (opts as ipSend's: an interface and source address for one that has none yet). */
 export function udpSend(
-  dst: number,
+  dst: IpAddress,
   srcPort: number,
   dstPort: number,
   data: Uint8Array,
   opts: IpSendOptions = {},
 ): Promise<void> {
-  const i = opts.iface ?? route(dst);
-  const src = opts.src ?? (i !== null ? i.ip : 0);
+  const way = opts.iface === undefined ? wayTo(dst) : null;
+  const i = opts.iface ?? way?.iface;
+  const src = opts.src ?? way?.src ?? (isIp6(dst) ? undefined : (i?.ip ?? 0));
+  if (i === undefined || src === undefined || isIp6(src) !== isIp6(dst))
+    return Promise.reject(new NetError("Network is unreachable"));
   const length = 8 + data.length;
   // The checksum is the card's (or nic.ts's) to finish.
   const d = {
@@ -711,13 +595,18 @@ export function udpSend(
     checksum: pseudoSum(src, dst, IP_UDP, length),
     data,
   };
-  if (i !== null) i.stats.udpOut++;
-  return ipSend(dst, IP_UDP, udp.toBuffer(d), {
+  i.stats.udpOut++;
+  return ipSend(way?.dst ?? dst, IP_UDP, udp.toBuffer(d), {
     ...opts,
+    iface: i,
     src,
     checksumAt: 6,
   });
 }
+
+/** A packet of ours was too big for IPv6's way there: believed of a port that's open, whose next will be refused. */
+const udpTooBig = (_orig: IpHeader, head: Uint8Array): boolean =>
+  ports.has(udpHeader(head).srcPort);
 
 function udpInput(
   i: Iface,
@@ -732,7 +621,8 @@ function udpInput(
   const segment = payload.subarray(0, d.length);
   if (
     !verified &&
-    d.checksum !== 0 &&
+    // (Only over IPv4 may there be none.)
+    (d.checksum !== 0 || isIp6(h.src)) &&
     pseudoChecksum(h.src, h.dst, IP_UDP, segment) !== 0
   )
     return void i.stats.ipDropped++;
@@ -747,9 +637,15 @@ function udpInput(
   });
 }
 
+transports.set(IP_UDP, {
+  input: udpInput,
+  error: udpError,
+  tooBig: udpTooBig,
+});
+
 // ---------------------------------------------------------------- interfaces
 
-/** Gives the interface an address (DHCP's), or takes it away (ip 0). */
+/** Gives the interface an IPv4 address (DHCP's), or takes it away (ip 0). */
 export function configure(
   i: Iface,
   ip: number,
@@ -762,7 +658,7 @@ export function configure(
   i.gateway = gateway;
   i.dns = dns;
   if (ip === 0) i.arp.clear();
-  for (const w of ifaceWatchers) w.configured?.(i);
+  configured(i);
 }
 
 /** Starts the stack: every NIC there is and will be gets an interface. */
@@ -778,12 +674,15 @@ export function startNet(): void {
           up ? `link up${nic.speed ? `, ${nic.speed}` : ""}` : "link down",
         );
         if (!up) i.arp.clear();
+        if (up) start6(i);
+        else stop6(i);
         for (const w of ifaceWatchers) w.link?.(i, up);
       };
       netLog(i.name, `${nic.describe()}, ${formatMac(nic.mac)}`);
       for (const w of ifaceWatchers) w.added?.(i);
       // A gratuitous ARP: our address, asked for by ourselves.
       nic.onAnnounce = () => {
+        announce6(i);
         if (i.ip === 0) return;
         arpSend(i, ARP_REQUEST, ZERO_MAC, i.ip, BROADCAST_MAC);
         netLog(i.name, `announced ${formatIp(i.ip)}`);
@@ -794,6 +693,7 @@ export function startNet(): void {
       const k = ifaces.findIndex((i) => i.nic === nic);
       if (k < 0) return;
       const [i] = ifaces.splice(k, 1);
+      stop6(i);
       netLog(i.name, "removed");
       for (const w of ifaceWatchers) w.removed?.(i);
     },
@@ -809,6 +709,10 @@ export function describeIface(i: Iface): string[] {
     i.ip !== 0
       ? `    inet ${formatIp(i.ip)}/${i.prefix}  broadcast ${formatIp(subnetBroadcast(i.ip, i.prefix))}${i.gateway ? `  gateway ${formatIp(i.gateway)}` : ""}`
       : "    inet (none)",
+    ...i.ip6.map((a) => `    inet6 ${formatIp(withoutZone(a.ip))}/${a.prefix}`),
+    ...[...i.link6.routers.keys()].map(
+      (r) => `    inet6 gateway ${formatIp(withoutZone(r))}`,
+    ),
     ...(i.dns.length ? [`    dns ${i.dns.map(formatIp).join(" ")}`] : []),
     ...(i.how ? [`    ${i.how}`] : []),
     `    RX packets ${s.rxPackets}  bytes ${s.rxBytes}  dropped ${s.rxDropped}`,
