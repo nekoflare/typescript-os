@@ -131,7 +131,10 @@ final training and V.42, about 12 seconds for V.90, at a rate the call's
 telephone line allows (`modem.py`: its noise, and whether it has the
 digital path V.90 needs; 44000 to 52000 is usual, V.34's 28800 to 33600
 where it hasn't). Each way goes no faster than that, with a modem's delay;
-`show modem` and `show modem summary` tell. Then the caller logs in.
+`show modem` and `show modem summary` tell. Then the caller logs in. An
+account with `full-speed` (`username NAME full-speed`) is let off that once
+it has: its calls go at 100 Mbit/s each way, or its own `bandwidth`, with
+no modem's delay. Its quota still holds.
 
 The access server's own users dial in, with its limits: Dialer0's
 bandwidth (each call's, each way), calls in all and per user, and each

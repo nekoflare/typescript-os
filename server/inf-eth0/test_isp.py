@@ -580,6 +580,22 @@ class IspTest(unittest.IsolatedAsyncioTestCase):
         self.isp.net.behaviour("as1").config.users["neko"].bandwidth = 16
         self.assertEqual((c.tx.rate(), c.rx.rate()), (16000, 16000))
 
+    async def test_full_speed(self):
+        call = await self.online("neko")
+        c, other = call.caller, (await self.online("open")).caller
+        self.assertIn("full-speed", await self.as1("conf t", "username neko full-speed", "end", "show running-config"))
+        self.assertEqual((c.tx.rate(), c.rx.rate(), c.tx.latency), (100_000_000, 100_000_000, 0))
+        tr = other.modem.training
+        self.assertEqual((other.tx.rate(), other.rx.rate()), (tr.rx, tr.tx))
+        self.assertIn("full speed", "\n".join(self.isp.net.behaviour("as1").describe(c)))
+        # A bandwidth of its own still holds it.
+        await self.as1("conf t", "username neko bandwidth 2000", "end")
+        self.assertEqual((c.tx.rate(), c.rx.rate()), (2_000_000, 2_000_000))
+        await self.as1("conf t", "no username neko full-speed bandwidth", "end")
+        tr = c.modem.training
+        self.assertEqual((c.tx.rate(), c.rx.rate(), c.tx.latency), (tr.rx, tr.tx, self.isp.latency))
+        self.assertNotIn("full-speed", await self.as1("show running-config"))
+
     async def test_lines_must_answer(self):
         b = self.isp.net.behaviour("as1")
         for n in b.config.lines:

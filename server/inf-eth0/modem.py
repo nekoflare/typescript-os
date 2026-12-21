@@ -30,6 +30,10 @@ LATENCY = 0.06
 # What may wait to go on a connection, each way (bytes): IOS's hold queue,
 # the modem's buffer.
 QUEUE_BYTES = 16 * 1024
+# An account that's let off its modem's rate (`username NAME full-speed`):
+# bits a second each way, and what may wait then.
+FULL_SPEED = 100_000_000
+FULL_QUEUE = 1 << 20
 # What a frame costs beyond its IP packet on the line (PPP's and LAPM's
 # headers, flags and checks), for the Ethernet header it comes with.
 OVERHEAD = 10 - 14

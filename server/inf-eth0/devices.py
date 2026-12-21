@@ -96,6 +96,8 @@ class Account:
         self.sessions = None
         self.address = None
         self.inbound6 = False
+        # Calls go as fast as they can, whatever their modems trained at.
+        self.full_speed = False
         # The VLAN their calls are bridged onto (an access server's 802.1Q
         # subinterface of it), or None: routed, on Dialer0.
         self.vlan = None
@@ -111,6 +113,8 @@ class Account:
             w.append("privilege %d" % self.priv)
         if self.bandwidth:
             w.append("bandwidth %d" % self.bandwidth)
+        if self.full_speed:
+            w.append("full-speed")
         if self.quota:
             w.append("quota %d %s" % (self.quota, self.period))
         if self.sessions:
@@ -826,10 +830,10 @@ def number(toks, i, lo, hi):
 
 USERNAME_HELP = "[privilege 0-15] secret [0|8] SECRET"
 DIALIN_HELP = (
-    "[privilege 0-15] [bandwidth KBPS] [quota MB daily|weekly|monthly] "
+    "[privilege 0-15] [bandwidth KBPS] [full-speed] [quota MB daily|weekly|monthly] "
     "[max-sessions 1-16] [ip address A.B.C.D] [ipv6 inbound] [vlan 1-4094] secret [0|8] SECRET"
 )
-LIMITS = "bandwidth | quota | max-sessions | ip address | ipv6 inbound | vlan"
+LIMITS = "bandwidth | full-speed | quota | max-sessions | ip address | ipv6 inbound | vlan"
 
 
 def pool_address(cfg, name, tok, out):
@@ -884,6 +888,9 @@ async def c_username(sh, name, rest):
                 return
             a.bandwidth = n
             i += 2
+        elif dialin and "full-speed".startswith(word):
+            a.full_speed = True
+            i += 1
         elif dialin and "quota".startswith(word):
             n = number(toks, i + 1, 1, 10_000_000)
             if n is None:
@@ -984,6 +991,9 @@ async def c_no_username_limit(sh, name, what):
             i += 1
         elif "bandwidth".startswith(t):
             a.bandwidth = None
+            i += 1
+        elif "full-speed".startswith(t):
+            a.full_speed = False
             i += 1
         elif "quota".startswith(t):
             a.quota = None
@@ -1839,7 +1849,7 @@ async def c_show_quota(sh):
         return
     sh.out("%-16s %-12s %-16s %-10s %-5s %s" % ("User", "Bandwidth", "Quota", "Used", "Calls", "Resets (UTC)"))
     for name, a in sorted(cfg.users.items()):
-        bw = "%d Kb/s" % a.bandwidth if a.bandwidth else "(%d)" % cfg.bandwidth
+        bw = "full speed" if a.full_speed and not a.bandwidth else "%d Kb/s" % a.bandwidth if a.bandwidth else "(%d)" % cfg.bandwidth
         calls = "%d" % a.sessions if a.sessions else "(%d)" % cfg.per_user
         if a.quota and d is not None:
             e = d.usage.entry(name, a.period)

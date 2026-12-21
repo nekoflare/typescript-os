@@ -756,6 +756,7 @@ look at <TT>show ipv6 route</TT> on as1 and r1, and in the server's log for
 <TR BGCOLOR="#E0E0E0"><TD>Hang someone up</TD><TD><TT>clear line N</TT> or <TT>clear caller user NAME</TT></TD></TR>
 <TR><TD>Give someone an address of their own</TD><TD><TT>username NAME ip address 10.64.0.5</TT></TD></TR>
 <TR BGCOLOR="#E0E0E0"><TD>Forward the server's port 8080 to them (r1)</TD><TD><TT>ip nat inside source static tcp 10.64.0.5 80 interface FastEthernet0/1 8080</TT></TD></TR>
+<TR><TD>Let someone's calls go as fast as they can, whatever the modem trained at</TD><TD><TT>username NAME full-speed</TT></TD></TR>
 <TR><TD>Let IPv6 in to someone</TD><TD><TT>username NAME ipv6 inbound</TT></TD></TR>
 <TR BGCOLOR="#E0E0E0"><TD>Put someone's calls on VLAN 10 (as1)</TD><TD><TT>username NAME vlan 10</TT></TD></TR>
 <TR><TD>See what's translated (r1)</TD><TD><TT>show nat64 translations</TT></TD></TR>

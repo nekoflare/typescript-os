@@ -521,7 +521,7 @@ class Server:
                 return
             log.info("%s: %s connected as %s, %s %d/%d", peer, call.user, caller.ip, tr.modulation, tr.rx, tr.tx)
             ws_send(writer, 1, json.dumps(
-                {"ok": True, "mac": caller.mac.hex(":"), "banner": caller.server.config.motd, "speed": tr.rx}
+                {"ok": True, "mac": caller.mac.hex(":"), "banner": caller.server.config.motd, "speed": caller.rates()[0]}
             ).encode())
             self.host.proxy6()
             while True:

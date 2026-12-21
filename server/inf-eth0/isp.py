@@ -640,12 +640,31 @@ class Caller:
         self.flows = ip6.Flows()
         self.in_packets = self.in_bytes = self.out_packets = self.out_bytes = self.drops = 0
         self.connected = True
-        isp, tr = server.isp, m.training
-        # Each way no faster than it trained at, nor its bandwidth.
-        self.rx = modemmod.Pipe(isp.loop, lambda: min(tr.tx, server.rate_of(user) * 8),
+        isp = server.isp
+        self.rx = modemmod.Pipe(isp.loop, lambda: self.rates()[1],
                                 lambda f: server.from_caller(self, f), isp.latency, paced=isp.paced)
-        self.tx = modemmod.Pipe(isp.loop, lambda: min(tr.rx, server.rate_of(user) * 8),
+        self.tx = modemmod.Pipe(isp.loop, lambda: self.rates()[0],
                                 lambda f: server.to_caller(self, f), isp.latency, paced=isp.paced)
+        self.tune()
+
+    def rates(self) -> tuple:
+        """Bits a second (to the caller, from them): no more than the modems
+        trained at, nor its bandwidth; an account at full speed has no
+        modem to wait for, and only a bandwidth of its own holds it."""
+        a = self.server.config.users.get(self.user)
+        if a is not None and a.full_speed:
+            n = min(modemmod.FULL_SPEED, a.bandwidth * 1000 if a.bandwidth else modemmod.FULL_SPEED)
+            return n, n
+        n, tr = self.server.rate_of(self.user) * 8, self.modem.training
+        return min(tr.rx, n), min(tr.tx, n)
+
+    def tune(self) -> None:
+        """The delay and the room there is on the line, as its account is now."""
+        a = self.server.config.users.get(self.user)
+        full = a is not None and a.full_speed
+        for p in (self.rx, self.tx):
+            p.latency = 0 if full else self.server.isp.latency
+            p.queue = modemmod.FULL_QUEUE if full else modemmod.QUEUE_BYTES
 
     def from_call(self, frame: bytes) -> None:
         """A frame the caller sent."""
@@ -887,8 +906,9 @@ class AccessServer(Routed):
             "  Active time %s, idle %s" % (hms(now - c.since), hms(now - c.last)),
             "  IP address %s, MAC address %s%s" % (c.ip, dotted_mac(c.mac), ", bridged onto VLAN %d" % c.vlan if c.vlan else ""),
         ] + (["  IPv6 address %s" % ipaddress.IPv6Address(own6)] if own6 is not None else []) + [
-            "  Bandwidth %d Kbit/s each way (the modem's: %s), quota %s" % (
-                self.rate_of(c.user) // 125, "%.1f/%.1f" % (c.modem.training.rx / 1000, c.modem.training.tx / 1000), quota),
+            "  Bandwidth %d Kbit/s each way%s (the modem's: %s), quota %s" % (
+                c.rates()[0] // 1000 if a is not None and a.full_speed else self.rate_of(c.user) // 125,
+                ", full speed" if a is not None and a.full_speed else "", "%.1f/%.1f" % (c.modem.training.rx / 1000, c.modem.training.tx / 1000), quota),
             "  %d packets input, %d bytes; %d packets output, %d bytes; %d dropped" % (
                 c.in_packets, c.in_bytes, c.out_packets, c.out_bytes, c.drops),
         ]
@@ -900,6 +920,8 @@ class AccessServer(Routed):
             for c in self.callers():
                 if c.user == user and removed:
                     self.hang_up(c, REMOVED)
+                elif c.user == user:
+                    c.tune()
             if not removed:
                 self.enforce(user)
             return
