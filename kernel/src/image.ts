@@ -33,6 +33,11 @@ export const ART_FILES = [
   "ie/back.png",
   "ie/picture.png",
   "ie/broken.png",
+  // GPUs' badges, for GPUInfo (Wikimedia Commons: Intel_Iris_Xe_Graphics_(logo).svg,
+  // Intel_Arc_Badge_logo.png, made smaller, and Intel_Arc_Series_2_Badge_logo.png)
+  "gpu/intel-iris-xe.svg",
+  "gpu/intel-arc.png",
+  "gpu/intel-arc-2.png",
 ] as const;
 
 const ALL_FILES: readonly string[] = [...IMAGE_FILES, ...ART_FILES];

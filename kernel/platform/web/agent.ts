@@ -26,6 +26,7 @@ import {
   whenGiven,
 } from "./intrinsics";
 import { openDisk } from "./disk";
+import { createHal } from "./webgpu";
 import { Agents, BELL } from "./shared";
 import type { Give, Init, ToPage } from "./shared";
 import entries from "virtual:jsos-entries";
@@ -136,6 +137,8 @@ for (const name of ["self", "onmessage"])
   });
 scope.Promise = JsPromise;
 scope.queueMicrotask = queueMicrotask;
+/** What @/gfx reaches the GPU by (src/gfx/device.ts), in every agent. */
+scope.graphicsHal = createHal(globalThis.navigator?.gpu);
 
 const MESSAGE_ERROR = 1;
 

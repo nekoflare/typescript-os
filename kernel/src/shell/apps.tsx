@@ -14,6 +14,8 @@ import { DOOM_H, DOOM_W, Doom } from "./apps/doom";
 import { FileManager } from "./apps/files";
 import { Fonts } from "./apps/fonts";
 import { ImageViewer } from "./apps/imageview";
+import { GPUINFO_H, GPUINFO_W, GpuInfo } from "./apps/gpuinfo";
+import { graphicsCards } from "./apps/gpuinfo/cards";
 import { Installer } from "./apps/installer";
 import { InternetExplorer } from "./apps/internet-explorer";
 import { Message } from "./apps/message";
@@ -64,6 +66,8 @@ export type App = {
    * desktop (the WM's `popup`).
    */
   agent?: boolean;
+  /** For an app in an agent of its own: what only the desktop's agent knows and it needs, asked as it starts: its `arg`, opened without one. */
+  told?: () => string;
   /** Wayland clients' windows (wayland.ts): what's in them is theirs. */
   wayland?: boolean;
   /** Not in the start menu or on the desktop (open it by id: the terminal's `open`). */
@@ -289,6 +293,18 @@ export const APPS: App[] = [
     single: true,
     fixed: true,
     component: VolumeControl,
+  },
+  {
+    id: "gpuinfo",
+    title: "GPUInfo",
+    blurb: "What draws, and how fast",
+    icon: "graphics_card",
+    size: [GPUINFO_W, GPUINFO_H],
+    single: true,
+    fixed: true,
+    agent: true,
+    told: () => JSON.stringify(graphicsCards()),
+    component: GpuInfo,
   },
   {
     id: "packages",

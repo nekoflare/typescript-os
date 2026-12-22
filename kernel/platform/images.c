@@ -1,7 +1,7 @@
 // The pictures the kernel carries (kernel/images/), in .rodata, for the
 // shell to decode in TypeScript (src/image.ts): the ones shown on the
 // desktop, then apps' artwork (images/ie/: Internet Explorer 5.5's own
-// bitmaps). The order is src/image.ts's IMAGE_FILES, then ART_FILES.
+// bitmaps; images/gpu/: GPUs' badges, for GPUInfo). The order is src/image.ts's IMAGE_FILES, then ART_FILES.
 #include <stdint.h>
 #include "../runtime/src/object.h"
 
@@ -11,7 +11,8 @@
   X(ie_go_cold, "ie/go-cold.png") X(ie_go_hot, "ie/go-hot.png") X(ie_brand, "ie/brand.png")               \
   X(ie_page, "ie/page.png") X(ie_zone_internet, "ie/zone-internet.png") X(ie_about_logo, "ie/about-logo.png") \
   X(ie_flag, "ie/flag.png") X(ie_pagerror, "ie/pagerror.png") X(ie_refresh, "ie/refresh.png")            \
-  X(ie_search, "ie/search.png") X(ie_back, "ie/back.png") X(ie_picture, "ie/picture.png") X(ie_broken, "ie/broken.png")
+  X(ie_search, "ie/search.png") X(ie_back, "ie/back.png") X(ie_picture, "ie/picture.png") X(ie_broken, "ie/broken.png") \
+  X(gpu_intel_iris_xe, "gpu/intel-iris-xe.svg") X(gpu_intel_arc, "gpu/intel-arc.png") X(gpu_intel_arc_2, "gpu/intel-arc-2.png")
 
 #define IMAGE_FILE(name, file)                \
   __asm__(".section .rodata.image_" #name ",\"a\"\n" \

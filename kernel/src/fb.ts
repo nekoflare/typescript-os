@@ -953,6 +953,8 @@ export const ICONS = [
   "dialup_tx",
   "dialup_rx",
   "dialup_both",
+  // Windows 98's expansion board (win95-winxp_icons: w98_expansion_board): GPUInfo's
+  "graphics_card",
 ] as const;
 export type IconName = (typeof ICONS)[number];
 

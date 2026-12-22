@@ -507,7 +507,7 @@ export function AgentApp({ id, appId, arg, width, height, active }: Props) {
       type: "init",
       app: appId,
       id,
-      arg,
+      arg: arg ?? app(appId).told?.(),
       width: surface.width,
       height: surface.height,
       pixels: surface.pixels,

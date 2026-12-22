@@ -308,6 +308,18 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 - [ ] `fbPresent` copies without waiting for vblank (tearing is possible); the back buffer is never freed
 - [ ] No pixel test against reference images: `make test` checks serial, and that every commit's incremental repaint matches a full repaint (react-fb's `verify`), not what the screen looks like
 
+## Accelerated graphics (`@/gfx`)
+
+- [ ] Textures are only a video's (I420, BT.601); no text, render targets or shaders of apps' own; one directional light, colors shaded from the vertices; every frame's constants and flat vertices are uploaded anew
+- [ ] A frame the GPU drew is read back to be composited, which costs more than drawing it (2 ms at 320x240 on an Arc B580, and more with size). The page could draw it itself, from an `ImageBitmap`, where nothing covers the window
+- [ ] The HEL draws in the app's agent alone, one triangle at a time (8 ms for 5700 triangles at 320x240, natively); its edges aren't smoothed
+- [ ] The HAL is the web's only: natively there are no drivers for GPUs' engines
+- [ ] GPUInfo: makers' badges only for Intel's Arc and Iris Xe (trademarks, as the icons are Microsoft's artwork); the rest get a card's icon. Not run in the scripted session. On the web nothing tells a GPU's memory, clocks, load or temperature, nor its bus; natively only what PCI says is known (no VRAM size, no VBIOS version)
+- [ ] Ray tracing: capsules (rods and balls) and one floor only, not meshes; hard shadows; the shader (`platform/web/webgpu.ts`) and the HEL's (`gfx/hel-rays.ts`) are kept the same by hand. WebGPU has nothing for GPUs' ray tracing units
+- [ ] Doom still draws by itself
+- [ ] Known bug: in the scripted session (`make test`, 1 GB) apps run out of memory since `@/gfx` and GPUInfo: the fourth Image Viewer doesn't start and About ends ("GC bookkeeping"), so its log isn't the expected one. Not looked into: `GPUInfo`'s and 3D Pipes' meshes are made as their modules load, in every app's agent, and an agent's thread-local block is 14 MB
+- [ ] Small pictures are ready sooner from the HEL than from the GPU (a 480x360 video frame: 0.8 ms against 2.5, but those 0.8 are the CPU's): the Video Player doesn't choose by size
+
 ## react-fb and text
 
 - [ ] Damage rectangles merge when they touch, so two small changes at opposite corners of the screen still repaint separately, but a change next to a large one repaints their bounding box
@@ -423,7 +435,7 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 ## Video Player
 
 - [ ] A/V offset not measured. If the sound runs dry (download behind) the video goes on by the timer and is pulled back when it resumes
-- [ ] bad-apple.webm (480x360 VP8 at 30 fps, 48 kHz stereo Vorbis) not yet tried in the guest since decoding got faster. On the host (2026-11-30, the same as the guest was before) a frame now takes 14.7 ms to decode and 2.2 ms to convert (`yuvToSurface`), against 33 ms and 10 ms before and 4.2 ms and 1 ms under V8. Left in the profile: the loop filter (`filter_mb_edge`, `normal_threshold`: element values are doubles, as an element out of range is undefined, so never integers), `dc_only_add`, the bool decoder. It all still runs on agent 0 with the desktop, one frame per timer callback; the mixer's fills are dispatched from the same event loop, so a slow frame can still starve the sound. To weigh: decode (video, and sound) in a worker; a bigger `AHEAD_MS` while a stream wants it. The 24 MB download and demux arriving in a burst stalled the event loop for 1.26 s once
+- [ ] bad-apple.webm (480x360 VP8 at 30 fps, 48 kHz stereo Vorbis) not yet tried in the guest since decoding got faster. On the host (2026-11-30, the same as the guest was before) a frame now takes 14.7 ms to decode and 2.2 ms to convert (`yuvRow`, now `gfx/hel.ts`'s), against 33 ms and 10 ms before and 4.2 ms and 1 ms under V8. Left in the profile: the loop filter (`filter_mb_edge`, `normal_threshold`: element values are doubles, as an element out of range is undefined, so never integers), `dc_only_add`, the bool decoder. It all still runs on agent 0 with the desktop, one frame per timer callback; the mixer's fills are dispatched from the same event loop, so a slow frame can still starve the sound. To weigh: decode (video, and sound) in a worker; a bigger `AHEAD_MS` while a stream wants it. The 24 MB download and demux arriving in a burst stalled the event loop for 1.26 s once
 - [ ] Floor 0 isn't decoded (no encoder has used it since 2002); Opus isn't decoded (needs SILK and CELT); the last packet's padding isn't trimmed (a few ms more than ffmpeg gives: no DiscardPadding or end granule read); Ogg Vorbis is the Audio Player's (`media/ogg.ts`)
 - [ ] No seeking (no Cues read; the file is read front to back), no progress bar, no volume; every packet is kept in memory for Restart (long videos grow without bound)
 - [ ] VP9 and AV1 aren't decoded; Matroska's ContentEncodings (compressed or encrypted frames) are rejected

@@ -788,7 +788,8 @@ void jsos_fb_panic(const char *title, const char *details) {
   X(keys) X(users) X(user) X(admin) X(no) X(folder) X(folder_open) X(file) X(text_file) \
   X(script_file) X(picture_file) X(video_file) X(sound_file) X(program_file) X(disk) X(home) X(shortcut) \
   X(recycle_empty) X(recycle_full) \
-  X(dialup) X(dialup_conn) X(dialup_new) X(dialup_idle) X(dialup_tx) X(dialup_rx) X(dialup_both)
+  X(dialup) X(dialup_conn) X(dialup_new) X(dialup_idle) X(dialup_tx) X(dialup_rx) X(dialup_both) \
+  X(graphics_card)
 
 #define ICON_FILE(name)                       \
   __asm__(".section .rodata\n"                \

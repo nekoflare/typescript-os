@@ -1,0 +1,83 @@
+// What draws, by Direct3D's names: a Device, of an adapter. There are two
+// kinds. The HAL's (the hardware abstraction layer) are the machine's GPUs,
+// where something reaches them: on the web, WebGPU does
+// (platform/web/webgpu.ts, which the platform gives as `graphicsHal`). The
+// HEL's (the hardware emulation layer, hel.ts) is a software rasterizer, and
+// is always there. Apps that draw with @/gfx run on every system: which
+// device they get is only a matter of speed.
+import type { Surface } from "@/fb";
+import type { DeviceContext } from "./context";
+import { HEL, HelDevice } from "./hel";
+
+/** An adapter: something that draws, or a graphics card that can't be drawn with, and what it says of itself (null: it doesn't say). */
+export type AdapterDesc = {
+  /** Which it is, for CreateDevice. */
+  Id: string;
+  Description: string;
+  /** NULL: nothing here draws with it, for the reason in `Problem`. */
+  DriverType: "HAL" | "HEL" | "NULL";
+  Problem: string | null;
+  Vendor: string | null;
+  /** The chip, or its family. */
+  Architecture: string | null;
+  DeviceId: string | null;
+  Driver: string | null;
+  /** The CPU does the work (a HAL's may be such, too). */
+  Software: boolean;
+  /** The pixels it draws. */
+  Format: string | null;
+  /** WebGPU's names of what it can do besides what all can, and of its limits. */
+  Features: string[];
+  Limits: [string, number][];
+};
+
+/** How long a frame took the GPU (ms), if it says. */
+export type PresentResult = { GpuTime: number | null };
+
+export interface Device {
+  readonly Adapter: AdapterDesc;
+  /**
+   * Draws what a context recorded onto a surface of its size: it's there
+   * when the promise is kept. One at a time. What the context didn't Clear
+   * is drawn onto the frame before, if that was for the same surface (for
+   * another, all is black). If the promise is broken the device is lost, and
+   * of no more use (a GPU that went away).
+   */
+  Present(context: DeviceContext, target: Surface): Promise<PresentResult>;
+  Release(): void;
+}
+
+/** What the platform gives where a GPU can be reached. */
+export type Hal = {
+  /** The best first; those that can't be drawn with too. */
+  EnumAdapters(): Promise<AdapterDesc[]>;
+  /** Of the best there is, if `id` is undefined. */
+  CreateDevice(id: string | undefined): Promise<Device>;
+};
+
+const hal = (): Hal | undefined =>
+  (globalThis as { graphicsHal?: Hal }).graphicsHal;
+
+/** What there is to draw with, the best first and the HEL last. */
+export async function EnumAdapters(): Promise<AdapterDesc[]> {
+  let found: AdapterDesc[] = [];
+  try {
+    found = (await hal()?.EnumAdapters()) ?? [];
+  } catch {
+    // (A browser that has WebGPU's names and fails at them: as if it hadn't.)
+  }
+  return [...found, HEL];
+}
+
+/** A device of adapter `id`, or of the best there is; where that one can't be had, the HEL's. */
+export async function CreateDevice(id?: string): Promise<Device> {
+  const h = hal();
+  if (h !== undefined && id !== HEL.Id) {
+    try {
+      return await h.CreateDevice(id);
+    } catch {
+      // Not there any more, or not one to draw with.
+    }
+  }
+  return new HelDevice();
+}

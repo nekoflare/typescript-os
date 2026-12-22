@@ -14,3 +14,25 @@ declare module "virtual:jsos-classic-agent" {
   const file: string | null;
   export default file;
 }
+
+// WebGPU's flags, which TypeScript's DOM library has only the types of.
+declare const GPUShaderStage: {
+  readonly VERTEX: number;
+  readonly FRAGMENT: number;
+};
+declare const GPUMapMode: { readonly READ: number };
+declare const GPUTextureUsage: Record<
+  "COPY_SRC" | "COPY_DST" | "RENDER_ATTACHMENT" | "TEXTURE_BINDING",
+  number
+>;
+declare const GPUBufferUsage: Record<
+  | "MAP_READ"
+  | "COPY_SRC"
+  | "COPY_DST"
+  | "INDEX"
+  | "VERTEX"
+  | "UNIFORM"
+  | "STORAGE"
+  | "QUERY_RESOLVE",
+  number
+>;
