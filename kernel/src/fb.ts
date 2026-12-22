@@ -955,6 +955,8 @@ export const ICONS = [
   "dialup_both",
   // Windows 98's expansion board (win95-winxp_icons: w98_expansion_board): GPUInfo's
   "graphics_card",
+  // Windows 98's joystick (win95-winxp_icons: w98_joystick): Chromeball's
+  "joystick",
 ] as const;
 export type IconName = (typeof ICONS)[number];
 

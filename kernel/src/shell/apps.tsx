@@ -14,6 +14,7 @@ import { DOOM_H, DOOM_W, Doom } from "./apps/doom";
 import { FileManager } from "./apps/files";
 import { Fonts } from "./apps/fonts";
 import { ImageViewer } from "./apps/imageview";
+import { CHROMEBALL_H, CHROMEBALL_W, Chromeball } from "./apps/chromeball";
 import { GPUINFO_H, GPUINFO_W, GpuInfo } from "./apps/gpuinfo";
 import { graphicsCards } from "./apps/gpuinfo/cards";
 import { Installer } from "./apps/installer";
@@ -233,6 +234,16 @@ export const APPS: App[] = [
     fixed: true,
     agent: true,
     component: Minesweeper,
+  },
+  {
+    id: "chromeball",
+    title: "Chromeball",
+    blurb: "Break bricks, ray traced",
+    icon: "joystick",
+    size: [CHROMEBALL_W, CHROMEBALL_H],
+    single: true,
+    agent: true,
+    component: Chromeball,
   },
   {
     id: "doom",

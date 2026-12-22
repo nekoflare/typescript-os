@@ -320,6 +320,7 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 - [ ] Ray tracing: capsules (rods and balls) and one floor only, not meshes; hard shadows; the shader (`platform/web/webgpu.ts`) and the HEL's (`gfx/hel-rays.ts`) are kept the same by hand. WebGPU has nothing for GPUs' ray tracing units
 - [ ] Doom still draws by itself
 - [ ] Known bug: in the scripted session (`make test`, 1 GB) apps run out of memory since `@/gfx` and GPUInfo: the fourth Image Viewer doesn't start and About ends ("GC bookkeeping"), so its log isn't the expected one. Not looked into: `GPUInfo`'s and 3D Pipes' meshes are made as their modules load, in every app's agent, and an agent's thread-local block is 14 MB
+- [ ] Chromeball has no sound, and its best score is the session's only
 - [ ] Small pictures are ready sooner from the HEL than from the GPU (a 480x360 video frame: 0.8 ms against 2.5, but those 0.8 are the CPU's): the Video Player doesn't choose by size
 
 ## react-fb and text
