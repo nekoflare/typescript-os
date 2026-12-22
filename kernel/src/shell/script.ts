@@ -536,7 +536,7 @@ const STEPS: Step[] = [
       `image viewer: picture ${where("imageview-picture")}, ${textByTestId("imageview-status")}`,
     ),
   () => click("win-imageview-close"),
-  // A GIF that's 171 frames (omggif), in three viewers at once: each decodes a frame at a time.
+  // A GIF that's 85 frames (omggif), in three viewers at once: each decodes a frame at a time.
   () => doubleClick("icon-file-catflare.gif"),
   () => doubleClick("icon-file-catflare.gif"),
   () => doubleClick("icon-file-catflare.gif"),

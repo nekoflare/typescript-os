@@ -467,7 +467,7 @@ endif
 # opt/jsos/script: the desktop runs its scripted session and returns. The
 # windows show the CPU's name, so the session gets the same one on every host
 # (a long one wraps, and the windows' content sticks out: see TODO.md).
-# 1 GiB: three Image Viewers' agents on a 171-frame GIF, besides every
+# 1 GiB: three Image Viewers' agents on a 85-frame GIF, besides every
 # driver's agent.
 ifeq ($(ARCH),x86_64)
 test test-session perf: QEMU_CPU := -cpu 'host,model-id=TypeScriptOS test CPU'

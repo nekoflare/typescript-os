@@ -135,8 +135,8 @@ const isGif = (b: Uint8Array) =>
 /**
  * A GIF (omggif), decoded a frame at a time as it's shown: frames composed
  * with their disposal methods, premultiplied 0xAARRGGBB. Only the canvas and
- * the frame last asked for are kept (catflare.gif's 171 frames would be
- * 70 MB); asking for an earlier one starts over. Delays are in ms; like
+ * the frame last asked for are kept (catflare.gif's 85 frames would be
+ * 35 MB); asking for an earlier one starts over. Delays are in ms; like
  * browsers, 0 or 10 ms mean 100 ms. Throws (omggif's errors) on a file it
  * can't read.
  */
