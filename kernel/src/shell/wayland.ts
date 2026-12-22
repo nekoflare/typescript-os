@@ -3,6 +3,7 @@
 // app's, of the app "wayland" with the toplevel's number as what it was
 // opened with; agent-app.tsx shows it, and the windows it owns, as it does an
 // agent's.
+import { frontOf } from "./flip";
 import type { Surface } from "@/fb";
 import type { FromWayland, ToWayland, WindowState } from "@/wayland/messages";
 import { onWayland, toWayland } from "@/posix/service";
@@ -34,11 +35,8 @@ type Root = {
 
 const roots = new Map<number, Root>();
 
-const surfaceOf = (w: WindowState): Surface => ({
-  pixels: w.pixels,
-  width: w.w,
-  height: w.h,
-});
+const surfaceOf = (w: WindowState): Surface =>
+  frontOf(undefined, w.pixels, w.w, w.h);
 const lookOf = (r: Root): WinLook => ({
   frameless: r.window.frameless,
   resizable: r.window.resizable,
@@ -103,7 +101,6 @@ export function attachWayland(wm: WM): () => void {
       say(r, { type: "cursor", win: m.win, cursor: shapeCursor(m.shape) });
     else if (m.type === "wl-state") {
       r.window = m.window;
-      r.shown?.surface(0, surfaceOf(m.window));
       say(r, {
         type: "update",
         win: 0,

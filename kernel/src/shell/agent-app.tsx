@@ -22,6 +22,8 @@ import {
 import { attach, detach, filesAgent } from "@/fs/client";
 import { credentials, currentUser, rootUser } from "@/session";
 import type { Cursor, Surface } from "@/fb";
+import { FrontBuffer, frontOf, newBuffers } from "./flip";
+import type { Flip } from "./flip";
 import { View, addRemoteTestIds, findByTestId, redraw } from "@/react-fb";
 import type { KeyEvent, PointerEvent, RemoteTestId } from "@/react-fb";
 import { app } from "./apps";
@@ -138,14 +140,23 @@ export function dismissPopup(wins: Win[], win: Win): void {
   agentOf(wins, win)?.send({ type: "dismiss", win: win.key });
 }
 
-function surfaceOf(width: number, height: number): Surface {
+/** A main window's buffers, and what's composited of them. */
+type Buffers = { shared: Uint32Array; surface: FrontBuffer };
+function buffersOf(width: number, height: number): Buffers {
   const w = Math.max(1, width);
   const h = Math.max(1, height);
-  return {
-    pixels: new Uint32Array(new SharedArrayBuffer(w * h * 4)),
-    width: w,
-    height: h,
-  };
+  const shared = newBuffers(w, h);
+  return { shared, surface: new FrontBuffer(shared, w, h) };
+}
+
+/** Has that frame composited from now on, and says so. */
+function show(
+  s: Surface | undefined,
+  m: Flip & { win: number },
+  send: (m: ToApp) => void,
+): void {
+  if (s instanceof FrontBuffer && s.flip(m))
+    send({ type: "shown", win: m.win, of: m.of, buffer: m.buffer });
 }
 
 /** Input over the box showing window `key` goes to the app. */
@@ -293,6 +304,7 @@ function appWindows(
     if (m.type === "frame") {
       agent.ids.set(m.win, m.ids);
       if (m.win === 0 && desk === null) return false;
+      show(agent.surfaces.get(m.win), m, agent.send);
       const b = agent.boxes.get(m.win);
       if (b !== undefined && b !== null)
         redraw(b, m.x0, m.y0, m.x1 - m.x0, m.y1 - m.y0);
@@ -303,7 +315,10 @@ function appWindows(
     } else if (m.type === "open") {
       const owner = windowOf(wm.state(), id, m.owner);
       if (owner === undefined) return true;
-      agent.surfaces.set(m.win, { pixels: m.pixels, width: m.w, height: m.h });
+      agent.surfaces.set(
+        m.win,
+        frontOf(agent.surfaces.get(m.win), m.pixels, m.w, m.h),
+      );
       const at = placement(m, owner, look());
       wm.openOwned(
         owner.id,
@@ -318,7 +333,10 @@ function appWindows(
         lookOf(m),
       );
     } else if (m.type === "update") {
-      agent.surfaces.set(m.win, { pixels: m.pixels, width: m.w, height: m.h });
+      agent.surfaces.set(
+        m.win,
+        frontOf(agent.surfaces.get(m.win), m.pixels, m.w, m.h),
+      );
       const win = windowOf(wm.state(), id, m.win);
       if (win === undefined) return true;
       if (win.title !== m.title) wm.setTitle(win.id, m.title);
@@ -415,7 +433,11 @@ export function AgentApp({ id, appId, arg, width, height, active }: Props) {
   const wm = useWM();
   const box = useRef<unknown>(null);
   const worker = useRef<Worker | null>(null);
-  const [surface, setSurface] = useState(() => surfaceOf(width, height));
+  const [{ shared, surface }, setBuffers] = useState(() =>
+    buffersOf(width, height),
+  );
+  const front = useRef(surface);
+  front.current = surface;
   const [cursor, setCursor] = useState<Cursor | undefined>(undefined);
   const look = useRef(theme.look);
   look.current = theme.look;
@@ -495,6 +517,7 @@ export function AgentApp({ id, appId, arg, width, height, active }: Props) {
       } else if (windows.receive(m)) {
         // One of its windows'.
       } else if (m.type === "frame") {
+        show(front.current, m, send);
         if (box.current !== null)
           redraw(box.current, m.x0, m.y0, m.x1 - m.x0, m.y1 - m.y0);
       } else if (m.type === "cursor") {
@@ -510,7 +533,7 @@ export function AgentApp({ id, appId, arg, width, height, active }: Props) {
       arg: arg ?? app(appId).told?.(),
       width: surface.width,
       height: surface.height,
-      pixels: surface.pixels,
+      pixels: shared,
       look: theme.look,
       accent: theme.accent,
       files: filesAgent(),
@@ -532,13 +555,13 @@ export function AgentApp({ id, appId, arg, width, height, active }: Props) {
       surface.height === Math.max(1, height)
     )
       return;
-    const s = surfaceOf(width, height);
-    setSurface(s);
+    const b = buffersOf(width, height);
+    setBuffers(b);
     send({
       type: "resize",
-      width: s.width,
-      height: s.height,
-      pixels: s.pixels,
+      width: b.surface.width,
+      height: b.surface.height,
+      pixels: b.shared,
     });
   }, [width, height]);
 

@@ -1,12 +1,13 @@
 // What the desktop and an app running in an agent of its own (app-agent.ts,
 // shown by agent-app.tsx) say to each other, as structured clones. The app
 // draws each of its windows into pixels the desktop composites (Uint32Arrays
-// over SharedArrayBuffers), so frames pass no pixels: only where they
-// changed. Its main window's pixels come from the desktop; a window it opens
+// over SharedArrayBuffers, two buffers of them: flip.ts), so frames pass no
+// pixels: only which buffer they're in, and where they changed. Its main window's pixels come from the desktop; a window it opens
 // itself (a dialog, a menu: owned-window.tsx) brings its own. Windows are
 // numbered by the app: 0 is the main window.
 import type { Cursor } from "@/fb";
 import type { KeyInfo, RemoteTestId } from "@/react-fb";
+import type { Flip } from "./flip";
 import type { Look, Theme } from "./theme";
 import type { WinKind, WMState } from "./wm";
 import type { SystemSound } from "@/aud/sounds";
@@ -43,21 +44,19 @@ export type ToApp =
   | { type: "close"; win: number }
   /** A press outside popup `win`, or its owner lost the focus: the app closes it (a menu). */
   | { type: "dismiss"; win: number }
+  /** The desktop composites that buffer of window `win`'s from now on. */
+  | { type: "shown"; win: number; of: number; buffer: number }
   | { type: "ping"; n: number }
   /** The window manager's state (for apps that read it), when it may have changed. */
   | { type: "wm-state"; state: WMState };
 
 export type FromApp =
   /** [x0, x1) x [y0, y1) of window `win`'s pixels changed; where its testIDs are, for the script. */
-  | {
+  | ({
       type: "frame";
       win: number;
-      x0: number;
-      y0: number;
-      x1: number;
-      y1: number;
       ids: Record<string, RemoteTestId>;
-    }
+    } & Flip)
   | { type: "cursor"; win: number; cursor: Cursor | undefined }
   /**
    * The app opened window `win`, owned by its window `owner`: content w x h

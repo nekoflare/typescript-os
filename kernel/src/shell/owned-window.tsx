@@ -14,7 +14,8 @@ import { createContext, useContext, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { print } from "jsos:intrinsics";
 import { newScreen } from "@/fb";
-import type { Surface } from "@/fb";
+import { BackBuffer, newBuffers } from "./flip";
+import type { Flip } from "./flip";
 import { View, screenPortal } from "@/react-fb";
 import type { ScreenPortal } from "@/react-fb";
 import type { FromApp, ToApp } from "./app-protocol";
@@ -24,7 +25,9 @@ import type { WinKind } from "./wm";
 type Open = {
   key: number;
   root: ScreenPortal;
-  surface: Surface;
+  surface: BackBuffer;
+  /** Tells the desktop of a frame. */
+  show(f: Flip | null): void;
   /** The desktop has heard of it (one sized to its content waits for its first layout). */
   opened: boolean;
   onClose?: () => void;
@@ -62,6 +65,7 @@ export class WindowHost {
     if (
       m.type !== "pointer" &&
       m.type !== "key" &&
+      m.type !== "shown" &&
       m.type !== "close" &&
       m.type !== "dismiss"
     )
@@ -70,6 +74,7 @@ export class WindowHost {
     if (w === undefined) return m.win !== 0;
     if (m.type === "pointer") w.root.pointer(m.x, m.y, m.buttons, m.wheel);
     else if (m.type === "key") w.root.key(m.down, m.info);
+    else if (m.type === "shown") w.show(w.surface.shown(m.of, m.buffer));
     else if (m.type === "close") w.onClose?.();
     else (w.onDismiss ?? w.onClose)?.();
     return true;
@@ -84,14 +89,10 @@ const nowhere = new WindowHost(() => {});
 /** The window the windows opened inside it are owned by (0: the main window). */
 const OwnerContext = createContext(0);
 
-function sharedSurface(width: number, height: number): Surface {
+function sharedSurface(width: number, height: number): BackBuffer {
   const w = Math.max(1, Math.round(width));
   const h = Math.max(1, Math.round(height));
-  return {
-    pixels: new Uint32Array(new SharedArrayBuffer(w * h * 4)),
-    width: w,
-    height: h,
-  };
+  return new BackBuffer(newBuffers(w, h), w, h);
 }
 
 type Props = {
@@ -139,22 +140,22 @@ export function OwnedWindow({
     const surface = sharedSurface(width ?? 1, height ?? 1);
     let root: ScreenPortal | null = null;
     const screen = newScreen(surface, {
-      present: (x0, y0, x1, y1) =>
-        host.send({
-          type: "frame",
-          win: key,
-          x0,
-          y0,
-          x1,
-          y1,
-          ids: root?.testIds() ?? {},
-        }),
+      present: (x0, y0, x1, y1) => w.show(w.surface.publish(x0, y0, x1, y1)),
       cursor: (cursor) => host.send({ type: "cursor", win: key, cursor }),
     });
     const w: Open = {
       key,
       root: null as unknown as ScreenPortal,
       surface,
+      show: (f) => {
+        if (f !== null)
+          host.send({
+            type: "frame",
+            win: key,
+            ...f,
+            ids: root?.testIds() ?? {},
+          });
+      },
       opened: false,
       onClose,
       onDismiss,
@@ -173,7 +174,7 @@ export function OwnedWindow({
         y: l.y,
         w: w.surface.width,
         h: w.surface.height,
-        pixels: w.surface.pixels,
+        pixels: w.surface.shared,
       });
     };
     // Sized to its content: a surface that size once it's laid out, then the window.
@@ -190,7 +191,7 @@ export function OwnedWindow({
           title: latest.current.title,
           w: s.width,
           h: s.height,
-          pixels: s.pixels,
+          pixels: s.shared,
         });
     };
     root = screenPortal(
@@ -235,7 +236,7 @@ export function OwnedWindow({
       title,
       w: s.width,
       h: s.height,
-      pixels: s.pixels,
+      pixels: s.shared,
     });
   }, [title, width, height]);
   return win.root.portal(

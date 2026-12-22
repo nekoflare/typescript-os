@@ -11,6 +11,8 @@ import type { ReactNode } from "react";
 import { print } from "jsos:intrinsics";
 import { newScreen } from "@/fb";
 import { View, render } from "@/react-fb";
+import { BackBuffer } from "./flip";
+import type { Flip } from "./flip";
 import type { Root as FbRoot } from "@/react-fb";
 import { app } from "./apps";
 import type { FromApp, ToApp } from "./app-protocol";
@@ -115,6 +117,13 @@ function Root({ initial }: { initial: Shown }): ReactNode {
   );
 }
 
+/** What the main window is drawn on. */
+let buffers: BackBuffer | null = null;
+function show(f: Flip | null): void {
+  if (f !== null)
+    send({ type: "frame", win: 0, ...f, ids: root?.testIds() ?? {} });
+}
+
 onmessage = (e: MessageEvent<ToApp>) => {
   const m = e.data;
   switch (m.type) {
@@ -123,22 +132,11 @@ onmessage = (e: MessageEvent<ToApp>) => {
       adopt(m.user);
       width = m.width;
       height = m.height;
-      const screen = newScreen(
-        { pixels: m.pixels, width: m.width, height: m.height },
-        {
-          present: (x0, y0, x1, y1) =>
-            send({
-              type: "frame",
-              win: 0,
-              x0,
-              y0,
-              x1,
-              y1,
-              ids: root?.testIds() ?? {},
-            }),
-          cursor: (cursor) => send({ type: "cursor", win: 0, cursor }),
-        },
-      );
+      buffers = new BackBuffer(m.pixels, m.width, m.height);
+      const screen = newScreen(buffers, {
+        present: (x0, y0, x1, y1) => show(buffers!.publish(x0, y0, x1, y1)),
+        cursor: (cursor) => send({ type: "cursor", win: 0, cursor }),
+      });
       current = {
         app: m.app,
         id: m.id,
@@ -155,7 +153,8 @@ onmessage = (e: MessageEvent<ToApp>) => {
       if (current === null || root === null) break;
       width = m.width;
       height = m.height;
-      root.resize({ pixels: m.pixels, width: m.width, height: m.height });
+      buffers = new BackBuffer(m.pixels, m.width, m.height);
+      root.resize(buffers);
       current = { ...current, width: m.width, height: m.height };
       update?.(current);
       break;
@@ -176,6 +175,10 @@ onmessage = (e: MessageEvent<ToApp>) => {
       break;
     case "wm-state":
       wmState = m.state;
+      break;
+    case "shown":
+      if (m.win !== 0) host.deliver(m);
+      else show(buffers?.shown(m.of, m.buffer) ?? null);
       break;
     case "ping":
       send({ type: "pong", n: m.n });

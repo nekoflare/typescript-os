@@ -454,6 +454,7 @@ export class Server {
     } else if (m.m.type === "pointer")
       this.seat.pointer(w, m.m.x, m.m.y, m.m.buttons, m.m.wheel);
     else if (m.m.type === "key") this.seat.key(m.m.down, m.m.info);
+    else if (m.m.type === "shown") w.taken(m.m.of, m.m.buffer);
     else if (m.m.type === "close") {
       if (w instanceof Toplevel) w.askToClose();
     } else if (m.m.type === "dismiss" && !(w instanceof Toplevel))

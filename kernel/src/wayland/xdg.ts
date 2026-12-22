@@ -2,6 +2,8 @@
 // one that its parent's window owns (a dialog); a popup is a window owned by
 // the one it's over. They're drawn (composited) here, into pixels the desktop
 // shows.
+import { BackBuffer, newBuffers } from "@/shell/flip";
+import type { Flip } from "@/shell/flip";
 import type { Surface as Image } from "@/fb";
 import type { FromApp } from "@/shell/app-protocol";
 import type {
@@ -194,6 +196,9 @@ const PICTURE = 512;
 const SERIALS = 1024;
 const windowsOf = new WeakMap<Client, number>();
 
+/** What a window that isn't there is drawn on. */
+const NOTHING = new BackBuffer(newBuffers(0, 0), 0, 0);
+
 /** A toplevel or popup, as a window of the desktop's. */
 export abstract class Shown implements Role {
   abstract readonly name: string;
@@ -206,7 +211,7 @@ export abstract class Shown implements Role {
   /** The desktop doesn't show its window: it's minimized. */
   hidden = false;
   readonly popups: Popup[] = [];
-  protected pixels: Uint32Array = new Uint32Array(0);
+  protected buffer: BackBuffer = NOTHING;
   protected w = 0;
   protected h = 0;
   /** What of it is to be drawn. */
@@ -279,9 +284,7 @@ export abstract class Shown implements Role {
         this.surface.resource.client.refuse("the window is too big");
       this.resize(0, 0);
       this.resize(w, h);
-      this.pixels = new Uint32Array(
-        new SharedArrayBuffer(Math.max(1, w * h) * 4),
-      );
+      this.buffer = new BackBuffer(newBuffers(w, h), w, h);
     }
     const opened = !this.open;
     const r =
@@ -295,13 +298,22 @@ export abstract class Shown implements Role {
           };
     const some = r.x0 < r.x1 && r.y0 < r.y1;
     if (some) this.compose(r, gx, gy);
+    if (opened || resized) this.buffer.begin();
     if (opened) {
       this.open = true;
       this.server.entered(this.surface);
     }
     this.present(opened, resized);
     if (some && !opened && !resized)
-      this.say({ type: "frame", win: this.key, ...r, ids: {} });
+      this.tell(this.buffer.publish(r.x0, r.y0, r.x1, r.y1));
+  }
+  /** Tells the desktop of a frame. */
+  private tell(f: Flip | null): void {
+    if (f !== null) this.say({ type: "frame", win: this.key, ...f, ids: {} });
+  }
+  /** The desktop composites that buffer now. */
+  taken(of: number, buffer: number): void {
+    this.tell(this.buffer.shown(of, buffer));
   }
   private resize(w: number, h: number): void {
     this.surface.resource.client.charge((w * h - this.w * this.h) * 4);
@@ -319,8 +331,8 @@ export abstract class Shown implements Role {
         (x > r.x0 || y > r.y0 || x + s.width < r.x1 || y + s.height < r.y1)
       )
         for (let j = r.y0; j < r.y1; j++)
-          this.pixels.fill(0, j * this.w + r.x0, j * this.w + r.x1);
-      s.draw(this.pixels, this.w, x, y, r, first);
+          this.buffer.pixels.fill(0, j * this.w + r.x0, j * this.w + r.x1);
+      s.draw(this.buffer.pixels, this.w, x, y, r, first);
       first = false;
     }
   }
@@ -331,7 +343,7 @@ export abstract class Shown implements Role {
     this.open = this.hidden = false;
     this.place = null;
     this.resize(0, 0);
-    this.pixels = new Uint32Array(0);
+    this.buffer = NOTHING;
     this.server.seat.hidden(this);
     this.server.left(this.surface);
     this.hide();
@@ -571,7 +583,7 @@ export class Toplevel extends Shown {
       title: this.title,
       w: this.w,
       h: this.h,
-      pixels: this.pixels,
+      pixels: this.buffer.shared,
       frameless: this.frameless,
       resizable: this.resizable,
       configured: this.configuredTo,
@@ -603,7 +615,7 @@ export class Toplevel extends Shown {
           title: this.title,
           w: this.w,
           h: this.h,
-          pixels: this.pixels,
+          pixels: this.buffer.shared,
           frameless: this.frameless,
           resizable: this.resizable,
         });
@@ -630,7 +642,7 @@ export class Toplevel extends Shown {
         title: this.title,
         w: this.w,
         h: this.h,
-        pixels: this.pixels,
+        pixels: this.buffer.shared,
         frameless: this.frameless,
         resizable: this.resizable,
         configured: this.configuredTo,
@@ -874,7 +886,7 @@ export class Popup extends Shown {
         y: this.at.y,
         w: this.w,
         h: this.h,
-        pixels: this.pixels,
+        pixels: this.buffer.shared,
       });
       if (this.grabbing) this.server.seat.refocus();
       return;
@@ -886,7 +898,7 @@ export class Popup extends Shown {
       title: "",
       w: this.w,
       h: this.h,
-      pixels: this.pixels,
+      pixels: this.buffer.shared,
       ...(this.moved ? { x: this.at.x, y: this.at.y } : {}),
     });
     this.moved = false;
