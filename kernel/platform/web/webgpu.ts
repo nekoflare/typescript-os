@@ -16,11 +16,13 @@ import type {
   PresentResult,
 } from "../../src/gfx/device";
 import type { RaytracingAccelerationStructure } from "../../src/gfx/rays";
+import type { PixelTexture } from "../../src/gfx/triangles";
 import type { Surface } from "../../src/fb";
 import { parseRenderer, sameVendor } from "./gpu-name";
 import type { GpuName } from "./gpu-name";
 import { nudge } from "./intrinsics";
 import { createRenderer } from "./virgl/renderer";
+import { TriangleRays } from "./webgpu-triangles";
 
 const given = <T>(p: PromiseLike<T>): Promise<T> =>
   new Promise((resolve, reject) => {
@@ -239,6 +241,14 @@ struct Corner {
   );
 }
 
+// A picture whose pixels are squares.
+@group(1) @binding(0) var squares: texture_2d<f32>;
+
+@fragment fn picture(k: Corner) -> @location(0) vec4f {
+  let size = vec2i(textureDimensions(squares));
+  return textureLoad(squares, min(vec2i(k.at * vec2f(size)), size - 1), 0);
+}
+
 // Ray tracing: src/gfx/rays.ts says what's where, and hel-rays.ts does the
 // same with the CPU.
 struct Rays {
@@ -445,6 +455,7 @@ type Accelerated = {
   buffers: GPUBuffer[];
   group: GPUBindGroup;
 };
+type Picture = { version: number; texture: GPUTexture; group: GPUBindGroup };
 type Buffers = { vertices: GPUBuffer; indices: GPUBuffer; count: number };
 
 class WebGpuDevice implements Device {
@@ -454,6 +465,10 @@ class WebGpuDevice implements Device {
   private readonly stretchPipeline: GPURenderPipeline;
   private readonly planesLayout: GPUBindGroupLayout;
   private readonly sampler: GPUSampler;
+  private readonly picturePipeline: GPURenderPipeline;
+  private readonly pictures = new WeakMap<PixelTexture, Picture>();
+  /** Made when there's one to draw: most apps have none. */
+  private triangles: TriangleRays | null = null;
   private readonly raysPipeline: GPURenderPipeline;
   private readonly sceneLayout: GPUBindGroupLayout;
   private readonly scenes = new WeakMap<
@@ -523,6 +538,13 @@ class WebGpuDevice implements Device {
         depthCompare: "greater",
       },
     });
+    const blended: GPUColorTargetState = {
+      format: FORMAT,
+      blend: {
+        color: { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha" },
+        alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" },
+      },
+    };
     this.flatPipeline = device.createRenderPipeline({
       ...common,
       vertex: {
@@ -538,22 +560,7 @@ class WebGpuDevice implements Device {
           },
         ],
       },
-      fragment: {
-        module,
-        entryPoint: "shade",
-        targets: [
-          {
-            format: FORMAT,
-            blend: {
-              color: {
-                srcFactor: "src-alpha",
-                dstFactor: "one-minus-src-alpha",
-              },
-              alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" },
-            },
-          },
-        ],
-      },
+      fragment: { module, entryPoint: "shade", targets: [blended] },
       primitive: { topology: "triangle-list" },
       depthStencil: {
         format: DEPTH,
@@ -582,6 +589,27 @@ class WebGpuDevice implements Device {
       multisample: { count: SAMPLES },
       vertex: { module, entryPoint: "box" },
       fragment: { module, entryPoint: "video", targets: [{ format: FORMAT }] },
+      primitive: { topology: "triangle-strip" },
+      depthStencil: {
+        format: DEPTH,
+        depthWriteEnabled: false,
+        depthCompare: "always",
+      },
+    });
+    this.picturePipeline = device.createRenderPipeline({
+      layout: device.createPipelineLayout({
+        bindGroupLayouts: [
+          this.layout,
+          device.createBindGroupLayout({
+            entries: [
+              { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: {} },
+            ],
+          }),
+        ],
+      }),
+      multisample: { count: SAMPLES },
+      vertex: { module, entryPoint: "box" },
+      fragment: { module, entryPoint: "picture", targets: [blended] },
       primitive: { topology: "triangle-strip" },
       depthStencil: {
         format: DEPTH,
@@ -726,6 +754,36 @@ class WebGpuDevice implements Device {
     return p.group;
   }
 
+  /** A picture of pixels, on the GPU as it is now. */
+  private pictureOf(t: PixelTexture): GPUBindGroup {
+    const size = [t.Width, t.Height];
+    let p = this.pictures.get(t);
+    if (p === undefined) {
+      const texture = this.device.createTexture({
+        size,
+        // (0xAARRGGBB is that, in bytes.)
+        format: "bgra8unorm",
+        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+      });
+      const group = this.device.createBindGroup({
+        layout: this.picturePipeline.getBindGroupLayout(1),
+        entries: [{ binding: 0, resource: texture.createView() }],
+      });
+      p = { version: NaN, texture, group };
+      this.pictures.set(t, p);
+    }
+    if (p.version !== t.Version) {
+      p.version = t.Version;
+      this.device.queue.writeTexture(
+        { texture: p.texture },
+        t.Bits as BufferSource,
+        { bytesPerRow: t.Width * 4 },
+        size,
+      );
+    }
+    return p.group;
+  }
+
   /** An acceleration structure, on the GPU as it's now. */
   private sceneOf(s: RaytracingAccelerationStructure): GPUBindGroup {
     let a = this.scenes.get(s);
@@ -821,7 +879,7 @@ class WebGpuDevice implements Device {
       else {
         slots.set([width, height], at + COLOR);
         if (c.Type === "FLAT") flats += c.Vertices.length;
-        else {
+        else if (c.Type === "STRETCH") {
           const { x0, y0, x1, y1 } = c.Dest;
           slots.set([x0, y0, x1 - x0, y1 - y0], at + LIGHT);
         }
@@ -839,6 +897,30 @@ class WebGpuDevice implements Device {
 
     const encoder = this.device.createCommandEncoder();
     const color = context.ClearColor;
+    const when = (first: boolean, last: boolean) =>
+      this.queries === null || !(first || last)
+        ? undefined
+        : {
+            querySet: this.queries,
+            beginningOfPassWriteIndex: first ? 0 : undefined,
+            endOfPassWriteIndex: last ? 1 : undefined,
+          };
+    // Triangles' rays have passes of their own, before the picture's.
+    let traced = 0;
+    let begun = false;
+    for (const c of commands)
+      if (c.Type === "TRIANGLES") {
+        this.triangles ??= new TriangleRays(
+          this.device,
+          FORMAT,
+          DEPTH,
+          SAMPLES,
+        );
+        const w = when(!begun, false);
+        if (this.triangles.Trace(encoder, c, traced++, width, height, w))
+          begun = true;
+      }
+    traced = 0;
     const pass = encoder.beginRenderPass({
       colorAttachments: [
         {
@@ -860,15 +942,7 @@ class WebGpuDevice implements Device {
         depthLoadOp: clear ? "clear" : "load",
         depthStoreOp: "store",
       },
-      ...(this.queries === null
-        ? {}
-        : {
-            timestampWrites: {
-              querySet: this.queries,
-              beginningOfPassWriteIndex: 0,
-              endOfPassWriteIndex: 1,
-            },
-          }),
+      timestampWrites: when(!begun, true),
     });
     let first = 0;
     commands.forEach((c, i) => {
@@ -884,9 +958,16 @@ class WebGpuDevice implements Device {
         pass.setBindGroup(1, this.sceneOf(c.Scene));
         pass.draw(3);
       } else if (c.Type === "STRETCH") {
-        pass.setPipeline(this.stretchPipeline);
-        pass.setBindGroup(1, this.planesOf(c.Texture));
+        if (c.Texture.Format === "I420") {
+          pass.setPipeline(this.stretchPipeline);
+          pass.setBindGroup(1, this.planesOf(c.Texture));
+        } else {
+          pass.setPipeline(this.picturePipeline);
+          pass.setBindGroup(1, this.pictureOf(c.Texture));
+        }
         pass.draw(4);
+      } else if (c.Type === "TRIANGLES") {
+        this.triangles?.Draw(pass, traced++, width, height);
       } else {
         const n = c.Vertices.length / FLAT_STRIDE;
         pass.setPipeline(this.flatPipeline);

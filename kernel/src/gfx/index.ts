@@ -30,5 +30,22 @@ export type { AdapterDesc, Device, Hal, PresentResult } from "./device";
 export * from "./math";
 export { RaytracingAccelerationStructure } from "./rays";
 export type { Capsule, DispatchRaysDesc } from "./rays";
+export {
+  FUZZ,
+  LIQUID,
+  MASKED,
+  NO_CAMERA,
+  NO_SHADOW,
+  ROUND,
+  SKY,
+  TRIANGLE,
+  TextureTable,
+  TriangleAccelerationStructure,
+} from "./triangles";
+export type {
+  DispatchTriangleRaysDesc,
+  PixelTexture,
+  PointLight,
+} from "./triangles";
 export { SwapChain } from "./swapchain";
 export type { FrameStatistics } from "./swapchain";

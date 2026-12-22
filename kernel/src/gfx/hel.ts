@@ -12,6 +12,8 @@ import { COLOR, FLAT_STRIDE, HALFWAY, LIGHT } from "./context";
 import type { DeviceContext, Mesh, Rect, Texture } from "./context";
 import type { AdapterDesc, Device, PresentResult } from "./device";
 import { dispatchRays } from "./hel-rays";
+import { dispatchTriangleRays } from "./hel-triangles";
+import type { PixelTexture } from "./triangles";
 
 export const HEL: AdapterDesc = {
   Id: "hel",
@@ -73,7 +75,19 @@ export class HelDevice implements Device {
           this.width,
           this.height,
         );
-      else this.stretch(c.Texture, c.Dest);
+      else if (c.Type === "TRIANGLES")
+        dispatchTriangleRays(
+          c.Level,
+          c.Things,
+          c.Textures,
+          c.Constants,
+          c.Frame,
+          this.pixels,
+          this.width,
+          this.height,
+        );
+      else if (c.Texture.Format === "I420") this.stretch(c.Texture, c.Dest);
+      else this.squares(c.Texture, c.Dest);
     return { GpuTime: null };
   }
 
@@ -255,6 +269,28 @@ export class HelDevice implements Device {
     }
   }
 
+  /** Each pixel of the picture is a square, over what's there: those with no alpha (most, of a picture with something in a corner) are passed over whole. */
+  private squares(t: PixelTexture, d: Rect): void {
+    const w = d.x1 - d.x0;
+    const h = d.y1 - d.y0;
+    const y1 = Math.min(this.height, d.y1);
+    // Where on the screen each column begins: the pixels whose centers are in it.
+    const xs = new Int32Array(t.Width + 1);
+    for (let i = 0; i <= t.Width; i++) {
+      const x = d.x0 + Math.ceil((i * w) / t.Width - 0.5);
+      xs[i] = Math.max(0, Math.min(this.width, x));
+    }
+    for (let y = Math.max(0, d.y0); y < y1; y++)
+      squareRow(
+        t.Bits,
+        Math.floor(((y - d.y0 + 0.5) * t.Height) / h) * t.Width,
+        t.Width,
+        xs,
+        this.pixels,
+        y * this.width,
+      );
+  }
+
   // ---- filling
 
   /**
@@ -391,5 +427,39 @@ function yuvRow(
     g = g < 0 ? 0 : g > 255 ? 255 : g;
     b = b < 0 ? 0 : b > 255 ? 255 : b;
     px[o + x] = (0xff000000 | (r << 16) | (g << 8) | b) >>> 0;
+  }
+}
+
+/** One row of a picture of squares (its first pixel at `from`), blended over the row at `o`. */
+function squareRow(
+  src: Uint32Array,
+  from: number,
+  width: number,
+  xs: Int32Array,
+  px: Uint32Array,
+  o: number,
+): void {
+  for (let i = 0; i < width; i++) {
+    const c = src[from + i];
+    const a = c >>> 24;
+    if (a === 0) continue;
+    const end = o + xs[i + 1];
+    if (a === 255) {
+      for (let x = o + xs[i]; x < end; x++) px[x] = c;
+      continue;
+    }
+    const k = 255 - a;
+    const r = ((c >> 16) & 0xff) * a + 127;
+    const g = ((c >> 8) & 0xff) * a + 127;
+    const b = (c & 0xff) * a + 127;
+    for (let x = o + xs[i]; x < end; x++) {
+      const under = px[x];
+      px[x] =
+        (0xff000000 |
+          (((r + ((under >> 16) & 0xff) * k) / 255) << 16) |
+          (((g + ((under >> 8) & 0xff) * k) / 255) << 8) |
+          ((b + (under & 0xff) * k) / 255)) >>>
+        0;
+    }
   }
 }

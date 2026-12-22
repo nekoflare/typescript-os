@@ -33,6 +33,24 @@ import {
   RAYS_UP,
 } from "./rays";
 import type { DispatchRaysDesc, RaytracingAccelerationStructure } from "./rays";
+import {
+  LAMP,
+  TRI_AHEAD,
+  TRI_CONSTANTS,
+  TRI_COUNTS,
+  TRI_DEST,
+  TRI_EYE,
+  TRI_RIGHT,
+  TRI_SUN,
+  TRI_SUN_COLOR,
+  TRI_UP,
+} from "./triangles";
+import type {
+  AnyTexture,
+  DispatchTriangleRaysDesc,
+  TextureTable,
+  TriangleAccelerationStructure,
+} from "./triangles";
 
 /**
  * Triangles, seen from the side they go counterclockwise on. Devices keep
@@ -100,12 +118,21 @@ export type Command =
    */
   | { Type: "INDEXED"; Mesh: Mesh; Constants: Float32Array }
   | { Type: "FLAT"; Vertices: number[] }
-  | { Type: "STRETCH"; Texture: Texture; Dest: Rect }
+  | { Type: "STRETCH"; Texture: AnyTexture; Dest: Rect }
   /** `Constants`: rays.ts says where what is. */
   | {
       Type: "RAYS";
       Scene: RaytracingAccelerationStructure;
       Constants: Float32Array;
+    }
+  /** `Constants` and `Frame` (the lights, and the groups' ambient light): triangles.ts says where what is. */
+  | {
+      Type: "TRIANGLES";
+      Level: TriangleAccelerationStructure;
+      Things: TriangleAccelerationStructure;
+      Textures: TextureTable;
+      Constants: Float32Array;
+      Frame: Float32Array;
     };
 
 const red = (c: number): number => ((c >> 16) & 0xff) / 255;
@@ -296,6 +323,61 @@ export class DeviceContext {
     this.touch(this.Width, this.Height);
   }
 
+  /**
+   * A world of textured triangles by ray tracing (triangles.ts), over
+   * whatever is there: seen by VIEW and PROJECTION.
+   */
+  DispatchTriangleRays(desc: DispatchTriangleRaysDesc): void {
+    const { Level, Things, Textures, Ambient, Lights, Sun, Time } = desc;
+    const { VIEW: v, PROJECTION: p } = this.transforms;
+    const Dest = desc.Dest ?? {
+      x0: 0,
+      y0: 0,
+      x1: this.Width,
+      y1: this.Height,
+    };
+    const c = new Float32Array(TRI_CONSTANTS);
+    for (let a = 0; a < 3; a++) {
+      const [right, up, back] = [v[a * 4], v[a * 4 + 1], v[a * 4 + 2]];
+      c[TRI_EYE + a] = -(v[12] * right + v[13] * up + v[14] * back);
+      c[TRI_RIGHT + a] = right / p[0];
+      c[TRI_UP + a] = up / p[5];
+      c[TRI_AHEAD + a] = -back;
+    }
+    c[TRI_EYE + 3] = desc.MaxTraceRecursionDepth ?? 2;
+    c[TRI_RIGHT + 3] = desc.SampleCount ?? 1;
+    c[TRI_UP + 3] = Time;
+    c[TRI_AHEAD + 3] = Lights.length;
+    const [x, y, z] = Vec3Normalize(Sun.Direction);
+    c.set([-x, -y, -z, desc.Sky], TRI_SUN);
+    c.set([...Sun.Color, desc.Exposure ?? 1], TRI_SUN_COLOR);
+    c.set([Dest.x0, Dest.y0, Dest.x1 - Dest.x0, Dest.y1 - Dest.y0], TRI_DEST);
+    c.set(
+      [
+        Ambient.length,
+        Level.Count,
+        Things.Count,
+        desc.GlobalIllumination === true ? 1 : 0,
+      ],
+      TRI_COUNTS,
+    );
+    const Frame = new Float32Array(Lights.length * LAMP + Ambient.length);
+    Lights.forEach((l, i) =>
+      Frame.set([...l.Position, l.Radius, ...l.Color, l.Range], i * LAMP),
+    );
+    Frame.set(Ambient, Lights.length * LAMP);
+    this.Commands.push({
+      Type: "TRIANGLES",
+      Level,
+      Things,
+      Textures,
+      Constants: c,
+      Frame,
+    });
+    this.touch(Dest.x0, Dest.y0);
+    this.touch(Dest.x1, Dest.y1);
+  }
+
   // ---- flat, in pixels
 
   /** Any triangle, either way round. */
@@ -345,7 +427,7 @@ export class DeviceContext {
 
   /** All of a texture's picture, made to fill a box of whole pixels: smoothly by a GPU, by the nearest pixels by the HEL. */
   StretchRect(
-    texture: Texture,
+    texture: AnyTexture,
     x: number,
     y: number,
     width: number,
