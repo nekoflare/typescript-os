@@ -1118,7 +1118,7 @@ function paintLayer(b: Box): void {
     const a = intersect({ x: d.x + x, y: d.y + y, w: d.w, h: d.h }, L.bounds);
     if (a.w === 0 || a.h === 0) continue;
     clip(a.x, a.y, a.w, a.h);
-    clear(a.x, a.y, a.w, a.h);
+    if (!hides(b, a)) clear(a.x, a.y, a.w, a.h);
     paint(b, a, color, true);
     damage(a, L.owner.damaged);
   }
@@ -1147,6 +1147,37 @@ export function setSquareCorners(on: boolean): void {
 const radiusOf = (s: Style): number =>
   squareCorners ? 0 : (s.borderRadius ?? 0);
 
+/** An area with fewer pixels than this is drawn sooner than it's found what's hidden there. */
+const HIDEABLE = 4096;
+
+/**
+ * Whether nothing below b shows in `a`: b, or something in it, has an opaque
+ * background all over it. (What else is drawn on that leaves it opaque.) No
+ * is always a safe answer: more is drawn than has to be.
+ */
+function hides(b: Box, a: Rect): boolean {
+  if (a.w * a.h < HIDEABLE) return false;
+  const r = b.rect;
+  const s = b.style;
+  // Its corners may be round, and what's under a frame's edge shows through it.
+  const edge = Math.max(radiusOf(s), s.frame?.size ?? 0);
+  if (
+    a.x < r.x + edge ||
+    a.y < r.y + edge ||
+    a.x + a.w > r.x + r.w - edge ||
+    a.y + a.h > r.y + r.h - edge
+  )
+    return false;
+  if (
+    s.backgroundColor !== undefined &&
+    s.backgroundGradient === undefined &&
+    s.dither === undefined &&
+    (s.backgroundAlpha === undefined || s.backgroundAlpha >= 255)
+  )
+    return true;
+  return b.kind !== "text" && visible(b).some((k) => hides(k, a));
+}
+
 /**
  * Draws `b` and what is inside it, clipped to `area` (and to `b`). A box with
  * a surface is composited from it, unless `direct` (painting into the
@@ -1169,6 +1200,26 @@ function paint(b: Box, area: Rect, color: number, direct: boolean): void {
   color = s.color ?? color;
   clip(a.x, a.y, a.w, a.h);
   if (s.frame) frameSave(s.frame, r.x, r.y, r.w, r.h);
+  // What's below the topmost box in it that hides the rest isn't drawn: of a
+  // window that shows a frame, that's all but the window.
+  const kids = b.kind === "text" ? [] : visible(b);
+  let first = kids.length - 1;
+  while (first >= 0 && !hides(kids[first], a)) first--;
+  if (first < 0) paintOwn(b, a, color);
+  if (b.kind === "text") return;
+  for (let i = Math.max(0, first); i < kids.length; i++)
+    paint(kids[i], a, color, direct);
+  if (s.frame) {
+    clip(a.x, a.y, a.w, a.h);
+    frameApply(s.frame, r.x, r.y, r.w, r.h);
+  }
+}
+
+/** Draws what b is itself, without what's in it, in `a` (which is within it, and the clip). */
+function paintOwn(b: Box, a: Rect, color: number): void {
+  const r = b.rect;
+  const s = b.style;
+  const radius = radiusOf(s);
   if (s.backgroundGradient)
     gradient(
       r.x,
@@ -1248,12 +1299,6 @@ function paint(b: Box, area: Rect, color: number, direct: boolean): void {
         b.rtl,
       );
     });
-    return;
-  }
-  for (const k of visible(b)) paint(k, a, color, direct);
-  if (s.frame) {
-    clip(a.x, a.y, a.w, a.h);
-    frameApply(s.frame, r.x, r.y, r.w, r.h);
   }
 }
 

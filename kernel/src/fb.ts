@@ -359,10 +359,34 @@ function fillRows(
   y1: number,
   c: number,
 ): void {
+  // (As an int32: storing one is a loop the C compiler makes wide stores of.)
+  const v = c | 0;
   for (let y = y0; y < y1; y++) {
     const row = y * stride;
-    for (let x = row + x0; x < row + x1; x++) px[x] = c;
+    for (let x = row + x0; x < row + x1; x++) px[x] = v;
   }
+}
+
+// Most of what images and surfaces show is opaque: rows of that are copied,
+// and only the rest is blended a pixel at a time. Looking a row through and
+// copying it are loops the C compiler makes wide loads and stores of, where
+// a test for each pixel can't be. A row narrower than this isn't worth it.
+const WHOLE = 32;
+
+/** Whether n pixels from place s on are all opaque. */
+function opaqueRow(src: Uint32Array, s: number, n: number): boolean {
+  let all = -1;
+  for (let i = 0; i < n; i++) all &= src[s + i] | 0;
+  return all >>> 24 === 255;
+}
+function copyRow(
+  dst: Uint32Array,
+  d: number,
+  src: Uint32Array,
+  s: number,
+  n: number,
+): void {
+  for (let i = 0; i < n; i++) dst[d + i] = src[s + i];
 }
 
 /** A solid rectangle (color 0xRRGGBB). */
@@ -507,21 +531,42 @@ function composeRows(
   for (let y = y0; y < y1; y++) {
     const drow = y * stride;
     const srow = (y - sy) * w - sx;
-    for (let x = x0; x < x1; x++) {
-      const c = src[srow + x] | 0;
-      const a = c >>> 24;
-      if (a === 255) dst[drow + x] = c;
-      else if (a !== 0) {
-        // c + the pixel's channels scaled by (255 - a)/255 (all integers in
-        // known bounds: the compiler keeps them in integer registers).
-        const p = dst[drow + x] | 0;
-        const k = 255 - a;
-        let rb = (p & 0xff00ff) * k + 0x800080;
-        let ag = ((p >>> 8) & 0xff00ff) * k + 0x800080;
-        rb = ((rb + ((rb >>> 8) & 0xff00ff)) >>> 8) & 0xff00ff;
-        ag = ((ag + ((ag >>> 8) & 0xff00ff)) >>> 8) & 0xff00ff;
-        dst[drow + x] = c + ((ag << 8) | rb);
-      }
+    // A window's shadow and round corners are at its ends: what's between
+    // them is copied, if it's all opaque.
+    let from = x0;
+    let to = x1;
+    while (from < to && src[srow + from] >>> 24 !== 255) from++;
+    while (to > from && src[srow + to - 1] >>> 24 !== 255) to--;
+    if (to - from >= WHOLE && opaqueRow(src, srow + from, to - from)) {
+      copyRow(dst, drow + from, src, srow + from, to - from);
+      if (from > x0) overRow(dst, drow + x0, src, srow + x0, from - x0);
+      if (to < x1) overRow(dst, drow + to, src, srow + to, x1 - to);
+    } else overRow(dst, drow + x0, src, srow + x0, x1 - x0);
+  }
+}
+
+/** Draws n premultiplied pixels over others. */
+function overRow(
+  dst: Uint32Array,
+  d: number,
+  src: Uint32Array,
+  s: number,
+  n: number,
+): void {
+  for (let i = 0; i < n; i++) {
+    const c = src[s + i] | 0;
+    const a = c >>> 24;
+    if (a === 255) dst[d + i] = c;
+    else if (a !== 0) {
+      // c + the pixel's channels scaled by (255 - a)/255 (all integers in
+      // known bounds: the compiler keeps them in integer registers).
+      const p = dst[d + i] | 0;
+      const k = 255 - a;
+      let rb = (p & 0xff00ff) * k + 0x800080;
+      let ag = ((p >>> 8) & 0xff00ff) * k + 0x800080;
+      rb = ((rb + ((rb >>> 8) & 0xff00ff)) >>> 8) & 0xff00ff;
+      ag = ((ag + ((ag >>> 8) & 0xff00ff)) >>> 8) & 0xff00ff;
+      dst[d + i] = c + ((ag << 8) | rb);
     }
   }
 }
@@ -1186,6 +1231,13 @@ function imageRows(
     const srow = (Math.floor((y - iy) / k) % sh) * sw;
     const row = y * stride;
     const first = Math.floor((x0 - ix) / k);
+    if (k === 1 && x1 - x0 >= WHOLE) {
+      const s = srow + (first % sw);
+      if ((first % sw) + x1 - x0 <= sw && opaqueRow(src, s, x1 - x0)) {
+        copyRow(dst, row + x0, src, s, x1 - x0);
+        continue;
+      }
+    }
     let sub = x0 - ix - first * k;
     let sx = first % sw;
     for (let x = x0; x < x1; x++) {

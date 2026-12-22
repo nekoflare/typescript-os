@@ -157,40 +157,50 @@ class ShmBuffer extends Buffer {
     resource.onEnd(() => pool.unref());
   }
   read(to: Uint32Array, r: Rect): void {
-    const file = this.pool.file;
-    const memory = file.pool;
-    const or = this.opaque ? 0xff000000 : 0;
-    const row = new Uint8Array((r.x1 - r.x0) * 4);
-    for (let y = r.y0; y < r.y1; y++) {
-      let pos = this.offset + y * this.stride + r.x0 * 4;
-      let at = y * this.width + r.x0;
-      let n = r.x1 - r.x0;
-      if (pos % 4 !== 0) {
-        for (let i = 0; i < row.length; i++) {
-          const frame = file.frameAt(Math.floor((pos + i) / PAGE));
-          row[i] =
-            frame === 0 ? 0 : memory.u8[frame * PAGE + ((pos + i) % PAGE)];
-        }
-        copyPixels(to, at, new Uint32Array(row.buffer), 0, n, or);
-        continue;
+    readFile(this, to, r, this.pool.file, this.offset, this.stride);
+  }
+}
+
+/** Buffer.read for one whose pixels are in a file: its first row at `offset`, and `stride` bytes between two. */
+export function readFile(
+  b: Buffer,
+  to: Uint32Array,
+  r: Rect,
+  file: PagedInode,
+  offset: number,
+  stride: number,
+): void {
+  const memory = file.pool;
+  const or = b.opaque ? 0xff000000 : 0;
+  const row = new Uint8Array((r.x1 - r.x0) * 4);
+  for (let y = r.y0; y < r.y1; y++) {
+    let pos = offset + y * stride + r.x0 * 4;
+    let at = y * b.width + r.x0;
+    let n = r.x1 - r.x0;
+    if (pos % 4 !== 0) {
+      for (let i = 0; i < row.length; i++) {
+        const frame = file.frameAt(Math.floor((pos + i) / PAGE));
+        row[i] = frame === 0 ? 0 : memory.u8[frame * PAGE + ((pos + i) % PAGE)];
       }
-      while (n > 0) {
-        const k = Math.min(n, (PAGE - (pos % PAGE)) >> 2);
-        const frame = file.frameAt(Math.floor(pos / PAGE));
-        if (frame !== 0)
-          copyPixels(
-            to,
-            at,
-            memory.u32,
-            (frame * PAGE + (pos % PAGE)) >> 2,
-            k,
-            or,
-          );
-        else to.fill(or, at, at + k);
-        pos += k * 4;
-        at += k;
-        n -= k;
-      }
+      copyPixels(to, at, new Uint32Array(row.buffer), 0, n, or);
+      continue;
+    }
+    while (n > 0) {
+      const k = Math.min(n, (PAGE - (pos % PAGE)) >> 2);
+      const frame = file.frameAt(Math.floor(pos / PAGE));
+      if (frame !== 0)
+        copyPixels(
+          to,
+          at,
+          memory.u32,
+          (frame * PAGE + (pos % PAGE)) >> 2,
+          k,
+          or,
+        );
+      else to.fill(or, at, at + k);
+      pos += k * 4;
+      at += k;
+      n -= k;
     }
   }
 }
@@ -583,12 +593,14 @@ export class Surface {
 
   // ------------------------------------------------------------ coordinates
 
+  /** Its pixels are its buffer's (SDL's surfaces have a viewport that changes nothing). */
   private get plain(): boolean {
+    const { source: s, destination: d, tw, th } = this;
     return (
       this.scale === 1 &&
       this.transform === 0 &&
-      this.source === null &&
-      this.destination === null
+      (s === null || (s.x === 0 && s.y === 0 && s.w === tw && s.h === th)) &&
+      (d === null || (d.w === tw && d.h === th))
     );
   }
   /** Where in its buffer a part of it is, roughly (all of it where that's not simple). */
@@ -622,45 +634,46 @@ export class Surface {
       };
     return rect(0, 0, this.width, this.height);
   }
-  /** The buffer's pixel at a point of it. */
-  private sample(x: number, y: number): number {
-    const s = this.source;
+  /**
+   * Which of the buffer's pixels is at each of its columns from x0 to x1, and
+   * at each of its rows from y0 to y1: the numbers of a column and a row add
+   * up to where it is, however the buffer is turned, cut out and scaled.
+   */
+  private places(
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+  ): { across: Int32Array; down: Int32Array } {
+    const { source: s, transform, tw, th } = this;
     // In the buffer's size as it's turned and scaled...
-    const turned = this.transform % 2 === 1;
-    const bw = (turned ? this.th : this.tw) / this.scale;
-    const bh = (turned ? this.tw : this.th) / this.scale;
-    let u =
-      ((x + 0.5) / this.width) * (s === null ? bw : s.w) +
-      (s === null ? 0 : s.x);
-    let v =
-      ((y + 0.5) / this.height) * (s === null ? bh : s.h) +
-      (s === null ? 0 : s.y);
-    // ...and as it is. (A transform is what was done to the contents: turned counter-clockwise, after being flipped.)
-    u /= bw;
-    v /= bh;
-    let a = u;
-    let b = v;
-    switch (this.transform & 3) {
-      case 1:
-        a = v;
-        b = 1 - u;
-        break;
-      case 2:
-        a = 1 - u;
-        b = 1 - v;
-        break;
-      case 3:
-        a = 1 - v;
-        b = u;
-        break;
+    const turned = transform % 2 === 1;
+    const bw = (turned ? th : tw) / this.scale;
+    const bh = (turned ? tw : th) / this.scale;
+    const at = (n: number, size: number, from: number, part: number): number =>
+      from + ((n + 0.5) / size) * part;
+    // ...and as it is. (A transform is what was done to the contents: turned
+    // counter-clockwise, after being flipped.) What's across in it is down in
+    // the buffer if it's turned a quarter.
+    const pixel = (part: number, count: number): number =>
+      Math.max(0, Math.min(count - 1, Math.floor(part * count)));
+    const flipped = transform >= 4;
+    const quarter = transform & 3;
+    const back = quarter === 1 || quarter === 2;
+    const up = quarter === 2 || quarter === 3;
+    const across = new Int32Array(x1 - x0);
+    for (let x = x0; x < x1; x++) {
+      const u = at(x, this.width, s?.x ?? 0, s?.w ?? bw) / bw;
+      const part = back !== flipped ? 1 - u : u;
+      across[x - x0] = turned ? pixel(part, th) * tw : pixel(part, tw);
     }
-    if (this.transform >= 4) {
-      if (turned) b = 1 - b;
-      else a = 1 - a;
+    const down = new Int32Array(y1 - y0);
+    for (let y = y0; y < y1; y++) {
+      const v = at(y, this.height, s?.y ?? 0, s?.h ?? bh) / bh;
+      const part = up ? 1 - v : v;
+      down[y - y0] = turned ? pixel(part, tw) : pixel(part, th) * tw;
     }
-    const px = Math.max(0, Math.min(this.tw - 1, Math.floor(a * this.tw)));
-    const py = Math.max(0, Math.min(this.th - 1, Math.floor(b * this.th)));
-    return (this.texture as Uint32Array)[py * this.tw + px];
+    return { across, down };
   }
 
   // ------------------------------------------------------------ the tree
@@ -794,11 +807,21 @@ export class Surface {
       }
       return;
     }
-    const row = new Uint32Array(x1 - x0);
+    if (y0 >= y1) return;
+    const n = x1 - x0;
+    const { across, down } = this.places(x0 - x, y0 - y, x1 - x, y1 - y);
+    // Rows that are the buffer's (it's upside down, or cut out) are copied whole.
+    let straight = true;
+    for (let i = 1; i < n && straight; i++)
+      straight = across[i] === across[0] + i;
+    const row = straight ? texture : new Uint32Array(n);
     for (let j = y0; j < y1; j++) {
-      for (let i = x0; i < x1; i++) row[i - x0] = this.sample(i - x, j - y);
-      if (bare || this.opaque) copyPixels(to, j * w + x0, row, 0, x1 - x0, 0);
-      else blendPixels(to, j * w + x0, row, 0, x1 - x0);
+      const line = down[j - y0];
+      if (!straight)
+        for (let i = 0; i < n; i++) row[i] = texture[line + across[i]];
+      const from = straight ? line + across[0] : 0;
+      if (bare || this.opaque) copyPixels(to, j * w + x0, row, from, n, 0);
+      else blendPixels(to, j * w + x0, row, from, n);
     }
   }
 }
