@@ -64,7 +64,7 @@ import {
   upperProduct,
 } from "./sse.js";
 import type { createSse } from "./sse.js";
-import { Sse } from "./sseops.js";
+import { Sse, Whole } from "./sseops.js";
 import type { X87 } from "./x87.js";
 
 /** What there is of XCR0's: the x87's state, SSE's, AVX's; and how much memory XSAVE takes for it. */
@@ -1846,6 +1846,7 @@ export function createInterpreter(
     };
   }
   run[Op.VWhole] = (i) => {
+    if (i.aux === Whole.Permd) remember(i, i.v);
     sse.all[i.aux](i.d, i.v, operand(i), i.imm);
     if (i.vex === 1) clear(i.d);
   };

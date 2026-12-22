@@ -84,18 +84,30 @@ function shuffles(r) {
     [0, 0, 0],
   ]);
   const long = r.below(2);
+  const permute = r.below(3) === 0;
   const counter = [0, 8, 16, 24].map((n) => ((MIDDLE + 0x800) >>> n) & 255);
   const loop = [
-    // vpshufb d, v, mask; vpaddb ymm5, ymm5, d
-    ...vexed({
-      map: 2,
-      pp: 1,
-      long,
-      op: 0,
-      reg: d,
-      other: v,
-      ...(r.below(2) ? { rm: mask } : { mem: { base: 3, disp: -64 } }),
-    }),
+    // vpshufb d, v, mask (or vpermd d, mask, v); vpaddb ymm5, ymm5, d
+    // (vpermd has it the other way round, and only of 32 bytes.)
+    ...(permute
+      ? vexed({
+          map: 2,
+          pp: 1,
+          long: 1,
+          op: 0x36,
+          reg: d,
+          other: mask,
+          ...(r.below(2) ? { rm: v } : { mem: { base: 3, disp: -64 } }),
+        })
+      : vexed({
+          map: 2,
+          pp: 1,
+          long,
+          op: 0,
+          reg: d,
+          other: v,
+          ...(r.below(2) ? { rm: mask } : { mem: { base: 3, disp: -64 } }),
+        })),
     ...vexed({ pp: 1, long: 1, op: 0xfc, reg: 5, other: 5, rm: d }),
   ];
   // vpaddb mask, mask, ymm7, unless it isn't the last time

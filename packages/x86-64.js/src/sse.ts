@@ -5,7 +5,7 @@
 // whatever MXCSR says; conversions to integers round as it says. Of its
 // exceptions' flags there are the invalid operation's and the division by zero's.
 import { IMM } from "./insn.js";
-import { fmaDouble, fmaDoubles, fmaSingle } from "./fma.js";
+import { fmaDouble, fmaDoubles, fmaSingle, fmaSingles } from "./fma.js";
 import { MXCSR, TEMP2, UPPER_HALF, XMM } from "./state.js";
 import { Sse, Whole } from "./sseops.js";
 
@@ -72,6 +72,14 @@ export function createSse(S: Int32Array): {
   /** Whole's: d = f(v, s, imm). */
   all: ((d: number, v: number, s: number, imm: number) => void)[];
   fma: (d: number, v: number, s: number, how: number, long: boolean) => void;
+  singles: (
+    d: number,
+    a: number,
+    c: number,
+    e: number,
+    kind: number,
+    long: boolean,
+  ) => void;
   toHalves: (to: number, s: number, imm: number) => void;
   F: Float32Array;
   D: Float64Array;
@@ -1205,6 +1213,33 @@ export function createSse(S: Int32Array): {
       S[d] = lo;
     }
   };
+  const rest32 = [0, 1, 2, 3].map(
+    (kind) =>
+      (d: number, a: number, c: number, e: number): void =>
+        singly(d, a, c, e, kind),
+  );
+  /** Packed floats' FMA of kinds 0 to 3, on registers. */
+  function singles(
+    d: number,
+    a: number,
+    c: number,
+    e: number,
+    kind: number,
+    long: boolean,
+  ): void {
+    fmaSingles(
+      F,
+      w(d),
+      w(a),
+      w(c),
+      w(e),
+      4 * HIGHER,
+      long,
+      kind & 2 ? -1 : 1,
+      kind & 1 ? -1 : 1,
+      rest32[kind],
+    );
+  }
   const rests = [0, 1, 2, 3].map(
     (kind) =>
       (d: number, a: number, c: number, e: number): void =>
@@ -1241,6 +1276,7 @@ export function createSse(S: Int32Array): {
         );
       return;
     }
+    if (!(how & 96) && kind < 4) return singles(d, a, c, e, kind, long);
     const f = how & 32 ? doubly : singly;
     const step = how & 32 ? 2 : 1;
     for (let half = 0; half <= (long ? HIGHER : 0); half += HIGHER)
@@ -1256,7 +1292,7 @@ export function createSse(S: Int32Array): {
       }
   }
 
-  return { run, all, fma, toHalves, F, D };
+  return { run, all, fma, singles, toHalves, F, D };
 }
 
 /** The upper word of two unsigned words' product, whose lower one is `lo`: a double is off by less than half of 2^32. */

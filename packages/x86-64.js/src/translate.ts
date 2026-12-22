@@ -371,6 +371,7 @@ export function createTranslator(
     A: sse.all,
     zu: I.zeroUppers,
     X: sse.fma,
+    Y: sse.singles,
     M4: I.product,
     mu: I.multiply,
     mi: I.multiplySigned,
@@ -1827,7 +1828,7 @@ export function createTranslator(
           // (If the mask is what it was so far.)
           const { mask } = insn;
           if (mask === null || mask.length !== each.length) return false;
-          const same = mask.map((m, n) => `${w(s, n)}^${m}`).join("|");
+          const same = mask.map((m, n) => `${w(s, n)}^${signed(m)}`).join("|");
           const then = aside(() =>
             mask
               .map((m, n) => keep(shuffled(n < 4 ? v : v + UPPER_HALF, m)))
@@ -2049,6 +2050,29 @@ export function createTranslator(
             `${word(d)}=${word(d, 2)};${word(d, 1)}=${word(d, 3)};${word(d, 2)}=${word(s, 2)};${word(d, 3)}=${word(s, 3)};`,
           );
           return;
+        case Sse.Punpcklbw:
+        case Sse.Punpckhbw:
+        case Sse.Punpcklwd:
+        case Sse.Punpckhwd: {
+          const n = op === Sse.Punpckhbw || op === Sse.Punpckhwd ? 2 : 0;
+          const from = [n, n + 1].map((k) => [
+            keep(word(d, k)),
+            keep(word(s, k)),
+          ]);
+          if (op === Sse.Punpcklwd || op === Sse.Punpckhwd)
+            return become(
+              from.flatMap(([a, b]) => [
+                `${a}&65535|${b}<<16`,
+                `${a}>>>16|${b}&-65536`,
+              ]),
+            );
+          return become(
+            from.flatMap(([a, b]) => [
+              `${a}&255|(${b}&255)<<8|(${a}&65280)<<8|(${b}&65280)<<16`,
+              `${a}>>>16&255|${b}>>>8&65280|${a}>>>8&16711680|${b}&-16777216`,
+            ]),
+          );
+        }
         case Sse.Punpckldq:
         case Sse.Unpcklps:
           return become([word(d), word(s), word(d, 1), word(s, 1)]);
@@ -2303,6 +2327,25 @@ export function createTranslator(
               }
               break;
             }
+            case Whole.Permd: {
+              const call = `A[${i.aux}](${d},${i.v},${s},${i.imm});`;
+              const { mask } = i;
+              if (mask === null || mask.length === 0) {
+                say(call);
+                break;
+              }
+              // (As pshufb's.)
+              const w = (r: number, n: number): string =>
+                word(n < 4 ? r : r + UPPER_HALF, n & 3);
+              const same = mask.map((m, n) => `${w(i.v, n)}^${signed(m)}`);
+              const then = aside(() =>
+                mask
+                  .map((m) => keep(w(s, m & 7)))
+                  .forEach((t, n) => say(`${w(d, n)}=${t};`)),
+              );
+              real(`(${same.join("|")})===0`, then, call);
+              break;
+            }
             default:
               say(`A[${i.aux}](${d},${i.v},${s},${i.imm});`);
           }
@@ -2498,38 +2541,9 @@ export function createTranslator(
         form === 0 ? [d, s, v] : form === 1 ? [v, d, s] : [v, s, d];
       const call = `X(${d},${v},${s},${how},${long});`;
       const minus = (x: string, not: boolean): string => (not ? `-${x}` : x);
-      if (!(how & 32 || scalar)) {
-        const lanes = long ? [0, 1, 2, 3, 4, 5, 6, 7] : [0, 1, 2, 3];
-        const where = (r: number, n: number): number =>
-          at32(n < 4 ? r : r + UPPER_HALF, n & 3);
-        const off: string[] = [];
-        const got = lanes.map((n) => {
-          // (4 and 5 are 0 and 1 by turns.)
-          const k = kind < 4 ? kind : (n + kind + 1) & 1;
-          const [q, by] = fused(
-            flt(where(a, n)),
-            flt(where(b, n)),
-            flt(where(c, n)),
-            k,
-          );
-          off.push(by);
-          return q;
-        });
-        real(
-          `${off.join("+")}===0`,
-          got.map((t, n) => `E[${where(d, n)}]=${t};`).join(""),
-          call,
-        );
-        // (Its last bits may not be what they'd be here, if it was called.)
-        if (often(i)) {
-          wrote(d);
-          if (long) wrote(d + UPPER_HALF);
-        } else got.forEach((t, n) => wrote32(where(d, n), t));
-        if (!long) clear(d);
-        return;
-      }
-      if (kind > 3) {
-        say(call);
+      // (Floats' are a call: it's as fast, and V8 has enough to do with the rest.)
+      if (kind > 3 || !(how & 32 || scalar)) {
+        say(kind > 3 ? call : `Y(${d},${a},${b},${c},${kind},${long});`);
         wrote(d);
         if (long) wrote(d + UPPER_HALF);
         else clear(d);

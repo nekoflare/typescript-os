@@ -114,6 +114,32 @@ function exactly(a: number, b: number, c: number): number {
 }
 
 /**
+ * FMA of floats in an array: four of them from `d` on, and if `long` as many
+ * `half` further on, as fmaDoubles has it. A sum that isn't exact doesn't
+ * matter if a little more and a little less make the same float (which NaNs
+ * never do).
+ */
+export function fmaSingles(
+  V: Float32Array,
+  d: number,
+  a: number,
+  b: number,
+  c: number,
+  half: number,
+  long: boolean,
+  sp: number,
+  sc: number,
+  rest: (d: number, a: number, b: number, c: number) => void,
+): void {
+  for (let h = 0; h <= (long ? half : 0); h += half)
+    for (let i = h; i < h + 4; i++) {
+      const t = sp * V[a + i] * V[b + i] + sc * V[c + i];
+      const q = Math.fround(t * 1.0000000000000002);
+      if (q === Math.fround(t * 0.9999999999999998)) V[d + i] = q;
+      else rest(d + i, a + i, b + i, c + i);
+    }
+}
+/**
  * FMA of doubles in an array: `n` of them from `d` on become those at `a`
  * times those at `b` plus those at `c`, `sp` and `sc` (1 or -1) being the
  * product's and c's signs; `odd` is what's left for fmaDouble and who knows
