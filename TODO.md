@@ -363,7 +363,7 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 ## Doom
 
 - [ ] Not tried in QEMU yet (written without a build). Speed of the renderer under jsosc unknown; the first open parses the whole IWAD synchronously (the app stalls meanwhile)
-- [ ] Known bug: the renderer of 1993 draws no monsters, items, barrels or see-through walls (upstream left R_DrawMasked's world sprites out of `render/assembledGameplay.ts`; the projection and clipping are there, `spriteProjection.ts` and `spriteClip.ts`), and switches and changed floors keep their look
+- [ ] The renderer of 1993 doesn't change the look of switches that were pressed or of floors that change theirs (DOOM (RT) does), nor animate walls
 - [ ] The line specials that change a room's light do nothing (stubs upstream)
 - [ ] DOOM (RT): invulnerability doesn't turn the colors around; the slime's waves and the light things give each other are the GPU's only; not tried natively
 - [ ] The IWAD is in the kernel's .rodata: if anything in the engine writes into a lump it faults (nothing should)

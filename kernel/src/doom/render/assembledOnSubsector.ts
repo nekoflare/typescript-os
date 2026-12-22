@@ -62,6 +62,7 @@ import type { VisplanePool } from "./visplanes";
 import { makeWallDrawers } from "./wallDrawers";
 import type { WallDrawContext } from "./wallDrawers";
 import type { PatchByName } from "./wallPatchPlacements";
+import type { DrawSegRecorder } from "./wallStore";
 
 import { freeze } from "@/doom/jsos";
 
@@ -95,6 +96,9 @@ export interface AssembledOnSubsectorConfig {
   readonly drawContext: WallDrawContext;
   /** Optional `texturetranslation` / `textureheight` indirection (defaults identity/zero). */
   readonly textures?: StoreWallRangeTextures;
+  /** TypeScriptOS: who keeps the walls for the masked pass, and hears of each subsector that's drawn. */
+  readonly recorder?: DrawSegRecorder;
+  readonly onVisit?: (subsectorIndex: number) => void;
 }
 
 /**
@@ -184,9 +188,10 @@ export function makeAssembledOnSubsector(
         }),
         drawSolid,
         drawTwoSided,
+        config.recorder === undefined ? {} : { recorder: config.recorder },
       );
 
-    return makeSubsectorVisitor({
+    const visitor = makeSubsectorVisitor({
       subsectorAt: accessors.subsectorAt,
       frontsectorOf: accessors.frontsectorOf,
       addLineSegAt: accessors.addLineSegAt,
@@ -195,5 +200,9 @@ export function makeAssembledOnSubsector(
       state: clipState,
       makeSegStore,
     });
+    return (subsectorIndex: number): void => {
+      config.onVisit?.(subsectorIndex);
+      visitor(subsectorIndex);
+    };
   };
 }

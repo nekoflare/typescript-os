@@ -65,6 +65,8 @@ import type { RenderPlayerViewResult } from "./renderPlayerView";
 import { SKY_TEXTURE_MID, computePspriteIscale, computeSkyIscale } from "./sky";
 import type { SetupFramePlayer } from "./setupFrame";
 import { createVisplanePool } from "./visplanes";
+import { MaskedPass } from "./maskedPass";
+import type { SpriteThing } from "./maskedPass";
 
 /** Episode-1 sky flat marker (r_data.c `SKYFLATNAME`). */
 const SKY_FLAT_NAME = "F_SKY1";
@@ -82,6 +84,8 @@ export interface AssembledGameplayDeps {
   readonly mapData: MapData;
   /** The launcher's reused palette-indexed framebuffer (`SCREENWIDTH * SCREENHEIGHT`). */
   readonly framebuffer: Uint8Array;
+  /** TypeScriptOS: whatever is in the level and may be seen. */
+  readonly things: () => Iterable<SpriteThing>;
 }
 
 /**
@@ -211,6 +215,26 @@ export function makeAssembledGameplayRenderer(
   const colormapLump = new Uint8Array(textures.colormaps.length * 256);
   textures.colormaps.forEach((row, ramp) => colormapLump.set(row, ramp * 256));
 
+  // TypeScriptOS: the things and the walls seen through (maskedPass.ts).
+  const masked = new MaskedPass({
+    viewport,
+    framebuffer: windowedFramebuffer,
+    screenWidth: SCREENWIDTH,
+    ceilingClip,
+    floorClip,
+    sprites,
+    metrics: spriteMetrics,
+    patchFor,
+    scalelightRows,
+    colormaps: textures.colormaps,
+    colormapLump,
+    orderedDefinitions: textures.orderedDefinitions,
+    pnames: textures.pnames,
+    patchByName: textures.patchByName,
+    sectors: deps.mapData.sectors,
+    things: deps.things,
+  });
+
   // The per-frame Player (psprite state + powers + sector light) the
   // deferred R_DrawMasked/R_DrawPlayerSprites slot reads (mirrors the
   // `currentLeveltime` mutable-holder pattern used for animated flats).
@@ -255,6 +279,9 @@ export function makeAssembledGameplayRenderer(
         ceilingClip,
         floorClip,
       },
+      recorder: masked,
+      onVisit: (subsector) =>
+        masked.visit(deps.mapData.subsectorSectors[subsector]!),
     },
     planes: {
       skyTexture: textures.skyTexture,
@@ -275,11 +302,8 @@ export function makeAssembledGameplayRenderer(
       screenWidth: SCREENWIDTH,
     },
     // r_main.c R_RenderPlayerView: R_DrawMasked() after R_DrawPlanes()
-    // (R_DrawMasked ends with R_DrawPlayerSprites()). World sprites /
-    // masked midtextures (R_AddSprites + the drawseg pool) are a later
-    // increment; the weapon psprite — present in every reference frame
-    // — is the gameplay-e1m1 prerequisite and is drawn here.
-    drawMasked: (): void => {
+    // (R_DrawMasked ends with R_DrawPlayerSprites()).
+    drawMasked: (frame): void => {
       const player = currentPlayer;
       if (player === null || player.mo === null) {
         return;
@@ -292,33 +316,35 @@ export function makeAssembledGameplayRenderer(
         pspriteOf(player.psprites[0]!),
         pspriteOf(player.psprites[1]!),
       ];
-      drawPlayerSprites(
-        psprites,
-        sprites,
-        spriteMetrics,
-        patchFor,
-        {
-          centerXFrac: viewport.centerXFrac,
-          centerYFrac: viewport.centerYFrac,
-          centerY: viewport.centerY,
-          viewWidth: viewport.viewWidth,
-          viewHeight: viewport.viewHeight,
-          detailShift: viewport.detailShift,
-          screenWidth: SCREENWIDTH,
-        },
-        {
-          sectorLightLevel,
-          extralight: player.extralight,
-          invisibilityPower: player.powers[VANILLA_PW_INVISIBILITY] ?? 0,
-          fixedColormapRow:
-            player.fixedcolormap > 0
-              ? (textures.colormaps[player.fixedcolormap] ?? null)
-              : null,
-          scalelightRows,
-          colormaps: colormapLump,
-        },
-        windowedFramebuffer,
-      );
+      const drawWeapon = (): void =>
+        drawPlayerSprites(
+          psprites,
+          sprites,
+          spriteMetrics,
+          patchFor,
+          {
+            centerXFrac: viewport.centerXFrac,
+            centerYFrac: viewport.centerYFrac,
+            centerY: viewport.centerY,
+            viewWidth: viewport.viewWidth,
+            viewHeight: viewport.viewHeight,
+            detailShift: viewport.detailShift,
+            screenWidth: SCREENWIDTH,
+          },
+          {
+            sectorLightLevel,
+            extralight: player.extralight,
+            invisibilityPower: player.powers[VANILLA_PW_INVISIBILITY] ?? 0,
+            fixedColormapRow:
+              player.fixedcolormap > 0
+                ? (textures.colormaps[player.fixedcolormap] ?? null)
+                : null,
+            scalelightRows,
+            colormaps: colormapLump,
+          },
+          windowedFramebuffer,
+        );
+      masked.draw(frame, drawWeapon);
     },
   };
 
@@ -340,6 +366,7 @@ export function makeAssembledGameplayRenderer(
     ceilingClip.fill(-1);
     floorClip.fill(viewport.viewHeight);
     currentPlayer = player; // the deferred drawMasked slot reads this
+    masked.begin();
     const setupFramePlayer: SetupFramePlayer = {
       mobjX: mobj.x,
       mobjY: mobj.y,

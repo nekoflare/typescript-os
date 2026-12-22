@@ -35,6 +35,7 @@ import { buildStoreWallRangeSeg } from "./segRenderModel";
 import type { StoreWallRangeFn } from "./solidSegs";
 import { storeWallRange } from "./storeWallRange";
 import type {
+  StoreWallRangeSeg,
   StoredWallRange,
   StoreWallRangeTextures,
   StoreWallRangeView,
@@ -45,8 +46,16 @@ export type ResolveRenderSegDeps = (
   stored: StoredWallRange,
 ) => RenderSegResolved;
 
+/** TypeScriptOS: who keeps the drawsegs (maskedPass.ts), told of each wall before it's drawn and after. */
+export interface DrawSegRecorder {
+  /** Gives where to put its masked texture's columns, if it has one. */
+  before(seg: StoreWallRangeSeg, stored: StoredWallRange): Int16Array | null;
+  after(): void;
+}
+
 /** Optional DI hooks (default to the committed pipeline). */
 export interface WallStoreHooks {
+  readonly recorder?: DrawSegRecorder;
   readonly storeWallRangeFn?: typeof storeWallRange;
   readonly renderSegFn?: typeof renderSeg;
 }
@@ -77,11 +86,15 @@ export function makeWallStore(
   const dispatch = hooks.renderSegFn ?? renderSeg;
 
   return (first: number, last: number): void => {
-    const stored = store(
-      buildStoreWallRangeSeg(model, first, last, rwAngle1),
-      view,
-      textures,
+    const seg = buildStoreWallRangeSeg(model, first, last, rwAngle1);
+    const stored = store(seg, view, textures);
+    const maskedTextureCol = hooks.recorder?.before(seg, stored) ?? null;
+    dispatch(
+      stored,
+      { ...resolve(stored), maskedTextureCol },
+      drawSolid,
+      drawTwoSided,
     );
-    dispatch(stored, resolve(stored), drawSolid, drawTwoSided);
+    hooks.recorder?.after();
   };
 }

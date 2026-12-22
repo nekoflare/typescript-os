@@ -58,6 +58,7 @@ import {
 } from "@/doom/ui/automap";
 import type { AutomapState, Line2D } from "@/doom/ui/automap";
 import { makeAssembledGameplayRenderer } from "@/doom/render/assembledGameplay";
+import type { SpriteThing } from "@/doom/render/maskedPass";
 import type { RenderPlayerViewResult } from "@/doom/render/renderPlayerView";
 import type { DirectoryEntry } from "@/doom/wad/directory";
 import { parseWadDirectory } from "@/doom/wad/directory";
@@ -67,6 +68,7 @@ import { createBlockThingsGrid } from "@/doom/world/checkPosition";
 import type { BlockThingsGrid } from "@/doom/world/checkPosition";
 import {
   MF_AMBUSH,
+  MF_NOSECTOR,
   MF_SPAWNCEILING,
   MOBJINFO,
   Mobj,
@@ -75,7 +77,7 @@ import {
   ONFLOORZ,
   spawnMobj,
 } from "@/doom/world/mobj";
-import { ThinkerList } from "@/doom/world/thinkers";
+import { REMOVED, ThinkerList } from "@/doom/world/thinkers";
 import { xyMovement } from "@/doom/world/xyMovement";
 import { VIEWHEIGHT, zMovement } from "@/doom/world/zMovement";
 import type { LightThinker } from "@/doom/specials/lights";
@@ -338,6 +340,7 @@ export function createLauncherSession(
     wadBuffer: resources.wadBuffer,
     mapData,
     framebuffer,
+    things: () => thingsSeen(thinkerList, mapData),
   });
 
   return {
@@ -460,6 +463,20 @@ export function advanceLauncherSession(
   movePsprites(session.player);
 
   session.levelTime += 1;
+}
+
+/** TypeScriptOS: the level's things, for the renderer, each with the sector it's in. */
+function thingsSeen(thinkerList: ThinkerList, map: MapData): SpriteThing[] {
+  const seen: SpriteThing[] = [];
+  thinkerList.forEach((t) => {
+    // (MF_NOSECTOR: not to be seen, as in no sector's list of things.)
+    if (!(t instanceof Mobj) || t.action === REMOVED) return;
+    if ((t.flags & MF_NOSECTOR) !== 0) return;
+    const { x, y, z, angle, sprite, frame, flags } = t;
+    const sector = sectorIndexAt(x, y, map.nodes, map.subsectorSectors);
+    seen.push({ x, y, z, angle, sprite, frame, flags, sector });
+  });
+  return seen;
 }
 
 export function renderLauncherFrame(session: LauncherSession): Uint8Array {

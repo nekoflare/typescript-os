@@ -29,6 +29,9 @@ By hand:
 - `launcher/gameRuntime.ts` (`tickGame`), parts of p_user.c's P_PlayerThink upstream hadn't wired:
   weapon changes (BT_CHANGE), P_DeathThink (the view sinks; use asks for rebirth), the power-up,
   damage and bonus counters with the fixed colormaps, and the automap ticker while it's up
+- `render/maskedPass.ts` is new: monsters, items and walls that are seen through (r_things.c's R_DrawMasked and
+  r_segs.c's drawsegs), which upstream projects and clips but never drew; `render/wallStore.ts`,
+  `assembledOnSubsector.ts`, `assembledGameplay.ts` and `launcher/session.ts` call it
 - `launcher/gameRuntime.ts`: `tickGame` runs the rooms' flickering lights, and `renderStatusBar` draws the
   status bar alone, for `shell/apps/doom-rt/`, which draws the levels by ray tracing
 - `launcher/gameHost.ts`: fire and weapon keys in the input, Escape opens the menu over a paused game,
