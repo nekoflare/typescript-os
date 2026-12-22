@@ -154,7 +154,7 @@ obj-$(ARCH)/posix/programs.ts: $(POSIX_PROGRAMS:%=obj-$(ARCH)/posix/%.bin)
 
 obj-$(ARCH)/posix/main.js: obj-$(ARCH)/posix/programs.ts $(wildcard posix/*.ts) $(shell find ../src -name '*.ts') ../package-lock.json
 	../node_modules/.bin/esbuild posix/main.ts --bundle --format=esm --platform=neutral --external:jsos:intrinsics --target=es2022 \
-		--loader:.bin=binary --alias:programs=./obj-$(ARCH)/posix/programs.ts --define:__JSOS_ARCH__='"$(ARCH)"' \
+		--loader:.bin=binary --alias:programs=./obj-$(ARCH)/posix/programs.ts --define:__JSOS_ARCH__='"$(ARCH)"' --define:__JSOS_USER_ARCH__='"$(ARCH)"' \
 		--main-fields=module,main --log-level=warning --outfile=$@
 
 obj-$(ARCH)/posix/main.c: obj-$(ARCH)/posix/main.js $(JSOSC_DEPS) GNUmakefile

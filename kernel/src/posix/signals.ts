@@ -87,7 +87,7 @@ export function defaultAction(
 const UC = SIGINFO.size;
 const REGS = UC + UCONTEXT.size;
 const MC = MCONTEXT.x86_64;
-const FRAME = REGS + MCONTEXT[__JSOS_ARCH__ as keyof typeof MCONTEXT].size;
+const FRAME = REGS + MCONTEXT[__JSOS_USER_ARCH__ as keyof typeof MCONTEXT].size;
 const FPREGS = REGS + MC.offset("__fpregs");
 const FPSIZE = REGS + MC.offset("__fpsize");
 const TRAPNO = REGS + MC.offset("__trapno");
@@ -101,13 +101,15 @@ const USER_SS = 0x53;
 
 /** The most a signal's frame takes, with FPU state of so many bytes (AT_MINSIGSTKSZ). */
 export function signalStackBytes(fpBytes: number): number {
-  return __JSOS_ARCH__ === "x86_64" ? FRAME + 15 + fpBytes + 63 : FRAME + 15;
+  return __JSOS_USER_ARCH__ === "x86_64"
+    ? FRAME + 15 + fpBytes + 63
+    : FRAME + 15;
 }
 
 /** What an exception of the architecture's is to a program. */
 export function signalOf(cpu: Cpu): SigInfo {
   const { code, pc: addr, address } = cpu;
-  if (__JSOS_ARCH__ === "x86_64") {
+  if (__JSOS_USER_ARCH__ === "x86_64") {
     const trap = { trap: code, error: cpu.error };
     switch (code) {
       case 0:
@@ -240,20 +242,23 @@ function pushFrame(
     floor = alt.sp;
   }
   const fpAt =
-    __JSOS_ARCH__ === "x86_64" ? Math.floor((sp - cpu.fp.length) / 64) * 64 : 0;
+    __JSOS_USER_ARCH__ === "x86_64"
+      ? Math.floor((sp - cpu.fp.length) / 64) * 64
+      : 0;
   const at =
-    Math.floor(((__JSOS_ARCH__ === "x86_64" ? fpAt : sp) - FRAME) / 16) * 16;
+    Math.floor(((__JSOS_USER_ARCH__ === "x86_64" ? fpAt : sp) - FRAME) / 16) *
+    16;
   // (Nor below the alternate stack, which it doesn't fit.)
   if (at < floor || t.proc.signalEntry === 0) return false;
   const mask = t.savedMask ?? t.mask;
   t.savedMask = null;
   const b = new Uint8Array(
-    __JSOS_ARCH__ === "x86_64" ? fpAt + cpu.fp.length - at : FRAME,
+    __JSOS_USER_ARCH__ === "x86_64" ? fpAt + cpu.fp.length - at : FRAME,
   );
   b.set(siginfoBytes(info));
   b.set(UCONTEXT.encode({ uc_sigmask: mask, uc_stack: altStackBytes(t) }), UC);
   b.set(cpu.registers(), REGS);
-  if (__JSOS_ARCH__ === "x86_64") {
+  if (__JSOS_USER_ARCH__ === "x86_64") {
     const d = new DataView(b.buffer);
     d.setUint32(FPREGS, fpAt % 4294967296, true);
     d.setUint32(FPREGS + 4, Math.floor(fpAt / 4294967296), true);
@@ -270,7 +275,7 @@ function pushFrame(
   } else b.set(cpu.fp, REGS + 8 * REGISTERS);
   if (!t.proc.space.write(at, b)) return false;
   // (x86-64: in its 64-bit code, FS's base the thread pointer; GS is as it was.)
-  if (__JSOS_ARCH__ === "x86_64") cpu.enterHandler();
+  if (__JSOS_USER_ARCH__ === "x86_64") cpu.enterHandler();
   cpu.flags = 0;
   cpu.sp = at;
   cpu.setArgument(0, info.signo);
@@ -297,7 +302,7 @@ export function signalReturn(t: Thread, at: number): boolean {
   if (!read(at, b)) return false;
   const regs = REGS - UC;
   let fp: Uint8Array | null;
-  if (__JSOS_ARCH__ === "x86_64") {
+  if (__JSOS_USER_ARCH__ === "x86_64") {
     const mc = b.subarray(regs);
     const where = MC.get(mc, "__fpregs");
     if (where === 0) fp = null;
@@ -311,7 +316,7 @@ export function signalReturn(t: Thread, at: number): boolean {
     fp = b.subarray(from, from + cpu.fp.length);
   }
   cpu.restore(b.subarray(regs, regs + 8 * REGISTERS), fp);
-  if (__JSOS_ARCH__ === "x86_64") {
+  if (__JSOS_USER_ARCH__ === "x86_64") {
     const d = new DataView(b.buffer, b.byteOffset);
     const sel = SELECTORS - UC;
     cpu.restoreSegments(

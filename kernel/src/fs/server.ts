@@ -344,8 +344,10 @@ export class FileServer {
       fail("EACCES");
     if (node.type === S_IFBLK && !(node instanceof DiskFile)) fail("ENXIO");
     if (flags & OPEN_DIRECTORY && !(node instanceof Directory)) fail("ENOTDIR");
-    if (flags & OPEN_EXEC) node.check(who, X_OK);
-    else {
+    if (flags & OPEN_EXEC) {
+      node.check(who, X_OK);
+      node.willRun();
+    } else {
       if (node instanceof Directory && (flags & OPEN_WRITE || making))
         fail("EISDIR");
       node.check(

@@ -21,6 +21,8 @@
 // that agents' modules are chunks of one build, with one
 // jsos:intrinsics.
 import {
+  constants,
+  cpSync,
   existsSync,
   readFileSync,
   readdirSync,
@@ -36,6 +38,8 @@ import type { Plugin, UserConfig } from "vite";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const kernel = path.resolve(here, "../..");
 const repo = path.resolve(kernel, "..");
+/** The userland in pieces (`npm run userland`), if it was made: it goes with the build as it is. */
+const userland = path.join(here, "userland");
 
 /** The names in the X(...) list of C macro `name`, defined in `file`. */
 function cList(file: string, name: string): string[] {
@@ -75,6 +79,23 @@ function embedded(): Plugin {
   return {
     name: "jsos-embedded",
     configureServer(server) {
+      server.middlewares.use("/@jsos/userland/", (req, res) => {
+        const file = path.join(userland, (req.url ?? "").split("?")[0]);
+        if (!file.startsWith(userland) || !existsSync(file)) {
+          res.statusCode = 404;
+          res.end();
+          return;
+        }
+        res.setHeader("Content-Type", "application/octet-stream");
+        res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+        res.setHeader(
+          "Cache-Control",
+          path.basename(file) === "index"
+            ? "no-cache"
+            : "public, max-age=31536000, immutable",
+        );
+        res.end(readFileSync(file));
+      });
       server.middlewares.use("/@jsos/", (req, res) => {
         const [kind, id] = (req.url ?? "").replace(/^\//, "").split(/[/?]/);
         const file = embeddedFiles()[kind]?.[Number(id)];
@@ -250,10 +271,22 @@ const kernelCode = {
         find: "jsos:intrinsics",
         replacement: path.join(here, "intrinsics.ts"),
       },
+      // This repository's own: the one's sources, whose async functions are
+      // lowered as the kernel's are; the other as tsc made it, which has its
+      // enums' numbers in place.
+      {
+        find: "piecemeal.js",
+        replacement: path.join(repo, "packages/piecemeal.js/src/index.ts"),
+      },
+      {
+        find: "x86-64.js",
+        replacement: path.join(repo, "packages/x86-64.js/dist/index.js"),
+      },
     ],
   },
   define: {
     __JSOS_ARCH__: JSON.stringify("web"),
+    __JSOS_USER_ARCH__: JSON.stringify("x86_64"),
     __JSOS_PACKAGES__: JSON.stringify({
       bundled: [],
       build: [],
@@ -351,11 +384,34 @@ const isolated = {
   "Cross-Origin-Embedder-Policy": "require-corp",
 };
 
+/** The userland's pieces are part of what's built, though too many for Vite to look at. */
+function userlandFiles(): Plugin {
+  return {
+    name: "jsos-userland",
+    apply: "build",
+    writeBundle(options) {
+      if (existsSync(userland))
+        cpSync(userland, path.join(options.dir as string, "@jsos/userland"), {
+          recursive: true,
+          // (Not twice on the disk, where that can be.)
+          mode: constants.COPYFILE_FICLONE,
+        });
+    },
+  };
+}
+
 export default defineConfig({
   root: here,
   // Wherever it's put on a server.
   base: "./",
-  plugins: [embedded(), entries(), pageWorld(), classicAgent(), sizes()],
+  plugins: [
+    embedded(),
+    entries(),
+    pageWorld(),
+    classicAgent(),
+    sizes(),
+    userlandFiles(),
+  ],
   ...kernelCode,
   optimizeDeps: {
     entries: [path.join(kernel, "src/**/*.{ts,tsx}")],

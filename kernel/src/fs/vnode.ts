@@ -244,6 +244,8 @@ export abstract class Vnode {
   get pinned(): boolean {
     return false;
   }
+  /** It's a program that's about to be run (or what loads it). */
+  willRun(): void {}
   /** What's above (mode, owner, times) was changed: to be noted, not yet written. */
   saveAttributes(): void {}
   /** It has no names, and nobody keeps it. */

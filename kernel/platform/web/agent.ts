@@ -16,6 +16,8 @@ import {
   agentKill,
   agentPost,
   give,
+  giveMachine,
+  nudge,
   print,
   setup,
   takeDeadline,
@@ -42,6 +44,7 @@ new PerformanceObserver((list) => {
 const browserTimeout = globalThis.setTimeout.bind(globalThis);
 const browserClearTimeout = globalThis.clearTimeout.bind(globalThis);
 const BrowserChannel = globalThis.MessageChannel;
+const BrowserPromise = globalThis.Promise;
 
 // Older engines (Pale Moon's) have globals with a getter and nothing to set
 // them by, which the kernel's couldn't replace: they're plain ones.
@@ -85,6 +88,30 @@ class PageSandbox {
     toPage({ type: "sandboxEnd", id: this.id });
   }
 }
+
+/** The filesystem's agent fetches the userland's pieces, which come between its turns. */
+const browserFetch = globalThis.fetch?.bind(globalThis);
+const fetchPiece =
+  (base: string) =>
+  (path: string): Promise<Uint8Array | null> =>
+    new JsPromise((resolve, reject) => {
+      const url = new URL(`@jsos/userland/${path}`, base).href;
+      // (A piece never changes: one that's kept is that, however old.)
+      const cache = path === "index" ? "no-cache" : "force-cache";
+      browserFetch(url, { cache })
+        .then((r) =>
+          r.ok
+            ? r.arrayBuffer()
+            : r.status === 404
+              ? null
+              : BrowserPromise.reject(new Error(`${path}: ${r.status}`)),
+        )
+        .then(
+          (b) => resolve(b === null ? null : new Uint8Array(b)),
+          (e: unknown) => reject(e),
+        )
+        .then(nudge);
+    }) as unknown as Promise<Uint8Array | null>;
 
 const scope = globalThis as unknown as Record<string, unknown>;
 for (const name of [
@@ -206,6 +233,22 @@ function start(init: Init): void {
   } else run(init);
 }
 
+/** What only one agent has: the userland's files, and the CPU its programs run on. */
+function equip(init: Init): Promise<void> | null {
+  if (init.entry === "src/fs/agent.ts" && browserFetch !== undefined)
+    return import("./userland").then(({ openUserland }) => {
+      scope.streamedUserland = openUserland(fetchPiece(init.base)).catch(
+        (e: unknown) => {
+          print(`userland: ${e instanceof Error ? e.message : String(e)}`);
+          return null;
+        },
+      );
+    });
+  if (init.entry === "src/posix/agent.ts")
+    return import("./machine").then((m) => giveMachine(m.createMachine));
+  return null;
+}
+
 function run(init: Init): void {
   // The browser's own promises (import()'s), not ours; but in the one script
   // (vite.config.ts classicAgent) import() gives ours, which want draining.
@@ -213,7 +256,7 @@ function run(init: Init): void {
     .then((globals) => {
       const load = entries[init.entry];
       if (!load) throw new Error(`No agent module ${init.entry}`);
-      return load().then(() => globals);
+      return (equip(init)?.then(load) ?? load()).then(() => globals);
     })
     .then(
       (globals) => {

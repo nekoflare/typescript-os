@@ -8,3 +8,7 @@
 // (platform/web/: Vite defines it), where there is no hardware.
 declare const __JSOS_ARCH__:
   "x86_64" | "aarch64" | "loongarch64" | "riscv64" | "web";
+// The architecture of the programs it runs (src/posix/), folded alike: the
+// kernel's own, but on the web, whose CPU for them is packages/x86-64.js.
+declare const __JSOS_USER_ARCH__:
+  "x86_64" | "aarch64" | "loongarch64" | "riscv64";

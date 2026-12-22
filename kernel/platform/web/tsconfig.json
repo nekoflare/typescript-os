@@ -2,11 +2,13 @@
   "extends": "../../tsconfig.json",
   "compilerOptions": {
     "noEmit": true,
-    "rootDir": "../..",
+    "rootDir": "../../..",
     "lib": ["es2024", "dom"],
     "paths": {
       "@/*": ["../../src/*"],
-      "jsos:intrinsics": ["./intrinsics.ts"]
+      "jsos:intrinsics": ["./intrinsics.ts"],
+      "piecemeal.js": ["../../../packages/piecemeal.js/src/index.ts"],
+      "x86-64.js": ["../../../packages/x86-64.js/dist/index.d.ts"]
     }
   },
   "include": [
@@ -14,10 +16,12 @@
     "disk.ts",
     "env.d.ts",
     "intrinsics.ts",
+    "machine.ts",
     "page.ts",
     "page-world.ts",
     "promise.ts",
     "shared.ts",
+    "userland.ts",
     "../../src/arch.d.ts",
     "../../src/packages.d.ts"
   ]

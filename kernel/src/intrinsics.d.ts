@@ -175,11 +175,12 @@ declare module "jsos:intrinsics" {
   export function rawMemory(
     bytes: number,
   ): { bytes: Uint8Array; lo: number; hi: number; phys: number } | undefined;
-  /** A view of what another agent's rawMemory gave it. */
+  /** A view of what another agent's rawMemory gave it (on the web, that's by the buffer it is: `shared`). */
   export function rawMemoryAt(
     lo: number,
     hi: number,
     bytes: number,
+    shared?: SharedArrayBuffer,
   ): { bytes: Uint8Array; lo: number; hi: number; phys: number };
   /** Programs can be run from now on: the bytes a thread's context takes (platform/user.h), or 0 if the CPU can't run them. */
   export function userBegin(): number;

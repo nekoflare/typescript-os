@@ -28,12 +28,12 @@ const PT_PHDR = 6;
 const ET_EXEC = 2;
 const ET_DYN = 3;
 /** This architecture's. */
-const MACHINE = __JSOS_ARCH__ === "x86_64" ? 62 : 183;
+const MACHINE = __JSOS_USER_ARCH__ === "x86_64" ? 62 : 183;
 
 /** Where position-independent programs go, where stacks begin, at the most, and how much elsewhere each of them, and mappings, may be (in pages): where, is another place each time. */
-const PIE_BASE = 0x550000000000;
-const STACK_TOP = 0x7ffe00000000;
-const SLIDE = 1 << 28;
+const PIE_BASE = __JSOS_ARCH__ === "web" ? 0x10000000 : 0x550000000000;
+const STACK_TOP = __JSOS_ARCH__ === "web" ? 0xfff00000 : 0x7ffe00000000;
+const SLIDE = __JSOS_ARCH__ === "web" ? 1 << 13 : 1 << 28;
 const STACK_PAGES = 33;
 /** The most bytes arguments and environment may have. */
 const ARG_MAX = 1 << 20;

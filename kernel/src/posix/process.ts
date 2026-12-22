@@ -1016,7 +1016,7 @@ export class Kernel {
   }
   /** Whether what a thread failed at is a call after all: an AMD CPU has no sysenter, which is an instruction there isn't to it. */
   private isCall(t: Thread): boolean {
-    if (__JSOS_ARCH__ !== "x86_64" || t.cpu.code !== INVALID_OPCODE)
+    if (__JSOS_USER_ARCH__ !== "x86_64" || t.cpu.code !== INVALID_OPCODE)
       return false;
     // (Made from its 64-bit code: 32-bit code has none.)
     const cs = t.cpu.segments[0];
@@ -1178,7 +1178,7 @@ export class Kernel {
     }
     // (x86-64: a page fault's.)
     const trap =
-      __JSOS_ARCH__ === "x86_64" ? { trap: 14, error: t.cpu.error } : {};
+      __JSOS_USER_ARCH__ === "x86_64" ? { trap: 14, error: t.cpu.error } : {};
     this.raise(
       t,
       fault === Fault.Bus

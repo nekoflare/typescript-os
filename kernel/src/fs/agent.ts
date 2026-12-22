@@ -36,6 +36,7 @@ import {
   CALL,
   DETACH,
   DISK,
+  MEMORY,
   NOTICE,
   READY,
   REQUEST,
@@ -52,6 +53,7 @@ import { AtPortal } from "./vfs";
 import { Wait } from "./vnode";
 import { connect } from "./smb/net";
 import { useNetwork } from "./smb/smbfs";
+import type { Streamed } from "./streamed";
 
 // Shares of other computers reach them through agent 0's network.
 useNetwork(connect);
@@ -70,6 +72,10 @@ const pictures = IMAGE_FILES.flatMap((name, i): [string, Uint8Array][] => {
 let server!: FileServer;
 /** Where the memory for files is, if programs' is there too. */
 let block: ReturnType<typeof rawMemory> | null = null;
+let shared: SharedArrayBuffer | undefined;
+/** On the web, how much there is with a userland, and what it takes for its address. */
+const WEB_MEMORY = 768 * MIB;
+const WEB_ADDRESS = 0x10000000;
 /**
  * With a userland, whose programs' memory it is too, a block of less than half of the
  * machine's, and not more than a frame number can say. Without, what's needed, up to a
@@ -79,6 +85,13 @@ function memory(userland: boolean): Uint8Array | Supply {
   const total = machineInfo().memory;
   if (!userland)
     return { bytes: total / 4, take: (bytes) => rawMemory(bytes)?.bytes };
+  if (__JSOS_ARCH__ === "web") {
+    // (Another agent has it by the buffer it is, not by an address.)
+    shared = new SharedArrayBuffer(WEB_MEMORY);
+    const bytes = new Uint8Array(shared);
+    block = { bytes, lo: WEB_ADDRESS, hi: 0, phys: WEB_ADDRESS };
+    return bytes;
+  }
   block = rawMemory(
     Math.floor(Math.min(1536 * MIB, total * 0.45) / PAGE) * PAGE,
   );
@@ -125,6 +138,10 @@ async function boot(root: string | null): Promise<void> {
     device: diskDevice,
     devices: listDevices,
     random,
+    // (On the web: what the page's server has of them, if anything.)
+    streamed: await (
+      globalThis as { streamedUserland?: Promise<Streamed | null> }
+    ).streamedUserland,
   };
   const found = root === null ? null : await rootDisk(root);
   const device = found === null ? null : diskDevice(found.name);
@@ -196,6 +213,9 @@ function attach({ agent, who }: Attach): void {
       changed.add(n.key);
     }),
   );
+  // (Nobody but the POSIX kernel says whom it asks for, and maps files.)
+  if (__JSOS_ARCH__ === "web" && who === null && agent !== 0)
+    postPeer(agent, MEMORY, shared);
 }
 function detach(agent: number): void {
   const c = clients.get(agent);

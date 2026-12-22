@@ -30,22 +30,22 @@ const CONTEXTS = 16;
 
 // Registers, by their places: calls' numbers and arguments, what comes back of one.
 const ARGUMENTS =
-  __JSOS_ARCH__ === "x86_64" ? [7, 6, 2, 1, 8, 9] : [0, 1, 2, 3, 4, 5];
-const NUMBER = __JSOS_ARCH__ === "x86_64" ? 0 : 8;
-const ERRNO = __JSOS_ARCH__ === "x86_64" ? 10 : 1;
-const SP = __JSOS_ARCH__ === "x86_64" ? 4 : 31;
-const PC = __JSOS_ARCH__ === "x86_64" ? 16 : 32;
-const FLAGS = __JSOS_ARCH__ === "x86_64" ? 17 : 33;
+  __JSOS_USER_ARCH__ === "x86_64" ? [7, 6, 2, 1, 8, 9] : [0, 1, 2, 3, 4, 5];
+const NUMBER = __JSOS_USER_ARCH__ === "x86_64" ? 0 : 8;
+const ERRNO = __JSOS_USER_ARCH__ === "x86_64" ? 10 : 1;
+const SP = __JSOS_USER_ARCH__ === "x86_64" ? 4 : 31;
+const PC = __JSOS_USER_ARCH__ === "x86_64" ? 16 : 32;
+const FLAGS = __JSOS_USER_ARCH__ === "x86_64" ? 17 : 33;
 /** How many there are, the program counter and the flags included. */
-export const REGISTERS = __JSOS_ARCH__ === "x86_64" ? 18 : 34;
+export const REGISTERS = __JSOS_USER_ARCH__ === "x86_64" ? 18 : 34;
 /** Bytes of the instruction that makes a call. */
-const CALL_BYTES = __JSOS_ARCH__ === "x86_64" ? 2 : 4;
+const CALL_BYTES = __JSOS_USER_ARCH__ === "x86_64" ? 2 : 4;
 /** What a program's flags may be, and always are. */
-const FLAGS_MASK = __JSOS_ARCH__ === "x86_64" ? 0x40dd5 : 0xf0000000 | 0;
-const FLAGS_SET = __JSOS_ARCH__ === "x86_64" ? 0x202 : 0;
+const FLAGS_MASK = __JSOS_USER_ARCH__ === "x86_64" ? 0x40dd5 : 0xf0000000 | 0;
+const FLAGS_SET = __JSOS_USER_ARCH__ === "x86_64" ? 0x202 : 0;
 
 /** Space below the stack pointer that's the program's all the same. */
-export const RED_ZONE = __JSOS_ARCH__ === "x86_64" ? 128 : 0;
+export const RED_ZONE = __JSOS_USER_ARCH__ === "x86_64" ? 128 : 0;
 
 /** Contexts, from blocks of memory; given back to be used again. */
 export class ContextArena {
@@ -110,7 +110,7 @@ export class Cpu {
     this.fp = new Uint8Array(
       bytes.buffer,
       at + FP,
-      __JSOS_ARCH__ === "x86_64" ? arena.bytes - FP : 528,
+      __JSOS_USER_ARCH__ === "x86_64" ? arena.bytes - FP : 528,
     );
     this.lo = (lo + c.offset) >>> 0;
     this.hi = hi + (lo + c.offset > 0xffffffff ? 1 : 0);
@@ -129,7 +129,7 @@ export class Cpu {
   resetFp(): void {
     this.fp.fill(0);
     // (MXCSR: no exceptions. XSAVE's header says every other state is as it starts.)
-    if (__JSOS_ARCH__ === "x86_64")
+    if (__JSOS_USER_ARCH__ === "x86_64")
       ((this.fp[24] = 0x80), (this.fp[25] = 0x1f));
   }
 
@@ -160,7 +160,7 @@ export class Cpu {
     const hi = Math.floor(v / 4294967296);
     this.ctx[TP >> 2] = lo;
     this.ctx[(TP >> 2) + 1] = hi;
-    if (__JSOS_ARCH__ === "x86_64") {
+    if (__JSOS_USER_ARCH__ === "x86_64") {
       this.ctx[BASES >> 2] = lo;
       this.ctx[(BASES >> 2) + 1] = hi;
       this.segments[4] = 0;
@@ -239,7 +239,7 @@ export class Cpu {
     x[2 * ERRNO] = errno;
     x[2 * ERRNO + 1] = 0;
     this.pc += CALL_BYTES;
-    if (__JSOS_ARCH__ === "x86_64") {
+    if (__JSOS_USER_ARCH__ === "x86_64") {
       // (sysexit takes these two for where it goes: they're that on any other way out, too.)
       x[2] = x[8];
       x[3] = x[9];

@@ -40,6 +40,7 @@ const options = {
   inject: [JS + "globals.js"],
   define: {
     __JSOS_ARCH__: JSON.stringify(arch),
+    __JSOS_USER_ARCH__: JSON.stringify(arch),
     __JSOS_PACKAGES__: fs.readFileSync(packagesFile, "utf8").trim(),
     "process.env.NODE_ENV": '"production"',
   },

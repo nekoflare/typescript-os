@@ -125,8 +125,9 @@ if (
   )
 )
   print("the filesystem didn't start");
-// A system's first boot has its packages configured, while the desktop starts.
-if (hasUserland()) void firstBoot();
+// A system's first boot has its packages configured, while the desktop starts. (Not on
+// the web: what that writes is mostly on /usr, which can't be written there.)
+if (__JSOS_ARCH__ !== "web" && hasUserland()) void firstBoot();
 // And the network has its addresses (or the first try gave up).
 waitFor(dhcpSettled(), 5000);
 flushNetLog();

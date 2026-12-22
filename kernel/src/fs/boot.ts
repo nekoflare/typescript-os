@@ -7,11 +7,14 @@ import { makeFileSystem } from "./driver";
 import type { BlockDevice, Options } from "./driver";
 import "./drivers";
 import { codeOf } from "./errors";
+import { LAYOUTS } from "@/layout-files";
 import { IMAGE_FILES, PICTURES } from "@/pictures";
 import { Frames } from "./frames";
 import type { Supply } from "./frames";
 import type { Device } from "./protocol";
 import { FileServer } from "./server";
+import { makePlace, setStreamed } from "./streamed";
+import type { Streamed, StreamedDirectory } from "./streamed";
 import { create, find, makeDirectories, pathOf, resolve } from "./vfs";
 import {
   Directory,
@@ -27,7 +30,7 @@ import type { Vnode } from "./vnode";
 
 /** What a system with programs to run has: what loads them, for this CPU. */
 const USERLAND =
-  __JSOS_ARCH__ === "aarch64"
+  __JSOS_USER_ARCH__ === "aarch64"
     ? "/usr/lib/ld-tsos-aarch64.so.1"
     : "/usr/lib/ld-tsos-x86-64.so.1";
 
@@ -163,11 +166,61 @@ async function seed(root: Directory): Promise<void> {
       await makeFile(root, path, mode, bytes(text));
 }
 
+/** Where the kernel's own files are on /usr: in memory, where that can't be written. */
+const OWN = [PICTURES, split(LAYOUTS)[0]];
+/** Which streamed tree's files outside /usr are here. */
+const INSTALLED = "/var/db/tsos/streamed";
+/** What isn't copied from it: /usr is where it's mounted, and the others are this system's own. */
+const NOT_COPIED = new Set(["usr", "dev", "run", "tmp", "boot", "etc/fstab"]);
+/**
+ * Copies what a streamed userland has outside /usr to the root, where that isn't there:
+ * once, for each version of it.
+ */
+async function install(root: Directory, tree: Streamed): Promise<void> {
+  const version = bytes(tree.version);
+  try {
+    const node = await settle(() =>
+      resolve({ root, who: ROOT }, root, INSTALLED),
+    );
+    if (node instanceof RegularFile && (await same(node, version))) return;
+  } catch (e) {
+    if (codeOf(e) !== "ENOENT") throw e;
+  }
+  const copy = async (dir: StreamedDirectory, at: string): Promise<void> => {
+    await Promise.all(
+      [...dir.entries].map(async ([name, e]) => {
+        const path = `${at}/${name}`;
+        if (NOT_COPIED.has(path.slice(1))) return;
+        if (e.kind === "link") {
+          // (A directory with nothing in it, where a link is to be, is an older system's.)
+          await settle(() => {
+            const node = find(root, name);
+            if (at === "" && node instanceof Directory && node.isEmpty())
+              root.unlink(name, node);
+          });
+          return makeLink(root, path, e.target, e.uid);
+        }
+        if (e.kind === "directory") {
+          await settle(() => makeDirectories(root, path, e.mode, e.uid, e.gid));
+          return copy(e, path);
+        }
+        if (await there(root, path)) return;
+        const contents = await tree.read(e, 0, e.size);
+        return makeFile(root, path, e.mode, contents);
+      }),
+    );
+  };
+  await copy(tree.root, "");
+  await makeFile(root, INSTALLED, 0o644, version, true);
+}
+
 export type Boot = {
   /** The memory files are kept in: a block that others see too, or some as it's needed; whether there's a userland (whose programs are there too). */
   memory: (userland: boolean) => Uint8Array | Supply;
   /** What the root is on (null: it's in memory). */
   root: { type: string; source: string; device: BlockDevice } | null;
+  /** Files that are fetched as they're read: the userland, on the web. */
+  streamed?: Streamed | null;
   /** Files of the kernel's own, for everybody to read: path, contents; and those it keeps as it has them (the stock keyboard layouts). */
   files?: readonly (readonly [string, Uint8Array])[];
   current?: readonly (readonly [string, Uint8Array])[];
@@ -188,7 +241,12 @@ export async function startFiles(b: Boot): Promise<FileServer> {
       ? makeFileSystem("tmpfs", null, {}, frames)
       : makeFileSystem(on.type, on.device, {}, frames),
   );
-  frames.start(b.memory(on !== null && (await there(fs.root, USERLAND))));
+  const streamed = b.streamed ?? null;
+  frames.start(
+    b.memory(
+      streamed !== null || (on !== null && (await there(fs.root, USERLAND))),
+    ),
+  );
   const server = new FileServer(fs, frames, {
     device: b.device,
     devices: b.devices,
@@ -196,11 +254,6 @@ export async function startFiles(b: Boot): Promise<FileServer> {
     random: b.random,
   });
   const root = server.root;
-  await seed(root);
-  for (const [path, contents] of b.files ?? [])
-    await makeFile(root, path, 0o644, contents);
-  for (const [path, contents] of b.current ?? [])
-    await makeFile(root, path, 0o644, contents, true);
   const mount = async (
     type: string,
     path: string,
@@ -212,6 +265,18 @@ export async function startFiles(b: Boot): Promise<FileServer> {
     server.mounts.mount(m, dir, more);
     return m.root;
   };
+  if (streamed !== null) {
+    setStreamed(streamed);
+    for (const path of OWN) makePlace(streamed, path);
+    await install(root, streamed);
+    await mount("streamed", "/usr", { dir: "usr" });
+    for (const path of OWN) await mount("tmpfs", path, { mode: "755" });
+  }
+  await seed(root);
+  for (const [path, contents] of b.files ?? [])
+    await makeFile(root, path, 0o644, contents);
+  for (const [path, contents] of b.current ?? [])
+    await makeFile(root, path, 0o644, contents, true);
   const dev = await mount("devfs", "/dev", {}, { noSuid: true });
   server.devfs = dev.fs as DevFs;
   for (const [name, mode, rdev, gid] of DEVICES)

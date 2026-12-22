@@ -101,7 +101,7 @@ function threadExit(t: Thread, cpu: Cpu): void {
 }
 /** x86-64's: elsewhere that's a register the program sets itself. */
 function threadPointer(t: Thread, cpu: Cpu): number {
-  if (__JSOS_ARCH__ !== "x86_64") fail(E.ENOSYS);
+  if (__JSOS_USER_ARCH__ !== "x86_64") fail(E.ENOSYS);
   t.cpu.tp = ulong(cpu, 0);
   return 0;
 }

@@ -382,6 +382,9 @@ test("what didn't change is where it was", async () => {
     ),
   ];
   const [one, two] = [await packed(tree(false)), await packed(tree(true))];
+  const id = async ({ served }) => (await open(served)).tree.id;
+  assert.notEqual(await id(one), await id(two));
+  assert.equal(await id(one), await id(await packed(tree(false))));
   const fresh = [...two.served.keys()].filter((k) => !one.served.has(k));
   assert.equal(fresh.length, 1);
 });

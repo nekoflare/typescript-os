@@ -135,7 +135,7 @@ function base(t: Thread, at: number): number {
 
 /** sysarch(op, void *): x86-64's. */
 export function sysarch(t: Thread, cpu: Cpu): number {
-  if (__JSOS_ARCH__ !== "x86_64") fail(E.EINVAL);
+  if (__JSOS_USER_ARCH__ !== "x86_64") fail(E.EINVAL);
   const at = ulong(cpu, 1);
   switch (int(cpu, 0)) {
     case SYSARCH.I386_GET_LDT:

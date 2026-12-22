@@ -445,7 +445,15 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 - [ ] Firefox has no `Atomics.waitAsync`, and Pale Moon's (35.1) freezes the page, so it isn't used there: an idle agent polls its bell every 4 ms in both
 - [ ] Pale Moon: the browser keeps no disk (no private file system), so nothing stays; Dial-Up and pages in Internet Explorer not tried there, and pages have no `<canvas>` (no `OffscreenCanvas`)
 - [ ] The screen is the window's size at boot; resizing the window doesn't resize it
-- [ ] No sound (`/dev/dsp`, the desktop's sounds), or POSIX userland; Doom's WAD and the Segoe fonts are fetched if they're there
+- [ ] No sound (`/dev/dsp`, the desktop's sounds); Doom's WAD and the Segoe fonts are fetched if they're there
+- [ ] The userland (`packages/x86-64.js`, `packages/piecemeal.js`, `platform/web/machine.ts`):
+  - [ ] Bash's loops, sorting, `printf` of floating point and 64-bit multiplications are still 15 to 100 times slower than native (control goes between many small compiled pieces; the x87 and 64-bit `mul`/`imul` whose flags are read are interpreted)
+  - [ ] No MMX instructions, though CPUID says there are (glibc wants that); no LDT or 32-bit code, so no Wine; segment registers a program sets are ignored
+  - [ ] What packages do when they're installed (`xbps-reconfigure -a`, by the image's first boot) isn't done, as it writes to `/usr`: GLib's compiled schemas and the icon and MIME caches are missing. GTK's programs start without them, but what needs them wasn't tried. It could be done before the archive is cut into pieces
+  - [ ] GTK's programs take long to start (gtk3-widget-factory: more than 25 s on a busy machine, less than 55). Of Wayland's, only that and weston-flower were tried; OpenGL and Vulkan (llvmpipe makes code as it runs) weren't
+  - [ ] `/usr` can't be written: no `xbps-install` (a layer for what's changed, on top of the streamed files, would let it)
+  - [ ] A piece that can't be fetched is a read error (EIO), or SIGBUS, for the program: nothing says on the desktop that the server can't be reached
+  - [ ] `make deploy`'s sending of the pieces (only those the server hasn't) wasn't tried yet, nor whether the server sends them as `immutable`
 - [ ] The clock is the browser's local time, not UTC with the user's zone
 - [ ] The disk the browser keeps (`platform/web/disk.ts`):
   - [ ] That there's none this time (a second page, a private window) is only said in the log, not on the desktop

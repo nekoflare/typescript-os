@@ -14,6 +14,7 @@ import {
   unlockScreen,
 } from "./shared";
 import type { Init, Screen, ToPage } from "./shared";
+import type { createMachine, Machine, Memory } from "./machine";
 import {
   runMicrotasks as drainJobs,
   takeUnhandledRejections as takeRejections,
@@ -277,8 +278,16 @@ export const physCompareExchange = (): number =>
   unsupported("physCompareExchange");
 export const dmaAlloc = (): never => unsupported("dmaAlloc");
 /** Memory of this agent's own (files' pages, without a userland): it has no address another can find it at. */
-let rawNext = 0x10000000;
-export function rawMemory(bytes: number) {
+let rawNext = 0x100000000;
+const blocks: Memory[] = [];
+/** What's at an address of it. */
+function blockAt(at: number): { bytes: Uint8Array; offset: number } {
+  for (const b of blocks)
+    if (at >= b.phys && at < b.phys + b.bytes.length)
+      return { bytes: b.bytes, offset: at - b.phys };
+  throw new Error(`no memory at ${at.toString(16)}`);
+}
+export function rawMemory(bytes: number): Memory | undefined {
   const size = Math.ceil(Math.max(0, bytes) / 4096) * 4096;
   let memory: Uint8Array;
   try {
@@ -288,21 +297,61 @@ export function rawMemory(bytes: number) {
   }
   const at = rawNext;
   rawNext += size;
-  return {
+  const block = {
     bytes: memory,
     lo: at % 2 ** 32,
     hi: Math.floor(at / 2 ** 32),
     phys: at,
   };
+  blocks.push(block);
+  return block;
 }
-export const rawMemoryAt = (): never => unsupported("rawMemoryAt");
-export const userBegin = (): number => unsupported("userBegin");
-export const userRoot = (): void => unsupported("userRoot");
-export const userForget = (): void => unsupported("userForget");
-export const userFlush = (): void => unsupported("userFlush");
-export const userFlushAll = (): void => unsupported("userFlushAll");
-export const userCode = (): void => unsupported("userCode");
-export const userRun = (): never => unsupported("userRun");
+/** The filesystem's memory, which programs' is part of. */
+let programs: Memory | null = null;
+export function rawMemoryAt(
+  lo: number,
+  hi: number,
+  bytes: number,
+  shared?: SharedArrayBuffer,
+): Memory {
+  if (shared === undefined) return unsupported("rawMemoryAt");
+  programs = {
+    bytes: new Uint8Array(shared, 0, bytes),
+    lo,
+    hi,
+    phys: hi * 2 ** 32 + lo,
+  };
+  return programs;
+}
+
+// Programs run on a CPU that's a program itself (userland.ts gives it to the
+// one agent that has them).
+let machine: Machine | null = null;
+let makeMachine: typeof createMachine | null = null;
+export function giveMachine(make: typeof createMachine): void {
+  makeMachine = make;
+}
+const cpu = (): Machine => machine ?? unsupported("user mode");
+const address = (lo: number, hi: number): number => hi * 2 ** 32 + lo;
+export function userBegin(): number {
+  if (programs === null || makeMachine === null) return 0;
+  machine = makeMachine(programs, blockAt, timeNow, agentMail);
+  return CONTEXT_BYTES;
+}
+export const userRoot = (): void => {};
+export const userForget = (lo: number, hi: number): void =>
+  cpu().forget(address(lo, hi));
+export const userFlush = (at: number): void => cpu().flush(at);
+export const userFlushAll = (): void => cpu().flushAll();
+export const userCode = (lo: number, hi: number): void =>
+  cpu().code(address(lo, hi));
+export const userRun = (
+  lo: number,
+  hi: number,
+  rootLo: number,
+  rootHi: number,
+  until: number,
+): number => cpu().run(address(lo, hi), address(rootLo, rootHi), until);
 export const acpiRsdp = (): number => 0;
 export const fdtAddress = (): number => 0;
 export const irqController = (): void => unsupported("irqController");
@@ -365,6 +414,14 @@ let passing: [number, SharedArrayBuffer][] = [];
 const arrived = new Map<number, SharedArrayBuffer>();
 const here = (handle: number): boolean => arrived.has(handle);
 let onArrival: (() => void) | null = null;
+
+/** Bytes a thread's context takes (machine.ts, which only the agent that runs programs has). */
+const CONTEXT_BYTES = 1344;
+
+/** agent.ts: something came of the browser's: the event loop has its turn. */
+export function nudge(): void {
+  onArrival?.();
+}
 
 /** agent.ts: the page gave this agent buffers. */
 export function give(handles: [number, SharedArrayBuffer][]): void {

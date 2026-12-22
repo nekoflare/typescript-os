@@ -4,7 +4,11 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
+    "cpu": "tsc -p ../../../packages/x86-64.js",
+    "userland": "tsc -p ../../../packages/piecemeal.js && node ../../../packages/piecemeal.js/bin/piecemeal.js pack --skip=boot --skip=usr/share/tsos/repository --skip=var/db/xbps ../../../ports/build-x86_64/rootfs.tar userland",
+    "predev": "npm run cpu",
     "dev": "vite",
+    "prebuild": "npm run cpu",
     "build": "vite build",
     "preview": "vite preview"
   },

@@ -18,6 +18,9 @@ import {
   userRun,
   wallClock,
 } from "jsos:intrinsics";
+import { deserialize } from "@/clone";
+import { MEMORY } from "@/fs/protocol";
+import { onPeer } from "@/globals";
 import { Posix, SysError } from "./kernel";
 import type { Process, Tty } from "./kernel";
 import { OutOfMemory } from "./pool";
@@ -56,7 +59,7 @@ let session = 0;
 let user: User | null = null;
 
 function begin(m: Start): void {
-  const memory = rawMemoryAt(m.memory.lo, m.memory.hi, m.memory.bytes);
+  const memory = rawMemoryAt(m.memory.lo, m.memory.hi, m.memory.bytes, shared);
   port = new PeerPort(m.files, memory, soon);
   const contextBytes = userBegin();
   if (contextBytes === 0) throw new Error("this CPU can't run programs");
@@ -238,8 +241,32 @@ const isWayland = (m: ToPosix): m is ToWayland => m.type.startsWith("wl-");
 const isSound = (m: ToPosix): m is FromSound => m.type.startsWith("sound-");
 const isSerial = (m: ToPosix): m is FromSerial => m.type.startsWith("serial-");
 
+/** On the web: the files' memory, which the filesystem's agent gives; and what came before it did, "start" first. */
+let shared: SharedArrayBuffer | undefined;
+let early: ToPosix[] | null = __JSOS_ARCH__ === "web" ? [] : null;
+if (__JSOS_ARCH__ === "web")
+  onPeer((from, kind, data) => {
+    if (kind !== MEMORY || early === null) return;
+    given.set(from, deserialize(data) as SharedArrayBuffer);
+    startOnWeb();
+  });
+const given = new Map<number, SharedArrayBuffer>();
+function startOnWeb(): void {
+  const m = early?.[0];
+  // (Anybody can say something here: it's the filesystem's that counts.)
+  if (m?.type === "start") shared = given.get(m.files);
+  if (shared === undefined) return;
+  const all = early!;
+  early = null;
+  for (const m of all) hear(m);
+}
+
 onmessage = (e: MessageEvent<ToPosix>) => {
-  const m = e.data;
+  if (early === null) return hear(e.data);
+  early.push(e.data);
+  startOnWeb();
+};
+function hear(m: ToPosix): void {
   if (m.type === "start") return begin(m);
   try {
     receive(m);
@@ -250,7 +277,7 @@ onmessage = (e: MessageEvent<ToPosix>) => {
     });
   }
   soon();
-};
+}
 function receive(m: Exclude<ToPosix, Start>): void {
   switch (m.type) {
     case "log-on":

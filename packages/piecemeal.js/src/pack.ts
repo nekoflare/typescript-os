@@ -109,6 +109,7 @@ export async function pack(items: Iterable<Item>, host: Host): Promise<Packed> {
 
   const index: Index = {
     version: 1,
+    id: "",
     piece: PIECE,
     small: SMALL,
     names: "",
@@ -280,7 +281,10 @@ export async function pack(items: Iterable<Item>, host: Host): Promise<Packed> {
     if (f.size > SMALL && about.starts.length > 0)
       index.starts[n] = about.starts;
   });
-  await keep(INDEX, new TextEncoder().encode(JSON.stringify(index)));
+  const text = (): Uint8Array =>
+    new TextEncoder().encode(JSON.stringify(index));
+  index.id = hashed([text()]);
+  await keep(INDEX, text());
   return result;
 }
 const { TextEncoder } = globalThis as unknown as {

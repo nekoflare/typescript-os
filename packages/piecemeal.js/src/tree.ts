@@ -42,6 +42,8 @@ export type Node = Directory | Link | File;
 /** The index, as JSON has it: columns of what the entries are, directory by directory. */
 export type Index = {
   version: 1;
+  /** What this tree is called: one that differs in anything has another. */
+  id: string;
   /** Bytes in a piece, and up to how many a file shares its blob. */
   piece: number;
   small: number;
@@ -75,6 +77,8 @@ export const NAME = 16;
 export const FIRST = 48;
 
 export type Tree = {
+  /** Another tree, another one. */
+  readonly id: string;
   readonly root: Directory;
   /** Bytes in a piece. */
   readonly piece: number;
@@ -166,7 +170,7 @@ export function readIndex(index: Index): Tree {
   fill(root);
   for (const [n, needs] of Object.entries(index.needs))
     files[Number(n)].needs.push(...needs.map((k) => files[k]));
-  return { root, piece: index.piece };
+  return { id: index.id, root, piece: index.piece };
 }
 
 /** How many links there may be on the way. */

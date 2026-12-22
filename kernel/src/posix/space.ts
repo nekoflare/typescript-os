@@ -12,11 +12,14 @@ export const PROT_READ = 1;
 export const PROT_WRITE = 2;
 export const PROT_EXEC = 4;
 
-/** Addresses end here: a page before the CPU's do. */
-export const SPACE_END = 0x7ffffffff000;
+/**
+ * Addresses end here: a page before the CPU's do. On the web all are below
+ * 4 GiB (and below the last 64 KiB of those), as its CPU is fast there only.
+ */
+export const SPACE_END = __JSOS_ARCH__ === "web" ? 0xffff0000 : 0x7ffffffff000;
 /** The lowest address mmap gives out, and where it starts looking from (downwards). */
 const MMAP_LOW = 0x10000;
-export const MMAP_TOP = 0x7f0000000000;
+export const MMAP_TOP = __JSOS_ARCH__ === "web" ? 0xf0000000 : 0x7f0000000000;
 
 /** What a file mapping gets its pages from. */
 export interface PageSource {
@@ -94,7 +97,7 @@ export function setMachine(m: Machine): void {
 // Writing isn't allowed while the page must be copied or its first write noticed. One that
 // allows nothing (PROT_NONE) keeps its frame all the same. A table's is a frame, too.
 
-const TABLE = __JSOS_ARCH__ === "x86_64" ? 0x27 : 3;
+const TABLE = __JSOS_USER_ARCH__ === "x86_64" ? 0x27 : 3;
 const VALID = 1;
 // x86-64: present, writable, user's, accessed, dirty, and (for us) an entry at all; the last bit: not executable.
 // aarch64: valid, a page, EL0's, read-only, inner shareable, accessed, not global; not executable by EL1, by EL0, and (for us) an entry at all.
@@ -109,7 +112,7 @@ const A64_ENTRY = 1 << 23;
 
 const lowWord = (pfn: number, can: number): number => {
   const at = ((pfn % 0x100000) << 12) | 0;
-  if (__JSOS_ARCH__ === "x86_64")
+  if (__JSOS_USER_ARCH__ === "x86_64")
     return can === 0
       ? at | X86_ENTRY
       : at | X86_PAGE | (can & Access.Write ? X86_WRITE : 0);
@@ -119,15 +122,17 @@ const lowWord = (pfn: number, can: number): number => {
 };
 const highWord = (pfn: number, can: number): number => {
   const at = Math.floor(pfn / 0x100000);
-  if (__JSOS_ARCH__ === "x86_64")
+  if (__JSOS_USER_ARCH__ === "x86_64")
     return can & Access.Exec ? at : at | 0x80000000;
   return at | A64_ENTRY | A64_PXN | (can & Access.Exec ? 0 : A64_UXN);
 };
 const isEntry = (lo: number, hi: number): boolean =>
-  __JSOS_ARCH__ === "x86_64" ? (lo & X86_ENTRY) !== 0 : (hi & A64_ENTRY) !== 0;
+  __JSOS_USER_ARCH__ === "x86_64"
+    ? (lo & X86_ENTRY) !== 0
+    : (hi & A64_ENTRY) !== 0;
 const canOf = (lo: number, hi: number): number => {
   if ((lo & VALID) === 0) return 0;
-  if (__JSOS_ARCH__ === "x86_64")
+  if (__JSOS_USER_ARCH__ === "x86_64")
     return Access.Read | (lo & X86_WRITE) | (hi < 0 ? 0 : Access.Exec);
   return (
     Access.Read |
@@ -135,14 +140,14 @@ const canOf = (lo: number, hi: number): number => {
     (hi & A64_UXN ? 0 : Access.Exec)
   );
 };
-const PFN_HIGH = __JSOS_ARCH__ === "x86_64" ? 0xfffff : 0xffff;
+const PFN_HIGH = __JSOS_USER_ARCH__ === "x86_64" ? 0xfffff : 0xffff;
 const pfnOf = (lo: number, hi: number): number =>
   (hi & PFN_HIGH) * 0x100000 + (lo >>> 12);
 /** Takes the right to write away. */
 const readOnly = (lo: number): number =>
   (lo & VALID) === 0
     ? lo
-    : __JSOS_ARCH__ === "x86_64"
+    : __JSOS_USER_ARCH__ === "x86_64"
       ? lo & ~X86_WRITE
       : lo | A64_READ_ONLY;
 

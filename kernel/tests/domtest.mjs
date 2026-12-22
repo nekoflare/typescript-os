@@ -269,7 +269,7 @@ await esbuild.build({
   bundle: true,
   format: "esm",
   platform: "node",
-  define: { __JSOS_ARCH__: '"web"' },
+  define: { __JSOS_ARCH__: '"web"', __JSOS_USER_ARCH__: '"x86_64"' },
   outfile: out,
   plugins: [shims],
   logLevel: "error",

@@ -684,8 +684,18 @@ DEPLOY_DIR := /root/TSOS
 .PHONY: site deploy
 site:
 	cd kernel/platform/web && npm run build -- --outDir ../../../site --emptyOutDir
+# The userland's pieces (npm run userland there), hundreds of megabytes, are
+# named by what's in them: only those the server hasn't are sent, before the
+# rest, which has their index.
+override PIECES := @jsos/userland
 deploy: site
-	tar -czf - --owner=0 --group=0 -C site . | ssh $(DEPLOY_HOST) "mkdir -p $(DEPLOY_DIR) && tar -xzf - -C $(DEPLOY_DIR)"
+	if [ -d site/$(PIECES) ]; then \
+	  ssh $(DEPLOY_HOST) "mkdir -p $(DEPLOY_DIR)/$(PIECES) && cd $(DEPLOY_DIR)/$(PIECES) && find . -type f" | LC_ALL=C sort > site.there && \
+	  (cd site/$(PIECES) && find . -type f ! -name index) | LC_ALL=C sort | LC_ALL=C comm -23 - site.there > site.missing && \
+	  tar -cf - --owner=0 --group=0 -C site/$(PIECES) -T site.missing | ssh $(DEPLOY_HOST) "tar -xf - -C $(DEPLOY_DIR)/$(PIECES)" && \
+	  rm -f site.there site.missing; \
+	fi
+	tar -czf - --owner=0 --group=0 --exclude='./$(PIECES)/??' -C site . | ssh $(DEPLOY_HOST) "mkdir -p $(DEPLOY_DIR) && tar -xzf - -C $(DEPLOY_DIR)"
 # The access server it dials (server/inf-eth0/README.md), there too.
 .PHONY: deploy-inf-eth0
 deploy-inf-eth0:

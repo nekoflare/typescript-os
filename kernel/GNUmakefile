@@ -438,13 +438,14 @@ $(JS)/main.js: $(shell find src -name '*.ts' -o -name '*.tsx') tsconfig.json $(P
 # from src/globals.ts. Packages get their production builds.
 # __JSOS_PACKAGES__ is the list of npm packages in the kernel (the Packages
 # app): a first bundle's metafile says what went in (tools/packages.mjs).
-# __JSOS_ARCH__ is the architecture (src/arch.d.ts), and jsosc's --arch.
+# __JSOS_ARCH__ is the architecture (src/arch.d.ts), and jsosc's --arch;
+# __JSOS_USER_ARCH__ is programs', the same.
 # `--preserve-symlinks`: the packages of ../packages/ are links in
 # node_modules, and npm packages there like any other (tools/packages.mjs).
 # `--alias:@=./$(JS)`: the kernel's "@/x" imports (tsconfig.json's paths,
 # which tsc leaves as they are) are of what tsc made of src/x.
 override ESBUILD := node_modules/.bin/esbuild $(JS)/main.js --bundle --format=esm --platform=neutral --preserve-symlinks \
-    --alias:@=./$(JS) --external:jsos:intrinsics --inject:$(JS)/globals.js --define:__JSOS_ARCH__='"$(ARCH)"' \
+    --alias:@=./$(JS) --external:jsos:intrinsics --inject:$(JS)/globals.js --define:__JSOS_ARCH__='"$(ARCH)"' --define:__JSOS_USER_ARCH__='"$(ARCH)"' \
     --define:process.env.NODE_ENV='"production"' --main-fields=module,main --log-level=warning
 
 obj-$(ARCH)/meta.json: $(JS)/main.js package-lock.json

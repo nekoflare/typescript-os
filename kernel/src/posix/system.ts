@@ -24,7 +24,7 @@ export function systemCalls(k: Kernel): void {
           nodename: k.hostname,
           release: "0.1",
           version: "1",
-          machine: __JSOS_ARCH__,
+          machine: __JSOS_USER_ARCH__,
         }),
       );
       return 0;

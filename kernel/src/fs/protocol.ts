@@ -169,6 +169,9 @@ export const BOOT = 29;
 export const NET = 30;
 export const NET_NEWS = 31;
 
+/** On the web, to the POSIX kernel's agent: the memory files and programs are in, which has no address there: the buffer it is. (Not through agent 0, which waits for the filesystem as it starts, and could be given none until then.) */
+export const MEMORY = 33;
+
 export type DiskInfo = {
   name: string;
   sectorSize: number;
