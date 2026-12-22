@@ -1,0 +1,58 @@
+{
+  "name": "piecemeal.js",
+  "version": "0.1.0",
+  "description": "A tree of files, served as small pieces that are fetched as they're read: for running a system's programs without downloading it",
+  "license": "MIT",
+  "author": "catflare",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nekoflare/typescript-os.git",
+    "directory": "packages/piecemeal.js"
+  },
+  "bugs": {
+    "url": "https://github.com/nekoflare/typescript-os/issues"
+  },
+  "type": "module",
+  "keywords": [
+    "filesystem",
+    "streaming",
+    "lazy",
+    "rootfs",
+    "tar"
+  ],
+  "files": [
+    "bin",
+    "dist",
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "piecemeal": "./bin/piecemeal.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./pack": {
+      "types": "./dist/pack.d.ts",
+      "default": "./dist/pack.js"
+    }
+  },
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsc -p .",
+    "test": "tsc -p . && node --test \"test/*.test.js\"",
+    "prepublishOnly": "npm test"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

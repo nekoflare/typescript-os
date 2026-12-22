@@ -44,6 +44,14 @@ if (why === Exit.Call) {
   `wrote(offset)` that somebody else than the CPU wrote to a page of the
   memory that may be run.
 
+### Pages that come later
+
+Not all of a program has to be there. Where `translate` says -1, `run` stops
+with a `Fault`, `address` says where, and nothing of the instruction was done:
+fetch what belongs there, let `translate` say where it is, and call `run`
+again. `test/tsos.js` does that with files of a server's (`--from`, see
+`piecemeal.js`).
+
 ## What there is
 
 x86-64-v3: the integer instructions, the x87, SSE to SSE4.2, AVX, AVX2, FMA,

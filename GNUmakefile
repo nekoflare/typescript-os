@@ -27,7 +27,7 @@
 #                    test-usb, test-pwr, test-font, test-flex and test-net)
 #                    and check that the sources are as Prettier formats them
 #   make format      format the sources with Prettier (kernel/'s, and
-#                    packages/acpi.js/'s, each with its .prettierrc.json)
+#                    packages/*/'s, each with its .prettierrc.json)
 #   make cases       boot each tests/cases/*.js's kernel: test-$(ARCH)/cases/
 #                    NAME.serial gets its serial output, NAME.status QEMU's exit
 #                    status (compiler/tests/run.ts compares them with the
@@ -502,9 +502,13 @@ test-session: $(TEST_DISKS) $(QEMU_TEST_FW_FILES)
 test-format:
 	cd kernel && node_modules/.bin/prettier --check . --log-level warn
 	cd packages/acpi.js && ../../kernel/node_modules/.bin/prettier --check . --log-level warn
+	cd packages/piecemeal.js && ../../kernel/node_modules/.bin/prettier --check . --log-level warn
+	cd packages/x86-64.js && ../../kernel/node_modules/.bin/prettier --check . --log-level warn
 format:
 	cd kernel && node_modules/.bin/prettier --write . --log-level warn
 	cd packages/acpi.js && ../../kernel/node_modules/.bin/prettier --write . --log-level warn
+	cd packages/piecemeal.js && ../../kernel/node_modules/.bin/prettier --write . --log-level warn
+	cd packages/x86-64.js && ../../kernel/node_modules/.bin/prettier --write . --log-level warn
 # The host's tests of the kernel's code (kernel/tests/GNUmakefile), their
 # output in $(T).
 .PHONY: $(KERNEL_TEST_GOALS)
