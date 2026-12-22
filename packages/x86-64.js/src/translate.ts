@@ -114,8 +114,12 @@ const PACKED: { [op: number]: string } = {
 const COUNT = 19;
 /** Instructions in a region, and those that are looked at to see whether flags are read. */
 const REGION = [40, 400];
-/** What goes straight on isn't cut before that. */
-const STRAIGHT = 400;
+/**
+ * What goes straight on isn't cut before that. Shaders are hundreds of vector
+ * instructions without a jump, each of which may come to more than 500 bytes
+ * of bytecode: whole, they'd be more than V8's optimizing compiler takes.
+ */
+const STRAIGHT = 60;
 /**
  * How much source it may come to: V8's optimizing compiler takes no function
  * of more than 60 KiB of bytecode, and this makes about as much as it's long.

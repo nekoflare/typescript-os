@@ -465,6 +465,7 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 - [ ] The screen is the window's size at boot; resizing the window doesn't resize it
 - [ ] The logon screen's sound isn't heard (browsers play nothing before a click or a key); Doom's WAD and the Segoe fonts are fetched if they're there
 - [ ] The userland (`packages/x86-64.js`, `packages/piecemeal.js`, `platform/web/machine.ts`):
+  - [ ] llvmpipe's shaders take long to get fast (each piece is compiled after 3000 times, and V8 takes its time to optimize 30 KB of bytecode), so Taisei draws a frame in 7 s, and shows its first after about two minutes
   - [ ] Bash's loops, sorting, `printf` of floating point and 64-bit multiplications are still 15 to 100 times slower than native (control goes between many small compiled pieces; the x87 and 64-bit `mul`/`imul` whose flags are read are interpreted)
   - [ ] No MMX instructions, though CPUID says there are (glibc wants that); no LDT or 32-bit code, so no Wine; segment registers a program sets are ignored
   - [ ] What packages do when they're installed (`xbps-reconfigure -a`, by the image's first boot) isn't done, as it writes to `/usr`: GLib's compiled schemas and the icon and MIME caches are missing. GTK's programs start without them, but what needs them wasn't tried. It could be done before the archive is cut into pieces
