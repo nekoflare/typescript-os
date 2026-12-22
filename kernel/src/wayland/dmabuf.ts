@@ -95,6 +95,10 @@ class GpuBuffer extends Buffer {
   read(to: Uint32Array, r: Rect): void {
     if (this.pixels === null) return;
     const or = this.opaque ? 0xff000000 : 0;
+    if (or === 0 && !this.flipped && r.x0 === 0 && r.x1 === this.width) {
+      const [from, end] = [r.y0 * this.width, r.y1 * this.width];
+      return void to.set(this.pixels.subarray(from, end), from);
+    }
     for (let y = r.y0; y < r.y1; y++) {
       const from = this.flipped ? this.height - 1 - y : y;
       copyPixels(

@@ -509,14 +509,18 @@ class VirglRenderer implements Renderer {
     buffer.mapAsync(GPUMapMode.READ).then(
       () => {
         const data = new Uint8Array(buffer.getMappedRange());
-        for (let z = 0; z < box.d; z++)
-          for (let y = 0; y < box.h; y++) {
-            const at = (z * box.h + y) * pitch;
-            to.write(
-              data.subarray(at, at + row),
-              t.offset + z * layer + y * stride,
-            );
-          }
+        // (All at once, where it lies there as it does here.)
+        if (stride === pitch && row === pitch && box.d === 1)
+          to.write(data, t.offset);
+        else
+          for (let z = 0; z < box.d; z++)
+            for (let y = 0; y < box.h; y++) {
+              const at = (z * box.h + y) * pitch;
+              to.write(
+                data.subarray(at, at + row),
+                t.offset + z * layer + y * stride,
+              );
+            }
         buffer.unmap();
         buffer.destroy();
         this.arrive(done);

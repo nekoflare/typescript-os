@@ -36,7 +36,8 @@ export function copyPixels(
   n: number,
   or: number,
 ): void {
-  for (let i = 0; i < n; i++) dst[d + i] = src[s + i] | or;
+  if (or === 0) dst.set(src.subarray(s, s + n), d);
+  else for (let i = 0; i < n; i++) dst[d + i] = src[s + i] | or;
 }
 /** Draws n premultiplied pixels over others. */
 function blendPixels(

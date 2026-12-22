@@ -38,7 +38,7 @@ export const runtimeDirectory = (uid: number): string => `/run/user/${uid}`;
 export const DISPLAY = "wayland-0";
 
 /** At least so long between two frames, in milliseconds. */
-const FRAME = 16;
+const FRAME = 1000 / 60;
 const CLOCK_MONOTONIC = 1;
 /** Activation tokens there can be, and how long one is good for, in milliseconds. */
 const TOKENS = 64;
@@ -371,7 +371,10 @@ export class Server {
   }
   private frame(): void {
     this.scheduled = false;
-    this.lastFrame = this.now();
+    // (By the clock, not by when it came to it: being late isn't made up of being later.)
+    const now = this.now();
+    const due = this.lastFrame + FRAME;
+    this.lastFrame = now - due < FRAME ? due : now;
     const dirty = [...this.dirty];
     this.dirty.clear();
     for (const w of dirty) w.surface.resource.client.guard(() => w.paint());
