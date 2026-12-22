@@ -5,6 +5,7 @@
 // HEL's (the hardware emulation layer, hel.ts) is a software rasterizer, and
 // is always there. Apps that draw with @/gfx run on every system: which
 // device they get is only a matter of speed.
+import type { Renderer } from "@/posix/renderer";
 import type { Surface } from "@/fb";
 import type { DeviceContext } from "./context";
 import { HEL, HelDevice } from "./hel";
@@ -53,12 +54,32 @@ export type Hal = {
   EnumAdapters(): Promise<AdapterDesc[]>;
   /** Of the best there is, if `id` is undefined. */
   CreateDevice(id: string | undefined): Promise<Device>;
+  /** What POSIX programs' OpenGL is drawn by (posix/drm.ts); `arrived` is called when what one waits for is done, between the agent's turns. */
+  CreateRenderer(
+    id: string,
+    log: (line: string) => void,
+    arrived: () => void,
+  ): Promise<Renderer>;
 };
 
 const hal = (): Hal | undefined =>
   (globalThis as { graphicsHal?: Hal }).graphicsHal;
 
 /** What there is to draw with, the best first and the HEL last. */
+/** For the POSIX agent; null if there's none to be had. */
+export async function CreateRenderer(
+  a: AdapterDesc,
+  log: (line: string) => void,
+  arrived: () => void,
+): Promise<Renderer | null> {
+  try {
+    return (await hal()?.CreateRenderer(a.Id, log, arrived)) ?? null;
+  } catch (e) {
+    log(`${a.Description}: ${e}`);
+    return null;
+  }
+}
+
 export async function EnumAdapters(): Promise<AdapterDesc[]> {
   let found: AdapterDesc[] = [];
   try {

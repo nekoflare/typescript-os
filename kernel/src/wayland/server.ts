@@ -9,6 +9,7 @@ import { O_RDWR } from "@/posix/vfs";
 import type { FromWayland, ToWayland } from "./messages";
 import * as P from "./protocols";
 import { Data } from "./data";
+import { bindDmabuf } from "./dmabuf";
 import { Seat } from "./seat";
 import {
   ColorBuffer,
@@ -71,6 +72,9 @@ export class Server {
   private lastFrame = -FRAME;
   private scheduled = false;
 
+  /** There's a GPU to draw with (or it's now known there is none): clients that come from now on may use it. */
+  readonly gpu: () => void;
+
   constructor(
     private readonly posix: Posix,
     readonly send: (m: FromWayland) => void,
@@ -115,6 +119,11 @@ export class Server {
       }),
     );
     global(P.wl_shm, 2, bindShm);
+    this.gpu = () => {
+      const card = posix.kernel.drm.drawing;
+      if (card >= 0)
+        global(P.zwp_linux_dmabuf_v1, 4, (r) => bindDmabuf(this, card, r));
+    };
     global(P.wl_seat, 9, (r) => this.seat.bind(r));
     global(P.wl_output, 4, (r) => this.bindOutput(r));
     global(P.wl_data_device_manager, 3, (r) => this.data.bind(r));

@@ -192,8 +192,12 @@ smaller than `AT_MINSIGSTKSZ` (ENOMEM). An invalid instruction is SIGILL with IL
   (`<drm.h>` is the port `libdrm`'s; ioctl's numbers are the BSDs'), on the web, where
   the browser gives one with WebGPU, once the POSIX kernel has asked it. The driver is
   `webgpu`: `DRM_IOCTL_VERSION`, `GET_UNIQUE` (empty: no bus is known), `GET_CAP`, magic
-  numbers and masters, and its own `DRM_IOCTL_WEBGPU_INFO` (`<webgpu_drm.h>`), what the
-  browser tells of the GPU. There are no displays (EOPNOTSUPP), buffers or commands.
+  numbers and masters, buffers' `GEM_CLOSE` and `PRIME` calls, and its own
+  `DRM_IOCTL_WEBGPU_INFO` (`<webgpu_drm.h>`), what the browser tells of the GPU. It
+  draws what virgl's commands say, by virtio-gpu's calls (`<virtgpu_drm.h>`): `GETPARAM`,
+  `GET_CAPS`, `RESOURCE_CREATE`, `RESOURCE_INFO`, `MAP` (and mmap at the offset it
+  gives), `TRANSFER_TO_HOST`, `TRANSFER_FROM_HOST`, `WAIT` and `EXECBUFFER`, without
+  fences that are files. There are no blobs, and no displays (EOPNOTSUPP).
 - the serial ports there are, as they come and go: `ttyACM0`, `ttyACM1` and so on for
   CDC ACM's (modems, boards that speak USB themselves), `ttyUSB0` and so on for USB
   converters' (FTDI, Prolific, WCH, Silicon Labs). They're terminals: termios sets the

@@ -20,7 +20,8 @@ import {
 } from "jsos:intrinsics";
 import { deserialize } from "@/clone";
 import { MEMORY } from "@/fs/protocol";
-import { EnumAdapters } from "@/gfx/device";
+import { CreateRenderer, EnumAdapters } from "@/gfx/device";
+import { isCard } from "./drm";
 import { onPeer } from "@/globals";
 import { Posix, SysError } from "./kernel";
 import type { Process, Tty } from "./kernel";
@@ -111,10 +112,25 @@ function begin(m: Start): void {
   posix.kernel.onHostname = (name) => send({ type: "hostname", name });
   posix.kernel.hostname = m.hostname;
   // (A browser takes its time to say what GPUs there are.)
-  void EnumAdapters().then((adapters) => {
-    const count = posix.gpus(adapters);
-    if (count > 0) send({ type: "gpus", count });
-  });
+  void findGpus();
+}
+
+async function findGpus(): Promise<void> {
+  const gpus = [];
+  for (const desc of await EnumAdapters())
+    if (isCard(desc))
+      gpus.push({
+        desc,
+        renderer: await CreateRenderer(
+          desc,
+          (line) => send({ type: "log", line: `drm: ${line}` }),
+          soon,
+        ),
+      });
+  const count = posix.gpus(gpus);
+  if (count === 0) return;
+  send({ type: "gpus", count });
+  wayland.gpu();
 }
 
 /** Somebody logged on: windows are theirs from now on. */
@@ -147,6 +163,8 @@ const environment = (a: User): string[] => {
     `WAYLAND_DISPLAY=${display}`,
     "XDG_SESSION_TYPE=wayland",
     "XDG_CURRENT_DESKTOP=TypeScriptOS",
+    // (Until what the GPU is drawn with has all the OpenGL the CPU's has: 0 is the GPU.)
+    "LIBGL_ALWAYS_SOFTWARE=1",
   ];
 };
 

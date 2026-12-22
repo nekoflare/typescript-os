@@ -1,24 +1,25 @@
 #! /bin/sh
 
 version=26.3.1
-revision=1
+revision=2
 tarball_url="https://archive.mesa3d.org/mesa-${version}.tar.xz"
 tarball_blake2b="4b8fa26777cefa159696ebd4522c6faed0ec663326fbf2f8e5e79a5d4de481e15b7d51c0c10ac224066644db7de71e8e6159a227d3651374a6db10deb84c36a9"
 imagedeps="python3-mako python3-yaml python3-lxml python3-rnc2rng glslang-tools"
 hostdeps="gcc pkg-config wayland"
-deps="core-libs libglvnd llvm-libs libexpat wayland zlib zstd"
+deps="core-libs libdrm libglvnd llvm-libs libexpat wayland zlib zstd"
 builddeps="wayland-protocols"
 
 # OpenGL, OpenGL ES and EGL for Wayland's clients, behind libglvnd (libOpenGL
-# and libEGL), drawn by the CPU: llvmpipe (LLVM compiles shaders for it),
-# softpipe; Vulkan's is lavapipe.
+# and libEGL): drawn by the GPU where there's a DRM device (virgl, whose
+# commands our driver, webgpu, takes), and else by the CPU: llvmpipe (LLVM
+# compiles shaders for it), softpipe; Vulkan's is lavapipe.
 configure() {
     meson_configure \
         -Dplatforms=wayland \
         -Dglx=disabled \
         -Degl=enabled \
         -Dgbm=disabled \
-        -Dgallium-drivers=llvmpipe,softpipe \
+        -Dgallium-drivers=llvmpipe,softpipe,virgl \
         -Dvulkan-drivers=swrast \
         -Dglvnd=enabled \
         -Dxlib-lease=disabled \

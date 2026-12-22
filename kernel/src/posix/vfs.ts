@@ -290,6 +290,13 @@ export abstract class OpenFile {
   available(): number {
     return fail(ENOTTY);
   }
+  /** What mmap has of it, where that's not the file itself (a device's buffers); null: nothing's there. */
+  mapping(
+    _offset: number,
+    _length: number,
+  ): { source: PagedInode; offset: number } | null {
+    return null;
+  }
   /** What ioctl asks of it: `data` is what the request's argument has in it, and what goes there. */
   control(_t: Thread, _request: number, _data: Uint8Array): number {
     return fail(ENOTTY);

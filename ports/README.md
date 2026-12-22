@@ -59,8 +59,9 @@ only the native target's code generator). SDL 3 (`sdl3`, and `sdl2-compat`)
 uses Wayland and OSS; Taisei (`taisei`) and QEMU (`qemu`: TCG only, GTK's,
 SDL's and VNC's displays) are its users.
 
-`libdrm` is what asks GPUs' devices (`ABI.md`), with our driver's header; fastfetch does.
-Mesa doesn't yet.
+`libdrm` is what asks GPUs' devices (`ABI.md`), with our driver's header; fastfetch and
+Mesa do. Programs' OpenGL is the CPU's unless they're started with
+`LIBGL_ALWAYS_SOFTWARE=0`, which is the GPU's where there is one (`weston-simple-egl`).
 
 `oss` is Open Sound System's `<sys/soundcard.h>` and `ossplay`: the devices are the
 kernel's (`ABI.md`), and its mixers' programs aren't there, as volumes are the

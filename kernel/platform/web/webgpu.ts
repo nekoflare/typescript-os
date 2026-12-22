@@ -20,6 +20,7 @@ import type { Surface } from "../../src/fb";
 import { parseRenderer, sameVendor } from "./gpu-name";
 import type { GpuName } from "./gpu-name";
 import { nudge } from "./intrinsics";
+import { createRenderer } from "./virgl/renderer";
 
 const given = <T>(p: PromiseLike<T>): Promise<T> =>
   new Promise((resolve, reject) => {
@@ -931,6 +932,24 @@ class WebGpuDevice implements Device {
   }
 }
 
+/** What programs' OpenGL is drawn with, where it's there (virgl/renderer.ts), and as much of these as there is. */
+const RENDERER_FEATURES: GPUFeatureName[] = [
+  "depth-clip-control",
+  "depth32float-stencil8",
+  "float32-blendable",
+  "float32-filterable",
+  "rg11b10ufloat-renderable",
+];
+const RENDERER_LIMITS = [
+  "maxBufferSize",
+  "maxInterStageShaderVariables",
+  "maxTextureArrayLayers",
+  "maxTextureDimension2D",
+  "maxUniformBuffersPerShaderStage",
+  "maxVertexAttributes",
+  "maxVertexBuffers",
+] as const;
+
 /** The HAL, for the platform to give (agent.ts). */
 export function createHal(gpu: GPU | undefined): Hal {
   return {
@@ -952,6 +971,26 @@ export function createHal(gpu: GPU | undefined): Hal {
         }),
       );
       return new WebGpuDevice(desc, device);
+    },
+    async CreateRenderer(id, log, arrived) {
+      const power = POWER.find((p) => idOf(p) === id);
+      if (gpu === undefined || power === undefined)
+        throw new Error(`WebGPU: no adapter ${id}`);
+      const a = await given(gpu.requestAdapter({ powerPreference: power }));
+      if (a === null) throw new Error(`WebGPU: no adapter ${id}`);
+      const { Description } = describe(a, power, false);
+      const limits: Record<string, number> = {};
+      for (const name of RENDERER_LIMITS) limits[name] = a.limits[name];
+      const device = await given(
+        a.requestDevice({
+          requiredFeatures: RENDERER_FEATURES.filter((f) => a.features.has(f)),
+          requiredLimits: limits,
+        }),
+      );
+      return createRenderer(device, Description, log, () => {
+        arrived();
+        nudge();
+      });
     },
   };
 }

@@ -3,15 +3,17 @@
 # Weston's demo clients, and its terminal: the compositor is the kernel's. Their
 # toolkit's event loop is made of poll() (the patch), as there's no epoll.
 version=16.0.2
-revision=2
+revision=3
 tarball_url="https://gitlab.freedesktop.org/wayland/weston/-/releases/${version}/downloads/weston-${version}.tar.xz"
 tarball_blake2b="f4c95cafb7d24376975d02d608ac192a75f6784be86e45cd442c5af751e7d8e723eb3f403dd0fd700b53abcbf269cd9548b2c0ec384119151bdf7bde9b2c9cdc"
 hostdeps="gcc pkg-config wayland"
-deps="core-libs wayland cairo libpng pixman libxkbcommon ttf-dejavu"
+deps="core-libs wayland cairo libglvnd libpng mesa pixman libxkbcommon ttf-dejavu"
 builddeps="wayland-protocols"
 
 toy_clients="clickdot cliptest dnd eventdemo flower fullscreen resizor scaler smoke stacking terminal transformed"
 simple_clients="presentation-shm simple-damage simple-shm"
+# Drawn with OpenGL ES.
+gl_clients="simple-egl"
 
 configure() {
     cat >config.h <<EOF2
@@ -34,6 +36,7 @@ EOF2
                staging/single-pixel-buffer/single-pixel-buffer-v1.xml \
                staging/color-management/color-management-v1.xml \
                staging/fractional-scale/fractional-scale-v1.xml \
+               staging/tearing-control/tearing-control-v1.xml \
                "${source_dir}"/protocol/text-cursor-position.xml "${source_dir}"/protocol/ivi-application.xml; do
         case "${xml}" in
             /*) ;;
@@ -66,20 +69,24 @@ build() {
     for client in ${toy_clients} ${simple_clients}; do
         ${OS_TRIPLET}-gcc ${flags} ${TARGET_LDFLAGS} "${source_dir}/clients/${client}.c" ${objects} ${libs} -o "weston-${client}" &
     done
+    for client in ${gl_clients}; do
+        ${OS_TRIPLET}-gcc ${flags} -DENABLE_EGL=1 -include sys/time.h ${TARGET_LDFLAGS} "${source_dir}/clients/${client}.c" ${objects} ${libs} -lwayland-egl -lEGL -lGLESv2 -o "weston-${client}" &
+    done
     wait
-    for client in ${toy_clients} ${simple_clients}; do
+    for client in ${toy_clients} ${simple_clients} ${gl_clients}; do
         test -f "weston-${client}"
     done
 }
 
 package() {
-    for client in ${toy_clients} ${simple_clients}; do
+    for client in ${toy_clients} ${simple_clients} ${gl_clients}; do
         install -Dm755 "weston-${client}" "${dest_dir}${prefix}/bin/weston-${client}"
     done
     install -Dm644 "${source_dir}"/data/*.png -t "${dest_dir}${prefix}"/share/weston
 
     for entry in "flower:Flower:A flower, drawn with cairo" "terminal:Weston Terminal:A terminal, over Wayland" \
                  "smoke:Smoke:Smoke follows the pointer" "simple-shm:Simple SHM:Moving stripes in shared memory" \
+                 "simple-egl:Simple EGL:A triangle, drawn with OpenGL ES" \
                  "dnd:Drag and Drop:Things to drag between windows" "eventdemo:Event Demo:What the pointer and keys do"; do
         client="${entry%%:*}"
         rest="${entry#*:}"

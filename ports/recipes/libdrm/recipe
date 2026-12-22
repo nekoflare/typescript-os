@@ -1,7 +1,7 @@
 #! /bin/sh
 
 version=2.4.134
-revision=1
+revision=2
 tarball_url="https://dri.freedesktop.org/libdrm/libdrm-${version}.tar.xz"
 tarball_blake2b="abdd9bcca56551f6568d42d8fd21a0cfc136b283e8b54ae87a8d3434dca30621013d68c275363f687407db1558b78d256882e728a44f95487b1a2958db03d75e"
 hostdeps="gcc pkg-config"

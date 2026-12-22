@@ -14,6 +14,7 @@ import { Sound } from "./oss";
 import { Drm } from "./drm";
 import { Serial } from "./serial";
 import type { AdapterDesc } from "@/gfx/device";
+import type { Renderer } from "./renderer";
 import { SIG } from "./signals";
 import type { FromNet, FromSerial, FromSound } from "./protocol";
 import { fileCalls } from "./files";
@@ -144,8 +145,10 @@ export class Posix {
   }
 
   /** These are the GPUs programs may have: how many of them have a device. */
-  gpus(adapters: readonly AdapterDesc[]): number {
-    return this.kernel.drm.attach(adapters);
+  gpus(
+    gpus: readonly { desc: AdapterDesc; renderer: Renderer | null }[],
+  ): number {
+    return this.kernel.drm.attach(gpus);
   }
 
   /** A session of the desktop's is over: what was started in it is to end, and soon has to. */

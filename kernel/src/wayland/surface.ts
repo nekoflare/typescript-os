@@ -28,7 +28,7 @@ import type { Server } from "./server";
 // ------------------------------------------------------------ pixels
 
 /** Copies n pixels, setting the bits of `or`. */
-function copyPixels(
+export function copyPixels(
   dst: Uint32Array,
   d: number,
   src: Uint32Array,
@@ -129,6 +129,10 @@ export abstract class Buffer {
     /** Without an alpha channel. */
     readonly opaque: boolean,
   ) {}
+  /** Has what's in it brought here, if it isn't, and says when it's there: whether that's needed. */
+  fetch(_done: () => void): boolean {
+    return false;
+  }
   /** Copies r (in it) to its place in `to`, which is as big. */
   abstract read(to: Uint32Array, r: Rect): void;
   release(): void {
@@ -399,6 +403,8 @@ export class Surface {
       .onEnd(() => {
         this.alive = false;
         this.drop();
+        for (const { state } of this.coming.splice(0))
+          for (const f of state.feedback) f.send("discarded");
         for (const f of this.onEnd.splice(0)) f();
         this.role?.ended();
         this.sub?.end();
@@ -445,9 +451,29 @@ export class Surface {
 
   // ------------------------------------------------------------ commits
 
+  /** Commits whose buffer is on its way (fetch), and those after them. */
+  private coming: { state: State; there: boolean }[] = [];
+
   private commit(): void {
     const p = this.pending;
     this.pending = nothing();
+    const c = { state: p, there: false };
+    const waits =
+      p.buffer?.fetch(() => {
+        c.there = true;
+        this.arrived();
+      }) ?? false;
+    if (!waits && this.coming.length === 0) return this.committed(p);
+    // (There at once, as when the GPU is gone.)
+    if (c.there && this.coming.length === 0) return this.committed(p);
+    c.there ||= !waits;
+    this.coming.push(c);
+  }
+  private arrived(): void {
+    while (this.alive && this.coming.length > 0 && this.coming[0].there)
+      this.committed(this.coming.shift()!.state);
+  }
+  private committed(p: State): void {
     if (this.sub !== null && this.sub.synchronized) {
       this.cached = this.cached === null ? p : merge(this.cached, p);
       return;

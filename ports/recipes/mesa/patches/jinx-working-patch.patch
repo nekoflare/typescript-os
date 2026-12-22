@@ -1,25 +1,16 @@
 diff --git mesa-clean/meson.build mesa-workdir/meson.build
-index 59d30c8..58fadf8 100644
+index 59d30c8..8e5f246 100644
 --- mesa-clean/meson.build
 +++ mesa-workdir/meson.build
-@@ -369,7 +369,7 @@ if with_virtio_vk
- endif
+@@ -157,7 +157,7 @@ pre_args += '-DHAVE_OPENGL_ES_2=@0@'.format(with_gles2.to_int())
  
- with_dri = false
--if with_gallium and (system_has_kms_drm or (with_gallium_zink and (freedreno_kmds.contains('kgsl') or host_machine.system() == 'darwin')))
-+if with_gallium and (system_has_kms_drm or host_machine.system() == 'tsos' or (with_gallium_zink and (freedreno_kmds.contains('kgsl') or host_machine.system() == 'darwin')))
-   _glx = get_option('glx')
-   _egl = get_option('egl')
-   if _glx == 'dri' or _egl.enabled() or (_glx == 'disabled' and _egl.allowed())
-@@ -435,7 +435,7 @@ elif ['windows', 'cygwin'].contains(host_machine.system())
-   with_dri_platform = 'windows'
- elif system_has_kms_drm
-   with_dri_platform = 'drm'
--elif host_machine.system() == 'gnu' or (freedreno_kmds.contains('kgsl') and with_gallium_zink)
-+elif host_machine.system() == 'gnu' or host_machine.system() == 'tsos' or (freedreno_kmds.contains('kgsl') and with_gallium_zink)
-   with_dri_platform = 'pseudo-drm'
- else
-   # FIXME: haiku doesn't use dri, probably should
+ with_any_opengl = with_opengl or with_gles1 or with_gles2
+ 
+-system_has_kms_drm = ['openbsd', 'netbsd', 'freebsd', 'gnu/kfreebsd', 'dragonfly', 'linux', 'sunos', 'android', 'managarm'].contains(host_machine.system())
++system_has_kms_drm = ['openbsd', 'netbsd', 'freebsd', 'gnu/kfreebsd', 'dragonfly', 'linux', 'sunos', 'android', 'managarm', 'tsos'].contains(host_machine.system())
+ 
+ gallium_drivers = get_option('gallium-drivers')
+ if gallium_drivers.contains('auto')
 @@ -1311,7 +1311,7 @@ if cc.has_function('mallinfo2')
  endif
  
@@ -38,6 +29,46 @@ index 59d30c8..58fadf8 100644
    if with_egl
      dep_wayland_egl = dependency('wayland-egl-backend', version : '>= 3')
      dep_wayland_egl_headers = dep_wayland_egl.partial_dependency(compile_args : true)
+diff --git mesa-clean/src/gallium/auxiliary/pipe-loader/pipe_loader_drm.c mesa-workdir/src/gallium/auxiliary/pipe-loader/pipe_loader_drm.c
+index dc631b4..c25d393 100644
+--- mesa-clean/src/gallium/auxiliary/pipe-loader/pipe_loader_drm.c
++++ mesa-workdir/src/gallium/auxiliary/pipe-loader/pipe_loader_drm.c
+@@ -78,6 +78,7 @@ static const struct drm_driver_descriptor *driver_descriptors[] = {
+    &kgsl_driver_descriptor,
+    &msm_driver_descriptor,
+    &virtio_gpu_driver_descriptor,
++   &webgpu_driver_descriptor,
+    &v3d_driver_descriptor,
+    &vc4_driver_descriptor,
+    &panfrost_driver_descriptor,
+diff --git mesa-clean/src/gallium/auxiliary/target-helpers/drm_helper.h mesa-workdir/src/gallium/auxiliary/target-helpers/drm_helper.h
+index e53b7ed..c763283 100644
+--- mesa-clean/src/gallium/auxiliary/target-helpers/drm_helper.h
++++ mesa-workdir/src/gallium/auxiliary/target-helpers/drm_helper.h
+@@ -275,9 +275,11 @@ const driOptionDescription virgl_driconf[] = {
+       #include "virgl/virgl_driinfo.h.in"
+ };
+ DRM_DRIVER_DESCRIPTOR(virtio_gpu, virgl_driconf, ARRAY_SIZE(virgl_driconf))
++DRM_DRIVER_DESCRIPTOR_ALIAS(virtio_gpu, webgpu, virgl_driconf, ARRAY_SIZE(virgl_driconf))
+ 
+ #else
+ DRM_DRIVER_DESCRIPTOR_STUB(virtio_gpu)
++DRM_DRIVER_DESCRIPTOR_STUB(webgpu)
+ #endif
+ 
+ #ifdef GALLIUM_VC4
+diff --git mesa-clean/src/gallium/auxiliary/target-helpers/drm_helper_public.h mesa-workdir/src/gallium/auxiliary/target-helpers/drm_helper_public.h
+index fe0e122..d78b1c4 100644
+--- mesa-clean/src/gallium/auxiliary/target-helpers/drm_helper_public.h
++++ mesa-workdir/src/gallium/auxiliary/target-helpers/drm_helper_public.h
+@@ -15,6 +15,7 @@ extern const struct drm_driver_descriptor vmwgfx_driver_descriptor;
+ extern const struct drm_driver_descriptor kgsl_driver_descriptor;
+ extern const struct drm_driver_descriptor msm_driver_descriptor;
+ extern const struct drm_driver_descriptor virtio_gpu_driver_descriptor;
++extern const struct drm_driver_descriptor webgpu_driver_descriptor;
+ extern const struct drm_driver_descriptor v3d_driver_descriptor;
+ extern const struct drm_driver_descriptor vc4_driver_descriptor;
+ extern const struct drm_driver_descriptor panfrost_driver_descriptor;
 diff --git mesa-clean/src/util/detect_os.h mesa-workdir/src/util/detect_os.h
 index 7403724..42f41b7 100644
 --- mesa-clean/src/util/detect_os.h

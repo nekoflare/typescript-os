@@ -53,3 +53,29 @@ index 1796b21..4ca6bdd 100644
    subdir : 'libdrm',
  )
  if with_vmwgfx
+diff --git libdrm-clean/xf86drm.c libdrm-workdir/xf86drm.c
+index 53d1354..4346b8b 100644
+--- libdrm-clean/xf86drm.c
++++ libdrm-workdir/xf86drm.c
+@@ -3641,6 +3641,9 @@ static int drmParseSubsystemType(int maj, int min)
+     return subsystem_type;
+ #elif defined(__OpenBSD__) || defined(__DragonFly__) || defined(__FreeBSD__)
+     return DRM_BUS_PCI;
++#elif defined(__tsos__)
++    /* GPUs are a browser's, which doesn't say what bus they're on. */
++    return DRM_BUS_FAUX;
+ #else
+ #warning "Missing implementation of drmParseSubsystemType"
+     return -EINVAL;
+@@ -4484,6 +4487,11 @@ static int drmParseFauxBusInfo(int maj, int min, char *fullname)
+     strncpy(fullname, name, DRM_FAUX_DEVICE_NAME_LEN - 1);
+     fullname[DRM_FAUX_DEVICE_NAME_LEN - 1] = '\0';
+ 
++    return 0;
++#elif defined(__tsos__)
++    /* A card's two nodes are one device: render nodes' numbers are 128 more. */
++    snprintf(fullname, DRM_FAUX_DEVICE_NAME_LEN, "gpu%d", min % 128);
++
+     return 0;
+ #else
+ #warning "Missing implementation of drmParseFauxBusInfo"

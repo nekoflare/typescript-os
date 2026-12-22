@@ -40,10 +40,16 @@ function mmap(t: Thread, cpu: Cpu): number {
   if (length > MMAP_TOP) fail(E.ENOMEM);
   let source: PageSource | null = null;
   let name = "";
+  let from = offset;
   const anonymous = (flags & MAP.MAP_ANONYMOUS) !== 0;
   if (!anonymous) {
     const f = fileOf(t, fd);
-    if (f.inode instanceof FileNode || f.inode instanceof MemoryFile)
+    const part = f.mapping(offset, length);
+    if (part !== null) {
+      if (!shared) fail(E.EINVAL);
+      source = part.source;
+      from = part.offset;
+    } else if (f.inode instanceof FileNode || f.inode instanceof MemoryFile)
       source = f.inode;
     else if (!(f.inode instanceof Node && f.inode.rdev === ZERO))
       fail(E.ENODEV);
@@ -73,7 +79,7 @@ function mmap(t: Thread, cpu: Cpu): number {
     prot,
     shared,
     source,
-    offset: anonymous ? 0 : offset,
+    offset: anonymous ? 0 : from,
     stack: false,
     name,
   };

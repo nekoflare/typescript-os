@@ -448,6 +448,55 @@ export const wp_viewport = define(
   {},
 );
 
+// ------------------------------------------------------------ linux-dmabuf v1
+
+export const zwp_linux_dmabuf_v1 = define(
+  "zwp_linux_dmabuf_v1",
+  4,
+  {
+    destroy: [],
+    create_params: ["new_id"],
+    get_default_feedback: ["new_id"],
+    get_surface_feedback: ["new_id", "object"],
+  },
+  {
+    format: ["uint"],
+    modifier: ["uint", "uint", "uint"],
+  },
+);
+
+export const zwp_linux_buffer_params_v1 = define(
+  "zwp_linux_buffer_params_v1",
+  4,
+  {
+    destroy: [],
+    add: ["fd", "uint", "uint", "uint", "uint", "uint"],
+    create: ["int", "int", "uint", "uint"],
+    create_immed: ["new_id", "int", "int", "uint", "uint"],
+  },
+  {
+    created: ["object"],
+    failed: [],
+  },
+);
+
+export const zwp_linux_dmabuf_feedback_v1 = define(
+  "zwp_linux_dmabuf_feedback_v1",
+  4,
+  {
+    destroy: [],
+  },
+  {
+    done: [],
+    format_table: ["fd", "uint"],
+    main_device: ["array"],
+    tranche_done: [],
+    tranche_target_device: ["array"],
+    tranche_formats: ["array"],
+    tranche_flags: ["uint"],
+  },
+);
+
 // ------------------------------------------------------------ presentation time
 
 export const wp_presentation = define(
