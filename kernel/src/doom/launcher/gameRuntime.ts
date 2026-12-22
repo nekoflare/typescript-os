@@ -79,6 +79,7 @@ import {
   setPickupContext,
   touchSpecialThing,
 } from "@/doom/player/pickups";
+import { tickLight } from "@/doom/specials/lights";
 import { movePsprites, pspriteActions } from "@/doom/player/playerSpawn";
 import {
   setProjectileContext,
@@ -1125,6 +1126,10 @@ export function tickGame(runtime: GameRuntime, cmd: TicCommand): void {
   // injected movement half) plus the sector-special thinkers the
   // door/floor/plat/ceiling spawners added to this same ring.
   session.thinkerList.run();
+  // TypeScriptOS: the lights that flicker, strobe and glow, thinkers of
+  // P_SpawnSpecials' too, which upstream only ran in its launcher.
+  for (const t of session.lightThinkers)
+    tickLight(t, () => session.doomRandom.pRandom());
 
   // p_tick.c P_Ticker order: P_RunThinkers → P_UpdateSpecials. The
   // animated-flat/texture half of P_UpdateSpecials is already a pure
@@ -1256,11 +1261,17 @@ function deathThink(player: Player, mo: Mobj, cmd: TicCommand): void {
  */
 export function renderGame(runtime: GameRuntime): Uint8Array {
   const framebuffer = renderLauncherFrame(runtime.session);
+  renderStatusBar(runtime, framebuffer);
+  return framebuffer;
+}
 
+/** TypeScriptOS: the status bar alone, for a window that draws the view itself. */
+export function renderStatusBar(
+  runtime: GameRuntime,
+  framebuffer: Uint8Array,
+): void {
   const deps = statusBarDeps.get(runtime);
-  if (deps === undefined || runtime.session.player.mo === null) {
-    return framebuffer;
-  }
+  if (deps === undefined || runtime.session.player.mo === null) return;
 
   // ST_drawWidgets reads a fresh value snapshot every frame
   // (computeStatusBarValues is pure — no state mutation). Single
@@ -1274,6 +1285,4 @@ export function renderGame(runtime: GameRuntime): Uint8Array {
     consolePlayer: 0,
   });
   drawStatusBar(framebuffer, deps.renderer, values);
-
-  return framebuffer;
 }

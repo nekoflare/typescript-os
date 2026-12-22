@@ -11,6 +11,7 @@ import { DialUpNetworking, DialUpStatus } from "./apps/dialup";
 import { DisplayProperties } from "./apps/display";
 import { VolumeControl } from "./apps/volume";
 import { DOOM_H, DOOM_W, Doom } from "./apps/doom";
+import { DOOM_RT_H, DOOM_RT_W, DoomRT } from "./apps/doom-rt";
 import { FileManager } from "./apps/files";
 import { Fonts } from "./apps/fonts";
 import { ImageViewer } from "./apps/imageview";
@@ -255,6 +256,16 @@ export const APPS: App[] = [
     fixed: true,
     agent: true,
     component: Doom,
+  },
+  {
+    id: "doom-rt",
+    title: "DOOM (RT)",
+    blurb: "Hell, ray traced",
+    icon: "doom",
+    size: [DOOM_RT_W, DOOM_RT_H],
+    single: true,
+    agent: true,
+    component: DoomRT,
   },
   {
     id: "chess",

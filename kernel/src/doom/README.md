@@ -29,6 +29,8 @@ By hand:
 - `launcher/gameRuntime.ts` (`tickGame`), parts of p_user.c's P_PlayerThink upstream hadn't wired:
   weapon changes (BT_CHANGE), P_DeathThink (the view sinks; use asks for rebirth), the power-up,
   damage and bonus counters with the fixed colormaps, and the automap ticker while it's up
+- `launcher/gameRuntime.ts`: `tickGame` runs the rooms' flickering lights, and `renderStatusBar` draws the
+  status bar alone, for `shell/apps/doom-rt/`, which draws the levels by ray tracing
 - `launcher/gameHost.ts`: fire and weapon keys in the input, Escape opens the menu over a paused game,
   New Game from there, End Game, Quit (the window closes), Read This!, rebirth reloading the level
   (G_DoReborn), and only episodes the IWAD has

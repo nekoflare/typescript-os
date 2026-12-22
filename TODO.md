@@ -319,7 +319,7 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 - [ ] GPUInfo: makers' badges only for Intel's Arc and Iris Xe (trademarks, as the icons are Microsoft's artwork); the rest get a card's icon. Not run in the scripted session. On the web nothing tells a GPU's memory, clocks, load or temperature, nor its bus; natively only what PCI says is known (no VRAM size, no VBIOS version)
 - [ ] Ray tracing: capsules (rods and balls) and one floor only, not meshes; hard shadows; the shader (`platform/web/webgpu.ts`) and the HEL's (`gfx/hel-rays.ts`) are kept the same by hand. WebGPU has nothing for GPUs' ray tracing units
 - [ ] Doom still draws by itself
-- [ ] Known bug: in the scripted session (`make test`, 1 GB) apps run out of memory since `@/gfx` and GPUInfo: the fourth Image Viewer doesn't start and About ends ("GC bookkeeping"), so its log isn't the expected one. Not looked into: `GPUInfo`'s and 3D Pipes' meshes are made as their modules load, in every app's agent, and an agent's thread-local block is 14 MB
+- [ ] Known bug: in the scripted session (`make test`, 1 GB) apps run out of memory since `@/gfx` and GPUInfo: the fourth Image Viewer doesn't start and About ends ("GC bookkeeping"), so its log isn't the expected one. Why: an agent's thread-local block is 14 MB before it does anything, 12 of them compiled code's 239,000 inline caches, two thirds of which are code's that isn't hot. That code could share a small table of caches, each tagged with its key
 - [ ] Chromeball has no sound, and its best score is the session's only
 - [ ] Small pictures are ready sooner from the HEL than from the GPU (a 480x360 video frame: 0.8 ms against 2.5, but those 0.8 are the CPU's): the Video Player doesn't choose by size
 
@@ -363,6 +363,9 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 ## Doom
 
 - [ ] Not tried in QEMU yet (written without a build). Speed of the renderer under jsosc unknown; the first open parses the whole IWAD synchronously (the app stalls meanwhile)
+- [ ] Known bug: the renderer of 1993 draws no monsters, items, barrels or see-through walls (upstream left R_DrawMasked's world sprites out of `render/assembledGameplay.ts`; the projection and clipping are there, `spriteProjection.ts` and `spriteClip.ts`), and switches and changed floors keep their look
+- [ ] The line specials that change a room's light do nothing (stubs upstream)
+- [ ] DOOM (RT): invulnerability doesn't turn the colors around; the slime's waves and the light things give each other are the GPU's only; not tried natively
 - [ ] The IWAD is in the kernel's .rodata: if anything in the engine writes into a lump it faults (nothing should)
 - [ ] No sound or music (there's an audio stack now, `aud/stream.ts`, but upstream's mixer and OPL music driver, `launcher/win32Audio.ts`, `oplMusicDriver.ts`, weren't ported to it)
 - [ ] Missing from upstream's host or not wired: demos on the title screen, save/load, the options menu's sliders and toggles (drawn, do nothing), screen size/detail, messages on the HUD ("Picked up a clip"), cheats, mouse turning (no pointer lock), the death view turning to the killer, the automap's zoom/follow keys

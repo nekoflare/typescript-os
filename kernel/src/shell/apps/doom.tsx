@@ -52,9 +52,9 @@ const MAX_CATCHUP = 5;
 // ---- Resources: the IWAD is parsed once, the first time Doom opens ----
 
 let resources: LauncherResources | null = null;
-let palettes: Uint32Array[] = [];
+export let palettes: Uint32Array[] = [];
 
-function loadResources(): LauncherResources {
+export function loadResources(): LauncherResources {
   if (resources === null) {
     const t0 = timeNow();
     const wad = doomWad();
@@ -90,7 +90,7 @@ const STARTBONUSPALS = 9;
 const NUMBONUSPALS = 4;
 const RADIATIONPAL = 13;
 
-function paletteFor(player: Player): number {
+export function paletteFor(player: Player): number {
   let cnt = player.damagecount;
   const strength = player.powers[PowerType.STRENGTH];
   if (strength) {
@@ -126,7 +126,7 @@ const MENU_TITLES: Partial<
   [MenuKind.Save]: [{ lump: "M_SAVEG", x: 72, y: 28 }],
 };
 
-class Compositor {
+export class Compositor {
   private readonly lookup: LumpLookup;
   private readonly cache = new Map<string, DecodedPatch | null>();
 
@@ -263,7 +263,7 @@ function present(frame: Uint8Array, pal: Uint32Array, out: Surface): void {
 // ---- Keys: KeyboardEvent.code to Doom's ----
 
 /** doomkeys.h codes for the menu. */
-function menuKey(e: KeyEvent): number | null {
+export function menuKey(e: KeyEvent): number | null {
   switch (e.code) {
     case "ArrowUp":
       return KEY_UPARROW;
@@ -290,7 +290,7 @@ function menuKey(e: KeyEvent): number | null {
 }
 
 /** What the held keys (and the left button) ask of this tic. */
-function sample(
+export function sample(
   held: Set<string>,
   fire: boolean,
   weapon: number,
@@ -310,7 +310,7 @@ function sample(
   };
 }
 
-const WEAPON_KEYS: Record<string, number> = {
+export const WEAPON_KEYS: Record<string, number> = {
   Digit1: 1,
   Digit2: 2,
   Digit3: 3,
@@ -321,7 +321,7 @@ const WEAPON_KEYS: Record<string, number> = {
 };
 
 /** Keys the game takes: they don't go on to the window or the desktop. */
-const GAME_KEYS = new Set([
+export const GAME_KEYS = new Set([
   "KeyW",
   "KeyA",
   "KeyS",
