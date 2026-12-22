@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { MIDDLE, SIZE, difference, here, native, random } from "./native.js";
-import { AVX, INTEGER, LATER, VECTOR } from "./instructions.js";
+import { AVX, INTEGER, LATER, VECTOR, vexed } from "./instructions.js";
 
 /** What fits in a case. */
 const ROOM = 100;
@@ -71,14 +71,62 @@ function sequence(r) {
   return { code, names, parts };
 }
 
-export function run(n, seed, options) {
+/**
+ * A shuffle in a loop, whose mask stays the same (what's compiled counts on
+ * it), or is another the last time.
+ */
+function shuffles(r) {
+  const [d, v, mask] = r.pick([
+    [1, 2, 3],
+    [1, 1, 3],
+    [9, 12, 9],
+    [10, 9, 10],
+    [0, 0, 0],
+  ]);
+  const long = r.below(2);
+  const counter = [0, 8, 16, 24].map((n) => ((MIDDLE + 0x800) >>> n) & 255);
+  const loop = [
+    // vpshufb d, v, mask; vpaddb ymm5, ymm5, d
+    ...vexed({
+      map: 2,
+      pp: 1,
+      long,
+      op: 0,
+      reg: d,
+      other: v,
+      ...(r.below(2) ? { rm: mask } : { mem: { base: 3, disp: -64 } }),
+    }),
+    ...vexed({ pp: 1, long: 1, op: 0xfc, reg: 5, other: 5, rm: d }),
+  ];
+  // vpaddb mask, mask, ymm7, unless it isn't the last time
+  const last = vexed({
+    pp: 1,
+    long: 1,
+    op: 0xfc,
+    reg: mask,
+    other: mask,
+    rm: 7,
+  });
+  if (r.below(2))
+    loop.push(
+      ...[0x83, 0x3c, 0x25, ...counter, 2],
+      ...[0x75, last.length],
+      ...last,
+    );
+  loop.push(0xff, 0x0c, 0x25, ...counter);
+  loop.push(0x75, -(loop.length + 2) & 255);
+  const code = [0xc7, 0x04, 0x25, ...counter, 6, 0, 0, 0, ...loop];
+  return { code, names: ["counter", "vpshufb"], parts: [code] };
+}
+
+export function run(n, seed, options, make = sequence) {
   const r = random(seed);
   const all = new Uint8Array(n * SIZE);
   const about = [];
   for (let i = 0; i < n; i++) {
     const t = all.subarray(i * SIZE, (i + 1) * SIZE);
     const v = new DataView(t.buffer, t.byteOffset, SIZE);
-    const s = sequence(r);
+    const s = make(r);
     for (let k = 0; k < 16; k++)
       // (Small ones and negative ones too, whose upper halves are known.)
       v.setBigInt64(
@@ -169,7 +217,7 @@ if (process.env.NODE_TEST_CONTEXT === undefined) {
   for (const { code, names, d } of few)
     console.log(`${names.join("; ")}\n  ${code}\n    ${d.join("\n    ")}`);
   console.log(`${wrong.length} of ${n} differ (seed ${seed})`);
-} else
+} else {
   for (const [name, options] of [
     ["compiled", { threshold: 0 }],
     ["compiled, as what strays", { threshold: 0, strays: 100 }],
@@ -183,3 +231,13 @@ if (process.env.NODE_TEST_CONTEXT === undefined) {
         [],
       );
     });
+  for (const strays of [0, 100])
+    test(`shuffles by masks that were seen${strays ? ", as what strays" : ""}`, (t) => {
+      const wrong = run(1000, 1, { threshold: 1, strays }, shuffles);
+      if (wrong === null) return t.skip("not on this CPU");
+      assert.deepEqual(
+        wrong.map((w) => `${w.code}: ${w.d.join(", ")}`),
+        [],
+      );
+    });
+}

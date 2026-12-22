@@ -188,6 +188,7 @@ export function decode(bytes: Uint8Array, at: number): Insn {
     ran: 0,
     strays: 0,
     targets: null,
+    mask: null,
   };
   let wide = false;
   let lock = false;

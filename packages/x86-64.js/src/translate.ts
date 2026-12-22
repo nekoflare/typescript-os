@@ -50,6 +50,7 @@ import {
   FRESH,
   FS_BASE,
   FUEL,
+  MXCSR,
   GS_BASE,
   KIND_SIZE,
   Kind,
@@ -383,6 +384,7 @@ export function createTranslator(
     trunc: Math.trunc,
     abs: Math.abs,
     sqrt: Math.sqrt,
+    ceil: Math.ceil,
     P: (v: number): number => {
       v -= (v >>> 1) & 0x55555555;
       v = (v & 0x33333333) + ((v >>> 2) & 0x33333333);
@@ -1682,6 +1684,8 @@ export function createTranslator(
     }
     /** What has no name of its own here is sse.ts's function. */
     function simd(op: Sse, d: number, s: number, imm: number): void {
+      if (lanes(op, d, d, s, imm, false, () => `G[${op}](${d},${s},${imm});`))
+        return;
       if (numbers(op, d, s, imm)) return;
       vectors(op, d, s, imm);
       wrote(d);
@@ -1694,6 +1698,147 @@ export function createTranslator(
       if (often(insn)) return say(`if(${condition}){${then}}else{${call}}`);
       sure(condition);
       say(then);
+    }
+    /** Added to a double and taken away again, it leaves the nearest integer, or the even one of two. */
+    const EVEN = "6755399441055744";
+    /** Whether MXCSR has integers rounded so. */
+    const NEAREST = `(S[${MXCSR}]&24576)===0`;
+    /** Whether numbers compare as an immediate says: see sse.ts. */
+    function compared(a: string, b: string, how: number): string {
+      const is = [
+        `${a}===${b}`,
+        `${a}<${b}`,
+        `${a}<=${b}`,
+        `(${a}!==${a}||${b}!==${b})`,
+        `${a}!==${b}`,
+        `!(${a}<${b})`,
+        `!(${a}<=${b})`,
+        `(${a}===${a}&&${b}===${b})`,
+        `!(${a}<${b}||${a}>${b})`,
+        `!(${a}>=${b})`,
+        `!(${a}>${b})`,
+        "false",
+        `(${a}<${b}||${a}>${b})`,
+        `${a}>=${b}`,
+        `${a}>${b}`,
+        "true",
+      ];
+      return is[how & 15];
+    }
+    /**
+     * What's done of all lanes at once, d = v op s, since nothing may have been
+     * done where it's left to the interpreter: true if it's one of those.
+     */
+    function lanes(
+      op: Sse,
+      d: number,
+      v: number,
+      s: number,
+      imm: number,
+      long: boolean,
+      call: () => string,
+    ): boolean {
+      const each = long ? [0, 1, 2, 3, 4, 5, 6, 7] : [0, 1, 2, 3];
+      const at = (r: number, n: number): number =>
+        at32(n < 4 ? r : r + UPPER_HALF, n & 3);
+      const w = (r: number, n: number): string =>
+        word(n < 4 ? r : r + UPPER_HALF, n & 3);
+      const first = (n: number): string => flt(at(v, n));
+      const second = (n: number): string => flt(at(s, n));
+      const otherwise = (): string => (often(insn) ? call() : "");
+      const written = (): void => {
+        wrote(d);
+        if (long) wrote(d + UPPER_HALF);
+      };
+      const floats = (
+        e: (n: number) => string,
+        ok?: (v: string[]) => string,
+      ): true => {
+        const v = each.map((n) => keep(e(n)));
+        const then = v.map((t, n) => `E[${at(d, n)}]=${t};`).join("");
+        if (ok) real(ok(v), then, otherwise());
+        else say(then);
+        v.forEach((t, n) => wrote32(at(d, n), t));
+        return true;
+      };
+      /** That they're all less than that, NaNs aren't, by a sum that's as large at least. */
+      const small = (v: string[], than: string): string =>
+        `${v.map((t) => `abs(${t})`).join("+")}<${than}`;
+      const integers = (e: (x: string) => string, also = ""): true => {
+        const from = each.map(second);
+        const v = from.map((t) => keep(e(t)));
+        real(
+          also + small(from, "2147483648"),
+          v.map((t, n) => `${w(d, n)}=${t};`).join(""),
+          otherwise(),
+        );
+        written();
+        return true;
+      };
+      // (There's a NaN if their sum is one.)
+      const sum = (v: string[]): string => {
+        const t = keep(v.join("+"));
+        return `${t}===${t}`;
+      };
+      switch (op) {
+        case Sse.Cvtdq2ps:
+          return floats((n) => `fround(${w(s, n)})`);
+        case Sse.Cvttps2dq:
+          return integers((t) => `${t}|0`);
+        case Sse.Cvtps2dq:
+          return integers((t) => `${t}+${EVEN}-${EVEN}|0`, `${NEAREST}&&`);
+        case Sse.Minps:
+        case Sse.Maxps: {
+          const than = op === Sse.Minps ? "<" : ">";
+          return floats(
+            (n) => `${first(n)}${than}${second(n)}?${first(n)}:${second(n)}`,
+            sum,
+          );
+        }
+        case Sse.Divps:
+          return floats(
+            (n) => `fround(${first(n)}/${second(n)})`,
+            (v) => [...each.map((n) => `${second(n)}!==0`), sum(v)].join("&&"),
+          );
+        case Sse.Sqrtps:
+          return floats((n) => `fround(sqrt(${second(n)}))`, sum);
+        case Sse.Roundps: {
+          const from = each.map(second);
+          const how = imm & 4 ? 0 : imm & 3;
+          if (how !== 0) {
+            const by = ["", "floor", "ceil", "trunc"][how];
+            return floats((n) => `${by}(${from[n]})`, sum);
+          }
+          // (What's added leaves no room for what's behind the point; 0 has
+          // the sign of what it was made of.)
+          const near = from.map((t) => keep(`${t}+${EVEN}-${EVEN}`));
+          return floats(
+            (n) => `${near[n]}===0?${from[n]}*0:${near[n]}`,
+            () =>
+              (imm & 4 ? `${NEAREST}&&` : "") + small(from, "4503599627370496"),
+          );
+        }
+        case Sse.Cmpps:
+          for (const n of each)
+            say(`${w(d, n)}=${compared(first(n), second(n), imm)}?-1:0;`);
+          written();
+          return true;
+        case Sse.Pshufb: {
+          // (If the mask is what it was so far.)
+          const { mask } = insn;
+          if (mask === null || mask.length !== each.length) return false;
+          const same = mask.map((m, n) => `${w(s, n)}^${m}`).join("|");
+          const then = aside(() =>
+            mask
+              .map((m, n) => keep(shuffled(n < 4 ? v : v + UPPER_HALF, m)))
+              .forEach((t, n) => say(`${w(d, n)}=${t};`)),
+          );
+          real(`(${same})===0`, then, otherwise());
+          written();
+          return true;
+        }
+      }
+      return false;
     }
     /** a op b of numbers, where the result isn't a NaN: true if it was one of those. */
     function numbers(op: Sse, d: number, s: number, imm: number): boolean {
@@ -1773,6 +1918,30 @@ export function createTranslator(
           return true;
       }
       return false;
+    }
+    /** Four bytes of a register's, as a word of pshufb's mask says. */
+    function shuffled(x: number, mask: number): string {
+      // (Those that are as far from where they go, of a word, go at once.)
+      const parts = new Map<string, number>();
+      for (let to = 0; to < 4; to++) {
+        const m = (mask >>> (8 * to)) & 255;
+        if (m & 128) continue;
+        const from = m & 3;
+        const by = 8 * (to - from);
+        const key = `${(m & 15) >> 2} ${by}`;
+        parts.set(key, (parts.get(key) ?? 0) | (255 << (8 * from)));
+      }
+      const words = [...parts].map(([key, bits]) => {
+        const [n, by] = key.split(" ").map(Number);
+        const w = word(x, n);
+        // (What's shifted out needn't be cleared first.)
+        const all = by < 0 ? -1 << -by : -1 >>> by;
+        const some = bits === (all | 0) ? w : `(${w}&${signed(bits)})`;
+        if (by === 0) return some;
+        if (by > 0) return `${some}<<${by}`;
+        return bits === 255 << -by ? `(${w}>>>${-by}&255)` : `${some}>>>${-by}`;
+      });
+      return words.length === 0 ? "0" : words.join("|");
     }
     function vectors(op: Sse, d: number, s: number, imm: number): void {
       const call = `G[${op}](${d},${s},${imm})`;
@@ -1990,6 +2159,16 @@ export function createTranslator(
           );
           return;
         }
+        case Sse.Blendvps:
+          for (let n = 0; n < 4; n++)
+            say(`${word(d, n)}=${word(imm, n)}<0?${word(s, n)}:${word(d, n)};`);
+          return;
+        case Sse.Pblendvb:
+          for (let n = 0; n < 4; n++) {
+            const k = keep(`imul(${word(imm, n)}>>>7&16843009,255)`);
+            say(`${word(d, n)}=${word(s, n)}&${k}|${word(d, n)}&~${k};`);
+          }
+          return;
         case Sse.Blendps:
         case Sse.Pblendd:
           for (let n = 0; n < 4; n++)
@@ -2030,6 +2209,30 @@ export function createTranslator(
         if (i.vex === 1) clear(d);
         return;
       }
+      const long = i.vex === 2;
+      const from = v < 0 ? s : v;
+      const call = (): string => {
+        const was = known;
+        known = new Map();
+        const text = aside(() =>
+          apiece(i, s, (op, d, s, imm) => say(`G[${op}](${d},${s},${imm});`)),
+        );
+        known = was;
+        return text;
+      };
+      if (lanes(op, d, from, s, imm, long, call)) {
+        if (!long) clear(d);
+        return;
+      }
+      apiece(i, s, simd);
+    }
+    /** Each half by itself, as d = f(d, s). */
+    function apiece(
+      i: Insn,
+      s: number,
+      f: (op: Sse, d: number, s: number, imm: number) => void,
+    ): void {
+      const { d, v, aux: op, imm } = i;
       const most = op >= Sse.Psrlw && op <= Sse.Psllq;
       const blend = op >= Sse.Blendvps && op <= Sse.Pblendvb;
       const aside = v >= 0 && v !== d && (s === d || (blend && imm === d));
@@ -2037,11 +2240,11 @@ export function createTranslator(
       let count = s;
       if (most && i.vex === 2 && s === d) copy((count = COUNT), s);
       if (v >= 0) copy(to, v);
-      simd(op, to, s, imm);
+      f(op, to, s, imm);
       if (aside) copy(d, to);
       if (i.vex === 1) return clear(d);
       if (v >= 0) copy(to + UPPER_HALF, v + UPPER_HALF);
-      simd(
+      f(
         op,
         to + UPPER_HALF,
         s === IMM ? IMM : most ? count : s + UPPER_HALF,
@@ -2108,6 +2311,29 @@ export function createTranslator(
           if (i.vex === 1) clear(d);
           return true;
         }
+        case Op.XTest: {
+          if (i.aux === 2) return false;
+          const s = vector(i);
+          const both: string[] = [];
+          const only: string[] = [];
+          for (const half of i.vex === 2 ? [0, UPPER_HALF] : [0])
+            for (let n = 0; n < 4; n++) {
+              const a = keep(word(i.d + half, n));
+              const b = keep(word(s + half, n));
+              both.push(`${a}&${b}`);
+              only.push(`~${a}&${b}`);
+            }
+          const none = (v: string[]): string =>
+            i.aux === 0 ? `(${v.join("|")})===0` : `(${v.join("|")})>=0`;
+          const zero = `${none(both)}?64:0`;
+          flags = {
+            at: "packed",
+            f: keep(live & CF ? `(${zero})|(${none(only)}?1:0)` : zero),
+          };
+          return true;
+        }
+        case Op.VGather:
+          return gather(i);
         case Op.VFma:
           fma(i, vector(i));
           return true;
@@ -2137,6 +2363,14 @@ export function createTranslator(
         case Op.XMask: {
           if (i.vex === 1) {
             plain(i);
+            return true;
+          }
+          if (i.aux === 0) {
+            const bits = Array.from({ length: 8 }, (_, n) => {
+              const w = word(n < 4 ? i.s : i.s + UPPER_HALF, n & 3);
+              return n === 7 ? `${w}>>>31<<7` : `(${w}>>>31)<<${n}`;
+            });
+            set(i.d, bits.join("|"), "0", S_ | Z_);
             return true;
           }
           if (i.aux !== 2) return false;
@@ -2239,6 +2473,20 @@ export function createTranslator(
       }
       return v;
     }
+    /** Floats' a * b + c, and what's 0 if it's that and a number. */
+    function fused(
+      a: string,
+      b: string,
+      c: string,
+      kind: number,
+    ): [string, string] {
+      // (A double has the product, and the sum but for its last bits: they
+      // don't matter if a little more and a little less make the same float.)
+      const p = `${kind > 1 ? "-" : ""}(${a}*${b})`;
+      const t = keep(`${p}${kind & 1 ? "-" : "+"}${c}`);
+      const q = keep(`fround(${t}*1.0000000000000002)`);
+      return [q, `abs(${q}-fround(${t}*0.9999999999999998))`];
+    }
     /** FMA's, as fma.ts has it (see there), for each number by itself; what that isn't for sse.ts does. */
     function fma(i: Insn, s: number): void {
       const { d, v, aux: how } = i;
@@ -2250,7 +2498,37 @@ export function createTranslator(
         form === 0 ? [d, s, v] : form === 1 ? [v, d, s] : [v, s, d];
       const call = `X(${d},${v},${s},${how},${long});`;
       const minus = (x: string, not: boolean): string => (not ? `-${x}` : x);
-      if (kind > 3 || !(how & 32 || scalar)) {
+      if (!(how & 32 || scalar)) {
+        const lanes = long ? [0, 1, 2, 3, 4, 5, 6, 7] : [0, 1, 2, 3];
+        const where = (r: number, n: number): number =>
+          at32(n < 4 ? r : r + UPPER_HALF, n & 3);
+        const off: string[] = [];
+        const got = lanes.map((n) => {
+          // (4 and 5 are 0 and 1 by turns.)
+          const k = kind < 4 ? kind : (n + kind + 1) & 1;
+          const [q, by] = fused(
+            flt(where(a, n)),
+            flt(where(b, n)),
+            flt(where(c, n)),
+            k,
+          );
+          off.push(by);
+          return q;
+        });
+        real(
+          `${off.join("+")}===0`,
+          got.map((t, n) => `E[${where(d, n)}]=${t};`).join(""),
+          call,
+        );
+        // (Its last bits may not be what they'd be here, if it was called.)
+        if (often(i)) {
+          wrote(d);
+          if (long) wrote(d + UPPER_HALF);
+        } else got.forEach((t, n) => wrote32(where(d, n), t));
+        if (!long) clear(d);
+        return;
+      }
+      if (kind > 3) {
         say(call);
         wrote(d);
         if (long) wrote(d + UPPER_HALF);
@@ -2258,13 +2536,8 @@ export function createTranslator(
         return;
       }
       if (!(how & 32)) {
-        // (A double has the product, and the sum but for its last bits.)
-        const p = keep(minus(`(${flt(at32(a))}*${flt(at32(b))})`, kind > 1));
-        const t = keep(`${p}${kind & 1 ? "-" : "+"}${flt(at32(c))}`);
-        const q = keep(`fround(${t})`);
-        const k = keep(`2*(${t}-${q})`);
-        const ok = `${q}===${q}&&(${k}===0||fround(${q}+${k})!==${q}+${k})`;
-        real(ok, `E[${at32(d)}]=${q};`, call);
+        const [q, off] = fused(flt(at32(a)), flt(at32(b)), flt(at32(c)), kind);
+        real(`${off}===0`, `E[${at32(d)}]=${q};`, call);
         wrote32(at32(d), q);
         if (often(i)) known.clear();
         return clear(d);
@@ -2303,6 +2576,41 @@ export function createTranslator(
       // (Its last bits may not be what they'd be here, if it was called.)
       got.forEach((t, n) => wrote64(where(d, n), often(i) ? undefined : t));
       if (!long) clear(d);
+    }
+    /**
+     * vgatherdps and vpgatherdd of all elements, forwards from below 4 GiB on:
+     * where they are is found out first, as nothing's been done then if one
+     * isn't there.
+     */
+    function gather(i: Insn): boolean {
+      const { scale } = i;
+      if (i.size !== 4 || i.aux !== 4 || i.a32 || i.seg !== 0 || often(i))
+        return false;
+      const lanes = i.vex === 2 ? [0, 1, 2, 3, 4, 5, 6, 7] : [0, 1, 2, 3];
+      const at = (r: number, n: number): string =>
+        word(n < 4 ? r : r + UPPER_HALF, n & 3);
+      const a = memory({ ...i, index: -1 });
+      const by = lanes.map((n) => keep(at(i.index, n)));
+      const all = keep(by.join("|"));
+      sure(
+        `(${lanes.map((n) => at(i.v, n)).join("&")})<0&&${a.up === "0" ? "" : `(${a.up})===0&&`}(${all}>>>${31 - scale})===0&&(${a.at}>>>0)+(${all}<<${scale})<4294967296`,
+      );
+      const u = by.map((x) => {
+        const p = keep(`${a.at}+(${scale ? `${x}<<${scale}` : x})|0`);
+        return keep(`R[${p}>>>12]|${p}&4095`);
+      });
+      sure(`((${u.join("|")})&${masks[4]})===0`);
+      const v = u.map((x) => keep(`I[${x}>>2]`));
+      lanes.forEach((n) => {
+        say(`${at(i.d, n)}=${v[n]};`);
+        say(`${at(i.v, n)}=0;`);
+      });
+      for (const r of [i.d, i.v]) {
+        wrote(r);
+        if (i.vex === 2) wrote(r + UPPER_HALF);
+        else clear(r);
+      }
+      return true;
     }
     /** pmovmskb's bits of 16 bytes. */
     const signs = (x: number): string => {

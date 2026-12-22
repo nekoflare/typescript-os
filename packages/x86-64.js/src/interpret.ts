@@ -1800,10 +1800,25 @@ export function createInterpreter(
   };
   const isBlend = (op: Sse): boolean =>
     op >= Sse.Blendvps && op <= Sse.Pblendvb;
+  /** For who compiles it: masks are mostly constants, though they come from registers. */
+  function remember(i: Insn, s: number): void {
+    const { mask } = i;
+    if (mask !== null && mask.length === 0) return;
+    const n = 4 * i.vex;
+    if (mask === null)
+      i.mask = Array.from({ length: n }, (_, k) => S[word(s, k)]);
+    else
+      for (let k = 0; k < n; k++)
+        if (mask[k] !== S[word(s, k)]) {
+          i.mask = [];
+          return;
+        }
+  }
   run[Op.VSse] = (i) => {
     const { d, v, aux: op, imm } = i;
     const f = sse.run[op];
     const s = i.s === IMM ? IMM : operand(i);
+    if (op === Sse.Pshufb) remember(i, s);
     // (d gets what v has, and then it's as without VEX, unless d is needed.)
     const aside = v >= 0 && v !== d && (s === d || (isBlend(op) && imm === d));
     const to = aside ? TEMP2 : d;

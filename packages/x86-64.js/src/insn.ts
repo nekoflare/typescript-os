@@ -233,6 +233,8 @@ export type Insn = {
   strays: number;
   /** Where a jump or a call through a register or memory went, as seen from itself. */
   targets: number[] | null;
+  /** What a shuffle's second operand was, a word each, as long as that's always the same; empty if it isn't. */
+  mask: number[] | null;
 };
 
 /** The conditions, by their numbers in jcc, setcc and cmovcc. */
