@@ -63,6 +63,8 @@ export type Host = {
 
 let host: Host | null = null;
 let clock = 0;
+/** On the web: for how long the loop runs at most before the browser has its turn (ms). */
+const TURN = 8;
 
 /** Switches the event loop to real time and input. */
 export function setHost(h: Host): void {
@@ -571,9 +573,12 @@ function drainMicrotasks(): void {
 /**
  * Runs timers, microtasks and (with a Host) input. Without a Host it returns
  * when nothing is left to do; with one it never returns, but on the web,
- * where it returns whenever it would wait (Host.wait).
+ * where it returns whenever it would wait (Host.wait), and after a while even
+ * if it wouldn't: what the browser did for it (what the GPU drew is there)
+ * only arrives in between.
  */
 export function runEventLoop(): void {
+  const began = __JSOS_ARCH__ === "web" ? timeNow() : 0;
   if (host === null) clockSet(clock);
   drainMicrotasks();
   for (;;) {
@@ -602,6 +607,8 @@ export function runEventLoop(): void {
         if (__JSOS_ARCH__ === "web") return;
         continue;
       }
+      if (__JSOS_ARCH__ === "web" && timeNow() - began >= TURN)
+        return host.wait(next.at);
     } else {
       // The virtual clock: once the workers are idle, on to the earliest
       // timer, this agent's or a worker's (moving the clock wakes those).

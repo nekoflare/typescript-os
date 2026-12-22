@@ -208,6 +208,10 @@ function turns(init: Init, loop: () => void): void {
   ).waitAsync;
   let waiting = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  // (Not by a timer: browsers have those wait 4 ms, which is half of a turn.)
+  const channel = new BrowserChannel();
+  channel.port1.onmessage = (): void => turn();
+  const again = (): void => channel.port2.postMessage(null);
   const turn = (): void => {
     if (!waiting) return;
     waiting = false;
@@ -225,16 +229,10 @@ function turns(init: Init, loop: () => void): void {
     const until = takeDeadline();
     waiting = true;
     whenGiven(turn);
-    if (agents.bell(init.agent) !== rung) {
-      browserTimeout(turn, 0);
-      return;
-    }
+    if (agents.bell(init.agent) !== rung) return again();
     agents.setIdle(init.agent, until === Infinity);
     const ms = until - timeNow();
-    if (ms <= 0) {
-      browserTimeout(turn, 0);
-      return;
-    }
+    if (ms <= 0) return again();
     if (ms !== Infinity) timer = browserTimeout(turn, ms);
     if (waitAsync && init.modules) {
       const w = waitAsync(agents.ctl, bell, rung);
