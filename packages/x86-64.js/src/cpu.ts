@@ -64,10 +64,8 @@ const QUANTUM = 100000;
 
 type Page = CodePage & {
   readonly frame: number;
-  readonly heat: Uint16Array;
-  readonly regions: (Region | undefined)[];
-  /** How often what begins there was compiled, and so how well it's worth it. */
-  readonly levels: Uint8Array;
+  /** What's kept of instructions on this page and the next, which `insns` doesn't have: one each, never run. */
+  readonly split: Map<number, Insn>;
   /** What it was when it was looked at. */
   readonly bytes: Uint8Array;
   /** Other pages' instructions that end here. */
@@ -149,9 +147,7 @@ export function createX86(options: Options) {
     const page: Page = {
       frame,
       insns: new Array<Insn | undefined>(PAGE).fill(undefined),
-      heat: new Uint16Array(PAGE),
-      regions: new Array<Region | undefined>(PAGE).fill(undefined),
-      levels: new Uint8Array(PAGE),
+      split: new Map(),
       bytes: M.U8.slice(frame * PAGE, (frame + 1) * PAGE),
       tails: [],
       live: true,
@@ -160,6 +156,14 @@ export function createX86(options: Options) {
     pages[frame] = page;
     M.watch(frame);
     return page;
+  }
+  /** The page an address is on. */
+  const pageOf = (lo: number, hi: number): Page =>
+    pageAt(M.at(lo, hi, Access.Exec) >>> 12);
+  function splitAt(page: Page, off: number, i: Insn): Insn {
+    const there = page.split.get(off);
+    if (there === undefined) page.split.set(off, i);
+    return there ?? i;
   }
   /** What's known of a frame's code isn't so any more. */
   function drop(frame: number): void {
@@ -220,34 +224,35 @@ export function createX86(options: Options) {
         }
         const lo = S[PC];
         const hi = S[PC + 1];
-        const page = pageAt(M.at(lo, hi, Access.Exec) >>> 12);
-        const off = lo & 4095;
-        const region = page.regions[off];
-        if (region !== undefined && S[STEP] === 0) {
+        const page = pageOf(lo, hi);
+        const i = page.insns[lo & 4095] ?? fetch(page, lo, hi);
+        const place = i.second < 0 ? i : splitAt(page, lo & 4095, i);
+        const region = place.region as Region | null;
+        if (region !== null && S[STEP] === 0) {
           if (!region.dead && translator.fits(region, lo & -PAGE)) {
             translator.enter(region, lo);
             if (S[EXIT] !== 0) return S[EXIT];
             continue;
           }
-          page.regions[off] = undefined;
+          place.region = null;
           // (It was let go because it's worth compiling better: at once.)
           if (region.left <= 0) {
-            page.levels[off] = region.level + 1;
-            page.heat[off] = Math.min(threshold, 65534);
+            place.level = region.level + 1;
+            place.heat = threshold;
           }
           continue;
         }
         S[STEP] = 0;
-        if (region === undefined && hi === 0 && ++page.heat[off] > threshold) {
-          page.heat[off] = 0;
-          const made = translator.compile(lo, page.levels[off]);
+        if (region === null && hi === 0 && ++place.heat > threshold) {
+          place.heat = 0;
+          const made = translator.compile(lo, place.level);
           if (made !== null) {
-            page.regions[off] = made;
+            place.region = made;
             continue;
           }
         }
         S[FUEL] -= 8;
-        I.walk(page, lo, hi);
+        I.walk(page, i, lo, hi, pageOf);
       }
     } catch (e) {
       if (e !== FAULT) throw e;

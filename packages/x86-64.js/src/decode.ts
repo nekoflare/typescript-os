@@ -166,9 +166,17 @@ export function decode(bytes: Uint8Array, at: number): Insn {
   p = at;
   rex = 0;
   const i: Insn = {
+    run: unset,
+    len: 0,
+    ran: 0,
+    then: null,
+    to: -1,
+    target: null,
+    heat: 0,
+    region: null,
+    level: 0,
     op: Op.Invalid,
     size: 0,
-    len: 0,
     d: 0,
     s: 0,
     v: -1,
@@ -184,8 +192,6 @@ export function decode(bytes: Uint8Array, at: number): Insn {
     immHi: 0,
     rep: 0,
     second: -1,
-    run: unset,
-    ran: 0,
     strays: 0,
     targets: null,
     mask: null,

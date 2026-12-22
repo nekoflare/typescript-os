@@ -200,11 +200,28 @@ export const IMM = 33;
 export const RIP = 16;
 
 export type Insn = {
+  // What the interpreter asks of every one comes first, so that it's together
+  // in memory.
+  /** What the interpreter does for it. */
+  run: (i: Insn) => void;
+  /** Bytes it is. */
+  len: number;
+  /** How often it has run, interpreted. */
+  ran: number;
+  /** The next one, if that's on the same page and known. */
+  then: Insn | null;
+  /** Where on its page it jumped last, and what's there; null: nowhere there yet. */
+  to: number;
+  target: Insn | null;
+  /** How often control came to it by a jump. */
+  heat: number;
+  /** What's compiled that begins with it. */
+  region: object | null;
+  /** How often what begins with it was compiled, and so how well it's worth it. */
+  level: number;
   op: Op;
   /** Bytes it's about. */
   size: number;
-  /** Bytes it is. */
-  len: number;
   d: number;
   s: number;
   /** VEX's other source (its registers are 0-15); -1 if there's none. */
@@ -225,10 +242,6 @@ export type Insn = {
   rep: number;
   /** Where the rest of it is, if it's on two pages: the second one's offset in memory; -1 if it isn't. */
   second: number;
-  /** What the interpreter does for it. */
-  run: (i: Insn) => void;
-  /** How often it has run, interpreted. */
-  ran: number;
   /** How often compiled code left it to the interpreter, though it did nothing new. */
   strays: number;
   /** Where a jump or a call through a register or memory went, as seen from itself. */

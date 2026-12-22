@@ -91,9 +91,6 @@ export type CodePage = {
   fetch(lo: number, hi: number): Insn;
   /** Until it's written. */
   live: boolean;
-  /** How often control came to an address, and what's compiled that begins there. */
-  readonly heat: Uint16Array;
-  readonly regions: (object | undefined)[];
 };
 
 export type Interpreter = ReturnType<typeof createInterpreter>;
@@ -2092,6 +2089,18 @@ export function createInterpreter(
     const lo = address(i);
     write32(lo, EH, S[2 * i.s]);
   };
+  const movMR1 = (i: Insn): void => {
+    const lo = address(i);
+    write8(lo, EH, S[2 * i.s]);
+  };
+  const movMI8 = (i: Insn): void => {
+    const lo = address(i);
+    write64(lo, EH, i.imm, i.immHi);
+  };
+  const movMI4 = (i: Insn): void => {
+    const lo = address(i);
+    write32(lo, EH, i.imm);
+  };
   const lea8 = (i: Insn): void => {
     S[2 * i.d] = address(i);
     S[2 * i.d + 1] = EH;
@@ -2107,6 +2116,15 @@ export function createInterpreter(
   };
   const movzxR1 = (i: Insn): void => {
     S[2 * i.d] = S[2 * i.s] & 255;
+    S[2 * i.d + 1] = 0;
+  };
+  const movzxM2 = (i: Insn): void => {
+    const lo = address(i);
+    S[2 * i.d] = read16(lo, EH);
+    S[2 * i.d + 1] = 0;
+  };
+  const movzxR2 = (i: Insn): void => {
+    S[2 * i.d] = S[2 * i.s] & 65535;
     S[2 * i.d + 1] = 0;
   };
   // d op= s, d a register; the flags alone, for cmp.
@@ -2173,6 +2191,61 @@ export function createInterpreter(
     S[d] = bits8(i.aux, S[d], S[d + 1], i.imm, i.immHi);
     S[d + 1] = H;
   };
+  const cmpMR8 = (i: Insn): void => {
+    const lo = address(i);
+    const a = read64(lo, EH);
+    const s = 2 * i.s;
+    sum8(Alu.Sub, a, upper[0], S[s], S[s + 1]);
+  };
+  const cmpMI8 = (i: Insn): void => {
+    const lo = address(i);
+    const a = read64(lo, EH);
+    sum8(Alu.Sub, a, upper[0], i.imm, i.immHi);
+  };
+  const cmpMR4 = (i: Insn): void => {
+    const lo = address(i);
+    sum4(Alu.Sub, read32(lo, EH), S[2 * i.s]);
+  };
+  const cmpRM4 = (i: Insn): void => {
+    const lo = address(i);
+    sum4(Alu.Sub, S[2 * i.d], read32(lo, EH));
+  };
+  const sumRM8 = (i: Insn): void => {
+    const lo = address(i);
+    const b = read64(lo, EH);
+    const d = 2 * i.d;
+    S[d] = sum8(i.aux, S[d], S[d + 1], b, upper[0]);
+    S[d + 1] = H;
+  };
+  const sumRM4 = (i: Insn): void => {
+    const lo = address(i);
+    S[2 * i.d] = sum4(i.aux, S[2 * i.d], read32(lo, EH));
+    S[2 * i.d + 1] = 0;
+  };
+  const bitsRM4 = (i: Insn): void => {
+    const lo = address(i);
+    S[2 * i.d] = bits4(i.aux, S[2 * i.d], read32(lo, EH));
+    S[2 * i.d + 1] = 0;
+  };
+  /** A byte compared with a constant. */
+  function compare1(a: number, b: number): void {
+    S[FLAG_KIND] = Kind.Sub;
+    S[FLAG_A] = a << 24;
+    S[FLAG_B] = b << 24;
+    S[FLAG_R] = (a - b) << 24;
+  }
+  const cmpRI1 = (i: Insn): void => compare1(S[2 * i.d], i.imm);
+  const cmpMI1 = (i: Insn): void => {
+    const lo = address(i);
+    compare1(read8(lo, EH), i.imm);
+  };
+  const testRI1 = (i: Insn): void => {
+    logic(Kind.Logic, (S[2 * i.d] & i.imm) << 24, 0);
+  };
+  const testMI1 = (i: Insn): void => {
+    const lo = address(i);
+    logic(Kind.Logic, (read8(lo, EH) & i.imm) << 24, 0);
+  };
   const testRR4 = (i: Insn): void => {
     logic(Kind.Logic | K4, S[2 * i.d] & S[2 * i.s], 0);
   };
@@ -2193,10 +2266,38 @@ export function createInterpreter(
     S[2 * i.d + 1] = vh;
   };
 
+  /** ZF, which is asked for most. */
+  function zero(): boolean {
+    const kind = S[FLAG_KIND];
+    if (kind === Kind.Packed) return (S[FLAG_A] & ZF) !== 0;
+    const r = S[FLAG_R];
+    return (kind >> KIND_SIZE === 3 ? r | S[FLAG_R + 1] : r) === 0;
+  }
+  const jccE = (i: Insn): void => {
+    if (zero()) jump(i.imm);
+  };
+  const jccNE = (i: Insn): void => {
+    if (!zero()) jump(i.imm);
+  };
+
   function common(i: Insn): ((i: Insn) => void) | null {
     const { size, d, s, aux } = i;
     const [rd, rs] = [d < 16, s < 16];
-    if (size === 1) return i.op === Op.Test && rd && rs ? testRR1 : null;
+    if (i.op === Op.Jcc)
+      return aux === Cc.E ? jccE : aux === Cc.NE ? jccNE : null;
+    if (size === 1)
+      switch (i.op) {
+        case Op.Test:
+          if (s === IMM) return rd ? testRI1 : d === MEM ? testMI1 : null;
+          return rd && rs ? testRR1 : null;
+        case Op.Alu:
+          if (aux !== Alu.Cmp || s !== IMM) return null;
+          return rd ? cmpRI1 : d === MEM ? cmpMI1 : null;
+        case Op.Mov:
+          return d === MEM && rs ? movMR1 : null;
+        default:
+          return null;
+      }
     if (size < 4) return null;
     const long = size === 8;
     switch (i.op) {
@@ -2207,10 +2308,12 @@ export function createInterpreter(
           return isNear(i) ? (long ? movRN8 : movRN4) : long ? movRM8 : movRM4;
         if (d === MEM && rs)
           return isNear(i) ? (long ? movNR8 : movNR4) : long ? movMR8 : movMR4;
+        if (d === MEM && s === IMM) return long ? movMI8 : movMI4;
         return null;
       case Op.Lea:
         return long ? lea8 : lea4;
       case Op.Movzx:
+        if (aux === 2) return s === MEM ? movzxM2 : rs ? movzxR2 : null;
         if (aux !== 1) return null;
         return s === MEM ? movzxM1 : rs ? movzxR1 : null;
       case Op.Alu: {
@@ -2225,8 +2328,14 @@ export function createInterpreter(
           if (cmp) return long ? cmpRI8 : cmpRI4;
           if (sum) return long ? sumRI8 : sumRI4;
           if (bits) return long ? bitsRI8 : bitsRI4;
-        } else if (cmp && rd && s === MEM && long) return cmpRM8;
-        else if (cmp && d === MEM && s === IMM && !long) return cmpMI4;
+        } else if (rd && s === MEM) {
+          if (cmp) return long ? cmpRM8 : cmpRM4;
+          if (sum) return long ? sumRM8 : sumRM4;
+          if (bits && !long) return bitsRM4;
+        } else if (cmp && d === MEM) {
+          if (s === IMM) return long ? cmpMI8 : cmpMI4;
+          if (rs) return long ? cmpMR8 : cmpMR4;
+        }
         return null;
       }
       case Op.Test:
@@ -2555,46 +2664,60 @@ export function createInterpreter(
   };
 
   /**
-   * Runs what's on a page from an address of it on, until control goes off
-   * it, or to where there's compiled code, or should be. What's thrown leaves
-   * PC at the instruction it's about.
+   * Runs code from an instruction of a page's on, until control comes to where
+   * there's compiled code, or should be. What's thrown leaves PC at the
+   * instruction it's about.
    */
-  function walk(page: CodePage, from: number, hi: number): void {
-    const { insns, heat, regions } = page;
+  function walk(
+    page: CodePage,
+    first: Insn,
+    from: number,
+    hi: number,
+    pageOf: (lo: number, hi: number) => CodePage,
+  ): void {
+    let i = first;
     let lo = from;
     let jumps = 0;
-    S[PC + 1] = hi;
     for (;;) {
-      // (First, as the instruction may go on to a page that can't be read.)
-      S[PC] = lo;
-      const i = insns[lo & 4095] ?? page.fetch(lo, hi);
       const then = (lo + i.len) | 0;
       next = then;
-      nextHi =
-        then === 0 || (then ^ lo) >>> 31 > 0 ? carried(lo, then, hi) : hi;
+      nextHi = then >>> 0 < lo >>> 0 ? hi + 1 : hi;
       i.ran++;
       i.run(i);
       if (next === then && page.live && (then ^ lo) >>> 12 === 0) {
-        lo = then;
+        // (Before it's known: it may go on to a page that can't be read.)
+        S[PC] = lo = then;
+        if (i.then !== null) i = i.then;
+        else {
+          const n: Insn = page.insns[then & 4095] ?? page.fetch(then, hi);
+          // (One on two pages is another each time.)
+          if (n.second < 0) i.then = n;
+          i = n;
+        }
         continue;
       }
       S[PC] = next;
       S[PC + 1] = nextHi;
-      const at = next & 4095;
-      if (
-        !page.live ||
-        (next ^ lo) >>> 12 !== 0 ||
-        nextHi !== hi ||
-        regions[at] !== undefined ||
-        heat[at] >= threshold ||
-        ++jumps > 500
-      ) {
-        S[FUEL] -= 8 * jumps;
-        return;
+      if (!page.live || nextHi !== hi || ++jumps > 500) break;
+      let t: Insn | null;
+      if ((next ^ lo) >>> 12 !== 0) {
+        page = pageOf(next, hi);
+        t = page.insns[next & 4095] ?? null;
+      } else if (i.to === next) t = i.target;
+      else {
+        t = page.insns[next & 4095] ?? null;
+        if (t !== null) {
+          i.to = next;
+          i.target = t;
+        }
       }
-      heat[at]++;
+      // (One that isn't known yet, or is on two pages, is left to who called.)
+      if (t === null || t.region !== null || t.heat >= threshold) break;
+      t.heat++;
+      i = t;
       lo = next;
     }
+    S[FUEL] -= 8 * jumps;
   }
   /** Does one instruction of compiled code's, which doesn't jump: false if it failed. */
   function one(i: Insn, lo: number): boolean {
@@ -2609,9 +2732,6 @@ export function createInterpreter(
       return false;
     }
   }
-  const carried = (lo: number, then: number, hi: number): number =>
-    then >>> 0 < lo >>> 0 ? hi + 1 : hi;
-
   return {
     handler,
     zeroUppers,
