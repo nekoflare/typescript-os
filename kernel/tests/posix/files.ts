@@ -267,6 +267,20 @@ export async function filesTest(memory: Uint8Array): Promise<void> {
     who: Credentials,
     ...rest: unknown[]
   ): Promise<any> => call(s, c, name, 0, 0, path, who, ...rest);
+  /** Writes a file, making it if it isn't there: that's a call of its own, after which it's written (as client.ts does). */
+  const save = async (
+    path: string,
+    who: Credentials,
+    pos: number,
+    data: Uint8Array,
+    flags: number,
+    mode: number,
+    by = c,
+  ): Promise<void> => {
+    const put = (f: number): Promise<any> =>
+      call(s, by, "save", 0, 0, path, who, pos, data, f, mode);
+    if ((await put(flags)) === 0) await put(0);
+  };
   const error = async (p: Promise<unknown>): Promise<string> => {
     try {
       await p;
@@ -295,8 +309,7 @@ export async function filesTest(memory: Uint8Array): Promise<void> {
   // Files on the disk: written in pieces, read back, once in memory and once from the disk.
   const long = Array.from({ length: 700 }, (_, i) => `line ${i}`).join("\n");
   for (let i = 0; i < long.length; i += 999)
-    await at(
-      "save",
+    await save(
       "/mnt/long",
       ROOT,
       i,
@@ -304,7 +317,7 @@ export async function filesTest(memory: Uint8Array): Promise<void> {
       OPEN_CREATE,
       0o644,
     );
-  await at("save", "/mnt/note", ROOT, -1, bytes("one "), OPEN_CREATE, 0o600);
+  await save("/mnt/note", ROOT, -1, bytes("one "), OPEN_CREATE, 0o600);
   await at("save", "/mnt/note", ROOT, -1, bytes("two"), 0, 0);
   print(
     `${await names("/mnt")}: ${(await load("/mnt/long")) === long}, ${await load("/mnt/note")}`,
@@ -376,22 +389,18 @@ export async function filesTest(memory: Uint8Array): Promise<void> {
   );
 
   // Whom it lets do what, and that a client that isn't trusted can't say it's somebody else.
-  await at("save", "/tmp/secret", ROOT, 0, bytes("root's"), OPEN_CREATE, 0o600);
+  await save("/tmp/secret", ROOT, 0, bytes("root's"), OPEN_CREATE, 0o600);
   print(
     `permissions: ${await error(load("/tmp/secret", USER))}, ${await error(call(s, user, "load", 0, 0, "/tmp/secret", ROOT, 0, 10))}, ${await error(at("unlink", "/tmp/secret", USER, false))}, ${await error(call(s, user, "open", 0, 0, "/", ROOT, 1, 0))}`,
   );
-  await call(
-    s,
-    user,
-    "save",
-    0,
-    0,
+  await save(
     "/tmp/mine",
     ROOT,
     0,
     bytes("user's"),
     OPEN_CREATE | OPEN_TRUNCATE,
     0o640,
+    user,
   );
   print(
     `whose: ${unpack(await at("stat", "/tmp/mine", ROOT, true)).uid}, ${await error(call(s, user, "chown", 0, 0, "/tmp/mine", ROOT, true, 0, -1))}, ${await error(call(s, user, "mount", 0, 0, "/tmp", ROOT, "tmpfs", "none", {}))}`,
@@ -403,7 +412,7 @@ export async function filesTest(memory: Uint8Array): Promise<void> {
   await at("save", "/tmp/mine", ROOT, 0, bytes("U"), 0, 0);
   await at("unlink", "/tmp/mine", ROOT, false);
   await call(s, c, "unwatch", 7);
-  await at("save", "/tmp/other", ROOT, 0, bytes("o"), OPEN_CREATE, 0o644);
+  await save("/tmp/other", ROOT, 0, bytes("o"), OPEN_CREATE, 0o644);
   print(`heard: ${heard.join(", ")}`);
   const free = s.frames.available;
   const o = unpack((await at("open", "/tmp/other", ROOT, 3, 0)).stat);

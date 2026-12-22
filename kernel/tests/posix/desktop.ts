@@ -28,6 +28,7 @@ export class Desktop {
     const at = [0, 10, 16 + 8 * w, w - 1 + (h - 1) * w];
     return `${w}x${h}: ${at.map((i) => pixels[i].toString(16).padStart(8, "0")).join(" ")}`;
   }
+  /** The window's two buffers, one after the other: a frame says which it's in. */
   private main: Uint32Array | null = null;
   private size = { w: 0, h: 0 };
 
@@ -99,7 +100,7 @@ export class Desktop {
         const x = m.m;
         if (x.type === "frame") {
           say(
-            `drawn ${x.win === 0 ? "window" : "popup"} ${x.x0},${x.y0} to ${x.x1},${x.y1}${x.win === 0 ? ` ${this.picture(this.main!, this.size.w, this.size.h)}` : ""}`,
+            `drawn ${x.win === 0 ? "window" : "popup"} ${x.x0},${x.y0} to ${x.x1},${x.y1}${x.win === 0 ? ` ${this.picture(this.main!.subarray(x.buffer * this.size.w * this.size.h), this.size.w, this.size.h)}` : ""}`,
           );
           // The subsurfaces were drawn: it should be bigger.
           if (x.win === 0 && this.states++ === 0)
