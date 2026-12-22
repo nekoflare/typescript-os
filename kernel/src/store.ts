@@ -27,7 +27,7 @@ export interface SystemState {
   setKeyboards(ids: string[], current: string): void;
 }
 
-export type SaverKind = "none" | "blank" | "pipes";
+export type SaverKind = "none" | "blank" | "pipes" | "pipes-rt";
 
 export const useSystem = create<SystemState>()((set) => ({
   pointerVisible: true,

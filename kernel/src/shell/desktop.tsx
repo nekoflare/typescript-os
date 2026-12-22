@@ -45,6 +45,7 @@ import { DISC, DISK, KEYS, RECYCLE_EMPTY, RECYCLE_FULL, mounted } from "./art";
 import type { Art } from "./art";
 import { Screensaver } from "./screensaver";
 import { useSystem } from "@/store";
+import type { SaverKind } from "@/store";
 import { hasUserland } from "@/fs/service";
 import { lastInput } from "@/input";
 import { clearInterval, setInterval } from "@/globals";
@@ -1284,8 +1285,8 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
       setAuto(readAuto(v));
     });
   }, []);
-  // The screen saver running: 3D Pipes, Blank Screen, or none.
-  const [saver, setSaver] = useState<false | "pipes" | "blank">(false);
+  // The screen saver running: 3D Pipes (or the ray traced one), Blank Screen, or none.
+  const [saver, setSaver] = useState<false | Exclude<SaverKind, "none">>(false);
   const look = useRef(theme.look);
   look.current = theme.look;
   // Display Properties picks the one idling starts and when (never in the scripted session: saverAfter).
@@ -1455,6 +1456,15 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
         setSaver("pipes");
       },
     },
+    {
+      id: "pipes-rt",
+      title: "3D Pipes (RT)",
+      icon: "pipes",
+      open: () => {
+        log("shell", "screen saver");
+        setSaver("pipes-rt");
+      },
+    },
     ...drives.map((d) => ({
       id: `drive-${d.name}`,
       title: driveTitle(d),
@@ -1500,7 +1510,7 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
       ? 3
       : id.startsWith("drive-")
         ? 2
-        : id === "pipes"
+        : id === "pipes" || id === "pipes-rt"
           ? 1
           : 0;
 
@@ -2232,7 +2242,7 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
             <Screensaver
               width={width}
               height={height}
-              blank={saver === "blank"}
+              kind={saver}
               onExit={() => setSaver(false)}
             />
           ) : null}

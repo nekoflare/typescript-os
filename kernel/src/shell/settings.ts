@@ -179,7 +179,10 @@ async function read(files: Files, home: string): Promise<void> {
   }
   if (typeof s.clock24 === "boolean") system.setClock24(s.clock24);
   if (
-    (s.saver === "none" || s.saver === "blank" || s.saver === "pipes") &&
+    (s.saver === "none" ||
+      s.saver === "blank" ||
+      s.saver === "pipes" ||
+      s.saver === "pipes-rt") &&
     isNumber(s.saverMinutes) &&
     s.saverMinutes > 0
   )

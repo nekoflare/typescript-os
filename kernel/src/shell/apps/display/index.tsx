@@ -4,7 +4,7 @@
 //
 // - Background: Windows' desktop patterns (with the Pattern Editor) and the
 //   pictures as wallpaper, tiled or centered: the theme's wallpaper.
-// - Screen Saver: 3D Pipes (running in the monitor), Blank Screen or none,
+// - Screen Saver: 3D Pipes, ray traced or not (running in the monitor), Blank Screen or none,
 //   after so many minutes (the system store); Preview runs it now.
 // - Appearance: the preview of windows in the scheme, the schemes, and the
 //   colors of the desktop and of active title bars (the theme's); the other
@@ -14,12 +14,10 @@
 //   font size (the UI scale); new ones are set together at once and kept
 //   only if the user says so within 15 seconds, as Windows asks. Change
 //   Display Type names the adapter.
-import { wallClock } from "jsos:intrinsics";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { newSurface } from "@/fb";
 import type { Surface } from "@/fb";
-import { Text, View, redraw } from "@/react-fb";
+import { Text, View } from "@/react-fb";
 import { IMAGE_FILES, fitSurface, loadImage } from "@/image";
 import {
   SCALES,
@@ -44,7 +42,7 @@ import { log } from "@/shell/log";
 import { saveSettings } from "@/shell/settings";
 import { PATTERNS, patternSurface } from "@/shell/patterns";
 import type { Pattern } from "@/shell/patterns";
-import { Pipes } from "@/shell/pipes";
+import { PipesView } from "@/shell/screensaver";
 import { useTheme } from "@/shell/theme";
 import { PixelGlyph } from "@/shell/window";
 import { useWM } from "@/shell/wm";
@@ -283,34 +281,17 @@ function DesktopPreview({
 }
 
 /** 3D Pipes, in the monitor's screen. */
-function PipesPreview() {
-  const pipes = useMemo(
-    () => new Pipes(newSurface(SCREEN.w, SCREEN.h), Math.floor(wallClock())),
-    [],
-  );
-  const box = useRef<unknown>(null);
-  useEffect(() => {
-    const t = setInterval(() => {
-      pipes.step();
-      const d = pipes.dirty;
-      if (box.current !== null && d.x1 > d.x0 && d.y1 > d.y0)
-        redraw(box.current, d.x0, d.y0, d.x1 - d.x0, d.y1 - d.y0);
-    }, 40);
-    return () => clearInterval(t);
-  }, [pipes]);
+function PipesPreview({ rt }: { rt: boolean }) {
   return (
-    <View
-      ref={box}
-      image={pipes.surface}
-      style={{
-        position: "absolute",
-        left: SCREEN.x,
-        top: SCREEN.y,
-        width: SCREEN.w,
-        height: SCREEN.h,
-        backgroundColor: BLACK,
-      }}
-    />
+    <View style={{ position: "absolute", left: SCREEN.x, top: SCREEN.y }}>
+      <PipesView
+        key={`${rt}`}
+        width={SCREEN.w}
+        height={SCREEN.h}
+        rt={rt}
+        small
+      />
+    </View>
   );
 }
 
@@ -589,6 +570,7 @@ const SAVERS: { kind: SaverKind; name: string }[] = [
   { kind: "none", name: "(None)" },
   { kind: "blank", name: "Blank Screen" },
   { kind: "pipes", name: "3D Pipes" },
+  { kind: "pipes-rt", name: "3D Pipes (RT)" },
 ];
 
 function ScreenSaverTab({
@@ -613,8 +595,8 @@ function ScreenSaverTab({
   return (
     <View style={{ flexGrow: 1, paddingX: 10, paddingTop: 10, gap: 4 }}>
       <Monitor>
-        {s.saver === "pipes" ? (
-          <PipesPreview />
+        {s.saver === "pipes" || s.saver === "pipes-rt" ? (
+          <PipesPreview rt={s.saver === "pipes-rt"} />
         ) : s.saver === "blank" ? (
           <View
             style={{
