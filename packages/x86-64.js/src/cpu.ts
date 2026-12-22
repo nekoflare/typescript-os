@@ -16,6 +16,7 @@ import {
   Exit,
   FS_BASE,
   FUEL,
+  HOT,
   GS_BASE,
   MXCSR,
   PC,
@@ -59,6 +60,12 @@ export type Options = {
   strays?: number;
 };
 
+/**
+ * How much is compiled before more has to run more often for it, up to four
+ * times: a program with so much of it (a compiler) has as much again that
+ * runs just often enough, and V8 would be busy with that all the time.
+ */
+const MANY = 500;
 /** About how many instructions run between two looks at the clock. */
 const QUANTUM = 100000;
 
@@ -80,6 +87,7 @@ export function createX86(options: Options) {
     options.byteLength ?? options.memory.byteLength - byteOffset;
   const threshold = options.threshold ?? 3000;
   const S = new Int32Array(WORDS);
+  let compiled = 0;
   const M = createMemory(
     options.memory,
     byteOffset,
@@ -90,23 +98,14 @@ export function createX86(options: Options) {
   );
   const sse = createSse(S);
   const x87 = createX87(M);
-  const I = createInterpreter(
-    S,
-    M,
-    sse,
-    x87,
-    {
-      vendor: options.vendor ?? "GenuineIntel",
-      name: options.name ?? "x86-64.js",
-      cycles:
-        options.cycles ??
-        (() =>
-          Math.floor(
-            (globalThis as unknown as Clock).performance.now() * 1000,
-          )),
-    },
-    threshold,
-  );
+  const I = createInterpreter(S, M, sse, x87, {
+    vendor: options.vendor ?? "GenuineIntel",
+    name: options.name ?? "x86-64.js",
+    cycles:
+      options.cycles ??
+      (() =>
+        Math.floor((globalThis as unknown as Clock).performance.now() * 1000)),
+  });
 
   // ---------------------------------------------------- code
 
@@ -238,16 +237,18 @@ export function createX86(options: Options) {
           // (It was let go because it's worth compiling better: at once.)
           if (region.left <= 0) {
             place.level = region.level + 1;
-            place.heat = threshold;
+            place.heat = S[HOT];
           }
           continue;
         }
         S[STEP] = 0;
-        if (region === null && hi === 0 && ++place.heat > threshold) {
+        if (region === null && hi === 0 && ++place.heat > S[HOT]) {
           place.heat = 0;
           const made = translator.compile(lo, place.level);
           if (made !== null) {
             place.region = made;
+            if (++compiled > MANY)
+              S[HOT] = Math.min(4, compiled / MANY) * threshold;
             continue;
           }
         }
@@ -269,6 +270,8 @@ export function createX86(options: Options) {
   function reset(): void {
     S.fill(0);
     S[MXCSR] = 0x1f80;
+    S[HOT] = Math.min(threshold, 0x7fffffff);
+    compiled = 0;
     x87.reset();
   }
   reset();

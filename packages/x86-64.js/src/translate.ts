@@ -76,6 +76,9 @@ export type Region = {
   readonly parts: { delta: number; frame: number }[];
   /** One of them was written, or there's a better one to be made. */
   dead: boolean;
+  /** Where it was found to fit last, and when (see `fits`). */
+  fitted: number;
+  era: number;
   /** It's to be made again, whether it would have more in it or not. */
   stale: boolean;
   /** How often it's entered until it's made again, knowing more; and how often it was. */
@@ -91,7 +94,7 @@ export type Region = {
  * How often a region is entered until it's looked at whether there's more to
  * know of it: the first time, the second and so on.
  */
-const ENTERED = [200000, 1000000, Infinity, Infinity, Infinity];
+const ENTERED = [200000, 1000000, 1e9, 1e9, 1e9];
 /** How often an instruction is left to the interpreter before that's reckoned with. */
 const STRAYS = 30;
 /** And how often to be compiled for that, when its region is made again. */
@@ -398,9 +401,15 @@ export function createTranslator(
     clz32: Math.clz32,
   };
   // (Those used most are the function's own, by the same names: shorter bytecode.)
-  const BIND = `const {${Object.keys(helpers)
-    .map((k) => (/^[SRWI]$/.test(k) ? `${k}:${k}_` : k))
-    .join()}}=$;`;
+  // Only those that are used are bound: there are many regions.
+  const bind = (text: string): string => {
+    const names = new Set(text.match(/[A-Za-z_]\w*/g));
+    let s = "";
+    for (const k in helpers)
+      if (names.has(`${k}_`)) s += `${k}:${k}_,`;
+      else if (!/^[SRWI]$/.test(k) && names.has(k)) s += `${k},`;
+    return `const {${s}}=$;`;
+  };
 
   // ---------------------------------------------------- what there is
 
@@ -408,15 +417,23 @@ export function createTranslator(
   const tags = new Int32Array(ENTRIES);
   const recent: (Region | undefined)[] = new Array(ENTRIES).fill(undefined);
   const place = (lo: number): number => (lo ^ (lo >>> 14)) & (ENTRIES - 1);
+  /** How often what's known of where pages are was forgotten. */
+  let era = 0;
+  let empty = true;
   function forgetEntries(): void {
-    tags.fill(0);
+    era = (era + 1) | 0;
+    if (!empty) tags.fill(0);
+    empty = true;
   }
 
   /** Whether its pages are where they were relative to each other. */
   function fits(region: Region, base: number): boolean {
+    if (region.era === era && region.fitted === base) return true;
     for (const { delta, frame } of region.parts)
       if (delta !== 0 && frameOf((base + delta * PAGE) | 0) !== frame)
         return false;
+    region.fitted = base;
+    region.era = era;
     return true;
   }
   /**
@@ -427,6 +444,7 @@ export function createTranslator(
     const at = place(lo);
     tags[at] = lo;
     recent[at] = region;
+    empty = false;
     // (What it took is worked out at the end: what's here is done all the time.)
     let n = S[FUEL] >> 4;
     for (;;) {
@@ -782,7 +800,7 @@ export function createTranslator(
     try {
       // (Constants of a scope that's this region's alone, V8 compiles as what
       // they are: an array's address and length needn't be looked up.)
-      run = new Function("$", "V", "Z", "T", BIND + source.text)(
+      run = new Function("$", "V", "Z", "T", bind(source.text) + source.text)(
         helpers,
         source.perform,
         source.settle,
@@ -797,6 +815,8 @@ export function createTranslator(
       run,
       parts: [...parts].map(([delta, frame]) => ({ delta, frame })),
       dead: false,
+      fitted: -1,
+      era: era - 1,
       stale: false,
       left: ENTERED[level],
       level,

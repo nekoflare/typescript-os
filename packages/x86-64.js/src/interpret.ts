@@ -36,6 +36,7 @@ import {
   FLAG_R,
   FS_BASE,
   FUEL,
+  HOT,
   GS_BASE,
   IDLE_FLAGS,
   KIND_SIZE,
@@ -101,8 +102,6 @@ export function createInterpreter(
   sse: ReturnType<typeof createSse>,
   x87: X87,
   identity: Identity,
-  /** How often it comes to an address before that's to be compiled. */
-  threshold: number,
 ) {
   const { read8, read16, read32, read64, read128, upper } = M;
   const { write8, write16, write32, write64, write128, writable, U8 } = M;
@@ -2712,7 +2711,7 @@ export function createInterpreter(
         }
       }
       // (One that isn't known yet, or is on two pages, is left to who called.)
-      if (t === null || t.region !== null || t.heat >= threshold) break;
+      if (t === null || t.region !== null || t.heat >= S[HOT]) break;
       t.heat++;
       i = t;
       lo = next;
