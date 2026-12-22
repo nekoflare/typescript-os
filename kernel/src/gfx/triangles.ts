@@ -32,6 +32,34 @@ export const NODE = 8;
 export const DEEPEST = 32;
 /** Triangles in a leaf, where they can be told apart. */
 const LEAF = 4;
+/** With more triangles than this it's worth looking for where to cut: it takes a few times as long, and rays through a level half as long. */
+const MANY = 1500;
+/** Places to cut that are looked at, each way, and one more. */
+const BINS = 16;
+
+/** Half of a box's surface; `o`: where its least x, y, z are, before its greatest. */
+function surface(b: Float64Array, o: number): number {
+  const x = b[o + 3] - b[o];
+  const y = b[o + 4] - b[o + 1];
+  const z = b[o + 5] - b[o + 2];
+  return x < 0 ? 0 : x * y + y * z + z * x;
+}
+function empty(b: Float64Array, o: number): void {
+  b[o] = b[o + 1] = b[o + 2] = Infinity;
+  b[o + 3] = b[o + 4] = b[o + 5] = -Infinity;
+}
+/** Makes a box so big that another is in it. */
+function include(
+  b: Float64Array,
+  o: number,
+  other: Float32Array | Float64Array,
+  p: number,
+): void {
+  for (let a = 0; a < 3; a++) {
+    if (other[p + a] < b[o + a]) b[o + a] = other[p + a];
+    if (other[p + 3 + a] > b[o + 3 + a]) b[o + 3 + a] = other[p + 3 + a];
+  }
+}
 
 export class TriangleAccelerationStructure {
   /** The triangles, in the tree's order. */
@@ -55,6 +83,60 @@ export class TriangleAccelerationStructure {
         middle[i * 3 + a] =
           triangles[o + a] + (triangles[o + 4 + a] + triangles[o + 8 + a]) / 3;
     }
+    const boxes = new Float32Array(n > MANY ? n * 6 : 0);
+    for (let i = 0; i < boxes.length / 6; i++)
+      for (let a = 0; a < 3; a++) {
+        const v = triangles[i * TRIANGLE + a];
+        const e = v + triangles[i * TRIANGLE + 4 + a];
+        const f = v + triangles[i * TRIANGLE + 8 + a];
+        boxes[i * 6 + a] = Math.min(v, e, f);
+        boxes[i * 6 + 3 + a] = Math.max(v, e, f);
+      }
+    const counts = new Int32Array(BINS);
+    const bins = new Float64Array(BINS * 6);
+    const box = new Float64Array(6);
+    const after = new Float64Array(BINS);
+    const cheapest = { axis: 0, at: 0, cost: 0 };
+    // Where to cut so that the fewest rays get to the fewest triangles: a
+    // ray gets to a box as often as that has surface.
+    const look = (from: number, to: number, lo: number[], hi: number[]) => {
+      cheapest.cost = Infinity;
+      for (let axis = 0; axis < 3; axis++) {
+        const wide = (hi[axis] - lo[axis]) / BINS;
+        if (!(wide > 0)) continue;
+        counts.fill(0);
+        for (let b = 0; b < BINS; b++) empty(bins, b * 6);
+        for (let i = from; i < to; i++) {
+          const t = order[i];
+          const at = (middle[t * 3 + axis] - lo[axis]) / wide;
+          const b = Math.min(BINS - 1, Math.floor(at));
+          counts[b]++;
+          include(bins, b * 6, boxes, t * 6);
+        }
+        empty(box, 0);
+        let k = 0;
+        for (let b = BINS - 1; b > 0; b--) {
+          include(box, 0, bins, b * 6);
+          k += counts[b];
+          after[b] = k * surface(box, 0);
+        }
+        empty(box, 0);
+        k = 0;
+        for (let b = 1; b < BINS; b++) {
+          include(box, 0, bins, (b - 1) * 6);
+          k += counts[b - 1];
+          const cost = k * surface(box, 0) + after[b];
+          if (k === 0 || k === to - from || cost >= cheapest.cost) continue;
+          cheapest.cost = cost;
+          cheapest.axis = axis;
+          cheapest.at = lo[axis] + b * wide;
+        }
+      }
+      empty(box, 0);
+      for (let i = from; i < to; i++) include(box, 0, boxes, order[i] * 6);
+      // (In triangles a ray has to look at; what's in a box it gets to is one more.)
+      cheapest.cost = 1 + cheapest.cost / Math.max(1e-9, surface(box, 0));
+    };
     const nodes = new Float32Array(Math.max(1, 2 * n) * NODE);
     let used = 1;
     const split = (node: number, from: number, to: number, deep: number) => {
@@ -67,20 +149,27 @@ export class TriangleAccelerationStructure {
           if (v > hi[a]) hi[a] = v;
         }
       const wide = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
-      const axis =
+      let axis =
         wide[0] >= wide[1] && wide[0] >= wide[2]
           ? 0
           : wide[1] >= wide[2]
             ? 1
             : 2;
-      const leaf = to - from <= LEAF || !(wide[axis] > 0);
-      if (leaf || deep >= DEEPEST - 1) {
+      let at = (lo[axis] + hi[axis]) / 2;
+      let leaf = !(wide[axis] > 0) || deep >= DEEPEST - 1;
+      // (As long as there's room for that further down.)
+      const looks = n > MANY && deep < DEEPEST / 2;
+      if (looks && !leaf) {
+        look(from, to, lo, hi);
+        ({ axis, at } = cheapest);
+        leaf = to - from <= LEAF && cheapest.cost >= to - from;
+      } else if (to - from <= LEAF) leaf = true;
+      if (leaf) {
         nodes[node * NODE + 3] = from;
         nodes[node * NODE + 7] = to - from;
         return;
       }
       // In half: by place, or by number where nearly all are on one side.
-      const at = (lo[axis] + hi[axis]) / 2;
       let cut = from;
       for (let i = from; i < to; i++) {
         const t = order[i];
@@ -89,7 +178,7 @@ export class TriangleAccelerationStructure {
           order[cut++] = t;
         }
       }
-      const few = (to - from) >> 3;
+      const few = looks ? 1 : (to - from) >> 3;
       if (cut - from < few || to - cut < few) {
         const part = Array.from(order.subarray(from, to));
         part.sort((p, q) => middle[p * 3 + axis] - middle[q * 3 + axis]);
@@ -270,8 +359,9 @@ export const LAMP = 8;
 //
 // - The nearest triangle of both structures, from either side, whose t is
 //   over 0 (rays that leave a surface begin OFF from it: what's nearer than
-//   that to it still counts, or light gets in at the foot of walls). Not one that's NO_CAMERA for the rays from the eye; not where
-//   a MASKED one's texel has alpha 0; a FUZZ one with every other pixel
+//   that to it still counts, or light gets in at the foot of walls). Not
+//   one that's NO_CAMERA for the rays from the eye; not where a MASKED
+//   one's texel has alpha 0; a FUZZ one with every other pixel
 //   ((x + y + floor(time * 35)) & 1, the same for all of a pixel's rays),
 //   and it's black.
 // - Texture coordinates are in texels and repeat: floor, then modulo the

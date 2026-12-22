@@ -39,9 +39,10 @@ const MET = "rg16uint";
 const LAMPS = "rgba32uint";
 /** What surface is seen: its normal and how far it is. */
 const SHAPE = "rgba32float";
-/** How often the bounced light is smoothed, and from how many pixels on there's a ray for one in four. */
+/** How often the bounced light is smoothed; and from how many pixels on there's a ray of it for one in four, and in nine. */
 const SMOOTHED = 7;
 const MANY = 400000;
+const MOST = 1200000;
 
 const COMMON = `
 struct View {
@@ -226,16 +227,20 @@ fn scattered(p: vec2i) -> f32 {
   return fract(52.9829189 * fract(dot(vec2f(p), vec2f(0.06711056, 0.00583715))));
 }
 
-/** Whether a lamp is seen from a place, by the nth of so many rays to it. */
-fn shines(p: vec3f, away: vec3f, lamp: vec4f, nth: i32, rays: f32, turn: f32) -> bool {
+/** Where on a lamp the nth of four rays to it goes: spread evenly over a disk, as a sunflower's seeds. */
+fn seed(nth: i32, turn: f32) -> vec2f {
+  let a = turn + f32(nth) * 2.3999632;
+  return sqrt((f32(nth) + 0.5) / 4.0) * vec2f(cos(a), sin(a));
+}
+
+/** Whether a lamp is seen from a place, by a ray to this part of it. */
+fn shines(p: vec3f, away: vec3f, lamp: vec4f, part: vec2f) -> bool {
   var goal = lamp.xyz;
   if (c.right.w > 1.0) {
-    // The lamp's a disk from here, and the rays are spread evenly over it, as a sunflower's seeds.
+    // The lamp's a disk from here.
     let l = normalize(goal - p);
     let side = normalize(select(cross(l, vec3f(0.0, 1.0, 0.0)), vec3f(1.0, 0.0, 0.0), abs(l.y) > 0.99));
-    let a = turn + f32(nth) * 2.3999632;
-    let wide = lamp.w * sqrt((f32(nth) + 0.5) / rays);
-    goal += wide * (cos(a) * side + sin(a) * cross(l, side));
+    goal += lamp.w * (part.x * side + part.y * cross(l, side));
   }
   let o = p + away * OFF;
   let far = distance(goal, o);
@@ -266,16 +271,17 @@ fn in_sun(p: vec3f, n: vec3f, is_round: bool) -> bool {
   return !dark(p + select(n, c.sun.xyz, is_round) * OFF, c.sun.xyz, FAR);
 }
 
-/** The lamps' and the sun's light on a place, with shadows, by a ray to each. */
-fn lamps(p: vec3f, n: vec3f, is_round: bool) -> vec3f {
+/** The lamps' and the sun's light on a place, with shadows, by a ray to each: less what is faint of each, and none to those that give no more. */
+fn lamps(p: vec3f, n: vec3f, is_round: bool, faint: f32) -> vec3f {
   var sum = vec3f(0.0);
   let count = u32(c.ahead.w);
   for (var i = 0u; i < count; i++) {
-    let much = reaches(i, p, n, is_round);
+    let color = frame[i * 2 + 1].rgb;
+    let much = reaches(i, p, n, is_round) - faint / max(1e-6, max(color.r, max(color.g, color.b)));
     if (much <= 0.0) { continue; }
     let lamp = frame[i * 2];
-    if (shines(p, away(p, n, lamp.xyz, is_round), lamp, ray, 4.0, scattered(pixel) * TURN)) {
-      sum += much * frame[i * 2 + 1].rgb;
+    if (shines(p, away(p, n, lamp.xyz, is_round), lamp, seed(ray, scattered(pixel) * TURN))) {
+      sum += much * color;
     }
   }
   let much = sunny(n, is_round);
@@ -326,33 +332,6 @@ fn beyond(hit: Hit, d: vec3f) -> vec4f {
   let flags = u32(triangles[hit.which + 1].w);
   if ((flags & ${SKY}) != 0) { return vec4f(sky(d), 1.0); }
   return vec4f(0.0, 0.0, 0.0, select(0.0, 1.0, (flags & ${FUZZ}) != 0));
-}
-
-/** What a surface reflects. */
-fn mirrored(from_eye: Surface, looks: vec3f) -> vec3f {
-  var s = from_eye;
-  var d = looks;
-  var seen = vec3f(0.0);
-  var share = 1.0;
-  let depth = i32(c.eye.w);
-  for (var bounce = 1; bounce <= depth; bounce++) {
-    var m = s.n;
-    if ((s.flags & ${LIQUID}) != 0) { m = waves(s.p, s.n); }
-    d = reflect(d, m);
-    // (Not into what it's reflected by.)
-    d = normalize(d + s.n * max(0.0, 0.01 - dot(d, s.n)));
-    let o = s.p + s.n * OFF;
-    let hit = trace(o, d, FAR, 0, false);
-    let sees = beyond(hit, d);
-    if (sees.w > 0.0) { return seen + share * sees.rgb; }
-    s = surface(hit, o, d);
-    let on = bounce < depth && share * s.mirror * from_eye.mirror > 0.02;
-    let light = ambient(s.group) + s.own + lamps(s.p, s.n, (s.flags & ${ROUND}) != 0);
-    seen += share * select(1.0, 1.0 - s.mirror, on) * s.color * light;
-    if (!on) { break; }
-    share *= s.mirror;
-  }
-  return seen;
 }
 
 /** Which way a ray goes that's seen at a place in the picture. */
@@ -469,8 +448,10 @@ struct Met {
 const shade = (samples: 1 | 4): string => `${TRACE}
 @group(1) @binding(0) var met: ${samples === 1 ? "texture_2d" : "texture_multisampled_2d"}<u32>;
 @group(2) @binding(0) var seen_lamps: texture_2d<u32>;
-@group(2) @binding(1) var bounced: texture_2d<f32>;
-@group(2) @binding(2) var shapes: texture_2d<f32>;
+@group(2) @binding(1) var direct_light: texture_2d<f32>;
+@group(3) @binding(0) var bounced: texture_2d<f32>;
+@group(3) @binding(1) var shapes: texture_2d<f32>;
+@group(3) @binding(2) var faint_mirrors: texture_2d<f32>;
 const SAMPLES = ${samples};
 
 /** A triangle there, or not one. */
@@ -491,8 +472,7 @@ fn alike(a: Surface, b: Surface) -> bool {
 // So there's one ray to each lamp first, for every other pixel, as on a
 // chessboard. The eight of any four by four pixels go to eight places of the
 // lamp, always the same: if they don't agree, that's a shadow's edge, and
-// how many of them see the lamp, and a few rays more, is how dark it is
-// there. A bit for each lamp; the last is the sun's.
+// how many of them see the lamp is how dark it is there. A bit for each lamp; the last is the sun's.
 const BITS = 127u;
 
 /** Which of the eight rays to a lamp is that one. */
@@ -515,12 +495,21 @@ fn share_of(half: vec2i) -> i32 {
   if (beyond(hit, d).w > 0.0) { return vec4u(0); }
   let s = surface(hit, c.eye.xyz, d);
   let is_round = (s.flags & ${ROUND}) != 0;
+  // Where they are on a disk: such that a shadow's edge, whichever way it
+  // goes, and above all if it's level or upright, comes to one after the
+  // other as it moves, and not to several at once; and half of them are on
+  // either side of any that goes through the middle.
+  var parts = array<vec2f, 8>(
+    vec2f(0.278, 0.782), vec2f(-0.742, -0.090), vec2f(-0.098, -0.293), vec2f(0.522, -0.511),
+    vec2f(-0.278, -0.782), vec2f(0.742, 0.090), vec2f(0.098, 0.293), vec2f(-0.522, 0.511),
+  );
+  let part = parts[share_of(half)];
   var bits = vec4u(0);
   let count = min(BITS, u32(c.ahead.w));
   for (var i = 0u; i < count; i++) {
     let lamp = frame[i * 2];
     if (reaches(i, s.p, s.n, is_round) > 0.0
-      && shines(s.p, away(s.p, s.n, lamp.xyz, is_round), lamp, share_of(half), 8.0, 0.0)) {
+      && shines(s.p, away(s.p, s.n, lamp.xyz, is_round), lamp, part)) {
       bits[i >> 5] |= 1u << (i & 31);
     }
   }
@@ -530,80 +519,92 @@ fn share_of(half: vec2i) -> i32 {
   return bits;
 }
 
-/** Which of the chessboard's pixels, of the four by four around one, are on a plane with it: a bit each. */
-fn neighbors(at: vec2i, p: vec3f, n: vec3f) -> u32 {
-  var bits = 0u;
-  for (var k = 0; k < 16; k++) {
-    let q = at + vec2i(k & 3, k >> 2) - 1;
-    if (((q.x ^ q.y) & 1) != 0 || any(q < vec2i(0)) || any(q >= vec2i(c.part.zw))) { continue; }
-    let d = way(vec2f(q) + 0.5 + spot(0));
-    let hit = found(q, 0, d);
-    if (hit.t >= FAR) { continue; }
-    let m = normalize(cross(triangles[hit.which + 1].xyz, triangles[hit.which + 2].xyz));
-    if (abs(dot(m, n)) > 0.999 && abs(dot(c.eye.xyz + hit.t * d - p, n)) < 0.1) { bits |= 1u << u32(k); }
-  }
-  return bits;
+/** What the chessboard's pixels, of the four by four around one, say of each lamp: how many see it, in binary, and how many were asked. */
+struct Told {
+  ones: vec4u,
+  twos: vec4u,
+  fours: vec4u,
+  eights: vec4u,
+  asked: u32,
 }
 
-/** The light on the plane all of a pixel's rays met, at these places. */
-fn shared_light(at: vec2i, places: array<vec3f, SAMPLES>, n: vec3f, is_round: bool) -> vec3f {
-  var spots = places;
-  var middle = vec3f(0.0);
-  for (var k = 0; k < SAMPLES; k++) { middle += spots[k] / f32(SAMPLES); }
-  var every = vec4u(0xffffffff);
-  var some = vec4u(0);
-  for (var k = 0; k < 16; k++) {
-    let q = at + vec2i(k & 3, k >> 2) - 1;
-    if (((q.x ^ q.y) & 1) != 0 || any(q < vec2i(0)) || any(q >= vec2i(c.part.zw))) { continue; }
-    let bits = textureLoad(seen_lamps, vec2i(q.x >> 1, q.y), 0);
-    every &= bits;
-    some |= bits;
+/** All of them; or those on a plane with it. */
+fn told(at: vec2i, flat: bool, p: vec3f, n: vec3f) -> Told {
+  var t = Told(vec4u(0), vec4u(0), vec4u(0), vec4u(0), 0);
+  for (var k = 0; k < 8; k++) {
+    let y = at.y - 1 + (k >> 1);
+    let q = vec2i(at.x - 1 + ((at.x - 1 + y) & 1) + (k & 1) * 2, y);
+    if (any(q < vec2i(0)) || any(q >= vec2i(c.part.zw))) { continue; }
+    if (flat) {
+      let d = way(vec2f(q) + 0.5 + spot(0));
+      let hit = found(q, 0, d);
+      if (hit.t >= FAR) { continue; }
+      let m = normalize(cross(triangles[hit.which + 1].xyz, triangles[hit.which + 2].xyz));
+      if (abs(dot(m, n)) < 0.999 || abs(dot(c.eye.xyz + hit.t * d - p, n)) > 0.1) { continue; }
+    }
+    // (All lamps are counted at once, a bit of each number in each of these.)
+    var more = textureLoad(seen_lamps, vec2i(q.x >> 1, q.y), 0);
+    var over = t.ones & more;
+    t.ones ^= more;
+    more = over;
+    over = t.twos & more;
+    t.twos ^= more;
+    more = over;
+    over = t.fours & more;
+    t.fours ^= more;
+    t.eights |= over;
+    t.asked++;
   }
+  return t;
+}
+
+/** How many of them see a lamp. */
+fn count_of(t: Told, i: u32) -> u32 {
+  let w = (i >> 5) & 3;
+  let b = i & 31;
+  return ((t.ones[w] >> b) & 1) + 2 * ((t.twos[w] >> b) & 1) + 4 * ((t.fours[w] >> b) & 1) + 8 * ((t.eights[w] >> b) & 1);
+}
+
+/** The light on the plane that some of a pixel's rays met, at these places. */
+fn shared_light(at: vec2i, spots: ptr<function, array<vec3f, SAMPLES>>, rays: i32, n: vec3f, is_round: bool) -> vec3f {
+  var middle = vec3f(0.0);
+  for (var k = 0; k < rays; k++) { middle += (*spots)[k] / f32(rays); }
+  var t = told(at, false, middle, n);
+  let some = t.ones | t.twos | t.fours | t.eights;
+  var every = t.eights;
+  if (t.asked < 8) { every = vec4u(0); }
+  // Only where they don't agree does it matter which of them are neighbors.
+  if (rays < SAMPLES || any(some != every)) { t = told(at, true, middle, n); }
   var sum = vec3f(0.0);
-  var near = 0u;
-  var asked = false;
   let count = u32(c.ahead.w);
   for (var i = 0u; i < count; i++) {
+    let sees = count_of(t, i);
+    let known = i < BITS && t.asked >= 3;
+    if (known && sees == 0) { continue; }
     let much = reaches(i, middle, n, is_round);
     if (much <= 0.0) { continue; }
     var share = 0.0;
-    let bit = 1u << (i & 31);
-    let known = i < BITS;
-    if (known && (every[(i >> 5) & 3] & bit) != 0) {
-      share = 1.0;
-    } else if (!known || (some[(i >> 5) & 3] & bit) != 0) {
+    // (With one ray for a pixel a shadow's edge is as sharp as that makes it.)
+    if (known && (SAMPLES > 1 || sees == t.asked)) {
+      share = f32(sees) / f32(t.asked);
+    } else {
       let lamp = frame[i * 2];
-      for (var k = 0; k < SAMPLES; k++) {
-        let p = spots[k];
-        if (shines(p, away(p, n, lamp.xyz, is_round), lamp, k, 4.0, 1.0)) {
-          share += 1.0 / f32(SAMPLES);
-        }
-      }
-      if (known && SAMPLES > 1) {
-        // And what those around have found, which is smoother.
-        if (!asked) { near = neighbors(at, middle, n); }
-        asked = true;
-        var all = 4.0;
-        share *= all;
-        for (var k = 0; k < 16; k++) {
-          if ((near & (1u << u32(k))) == 0) { continue; }
-          let q = at + vec2i(k & 3, k >> 2) - 1;
-          all += 1.0;
-          if ((textureLoad(seen_lamps, vec2i(q.x >> 1, q.y), 0)[i >> 5] & bit) != 0) { share += 1.0; }
-        }
-        share /= all;
+      for (var k = 0; k < rays; k++) {
+        let p = (*spots)[k];
+        if (shines(p, away(p, n, lamp.xyz, is_round), lamp, seed(k, 1.0))) { share += 1.0 / f32(rays); }
       }
     }
     sum += share * much * frame[i * 2 + 1].rgb;
   }
   let much = sunny(n, is_round);
-  let bit = 1u << (BITS & 31);
-  if (much > 0.0 && (some[BITS >> 5] & bit) != 0) {
+  let sun = count_of(t, BITS);
+  if (much > 0.0 && (sun > 0 || t.asked < 3)) {
     var share = 1.0;
-    if ((every[BITS >> 5] & bit) == 0) {
+    if (sun < t.asked || t.asked < 3) {
+      // Its shadows are sharp.
       share = 0.0;
-      for (var k = 0; k < SAMPLES; k++) {
-        if (in_sun(spots[k], n, is_round)) { share += 1.0 / f32(SAMPLES); }
+      for (var k = 0; k < rays; k++) {
+        if (in_sun((*spots)[k], n, is_round)) { share += 1.0 / f32(rays); }
       }
     }
     sum += share * much * c.sun_color.rgb;
@@ -611,8 +612,92 @@ fn shared_light(at: vec2i, places: array<vec3f, SAMPLES>, n: vec3f, is_round: bo
   return sum;
 }
 
+/** The lamps' and the sun's light on each pixel, and 1; or where it's of several planes, what's seen by it, and 0. */
+@fragment fn direct(@builtin(position) place: vec4f) -> @location(0) vec4f {
+  let at = vec2i(place.xy);
+  begins(at);
+  var sum = vec3f(0.0);
+  var done = 0u;
+  for (var i = 0; i < SAMPLES; i++) {
+    if ((done & (1u << u32(i))) != 0) { continue; }
+    let d = way(place.xy + spot(i));
+    let hit = found(at, i, d);
+    if (beyond(hit, d).w > 0.0) { continue; }
+    let s = surface(hit, c.eye.xyz, d);
+    var places: array<vec3f, SAMPLES>;
+    places[0] = s.p;
+    var colors = s.color * (1.0 - s.mirror);
+    var rays = 1;
+    for (var k = i + 1; k < SAMPLES; k++) {
+      if ((done & (1u << u32(k))) != 0) { continue; }
+      let e = way(place.xy + spot(k));
+      let other = found(at, k, e);
+      if (beyond(other, e).w > 0.0) { continue; }
+      let o = surface(other, c.eye.xyz, e);
+      if (!alike(o, s)) { continue; }
+      done |= 1u << u32(k);
+      places[rays] = o.p;
+      colors += o.color * (1.0 - o.mirror);
+      rays++;
+    }
+    let light = shared_light(at, &places, rays, s.n, (s.flags & ${ROUND}) != 0);
+    if (rays == SAMPLES) { return vec4f(light, 1.0); }
+    sum += colors * light;
+  }
+  return vec4f(sum, 0.0);
+}
+
+/** The lamps' light on a surface that a ray met elsewhere: what it is in the picture, if it's there. */
+fn light_on(s: Surface, faint: f32) -> vec3f {
+  let is_round = (s.flags & ${ROUND}) != 0;
+  let at = projected(s.p - c.eye.xyz);
+  if (at.z > NEAR) {
+    let q = vec2i(floor((at.xy / at.z * vec2f(0.5, -0.5) + 0.5) * c.part.zw));
+    if (all(q >= vec2i(0)) && all(q < vec2i(c.part.zw))) {
+      let light = textureLoad(direct_light, q, 0);
+      if (light.w == 1.0) {
+        let d = way(vec2f(q) + 0.5 + spot(0));
+        let hit = found(q, 0, d);
+        var n = normalize(cross(triangles[hit.which + 1].xyz, triangles[hit.which + 2].xyz));
+        n = select(n, -n, dot(n, d) > 0.0);
+        var same = dot(n, s.n);
+        if (is_round) { same = abs(same); }
+        if (same > 0.999 && abs(dot(c.eye.xyz + hit.t * d - s.p, s.n)) < 0.1) { return light.rgb; }
+      }
+    }
+  }
+  return lamps(s.p, s.n, is_round, faint);
+}
+
+/** What a surface reflects. */
+fn mirrored(from_eye: Surface, looks: vec3f) -> vec3f {
+  var s = from_eye;
+  var d = looks;
+  var seen = vec3f(0.0);
+  var share = 1.0;
+  let depth = i32(c.eye.w);
+  for (var bounce = 1; bounce <= depth; bounce++) {
+    var m = s.n;
+    if ((s.flags & ${LIQUID}) != 0) { m = waves(s.p, s.n); }
+    d = reflect(d, m);
+    // (Not into what it's reflected by.)
+    d = normalize(d + s.n * max(0.0, 0.01 - dot(d, s.n)));
+    let o = s.p + s.n * OFF;
+    let hit = trace(o, d, FAR, 0, false);
+    let sees = beyond(hit, d);
+    if (sees.w > 0.0) { return seen + share * sees.rgb; }
+    s = surface(hit, o, d);
+    let on = bounce < depth && share * s.mirror * from_eye.mirror > 0.02;
+    let light = ambient(s.group) + s.own + light_on(s, 0.003 / max(0.01, share * from_eye.mirror));
+    seen += share * select(1.0, 1.0 - s.mirror, on) * s.color * light;
+    if (!on) { break; }
+    share *= s.mirror;
+  }
+  return seen;
+}
+
 // Global illumination: what light falls on lights what's around it. That's
-// one more ray from what's seen, for each pixel or for one in four, and what
+// one more ray from what's seen, for each pixel or for one of some, and what
 // it meets is the light from there. One ray says little, so all 256 pixels
 // of a square have others, which together are spread evenly over all ways;
 // and smoothed() adds up a square around each pixel, of those on the same
@@ -658,7 +743,7 @@ fn bounce_way(at: vec2i) -> vec3f {
     // (Its texture's mean: which texel a single ray meets says too little.)
     let color = unpack4x8unorm(table[u32(triangles[hit.which].w)].w).rgb;
     light = color * (ambient(from_there.group) + from_there.own
-      + lamps(from_there.p, from_there.n, (from_there.flags & ${ROUND}) != 0));
+      + light_on(from_there, 0.01));
   }
   return Bounced(vec4f(light, 1.0), shape);
 }
@@ -737,41 +822,38 @@ const KEPT = 0.6;
 
 @fragment fn lit(@builtin(position) place: vec4f) -> @location(0) vec4f {
   begins(vec2i(place.xy));
+  let direct = textureLoad(direct_light, vec2i(place.xy), 0);
   var sum = vec3f(0.0);
-  var last: Surface;
-  var places: array<vec3f, SAMPLES>;
-  var one = true;
-  var colors = vec3f(0.0);
+  if (direct.w == 0.0) { sum = direct.rgb; }
   for (var i = 0; i < SAMPLES; i++) {
     let d = way(place.xy + spot(i));
     let hit = found(vec2i(place.xy), i, d);
     let sees = beyond(hit, d);
     sum += sees.rgb;
-    if (sees.w > 0.0) {
-      one = false;
-      continue;
-    }
+    if (sees.w > 0.0) { continue; }
     let s = surface(hit, c.eye.xyz, d);
-    one = one && (i == 0 || alike(s, last));
-    last = s;
-    places[i] = s.p;
-    let color = s.color * (1.0 - s.mirror);
-    colors += color;
-    sum += color * (around(place.xy + spot(i), s) + s.own);
-  }
-  if (one) {
-    // Mostly all four are on one plane.
-    sum += colors * shared_light(vec2i(place.xy), places, last.n, (last.flags & ${ROUND}) != 0);
-  } else {
-    for (ray = 0; ray < SAMPLES; ray++) {
-      let d = way(place.xy + spot(ray));
-      let hit = found(vec2i(place.xy), ray, d);
-      if (beyond(hit, d).w > 0.0) { continue; }
-      let s = surface(hit, c.eye.xyz, d);
-      sum += s.color * (1.0 - s.mirror) * lamps(s.p, s.n, (s.flags & ${ROUND}) != 0);
-    }
+    sum += s.color * (1.0 - s.mirror) * (around(place.xy + spot(i), s) + s.own + direct.rgb * direct.w);
   }
   return vec4f(sum / f32(SAMPLES), 1.0);
+}
+
+/** Less than this of what's seen is a faint reflection. */
+const FEW = 0.2;
+
+/** Faint reflections, for every other pixel, as on lamplight's chessboard. */
+@fragment fn faint_mirror(@builtin(position) halved: vec4f) -> @location(0) vec4f {
+  let half = vec2i(halved.xy);
+  let at = vec2i(half.x * 2 + (half.y & 1), half.y);
+  if (at.x >= i32(c.part.z)) { discard; }
+  let d = way(vec2f(at) + 0.5);
+  let hit = found(at, 0, d);
+  if (beyond(hit, d).w > 0.0) { discard; }
+  let s = surface(hit, c.eye.xyz, d);
+  // (A bit more, as it's for those around it as well.)
+  if (s.mirror == 0.0 || s.mirror > FEW * 1.1) { discard; }
+  begins(at);
+  ray = share_of(half) & 3;
+  return vec4f(mirrored(s, d), 1.0);
 }
 
 // What's reflected, added to that: a pass of its own, as most pixels have none.
@@ -795,6 +877,23 @@ const KEPT = 0.6;
   }
   if (most == 0.0) { discard; }
   var sum = vec3f(0.0);
+  if (one && most < FEW) {
+    // What faint_mirror found for it and those around, on the same plane.
+    var s = met_there[0];
+    let at = vec2i(place.xy);
+    var found_there = vec4f(0.0);
+    for (var k = 0; k < 9; k++) {
+      let q = at + vec2i(k % 3, k / 3) - 1;
+      if (((q.x ^ q.y) & 1) != 0 || any(q < vec2i(0)) || any(q >= vec2i(c.part.zw))) { continue; }
+      let light = textureLoad(faint_mirrors, vec2i(q.x >> 1, q.y), 0);
+      if (light.w == 0.0) { continue; }
+      let d = way(vec2f(q) + 0.5);
+      let there = found(q, 0, d);
+      let m = normalize(cross(triangles[there.which + 1].xyz, triangles[there.which + 2].xyz));
+      if (abs(dot(m, s.n)) > 0.999 && abs(dot(c.eye.xyz + there.t * d - s.p, s.n)) < 0.1) { found_there += light; }
+    }
+    if (found_there.w > 0.0) { return vec4f(s.mirror * found_there.rgb / found_there.w, 0.0); }
+  }
   for (ray = 0; ray < SAMPLES; ray++) {
     let s = met_there[ray];
     if (s.mirror == 0.0) { continue; }
@@ -850,25 +949,37 @@ type Pictures = {
   depth: GPUTexture;
   seen: GPUTexture;
   lamps: GPUTexture;
+  /** The lamps' light. */
+  light: GPUTexture;
+  /** What faint mirrors reflect. */
+  mirrors: GPUTexture;
   /** The bounced light, twice, to smooth it from one to the other; a pixel each if there's none. */
   bounced: GPUTexture[];
   shapes: GPUTexture;
   bounce: number;
   metGroup: GPUBindGroup;
+  lampsGroup: GPUBindGroup;
+  lightGroup: GPUBindGroup;
+  mirrorsGroup: GPUBindGroup;
   /** With one of bounced each. */
-  lightGroups: GPUBindGroup[];
+  bouncedGroups: GPUBindGroup[];
   seenGroup: GPUBindGroup;
 };
 
 /** What finds the first triangles, lights them, and adds what they reflect. */
 type Pipelines = {
   met: GPUBindGroupLayout;
+  lamps: GPUBindGroupLayout;
   light: GPUBindGroupLayout;
+  bounced: GPUBindGroupLayout;
+  mirrors: GPUBindGroupLayout;
   first: GPURenderPipeline;
   lamplight: GPURenderPipeline;
+  direct: GPURenderPipeline;
   gather: GPURenderPipeline;
   smoothed: GPURenderPipeline;
   lit: GPURenderPipeline;
+  faint: GPURenderPipeline;
   reflected: GPURenderPipeline;
 };
 
@@ -947,11 +1058,17 @@ export class TriangleRays {
         })),
       });
     const met = textures({ sampleType: "uint", multisampled: samples > 1 });
-    const light = textures(
-      { sampleType: "uint" },
-      { sampleType: "unfilterable-float" },
-      { sampleType: "unfilterable-float" },
-    );
+    const lamps = textures({ sampleType: "uint" });
+    const float: GPUTextureBindingLayout = { sampleType: "unfilterable-float" };
+    const alone = (binding: number) =>
+      device.createBindGroupLayout({
+        entries: [
+          { binding, visibility: GPUShaderStage.FRAGMENT, texture: float },
+        ],
+      });
+    const direct = alone(1);
+    const mirrors = alone(2);
+    const bounced = textures(float, float);
     const full = (
       entryPoint: string,
       bindGroupLayouts: GPUBindGroupLayout[],
@@ -966,7 +1083,10 @@ export class TriangleRays {
     const add: GPUBlendComponent = { srcFactor: "one", dstFactor: "one" };
     return (this.pipelines[samples] = {
       met,
-      light,
+      lamps,
+      light: direct,
+      bounced,
+      mirrors,
       first: device.createRenderPipeline({
         layout: device.createPipelineLayout({ bindGroupLayouts: [this.scene] }),
         multisample: { count: samples },
@@ -980,21 +1100,27 @@ export class TriangleRays {
         },
       }),
       lamplight: full("lamplight", [this.scene, met], [{ format: LAMPS }]),
+      direct: full("direct", [this.scene, met, lamps], [{ format: SEEN }]),
       gather: full(
         "gather",
-        [this.scene, met],
+        [this.scene, met, direct],
         [{ format: SEEN }, { format: SHAPE }],
       ),
       smoothed: full(
         "smoothed",
-        [this.scene, met, light],
+        [this.scene, met, direct, bounced],
         [{ format: SEEN }],
         "whole_nth",
       ),
-      lit: full("lit", [this.scene, met, light], [{ format: SEEN }]),
+      lit: full("lit", [this.scene, met, direct, bounced], [{ format: SEEN }]),
+      faint: full(
+        "faint_mirror",
+        [this.scene, met, direct],
+        [{ format: SEEN }],
+      ),
       reflected: full(
         "reflected",
-        [this.scene, met],
+        [this.scene, met, direct, mirrors],
         [{ format: SEEN, blend: { color: add, alpha: add } }],
       ),
     });
@@ -1004,7 +1130,16 @@ export class TriangleRays {
     const p = v.pictures;
     v.pictures = null;
     if (p === null) return;
-    for (const t of [p.met, p.depth, p.lamps, p.shapes, p.seen, ...p.bounced])
+    for (const t of [
+      p.met,
+      p.depth,
+      p.lamps,
+      p.light,
+      p.mirrors,
+      p.shapes,
+      p.seen,
+      ...p.bounced,
+    ])
       t.destroy();
   }
 
@@ -1040,6 +1175,8 @@ export class TriangleRays {
       });
     const met = texture(MET, samples);
     const lamps = texture(LAMPS, 1, Math.ceil(width / 2));
+    const light = texture(SEEN, 1);
+    const mirrors = texture(SEEN, 1, Math.ceil(width / 2));
     const seen = texture(SEEN, 1);
     const few =
       bounce === 0 ? [1, 1] : [width, height].map((n) => Math.ceil(n / bounce));
@@ -1057,6 +1194,15 @@ export class TriangleRays {
           resource: t.createView(),
         })),
       });
+    const alone = (
+      layout: GPUBindGroupLayout,
+      binding: number,
+      t: GPUTexture,
+    ): GPUBindGroup =>
+      this.device.createBindGroup({
+        layout,
+        entries: [{ binding, resource: t.createView() }],
+      });
     return (v.pictures = {
       width,
       height,
@@ -1065,13 +1211,16 @@ export class TriangleRays {
       depth: texture("depth32float", samples),
       seen,
       lamps,
+      light,
+      mirrors,
       bounced,
       shapes,
       bounce,
       metGroup: together(layouts.met, met),
-      lightGroups: bounced.map((b) =>
-        together(layouts.light, lamps, b, shapes),
-      ),
+      lampsGroup: together(layouts.lamps, lamps),
+      lightGroup: alone(layouts.light, 1, light),
+      mirrorsGroup: alone(layouts.mirrors, 2, mirrors),
+      bouncedGroups: bounced.map((b) => together(layouts.bounced, b, shapes)),
       seenGroup: this.device.createBindGroup({
         layout: this.show.getBindGroupLayout(0),
         entries: [
@@ -1106,7 +1255,9 @@ export class TriangleRays {
         ? 0
         : across * down < MANY
           ? 1
-          : 2;
+          : across * down < MOST
+            ? 2
+            : 3;
     this.upload(v, command, [v.x, v.y, across, down, bounce]);
     const samples = command.Constants[TRI_RIGHT + 3] > 1 ? 4 : 1;
     const lines = this.pipelinesFor(samples);
@@ -1151,23 +1302,34 @@ export class TriangleRays {
     pass = begin(lines.lamplight, [p.lamps], [p.metGroup]);
     pass.draw(3);
     pass.end();
+    pass = begin(lines.direct, [p.light], [p.metGroup, p.lampsGroup]);
+    pass.draw(3);
+    pass.end();
+    const groups = [p.metGroup, p.lightGroup];
     let now = 0;
     if (bounce > 0) {
-      pass = begin(lines.gather, [p.bounced[0], p.shapes], [p.metGroup]);
+      pass = begin(lines.gather, [p.bounced[0], p.shapes], groups);
       pass.draw(3);
       pass.end();
       for (let i = 0; i < SMOOTHED; i++) {
-        const groups = [p.metGroup, p.lightGroups[now]];
+        const last = p.bouncedGroups[now];
         now = 1 - now;
-        pass = begin(lines.smoothed, [p.bounced[now]], groups);
+        pass = begin(lines.smoothed, [p.bounced[now]], [...groups, last]);
         pass.draw(3, 1, 0, i);
         pass.end();
       }
     }
-    pass = begin(lines.lit, [p.seen], [p.metGroup, p.lightGroups[now]]);
+    const mirrors = command.Constants[TRI_EYE + 3] >= 1;
+    if (mirrors && samples > 1) {
+      pass = begin(lines.faint, [p.mirrors], groups);
+      pass.draw(3);
+      pass.end();
+    }
+    pass = begin(lines.lit, [p.seen], [...groups, p.bouncedGroups[now]]);
     pass.draw(3);
-    if (command.Constants[TRI_EYE + 3] >= 1) {
+    if (mirrors) {
       pass.setPipeline(lines.reflected);
+      pass.setBindGroup(3, p.mirrorsGroup);
       pass.draw(3);
     }
     pass.end();
