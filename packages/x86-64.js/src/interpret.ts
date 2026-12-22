@@ -2549,9 +2549,10 @@ export function createInterpreter(
     let jumps = 0;
     S[PC + 1] = hi;
     for (;;) {
+      // (First, as the instruction may go on to a page that can't be read.)
+      S[PC] = lo;
       const i = insns[lo & 4095] ?? page.fetch(lo, hi);
       const then = (lo + i.len) | 0;
-      S[PC] = lo;
       next = then;
       nextHi =
         then === 0 || (then ^ lo) >>> 31 > 0 ? carried(lo, then, hi) : hi;
