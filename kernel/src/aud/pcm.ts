@@ -46,6 +46,8 @@ export type PcmOps = {
   position(): number;
   /** Stops playing. The ring is the driver's again. */
   stop(): void;
+  /** How loud it is to start with, if not as the mixer has it. */
+  volume?: number;
   /** Hardware volume, if it has amplifiers: 0 to 1 (1 is 0 dB, lower is that fraction of its steps), and muted. */
   setVolume?(volume: number, muted: boolean): void;
 };
@@ -81,6 +83,10 @@ export class Pcm {
   }
   get channels(): number {
     return this.ops.channels;
+  }
+  /** How loud it is to start with (undefined: the mixer's to say). */
+  get firstVolume(): number | undefined {
+    return this.ops.volume;
   }
   get hasVolume(): boolean {
     return this.ops.setVolume !== undefined;

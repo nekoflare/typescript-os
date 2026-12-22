@@ -10,6 +10,7 @@ import type { KeyInfo, RemoteTestId } from "@/react-fb";
 import type { Flip } from "./flip";
 import type { Look, Theme } from "./theme";
 import type { WinKind, WMState } from "./wm";
+import type { FromStreams, ToStreams } from "@/aud/remote";
 import type { SystemSound } from "@/aud/sounds";
 import type { User } from "@/posix/protocol";
 
@@ -46,6 +47,8 @@ export type ToApp =
   | { type: "dismiss"; win: number }
   /** The desktop composites that buffer of window `win`'s from now on. */
   | { type: "shown"; win: number; of: number; buffer: number }
+  /** News of the app's sound streams. */
+  | { type: "audio"; m: FromStreams }
   | { type: "ping"; n: number }
   /** The window manager's state (for apps that read it), when it may have changed. */
   | { type: "wm-state"; state: WMState };
@@ -114,5 +117,7 @@ export type FromApp =
   | { type: "pong"; n: number }
   /** A system sound for the desktop to play (a message box's). */
   | { type: "sound"; name: SystemSound }
+  /** The app's own sounds: its streams (aud/remote.ts). */
+  | { type: "audio"; m: ToStreams }
   /** The app changed the theme (Paint's Set As Wallpaper). */
   | { type: "set-theme"; theme: Theme };

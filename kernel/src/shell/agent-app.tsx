@@ -39,6 +39,7 @@ import { WindowHost, WindowHostContext } from "./owned-window";
 import { createContext, useContext } from "react";
 import { waylandRoot } from "./wayland";
 import { endAudioSession, newAudioSession, otherSession } from "@/aud/mixer";
+import { AppStreams } from "@/aud/remote";
 import type { AudioSession } from "@/aud/mixer";
 
 /**
@@ -466,6 +467,9 @@ export function AgentApp({ id, appId, arg, width, height, active }: Props) {
     attach(w.agent, credentials(user));
     worker.current = w;
     const windows = appWindows(id, wm, () => look.current, send);
+    // What it plays is in a session of its own, by the desktop's name for it.
+    const session = newAudioSession(app(appId).title);
+    const streams = new AppStreams(session, (m) => send({ type: "audio", m }));
     // Pings, a second apart: one unanswered for HANG_MS means the app's
     // agent is stuck (its event loop doesn't run); the title says so until
     // it answers again. End Task (closing the window) ends the agent.
@@ -514,7 +518,8 @@ export function AgentApp({ id, appId, arg, width, height, active }: Props) {
         );
       } else if (m.type === "set-theme") {
         setTheme(m.theme);
-      } else if (windows.receive(m)) {
+      } else if (m.type === "audio") streams.receive(m.m);
+      else if (windows.receive(m)) {
         // One of its windows'.
       } else if (m.type === "frame") {
         show(front.current, m, send);
@@ -543,6 +548,8 @@ export function AgentApp({ id, appId, arg, width, height, active }: Props) {
       clearInterval(pinger);
       notResponding.delete(id);
       windows.stop();
+      streams.stop();
+      endAudioSession(session);
       w.terminate();
       detach(w.agent);
       worker.current = null;

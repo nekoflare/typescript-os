@@ -23,6 +23,7 @@ import { registerPowerDrivers } from "./hw/pwr/drivers";
 import { startRamfb } from "./hw/display/ramfb";
 import { firmwareMonitor } from "./display";
 import { waitFor } from "./hw/wait";
+import { startBrowserSound } from "./aud/browser";
 import { flushAudioLog, startAudio } from "./aud/mixer";
 import { flushDiskLog } from "./block/disk";
 import { startBlock } from "./block";
@@ -88,6 +89,7 @@ startDhcp();
 // The audio stack takes every PCM output its driver adds (a mixer each;
 // streams, aud/stream.ts, are the apps' side).
 startAudio();
+if (__JSOS_ARCH__ === "web") startBrowserSound();
 // The block layer takes every disk its driver adds (and scans it for
 // partitions); the filesystem's agent reads and writes through it.
 startBlock();

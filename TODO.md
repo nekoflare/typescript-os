@@ -295,7 +295,7 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 - [ ] Nothing plays in the scripted session (`make test`): it runs on the virtual clock with no Host, so interrupts aren't dispatched after boot (networking is the same); only the idle output is checked there
 - [ ] HDA: playback only (no capture, no ADCs/input pins); one output per controller (the first codec with an analog output: no second DAC for headphones, no surround, no HDMI/DisplayPort or S/PDIF codecs); no jack sensing (unsolicited responses are skipped: speaker and headphone both play, nothing mutes the speaker when headphones go in); no codec quirks or vendor fixups (Realtek's coefficients, EAPD on other widgets, GPIO-switched amplifiers on laptops), no beep widget; no single-command (immediate) fallback when the CORB doesn't answer; no DMA position buffer (some chipsets' LPIB is off by a FIFO's worth); no snoop settings for AMD/NVIDIA/older ATI controllers; no runtime power management (codecs stay in D0); verbs are synchronous (each one spins until it's answered, up to 20 ms)
 - [ ] Audio stack: one format at a time per output (16-bit only, at 48 or 44.1 kHz), linear resampling (aliasing on downsampling: no filter), no capture or recording streams, no software volume curve (linear), no per-app routing beyond picking an output; DMA rings are never freed (the largest one is reused)
-- [ ] Apps in agents of their own can't play sound: the device is the desktop's agent's; their audio should come through the desktop, which tags it with the agent's session (it knows which agent a message is from). Doom (no mixer port), Minesweeper's sound option. Volume Control has no balance, no Options menu (Properties: recording, other devices), no per-output columns; no logoff sound on shutdown
+- [ ] Minesweeper's sound option does nothing, and Chromeball is silent. Volume Control has no balance, no Options menu (Properties: recording, other devices), no per-output columns; no logoff sound on shutdown
 
 ## Display
 
@@ -319,8 +319,8 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 - [ ] GPUInfo: makers' badges only for Intel's Arc and Iris Xe (trademarks, as the icons are Microsoft's artwork); the rest get a card's icon. Not run in the scripted session. On the web nothing tells a GPU's memory, clocks, load or temperature, nor its bus; natively only what PCI says is known (no VRAM size, no VBIOS version)
 - [ ] Ray tracing: capsules (rods and balls) and one floor only, not meshes; hard shadows; the shader (`platform/web/webgpu.ts`) and the HEL's (`gfx/hel-rays.ts`) are kept the same by hand. WebGPU has nothing for GPUs' ray tracing units
 - [ ] Doom still draws by itself
-- [ ] Known bug: in the scripted session (`make test`, 1 GB) apps run out of memory since `@/gfx` and GPUInfo: the fourth Image Viewer doesn't start and About ends ("GC bookkeeping"), so its log isn't the expected one. Why: an agent's thread-local block is 14 MB before it does anything, 12 of them compiled code's 239,000 inline caches, two thirds of which are code's that isn't hot. That code could share a small table of caches, each tagged with its key
-- [ ] Chromeball has no sound, and its best score is the session's only
+- [ ] Known bug: in the scripted session (`make test`, 1 GB) apps run out of memory since `@/gfx` and GPUInfo: Chess and the Image Viewers don't start, and About and Fonts & Scripts end ("GC bookkeeping"), so its log isn't the expected one. Why: an agent's thread-local block is 14 MB before it does anything, 12 of them compiled code's 239,000 inline caches, two thirds of which are code's that isn't hot. That code could share a small table of caches, each tagged with its key
+- [ ] Chromeball's best score is the session's only
 - [ ] Small pictures are ready sooner from the HEL than from the GPU (a 480x360 video frame: 0.8 ms against 2.5, but those 0.8 are the CPU's): the Video Player doesn't choose by size
 
 ## react-fb and text
@@ -463,7 +463,7 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 - [ ] Firefox has no `Atomics.waitAsync`, and Pale Moon's (35.1) freezes the page, so it isn't used there: an idle agent polls its bell every 4 ms in both
 - [ ] Pale Moon: the browser keeps no disk (no private file system), so nothing stays; Dial-Up and pages in Internet Explorer not tried there, and pages have no `<canvas>` (no `OffscreenCanvas`)
 - [ ] The screen is the window's size at boot; resizing the window doesn't resize it
-- [ ] No sound (`/dev/dsp`, the desktop's sounds); Doom's WAD and the Segoe fonts are fetched if they're there
+- [ ] The logon screen's sound isn't heard (browsers play nothing before a click or a key); Doom's WAD and the Segoe fonts are fetched if they're there
 - [ ] The userland (`packages/x86-64.js`, `packages/piecemeal.js`, `platform/web/machine.ts`):
   - [ ] Bash's loops, sorting, `printf` of floating point and 64-bit multiplications are still 15 to 100 times slower than native (control goes between many small compiled pieces; the x87 and 64-bit `mul`/`imul` whose flags are read are interpreted)
   - [ ] No MMX instructions, though CPUID says there are (glibc wants that); no LDT or 32-bit code, so no Wine; segment registers a program sets are ignored

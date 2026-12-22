@@ -13,6 +13,7 @@
 // hear it all.
 import { defaultMixer, findMixer } from "./mixer";
 import type { AudioSession, MixerStream } from "./mixer";
+import { RemoteStream, streamsRelayed } from "./remote";
 
 export type AudioStreamOptions = {
   /** Frames a second (default 48000). */
@@ -27,10 +28,28 @@ export type AudioStreamOptions = {
   queue?: number;
 };
 
-export class AudioStream {
-  private constructor(private readonly s: MixerStream) {}
+/** What's behind a stream: the mixer, or what reaches it from an app's agent (remote.ts). */
+export type StreamSide = {
+  readonly rate: number;
+  readonly channels: number;
+  readonly output: string;
+  volume: number;
+  muted: boolean;
+  speed: number;
+  paused: boolean;
+  /** In seconds. */
+  readonly position: number;
+  readonly buffered: number;
+  queue(samples: Int16Array | Float32Array): void;
+  room(): Promise<void>;
+  drain(): Promise<void>;
+  close(): void;
+};
 
-  /** A stream on an output. Throws if there's no output (no sound device with a driver). */
+export class AudioStream {
+  private constructor(private readonly s: StreamSide) {}
+
+  /** A stream on an output. Throws if there's no output (no sound device with a driver); in an app's own agent, what's written to it then does. */
   static open(opts: AudioStreamOptions = {}): AudioStream {
     const rate = opts.rate ?? 48000;
     const channels = opts.channels ?? 2;
@@ -38,6 +57,10 @@ export class AudioStream {
       throw new RangeError(`audio: a rate of ${rate} Hz`);
     if (!Number.isInteger(channels) || channels < 1 || channels > 8)
       throw new RangeError(`audio: ${channels} channels`);
+    if (streamsRelayed())
+      return new AudioStream(
+        new RemoteStream(rate, channels, opts.queue ?? 200, opts.output),
+      );
     const m =
       opts.output !== undefined ? findMixer(opts.output) : defaultMixer();
     if (m === null)
@@ -46,7 +69,9 @@ export class AudioStream {
           ? `audio: no output ${opts.output}`
           : "audio: no output (no sound device with a driver)",
       );
-    return new AudioStream(m.attach(rate, channels, opts.session, opts.queue));
+    return new AudioStream(
+      sideOf(m.attach(rate, channels, opts.session, opts.queue)),
+    );
   }
 
   get rate(): number {
@@ -57,7 +82,7 @@ export class AudioStream {
   }
   /** The output it plays on. */
   get output(): string {
-    return this.s.mixer.name;
+    return this.s.output;
   }
 
   /** Its own volume: 0 to 1 (more amplifies, and may clip). */
@@ -92,12 +117,12 @@ export class AudioStream {
 
   /** Seconds of it heard so far (by the output's clock). */
   get position(): number {
-    return this.s.heard / this.s.mixer.format.rate;
+    return this.s.position;
   }
 
   /** Seconds written and not yet heard (0: it has run dry). */
   get buffered(): number {
-    return this.s.buffered / this.s.mixer.format.rate;
+    return this.s.buffered;
   }
 
   /** Queues samples (whole frames), then waits while there's more than ~200 ms queued. */
@@ -115,6 +140,49 @@ export class AudioStream {
   close(): void {
     this.s.close();
   }
+}
+
+/** A mixer's stream, which counts in its output's frames, in seconds. */
+function sideOf(s: MixerStream): StreamSide {
+  return {
+    rate: s.rate,
+    channels: s.channels,
+    output: s.mixer.name,
+    get volume() {
+      return s.volume;
+    },
+    set volume(v: number) {
+      s.volume = v;
+    },
+    get muted() {
+      return s.muted;
+    },
+    set muted(m: boolean) {
+      s.muted = m;
+    },
+    get speed() {
+      return s.speed;
+    },
+    set speed(v: number) {
+      s.speed = v;
+    },
+    get paused() {
+      return s.paused;
+    },
+    set paused(p: boolean) {
+      s.paused = p;
+    },
+    get position() {
+      return s.heard / s.mixer.format.rate;
+    },
+    get buffered() {
+      return s.buffered / s.mixer.format.rate;
+    },
+    queue: (samples) => s.queue(samples),
+    room: () => s.room(),
+    drain: () => s.drain(),
+    close: () => s.close(),
+  };
 }
 
 /**

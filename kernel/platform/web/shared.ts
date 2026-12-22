@@ -279,6 +279,24 @@ export function unlockScreen(ctl: Int32Array): void {
   Atomics.store(ctl, SCREEN_LOCK, 0);
 }
 
+// The sound output's ring (sound.ts): its control's int32s.
+/** The frame of the ring that's played next. */
+export const SOUND_FRAME = 0;
+/** 1: the worklet plays it; 0: nobody hears it, and it goes by the clock. */
+export const SOUND_WORKLET = 1;
+export const SOUND_INTS = 2;
+export const SOUND_RATE = 48000;
+
+export type SoundStart = {
+  /** Int16s, interleaved. */
+  ring: SharedArrayBuffer;
+  control: SharedArrayBuffer;
+  rate: number;
+  channels: number;
+  frames: number;
+  period: number;
+};
+
 /** What a worker is told when it starts. */
 export type Init = {
   agent: number;
@@ -290,6 +308,8 @@ export type Init = {
   screen: Screen | null;
   /** The page's query string, as boot options. */
   options: Record<string, string>;
+  /** Whether the page can play sound. */
+  sound: boolean;
   /** Whether workers can be modules here (page.ts): if not, the engine is an older one. */
   modules: boolean;
   /** The page's directory, which the embedded files (@jsos/) are in. */
@@ -313,6 +333,10 @@ export type ToPage =
   /** A sandbox for a page's scripts (IE's), with the line to it; and its end. */
   | { type: "sandbox"; id: number; port: MessagePort }
   | { type: "sandboxEnd"; id: number }
+  /** Agent 0's sound: a ring to play over and over, no more of it, how loud. */
+  | { type: "soundStart"; start: SoundStart }
+  | { type: "soundStop" }
+  | { type: "soundVolume"; volume: number; muted: boolean }
   | {
       type: "give";
       to: number;

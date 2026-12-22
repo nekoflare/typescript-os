@@ -17,6 +17,7 @@ import {
   unlockScreen,
 } from "./shared";
 import type { Init, Screen, ToPage } from "./shared";
+import { PageSound, canPlay } from "./sound";
 
 const canvas = document.getElementById("screen") as HTMLCanvasElement;
 const log = document.getElementById("log") as HTMLPreElement;
@@ -225,6 +226,7 @@ function spawn(agent: number, parent: number, entry: string): void {
     options,
     base: new URL(".", location.href).href,
     modules,
+    sound: sound !== null,
     origin,
   };
   w.postMessage(init);
@@ -261,6 +263,15 @@ function fromAgent(m: ToPage): void {
     case "sandboxEnd":
       sandboxes.get(m.id)?.remove();
       sandboxes.delete(m.id);
+      break;
+    case "soundStart":
+      sound?.start(m.start);
+      break;
+    case "soundStop":
+      sound?.stop();
+      break;
+    case "soundVolume":
+      sound?.volume(m.volume, m.muted);
       break;
     case "kill":
       workers.get(m.agent)?.terminate();
@@ -430,6 +441,7 @@ function placePointer(): void {
 
 // ---------------------------------------------------------------- input
 
+// (kernel/src/hw/link.ts's.)
 const NEWS = 42;
 
 function send(events: InputEvent[]): void {
@@ -490,6 +502,14 @@ window.addEventListener("blur", () => {
   held.clear();
   if (up.length) send(up);
 });
+
+// ---------------------------------------------------------------- sound
+
+const sound = canPlay()
+  ? new PageSound(() =>
+      agents.post(0, -1, NEWS, serialize(["sound.elapsed", []])),
+    )
+  : null;
 
 // ---------------------------------------------------------------- start
 

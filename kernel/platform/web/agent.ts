@@ -27,7 +27,7 @@ import {
 } from "./intrinsics";
 import { openDisk } from "./disk";
 import { createHal } from "./webgpu";
-import { Agents, BELL } from "./shared";
+import { Agents, BELL, SOUND_FRAME, SOUND_INTS, SOUND_RATE } from "./shared";
 import type { Give, Init, ToPage } from "./shared";
 import entries from "virtual:jsos-entries";
 
@@ -87,6 +87,36 @@ class PageSandbox {
     this.port.onmessage = null;
     this.port.close();
     toPage({ type: "sandboxEnd", id: this.id });
+  }
+}
+
+/** The sound output (src/aud/browser.ts), agent 0's, which the page plays (sound.ts). */
+class SoundOutput {
+  readonly rate = SOUND_RATE;
+  private control = new Int32Array(new SharedArrayBuffer(SOUND_INTS * 4));
+  start(
+    format: { rate: number; channels: number },
+    frames: number,
+    period: number,
+  ): Int16Array {
+    const { rate, channels } = format;
+    const ring = new SharedArrayBuffer(frames * channels * 2);
+    const control = new SharedArrayBuffer(SOUND_INTS * 4);
+    this.control = new Int32Array(control);
+    toPage({
+      type: "soundStart",
+      start: { ring, control, rate, channels, frames, period },
+    });
+    return new Int16Array(ring);
+  }
+  position(): number {
+    return Atomics.load(this.control, SOUND_FRAME);
+  }
+  stop(): void {
+    toPage({ type: "soundStop" });
+  }
+  setVolume(volume: number, muted: boolean): void {
+    toPage({ type: "soundVolume", volume, muted });
   }
 }
 
@@ -228,6 +258,7 @@ function start(init: Init): void {
   setup(init);
   if (init.agent === 0) {
     scope.PageSandbox = PageSandbox;
+    if (init.sound) scope.soundOutput = new SoundOutput();
     // The disk is there before the kernel is.
     openDisk(browserTimeout).then((disk) => {
       scope.keptDisk = disk;

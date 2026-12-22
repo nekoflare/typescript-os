@@ -283,6 +283,7 @@ export class Mixer {
     const rate =
       [48000, 44100].find((r) => pcm.rates.includes(r)) ?? pcm.rates[0];
     this.format = { rate, channels: Math.min(2, pcm.channels) };
+    this.volume = pcm.firstVolume ?? this.volume;
     pcm.onElapsed = () => this.fill();
   }
 
@@ -468,8 +469,8 @@ const mixers: Mixer[] = [];
 // the shell makes one for each app window it starts (shell/agent-app.tsx,
 // named from its own list of apps) and hands it to the app; the system's
 // sounds have their own. An app in an agent of its own can't reach the
-// sound device at all (when its audio comes, it will come through the
-// desktop, which knows which agent it's from).
+// sound device: what it plays comes through the desktop (remote.ts), which
+// knows which agent it's from.
 
 export class AudioSession {
   volume = 1;

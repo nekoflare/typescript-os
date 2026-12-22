@@ -19,6 +19,7 @@ import type { FromApp, ToApp } from "./app-protocol";
 import { ThemeContext, rootTextStyle, themeFor, themeState } from "./theme";
 import type { Look } from "./theme";
 import { WMContext } from "./wm";
+import { relayStreams, streamNews } from "@/aud/remote";
 import { relaySounds } from "@/aud/sounds";
 import { connect } from "@/fs/client";
 import { adopt } from "@/session";
@@ -29,6 +30,7 @@ const send = (m: FromApp): void => postMessage(m);
 /** The windows the app opens itself (owned-window.tsx). */
 const host = new WindowHost(send);
 relaySounds((name) => send({ type: "sound", name }));
+relayStreams((m) => send({ type: "audio", m }));
 
 let width = 0;
 let height = 0;
@@ -179,6 +181,9 @@ onmessage = (e: MessageEvent<ToApp>) => {
     case "shown":
       if (m.win !== 0) host.deliver(m);
       else show(buffers?.shown(m.of, m.buffer) ?? null);
+      break;
+    case "audio":
+      streamNews(m.m);
       break;
     case "ping":
       send({ type: "pong", n: m.n });
