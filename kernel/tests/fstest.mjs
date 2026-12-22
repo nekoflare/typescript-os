@@ -1,9 +1,10 @@
 // The drivers for disks on the host: random operations through the file server
 // (fs/server.ts, as the filesystem's agent makes them, again after each
 // Wait) against a model of what the files should be, on images mkfs.fat and mke2fs
-// made and images the FAT driver's own formatter made; after each run the
+// made and images our own formatters made; after each run the
 // volume is unmounted, fsck.fat -n or e2fsck -fn checks the image, and it's mounted
 // again to see that everything lasted. And trees that mke2fs put on an ext2 are read.
+// And the disk a browser keeps (platform/web/disk.ts), ended at every point of a flush.
 //
 //   node tests/fstest.mjs [SEED] [OPS] [WHICH]     (from kernel/; needs dosfstools, mtools and e2fsprogs)
 //
@@ -74,6 +75,8 @@ const entry = `
   export { PAGE } from "./src/fs/frames";
   export { addDisk } from "./src/block/disk";
   export { formatFat } from "./src/fs/fat/mkfs";
+  export { formatExt2 } from "./src/fs/ext2/mkfs";
+  export { PageDisk } from "./platform/web/disk";
 `;
 const out = path.join(os.tmpdir(), `jsos-fstest-${process.pid}.mjs`);
 await esbuild.build({
@@ -736,12 +739,122 @@ const images = [
     size: 8 << 20,
     mke2fs: ["-b", "1024", "-O", "dir_index", "-m", "0"],
   },
+  { what: "ext2, ours", size: 40 << 20, ext2: true },
+  { what: "ext2, ours, of two groups", size: 200 << 20, ext2: true },
+  // Its last group is too short to be one.
+  { what: "ext2, ours, and a bit", size: (128 << 20) + 65536, ext2: true },
 ];
 
+/**
+ * The disk a browser keeps (platform/web/disk.ts), whose page ends at every point there is:
+ * it has all of a flush then, or nothing of it.
+ */
+function keptDisk() {
+  const B = 4096;
+  const N = 64;
+  let left = Infinity;
+  class Ended extends Error {}
+  const file = (bytes) => ({
+    bytes,
+    read(into, { at }) {
+      const b = this.bytes.subarray(at, at + into.length);
+      into.set(b);
+      return b.length;
+    },
+    write(data, { at }) {
+      // (What ends in the middle of a write leaves the half of it.)
+      const n = left-- > 0 ? data.length : data.length >> 1;
+      if (at + n > this.bytes.length) {
+        const b = new Uint8Array(at + n);
+        b.set(this.bytes);
+        this.bytes = b;
+      }
+      this.bytes.set(data.subarray(0, n), at);
+      if (n < data.length) throw new Ended();
+      return n;
+    },
+    truncate(size) {
+      if (left-- <= 0) throw new Ended();
+      const b = new Uint8Array(size);
+      b.set(this.bytes.subarray(0, size));
+      this.bytes = b;
+    },
+    getSize() {
+      return this.bytes.length;
+    },
+    flush() {
+      if (left-- <= 0) throw new Ended();
+    },
+  });
+  const block = (v) => new Uint8Array(B).fill(v);
+  const all = (d) => {
+    const b = new Uint8Array(N * B);
+    d.read(0, N, b);
+    return Array.from({ length: N }, (_, i) => {
+      const x = b.subarray(i * B, (i + 1) * B);
+      if (!x.every((v) => v === x[0])) fail(`block ${i} is torn`);
+      return x[0];
+    }).join();
+  };
+  let ends = 0;
+  let whole = 0;
+  for (let end = 0; ; end++) {
+    left = Infinity;
+    const disk = file(new Uint8Array(0));
+    const log = file(new Uint8Array(0));
+    const d = new k.PageDisk(disk, log, N * B);
+    for (let i = 0; i < N; i++) d.write(i, 1, block(1));
+    d.flush();
+    const before = all(d);
+    for (const i of [3, 4, 5, 9, 40, 63]) d.write(i, 1, block(2));
+    const after = all(d);
+    left = end;
+    let done = true;
+    try {
+      d.flush();
+    } catch (e) {
+      if (!(e instanceof Ended)) throw e;
+      done = false;
+    }
+    // And again as what was left is put in its places.
+    for (let more = 0; more < 8; more++) {
+      const d2 = file(disk.bytes.slice());
+      const l2 = file(log.bytes.slice());
+      left = more;
+      try {
+        new k.PageDisk(d2, l2, N * B);
+      } catch (e) {
+        if (!(e instanceof Ended)) throw e;
+      }
+      left = Infinity;
+      const had = all(new k.PageDisk(d2, l2, N * B));
+      if (had !== after && (done || had !== before))
+        fail(`ended after ${end} steps and ${more} more, it has ${had}`);
+    }
+    left = Infinity;
+    const has = all(new k.PageDisk(disk, log, N * B));
+    if (has !== after && (done || has !== before))
+      fail(`ended after ${end} steps, it has ${has}`);
+    if (has === after) whole++;
+    ends++;
+    if (done) break;
+  }
+  console.log(
+    `the disk a browser keeps: ended at ${ends} points, ${whole} of them with what was written, none with a part`,
+  );
+}
+
 let failed = false;
+if ("the disk a browser keeps".includes(WHICH))
+  try {
+    keptDisk();
+  } catch (e) {
+    failed = true;
+    console.log(`the disk a browser keeps: FAILED: ${e.stack ?? e}`);
+  }
 for (const [i, img] of images.entries()) {
   if (!img.what.includes(WHICH)) continue;
-  unix = img.mke2fs !== undefined;
+  unix = img.mke2fs !== undefined || img.ext2 === true;
   old = img.what.includes("old");
   const type = unix ? "ext2" : "vfat";
   const file = path.join(tmp, `img${i}`);
@@ -759,7 +872,7 @@ for (const [i, img] of images.entries()) {
     );
   const bytes_ = new Uint8Array(fs.readFileSync(file));
   device = diskOf(bytes_);
-  if (img.kind) {
+  if (img.kind || img.ext2) {
     const disk = k.addDisk(null, "ram", {
       sectorSize: 512,
       sectors: bytes_.length / 512,
@@ -768,7 +881,16 @@ for (const [i, img] of images.entries()) {
       write: async (lba, n, data) =>
         bytes_.set(data.subarray(0, n * 512), lba * 512),
     });
-    await k.formatFat(disk, { kind: img.kind, label: "OURS" });
+    if (img.ext2) {
+      const uuid = Uint8Array.from({ length: 16 }, (_, i) => i + 1);
+      await k.formatExt2(disk, { uuid, label: "OURS", at: Date.now() });
+      fs.writeFileSync(file, bytes_);
+      const r = spawnSync("e2fsck", ["-fn", file], { encoding: "utf8" });
+      if (r.status !== 0) {
+        failed = true;
+        console.log(`${img.what}: e2fsck of a new one says:\n${r.stdout}`);
+      }
+    } else await k.formatFat(disk, { kind: img.kind, label: "OURS" });
   }
   const M = `/mnt/t${i}`;
   await api.mkdir(M);

@@ -57,8 +57,8 @@ import { useNetwork } from "./smb/smbfs";
 useNetwork(connect);
 
 const MIB = 1 << 20;
-/** What's kept elsewhere is written there so long after it changed (ms). */
-const SYNC_AFTER = 5000;
+/** What's kept elsewhere is written there so long after it changed (ms): soon on the web, where a page is closed without a word. */
+const SYNC_AFTER = __JSOS_ARCH__ === "web" ? 1000 : 5000;
 /** Changes of what's watched are told of together (ms). */
 const WATCH_DELAY = 60;
 

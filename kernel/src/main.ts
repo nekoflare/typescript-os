@@ -27,6 +27,7 @@ import { flushAudioLog, startAudio } from "./aud/mixer";
 import { flushDiskLog } from "./block/disk";
 import { startBlock } from "./block";
 import { partitionsSettled } from "./block/partition";
+import { startKeptDisk } from "./block/kept";
 import { blockSelfTest } from "./block/selftest";
 import { dhcpSettled, startDhcp } from "./net/dhcp";
 import { flushNetLog, startNet } from "./net/stack";
@@ -104,10 +105,20 @@ if (!settleDevices(5000)) print("devices: some drivers are still starting");
 // And the disks' partition tables are read.
 waitFor(partitionsSettled(), 5000);
 // Files, which an agent of their own has, and what they say of the system and of who
-// there is: the root is on what the command line (root=) says, or in memory.
+// there is: the root is on what the command line (root=) says, or (on the web) on the disk
+// the browser keeps, or in memory.
+let kept: string | null = null;
+if (__JSOS_ARCH__ === "web")
+  waitFor(
+    startKeptDisk().then(
+      (root) => (kept = root),
+      (e: unknown) => print(`disk: ${e instanceof Error ? e.message : e}`),
+    ),
+    5000,
+  );
 if (
   !waitFor(
-    startFilesystem(bootOption("root") ?? null).then(() =>
+    startFilesystem(bootOption("root") ?? kept).then(() =>
       Promise.all([startAccounts(), startConfig(), startDeviceNodes()]),
     ),
     20000,

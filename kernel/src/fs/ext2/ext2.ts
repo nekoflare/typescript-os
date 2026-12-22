@@ -705,11 +705,19 @@ export class Ext2Fs extends FileSystem {
       await Promise.all([...this.jobs].map((j) => j.catch(() => {})));
     if (!this.unsynced) return;
     if (!this.marked) this.mark(true);
-    for (const v of [...this.changedInodes])
-      await settle(() =>
-        this.changedInodes.has(v) ? this.save(v) : undefined,
-      );
-    await this.gather();
+    // (What changes meanwhile goes with the rest, so that what's written is as it was at
+    // one time.)
+    do {
+      for (const v of [...this.changedInodes])
+        await settle(() =>
+          this.changedInodes.has(v) ? this.save(v) : undefined,
+        );
+      await this.gather();
+    } while (
+      this.changedInodes.size > 0 ||
+      this.superChanged ||
+      this.changedGroups.size > 0
+    );
     await this.cache.write();
   }
   override async finish(): Promise<void> {

@@ -23,6 +23,7 @@ import {
   timeNow,
   whenGiven,
 } from "./intrinsics";
+import { openDisk } from "./disk";
 import { Agents, BELL } from "./shared";
 import type { Give, Init, ToPage } from "./shared";
 import entries from "virtual:jsos-entries";
@@ -175,7 +176,17 @@ function turns(init: Init, loop: () => void): void {
 
 function start(init: Init): void {
   setup(init);
-  if (init.agent === 0) scope.PageSandbox = PageSandbox;
+  if (init.agent === 0) {
+    scope.PageSandbox = PageSandbox;
+    // The disk is there before the kernel is.
+    openDisk(browserTimeout).then((disk) => {
+      scope.keptDisk = disk;
+      run(init);
+    });
+  } else run(init);
+}
+
+function run(init: Init): void {
   // The browser's own promises (import()'s), not ours.
   import("@/globals")
     .then((globals) => {
