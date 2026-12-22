@@ -1342,7 +1342,7 @@ export class HTMLElement extends Element {
 addHandlers(HTMLElement.prototype);
 
 /** Properties that are attributes: as they are, as addresses, there or not, numbers (with what they are if they aren't there). */
-function reflect(
+export function reflect(
   c: { prototype: object },
   kind: "text" | "address" | "flag" | "number",
   names: string,
@@ -1377,7 +1377,7 @@ reflect(HTMLElement, "number", "tabIndex", -1);
 /** The classes there are, by name, for the global object; and by tag. */
 export const classes: Record<string, unknown> = {};
 const byTag = new Map<string, typeof HTMLElement>();
-function define<T extends typeof HTMLElement>(c: T, tags: string): T {
+export function define<T extends typeof HTMLElement>(c: T, tags: string): T {
   classes[c.name] = c;
   for (const t of tags.split(" ")) byTag.set(t, c);
   return c;
@@ -2025,14 +2025,6 @@ class HTMLSlotElement extends HTMLElement {
 }
 define(HTMLSlotElement, "slot");
 reflect(HTMLSlotElement, "text", "name");
-class HTMLCanvasElement extends HTMLElement {
-  getContext(): null {
-    return null;
-  }
-}
-define(HTMLCanvasElement, "canvas");
-reflect(HTMLCanvasElement, "number", "width", 300);
-reflect(HTMLCanvasElement, "number", "height", 150);
 plain("HTMLUnknownElement", "");
 class SVGElement extends Element {
   get style(): any {

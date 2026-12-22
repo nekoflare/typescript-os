@@ -159,8 +159,8 @@ export const EVENTS = (
 ).split(" ");
 
 /** Gives `proto` its on... properties. */
-export function addHandlers(proto: object): void {
-  for (const type of EVENTS)
+export function addHandlers(proto: object, types = EVENTS): void {
+  for (const type of types)
     Object.defineProperty(proto, `on${type}`, {
       get(this: object) {
         return handlerOf(targetOf(this), type);
@@ -412,6 +412,11 @@ export const HashChangeEvent = eventClass("HashChangeEvent", Event, {
 });
 export const PopStateEvent = eventClass("PopStateEvent", Event, {
   state: null,
+});
+export const CloseEvent = eventClass("CloseEvent", Event, {
+  code: 0,
+  reason: "",
+  wasClean: false,
 });
 export const MessageEvent = eventClass("MessageEvent", Event, {
   data: null,

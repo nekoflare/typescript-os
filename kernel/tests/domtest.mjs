@@ -44,7 +44,48 @@ const SHELL = `{
   };
   URL.createObjectURL = (b) => "blob:" + ++n + ":" + encodeURIComponent(inBlob(b));
   URL.revokeObjectURL = () => {};
-  globalThis.importScripts = (u) => { vm.runInThisContext(decodeURIComponent(u.replace(/^blob:\\d+:/, ""))); };
+  const inside = (u) => decodeURIComponent(u.replace(/^blob:\\d+:/, ""));
+  const run = (code) => vm.runInThisContext(code, { importModuleDynamically: vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER });
+  globalThis.importScripts = (u) => { run(inside(u)); };
+  require("module").registerHooks({
+    resolve: (u, c, next) => u.startsWith("blob:") ? { url: u, format: "module", shortCircuit: true } : next(u, c),
+    load: (u, c, next) => u.startsWith("blob:") ? { format: "module", source: inside(u), shortCircuit: true } : next(u, c),
+  });
+  // A canvas of rectangles, one color at a time.
+  globalThis.OffscreenCanvasRenderingContext2D = class OffscreenCanvasRenderingContext2D {
+    fillStyle = [0, 0, 0, 255];
+    constructor(c) { this.c = c; }
+    putImageData({ data, width, height }, x, y) {
+      for (let r = 0; r < height; r++)
+        this.c.px.set(data.subarray(r * width * 4, (r + 1) * width * 4), ((y + r) * this.c.width + x) * 4);
+    }
+    getImageData(x, y, width, height) {
+      const data = new Uint8ClampedArray(width * height * 4);
+      for (let r = 0; r < height; r++) {
+        const at = ((y + r) * this.c.width + x) * 4;
+        data.set(this.c.px.subarray(at, at + width * 4), r * width * 4);
+      }
+      return { data, width, height };
+    }
+    createImageData(width, height) {
+      return { data: new Uint8ClampedArray(width * height * 4), width, height };
+    }
+    fillRect(x, y, w, h) {
+      const i = this.createImageData(w, h);
+      for (let k = 0; k < w * h; k++) i.data.set(this.fillStyle, k * 4);
+      OffscreenCanvasRenderingContext2D.prototype.putImageData.call(this, i, x, y);
+    }
+  };
+  globalThis.OffscreenCanvas = class OffscreenCanvas {
+    #w; #h;
+    constructor(w, h) { this.#w = w; this.#h = h; this.clear(); }
+    clear() { this.px = new Uint8ClampedArray(this.#w * this.#h * 4); }
+    get width() { return this.#w; }
+    set width(v) { this.#w = v; this.clear(); }
+    get height() { return this.#h; }
+    set height(v) { this.#h = v; this.clear(); }
+    getContext() { return (this.g ??= new OffscreenCanvasRenderingContext2D(this)); }
+  };
   const real = console.error;
   console.error = () => {};
   let hear = null;
@@ -95,6 +136,7 @@ const SHELL = `{
   if (!workerData.port) {
     globalThis.self = globalThis;
     globalThis.name = "";
+    globalThis.onmessage = null;
     globalThis.postMessage = (m, l) => parentPort.postMessage(m, l);
     for (const k of ["addEventListener", "removeEventListener", "dispatchEvent"])
       globalThis[k] = all[k].bind(all);
@@ -105,7 +147,7 @@ const SHELL = `{
       process.on("unhandledRejection", (reason) => f({ reason, preventDefault() {} }));
   };
   const port = workerData.port;
-  vm.runInThisContext(workerData.code);
+  run(workerData.code);
   if (port) hear({ data: port });
 }`;
 class PageSandbox {
@@ -177,7 +219,7 @@ const shims = {
           return new HttpResponse(url, "HTTP/1.1", a.status ?? 200, "OK",
             Object.entries({ "content-type": "text/html", ...a.headers })
               .flatMap(([k, v]) => [v].flat().map((x) => [k, x])),
-            (async function* () { yield body; })(), { close() {}, abort() {} });
+            (async function* () { yield body; })(), { close() {}, abort() {} }, a.upgraded ?? null);
         }
         export async function get(u, o = {}) {
           let at = typeof u === "string" ? parseUrl(u) : u;
@@ -418,7 +460,7 @@ globalThis.PageSandbox = PageSandbox;
   await p.says(
     "scripts run in order, and what they write is parsed",
     "after",
-    "ext,5,undefined,,nested,nomodule,defer interactive,dcl,load",
+    "ext,5,undefined,,nested,defer interactive,module,dcl,load",
   );
   same("document.write's is there", p.text("w"), "written");
   await p.until(() => p.title === "is");
@@ -744,6 +786,157 @@ o.onclick = () => k.click();</script>`,
   p.click("o");
   await p.until(() => p.title === "true,false");
   same("the mouse's clicks are told from scripts'", p.title, "true,false");
+}
+
+// ---------------------------------------------------------------- modules
+
+{
+  const JS = { "content-type": "text/javascript" };
+  const js = (url, body, headers = {}) =>
+    net.sites.set(url, { body, headers: { ...JS, ...headers } });
+  js(
+    "http://a.test/m/main.js",
+    `import { a, up } from "./a.js"; import d, * as all from "../m/b.js"; import "./side.js";
+export * from "./b.js";
+up(); say("main " + [a, d, Object.keys(all).join("+"), import.meta.url, import.meta.resolve("./q.js")].join(" "));
+const c = await import("./late.js"); say("late " + c.default + " " + (c === await import("./late.js")));
+import("./none.js").catch((e) => say("none " + e.name));
+import("bare").catch((e) => say("bare " + e.message.slice(0, 41)));`,
+  );
+  js("http://a.test/m/a.js", `export let a = 1; export const up = () => a++;`);
+  js(
+    "http://a.test/m/b.js",
+    `export { a as b } from "./a.js"; export default "dee";`,
+  );
+  js(
+    "http://a.test/m/side.js",
+    `globalThis.sides = (globalThis.sides ?? 0) + 1;`,
+  );
+  js(
+    "http://a.test/m/late.js",
+    `import "./side.js"; export default "L" + sides;`,
+  );
+  js(
+    "http://a.test/m/r1.js",
+    `import { two } from "./r2.js"; export const one = () => "one"; export default 5; say("ring " + two());`,
+  );
+  js(
+    "http://a.test/m/r2.js",
+    `import five, { one } from "./r1.js"; export const two = () => typeof one + five; setTimeout(() => say("after " + one() + two()));`,
+  );
+  net.sites.set("http://b.test/x.js", { body: "say('no')", headers: JS });
+  js("http://b.test/y.js", `say("lent")`, {
+    "access-control-allow-origin": "*",
+  });
+  net.sites.set("http://a.test/m/html.js", "<p>");
+  const p = await Page.open(
+    HOME,
+    `<ul id=log></ul><script>
+window.say = (s) => { const l = document.createElement("li"); l.textContent = s; document.getElementById("log").append(l); };
+say("first"); import("./m/late.js").then((m) => say("classic " + m.default));</script>
+<script type=module src=m/main.js></script>
+<script type=module>import { a } from "./m/a.js"; say("inline " + a + " " + (this === undefined) + " " + document.readyState);</script>
+<script type=module src=m/r1.js></script>
+<script type=module src=http://b.test/x.js onerror="say('kept out')"></script>
+<script type=module src=http://b.test/y.js></script>
+<script type=module src=m/html.js onerror="say('not js')"></script>
+<script nomodule>say("old")</script><script>say("second"); addEventListener("load", () => say("load"));</script>`,
+  );
+  const lines = () =>
+    p.find("log").childNodes.map((l) => l.childNodes[0]?.value ?? "");
+  await p.until(() => lines().includes("load") && lines().length >= 15, 6000);
+  const l = lines();
+  same("modules run after the page's scripts", l.slice(0, 2), [
+    "first",
+    "second",
+  ]);
+  for (const want of [
+    "main 2 dee b+default http://a.test/m/main.js http://a.test/m/q.js",
+    "late L1 true",
+    "none TypeError",
+    'bare Failed to resolve module specifier "bare"',
+    "classic L1",
+    "inline 2 true interactive",
+    "ring undefinedundefined",
+    "after onefunction5",
+    "kept out",
+    "lent",
+    "not js",
+  ])
+    check(`a module: ${want}`, l.includes(want), JSON.stringify(l));
+  check("nomodule isn't run", !l.includes("old"));
+  same(
+    "pages that aren't kept apart don't share memory",
+    net.asked.filter((r) => r.url.endsWith("/m/a.js")).length,
+    1,
+  );
+  p.close();
+}
+
+{
+  // A page that's kept apart, whose workers share memory and wait.
+  const apart = {
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-embedder-policy": "require-corp",
+  };
+  const js = (url, body) =>
+    net.sites.set(url, {
+      body,
+      headers: { "content-type": "text/javascript" },
+    });
+  js(
+    "https://s.test/w.js",
+    `import { n } from "./n.js";
+onmessage = async (e) => {
+  const x = new XMLHttpRequest(); x.open("GET", "bytes", false); x.responseType = "arraybuffer"; x.send();
+  const y = new XMLHttpRequest(); y.open("GET", "nothing", false); y.send();
+  const m = await import("./n.js");
+  const c = new Int32Array(e.data); Atomics.store(c, 0, n + 1); Atomics.notify(c, 0);
+  postMessage([crossOriginIsolated, x.status, new Uint8Array(x.response).length, y.status, m.n === n, import.meta.url, location.pathname].join());
+};`,
+  );
+  js("https://s.test/n.js", "export const n = 41;");
+  js(
+    "https://s.test/old.js",
+    `importScripts("lib.js"); postMessage(lib + typeof SharedArrayBuffer);`,
+  );
+  js("https://s.test/lib.js", "var lib = 'lib ';");
+  js("https://s.test/bad.js", `import "./n.js"; throw new Error("broken");`);
+  net.sites.set("https://s.test/bytes", {
+    body: "x".repeat(100000),
+    headers: {},
+  });
+  const html = `<p id=p></p><script type=module>
+const say = (s) => p.textContent += s + ";";
+say(crossOriginIsolated + " " + typeof SharedArrayBuffer);
+if (crossOriginIsolated) {
+  const m = new SharedArrayBuffer(4);
+  const w = new Worker(new URL("w.js", import.meta.url), { type: "module" });
+  w.onmessage = (e) => { say(e.data + " " + new Int32Array(m)[0]); };
+  w.postMessage(m);
+}
+new Worker("old.js").onmessage = (e) => say(e.data);
+new Worker("bad.js", { type: "module" }).onerror = (e) => { say("bad"); };
+</script>`;
+  for (const [headers, first, old] of [
+    [apart, "true function", "lib function"],
+    [{}, "false undefined", "lib undefined"],
+  ]) {
+    net.sites.set("https://s.test/", { body: html, headers });
+    const p = await Page.open("https://s.test/");
+    const said = () => p.text("p").split(";");
+    const want = [first, old, "bad"];
+    if (headers === apart)
+      want.push("true,200,100000,404,true,https://s.test/w.js,/w.js 42");
+    await p.until(() => want.every((w) => said().includes(w)), 5000);
+    for (const w of want)
+      check(
+        `workers, ${first}: ${w}`,
+        said().includes(w),
+        JSON.stringify(said()),
+      );
+    p.close();
+  }
 }
 
 // ---------------------------------------------------------------- workers
@@ -1151,6 +1344,165 @@ const now = document.cookie;
   same("in another site's page it's nobody known", f.title, "!");
   f.close();
   ie.jar.clear();
+}
+
+// ---------------------------------------------------------------- canvases
+
+{
+  const p = await Page.open(
+    HOME,
+    `<style>html, body { margin: 0; height: 100%; overflow: hidden }
+     #view { position: fixed; inset: 0; width: 100vw; height: 100vh }</style>
+     <canvas id=view></canvas><p id=o><script>
+     const g = view.getContext("2d", { alpha: false });
+     o.textContent = [g === view.getContext("2d"), g.canvas === view, view.getContext("webgl"),
+       g instanceof CanvasRenderingContext2D, view.width, view.height].join();
+     requestAnimationFrame(() => {
+       view.width = 4; view.height = 2;
+       const i = g.createImageData(2, 1); i.data.set([1, 2, 3, 255, 255, 255, 255, 0]);
+       g.putImageData(i, 1, 1);
+       o.title = view.toDataURL().slice(0, 26);
+       setTimeout(() => { g.fillStyle = [9, 9, 9, 255]; g.fillRect(0, 0, 1, 1); o.textContent = "again"; }, 50);
+     });</script>`,
+  );
+  const parts = [];
+  p.scripts.onCanvas = (el, part) => parts.push(part);
+  await p.says("a canvas's context", "o", "again");
+  const el = p.find("view");
+  await p.until(() => p.scripts.canvas(el)?.pixels[0] === 0xff090909);
+  const s = p.scripts.canvas(el);
+  same(
+    "what's drawn on it is IE's",
+    s && [s.width, s.height, [...s.pixels].map((x) => x.toString(16)).join()],
+    [4, 2, "ff090909,0,0,0,0,ff010203,0,0"],
+  );
+  same(
+    "a PNG of it",
+    p.find("o").attrs.find((a) => a.name === "title")?.value,
+    "data:image/png;base64,iVBO",
+  );
+  const it = p.laid.items.find((i) => i.t === "canvas");
+  same("it fills the window", it && [it.x, it.y, it.w, it.h], [0, 0, 640, 480]);
+  p.close();
+}
+
+// ---------------------------------------------------------------- WebSockets
+
+{
+  const { createHash } = await import("crypto");
+  const log = [];
+  /** A server that says hello, sends back what it's sent, and closes at "bye". */
+  const server = (r) => {
+    const h = Object.fromEntries(
+      r.headers.map(([k, v]) => [k.toLowerCase(), v]),
+    );
+    log.push([h.origin, h.upgrade, h["sec-websocket-protocol"] ?? ""].join());
+    const out = [];
+    let wake = null;
+    const push = (b) => (out.push(b), wake?.());
+    const frame = (op, data, fin = true) => {
+      const n = data.length;
+      const head = n < 126 ? [n] : [126, n >> 8, n & 255];
+      return new Uint8Array([(fin ? 0x80 : 0) | op, ...head, ...data]);
+    };
+    const enc = (s) => new TextEncoder().encode(s);
+    // In pieces, with a ping between, and two frames in one read.
+    push(
+      new Uint8Array([...frame(1, enc("hel"), false), ...frame(9, enc("?"))]),
+    );
+    push(frame(0, enc("lo")));
+    return {
+      status: 101,
+      headers: {
+        upgrade: "websocket",
+        connection: "Upgrade",
+        "sec-websocket-protocol": "b",
+        "sec-websocket-accept": createHash("sha1")
+          .update(
+            h["sec-websocket-key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11",
+          )
+          .digest("base64"),
+      },
+      upgraded: {
+        async read() {
+          while (out.length === 0) await new Promise((f) => (wake = f));
+          return out.shift();
+        },
+        async write(b) {
+          const op = b[0] & 15;
+          const wide = (b[1] & 127) === 126 ? 2 : 0;
+          const mask = b.subarray(2 + wide, 6 + wide);
+          const data = b.slice(6 + wide).map((x, i) => x ^ mask[i & 3]);
+          log.push((b[1] & 0x80 ? "" : "unmasked ") + op + ":" + data.length);
+          if (op === 8) push(null);
+          else if (op !== 10)
+            push(
+              new TextDecoder().decode(data) === "bye"
+                ? frame(8, new Uint8Array([15, 160, ...enc("so long")]))
+                : frame(op, data),
+            );
+        },
+        close() {},
+        abort() {
+          log.push("dropped");
+          push(null);
+        },
+      },
+    };
+  };
+  net.sites.set("http://a.test/ws", server);
+  const uses = `const l = [];
+    const w = new WebSocket("ws://a.test/ws", ["a", "b"]);
+    w.binaryType = "arraybuffer";
+    w.onopen = () => { l.push("open " + w.protocol + w.readyState); w.send(new Uint8Array(300).fill(7)); };
+    w.onmessage = (e) => {
+      if (e.data === "hello") return l.push(e.data);
+      l.push(e.data.byteLength + ":" + new Uint8Array(e.data)[299]); w.send("bye");
+    };
+    w.onclose = (e) => { l.push([e.code, e.reason, e.wasClean, w.bufferedAmount].join()); done(l.join("|")); };`;
+  const said = "open b1|hello|300:7|4000,so long,true,0";
+  net.sites.set("http://a.test/ws.js", {
+    headers: { "content-type": "text/javascript" },
+    body: `const done = postMessage; ${uses}`,
+  });
+  const p = await Page.open(
+    HOME,
+    `<p id=o></p><p id=k></p><p id=n></p><script>{ const done = (t) => (o.textContent = t); ${uses} }
+     new Worker("/ws.js").onmessage = (e) => (k.textContent = e.data);
+     const x = new WebSocket("ws://a.test/none");
+     x.onclose = (e) => { n.textContent = [e.code, e.wasClean, x.readyState, had].join(); };
+     let had = ""; x.onerror = () => (had = "error");</script>`,
+  );
+  await p.says("a page's WebSocket", "o", said);
+  await p.says("a worker's", "k", said);
+  await p.says("one that nobody answers", "n", "1006,false,3,error");
+  same(
+    "the server's told whose it is",
+    log.filter((s) => s.startsWith("http")),
+    ["http://a.test,websocket,a, b", "http://a.test,websocket,a, b"],
+  );
+  check(
+    "a ping's answered",
+    log.filter((s) => s === "10:1").length === 2,
+    log.join(" "),
+  );
+  check("all of it masked", !log.some((s) => s.startsWith("unmasked")));
+  p.close();
+
+  log.length = 0;
+  const q = await Page.open(
+    HOME,
+    `<p id=o></p><script>new WebSocket("ws://a.test/ws", "b").onopen = () => (o.textContent = "open")</script>`,
+  );
+  await q.says("another", "o", "open");
+  q.close();
+  check("a page's end drops its WebSockets", log.includes("dropped"));
+  const s = await Page.open(
+    "https://s.test/",
+    `<p id=o></p><script>new WebSocket("ws://a.test/ws").onclose = (e) => (o.textContent = e.code)</script>`,
+  );
+  await s.says("a page that came by TLS has them by TLS alone", "o", "1006");
+  s.close();
 }
 
 // ---------------------------------------------------------------- strangers

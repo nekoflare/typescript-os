@@ -57,6 +57,8 @@ export type Dropped = {
 /** The fields as they are now (typed in, ticked, the caret's place), and whether the caret shows this moment. */
 export type Live = {
   form: FormState;
+  /** What's on a canvas (null: nothing yet). */
+  canvas?: (el: Element) => Surface | null;
   caretOn: boolean;
   dropped: Dropped | null;
 };
@@ -580,24 +582,35 @@ function spaced(it: Extract<Item, { t: "text" }>, y: number): void {
   }
 }
 
-/** Paints `laid` into `s`, the part `scroll` pixels down the page; the fields as `live` has them. */
+/** Paints `laid` into `s`, the part `scroll` pixels down the page; the fields as `live` has them. With `only`, just that part of `s`. */
 export function paintPage(
   s: Surface,
   laid: Laid,
   scroll: number,
   pictures: Pictures,
   live: Live | null = null,
+  only: Clip | null = null,
 ): void {
   discard();
   const t0 = now();
   target(s, 0, 0);
-  fill(0, 0, s.width, s.height, laid.background);
-  const top = scroll;
-  const bottom = scroll + s.height;
+  const whole: Clip = only ?? { x: 0, y: 0, w: s.width, h: s.height };
+  /** Cuts to `c` (null: to nothing but what's painted), in the surface's coordinates. */
+  const cutTo = (c: Clip | null): void => {
+    if (only === null && c === null) return clip();
+    const x0 = Math.max(whole.x, c?.x ?? -Infinity);
+    const y0 = Math.max(whole.y, c?.y ?? -Infinity);
+    const x1 = Math.min(whole.x + whole.w, c === null ? Infinity : c.x + c.w);
+    const y1 = Math.min(whole.y + whole.h, c === null ? Infinity : c.y + c.h);
+    clip(x0, y0, Math.max(0, x1 - x0), Math.max(0, y1 - y0));
+  };
+  cutTo(null);
+  fill(whole.x, whole.y, whole.w, whole.h, laid.background);
+  const top = scroll + whole.y;
+  const bottom = top + whole.h;
   let drawn = 0;
   // The clip in force (in the surface's coordinates): set only when it changes.
   let cut: Clip | null = null;
-  const whole: Clip = { x: 0, y: 0, w: s.width, h: s.height };
   for (const it of laid.items) {
     if (it.y >= bottom || it.y + it.h <= top) continue;
     const c = it.clip;
@@ -614,8 +627,7 @@ export function paintPage(
         want.w === cut.w &&
         want.h === cut.h);
     if (!same) {
-      if (want === null) clip();
-      else clip(want.x, want.y - scroll, want.w, want.h);
+      cutTo(want === null ? null : { ...want, y: want.y - scroll });
       cut = want;
     }
     const ti = now();
@@ -643,9 +655,13 @@ export function paintPage(
           y + it.h,
           c === undefined ? Infinity : c.y - scroll + c.h,
         );
-        if (x1 > x0 && y1 > y0)
-          bgImage(it, y, pictures, { x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
-        clip();
+        const { x: ox, y: oy } = whole;
+        const bx0 = Math.max(x0, ox);
+        const by0 = Math.max(y0, oy);
+        const w = Math.min(x1, ox + whole.w) - bx0;
+        const h = Math.min(y1, oy + whole.h) - by0;
+        if (w > 0 && h > 0) bgImage(it, y, pictures, { x: bx0, y: by0, w, h });
+        cutTo(null);
         cut = null;
         break;
       }
@@ -684,6 +700,13 @@ export function paintPage(
         else missing(it.x, y, it.w, it.h, it.alt, p === "error");
         break;
       }
+      case "canvas": {
+        const p = live?.canvas?.(it.el) ?? null;
+        if (p === null) break;
+        const same = p.width === it.w && p.height === it.h;
+        image(same ? p : nearest(p, it.w, it.h), it.x, y, it.w, it.h);
+        break;
+      }
       case "missing":
         missing(it.x, y, it.w, it.h, it.alt, it.broken);
         break;
@@ -719,7 +742,7 @@ export function paintPage(
     }
     span(it.t, ti);
   }
-  if (cut !== null) clip(whole.x, whole.y, whole.w, whole.h);
+  if (cut !== null) cutTo(null);
   if (live !== null && live.dropped !== null)
     dropList(live.dropped, live.dropped.y - scroll);
   target();
@@ -730,6 +753,21 @@ export function paintPage(
       `paint ${s.width}x${s.height} at ${Math.round(scroll)}: ${drawn} of ${laid.items.length} items`,
     );
   } else discard();
+}
+
+/** `s` at w x h, each pixel the nearest of the original's. */
+function nearest(s: Surface, w: number, h: number): Surface {
+  const px = new Uint32Array(Math.max(1, w * h));
+  for (let y = 0; y < h; y++) {
+    const sy = Math.min(s.height - 1, Math.floor(((y + 0.5) * s.height) / h));
+    for (let x = 0; x < w; x++)
+      px[y * w + x] =
+        s.pixels[
+          sy * s.width +
+            Math.min(s.width - 1, Math.floor(((x + 0.5) * s.width) / w))
+        ];
+  }
+  return { pixels: px, width: Math.max(1, w), height: Math.max(1, h) };
 }
 
 const scaled = new Map<string, Surface>();
@@ -754,17 +792,7 @@ export function scaleTo(
       span("picture scaled", t0);
       return out;
     }
-    const px = new Uint32Array(Math.max(1, w * h));
-    for (let y = 0; y < h; y++) {
-      const sy = Math.min(s.height - 1, Math.floor(((y + 0.5) * s.height) / h));
-      for (let x = 0; x < w; x++)
-        px[y * w + x] =
-          s.pixels[
-            sy * s.width +
-              Math.min(s.width - 1, Math.floor(((x + 0.5) * s.width) / w))
-          ];
-    }
-    out = { pixels: px, width: Math.max(1, w), height: Math.max(1, h) };
+    out = nearest(s, w, h);
     if (scaled.size > 200) scaled.clear();
     scaled.set(k, out);
     span("picture scaled", t0);

@@ -840,15 +840,54 @@ export function HtmlView({
     [width, height],
   );
   const lastLaid = useRef(laid);
-  useLayoutEffect(() => {
-    const t0 = now();
+  /** Paints the page, or a part of what's shown. */
+  const paint = (only: Rect | null) =>
     paintPage(
       surface,
       laid,
       scroll,
       (src, w, h) => pictures.picture(src, w, h),
-      { form, caretOn: blink, dropped },
+      {
+        form,
+        caretOn: blink,
+        dropped,
+        canvas: (el) => scripts?.canvas(el) ?? null,
+      },
+      only,
     );
+  // What scripts draw on a canvas is painted at once, and that alone.
+  useLayoutEffect(() => {
+    if (scripts === null) return;
+    scripts.onCanvas = (el, part) => {
+      const s = scripts.canvas(el);
+      if (s === null) return;
+      for (const it of laid.items) {
+        if (it.t !== "canvas" || it.el !== el) continue;
+        const kx = it.w / s.width;
+        const ky = it.h / s.height;
+        const x = Math.floor(it.x + part.x * kx);
+        const y = Math.floor(it.y - scroll + part.y * ky);
+        const r = meet(
+          { x: 0, y: 0, w: surface.width, h: surface.height },
+          {
+            x,
+            y,
+            w: Math.ceil(it.x + (part.x + part.w) * kx) - x,
+            h: Math.ceil(it.y - scroll + (part.y + part.h) * ky) - y,
+          },
+        );
+        if (r.w === 0 || r.h === 0) continue;
+        paint(r);
+        if (box.current !== null) redraw(box.current, r.x, r.y, r.w, r.h);
+      }
+    };
+    return () => {
+      scripts.onCanvas = null;
+    };
+  });
+  useLayoutEffect(() => {
+    const t0 = now();
+    paint(null);
     const t1 = now();
     if (box.current !== null) redraw(box.current);
     const t2 = now();

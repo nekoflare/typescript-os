@@ -39,6 +39,18 @@ export type Patch = {
   title: string;
 };
 
+/** What changed on a canvas that's `width` x `height`: its pixels at (x, y), w x h of them, four bytes each (red, green, blue, alpha, as getImageData has them). */
+export type CanvasPart = {
+  id: number;
+  width: number;
+  height: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  pixels: Uint8ClampedArray;
+};
+
 /** A style sheet, for getComputedStyle: its text, address and media, and the ones @imports name. */
 export type SheetSource = {
   text: string;
@@ -69,6 +81,8 @@ export type ToWorld =
       top: number | null;
       name: string;
       userAgent: string;
+      /** Whether it may share memory with its workers: its site keeps it apart from others' pages. */
+      isolated: boolean;
       width: number;
       height: number;
       storage: [string, string][];
@@ -80,6 +94,16 @@ export type ToWorld =
   | { t: "cookies"; text: string; heard: number }
   /** The patch is taken: another may come. */
   | { t: "ack" }
+  /** So are the canvases', which are drawn: more may come. */
+  | { t: "drawn" }
+  /** What came of a WebSocket. */
+  | ({ t: "ws"; id: number } & (
+      | { event: "open"; protocol: string }
+      | { event: "message"; data: string | Uint8Array }
+      /** So much of what it was given to send has gone. */
+      | { event: "sent"; bytes: number }
+      | { event: "close"; code: number; reason: string; clean: boolean }
+    ))
   | { t: "ping"; n: number }
   | ({
       t: "mouse";
@@ -148,6 +172,17 @@ export type ToBrowser =
   /** The world is there, and waits for "start". */
   | { t: "ready" }
   | { t: "patch"; patch: Patch }
+  | { t: "canvas"; parts: CanvasPart[] }
+  /** A WebSocket's made, says something, and is closed (`now`: dropped). */
+  | { t: "ws"; id: number; url: string; protocols: string[] }
+  | { t: "wsSend"; id: number; data: string | Uint8Array }
+  | {
+      t: "wsClose";
+      id: number;
+      code: number | null;
+      reason: string;
+      now: boolean;
+    }
   | { t: "pong"; n: number }
   /** A key's events are over: whether what it does is prevented. */
   | { t: "key"; seq: number; prevented: boolean }

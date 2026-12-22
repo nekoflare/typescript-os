@@ -201,6 +201,8 @@ async function sandbox(id: number, port: MessagePort): Promise<void> {
   const frame = document.createElement("iframe");
   sandboxes.set(id, frame);
   frame.setAttribute("sandbox", "allow-scripts");
+  // (Shared memory, for workers that wait and pages that may have it.)
+  frame.setAttribute("allow", "cross-origin-isolated");
   frame.style.display = "none";
   frame.srcdoc = FRAME;
   const there = new Promise((done) => (frame.onload = done));

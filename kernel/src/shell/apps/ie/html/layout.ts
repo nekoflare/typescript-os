@@ -31,6 +31,8 @@ import {
   parseLength,
   rootCss,
   setRem,
+  setView,
+  usedView,
   textOf,
 } from "./style";
 import type {
@@ -116,6 +118,15 @@ export type Item =
         h: number;
         src: string;
         alt: string;
+      }
+    /** A canvas: what the page's scripts drew on it. */
+    | {
+        t: "canvas";
+        x: number;
+        y: number;
+        w: number;
+        h: number;
+        el: Element;
       }
     /** A picture that isn't there (yet): IE's frame with its alt text. */
     | {
@@ -1157,6 +1168,7 @@ const NO_PSEUDO = new Set([
   "wbr",
   "img",
   "iframe",
+  "canvas",
   "input",
   "select",
   "textarea",
@@ -1232,14 +1244,24 @@ function imageAtom(
   width: number,
   ctx: Ctx,
 ): Atom | null {
-  const raw = attr(el, "src");
+  const canvas = el.tagName === "canvas";
+  const raw = canvas ? null : attr(el, "src");
   const src = raw === null ? null : ctx.resolve(raw.trim());
   if (src !== null) ctx.images.add(src);
-  const size = src === null ? "error" : ctx.imageSize(src);
+  // (A canvas's attributes are how many pixels it has, which CSS gives a size.)
+  const size = canvas
+    ? {
+        w: lengthAttr(el, "width", 0) ?? 300,
+        h: lengthAttr(el, "height", 0) ?? 150,
+      }
+    : src === null
+      ? "error"
+      : ctx.imageSize(src);
   const cssW = lenPx(css.width, width);
   const cssH = css.height !== null && !css.height.pct ? css.height.v : null;
-  let w = cssW !== null ? Math.round(cssW) : lengthAttr(el, "width", width);
-  let h = cssH !== null ? Math.round(cssH) : lengthAttr(el, "height", width);
+  const said = (name: string) => (canvas ? null : lengthAttr(el, name, width));
+  let w = cssW !== null ? Math.round(cssW) : said("width");
+  let h = cssH !== null ? Math.round(cssH) : said("height");
   const alt = attr(el, "alt") ?? "";
   if ((w === null || h === null) && src !== null) ctx.sizedBy.add(src);
   if (size !== null && size !== "error") {
@@ -1296,7 +1318,8 @@ function imageAtom(
           raised: false,
           color: css.color,
         });
-      if (src !== null)
+      if (canvas) out.push({ t: "canvas", x: ix, y: iy, w: iw, h: ih, el });
+      else if (src !== null)
         out.push({ t: "image", x: ix, y: iy, w: iw, h: ih, src, alt });
       else
         out.push({
@@ -1375,7 +1398,7 @@ function frameAtom(el: Element, css: Css, width: number, ctx: Ctx): Atom {
 
 /** What stands for an element that isn't its content: a picture, a frame, a control. */
 const replacedAtom = (el: Element, css: Css, avail: number, ctx: Ctx): Atom =>
-  (el.tagName === "img"
+  (el.tagName === "img" || el.tagName === "canvas"
     ? imageAtom(el, css, avail, ctx)
     : el.tagName === "iframe"
       ? frameAtom(el, css, avail, ctx)
@@ -2155,6 +2178,7 @@ function layoutBlock(
 const REPLACED = new Set([
   "img",
   "iframe",
+  "canvas",
   "input",
   "select",
   "textarea",
@@ -3915,6 +3939,7 @@ export function layoutPage(
   let height = 0;
   let used = 0;
   let byHeight = false;
+  setView(width / zoom, viewHeight / zoom);
   if (html !== undefined) {
     const root = rootCss(colors);
     // <html>'s own rem is the initial size; everything else's is <html>'s.
@@ -3976,6 +4001,7 @@ export function layoutPage(
       items = [...under, ...items];
     }
   }
+  byHeight ||= usedView();
   const fields = items.filter(
     (it): it is FieldBox => it.t === "control" || it.t === "field",
   );

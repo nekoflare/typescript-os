@@ -222,6 +222,8 @@ export class HttpResponse {
     readonly headers: Header[],
     readonly body: AsyncIterable<Uint8Array>,
     private readonly sock: Stream,
+    /** What the connection is now, if it switched protocols (101). */
+    readonly upgraded: Stream | null = null,
   ) {}
 
   /** A header's value (several are joined with ", "); null if there is none. */
@@ -406,6 +408,14 @@ export async function request(opts: RequestOptions): Promise<HttpResponse> {
       respHeaders,
       closing(reader, sock),
       sock,
+      code !== 101
+        ? null
+        : {
+            read: () => r.some(64 * 1024),
+            write: (b) => sock.write(b),
+            close: () => sock.close(),
+            abort: (why) => sock.abort(why),
+          },
     );
   }
 }

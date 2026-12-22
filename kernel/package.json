@@ -17,6 +17,7 @@
     "@stacksjs/ts-webp": "^0.1.7",
     "acpi.js": "file:../packages/acpi.js",
     "color-string": "^2.1.4",
+    "es-module-lexer": "^3.0.6",
     "fast-png": "^8.0.0",
     "ipaddr.js": "^2.5.0",
     "jpeg-js": "^0.4.4",

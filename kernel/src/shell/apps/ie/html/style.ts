@@ -368,7 +368,6 @@ const NONE = new Set([
   "track",
   "svg",
   "math",
-  "canvas",
   "noembed",
   "noframes",
 ]);
@@ -492,6 +491,15 @@ function colorOf(s: string): number | null {
 
 /** What 1rem is: the root's font size (./layout sets it once <html>'s is known). */
 let remPx = 16;
+/** The window's size, for vw and the like, in the page's own pixels; and whether something asked how high it is. */
+const view = { w: 0, h: 0 };
+let byWindow = false;
+export function setView(w: number, h: number): void {
+  view.w = w;
+  view.h = h;
+  byWindow = false;
+}
+export const usedView = (): boolean => byWindow;
 export function setRem(px: number): void {
   remPx = px;
 }
@@ -504,11 +512,17 @@ export function parseLength(s: string, em: number, pct: number): number | null {
   let l = lengths.get(s);
   if (l === undefined) {
     const m =
-      /^\s*(-?[0-9]*\.?[0-9]+)\s*(px|pt|pc|em|rem|ex|%|in|cm|mm)?\s*$/i.exec(s);
+      /^\s*(-?[0-9]*\.?[0-9]+)\s*(px|pt|pc|em|rem|ex|%|in|cm|mm|[sld]?v(?:w|h|min|max))?\s*$/i.exec(
+        s,
+      );
     l =
       m === null
         ? null
-        : { n: Number(m[1]), unit: (m[2] ?? "px").toLowerCase() };
+        : {
+            n: Number(m[1]),
+            // (Small, large or dynamic: the window has one size.)
+            unit: (m[2] ?? "px").toLowerCase().replace(/^[sld]v/, "v"),
+          };
     if (lengths.size > 4000) lengths.clear();
     lengths.set(s, l);
   }
@@ -529,6 +543,19 @@ export function parseLength(s: string, em: number, pct: number): number | null {
       return (n * em) / 2;
     case "%":
       return (n * pct) / 100;
+    case "vw":
+    case "vh":
+    case "vmin":
+    case "vmax":
+      byWindow ||= l.unit !== "vw";
+      return (
+        (n / 100) *
+        (l.unit === "vw"
+          ? view.w
+          : l.unit === "vh"
+            ? view.h
+            : Math[l.unit === "vmin" ? "min" : "max"](view.w, view.h))
+      );
     case "in":
       return n * 96;
     case "cm":
@@ -1934,6 +1961,7 @@ export function computeCss(
   else if (
     tag === "img" ||
     tag === "iframe" ||
+    tag === "canvas" ||
     tag === "input" ||
     tag === "button" ||
     tag === "select" ||

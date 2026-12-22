@@ -394,9 +394,14 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
   - [ ] Laying out a large page with a large sheet (Wikipedia: 1,400 rules, 300 ms in Node with fake font metrics) may be slow compiled; not yet timed in the guest.
   - [ ] No JavaScript natively (it needs an interpreter), where `<noscript>` is shown. No `<frameset>`.
   - [ ] Pages' scripts, on the web (`ie/dom/`):
-    - [ ] No modules (nor module workers), `<canvas>` (`getContext` gives null), WebSocket, WebRTC, custom elements, `:scope`, `:has`, unload events, CSS animations' and transitions' events, or style sheets as objects (`document.styleSheets` is empty)
-    - [ ] Nothing blocks: `alert` holds the page's tasks until it's closed but its script goes on, `confirm` is false, `prompt` null, and a synchronous XMLHttpRequest throws. Handlers of workers and message ports, which are the engine's, run while an alert is open
-    - [ ] Workers: `importScripts` only of `blob:` and `data:` addresses, no workers of their own, no `blob:` addresses fetched. Messages sent one whose script is still being fetched reach it as events that aren't trusted
+    - [ ] No WebRTC, custom elements, `:scope`, `:has`, unload events, CSS animations' and transitions' events, or style sheets as objects (`document.styleSheets` is empty)
+    - [ ] Nothing blocks: `alert` holds the page's tasks until it's closed but its script goes on, `confirm` is false, `prompt` null, and a synchronous XMLHttpRequest throws, but in a worker of a page that's cross-origin isolated. Handlers of workers and message ports, which are the engine's, run while an alert is open
+    - [ ] Modules: no import maps or import attributes; one that's in a ring of imports gets stand-ins for the others' functions and values until the ring has run
+    - [ ] `<canvas>`: 2D only (no WebGL), and pictures of the page can't be drawn on one (`drawImage` and `createPattern` take canvases and bitmaps)
+    - [ ] The mouse wheel, the right button and a drag that leaves the window aren't the page's: no `wheel` or `contextmenu` events, and `setPointerCapture` does nothing
+    - [ ] Shared memory is for a window's own page: a frame's is never cross-origin isolated
+    - [ ] No HTTP cache: a page's scripts and modules are fetched each time
+    - [ ] Workers: `importScripts` of a network address only where the page is cross-origin isolated, no workers of their own, no `blob:` addresses fetched. Messages sent one whose script is still being fetched reach it as events that aren't trusted
     - [ ] An empty frame's window shares JavaScript's built-ins with its page (a worker has one set), its `eval` runs code as the page's, scripts put in it aren't run, and what's in it isn't drawn. `contentDocument` is null for frames with pages of their own site, too; no `blob:` or `data:` frames; no message ports between windows
     - [ ] What `document.write` adds is found by scripts only after the one that wrote it; frames are always painted over the page; selecting text in the window isn't told to scripts
   - [ ] Forms: no text selection, clipboard or undo in fields, text areas don't wrap or scroll by their bar, multi-line lists (`size`, `multiple`) are shown but can't be changed, `<label>` clicks do nothing, file fields are dead, no focus rectangle on buttons and boxes, forms sent as UTF-8 whatever the page's charset. No selection or Copy on the page; View > Source does nothing.

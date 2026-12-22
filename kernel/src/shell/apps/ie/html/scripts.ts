@@ -6,11 +6,13 @@
 // says is checked here, as whatever a page's scripts did to it, it's theirs.
 import { clearInterval, setInterval, setTimeout } from "@/globals";
 import { formatUrl, parseUrl, request, resolveUrl } from "@/net/http";
+import { WebSocketClient } from "@/net/websocket";
 import { askOnce, originOf } from "./ask";
 import { jar, withinOf } from "./jar";
 import type { Asker } from "./jar";
 import type { Header, HttpResponse, Url } from "@/net/http";
-import type { KeyEvent, PointerEvent } from "@/react-fb";
+import type { Surface } from "@/fb";
+import type { KeyEvent, PointerEvent, Rect } from "@/react-fb";
 import type { Modifiers, ToWorld } from "@/shell/apps/ie/dom/protocol";
 import { formStateOf } from "./form";
 import { boxesOf } from "./layout";
@@ -87,6 +89,13 @@ const MAX_BODY = 4 << 20;
 const STORAGE_MAX = 1 << 20;
 /** How long after a click a script can open a window (ms). */
 const CLICK = 1000;
+
+/** How many pixels a page's canvases can have, in all (4 bytes each). */
+const CANVAS_MAX = 1 << 24;
+
+/** WebSockets a page has at once, and what waits to be sent on one (bytes). */
+const SOCKETS_MAX = 100;
+const UNSENT_MAX = 16 << 20;
 
 /** What sites' scripts have stored, by origin (and the site they were in, as cookies: ./jar), while whoever's logged on is. */
 const stores = new Map<string, Map<string, string>>();
@@ -169,6 +178,15 @@ export class PageScripts {
   private view: { width: number; height: number };
   private scroll = 0;
   private sheetsRun = 0;
+  /** Its WebSockets, by their numbers: there once they're open. */
+  private readonly sockets = new Map<
+    number,
+    { ws: WebSocketClient | null; unsent: number; dl: Download }
+  >();
+  /** What's on the page's canvases, by their numbers. */
+  private readonly canvases = new Map<number, Surface>();
+  /** Told what changed on them (null: nobody draws them now). */
+  onCanvas: ((el: Element, part: Rect) => void) | null = null;
 
   constructor(
     private readonly doc: HtmlDoc,
@@ -212,6 +230,11 @@ export class PageScripts {
     for (const d of this.running.values()) d.stop();
     this.running.clear();
     this.asked.length = 0;
+    for (const s of this.sockets.values()) {
+      s.ws?.abort();
+      s.dl.stop();
+    }
+    this.sockets.clear();
     // Keys that wait do what they do.
     for (const f of this.keysAsked.values()) f();
     this.keysAsked.clear();
@@ -251,6 +274,8 @@ export class PageScripts {
         return;
       case "patch":
         return this.patch(m.patch);
+      case "canvas":
+        return this.drew(m.parts);
       case "key": {
         const f = this.keysAsked.get(m.seq as number);
         this.keysAsked.delete(m.seq as number);
@@ -262,6 +287,37 @@ export class PageScripts {
         return;
       case "fetch":
         return this.ask(m);
+      case "ws":
+        return this.socket(m);
+      case "wsSend": {
+        const s = this.sockets.get(m.id as number);
+        const { data } = m;
+        if (typeof data !== "string" && !(data instanceof Uint8Array)) return;
+        if (s === undefined || s.ws === null) return;
+        const bytes =
+          typeof data === "string"
+            ? new TextEncoder().encode(data).length
+            : data.length;
+        s.unsent += bytes;
+        if (s.unsent > UNSENT_MAX) return s.ws.abort();
+        s.ws.send(data).then(
+          () => {
+            s.unsent -= bytes;
+            this.post({ t: "ws", id: m.id as number, event: "sent", bytes });
+          },
+          () => {},
+        );
+        return;
+      }
+      case "wsClose": {
+        const s = this.sockets.get(m.id as number);
+        if (s === undefined) return;
+        // (Not open yet: given up.)
+        if (s.ws === null) return s.dl.stop();
+        if (m.now === true) return s.ws.abort();
+        const code = Number.isInteger(m.code) ? (m.code as number) : null;
+        return s.ws.close(code, String(m.reason).slice(0, 123));
+      }
       case "abort": {
         const id = m.id as number;
         const at = this.asked.findIndex((a) => a.id === id);
@@ -419,6 +475,7 @@ export class PageScripts {
       top: !this.place.framed ? null : this.top === this ? 0 : this.top.win,
       name: this.place.el === null ? "" : (attr(this.place.el, "name") ?? ""),
       userAgent: USER_AGENT,
+      isolated: this.doc.isolated === true,
       ...this.view,
       cookies: (this.cookies = this.seen()),
       cookiesAt: this.at === null ? null : { at: this.at, who: this.who },
@@ -450,6 +507,67 @@ export class PageScripts {
       }, 500);
     }
     this.host.changed();
+  }
+
+  /** What's on canvas `el` (null: nothing yet). */
+  canvas(el: Element): Surface | null {
+    return this.canvases.get(worldId(el) ?? 0) ?? null;
+  }
+  /** Something was drawn on canvases. */
+  private drew(parts: unknown): void {
+    for (const p of Array.isArray(parts) ? parts.slice(0, 1000) : []) {
+      const el = this.mirror.element(p?.id);
+      if (el !== null && el.tagName === "canvas") this.part(el, p);
+    }
+    this.post({ t: "drawn" });
+  }
+  private part(el: Element, p: Record<string, unknown>): void {
+    const { id, width, height, x, y, w, h } = p as Record<string, number>;
+    if (
+      ![width, height, x, y, w, h].every((n) => Number.isInteger(n) && n >= 0)
+    )
+      return;
+    const from = p.pixels;
+    if (
+      x + w > width ||
+      y + h > height ||
+      !(from instanceof Uint8ClampedArray) ||
+      from.length !== w * h * 4
+    )
+      return;
+    let s = this.canvases.get(id);
+    if (s === undefined || s.width !== width || s.height !== height) {
+      this.canvases.delete(id);
+      let used = width * height;
+      for (const [k, c] of this.canvases)
+        if (this.mirror.element(k) === null) this.canvases.delete(k);
+        else used += c.width * c.height;
+      if (used > CANVAS_MAX) return;
+      s = { pixels: new Uint32Array(width * height), width, height };
+      this.canvases.set(id, s);
+    }
+    // Red, green, blue and alpha to premultiplied 0xAARRGGBB.
+    const src = new Uint32Array(from.buffer, from.byteOffset, w * h);
+    const to = s.pixels;
+    for (let r = 0; r < h; r++) {
+      let i = r * w;
+      for (let at = (y + r) * width + x, end = at + w; at < end; at++, i++) {
+        const c = src[i];
+        const a = c >>> 24;
+        const red = c & 255;
+        const green = (c >> 8) & 255;
+        const blue = (c >> 16) & 255;
+        to[at] =
+          a === 255
+            ? (0xff000000 | (red << 16) | (green << 8) | blue) >>> 0
+            : ((a << 24) |
+                (Math.round((red * a) / 255) << 16) |
+                (Math.round((green * a) / 255) << 8) |
+                Math.round((blue * a) / 255)) >>>
+              0;
+      }
+    }
+    this.onCanvas?.(el, { x, y, w, h });
   }
 
   private ack(): void {
@@ -572,6 +690,67 @@ export class PageScripts {
             : "same-origin",
     });
     this.pump();
+  }
+
+  /** A WebSocket: to any site, which is told whose page it is (Origin), with that site's cookies; from a page that came by TLS, by TLS alone. */
+  private socket(m: Record<string, unknown>): void {
+    const id = m.id;
+    if (typeof id !== "number" || this.sockets.has(id)) return;
+    const closed = (code: number, reason: string, clean: boolean): void => {
+      this.sockets.delete(id);
+      this.post({ t: "ws", id, event: "close", code, reason, clean });
+    };
+    const said = /^ws(s?):(\/\/.*)$/is.exec(String(m.url));
+    const at = said === null ? null : this.address(`http${said[1]}:${said[2]}`);
+    const protocols = (Array.isArray(m.protocols) ? m.protocols : [])
+      .slice(0, 100)
+      .map(String);
+    if (at === null || this.sockets.size >= SOCKETS_MAX)
+      return closed(1006, "", false);
+    const url = parseUrl(at);
+    const secure = this.origin.startsWith("https:");
+    if (
+      (secure && url.scheme !== "https") ||
+      protocols.some((p) => !TOKEN.test(p))
+    )
+      return closed(1006, "", false);
+    const dl = new Download();
+    const s = { ws: null as WebSocketClient | null, unsent: 0, dl };
+    this.sockets.set(id, s);
+    WebSocketClient.connect(
+      (headers) =>
+        askOnce(
+          {
+            url,
+            insecure: true,
+            timeout: 20000,
+            onSocket: (x) => dl.watch(x),
+            headers: [
+              ["User-Agent", USER_AGENT],
+              ["Accept", ""],
+              ["Origin", this.origin],
+              ...headers,
+            ],
+          },
+          this.who,
+        ),
+      protocols,
+      {
+        message: (data) => this.post({ t: "ws", id, event: "message", data }),
+        closed,
+      },
+      setTimeout,
+    ).then(
+      (ws) => {
+        if (this.over || dl.stopped) return ws.abort();
+        s.ws = ws;
+        this.post({ t: "ws", id, event: "open", protocol: ws.protocol });
+      },
+      (e: unknown) => {
+        note(`WebSocket to ${url.host}: ${e instanceof Error ? e.message : e}`);
+        closed(1006, "", false);
+      },
+    );
   }
 
   private refuse(id: number, error: string): void {
@@ -711,7 +890,14 @@ export class PageScripts {
       const ok = a.script
         ? /javascript|ecmascript|jscript/i.test(type) || allows(res)
         : allows(res);
-      if (!ok) {
+      // (What's kept apart from other sites has only what they let it have.)
+      const lent =
+        this.doc.isolated !== true ||
+        allows(res) ||
+        /^cross-origin$/i.test(
+          res.header("cross-origin-resource-policy")?.trim() ?? "",
+        );
+      if (!ok || !lent) {
         res.close();
         throw new Error("the site doesn't allow it");
       }

@@ -19,6 +19,14 @@ import { mediaMatches, supportsMatches } from "../html/css";
 import { fieldType, isSubmit } from "../html/form";
 import { setLiveChecked } from "../html/css";
 import { textOf } from "../html/style";
+import { PerformanceObserver, timingFor } from "./timing";
+import { WebSocket, setSockets, socketHeard } from "./websocket";
+import {
+  CanvasRenderingContext2D,
+  canvasHost,
+  canvasSized,
+  takeCanvases,
+} from "./canvas";
 import { cookieHost, cookiesAre } from "./cookies";
 import { computedOf, setSheets } from "./cssom";
 import * as events from "./events";
@@ -55,6 +63,14 @@ import {
   forWhom,
   messageTo,
 } from "./frames";
+import {
+  importNow,
+  moduleAt,
+  moduleHost,
+  moduleOf,
+  takeImports,
+  withImports,
+} from "./modules";
 import { dress, interfaceNamed, interfaces, theOne } from "./idl";
 import { observing, placed } from "./observers";
 import { Range, selection } from "./range";
@@ -112,7 +128,7 @@ const soon = (() => {
   };
 })();
 
-let post: (m: ToBrowser) => void = () => {};
+let post: (m: ToBrowser, transfer?: Transferable[]) => void = () => {};
 let url = new native.URL("about:blank");
 let base = "about:blank";
 let origin = "null";
@@ -181,6 +197,8 @@ const fire = (t: object, type: string, bubbles = false): boolean =>
 let shown = false;
 let acked = true;
 let more = false;
+/** IE has drawn the canvases it was told of. */
+let drawn = true;
 let flushing = false;
 let last = 0;
 
@@ -196,21 +214,38 @@ function flush(): void {
     return;
   }
   const patch = tree.takePatch(document.title);
-  if (patch === null) return;
-  acked = false;
+  if (patch !== null) {
+    acked = false;
+    last = native.now();
+    post({ t: "patch", patch });
+  }
+  if (!drawn) return;
+  const parts = takeCanvases();
+  if (parts.length === 0) return;
+  drawn = false;
   last = native.now();
-  post({ t: "patch", patch });
+  post(
+    { t: "canvas", parts },
+    parts.map((p) => p.pixels.buffer),
+  );
 }
 tree.hears.dirty = dirty;
+canvasHost.dirty = dirty;
+canvasHost.connected = (n) => tree.connected(n);
 
 // ---- Scripts ----
 
 const SCRIPT =
   /^((text|application)\/(x-)?(javascript|ecmascript|jscript|livescript)[\d.]*)?$/i;
 
-/** Whether `n` is a script to be run (modules aren't yet). */
+const isModule = (n: Raw): boolean =>
+  /^\s*module\s*$/i.test(getAttr(n, "type") ?? "");
+/** Whether `n` is a script to be run. */
 function isScript(n: Raw): boolean {
   if (n.tagName !== "script" || n.ran === true) return false;
+  if (isModule(n)) return true;
+  // (That's for browsers without modules.)
+  if (getAttr(n, "nomodule") !== null) return false;
   const language = getAttr(n, "language");
   const type =
     getAttr(n, "type") ??
@@ -223,9 +258,15 @@ function run(code: string, from: string, n: Raw | null): void {
   const was = state.script;
   state.script = n;
   const at = native.makeURL(
-    new native.Blob([code, `\n//# sourceURL=${from.replace(/\s/g, "%20")}`], {
-      type: "text/javascript;charset=utf-8",
-    }),
+    new native.Blob(
+      [
+        withImports(code, from),
+        `\n//# sourceURL=${from.replace(/\s/g, "%20")}`,
+      ],
+      {
+        type: "text/javascript;charset=utf-8",
+      },
+    ),
   );
   try {
     native.importScripts(at);
@@ -273,8 +314,46 @@ function get(src: string): Promise<string | null> {
   );
 }
 
+/** How long a module that awaits at its top level holds up those after it (ms). */
+const MODULE_WAIT = 2000;
+
+/** Gets module `n` and all it imports, and runs it, then does `then`. */
+function runModule(n: Raw, then: () => void): void {
+  const src = getAttr(n, "src");
+  const at = src === null ? null : resolve(src);
+  const over = (type: "load" | "error" | null): void =>
+    task(() => {
+      if (type !== null) fire(wrap(n) as object, type);
+      then();
+    });
+  if (src !== null && at === null) return soon(() => over("error"));
+  (at === null
+    ? moduleOf(textOf(parsed(n)), document.baseURI)
+    : moduleAt(at)
+  ).then(
+    (blob) => {
+      let waits = true;
+      const on = (): void => {
+        if (!waits) return;
+        waits = false;
+        over(src === null ? null : "load");
+      };
+      later(on, MODULE_WAIT);
+      importNow(blob).then(on, (e) => {
+        task(() => failed(e));
+        on();
+      });
+    },
+    (e) => {
+      task(() => failed(e));
+      over("error");
+    },
+  );
+}
+
 /** Gets script `n` and runs it, then does `then`. */
 function fetchAndRun(n: Raw, then: () => void): void {
+  if (isModule(n)) return runModule(n, then);
   const src = resolve(getAttr(n, "src") ?? "");
   const ran = (code: string | null): void =>
     task(() => {
@@ -291,7 +370,7 @@ function scriptCame(n: Raw): void {
   const inline = getAttr(n, "src") === null;
   if (inline && textOf(parsed(n)).trim() === "") return;
   n.ran = true;
-  if (inline) {
+  if (inline && !isModule(n)) {
     run(textOf(parsed(n)), url.href, n);
     return;
   }
@@ -319,7 +398,9 @@ let finished = false;
 function onScript(n: Raw): void {
   if (!isScript(n) || parser === null) return;
   n.ran = true;
-  const external = getAttr(n, "src") !== null;
+  // (A module is as if it had both an address and defer.)
+  const module = isModule(n);
+  const external = module || getAttr(n, "src") !== null;
   if (external && getAttr(n, "async") !== null) {
     coming++;
     return fetchAndRun(n, () => {
@@ -327,7 +408,7 @@ function onScript(n: Raw): void {
       loaded();
     });
   }
-  if (external && getAttr(n, "defer") !== null) {
+  if (module || (external && getAttr(n, "defer") !== null)) {
     deferred.push(n);
     return;
   }
@@ -373,7 +454,10 @@ function parse(html: string): void {
   for (const m of html.matchAll(src)) {
     const u = resolve((m[1] ?? m[2] ?? m[3]).replace(/&amp;/g, "&"));
     if (u === null || early.has(u) || early.size >= 32) continue;
-    if (/\btype\s*=\s*["']?module/i.test(m[0])) continue;
+    if (/\btype\s*=\s*["']?module/i.test(m[0])) {
+      moduleAt(u).catch(() => {});
+      continue;
+    }
     early.set(u, get(u));
   }
   parser.tokenizer.write(html, true);
@@ -478,6 +562,8 @@ tree.hears.entered = (n) => {
 };
 tree.hears.attribute = (n, name) => {
   attributeSet(n, name);
+  if (n.tagName === "canvas" && (name === "width" || name === "height"))
+    canvasSized(n);
   // (The parser's pictures are asked for when it's done.)
   if (name !== "src") return;
   if (n.tagName === "img") picture(n);
@@ -990,6 +1076,9 @@ function heard(m: ToWorld): void {
         flush();
       }
       return;
+    case "drawn":
+      drawn = true;
+      return dirty();
     case "ping":
       return post({ t: "pong", n: m.n });
     case "closed":
@@ -1070,6 +1159,8 @@ function act(m: ToWorld): void {
       return;
     case "fetched":
       return fetched(m);
+    case "ws":
+      return socketHeard(m);
     case "message":
       return message(m);
     case "frame": {
@@ -1157,7 +1248,7 @@ let nextFrame = 1;
 let lateFrames = 0;
 function frame(): void {
   // Not faster than IE draws.
-  if (!acked && ++lateFrames < 12) {
+  if (!(acked && drawn) && ++lateFrames < 12) {
     later(frame, 16);
     return;
   }
@@ -1169,7 +1260,7 @@ function frame(): void {
 }
 
 function makeWindow(m: Extract<ToWorld, { t: "start" }>): void {
-  without(GONE);
+  without(m.isolated ? GONE : [...GONE, "SharedArrayBuffer"]);
   keepBlobs();
   for (const [k, v] of Object.entries({
     window: scope,
@@ -1215,7 +1306,11 @@ function makeWindow(m: Extract<ToWorld, { t: "start" }>): void {
     HashChangeEvent: events.HashChangeEvent,
     PopStateEvent: events.PopStateEvent,
     MessageEvent: events.MessageEvent,
+    CloseEvent: events.CloseEvent,
+    WebSocket,
     MutationObserver: dom.MutationObserver,
+    CanvasRenderingContext2D,
+    PerformanceObserver,
     Image: newImage,
     Option: newOption,
     fetch,
@@ -1356,7 +1451,7 @@ function makeWindow(m: Extract<ToWorld, { t: "start" }>): void {
   );
   const area = { width: 1024, height: 768 };
   put("isSecureContext", url.protocol === "https:");
-  put("crossOriginIsolated", false);
+  put("crossOriginIsolated", m.isolated);
   put(
     "screen",
     theOne("Screen", {
@@ -1436,9 +1531,30 @@ function start(m: Extract<ToWorld, { t: "start" }>): void {
     url: () => url.href,
     origin: () => origin,
     userAgent: () => m.userAgent,
+    isolated: () => m.isolated,
     base: () => document.baseURI,
     script: get,
   });
+  moduleHost.get = (at) =>
+    new Promise((done, no) =>
+      ask({ url: at, by: "script" }, (r) => {
+        const type =
+          r.headers.find(([k]) => k.toLowerCase() === "content-type")?.[1] ??
+          "";
+        if (r.error !== null || r.status < 200 || r.status > 299)
+          no(
+            new TypeError(`Failed to fetch dynamically imported module: ${at}`),
+          );
+        else if (!SCRIPT.test(type.split(";")[0].trim()) || type === "")
+          no(
+            new TypeError(
+              `Failed to load module script: ${at} is of type "${type}", not JavaScript's.`,
+            ),
+          );
+        else done({ url: r.url || at, text: new TextDecoder().decode(r.body) });
+      }),
+    );
+  takeImports(moduleAt);
   makeWindow(m);
   parse(m.html);
 }
@@ -1446,8 +1562,10 @@ function start(m: Extract<ToWorld, { t: "start" }>): void {
 /** Takes the line to IE, and says it's there. */
 export function begin(port: Port): void {
   const send = port.postMessage.bind(port);
-  post = (m) => send(m);
+  post = (m, transfer) => send(m, transfer);
   setNet(post, () => document.baseURI);
+  timingFor(() => url.origin);
+  setSockets(post, () => document.baseURI);
   native.listen?.("unhandledrejection", (e) => {
     e.preventDefault();
     task(() => failed(e.reason));

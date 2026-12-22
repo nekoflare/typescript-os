@@ -60,6 +60,8 @@ export type HtmlDoc = {
   above: string[];
   /** What a frame's sandbox lets it do (null: it's in none). */
   sandbox: Set<string> | null;
+  /** Its site has it kept apart from others' pages, so that it may share memory with its workers. */
+  isolated?: boolean;
   /** Its frames that have names: to send one somewhere. */
   frames: Map<string, Go>;
   /** In a frame: sends it elsewhere. */
@@ -244,6 +246,15 @@ export async function loadPage(
     frame?.sandbox ?? null,
     above,
   );
+  // Kept apart from other sites' pages and what they don't lend (as browsers have it, on what's secure): it may share memory.
+  const says = (h: string) => (res.header(h) ?? "").trim().toLowerCase();
+  doc.isolated =
+    frame === null &&
+    (res.url.scheme === "https" || /^(localhost|127\.0\.0\.1)$/.test(host)) &&
+    /^same-origin\s*(;|$)/.test(says("cross-origin-opener-policy")) &&
+    /^(require-corp|credentialless)\b/.test(
+      says("cross-origin-embedder-policy"),
+    );
   note(
     `load ${final}: ${bytes.length} bytes; reply ${round(t1 - t0)} ms, body ${round(t2 - t1)} ms, decode ${round(t3 - t2)} ms, parse5 and style sheets ${round(now() - t3)} ms (${doc.sheets.rules.length} rules)`,
   );

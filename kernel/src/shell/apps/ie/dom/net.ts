@@ -11,8 +11,12 @@ import {
 } from "./events";
 import { RAW } from "./nodes";
 import type { ToBrowser, ToWorld } from "./protocol";
+import { got } from "./timing";
 import { fieldType } from "../html/form";
 import { forms, parsed } from "./tree";
+
+// The engine's own, whatever a script puts in their place.
+const { Promise, TextDecoder, TextEncoder } = globalThis;
 
 export type Fetched = Extract<ToWorld, { t: "fetched" }>;
 type Post = (m: ToBrowser, transfer?: ArrayBuffer[]) => void;
@@ -39,6 +43,8 @@ export type Ask = {
   body?: Uint8Array | null;
   script?: boolean;
   credentials?: string;
+  /** What asks, as a page is told (./timing); "": one of its workers, whose business it is. */
+  by?: string;
 };
 /** What a data: address has in it. */
 export function dataIn(
@@ -74,6 +80,8 @@ export function dataIn(
 export const local = {
   /** What's at a blob: address of the page's. */
   blob: (_url: string): Blob | undefined => undefined,
+  /** Asks, and waits for the answer (null: that can't be done here). */
+  wait: null as ((a: Ask) => Fetched) | null,
 };
 /** Answers for an address nobody has to be asked for. */
 async function here(id: number, a: Ask): Promise<void> {
@@ -103,7 +111,11 @@ async function here(id: number, a: Ask): Promise<void> {
 /** Asks IE for `url`; its number, to give it up by. */
 export function ask(a: Ask, then: (r: Fetched) => void): number {
   const id = nextId++;
-  waiting.set(id, then);
+  const start = performance.now();
+  waiting.set(id, (r) => {
+    then(r);
+    got(a, r, start);
+  });
   if (/^(data|blob):/.test(a.url)) {
     void Promise.resolve().then(() => here(id, a));
     return id;
@@ -164,7 +176,7 @@ export async function fetch(input: any, init: any = {}): Promise<Response> {
     if (signal?.aborted) return aborted();
     const credentials = String(o.credentials ?? "same-origin");
     const asked = { url, method, headers: [...headers], body: bytes };
-    const id = ask({ ...asked, credentials }, (r) => {
+    const id = ask({ ...asked, credentials, by: "fetch" }, (r) => {
       if (r.error !== null) return reject(new TypeError("Failed to fetch"));
       const res = new NativeResponse(
         EMPTY.has(r.status) ? null : (r.body as BodyInit),
@@ -245,9 +257,11 @@ export class XMLHttpRequest extends EventTarget {
   private sent: [string, string][] = [];
   private got: [string, string][] = [];
   private id = 0;
+  private waits = false;
 
   open(method: string, url: string, async = true): void {
-    if (async === false)
+    this.waits = async === false;
+    if (this.waits && local.wait === null)
       throw new DOMException(
         "Synchronous requests aren't supported.",
         "InvalidAccessError",
@@ -296,6 +310,7 @@ export class XMLHttpRequest extends EventTarget {
         "The object's state must be OPENED.",
         "InvalidStateError",
       );
+    if (this.waits) return this.sendNow(body);
     void bodyOf(this.method === "GET" ? null : body).then(({ bytes, type }) => {
       if (this.readyState !== 1) return;
       const headers = [...this.sent];
@@ -323,6 +338,23 @@ export class XMLHttpRequest extends EventTarget {
         }, this.timeout);
       }
     });
+  }
+  private sendNow(body: unknown): void {
+    const { url, method, sent: headers } = this;
+    const bytes =
+      method === "GET" || body === null || body === undefined
+        ? null
+        : body instanceof ArrayBuffer
+          ? new Uint8Array(body.slice(0))
+          : ArrayBuffer.isView(body)
+            ? new Uint8Array(body.buffer, body.byteOffset, body.byteLength)
+            : new TextEncoder().encode(String(body));
+    const credentials = this.withCredentials ? "include" : "same-origin";
+    const a = { url, method, headers, body: bytes, credentials };
+    const r = (local.wait as (a: Ask) => Fetched)(a);
+    this.answered(r);
+    if (r.error !== null)
+      throw new DOMException(`Failed to load '${url}'.`, "NetworkError");
   }
   private answered(r: Fetched): void {
     this.id = 0;
