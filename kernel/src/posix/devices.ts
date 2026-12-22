@@ -1,7 +1,8 @@
 // What's behind character devices' nodes: memory (fs/devices.ts), the console, the
-// terminals (tty.ts), sound (oss.ts) and serial ports (serial.ts).
+// terminals (tty.ts), sound (oss.ts), GPUs (drm.ts) and serial ports (serial.ts).
 import {
   CONSOLE,
+  DRM,
   MASTER,
   MEMORY,
   PTS,
@@ -73,6 +74,7 @@ export function devices(k: Kernel, ptys: Ptys): OpenDevice {
         return t === null ? fail(ENXIO) : ptys.openMaster(t, flags);
     }
     if (major(rdev) === SOUND) return k.sound.open(node, t, flags, minor(rdev));
+    if (major(rdev) === DRM) return k.drm.open(node, t, flags, minor(rdev));
     const port = serialName(rdev);
     if (port !== null) return k.serial.openPort(node, t, flags, port);
     if (major(rdev) === MEMORY)

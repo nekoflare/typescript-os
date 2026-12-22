@@ -9,7 +9,7 @@ export const major = (rdev: number): number => (rdev >>> 8) & 0xfff;
 export const minor = (rdev: number): number =>
   (rdev & 0xff) | ((rdev >>> 12) & ~0xff);
 
-/** Memory's, the terminals', disks' (block devices), sound's, pseudo-terminals' (a minor number for each), and serial ports' (CDC ACM's, converters'). */
+/** Memory's, the terminals', disks' (block devices), sound's, pseudo-terminals' (a minor number for each), serial ports' (CDC ACM's, converters'), and GPUs' (posix/drm.ts). */
 export const MEMORY = 1;
 export const TERMINAL = 2;
 export const DISK = 3;
@@ -17,6 +17,7 @@ export const SOUND = 4;
 export const PTS = 136;
 export const SERIAL_ACM = 166;
 export const SERIAL_USB = 188;
+export const DRM = 226;
 
 /** A serial port's number, by its name ("ttyUSB0"), or null if that isn't one's. */
 export function serialNumber(name: string): number | null {

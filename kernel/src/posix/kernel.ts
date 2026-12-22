@@ -11,7 +11,9 @@ import { Inet } from "./inet";
 import { Kernel } from "./process";
 import type { Host, Process } from "./process";
 import { Sound } from "./oss";
+import { Drm } from "./drm";
 import { Serial } from "./serial";
+import type { AdapterDesc } from "@/gfx/device";
 import { SIG } from "./signals";
 import type { FromNet, FromSerial, FromSound } from "./protocol";
 import { fileCalls } from "./files";
@@ -49,6 +51,7 @@ export class Posix {
     k.init.actions[SIG.CHLD].handler = 1;
     k.sound = new Sound(k, host.sound);
     k.serial = new Serial(k, host.serial);
+    k.drm = new Drm();
     this.ptys = new Ptys(k);
     k.openDevice = devices(k, this.ptys);
     processCalls(k);
@@ -138,6 +141,11 @@ export class Posix {
   /** So do serial ports. */
   serial(m: FromSerial): void {
     this.kernel.serial.receive(m);
+  }
+
+  /** These are the GPUs programs may have: how many of them have a device. */
+  gpus(adapters: readonly AdapterDesc[]): number {
+    return this.kernel.drm.attach(adapters);
   }
 
   /** A session of the desktop's is over: what was started in it is to end, and soon has to. */

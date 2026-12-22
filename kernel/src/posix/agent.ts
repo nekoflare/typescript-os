@@ -20,6 +20,7 @@ import {
 } from "jsos:intrinsics";
 import { deserialize } from "@/clone";
 import { MEMORY } from "@/fs/protocol";
+import { EnumAdapters } from "@/gfx/device";
 import { onPeer } from "@/globals";
 import { Posix, SysError } from "./kernel";
 import type { Process, Tty } from "./kernel";
@@ -109,6 +110,11 @@ function begin(m: Start): void {
   posix.kernel.onShutdown = (restart) => send({ type: "shutdown", restart });
   posix.kernel.onHostname = (name) => send({ type: "hostname", name });
   posix.kernel.hostname = m.hostname;
+  // (A browser takes its time to say what GPUs there are.)
+  void EnumAdapters().then((adapters) => {
+    const count = posix.gpus(adapters);
+    if (count > 0) send({ type: "gpus", count });
+  });
 }
 
 /** Somebody logged on: windows are theirs from now on. */

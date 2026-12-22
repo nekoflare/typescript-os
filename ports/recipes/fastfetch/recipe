@@ -1,11 +1,11 @@
 #! /bin/sh
 
 version=2.67.1
-revision=5
+revision=6
 git_url="https://github.com/fastfetch-cli/fastfetch.git"
 commit=4dd2f2d34bf80f3e66b26d3869467de88ee1ca52
 hostdeps="gcc pkg-config"
-deps="core-libs zlib"
+deps="core-libs libdrm zlib"
 
 configure() {
     cmake_configure \

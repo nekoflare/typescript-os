@@ -188,6 +188,12 @@ smaller than `AT_MINSIGSTKSZ` (ENOMEM). An invalid instruction is SIGILL with IL
   converted. What's written and not played yet is half a second at the most. There
   are no mixer devices: volumes are Volume Control's, which shows each program that
   plays by its name.
+- `dri/card0` and so on, and `dri/renderD128` and so on, a GPU each, as DRM has them
+  (`<drm.h>` is the port `libdrm`'s; ioctl's numbers are the BSDs'), on the web, where
+  the browser gives one with WebGPU, once the POSIX kernel has asked it. The driver is
+  `webgpu`: `DRM_IOCTL_VERSION`, `GET_UNIQUE` (empty: no bus is known), `GET_CAP`, magic
+  numbers and masters, and its own `DRM_IOCTL_WEBGPU_INFO` (`<webgpu_drm.h>`), what the
+  browser tells of the GPU. There are no displays (EOPNOTSUPP), buffers or commands.
 - the serial ports there are, as they come and go: `ttyACM0`, `ttyACM1` and so on for
   CDC ACM's (modems, boards that speak USB themselves), `ttyUSB0` and so on for USB
   converters' (FTDI, Prolific, WCH, Silicon Labs). They're terminals: termios sets the

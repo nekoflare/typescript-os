@@ -1,6 +1,7 @@
 // The desktop's side of the POSIX agent (agent.ts): terminals for the
 // windows that show them, the network (netservice.ts), sound
 // (soundservice.ts) and serial ports (serialservice.ts).
+import { cardNodes } from "@/devnodes";
 import { print } from "jsos:intrinsics";
 import { attach, detach, filesAgent } from "@/fs/client";
 import { startFilesystem } from "@/fs/service";
@@ -109,6 +110,7 @@ function start(): void {
     else if (m.type === "shutdown") onShutdown?.(m.restart);
     else if (m.type === "stopped") stopped?.();
     else if (m.type === "hostname") onHostname?.((hostname = m.name));
+    else if (m.type === "gpus") cardNodes(m.count);
     else if (m.type === "output") sessions.get(m.id)?.onOutput(m.data);
     else if (m.type === "exit") sessions.get(m.id)?.onExit(m.message);
     else if (isWayland(m)) wayland?.(m);

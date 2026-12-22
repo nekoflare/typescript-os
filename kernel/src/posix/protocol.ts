@@ -68,6 +68,8 @@ export type FromPosix =
   | { type: "stopped" }
   /** A program has given the system another name. */
   | { type: "hostname"; name: string }
+  /** So many GPUs have a device now (drm.ts). */
+  | { type: "gpus"; count: number }
   | FromWayland
   | ToNet
   | ToSound

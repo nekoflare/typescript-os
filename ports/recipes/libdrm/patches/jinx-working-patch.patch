@@ -1,0 +1,55 @@
+diff --git libdrm-workdir/include/drm/webgpu_drm.h libdrm-workdir/include/drm/webgpu_drm.h
+new file mode 100644
+index 0000000..1077c88
+--- /dev/null
++++ libdrm-workdir/include/drm/webgpu_drm.h
+@@ -0,0 +1,37 @@
++/* SPDX-License-Identifier: MIT */
++/*
++ * What TypeScriptOS's "webgpu" driver is asked, besides what every DRM driver
++ * is (kernel/src/posix/drm.ts): the GPU is the one a web browser gives.
++ */
++#ifndef _WEBGPU_DRM_H_
++#define _WEBGPU_DRM_H_
++
++#include "drm.h"
++
++#if defined(__cplusplus)
++extern "C" {
++#endif
++
++#define DRM_WEBGPU_INFO		0x00
++
++/*
++ * What the browser tells of the GPU. Strings end in a zero, and are empty
++ * where it doesn't tell; PCI's numbers are 0 then.
++ */
++struct drm_webgpu_info {
++	__u32 vendor_id;
++	__u32 device_id;
++	char vendor[64];
++	char name[128];
++	char architecture[64];
++	char driver[128];
++};
++
++#define DRM_IOCTL_WEBGPU_INFO \
++	DRM_IOR(DRM_COMMAND_BASE + DRM_WEBGPU_INFO, struct drm_webgpu_info)
++
++#if defined(__cplusplus)
++}
++#endif
++
++#endif /* _WEBGPU_DRM_H_ */
+diff --git libdrm-clean/meson.build libdrm-workdir/meson.build
+index 1796b21..4ca6bdd 100644
+--- libdrm-clean/meson.build
++++ libdrm-workdir/meson.build
+@@ -310,6 +310,7 @@ install_headers(
+   'include/drm/savage_drm.h', 'include/drm/sis_drm.h',
+   'include/drm/tegra_drm.h', 'include/drm/vc4_drm.h',
+   'include/drm/via_drm.h', 'include/drm/virtgpu_drm.h',
++  'include/drm/webgpu_drm.h',
+   subdir : 'libdrm',
+ )
+ if with_vmwgfx

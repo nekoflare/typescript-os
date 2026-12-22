@@ -39,6 +39,7 @@ import { WaitQueue, keepReserve, stringOf } from "./vfs";
 import type { OpenFile } from "./vfs";
 import type { Inet } from "./inet";
 import type { Sound } from "./oss";
+import type { Drm } from "./drm";
 import type { Serial } from "./serial";
 import type { ToNet, ToSerial, ToSound } from "./protocol";
 import type { Tty } from "./tty";
@@ -630,6 +631,7 @@ export class Kernel {
   inet!: Inet;
   sound!: Sound;
   serial!: Serial;
+  drm!: Drm;
   newQueue(): WaitQueue {
     return new WaitQueue();
   }

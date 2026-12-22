@@ -1,11 +1,12 @@
 // What this agent has that programs open by a name in /dev: sound's outputs, as dsp0, dsp1
 // and so on, dsp being the first; and serial ports, as ttyUSB0, ttyACM0 and so on, by
-// their names (serial.ts), as they come and go. (Disks are devfs's own: fs/devfs.ts.)
+// their names (serial.ts), as they come and go; and GPUs, which the POSIX agent has, as
+// dri/card0 and dri/renderD128 and so on. (Disks are devfs's own: fs/devfs.ts.)
 import { print } from "jsos:intrinsics";
 import { allMixers } from "./aud/mixer";
 import { onPcm } from "./aud/pcm";
 import { Files, FsError } from "./fs/client";
-import { SOUND, device, serialNumber } from "./fs/devices";
+import { DRM, SOUND, device, serialNumber } from "./fs/devices";
 import { ROOT, S_IFCHR } from "./fs/vnode";
 import { setTimeout } from "./globals";
 import { onSerial } from "./serial";
@@ -59,6 +60,21 @@ function serialNode(port: SerialPort, there: boolean): void {
       there ? system.mknod(p, S_IFCHR | 0o666, rdev) : system.unlink(p),
     ),
   );
+}
+
+/** GPUs' nodes (posix/drm.ts): there are `count`. Who sits at the machine draws, as they play sound. */
+export function cardNodes(count: number): void {
+  then(async () => {
+    await make("dri", (p) => system.mkdir(p));
+    for (let n = 0; n < count; n++)
+      for (const [name, minor] of [
+        [`card${n}`, n],
+        [`renderD${128 + n}`, 128 + n],
+      ] as const)
+        await make(`dri/${name}`, (p) =>
+          system.mknod(p, S_IFCHR | 0o666, device(DRM, minor)),
+        );
+  });
 }
 
 /** (Once there's a filesystem.) Settles when what's there at first has its nodes. */

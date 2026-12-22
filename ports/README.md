@@ -59,6 +59,9 @@ only the native target's code generator). SDL 3 (`sdl3`, and `sdl2-compat`)
 uses Wayland and OSS; Taisei (`taisei`) and QEMU (`qemu`: TCG only, GTK's,
 SDL's and VNC's displays) are its users.
 
+`libdrm` is what asks GPUs' devices (`ABI.md`), with our driver's header; fastfetch does.
+Mesa doesn't yet.
+
 `oss` is Open Sound System's `<sys/soundcard.h>` and `ossplay`: the devices are the
 kernel's (`ABI.md`), and its mixers' programs aren't there, as volumes are the
 desktop's. `util-tsos/` has the sources of what's TypeScriptOS's own: `mount` and
