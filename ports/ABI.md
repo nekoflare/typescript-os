@@ -189,12 +189,14 @@ smaller than `AT_MINSIGSTKSZ` (ENOMEM). An invalid instruction is SIGILL with IL
   are no mixer devices: volumes are Volume Control's, which shows each program that
   plays by its name.
 - `dri/card0` and so on, and `dri/renderD128` and so on, a GPU each, as DRM has them
-  (`<drm.h>` is the port `libdrm`'s; ioctl's numbers are the BSDs'), on the web, where
-  the browser gives one with WebGPU, once the POSIX kernel has asked it. The driver is
-  `webgpu`: `DRM_IOCTL_VERSION`, `GET_UNIQUE` (empty: no bus is known), `GET_CAP`, magic
-  numbers and masters, buffers' `GEM_CLOSE` and `PRIME` calls, and its own
-  `DRM_IOCTL_WEBGPU_INFO` (`<webgpu_drm.h>`), what the browser tells of the GPU. It
-  draws what virgl's commands say, by virtio-gpu's calls (`<virtgpu_drm.h>`): `GETPARAM`,
+  (`<drm.h>` is the port `libdrm`'s; ioctl's numbers are the BSDs'), where there's one
+  with a driver, once the POSIX kernel has asked for them: natively a virtio GPU with 3D
+  (`virtio_gpu`), on the web what the browser gives with WebGPU (`webgpu`). Both have
+  `DRM_IOCTL_VERSION`, `GET_UNIQUE` (`pci:0000:00:01.0`; `webgpu`'s is empty, as no bus is
+  known), `GET_CAP`, magic numbers and masters, and buffers' `GEM_CLOSE` and `PRIME`
+  calls; `webgpu` has its own `DRM_IOCTL_WEBGPU_INFO` (`<webgpu_drm.h>`) besides, what the
+  browser tells of the GPU. Both draw what virgl's commands say, by virtio-gpu's calls
+  (`<virtgpu_drm.h>`): `GETPARAM`,
   `GET_CAPS`, `RESOURCE_CREATE`, `RESOURCE_INFO`, `MAP` (and mmap at the offset it
   gives), `TRANSFER_TO_HOST`, `TRANSFER_FROM_HOST`, `WAIT` and `EXECBUFFER`, without
   fences that are files. There are no blobs, and no displays (EOPNOTSUPP).

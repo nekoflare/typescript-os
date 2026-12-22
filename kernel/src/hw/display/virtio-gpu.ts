@@ -1,7 +1,9 @@
-// Virtio's GPU device (§5.7 of the virtio specification), in 2D: QEMU's
+// Virtio's GPU device (§5.7 of the virtio specification): QEMU's
 // `virtio-gpu-pci` and `virtio-vga` (the same, with a VGA's BAR in front
-// for firmware), and `virtio-gpu-device` in a virtio-mmio slot. No virgl
-// or Venus: programs' GL and Vulkan are drawn by the CPU (DESIGN.md).
+// for firmware), and `virtio-gpu-device` in a virtio-mmio slot. Those whose
+// names have `-gl` in them draw, too, by the host's GPU (virgl): for whoever
+// asks for it (@/gpu/gpu), by commands virtio-gpu-3d.ts makes. No Venus. The
+// screen is as it is without that.
 //
 // The device shows resources: images it keeps on the host, made here
 // (RESOURCE_CREATE_2D) and given memory of ours as their backing
@@ -14,8 +16,15 @@
 // whole at every refresh).
 //
 // Commands go on the control queue (0), each a request and a response the
-// device writes, a slot of one DMA page; they're answered in order. A
-// flush is a transfer and a flush together, one pair at a time, what's
+// device writes, a slot of one DMA page, and maybe more to read elsewhere.
+// They're carried out in order, and answered in it but for those with a
+// fence, which are when the GPU has drawn what they and those before them
+// had it draw. The device is notified once for all that a turn of this
+// agent's made (each notification has QEMU's lock taken, which it may hold
+// for as long as it draws). When there's no room for one, it and those after
+// it wait here: the screen's and what's drawn in 3D apart, with some room only
+// the screen may have, so it goes on whatever the GPU is still at.
+// A flush is a transfer and a flush together, one pair at a time, what's
 // drawn meanwhile joining the next.
 //
 // The pointer is the device's cursor plane: a 64x64 resource of its own,
@@ -53,6 +62,7 @@ import {
   registerDisplayAdapter,
 } from "@/display";
 import type { DisplayAdapter, Framebuffer, Mode } from "@/display";
+import { queueMicrotask } from "@/globals";
 import { removeDevice } from "@/hw/device";
 import type { Device, Driver, DriverInstance } from "@/hw/device";
 import { dmaPages } from "@/hw/dma";
@@ -69,6 +79,17 @@ import type { Transport, Virtqueue, VirtioCause } from "@/hw/virtio/virtio";
 import { sleep } from "@/hw/wait";
 import { addMonitor, monitorName, parseEdid } from "./edid";
 import type { Monitor } from "./edid";
+import {
+  ERRORS,
+  F_VIRGL,
+  HDR,
+  Virgl3d,
+  create2d,
+  attach,
+  rect,
+  setU64,
+} from "./virtio-gpu-3d";
+import type { Command, Request } from "./virtio-gpu-3d";
 
 const DEVICE_GPU = 16;
 
@@ -76,37 +97,26 @@ const DEVICE_GPU = 16;
 const CONFIG_EVENTS_READ = 0;
 const CONFIG_EVENTS_CLEAR = 4;
 const CONFIG_NUM_SCANOUTS = 8;
+const CONFIG_NUM_CAPSETS = 12;
 const EVENT_DISPLAY = 1;
+/** A command's flag: it's answered when what it draws is drawn. */
+const FLAG_FENCE = 1;
 
 // Features (§5.7.3).
 const F_EDID = 1;
 
 // Commands (§5.7.6.7) and responses.
 const GET_DISPLAY_INFO = 0x0100;
-const RESOURCE_CREATE_2D = 0x0101;
 const RESOURCE_UNREF = 0x0102;
 const SET_SCANOUT = 0x0103;
 const RESOURCE_FLUSH = 0x0104;
 const TRANSFER_TO_HOST_2D = 0x0105;
-const RESOURCE_ATTACH_BACKING = 0x0106;
 const RESOURCE_DETACH_BACKING = 0x0107;
 const GET_EDID = 0x010a;
 const UPDATE_CURSOR = 0x0300;
 const MOVE_CURSOR = 0x0301;
-const OK_NODATA = 0x1100;
-const OK_DISPLAY_INFO = 0x1101;
-const OK_EDID = 0x1104;
-const ERRORS: Record<number, string> = {
-  0x1200: "unspecified error",
-  0x1201: "out of memory",
-  0x1202: "invalid scanout",
-  0x1203: "invalid resource",
-  0x1204: "invalid context",
-  0x1205: "invalid parameter",
-};
+const OK = 0x1100;
 
-/** virtio_gpu_ctrl_hdr: type, flags, fence_id (8), ctx_id, ring_idx and padding. */
-const HDR = 24;
 /** The display info's: a rectangle, enabled and flags for each of 16 scanouts. */
 const DISPLAY_INFO = HDR + 16 * 24;
 /** GET_EDID's response: its size, padding and up to 1 KiB of EDID. */
@@ -120,15 +130,23 @@ const CURSORQ = 1;
 /** A command's slot: its request, then its response half a page on. */
 const SLOT = 4096;
 const RESPONSE = 2048;
-const SLOTS = 16;
+const SLOTS = 64;
+/** The control queue's descriptors: QEMU's most, with 3D and without. */
+const DESCRIPTORS = 256;
+/** Commands (of two descriptors) that there's always room for in it besides 3D's, unless it's smaller than SMALL. */
+const SCREENS = 4;
+const SMALL = 64;
 /** A cursor command (virtio_gpu_update_cursor). */
 const CURSOR_CMD = 56;
 const CURSOR = 64;
 /** The screen's two resources (a mode's, and the one before it while it changes) and the pointer's. */
 const SCREEN_IDS = [1, 2];
 const CURSOR_ID = 3;
-/** How long a command may take before the device is given up on. */
+/** How long the device may leave commands unanswered before it's given up on: with 3D, the host may first have shaders to compile, or much to draw. */
 const COMMAND_MS = 2000;
+const DRAWING_MS = 60000;
+/** How many times it's looked in that time whether it answered. */
+const LOOKS = 4;
 /** The size taken when neither the host nor the bootloader says one. */
 const DEFAULT: Mode = { width: 1280, height: 800, bpp: 32 };
 
@@ -157,22 +175,28 @@ function modeList(preferred: Mode, monitor: Monitor | undefined): Mode[] {
   return modes.sort((a, b) => a.width * a.height - b.width * b.height);
 }
 
-/** A command's request, written into its slot: what each command fills in after the header. */
-type Request = { type: number; bytes: number; fill?: (v: DataView) => void };
-
 class VirtioGpu {
   private readonly t: Transport;
   private ctrl: Virtqueue | null = null;
   private cursorq: Virtqueue | null = null;
   private slots: DmaBuffer | null = null;
   private freeSlots: number[] = [];
-  /** Commands waiting for a slot. */
-  private slotWaiters: (() => void)[] = [];
+  /** Commands there's no room for in the queue yet: the screen's, and 3D's. */
+  private backlog: Command[] = [];
+  private backlog3d: Command[] = [];
+  /** Slots, and pairs of descriptors, that 3D's commands leave. */
+  private kept = 0;
+  /** The most descriptors one of those can have besides its request's and response's. */
+  private most = 0;
   /** Commands the device has, by their chains' heads. */
-  private inFlight = new Map<
-    number,
-    { slot: number; done: (resp: DataView | null) => void }
-  >();
+  private inFlight = new Map<number, { slot: number; command: Command }>();
+  /** How many the device answered, and whether that's being watched. */
+  private answers = 0;
+  private watching = false;
+  /** The device is about to be notified. */
+  private ringing = false;
+  private fences = 0;
+  private drawing: Virgl3d | null = null;
   private cursorSlots: DmaBuffer | null = null;
   /** The panic's commands: a transfer, a flush (their responses after each) and the pointer hidden. */
   private panic: DmaBuffer | null = null;
@@ -220,12 +244,14 @@ class VirtioGpu {
 
   async start(): Promise<void> {
     const t = this.t;
-    t.negotiate(new Features([F_EDID]));
+    t.negotiate(new Features([F_EDID, F_VIRGL]));
     this.scanouts = t.config((c) => c.u32(CONFIG_NUM_SCANOUTS));
     t.interrupts("virtio-gpu", 2, (cause) => this.service(cause));
-    this.ctrl = t.queue(CONTROLQ, 64);
+    this.ctrl = t.queue(CONTROLQ, DESCRIPTORS);
     this.cursorq = t.queue(CURSORQ, 16);
     this.keepPanic();
+    if (this.ctrl.size >= SMALL) this.kept = SCREENS;
+    this.most = this.ctrl.free - 2 * this.kept - 2;
     this.slots = dmaPages(SLOTS * SLOT);
     for (let i = SLOTS - 1; i >= 0; i--) this.freeSlots.push(i);
     this.cursorSlots = dmaPages(this.cursorq.size * CURSOR_CMD);
@@ -272,6 +298,21 @@ class VirtioGpu {
     };
     this.adapter = adapter;
     registerDisplayAdapter(adapter, this.mode, fb);
+    if (t.accepted.has(F_VIRGL)) {
+      const sets = t.config((c) => c.u32(CONFIG_NUM_CAPSETS));
+      this.drawing = new Virgl3d(
+        this.dev,
+        (c) => this.post(c, this.backlog3d),
+        this.most,
+      );
+      try {
+        await this.drawing.start(sets);
+      } catch (e) {
+        print(`virtio-gpu ${this.dev.name}: 3D: ${(e as Error).message}`);
+        this.drawing = null;
+      }
+      if (this.stopped) return;
+    }
     this.showMonitor();
     print(
       `virtio-gpu ${this.dev.name}: ${this.status()}${boot !== null ? " (the bootloader's screen taken over)" : ""}`,
@@ -280,69 +321,129 @@ class VirtioGpu {
 
   // ---------------------------------------------------------------- commands
 
-  /** Sends a command (after those before it): its response, checked; throws the device's error, or if it took too long. */
-  private async command(req: Request, respBytes = HDR): Promise<DataView> {
-    if (this.stopped) throw new Error("stopped");
-    let slot = this.freeSlots.pop();
-    while (slot === undefined) {
-      await new Promise<void>((resolve) => this.slotWaiters.push(resolve));
-      if (this.stopped) throw new Error("stopped");
-      slot = this.freeSlots.pop();
-    }
-    const q = this.ctrl!;
-    const b = this.slots!;
-    const at = slot * SLOT;
-    b.u8.fill(0, at, at + req.bytes);
-    const v = new DataView(b.u8.buffer, b.u8.byteOffset + at, SLOT);
-    v.setUint32(0, req.type, true);
-    req.fill?.(v);
-    v.setUint32(RESPONSE, 0, true);
-    let timedOut = false;
-    const resp = await new Promise<DataView | null>((resolve) => {
-      const head = q.add([
-        { phys: b.phys + at, length: req.bytes, write: false },
-        { phys: b.phys + at + RESPONSE, length: respBytes, write: true },
-      ]);
-      if (head === null) throw new Error("no descriptors");
-      this.inFlight.set(head, { slot: slot!, done: resolve });
-      q.kick();
-      void sleep(COMMAND_MS).then(() => {
-        if (!this.inFlight.has(head)) return;
-        // (The slot stays the device's: it may yet write it.)
-        this.inFlight.delete(head);
-        timedOut = true;
-        resolve(null);
-      });
+  /** Sends a command (after those before it): its response; throws the device's error, or if it stopped answering. */
+  private command(req: Request, respBytes = HDR): Promise<DataView> {
+    return new Promise((resolve, reject) => {
+      const done = (resp: DataView | null, error: string | null): void => {
+        if (error !== null || resp === null) reject(new Error(error ?? ""));
+        // A copy: the slot is another command's at once.
+        else {
+          const at = resp.byteOffset;
+          resolve(new DataView(resp.buffer.slice(at, at + respBytes)));
+        }
+      };
+      this.post({ ...req, respBytes, done });
+    });
+  }
+
+  /** Sends a command after those before it (of the screen's, or 3D's), as soon as there's room for it. */
+  private post(c: Command, backlog = this.backlog): void {
+    if (this.stopped) return c.done(null, this.problem ?? "stopped");
+    backlog.push(c);
+    this.send();
+  }
+
+  /** What there's room for, into the queue; the device is told when this turn is over. */
+  private send(): void {
+    const some = this.fit(this.backlog, 0);
+    if (!this.fit(this.backlog3d, this.kept) && !some) return;
+    if (!this.watching) void this.watch();
+    if (this.ringing) return;
+    this.ringing = true;
+    queueMicrotask(() => {
+      this.ringing = false;
+      if (this.stopped) return;
+      this.ctrl!.kick();
       // Some devices answer at once, before any interrupt.
       this.reapControl();
     });
-    if (resp === null) {
-      if (timedOut) this.problem = "virtio-gpu: the device stopped answering";
-      throw new Error(this.problem ?? "stopped");
+  }
+  /** Those of a backlog there's room for, with `kept` slots left; whether there were any. */
+  private fit(backlog: Command[], kept: number): boolean {
+    const q = this.ctrl!;
+    let sent = 0;
+    while (backlog.length > sent) {
+      const c = backlog[sent];
+      if (
+        this.freeSlots.length <= kept ||
+        q.free < 2 + (c.more?.length ?? 0) + 2 * kept
+      )
+        break;
+      this.write(q, c, this.freeSlots.pop()!);
+      sent++;
     }
-    const type = resp.getUint32(0, true);
-    if (type !== OK_NODATA && type !== OK_DISPLAY_INFO && type !== OK_EDID)
-      throw new Error(
-        `command 0x${req.type.toString(16)}: ${ERRORS[type] ?? `response 0x${type.toString(16)}`}`,
-      );
-    return resp;
+    if (sent > 0) backlog.splice(0, sent);
+    return sent > 0;
+  }
+  private write(q: Virtqueue, c: Command, slot: number): void {
+    const b = this.slots!;
+    const at = slot * SLOT;
+    b.u8.fill(0, at, at + c.bytes);
+    const v = new DataView(b.u8.buffer, b.u8.byteOffset + at, SLOT);
+    v.setUint32(0, c.type, true);
+    if (c.fence === true) {
+      v.setUint32(4, FLAG_FENCE, true);
+      // (virglrenderer has 32 bits of it: one above that never comes.)
+      this.fences = (this.fences % 0xffffffff) + 1;
+      setU64(v, 8, this.fences);
+    }
+    v.setUint32(16, c.context ?? 0, true);
+    c.fill?.(v);
+    v.setUint32(RESPONSE, 0, true);
+    const head = q.add([
+      { phys: b.phys + at, length: c.bytes, write: false },
+      ...(c.more ?? []).map((r) => ({ ...r, write: false })),
+      { phys: b.phys + at + RESPONSE, length: c.respBytes ?? HDR, write: true },
+    ])!;
+    this.inFlight.set(head, { slot, command: c });
+  }
+
+  /** While the device has commands: one that answers none of them for long is given up on. */
+  private async watch(): Promise<void> {
+    this.watching = true;
+    const most = this.t.accepted.has(F_VIRGL) ? DRAWING_MS : COMMAND_MS;
+    // (Counted in looks, not by the clock, which goes on while a virtual machine is paused.)
+    let before = this.answers;
+    let looks = 0;
+    while (this.inFlight.size > 0) {
+      await sleep(most / LOOKS);
+      if (this.stopped) return;
+      // (An answer may be there whose interrupt isn't yet.)
+      this.reapControl();
+      if (this.answers !== before) looks = 0;
+      else looks++;
+      before = this.answers;
+      if (looks < LOOKS) continue;
+      this.problem = "virtio-gpu: the device stopped answering";
+      print(this.problem);
+      return this.stop();
+    }
+    this.watching = false;
   }
 
   /** The commands the device is done with: their responses to whoever waits. */
   private reapControl(): void {
     const q = this.ctrl;
     if (q === null) return;
+    const b = this.slots!;
+    const before = this.answers;
     for (let u = q.takeUsed(); u !== null; u = q.takeUsed()) {
-      const c = this.inFlight.get(u.head);
-      if (c === undefined) continue;
+      const f = this.inFlight.get(u.head);
+      if (f === undefined) continue;
+      this.answers++;
       this.inFlight.delete(u.head);
-      // A copy: the slot is free for the next command at once.
-      const b = this.slots!;
-      const at = c.slot * SLOT + RESPONSE;
-      c.done(new DataView(b.u8.slice(at, at + EDID_RESPONSE).buffer));
-      this.freeSlots.push(c.slot);
-      this.slotWaiters.shift()?.();
+      const at = f.slot * SLOT + RESPONSE;
+      const v = new DataView(b.u8.buffer, b.u8.byteOffset + at, RESPONSE);
+      const type = v.getUint32(0, true);
+      f.command.done(
+        v,
+        type >>> 8 === OK >>> 8
+          ? null
+          : `command 0x${f.command.type.toString(16)}: ${ERRORS[type] ?? `response 0x${type.toString(16)}`}`,
+      );
+      this.freeSlots.push(f.slot);
     }
+    if (this.answers !== before) this.send();
   }
 
   private service(cause: VirtioCause): void {
@@ -710,10 +811,13 @@ class VirtioGpu {
     this.t.reset();
     if (this.monitorNode !== null) removeDevice(this.monitorNode);
     this.monitorNode = null;
-    for (const c of this.inFlight.values()) c.done(null);
+    const why = this.problem ?? "stopped";
+    this.drawing?.stop(why);
+    const all = [...this.inFlight.values()].map((f) => f.command);
+    for (const waiting of [this.backlog, this.backlog3d])
+      for (const c of waiting.splice(0)) all.push(c);
     this.inFlight.clear();
-    for (const w of this.slotWaiters) w();
-    this.slotWaiters = [];
+    for (const c of all) c.done(null, why);
   }
 
   status(): string {
@@ -725,56 +829,9 @@ class VirtioGpu {
       `${this.mode.width}x${this.mode.height} on scanout 0 of ${this.scanouts}` +
       (p !== undefined ? ` (the host's ${p.width}x${p.height})` : "") +
       (this.monitor !== undefined ? `, ${monitorName(this.monitor)}` : "") +
-      `, hardware cursor, ${this.t.describeInterrupts()}`
+      `, hardware cursor, ${this.drawing !== null ? `${this.drawing.describe()}, ` : ""}${this.t.describeInterrupts()}`
     );
   }
-}
-
-/** A rectangle (x, y, width, height) at `off`. */
-function rect(
-  v: DataView,
-  off: number,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-): void {
-  v.setUint32(off, x, true);
-  v.setUint32(off + 4, y, true);
-  v.setUint32(off + 8, w, true);
-  v.setUint32(off + 12, h, true);
-}
-
-function setU64(v: DataView, off: number, n: number): void {
-  v.setUint32(off, n % 4294967296, true);
-  v.setUint32(off + 4, Math.floor(n / 4294967296), true);
-}
-
-function create2d(id: number, format: number, w: number, h: number): Request {
-  return {
-    type: RESOURCE_CREATE_2D,
-    bytes: HDR + 16,
-    fill: (v) => {
-      v.setUint32(HDR, id, true);
-      v.setUint32(HDR + 4, format, true);
-      v.setUint32(HDR + 8, w, true);
-      v.setUint32(HDR + 12, h, true);
-    },
-  };
-}
-
-/** RESOURCE_ATTACH_BACKING: one entry, as the memory is contiguous. */
-function attach(id: number, phys: number, bytes: number): Request {
-  return {
-    type: RESOURCE_ATTACH_BACKING,
-    bytes: HDR + 8 + 16,
-    fill: (v) => {
-      v.setUint32(HDR, id, true);
-      v.setUint32(HDR + 4, 1, true); // nr_entries
-      setU64(v, HDR + 8, phys);
-      v.setUint32(HDR + 16, bytes, true);
-    },
-  };
 }
 
 export const virtioGpuDriver: Driver = {

@@ -20,6 +20,7 @@ import type {
   ResourceDesc,
   Transfer,
 } from "../../../src/posix/renderer";
+import { WEBGPU } from "../../../src/posix/renderer";
 import {
   convertVertices,
   sibling,
@@ -244,7 +245,9 @@ const asFloat = (bits: number): number => ((word[0] = bits), float[0]);
 const minify = (n: number, level: number): number => Math.max(1, n >> level);
 
 class VirglRenderer implements Renderer {
+  readonly driver = WEBGPU;
   readonly capabilities: Uint8Array;
+  readonly direct = false;
   private readonly formats: Map<number, Format>;
   private readonly resources = new Map<number, Resource>();
   private readonly contexts = new Map<
@@ -252,6 +255,7 @@ class VirglRenderer implements Renderer {
     { states: Map<number, State>; current: State }
   >();
   private numbers = 0;
+  private lastResource = 0;
   private readonly said = new Set<string>();
   private lost = false;
 
@@ -303,7 +307,11 @@ class VirglRenderer implements Renderer {
 
   // -------------------------------------------------------------- resources
 
-  create(id: number, desc: ResourceDesc): boolean {
+  create(desc: ResourceDesc): number | null {
+    const id = ++this.lastResource;
+    return this.make3d(id, desc) ? id : null;
+  }
+  private make3d(id: number, desc: ResourceDesc): boolean {
     if (this.lost) return false;
     const { target, width, height, depth, layers, lastLevel } = desc;
     if (target === BUFFER) {
@@ -394,6 +402,14 @@ class VirglRenderer implements Renderer {
     r.texture?.gpu.destroy();
     this.groups.clear();
   }
+
+  // (Programs' memory is copied when they say so, wherever it is; and commands
+  // name only what their program has: execute's `m` says.)
+  back(): boolean {
+    return true;
+  }
+  attach(): void {}
+  detach(): void {}
 
   private resource(id: number): Resource {
     const r = this.resources.get(id);
@@ -1329,7 +1345,7 @@ class VirglRenderer implements Renderer {
     size: { w: number; h: number },
   ): { group: GPUBindGroup; offsets: number[] } {
     const st = s.stages[k];
-    const offsets = [this.arena.put(this.driver(s, size))];
+    const offsets = [this.arena.put(this.driverData(s, size))];
     const key: (string | number)[] = [l.key, this.arena.number];
     const entries: GPUBindGroupEntry[] = [
       {
@@ -1423,7 +1439,7 @@ class VirglRenderer implements Renderer {
   }
 
   /** What tgsi.ts's Driver has. */
-  private driver(s: State, size: { w: number; h: number }): Uint8Array {
+  private driverData(s: State, size: { w: number; h: number }): Uint8Array {
     const out = new Float32Array(DRIVER_BYTES / 4);
     const [sx, sy, sz, tx, ty] = s.viewport;
     // From the viewport's coordinates to the whole target's, whose first row is at y = 1.

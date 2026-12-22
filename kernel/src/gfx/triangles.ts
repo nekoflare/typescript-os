@@ -4,8 +4,8 @@
 // acceleration structures (here trees of boxes, each around what's in it);
 // a DispatchTriangleRays (context.ts) has two, as a level hardly changes
 // and what's in it always does. What a ray does is in the devices: the
-// HEL's in hel-triangles.ts, the GPU's in its shader
-// (platform/web/webgpu-triangles.ts), by the rules at the end of this file.
+// HEL's in hel-triangles.ts, the GPU's in its shader (hal-triangles.ts), by
+// the rules at the end of this file.
 import type { Vector3 } from "./math";
 import type { Rect, Texture } from "./context";
 

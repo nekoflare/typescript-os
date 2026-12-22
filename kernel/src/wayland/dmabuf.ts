@@ -20,7 +20,7 @@ import type {
 } from "./protocols";
 import type { Resource } from "./wire";
 import type { Server } from "./server";
-import { Buffer, SIDE, copyPixels } from "./surface";
+import { Buffer, SIDE, copyPixels, readFile } from "./surface";
 import type { Rect } from "./surface";
 
 // <drm_fourcc.h>'s: 8 bits a color, blue first, with alpha and without; and
@@ -44,7 +44,7 @@ const INVALID_WL_BUFFER = 7;
 const SAMPLING = 2;
 
 class GpuBuffer extends Buffer {
-  /** What was in it when it was last committed. */
+  /** What was in it when it was last committed, unless that's in its own memory. */
   private pixels: Uint32Array | null = null;
 
   constructor(
@@ -62,6 +62,17 @@ class GpuBuffer extends Buffer {
 
   override fetch(done: () => void): boolean {
     const { buffer } = this.file;
+    // (It's there until then, whatever its client does.)
+    const end = buffer.begin();
+    if (buffer.renderer.direct) {
+      // To its own memory, which is read where it is.
+      this.download(buffer.backing, () => {
+        // (It's read where it is: only then may it go.)
+        done();
+        end();
+      });
+      return true;
+    }
     const pixels = new Uint32Array(this.width * this.height);
     const bytes = new Uint8Array(pixels.buffer);
     const to: Memory = {
@@ -71,10 +82,17 @@ class GpuBuffer extends Buffer {
         return data.length;
       },
     };
-    // (It's there until then, whatever its client does.)
-    const end = buffer.begin();
-    buffer.renderer.download(
-      buffer.resource,
+    this.download(to, () => {
+      this.pixels = pixels;
+      end();
+      done();
+    });
+    return true;
+  }
+  private download(to: Memory, done: () => void): void {
+    const { renderer, resource } = this.file.buffer;
+    renderer.download(
+      resource,
       to,
       {
         level: 0,
@@ -83,16 +101,19 @@ class GpuBuffer extends Buffer {
         stride: this.width * 4,
         layerStride: 0,
       },
-      () => {
-        this.pixels = pixels;
-        end();
-        done();
-      },
+      done,
     );
-    return true;
   }
 
   read(to: Uint32Array, r: Rect): void {
+    const { renderer, memory } = this.file.buffer;
+    if (renderer.direct) {
+      const stride = this.width * 4;
+      if (this.flipped)
+        readFile(this, to, r, memory, (this.height - 1) * stride, -stride);
+      else readFile(this, to, r, memory, 0, stride);
+      return;
+    }
     if (this.pixels === null) return;
     const or = this.opaque ? 0xff000000 : 0;
     if (or === 0 && !this.flipped && r.x0 === 0 && r.x1 === this.width) {

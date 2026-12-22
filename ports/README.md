@@ -60,8 +60,10 @@ uses Wayland and OSS; Taisei (`taisei`) and QEMU (`qemu`: TCG only, GTK's,
 SDL's and VNC's displays) are its users.
 
 `libdrm` is what asks GPUs' devices (`ABI.md`), with our driver's header; fastfetch and
-Mesa do. Programs' OpenGL is the CPU's unless they're started with
-`LIBGL_ALWAYS_SOFTWARE=0`, which is the GPU's where there is one (`weston-simple-egl`).
+Mesa do. Programs' OpenGL is drawn by the GPU natively where there's one with a driver (a
+virtio GPU with 3D: `make run` has one), and by the CPU with `LIBGL_ALWAYS_SOFTWARE=1`; on
+the web it's the CPU's unless they're started with `LIBGL_ALWAYS_SOFTWARE=0`
+(`weston-simple-egl`).
 
 `oss` is Open Sound System's `<sys/soundcard.h>` and `ossplay`: the devices are the
 kernel's (`ABI.md`), and its mixers' programs aren't there, as volumes are the

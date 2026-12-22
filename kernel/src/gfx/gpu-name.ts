@@ -1,6 +1,7 @@
-// What a browser's WebGL says of the GPU, taken apart: WebGPU keeps to the
-// vendor and the chip's family, while UNMASKED_RENDERER_WEBGL has the card's
-// name, in ANGLE's form ("ANGLE (VENDOR, RENDERER, DRIVER)") or plain.
+// What OpenGL says of a GPU (GL_RENDERER), taken apart. Of a browser it's
+// UNMASKED_RENDERER_WEBGL, as WebGPU keeps to the vendor and the chip's
+// family: the card's name, in ANGLE's form ("ANGLE (VENDOR, RENDERER,
+// DRIVER)") or plain. Of a virgl GPU it's the host's, plain.
 export type GpuName = {
   name: string;
   vendor: string | null;

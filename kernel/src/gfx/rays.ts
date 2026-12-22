@@ -4,7 +4,7 @@
 // (context.ts). Everything is a capsule, a rod with round ends: a ball is
 // one of no length, a pipe one from each bend to the next. What a ray does
 // is in the devices: the HEL's in hel-rays.ts, the GPU's in its shader
-// (platform/web/webgpu.ts), the same but for how many rays there are.
+// (hal.ts), the same but for how many rays there are.
 import type { Vector3 } from "./math";
 
 export type Capsule = {

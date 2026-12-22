@@ -1,13 +1,15 @@
 // What draws, by Direct3D's names: a Device, of an adapter. There are two
 // kinds. The HAL's (the hardware abstraction layer) are the machine's GPUs,
 // where something reaches them: on the web, WebGPU does
-// (platform/web/webgpu.ts, which the platform gives as `graphicsHal`). The
+// (platform/web/webgpu.ts, which the platform gives as `graphicsHal`), and
+// natively a driver that takes virgl's commands (@/gpu/hal). The
 // HEL's (the hardware emulation layer, hel.ts) is a software rasterizer, and
 // is always there. Apps that draw with @/gfx run on every system: which
 // device they get is only a matter of speed.
 import type { Renderer } from "@/posix/renderer";
 import type { Surface } from "@/fb";
 import type { DeviceContext } from "./context";
+import { nativeHal } from "@/gpu/hal";
 import { HEL, HelDevice } from "./hel";
 
 /** An adapter: something that draws, or a graphics card that can't be drawn with, and what it says of itself (null: it doesn't say). */
@@ -63,7 +65,9 @@ export type Hal = {
 };
 
 const hal = (): Hal | undefined =>
-  (globalThis as { graphicsHal?: Hal }).graphicsHal;
+  __JSOS_ARCH__ === "web"
+    ? (globalThis as { graphicsHal?: Hal }).graphicsHal
+    : nativeHal();
 
 /** What there is to draw with, the best first and the HEL last. */
 /** For the POSIX agent; null if there's none to be had. */

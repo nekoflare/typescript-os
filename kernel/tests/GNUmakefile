@@ -15,6 +15,7 @@
 #   make test-fs    fstest, briefly (500 operations)
 #   make test-usb   usbtest
 #   make test-pwr   pwrtest
+#   make test-gpu   gputest
 #   make test-font  text (src/font) on the host: metrics, shaping and glyphs
 #                   against recorded ones (fonttest.mjs)
 #   make test-flex  flextest
@@ -39,6 +40,14 @@
 #   make pwrtest    the power graph's planner (clocks, rails, domains,
 #                   resets) on the host, against a simulated SoC that checks
 #                   every step (SEED=n ROUNDS=n)
+#   make gputest    the native GPU on the host (virtio-gpu's driver, the layer
+#                   above it, programs' DRM), against a simulated device that
+#                   checks what it's told (SEED=n ROUNDS=n, V=1 prints all)
+#   make virgltest  what @/gfx draws by virgl's commands on the host, with its
+#                   GPU (virglrenderer's virgl_test_server): the shaders'
+#                   compiler, against values worked out in JavaScript, and
+#                   pictures, Doom's too, against the software rasterizer's.
+#                   No part of make test, as it needs a GPU
 #   make flextest   flexbox layout (src/flexbox/) on the host: recorded trees
 #                   (flextest.txt) laid out to the bit as Yoga laid them out
 #                   (CASE=name: that one, all it prints)
@@ -189,13 +198,15 @@ define host_test
 	cd .. && node tests/$(1).mjs $(2) > "$(abspath $(RESULTS))/$(1).txt" || { cat "$(abspath $(RESULTS))/$(1).txt"; exit 1; }
 endef
 
-.PHONY: test-fs test-usb test-pwr test-font test-flex test-net
+.PHONY: test-fs test-usb test-pwr test-gpu test-font test-flex test-net
 test-fs:
 	$(call host_test,fstest,1 500)
 test-usb:
 	$(call host_test,usbtest)
 test-pwr:
 	$(call host_test,pwrtest,1 2000)
+test-gpu:
+	$(call host_test,gputest,1 16000)
 test-font:
 	$(call host_test,fonttest)
 test-flex:
@@ -205,7 +216,7 @@ test-net:
 test-dom:
 	$(call host_test,domtest)
 
-.PHONY: usbtest nettest domtest fstest pwrtest flextest
+.PHONY: usbtest nettest domtest fstest pwrtest gputest virgltest flextest
 usbtest:
 	cd .. && node tests/usbtest.mjs $(if $(V),-v)
 nettest:
@@ -216,6 +227,11 @@ fstest:
 	cd .. && node tests/fstest.mjs $(or $(SEED),1) $(or $(OPS),1500)
 pwrtest:
 	cd .. && node tests/pwrtest.mjs $(or $(SEED),1) $(or $(ROUNDS),2000)
+gputest:
+	cd .. && node tests/gputest.mjs $(or $(SEED),1) $(or $(ROUNDS),16000) $(if $(V),-v)
+virgltest:
+	cd .. && node tests/virgl/wgsltest.mjs $(SEED)
+	cd .. && node tests/virgl/gfxtest.mjs
 flextest:
 	cd .. && node tests/flextest.mjs $(CASE)
 

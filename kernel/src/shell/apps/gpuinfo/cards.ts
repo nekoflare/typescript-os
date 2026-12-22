@@ -1,7 +1,7 @@
 // The machine's graphics cards, as PCI and their drivers describe them: for
 // GPUInfo, which is told in its agent (apps.tsx's `told`), the tree of
-// devices being the desktop's. None of them draws for @/gfx: there are no
-// drivers for GPUs' engines, only for showing pixels.
+// devices being the desktop's. Most of them don't draw for @/gfx, as there
+// are few drivers for GPUs' engines (@/gpu), and more for showing pixels.
 import { useDisplay } from "@/display";
 import { eachDevice } from "@/hw/device";
 import {
@@ -14,6 +14,8 @@ import {
 import type { PciFunction } from "@/hw/pci/pci";
 
 export type Card = {
+  /** Its device's place in the tree, by which an adapter is known to be it. */
+  path: string;
   name: string;
   vendor: string;
   vendorId: number;
@@ -56,6 +58,7 @@ export function graphicsCards(): Card[] {
     const f = d.pci;
     if (f === null || f.classCode !== DISPLAY) return;
     out.push({
+      path: d.path(),
       name: `${vendorName(f.vendorId)} ${deviceName(f)}`,
       vendor: vendorName(f.vendorId),
       vendorId: f.vendorId,

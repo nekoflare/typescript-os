@@ -3,18 +3,21 @@
 // for who only draws. The calls and their structures are DRM's own
 // (<drm/drm.h>, the port `libdrm`'s), numbered as the BSDs number ioctl's.
 //
-// Its one driver is `webgpu`: the GPU a browser gives (@/gfx's HAL), on the
-// web. Where there's no driver for a GPU it has no device. The driver's own
-// call says what the browser tells of the GPU (<drm/webgpu_drm.h>), with
-// nothing where it doesn't. It has no display (modes are the desktop's): what
-// isn't there fails as DRM has it fail.
+// It has two drivers. `webgpu` is the web's: the GPU a browser gives (@/gfx's
+// HAL). Its own call says what the browser tells of the GPU
+// (<drm/webgpu_drm.h>), with nothing where it doesn't. `virtio_gpu` is
+// virtio's GPUs', natively: the driver other systems have by that name, as it
+// was before it had fences that are files (0.0.1). Where there's no driver
+// for a GPU it has no device. Neither has a display (modes are the
+// desktop's): what isn't there fails as DRM has it fail.
 //
-// What it draws, it's told in virgl's commands, as Mesa's driver for virtual
-// machines writes them, by that driver's calls (<drm/virtgpu_drm.h>). Who
-// carries them out is a Renderer (renderer.ts); here are the buffers: a
-// resource the GPU has, and memory of the program's for it, which it maps.
-// What's copied between the two is what it says. Files share a buffer by a
-// descriptor of it (PRIME), which is how a window's contents get to Wayland.
+// What either draws, it's told in virgl's commands, as Mesa's driver for
+// virtual machines writes them, by that driver's calls
+// (<drm/virtgpu_drm.h>). Who carries them out is a Renderer (renderer.ts);
+// here are the buffers: a resource the GPU has, and memory of the program's
+// for it, which it maps. What's copied between the two is what it says. Files
+// share a buffer by a descriptor of it (PRIME), which is how a window's
+// contents get to Wayland.
 import { FD, Layout, OPEN, io, ior, iow, iowr } from "./abi";
 import { fileOf, newFd } from "./calls";
 import {
@@ -33,9 +36,12 @@ import {
 import type { Thread } from "./process";
 import type { AdapterDesc } from "@/gfx/device";
 import { PAGE } from "./pool";
+import type { Range } from "@/gpu/protocol";
+import { WEBGPU } from "./renderer";
 import type {
+  Backing,
+  DriverDesc,
   Memories,
-  Memory,
   Renderer,
   ResourceDesc,
   Transfer,
@@ -48,11 +54,8 @@ export const RENDER = 128;
 /** Cards at most: a card's minor number is below the render nodes'. */
 export const CARDS_MAX = 64;
 
-const NAME = "webgpu";
-const VERSION = [0, 0, 1] as const;
 /** (DRM says no date any more, but has the field.) */
 const DATE = "0";
-const DESCRIPTION = "WebGPU, the browser's";
 
 const VERSIONS = new Layout("drm_version", {
   version_major: "int",
@@ -129,6 +132,15 @@ const WAIT_NOWAIT = 1;
 const COMMANDS_MAX = 4 << 20;
 const HANDLES_MAX = 65536;
 const MEMORY_MAX = 2 ** 31;
+/** Buffers and contexts there can be in all: fewer than a GPU's driver lets this kernel have (@/gpu/gpu), which would have none any more if it asked for more. */
+const BUFFERS_MAX = 131072;
+const CONTEXTS_MAX = 1024;
+/** What a GPU that does things later may still have to do, of one file's and of all: submissions and copies, and bytes of both. Then whoever has more for it waits. */
+const UNDONE_MAX = 64;
+const UNDONE_ALL = 128;
+const UNDONE_BYTES = 32 << 20;
+/** And buffers it hasn't let go of yet: then whoever makes one waits. */
+const LEAVING_MAX = 1024;
 /** Where what can be mapped of a card begins: no other file has offsets like that. */
 const OFFSETS = 2 ** 32;
 
@@ -158,11 +170,15 @@ const MAKERS: Record<string, number> = {
 };
 
 type Card = {
+  driver: DriverDesc;
   info: Uint8Array;
   /** Who draws; null: nobody could, and it only says what it is. */
   renderer: Renderer | null;
   /** Who may change who else may use it: the first who opened it, until it lets go. */
   master: CardOpen | null;
+  contexts: number;
+  /** What its GPU was told and hasn't done; whoever waits for it to be less. */
+  undone: { count: number; bytes: number; leaving: number; less: WaitQueue };
 };
 
 export class Drm {
@@ -179,15 +195,22 @@ export class Drm {
       .filter((g) => isCard(g.desc))
       .slice(0, CARDS_MAX)
       .map((g) => ({
+        driver: g.renderer?.driver ?? WEBGPU,
         info: describe(g.desc),
         renderer: g.renderer,
         master: null,
+        contexts: 0,
+        undone: { count: 0, bytes: 0, leaving: 0, less: new WaitQueue() },
       }));
     return this.cards.length;
   }
   /** The number of the first that draws; -1: none does. */
   get drawing(): number {
     return this.cards.findIndex((c) => c.renderer !== null);
+  }
+  /** Whether programs' OpenGL is that one's without their asking. */
+  get complete(): boolean {
+    return this.cards[this.drawing]?.driver.complete ?? false;
   }
 
   open(node: Inode, t: Thread | null, flags: number, minor: number): OpenFile {
@@ -236,13 +259,13 @@ function describe(a: AdapterDesc): Uint8Array {
   });
 }
 
-let lastResource = 0;
 let nextOffset = OFFSETS;
 let bytes = 0;
+let buffers = 0;
 
 /** A buffer object: a resource the GPU has, and a program's memory for it. */
 export class BufferObject {
-  readonly resource = ++lastResource;
+  readonly resource: number;
   /** Where in the card's file it's mapped. */
   readonly offset = nextOffset;
   readonly size: number;
@@ -251,6 +274,8 @@ export class BufferObject {
   private pending = 0;
   readonly idle = new WaitQueue();
   private refs = 0;
+  /** Nobody has it any more. */
+  private ended = false;
 
   /** Throws a SysError if there can't be one. */
   constructor(
@@ -262,22 +287,76 @@ export class BufferObject {
   ) {
     this.size = Math.max(PAGE, Math.ceil(size / PAGE) * PAGE);
     if (bytes + this.size > t.kernel.room(MEMORY_MAX)) fail(ENOMEM);
-    if (!renderer.create(this.resource, desc)) fail(EINVAL);
-    nextOffset += this.size;
-    bytes += this.size;
+    if (buffers >= t.kernel.room(BUFFERS_MAX)) fail(ENOMEM);
     this.memory = new MemoryFile(t.kernel.pool, 0o600, 0, 0);
     this.memory.truncate(this.size);
     this.memory.users++;
+    const n = renderer.create(desc, this.backing);
+    if (n === null) {
+      this.memory.users--;
+      this.memory.released();
+      fail(EINVAL);
+    }
+    this.resource = n;
+    nextOffset += this.size;
+    bytes += this.size;
+    buffers++;
   }
+
+  /** Frames of its memory that the GPU has. */
+  private frames: number[] = [];
+  /** Its memory for the renderer: nothing's read or written past its end. */
+  readonly backing: Backing = {
+    read: (out, pos) => this.memory.read(out, pos),
+    write: (data, pos) =>
+      pos >= this.size
+        ? 0
+        : this.memory.write(
+            data.subarray(0, Math.min(data.length, this.size - pos)),
+            pos,
+          ),
+    ranges: () => {
+      const { pool } = this.memory;
+      const out: Range[] = [];
+      // (Not some of them, which it'd keep, where there isn't room for all.)
+      let missing = 0;
+      for (let i = this.frames.length; i * PAGE < this.size; i++)
+        if (this.memory.frameAt(i) === 0) missing++;
+      if (missing > pool.room) return null;
+      for (let i = this.frames.length; i * PAGE < this.size; i++) {
+        const frame = this.memory.pageFrame(i);
+        if (frame <= 0) return null;
+        this.frames.push(frame);
+      }
+      for (const f of this.frames) {
+        const phys = (pool.first + f) * PAGE;
+        const last = out[out.length - 1];
+        if (last !== undefined && last.phys + last.length === phys)
+          last.length += PAGE;
+        else out.push({ phys, length: PAGE });
+      }
+      return out;
+    },
+    release: () => {
+      for (const f of this.frames.splice(0)) this.memory.pool.unref(f);
+      if (!this.ended) return;
+      this.card.undone.leaving--;
+      this.card.undone.less.wake();
+    },
+  };
   ref(): this {
     this.refs++;
     return this;
   }
   unref(): void {
-    if (--this.refs > 0) return;
+    // (A window's buffer may be shown, and so waited for, once more after that.)
+    if (--this.refs > 0 || this.ended) return;
+    this.ended = true;
+    if (this.renderer.direct) this.card.undone.leaving++;
     this.renderer.destroy(this.resource);
     bytes -= this.size;
-    // (Its pages stay for as long as they're mapped.)
+    buffers--;
+    // (Its pages stay for as long as they're mapped, or the GPU has them.)
     this.memory.users--;
     this.memory.released();
   }
@@ -323,6 +402,8 @@ class CardOpen extends OpenFile {
   private lastHandle = 0;
   /** Its contexts, at the renderer. */
   private context = 0;
+  /** What it had the GPU told that isn't done. */
+  private undone = 0;
 
   constructor(
     private readonly drm: Drm,
@@ -346,7 +427,10 @@ class CardOpen extends OpenFile {
   protected override closed(): void {
     this.drm.forget(this);
     if (this.card.master === this) this.card.master = null;
-    if (this.context !== 0) this.card.renderer?.close(this.context);
+    if (this.context !== 0) {
+      this.card.renderer?.close(this.context);
+      this.card.contexts--;
+    }
     for (const b of this.handles.values()) b.unref();
     this.handles.clear();
     this.resources.clear();
@@ -354,15 +438,49 @@ class CardOpen extends OpenFile {
 
   // -------------------------------------------------------------- buffers
 
-  private handle(b: BufferObject): number {
-    for (const [n, has] of this.handles) if (has === b) return n;
+  private handle(t: Thread, b: BufferObject): number {
+    if (this.resources.has(b.resource))
+      for (const [n, has] of this.handles) if (has === b) return n;
     if (this.handles.size >= HANDLES_MAX) fail(ENOSPC);
+    const context = this.drawn(t, b.renderer);
     this.handles.set(++this.lastHandle, b.ref());
     this.resources.set(b.resource, b);
+    b.renderer.attach(context, b.resource);
     return this.lastHandle;
   }
   private buffer(handle: number): BufferObject {
     return this.handles.get(handle) ?? fail(ENOENT);
+  }
+  /** Its context, made when there's something for it. */
+  private drawn(t: Thread, r: Renderer): number {
+    if (this.context !== 0) return this.context;
+    if (this.card.contexts >= t.kernel.room(CONTEXTS_MAX)) fail(ENOMEM);
+    this.card.contexts++;
+    return (this.context = r.open());
+  }
+  /** Waits until the GPU has less to do, if that's much: programs would have it told more and more otherwise, which it's kept for. */
+  private pace(t: Thread, r: Renderer): void {
+    if (!r.direct) return;
+    const { count, bytes, less } = this.card.undone;
+    if (
+      this.undone >= UNDONE_MAX ||
+      count >= UNDONE_ALL ||
+      bytes >= UNDONE_BYTES
+    )
+      t.block([less]);
+  }
+  /** It's told something of so many bytes; what's returned says it's done. */
+  private told(size: number): () => void {
+    const { undone } = this.card;
+    this.undone++;
+    undone.count++;
+    undone.bytes += size;
+    return () => {
+      this.undone--;
+      undone.count--;
+      undone.bytes -= size;
+      undone.less.wake();
+    };
   }
   private renderer(): Renderer {
     return this.card.renderer ?? fail(EOPNOTSUPP);
@@ -405,10 +523,14 @@ class CardOpen extends OpenFile {
         if (u32(40) !== 0) return fail(EINVAL);
         if (this.handles.size >= HANDLES_MAX) return fail(ENOSPC);
         if (u32(48) > MEMORY_MAX) return fail(ENOMEM);
+        const { undone } = this.card;
+        if (undone.leaving >= LEAVING_MAX) return t.block([undone.less]);
+        const renderer = this.renderer();
+        this.drawn(t, renderer);
         const b = new BufferObject(
           t,
           this.card,
-          this.renderer(),
+          renderer,
           {
             target: u32(0),
             format: u32(4),
@@ -422,8 +544,11 @@ class CardOpen extends OpenFile {
           },
           u32(48),
         );
-        put(40, this.handle(b));
+        put(40, this.handle(t, b));
         put(44, b.resource);
+        // (A fence of Mesa's, which is over when the GPU got to where it was made.)
+        if (b.renderer.direct && b.desc.bind === BIND_CUSTOM)
+          b.renderer.finished(b.begin());
         return 0;
       }
       case RESOURCE_INFO: {
@@ -434,7 +559,8 @@ class CardOpen extends OpenFile {
         return 0;
       }
       case MAP: {
-        const { offset } = this.buffer(u32(8));
+        const { offset, renderer, resource } = this.buffer(u32(8));
+        if (!renderer.back(resource)) return fail(ENOMEM);
         put(0, offset % 2 ** 32);
         put(4, Math.floor(offset / 2 ** 32));
         return 0;
@@ -456,10 +582,18 @@ class CardOpen extends OpenFile {
           stride: u32(36),
           layerStride: u32(40),
         };
-        const m = within(b);
-        if (request === TRANSFER_TO_HOST)
-          b.renderer.upload(b.resource, m, what);
-        else b.renderer.download(b.resource, m, what, b.begin());
+        this.pace(t, b.renderer);
+        if (!b.renderer.back(b.resource)) return fail(ENOMEM);
+        const begin = (): (() => void) => {
+          const ends = [b.begin(), this.told(b.size)];
+          return () => {
+            for (const end of ends) end();
+          };
+        };
+        if (request === TRANSFER_TO_HOST) {
+          b.renderer.upload(b.resource, b.backing, what);
+          if (b.renderer.direct) b.renderer.finished(begin());
+        } else b.renderer.download(b.resource, b.backing, what, begin());
         return 0;
       }
       case WAIT: {
@@ -474,6 +608,7 @@ class CardOpen extends OpenFile {
         // (Fences that are files, and rings, aren't there.)
         if (u32(0) !== 0 || size % 4 !== 0) return fail(EINVAL);
         if (size > COMMANDS_MAX || count > HANDLES_MAX) return fail(E2BIG);
+        this.pace(t, renderer);
         const used = new Uint32Array(
           t.readBytes(u64(16), count * 4).slice().buffer,
         );
@@ -481,20 +616,22 @@ class CardOpen extends OpenFile {
         const commands = new Uint32Array(
           t.readBytes(u64(8), size).slice().buffer,
         );
-        this.context ||= renderer.open();
-        renderer.execute(this.context, commands, this.memories);
-        for (const b of buffers)
-          if (b.desc.bind === BIND_CUSTOM) renderer.finished(b.begin());
+        renderer.execute(this.drawn(t, renderer), commands, this.memories);
+        const ends = buffers
+          .filter((b) => renderer.direct || b.desc.bind === BIND_CUSTOM)
+          .map((b) => b.begin());
+        if (renderer.direct) ends.push(this.told(size));
+        if (ends.length > 0)
+          renderer.finished(() => {
+            for (const end of ends) end();
+          });
         return 0;
       }
     }
     return null;
   }
   private readonly memories: Memories = {
-    memory: (n) => {
-      const b = this.resources.get(n);
-      return b === undefined ? null : within(b);
-    },
+    memory: (n) => this.resources.get(n)?.backing ?? null,
     busy: (n) => this.resources.get(n)?.begin() ?? ((): void => {}),
   };
 
@@ -502,13 +639,14 @@ class CardOpen extends OpenFile {
     const d = new DataView(data.buffer, data.byteOffset, data.length);
     switch (request) {
       case GET_VERSION: {
-        const [major, minor, patch] = VERSION;
+        const { driver } = this.card;
+        const [major, minor, patch] = driver.version;
         d.setInt32(VERSIONS.offset("version_major"), major, true);
         d.setInt32(VERSIONS.offset("version_minor"), minor, true);
         d.setInt32(VERSIONS.offset("version_patchlevel"), patch, true);
-        this.text(t, VERSIONS, data, "name_len", "name", NAME);
+        this.text(t, VERSIONS, data, "name_len", "name", driver.name);
         this.text(t, VERSIONS, data, "date_len", "date", DATE);
-        this.text(t, VERSIONS, data, "desc_len", "desc", DESCRIPTION);
+        this.text(t, VERSIONS, data, "desc_len", "desc", driver.description);
         return 0;
       }
       case GET_CAP:
@@ -519,6 +657,7 @@ class CardOpen extends OpenFile {
         if (b === undefined) return fail(EINVAL);
         this.handles.delete(n);
         this.resources.delete(b.resource);
+        b.renderer.detach(this.context, b.resource);
         b.unref();
         return 0;
       }
@@ -535,10 +674,11 @@ class CardOpen extends OpenFile {
         const f = fileOf(t, d.getInt32(8, true));
         if (!(f instanceof SharedBuffer) || f.buffer.card !== this.card)
           return fail(EINVAL);
-        d.setUint32(0, this.handle(f.buffer), true);
+        d.setUint32(0, this.handle(t, f.buffer), true);
         return 0;
       }
       case WEBGPU_INFO:
+        if (this.card.driver.name !== WEBGPU.name) return fail(EINVAL);
         data.set(this.card.info);
         return 0;
     }
@@ -548,8 +688,14 @@ class CardOpen extends OpenFile {
     if (this.render) return fail(this.known(request) ? EACCES : EINVAL);
     switch (request) {
       case GET_UNIQUE:
-        // (Where it is on a bus, which the browser doesn't say.)
-        this.text(t, UNIQUE, data, "unique_len", "unique", "");
+        this.text(
+          t,
+          UNIQUE,
+          data,
+          "unique_len",
+          "unique",
+          this.card.driver.unique,
+        );
         return 0;
       case GET_MAGIC:
         this.magic ||= this.drm.magic(this);
@@ -633,15 +779,3 @@ class CardOpen extends OpenFile {
     );
   }
 }
-
-/** A buffer's memory for the renderer: nothing's read or written past its end. */
-const within = (b: BufferObject): Memory => ({
-  read: (out, pos) => b.memory.read(out, pos),
-  write: (data, pos) =>
-    pos >= b.size
-      ? 0
-      : b.memory.write(
-          data.subarray(0, Math.min(data.length, b.size - pos)),
-          pos,
-        ),
-});

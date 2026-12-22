@@ -1,5 +1,5 @@
 // Ray tracing of textured triangles by the GPU: what a context's
-// DispatchTriangleRays recorded, for webgpu.ts. src/gfx/triangles.ts says
+// DispatchTriangleRays recorded, for hal.ts. triangles.ts says
 // what's where and what a ray does, and hel-triangles.ts does the same with
 // the CPU. The rays are traced in a pass of their own, before the picture's,
 // into a texture of what's seen, as bright as it is; the picture's pass puts
@@ -22,12 +22,26 @@ import {
   TRI_EYE,
   TRI_OFF,
   TRI_RIGHT,
-} from "../../src/gfx/triangles";
+} from "./triangles";
+import type { TextureTable, TriangleAccelerationStructure } from "./triangles";
+import type { Command } from "./context";
+import { GPUBufferUsage, GPUShaderStage, GPUTextureUsage } from "./gpu";
 import type {
-  TextureTable,
-  TriangleAccelerationStructure,
-} from "../../src/gfx/triangles";
-import type { Command } from "../../src/gfx/context";
+  GPUBindGroup,
+  GPUBindGroupLayout,
+  GPUBlendComponent,
+  GPUBuffer,
+  GPUColorTargetState,
+  GPUCommandEncoder,
+  GPUDevice,
+  GPURenderPassDescriptor,
+  GPURenderPassEncoder,
+  GPURenderPassTimestampWrites,
+  GPURenderPipeline,
+  GPUTexture,
+  GPUTextureBindingLayout,
+  GPUTextureFormat,
+} from "./gpu";
 
 type Triangles = Extract<Command, { Type: "TRIANGLES" }>;
 
@@ -439,6 +453,8 @@ struct Met {
       let hit = meets(k.which, way(k.place.xy + spot(i)));
       if (texel(texture, coordinates(k.which, hit.at)) < 0x1000000) { there &= ~(1u << u32(i)); }
     }
+    // (A mask doesn't count natively where there's one sample: OpenGL's rule.)
+    if ((there & ((1u << u32(c.right.w)) - 1)) == 0) { discard; }
   }
   return Met(vec2u((k.which + 1) & 0xffff, (k.which + 1) >> 16), there);
 }
@@ -1374,11 +1390,7 @@ export class TriangleRays {
     data: Float32Array | Uint32Array,
     at = 0,
   ): void {
-    this.device.queue.writeBuffer(
-      v.buffers[which]!,
-      at * 4,
-      data as BufferSource,
-    );
+    this.device.queue.writeBuffer(v.buffers[which]!, at * 4, data);
   }
 
   /** A structure's nodes, in pairs: its root where it's told, and the nth of the others n after `base`. */

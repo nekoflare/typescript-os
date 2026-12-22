@@ -1,7 +1,7 @@
-// The HEL's ray tracing: what the GPU's shader does (platform/web/webgpu.ts,
-// which has to be kept the same), with the CPU, so there are far fewer rays:
-// one for a block of pixels, as many blocks as RAYS, reflected once. The
-// vectors are plain numbers, for speed.
+// The HEL's ray tracing: what the GPU's shader does (hal.ts, which has to be
+// kept the same), with the CPU, so there are far fewer rays: one for a block
+// of pixels, as many blocks as RAYS, reflected once. The vectors are plain
+// numbers, for speed.
 import {
   PRIMITIVE,
   RAYS_AHEAD,

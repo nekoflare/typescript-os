@@ -111,8 +111,21 @@ function begin(m: Start): void {
   posix.kernel.onShutdown = (restart) => send({ type: "shutdown", restart });
   posix.kernel.onHostname = (name) => send({ type: "hostname", name });
   posix.kernel.hostname = m.hostname;
-  // (A browser takes its time to say what GPUs there are.)
-  void findGpus();
+  // (A browser takes its time to say what GPUs there are, and nothing's told
+  // of one there unasked: nobody waits for it.)
+  void findGpus().then(release, release);
+  if (__JSOS_ARCH__ === "web") release();
+  else setTimeout(release, GPUS_MS);
+}
+
+/** What came since the first program was to start, until it's known what programs are told of GPUs. */
+let held: ToPosix[] | null = [];
+/** How long that may take. */
+const GPUS_MS = 3000;
+function release(): void {
+  const all = held ?? [];
+  held = null;
+  for (const m of all) hear(m);
 }
 
 async function findGpus(): Promise<void> {
@@ -163,8 +176,8 @@ const environment = (a: User): string[] => {
     `WAYLAND_DISPLAY=${display}`,
     "XDG_SESSION_TYPE=wayland",
     "XDG_CURRENT_DESKTOP=TypeScriptOS",
-    // (Until what the GPU is drawn with has all the OpenGL the CPU's has: 0 is the GPU.)
-    "LIBGL_ALWAYS_SOFTWARE=1",
+    // (Where too little of OpenGL is drawn by the GPU: 0 is that all the same.)
+    ...(posix.kernel.drm.complete ? [] : ["LIBGL_ALWAYS_SOFTWARE=1"]),
   ];
 };
 
@@ -292,6 +305,8 @@ onmessage = (e: MessageEvent<ToPosix>) => {
 };
 function hear(m: ToPosix): void {
   if (m.type === "start") return begin(m);
+  const starts = m.type === "open" || m.type === "launch";
+  if (held !== null && (held.length > 0 || starts)) return void held.push(m);
   try {
     receive(m);
   } catch (x) {

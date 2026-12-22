@@ -1,8 +1,8 @@
 // The HEL's ray tracing of triangles: what the GPU's shader does
-// (platform/web/webgpu-triangles.ts), by the rules at the end of
-// triangles.ts, with the CPU, so there are far fewer rays: one for a block of
-// pixels, as many blocks as RAYS, reflected once at most, and one for a
-// shadow, to the middle of a lamp, of the few brightest lamps there.
+// (hal-triangles.ts), by the rules at the end of triangles.ts, with the CPU,
+// so there are far fewer rays: one for a block of pixels, as many blocks as
+// RAYS, reflected once at most, and one for a shadow, to the middle of a
+// lamp, of the few brightest lamps there.
 //
 // For speed the vectors are plain numbers. And jsosc indexes arrays directly
 // that are parameters, or constants of the module; but it takes a parameter

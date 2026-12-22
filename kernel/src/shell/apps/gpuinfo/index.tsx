@@ -1,9 +1,10 @@
 // GPUInfo: what draws for the system's apps, as TechPowerUp's GPU-Z shows a
 // graphics card, in Windows 95's controls whatever the look. What it lists
 // and measures is @/gfx's: its adapters (on the web the browser's GPU, by
-// WebGPU, and everywhere the software rasterizer), and besides them the
-// machine's graphics cards (cards.ts), which nothing draws with yet. The "?"
-// by the bus opens the render test, whose frames the Sensors tab graphs.
+// WebGPU, natively one whose driver draws, and everywhere the software
+// rasterizer), and besides them the machine's graphics cards (cards.ts) that
+// nothing draws with. The "?" by the bus opens the render test, whose frames
+// the Sensors tab graphs.
 // What nobody says is shown as Unknown, and not guessed.
 import { timeNow } from "jsos:intrinsics";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -187,7 +188,7 @@ const FEATURES: [string, string][] = [
 ];
 
 const API: Record<AdapterDesc["DriverType"], string> = {
-  HAL: "WebGPU (HAL)",
+  HAL: __JSOS_ARCH__ === "web" ? "WebGPU (HAL)" : "virgl (HAL)",
   HEL: "Software (HEL)",
   NULL: "None",
 };
@@ -322,7 +323,13 @@ function CardPage({ entry, onTest }: { entry: Entry; onTest: () => void }) {
             flexBasis: 0,
           }}
         >
-          <Has label="Compute" on={a.DriverType === "HAL"} />
+          <Has
+            label="Compute"
+            on={
+              a.DriverType === "HAL" &&
+              (__JSOS_ARCH__ === "web" || a.Features.includes("compute"))
+            }
+          />
           {FEATURES.map(([label, name]) => (
             <Has key={name} label={label} on={a.Features.includes(name)} />
           ))}
@@ -764,9 +771,13 @@ export function GpuInfo({ id, arg, width, height }: AppProps) {
     let live = true;
     void EnumAdapters().then((found) => {
       if (!live) return;
+      const cards = parseCards(arg);
+      const cardOf = (a: AdapterDesc): Card | null =>
+        cards.find((c) => a.Id === `virgl:${c.path}`) ?? null;
+      const known = found.map(cardOf);
       setEntries([
-        ...parseCards(arg).map(entryOf),
-        ...found.map((adapter): Entry => ({ adapter, card: null })),
+        ...cards.filter((c) => !known.includes(c)).map(entryOf),
+        ...found.map((adapter, i): Entry => ({ adapter, card: known[i] })),
       ]);
       // What a GPU is for; the CPU alone has the light one to begin with.
       if (found.some((a) => a.DriverType === "HAL" && !a.Software))

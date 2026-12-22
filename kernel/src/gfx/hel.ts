@@ -1,9 +1,9 @@
 // The HEL, Direct3D's name for this: a software rasterizer, which draws what
 // a DeviceContext (context.ts) recorded with the CPU. It's the picture a GPU
-// draws of it (platform/web/webgpu.ts), but for smoothed edges, and textures'
-// pictures, which are made bigger or smaller by the nearest pixels. Meshes are
-// lit at their vertices, cut at the near plane, and hidden by a depth buffer
-// of 1 / distance; triangles are filled a row at a time, the pixels whose
+// draws of it (hal.ts), but for smoothed edges, and textures' pictures, which
+// are made bigger or smaller by the nearest pixels. Meshes are lit at their
+// vertices, cut at the near plane, and hidden by a depth buffer of
+// 1 / distance; triangles are filled a row at a time, the pixels whose
 // centers are inside, so that triangles that share an edge neither miss a
 // pixel of it nor draw one twice.
 import { machineInfo } from "jsos:intrinsics";
