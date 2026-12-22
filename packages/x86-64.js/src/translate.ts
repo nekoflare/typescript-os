@@ -33,18 +33,21 @@ import {
   STATUS,
   Shift,
   ZF,
+  went,
 } from "./insn.js";
 import type { Insn } from "./insn.js";
 import type { Interpreter } from "./interpret.js";
+import { LONGEST } from "./decode.js";
 import { Access, EDGE, FAULT, PAGE } from "./memory.js";
 import type { Memory } from "./memory.js";
-import { toDouble, toSingle, upperImmediate, upperProduct } from "./sse.js";
+import { toSingle, upperImmediate } from "./sse.js";
 import type { createSse } from "./sse.js";
 import { Sse, Whole } from "./sseops.js";
 import {
   EXIT,
   FLAG_A,
   FLAG_KIND,
+  FRESH,
   FS_BASE,
   FUEL,
   GS_BASE,
@@ -60,24 +63,72 @@ import {
   TEMP,
   TEMP2,
   UPPER,
+  UPPERS,
   UPPER_HALF,
   XMM,
 } from "./state.js";
 
 export type Region = {
-  /** Runs it, the page it begins on being at `base`. */
-  run(base: number): void;
+  /** Runs it, the page it begins on being at `base`: whether that's all for now. (`end` is 0: see `practise`.) */
+  run(base: number, end: number): boolean;
   /** The frames it's of: how many pages from the first, and which. */
   readonly parts: { delta: number; frame: number }[];
-  /** One of them was written. */
+  /** One of them was written, or there's a better one to be made. */
   dead: boolean;
+  /** It's to be made again, whether it would have more in it or not. */
+  stale: boolean;
+  /** How often it's entered until it's made again, knowing more; and how often it was. */
+  left: number;
+  level: number;
+  /** What's in it: where its instructions are, and where jumps are known to go. */
+  readonly what: string;
+  /** How many instructions it might have been. */
+  readonly most: number;
 };
 
+/**
+ * How often a region is entered until it's looked at whether there's more to
+ * know of it: the first time, the second and so on.
+ */
+const ENTERED = [200000, 1000000, Infinity, Infinity, Infinity];
+/** How often an instruction is left to the interpreter before that's reckoned with. */
+const STRAYS = 30;
+/** And how often to be compiled for that, when its region is made again. */
+const SOME = 4;
+/** How often a region is still entered once it's to be made again: there's rarely only one such instruction. */
+const LEARNING = 300;
+/** What runs less often than that part of a region's beginning isn't in it. */
+const RARE = [1 / 4, 1 / 10];
+
+/** Arithmetic of vectors that's JavaScript's. */
+const PACKED: { [op: number]: string } = {
+  [Sse.Addps]: "+",
+  [Sse.Subps]: "-",
+  [Sse.Mulps]: "*",
+  [Sse.Addpd]: "+",
+  [Sse.Subpd]: "-",
+  [Sse.Mulpd]: "*",
+};
 /** The slot a shift's count is kept in, as the interpreter does. */
 const COUNT = 19;
 /** Instructions in a region, and those that are looked at to see whether flags are read. */
-const REGION = 350;
-const AHEAD = 6;
+const REGION = [40, 400];
+/** What goes straight on isn't cut before that. */
+const STRAIGHT = 400;
+/**
+ * How much source it may come to: V8's optimizing compiler takes no function
+ * of more than 60 KiB of bytecode, and this makes about as much as it's long.
+ */
+const LONG = 50000;
+/**
+ * About how many instructions run before a loop is left, to be entered again
+ * at its beginning: V8's best code is for functions that begin again, not for
+ * one that's in the middle of a loop.
+ */
+const LAP = 100000;
+/** Pages it may be on. */
+const PARTS = 12;
+const AHEAD = 16;
 /** Places in the table of what was entered last. */
 const ENTRIES = 1 << 14;
 
@@ -120,11 +171,21 @@ type Block = {
   dominator: Block | null;
   children: Block[];
   loop: boolean;
+  /** Its number, if it's gone to from anywhere: control comes in by more than one way. */
+  root: number;
   /** Flags somebody reads after each instruction, and before the first. */
   live: number[];
   liveIn: number;
   kinds: number[] | null;
   dirty: number;
+  /**
+   * Registers whose variables it reads as they are where it begins (the lower
+   * halves below, the upper from bit 16 on), those it sets, and those that
+   * are read there or later.
+   */
+  asks: number;
+  sets: number;
+  needs: number;
 };
 
 const signed = (v: number): string => (v < 0 ? `(${v})` : String(v));
@@ -244,6 +305,40 @@ function ends(i: Insn): boolean {
   return false;
 }
 
+/** Whether there's no other way for it, if it's left to the interpreter often, than to call that: it reads the memory it writes, say. */
+function onlyOne(i: Insn): boolean {
+  switch (i.op) {
+    case Op.Div:
+    case Op.Idiv:
+    case Op.XToInt:
+      return true;
+    case Op.Alu:
+      return i.d === MEM && i.aux !== Alu.Cmp;
+    case Op.Inc:
+    case Op.Dec:
+    case Op.Not:
+    case Op.Neg:
+    case Op.Shift:
+    case Op.Xadd:
+    case Op.Cmpxchg:
+    case Op.Xchg:
+      return i.d === MEM;
+  }
+  return false;
+}
+/** Whether it's never compiled code's: a call of the system's, an exception. */
+const stops = (i: Insn): boolean =>
+  i.op === Op.Syscall ||
+  i.op === Op.Sysenter ||
+  i.op === Op.Trap ||
+  i.op === Op.Invalid;
+/** What's so for a region the first time it's made, and what from then on. */
+const byLevel = ([first, later]: number[], level: number): number =>
+  level === 0 ? first : later;
+/** Whether where it goes is only known when it does. */
+const goesOut = (i: Insn): boolean =>
+  i.op === Op.Ret || i.op === Op.JmpInd || i.op === Op.CallInd;
+
 export type Translator = ReturnType<typeof createTranslator>;
 
 export function createTranslator(
@@ -255,110 +350,10 @@ export function createTranslator(
   fetch: (lo: number, hi: number) => Insn | null,
   /** The frame of the page it's on. */
   frameOf: (lo: number) => number,
+  /** Whether what never ran is left out. */
+  selective: boolean,
 ) {
   // ---------------------------------------------------- what compiled code calls
-
-  /**
-   * An address from its parts, all 64 bits of it; -1 if it's beyond 4 GiB or
-   * within 64 KiB of either end, which is the interpreter's (`EDGE`).
-   */
-  function sum(
-    bl: number,
-    bh: number,
-    il: number,
-    ih: number,
-    scale: number,
-    disp: number,
-  ): number {
-    // (Of a register alone, what was reached says that its upper half is 0.)
-    if (bh !== 0 && (il | ih) === 0) return -1;
-    if (scale > 0) {
-      ih = (ih << scale) | (il >>> (32 - scale));
-      il <<= scale;
-    }
-    const v = (bl >>> 0) + (il >>> 0) + (disp >>> 0);
-    const over = Math.floor(v / 4294967296);
-    if (((bh + ih + (disp >> 31) + over) | 0) !== 0) return -1;
-    const at = v >>> 0;
-    return at >= EDGE && at < 4294967296 - EDGE ? at : -1;
-  }
-  type Load = (
-    bl: number,
-    bh: number,
-    il: number,
-    ih: number,
-    scale: number,
-    disp: number,
-  ) => number;
-  const load =
-    (read: (lo: number, hi: number) => number): Load =>
-    (bl, bh, il, ih, scale, disp) => {
-      const at = sum(bl, bh, il, ih, scale, disp);
-      if (at >= 0)
-        try {
-          return read(at | 0, 0);
-        } catch (e) {
-          if (e !== FAULT) throw e;
-          S[EXIT] = 0;
-        }
-      S[STEP] = 1;
-      return 0;
-    };
-  const q1 = load(M.read8);
-  const q2 = load(M.read16);
-  const q4 = load(M.read32);
-  const q8 = load((lo, hi) => {
-    const v = M.read64(lo, hi);
-    S[UPPER] = M.upper[0];
-    return v;
-  });
-  /** 16 bytes to the state's words from `to` on (UPPER says where). */
-  const q16 = load((lo, hi) => {
-    M.read128(lo, hi, S[UPPER]);
-    return 0;
-  });
-  /** 32 bytes: the second half first, so that nothing's changed if it can't be read. */
-  const q32 = load((lo, hi) => {
-    const to = S[UPPER];
-    const next = (lo + 16) | 0;
-    M.at(lo, hi, Access.Read);
-    M.read128(next, next === 0 ? 1 : hi, to + 4 * UPPER_HALF);
-    M.read128(lo, hi, to);
-    return 0;
-  });
-  type Store = (
-    bl: number,
-    bh: number,
-    il: number,
-    ih: number,
-    scale: number,
-    disp: number,
-    v: number,
-    vh: number,
-  ) => void;
-  const store =
-    (write: (lo: number, hi: number, v: number, vh: number) => void): Store =>
-    (bl, bh, il, ih, scale, disp, v, vh) => {
-      const at = sum(bl, bh, il, ih, scale, disp);
-      if (at >= 0)
-        try {
-          return write(at | 0, 0, v, vh);
-        } catch (e) {
-          if (e !== FAULT) throw e;
-          S[EXIT] = 0;
-        }
-      S[STEP] = 1;
-    };
-  const p1 = store(M.write8);
-  const p2 = store(M.write16);
-  const p4 = store(M.write32);
-  const p8 = store(M.write64);
-  const p16 = store((lo, hi, from) => M.write128(lo, hi, from));
-  const p32 = store((lo, hi, from) => {
-    M.writable(lo, hi, 32);
-    M.write128(lo, hi, from);
-    M.write128((lo + 16) | 0, hi, from + 4 * UPPER_HALF);
-  });
 
   const helpers: { [name: string]: unknown } = {
     S,
@@ -368,24 +363,13 @@ export function createTranslator(
     B: M.U8,
     H: M.U16,
     F: M.F64,
+    J: M.DV,
     D: sse.D,
     E: sse.F,
     G: sse.run,
-    q1,
-    q2,
-    q4,
-    q8,
-    q16,
-    q32,
     A: sse.all,
+    zu: I.zeroUppers,
     X: sse.fma,
-    p1,
-    p2,
-    p4,
-    p8,
-    p16,
-    p32,
-    U: upperProduct,
     M4: I.product,
     mu: I.multiply,
     mi: I.multiplySigned,
@@ -406,8 +390,10 @@ export function createTranslator(
     },
     clz32: Math.clz32,
   };
-  const names = Object.keys(helpers);
-  const values = Object.values(helpers);
+  // (Those used most are the function's own, by the same names: shorter bytecode.)
+  const BIND = `const {${Object.keys(helpers)
+    .map((k) => (/^[SRWI]$/.test(k) ? `${k}:${k}_` : k))
+    .join()}}=$;`;
 
   // ---------------------------------------------------- what there is
 
@@ -434,17 +420,59 @@ export function createTranslator(
     const at = place(lo);
     tags[at] = lo;
     recent[at] = region;
+    // (What it took is worked out at the end: what's here is done all the time.)
+    let n = S[FUEL] >> 4;
     for (;;) {
-      region.run(lo & -PAGE);
-      if ((S[EXIT] | S[STEP]) !== 0 || S[PC + 1] !== 0) return;
-      if ((S[FUEL] -= 16) < 0) return;
+      if (--region.left <= 0 && !stays(region, lo)) {
+        region.dead = true;
+        tags[place(lo)] = 0;
+        break;
+      }
+      if (region.run(lo & -PAGE, 0) || --n < 0) break;
       lo = S[PC];
-      const n = place(lo);
-      if (tags[n] !== lo) return;
-      const next = recent[n];
-      if (next === undefined) return;
+      const to = place(lo);
+      if (tags[to] !== lo) break;
+      const next = recent[to];
+      if (next === undefined) break;
       region = next;
     }
+    S[FUEL] = Math.min(S[FUEL], n << 4);
+  }
+  /**
+   * Compiled code left an instruction to the interpreter. That's for what's
+   * rare, as nothing in it goes on from there: a page the maps haven't, an
+   * address that isn't aligned, a NaN. Unless it was the page, an instruction
+   * that does it often is compiled otherwise.
+   */
+  let suspect: Insn | null = null;
+  let suspected: (() => void) | null = null;
+  function strayed(i: Insn, again: (() => void) | null): void {
+    if (suspect !== null && S[FRESH] === 0 && ++suspect.strays >= STRAYS)
+      suspected?.();
+    S[FRESH] = 0;
+    // (`again` is null if it's compiled as well as it can be for that.)
+    suspect = again === null ? null : i;
+    suspected = again;
+  }
+  /** Whether there's nothing more to know of a region than when it was made: V8 has made it fast by now. */
+  function stays(region: Region, lo: number): boolean {
+    if (region.stale) return false;
+    const next = Math.min(region.level + 1, ENTERED.length - 1);
+    const blocks = explore(
+      lo,
+      next,
+      Math.max(region.most, byLevel(REGION, next)),
+    );
+    if (blocks === null || described(blocks) !== region.what) return false;
+    region.level = next;
+    region.left = ENTERED[next];
+    return true;
+  }
+  function described(blocks: Map<number, Block>): string {
+    let s = "";
+    for (const b of blocks.values())
+      s += `${b.start}:${b.insns.length}:${b.next.join()};`;
+    return s;
   }
   function forget(frame: number): void {
     const there = regions.get(frame);
@@ -472,33 +500,73 @@ export function createTranslator(
     return need | live;
   }
 
-  function explore(entry: number): Map<number, Block> | null {
-    const base = entry & -PAGE;
-    const near = (pc: number): boolean =>
-      Math.abs(((pc & -PAGE) - base) >> 12) <= 1;
+  /**
+   * What's in a region: from where it begins on, what ran most first, wherever
+   * jumps, calls and returns take it, until it's enough. What ran far less
+   * often than its beginning is left out, and leaves it.
+   */
+  function explore(
+    entry: number,
+    level: number,
+    most: number,
+  ): Map<number, Block> | null {
     const all = new Map<number, Insn>();
     const leaders = new Set<number>([entry]);
-    const todo = [entry];
-    while (todo.length > 0 && all.size < REGION) {
-      let pc = todo.shift()!;
-      while (!all.has(pc) && all.size < REGION) {
-        if (!near(pc) || !near((pc + 14) | 0)) break;
+    const found = new Set<number>();
+    const todo: { pc: number; runs: number }[] = [];
+    /** Calls: where to, and where they return to. */
+    const calls: { to: number; after: number }[] = [];
+    const near = (pc: number): boolean => {
+      for (const at of [pc, (pc + LONGEST - 1) | 0]) {
+        if (found.has(at >>> 12)) continue;
+        if (found.size >= PARTS) return false;
+        found.add(at >>> 12);
+      }
+      return true;
+    };
+    const first = fetch(entry, 0);
+    if (first === null) return null;
+    const least = Math.max(2, first.ran * byLevel(RARE, level));
+    /** How often it ran, as far as that was counted: an instruction on two pages has none. */
+    const lead = (pc: number, like: number): void => {
+      leaders.add(pc);
+      if (all.has(pc)) return;
+      const i = fetch(pc, 0);
+      if (i === null) return;
+      const runs = i.second >= 0 ? like : i.ran;
+      if (!selective || runs >= least) todo.push({ pc, runs });
+    };
+    todo.push({ pc: entry, runs: first.ran });
+    while (todo.length > 0 && all.size < most) {
+      let top = 0;
+      if (selective)
+        for (let n = 1; n < todo.length; n++)
+          if (todo[n].runs > todo[top].runs) top = n;
+      const [{ pc: start, runs }] = todo.splice(top, 1);
+      let pc = start;
+      const enough = Math.max(most, selective ? STRAIGHT : 0);
+      while (!all.has(pc) && all.size < enough) {
+        if (!near(pc)) break;
         const i = fetch(pc, 0);
         if (i === null) break;
         all.set(pc, i);
         const after = (pc + i.len) | 0;
         if (i.op === Op.Jcc || i.op === Op.Loop) {
-          for (const to of [after, (after + i.imm) | 0]) {
-            leaders.add(to);
-            todo.push(to);
+          lead(after, runs);
+          lead((after + i.imm) | 0, runs);
+        } else if (i.op === Op.Jmp) lead((after + i.imm) | 0, runs);
+        else if (i.op === Op.JmpInd)
+          for (const to of i.targets ?? []) lead((pc + to) | 0, runs);
+        else if (i.op === Op.Call || i.op === Op.CallInd) {
+          const to =
+            i.op === Op.Call
+              ? [(after + i.imm) | 0]
+              : (i.targets ?? []).map((t) => (pc + t) | 0);
+          for (const t of to) {
+            calls.push({ to: t, after });
+            lead(t, runs);
           }
-          break;
-        }
-        if (i.op === Op.Jmp) {
-          const to = (after + i.imm) | 0;
-          leaders.add(to);
-          todo.push(to);
-          break;
+          lead(after, runs);
         }
         if (ends(i)) break;
         pc = after;
@@ -506,6 +574,9 @@ export function createTranslator(
       if (all.has(pc)) leaders.add(pc);
     }
     if (!all.has(entry)) return null;
+    const sites = new Set<number>();
+    for (const { to, after } of calls)
+      if (all.has(to) && all.has(after)) sites.add(after);
     const blocks = new Map<number, Block>();
     for (const start of leaders) {
       if (!all.has(start)) continue;
@@ -518,10 +589,14 @@ export function createTranslator(
         dominator: null,
         children: [],
         loop: false,
+        root: -1,
         live: [],
         liveIn: 0,
         kinds: null,
         dirty: 0,
+        asks: 0,
+        sets: 0,
+        needs: 0,
       };
       for (let pc = start; ;) {
         const i = all.get(pc);
@@ -539,7 +614,15 @@ export function createTranslator(
           b.next = [(after + i.imm) | 0];
           break;
         }
-        if (ends(i)) break;
+        if (ends(i)) {
+          // (These may go elsewhere, too.)
+          if (i.op === Op.Call) b.next = [(after + i.imm) | 0];
+          else if (i.op === Op.Ret) b.next = [...sites];
+          else if (i.op === Op.JmpInd || i.op === Op.CallInd)
+            b.next = (i.targets ?? []).map((to) => (pc + to) | 0);
+          b.next = b.next.filter((to) => all.has(to));
+          break;
+        }
         pc = after;
       }
       blocks.set(start, b);
@@ -547,23 +630,27 @@ export function createTranslator(
     return blocks;
   }
 
-  /** The blocks in reverse postorder, with who dominates whom, and which are loops' first. */
-  function arrange(blocks: Map<number, Block>, entry: Block): Block[] {
+  /**
+   * The blocks in reverse postorder, with who dominates whom, and which are
+   * loops' first. What a jump goes back to without its being the beginning of
+   * all that's between (a function's middle, by a return) is a root, as the
+   * first one is: control gets there by its number.
+   */
+  function arrange(
+    blocks: Map<number, Block>,
+    entry: Block,
+  ): { order: Block[]; roots: Block[] } {
     const post: Block[] = [];
     const seen = new Set<Block>([entry]);
     const stack: [Block, number][] = [[entry, 0]];
     while (stack.length > 0) {
       const top = stack[stack.length - 1];
-      const to = top[0].next[top[1]++];
-      if (to === undefined) {
-        // (Until all were looked at.)
-        if (top[1] > top[0].next.length) {
-          post.push(top[0]);
-          stack.pop();
-        }
+      if (top[1] >= top[0].next.length) {
+        post.push(top[0]);
+        stack.pop();
         continue;
       }
-      const b = blocks.get(to);
+      const b = blocks.get(top[0].next[top[1]++]);
       if (b !== undefined && !seen.has(b)) {
         seen.add(b);
         stack.push([b, 0]);
@@ -573,36 +660,50 @@ export function createTranslator(
     order.forEach((b, n) => (b.order = n));
     for (const b of order)
       for (const to of new Set(b.next)) blocks.get(to)?.preds.push(b);
-    // (Cooper, Harvey and Kennedy's.)
-    entry.dominator = entry;
-    for (let changed = true; changed;) {
-      changed = false;
-      for (const b of order) {
-        if (b === entry) continue;
-        let d: Block | null = null;
-        for (const p of b.preds) {
-          if (p.dominator === null) continue;
-          if (d === null) d = p;
-          else {
-            let x: Block = p;
-            while (x !== d) {
-              while (x.order > d.order) x = x.dominator!;
-              while (d.order > x.order) d = d.dominator!;
+    const roots = [entry];
+    entry.root = 0;
+    // What's before them all.
+    const top: Block = { ...entry, order: -1, dominator: null, children: [] };
+    for (;;) {
+      // (Cooper, Harvey and Kennedy's.)
+      for (const b of order) b.dominator = b.root >= 0 ? top : null;
+      for (let changed = true; changed;) {
+        changed = false;
+        for (const b of order) {
+          if (b.root >= 0) continue;
+          let d: Block | null = null;
+          for (const p of b.preds) {
+            if (p.dominator === null) continue;
+            if (d === null) d = p;
+            else {
+              let x: Block = p;
+              while (x !== d) {
+                while (x.order > d.order) x = x.dominator!;
+                while (d.order > x.order) d = d.dominator!;
+              }
             }
           }
-        }
-        if (d !== b.dominator) {
-          b.dominator = d;
-          changed = true;
+          if (d !== b.dominator) {
+            b.dominator = d;
+            changed = true;
+          }
         }
       }
+      // (One that's under nothing but all of them is reached from several.)
+      const more = order.filter(
+        (b) =>
+          b.root < 0 &&
+          (b.dominator === top ||
+            b.preds.some((p) => p.order >= b.order && !dominates(b, p))),
+      );
+      if (more.length === 0) break;
+      for (const b of more) b.root = roots.push(b) - 1;
     }
-    entry.dominator = null;
     for (const b of order) {
-      b.dominator?.children.push(b);
+      b.dominator!.children.push(b);
       b.loop = b.preds.some((p) => dominates(b, p));
     }
-    return order;
+    return { order, roots };
   }
   function dominates(a: Block, b: Block): boolean {
     let x: Block | null = b;
@@ -625,10 +726,10 @@ export function createTranslator(
         const b = order[n];
         const last = b.insns[b.insns.length - 1];
         let live = 0;
-        if (b.next.length > 0) for (const to of b.next) live |= at(to);
-        else if (last.i.op === Op.Call)
+        if (last.i.op === Op.Call)
           live = at((last.pc + last.i.len + last.i.imm) | 0);
-        else live = STATUS;
+        else if (b.next.length === 0 || goesOut(last.i)) live = STATUS;
+        else for (const to of b.next) live |= at(to);
         for (let k = b.insns.length - 1; k >= 0; k--) {
           const { i } = b.insns[k];
           b.live[k] = live;
@@ -644,13 +745,24 @@ export function createTranslator(
 
   // ---------------------------------------------------- compiling
 
-  function compile(entry: number): Region | null {
-    const blocks = explore(entry);
-    if (blocks === null) return null;
-    const first = blocks.get(entry)!;
-    const order = arrange(blocks, first);
-    liveness(order, blocks);
-    const source = generate(entry, first, order, blocks);
+  function compile(entry: number, at: number): Region | null {
+    const level = Math.min(at, ENTERED.length - 1);
+    let source!: ReturnType<typeof generate>;
+    let order!: Block[];
+    let what = "";
+    let most = selective ? byLevel(REGION, level) : REGION[1];
+    for (;;) {
+      const blocks = explore(entry, level, most);
+      if (blocks === null) return null;
+      what = described(blocks);
+      const all = arrange(blocks, blocks.get(entry)!);
+      order = all.order;
+      liveness(order, blocks);
+      source = generate(entry, all.roots, order, blocks);
+      const { length } = source.text;
+      if (length <= LONG || most <= 20) break;
+      most = Math.max(20, Math.floor((most * LONG * 0.9) / length));
+    }
     const base = entry & -PAGE;
     const parts = new Map<number, number>();
     for (const b of order)
@@ -659,13 +771,16 @@ export function createTranslator(
           const delta = ((at & -PAGE) - base) >> 12;
           if (!parts.has(delta)) parts.set(delta, frameOf(at));
         }
-    let run: (base: number) => void;
+    let run: (base: number, end: number) => boolean;
     try {
-      run = new Function(...names, "V", "Z", source.text)(
-        ...values,
+      // (Constants of a scope that's this region's alone, V8 compiles as what
+      // they are: an array's address and length needn't be looked up.)
+      run = new Function("$", "V", "Z", "T", BIND + source.text)(
+        helpers,
         source.perform,
         source.settle,
-      ) as (base: number) => void;
+        source.elsewhere,
+      ) as (base: number, end: number) => boolean;
     } catch (e) {
       throw new Error(
         `x86-64.js: what was made of ${(entry >>> 0).toString(16)} doesn't compile: ${String(e)}\n${source.text}`,
@@ -675,7 +790,19 @@ export function createTranslator(
       run,
       parts: [...parts].map(([delta, frame]) => ({ delta, frame })),
       dead: false,
+      stale: false,
+      left: ENTERED[level],
+      level,
+      what,
+      most,
     };
+    practise(run, source.ends);
+    source.remade(() => {
+      // (Longer each time.)
+      if (region.stale) return;
+      region.stale = true;
+      region.left = Math.min(region.left, LEARNING << (2 * level));
+    });
     for (const { frame } of region.parts) {
       let there = regions.get(frame);
       if (there === undefined) regions.set(frame, (there = new Set()));
@@ -684,16 +811,37 @@ export function createTranslator(
     return region;
   }
 
+  /**
+   * Goes through all of a region's ends, a few times, the state being as it
+   * was afterwards. V8 optimizes only what it has seen done, and gives up a
+   * whole function's optimized code at the first store it hasn't.
+   */
+  function practise(
+    run: (base: number, end: number) => boolean,
+    ends: number,
+  ): void {
+    const was = S.slice(0, XMM);
+    for (let round = 0; round < 4; round++)
+      for (let end = 1; end <= ends; end++) run(0, end);
+    S.set(was);
+  }
+
   function generate(
     entry: number,
-    first: Block,
+    roots: Block[],
     order: Block[],
     blocks: Map<number, Block>,
   ): {
     text: string;
     perform: (n: number, base: number) => boolean;
     settle: (n: number, base: number) => void;
+    elsewhere: (n: number, to: number) => void;
+    /** What to do when it's to be made again. */
+    remade: (f: () => void) => void;
+    /** How many ends it has. */
+    ends: number;
   } {
+    const first = roots[0];
     const base = entry & -PAGE;
     /** An address of the region's, as it's worked out when it runs. */
     const code = (pc: number): string => {
@@ -710,10 +858,50 @@ export function createTranslator(
     /** Registers it has anything to do with, and those it changes. */
     let used = 0;
     let changed = 0;
+    /**
+     * What registers' halves are here, by names that stay what they are (their
+     * variables are for where control meets, and for leaving); null: only the
+     * variable says.
+     */
+    let lower: (string | null)[] = [];
+    let upper: (string | null)[] = [];
+    /** What's known of vectors' numbers: see `dbl`. */
+    let known = new Map<number, string>();
+    /** Doubles' upper and lower halves, for their products' errors. */
+    let split = new Map<string, [string, string]>();
+    const unknown = (): void => {
+      known = new Map();
+      split = new Map();
+      lower = new Array<string | null>(16).fill(null);
+      upper = new Array<string | null>(16).fill(null);
+    };
     /** The interpreter's instructions, and the places it's left at: an address, and registers by what's known of them. */
     const performed: { i: Insn; at: number }[] = [];
-    const places: { at: number; sign: number; zero: number }[] = [];
-    const loops = order.some((b) => b.loop);
+    const places: {
+      i: Insn;
+      knew: boolean;
+      at: number;
+      sign: number;
+      zero: number;
+      dirty: number;
+    }[] = [];
+    /** Whether it's to be done in the way that never leaves it to the interpreter, as far as there's one. */
+    const often = (i: Insn): boolean => i.strays >= SOME;
+    /** Which registers are stored at the ends there are. */
+    const exits = new Set<number>();
+    /** To the end that stores what was changed on the way here. */
+    const ending = (): string => {
+      exits.add(dirty);
+      return `break E${dirty};`;
+    };
+    /** Jumps that may go to where none did, and where those are. */
+    const jumps: { i: Insn; at: number }[] = [];
+    /** To make the region again: set when it's there. */
+    let again: (() => void) | null = null;
+    const several = roots.length > 1;
+    const loops = several || order.some((b) => b.loop);
+    /** It's only about what's known of registers: nothing's said. */
+    let measuring = false;
     let insn!: Insn;
     let pc = 0;
     /** Flags read after the instruction; and at it. */
@@ -733,25 +921,33 @@ export function createTranslator(
 
     // -------------------------------------------- registers
 
+    /** Of the block that's looked at: see `asks`. */
+    let asks = 0;
+    let sets = 0;
     const lo = (r: number): string => {
       used |= 1 << r;
-      return `a${r}`;
+      if (lower[r] === null) asks |= (1 << r) & ~sets;
+      return (lower[r] ??= keep(`a${r}`));
     };
     const hi = (r: number): string => {
       used |= 1 << r;
       const k = kinds[r];
-      return k & Z_ ? "0" : k & S_ ? `(a${r}>>31)` : `h${r}`;
+      if (k & Z_) return "0";
+      if (k & S_) return `(${lo(r)}>>31)`;
+      if (upper[r] === null) asks |= (0x10000 << r) & ~sets;
+      return (upper[r] ??= keep(`h${r}`));
     };
     function set(r: number, v: string, vh: string, kind: number): void {
       used |= 1 << r;
       changed |= 1 << r;
       dirty |= 1 << r;
-      // (vh may be of what v is written over.)
-      if (kind === 0) {
-        const h = keep(vh);
-        say(`a${r}=${v};h${r}=${h};`);
-      } else say(`a${r}=${v};`);
+      const l = keep(v);
+      const h = kind === 0 ? keep(vh) : null;
+      say(h === null ? `a${r}=${l};` : `a${r}=${l};h${r}=${h};`);
+      lower[r] = l;
+      upper[r] = h;
       kinds[r] = kind;
+      sets |= 0x10001 << r;
     }
     const constantKind = (v: number, vh: number): number =>
       (vh === v >> 31 ? S_ : 0) | (vh === 0 ? Z_ : 0);
@@ -772,8 +968,6 @@ export function createTranslator(
       // (Of 4 bytes, all above is 0: the sign's only if that's not set.)
       if (size === 4) return set(r, v, "0", kind === (S_ | Z_) ? kind : Z_);
       const to = r >= HIGH && size === 1 ? r - HIGH : r;
-      const k = kinds[to];
-      lo(to);
       const [mask, value] =
         size === 2
           ? [-65536, `(${v})&65535`]
@@ -781,10 +975,14 @@ export function createTranslator(
             ? [-256, `(${v})&255`]
             : [-65281, `((${v})&255)<<8`];
       // (What's above it stays, and so what's known of it does.)
+      const l = keep(`${lo(to)}&${mask}|${value}`);
+      // (All of it is stored, so what stays has to be there.)
+      if (kinds[to] === 0 && upper[to] === null)
+        asks |= (0x10000 << to) & ~sets;
       changed |= 1 << to;
       dirty |= 1 << to;
-      say(`a${to}=a${to}&${mask}|${value};`);
-      kinds[to] = k;
+      say(`a${to}=${l};`);
+      lower[to] = l;
     }
 
     // -------------------------------------------- leaving
@@ -792,7 +990,7 @@ export function createTranslator(
     function storeRegisters(which: number): void {
       for (let r = 0; r < 16; r++)
         if ((which >> r) & 1)
-          say(`S[${2 * r}]=a${r};S[${2 * r + 1}]=${hi(r)};`);
+          say(`S[${2 * r}]=${lo(r)};S[${2 * r + 1}]=${hi(r)};`);
     }
     /** Puts the flags somebody may read into the state. */
     function storeFlags(wanted: number): void {
@@ -802,9 +1000,10 @@ export function createTranslator(
           const k = flags.kind | (sizeIndex(flags.size) << KIND_SIZE);
           const f = flags;
           say(`S[${FLAG_KIND}]=${k};`);
-          [f.a, f.ah, f.b, f.bh, f.r, f.rh].forEach((v, n) =>
-            say(`S[${FLAG_A + n}]=${v};`),
-          );
+          // (Only 8 bytes have upper halves.)
+          [f.a, f.ah, f.b, f.bh, f.r, f.rh].forEach((v, n) => {
+            if (!(n & 1) || f.size === 8) say(`S[${FLAG_A + n}]=${v};`);
+          });
           return;
         }
         case "packed":
@@ -816,17 +1015,26 @@ export function createTranslator(
           );
       }
     }
-    /** The region is left for an address. */
-    function leave(to: string, toHi: string | null, wanted: number): void {
-      storeRegisters(dirty);
+    /**
+     * The region is left for an address: by its end, where registers'
+     * variables go to the state. What's done here is as little as can be: V8
+     * gives up its optimized code at the first operation it never saw done.
+     */
+    function leave(
+      to: string | number,
+      toHi: string | null,
+      wanted: number,
+    ): void {
       storeFlags(wanted);
-      say(`S[${PC}]=${to};`);
-      if (toHi !== null && toHi !== "0") say(`S[${PC + 1}]=${toHi};`);
-      if (loops) say(`S[${FUEL}]=f;`);
-      say("return;");
+      for (let r = 0; r < 16; r++)
+        if ((dirty >> r) & 1 && kinds[r] !== 0) say(`h${r}=${hi(r)};`);
+      if (typeof to === "number") say(`o=${(to - base) | 0};`);
+      else say(`b=0;o=${to};`);
+      if (toHi !== null && toHi !== "0") say(`p=${toHi};`);
+      say(ending());
     }
-    /** The region is left at the instruction, for the interpreter: what that takes, as a statement. */
-    function giveUp(): string {
+    /** The number of this place, for leaving it to the interpreter: an instruction, and what's known of registers there. */
+    function here(): number {
       let sign = 0;
       let zero = 0;
       for (let r = 0; r < 16; r++) {
@@ -834,30 +1042,60 @@ export function createTranslator(
         else if (kinds[r] & S_) sign |= 1 << r;
       }
       const at = (pc - base) | 0;
-      let n = places.findIndex(
-        (p) => p.at === at && p.sign === sign && p.zero === zero,
+      const last = places.length - 1;
+      if (last >= 0) {
+        const p = places[last];
+        if (
+          p.at === at &&
+          p.sign === sign &&
+          p.zero === zero &&
+          p.dirty === dirty
+        )
+          return last;
+      }
+      return (
+        places.push({
+          i: insn,
+          knew: often(insn) || stops(insn),
+          at,
+          sign,
+          zero,
+          dirty,
+        }) - 1
       );
-      if (n < 0) n = places.push({ at, sign, zero }) - 1;
+    }
+    /** What's said meanwhile, as one. */
+    function aside(f: () => void): string {
       const main = out;
       out = [];
-      storeFlags(before);
-      say(`k=${n};break Q;`);
+      f();
       const s = out.join("");
       out = main;
       return s;
     }
+    /** The region is left at the instruction, for the interpreter. */
+    const giveUp = (): string =>
+      aside(() => storeFlags(before)) + `k=${here()};m=${dirty};break X;`;
+    /**
+     * Unless that's so, it's left at the instruction: what comes after needn't
+     * reckon with anything else having been done, a call least of all, after
+     * which V8 looks up where every array is again.
+     */
+    const sure = (condition: string): void =>
+      say(`if(!(${condition})){${giveUp()}}`);
 
     /** The interpreter does the instruction, in between. */
     function perform(): void {
       storeRegisters(dirty);
       storeFlags(before);
-      if (loops) say(`S[${FUEL}]=f;`);
       const n = performed.push({ i: insn, at: (pc - base) | 0 }) - 1;
-      say(`if(V(${n},b))return;`);
+      say(`if(V(${n},b))return true;`);
       // (Whichever it changed.)
       say("//reload");
       dirty = 0;
       kinds = kinds.map(() => 0);
+      unknown();
+      sets = -1;
       flags = { at: "state" };
     }
 
@@ -866,8 +1104,7 @@ export function createTranslator(
     /** An address: its lower half, what has to be 0 for it to be one the maps are for, and its parts. */
     type Address = {
       at: string;
-      check: string;
-      parts: string;
+      up: string;
       /** The register that's all of it, but for a constant. */
       base: number;
     };
@@ -888,36 +1125,23 @@ export function createTranslator(
      */
     function memory(i: Insn): Address {
       const { disp } = i;
-      const terms: [string, string][] = [];
-      let bl = "0";
-      let bh = "0";
-      let il = "0";
-      let ih = "0";
-      let scale = 0;
-      if (i.seg !== 0) {
-        const from = i.seg === 1 ? FS_BASE : GS_BASE;
-        terms.push([(bl = keep(`S[${from}]`)), (bh = keep(`S[${from + 1}]`))]);
-      }
       if (i.base === RIP)
         // (A program's own, as far from it as it says itself.)
         return {
-          at: keep(`${code((pc + i.len) | 0)}+${signed(disp)}|0`),
-          check: "",
-          parts: `${code((pc + i.len) | 0)},0,0,0,0,${disp}`,
+          at: keep(code((pc + i.len + disp) | 0)),
+          up: "0",
           base: -1,
         };
-      if (i.base >= 0) {
-        const t: [string, string] = [lo(i.base), hi(i.base)];
-        if (i.seg !== 0) [il, ih] = t;
-        else [bl, bh] = t;
-        terms.push(t);
+      const terms: [string, string][] = [];
+      if (i.seg !== 0) {
+        const from = i.seg === 1 ? FS_BASE : GS_BASE;
+        terms.push([keep(`S[${from}]`), keep(`S[${from + 1}]`)]);
       }
+      if (i.base >= 0) terms.push([lo(i.base), hi(i.base)]);
       if (i.index >= 0) {
         const l = lo(i.index);
-        const h = hi(i.index);
-        [il, ih] = [l, h];
-        scale = i.scale;
-        if (scale === 0) terms.push([l, h]);
+        const { scale } = i;
+        if (scale === 0) terms.push([l, hi(i.index)]);
         else {
           const k = kinds[i.index];
           const up =
@@ -925,25 +1149,19 @@ export function createTranslator(
               ? `${l}>>>${32 - scale}`
               : k & S_
                 ? `${l}>>${32 - scale}`
-                : `${h}<<${scale}|${l}>>>${32 - scale}`;
+                : `${hi(i.index)}<<${scale}|${l}>>>${32 - scale}`;
           terms.push([keep(`${l}<<${scale}`), `(${up})`]);
         }
       }
       if (terms.length === 0)
-        return {
-          at: signed(disp),
-          check: disp < 0 ? "|1" : "",
-          parts: `0,0,0,0,0,${disp}`,
-          base: -1,
-        };
+        return { at: signed(disp), up: disp < 0 ? "1" : "0", base: -1 };
       let t = terms[0];
       for (const u of terms.slice(1)) t = plus(t, u);
       const far = disp >= EDGE || disp <= -EDGE;
       if (far) t = plus(t, [signed(disp), signed(disp >> 31)]);
       return {
         at: far || disp === 0 ? keep(t[0]) : keep(`${t[0]}+${signed(disp)}|0`),
-        check: t[1] === "0" ? "" : `|${t[1]}`,
-        parts: `${bl},${bh},${il},${ih},${scale},${disp}`,
+        up: t[1],
         base: terms.length === 1 && !far && i.base >= 0 ? i.base : -1,
       };
     }
@@ -955,56 +1173,61 @@ export function createTranslator(
     function proven(a: Address): void {
       if (a.base >= 0) kinds[a.base] |= Z_;
     }
+    /** Whether so many bytes are on one page, wherever on it. */
+    const whole = (u: string, size: number, a: Address): string =>
+      reached(u, masks[1], a) +
+      (size > 1 ? `&&(${u}&4095)<=${PAGE - size}` : "");
+    /** Whether it's where a map says, `u`, aligned as `mask` wants it. */
+    const reached = (u: string, mask: number, a: Address): string =>
+      `(${u}&${mask}${a.up === "0" ? "" : `|${a.up}`})===0`;
     const masks: { [size: number]: number } = {
       1: 0x80000000 | 0,
       2: 0x80000001 | 0,
       4: 0x80000003 | 0,
       8: 0x80000007 | 0,
     };
+    /** Where an address is, by a map: what's said of it, a name. */
+    function located(map: "R" | "W", a: Address): string {
+      return keep(`${map}[${a.at}>>>12]|${a.at}&4095`);
+    }
     /** Memory to variables: the lower half, the upper. */
     function read(a: Address, size: number): [string, string] {
-      const v = `t${temporaries++}`;
-      const vh = size === 8 ? `t${temporaries++}` : "0";
-      const u = `t${temporaries++}`;
-      say(`let ${v}${size === 8 ? `,${vh}` : ""};`);
-      say(`const ${u}=R[${a.at}>>>12]|${a.at}&4095;`);
-      const slow = giveUp();
-      say(
-        `if((${u}&${masks[size]}${a.check})===0){${
-          size === 8
-            ? `${v}=I[${u}>>2];${vh}=I[(${u}>>2)+1];`
-            : size === 4
-              ? `${v}=I[${u}>>2];`
-              : size === 2
-                ? `${v}=H[${u}>>1];`
-                : `${v}=B[${u}];`
-        }}else{${v}=q${size}(${a.parts});${size === 8 ? `${vh}=S[${UPPER}];` : ""}if(S[${STEP}]!==0){${slow}}}`,
-      );
+      const u = located("R", a);
+      if (size > 1 && often(insn)) {
+        sure(whole(u, size, a));
+        proven(a);
+        if (size === 8)
+          return [
+            keep(`J.getInt32(${u},true)`),
+            keep(`J.getInt32(${u}+4,true)`),
+          ];
+        return [
+          keep(size === 4 ? `J.getInt32(${u},true)` : `J.getUint16(${u},true)`),
+          "0",
+        ];
+      }
+      sure(reached(u, masks[size], a));
       proven(a);
-      return [v, vh];
+      return there(u, size);
     }
     function write(a: Address, size: number, v: string, vh: string): void {
-      const u = `t${temporaries++}`;
-      say(`const ${u}=W[${a.at}>>>12]|${a.at}&4095;`);
-      const slow = giveUp();
-      say(
-        `if((${u}&${masks[size]}${a.check})===0){${
-          size === 8
-            ? `I[${u}>>2]=${v};I[(${u}>>2)+1]=${vh};`
-            : size === 4
-              ? `I[${u}>>2]=${v};`
-              : size === 2
-                ? `H[${u}>>1]=${v};`
-                : `B[${u}]=${v};`
-        }}else{p${size}(${a.parts},${v},${vh});if(S[${STEP}]!==0){${slow}}}`,
-      );
+      const u = located("W", a);
+      if (size > 1 && often(insn)) {
+        sure(whole(u, size, a));
+        proven(a);
+        if (size === 2) say(`J.setInt16(${u},${v},true);`);
+        else say(`J.setInt32(${u},${v},true);`);
+        if (size === 8) say(`J.setInt32(${u}+4,${vh},true);`);
+        return;
+      }
+      sure(reached(u, masks[size], a));
       proven(a);
+      put(u, size, v, vh);
     }
     /** Memory that's read and written: where it is; what's not aligned is the interpreter's. */
     function change(a: Address, size: number): string {
-      const u = `t${temporaries++}`;
-      say(`const ${u}=W[${a.at}>>>12]|${a.at}&4095;`);
-      say(`if((${u}&${masks[size]}${a.check})!==0){S[${STEP}]=1;${giveUp()}}`);
+      const u = located("W", a);
+      sure(reached(u, masks[size], a));
       proven(a);
       return u;
     }
@@ -1058,17 +1281,21 @@ export function createTranslator(
         return;
       }
       const top = (v: string): string =>
-        size === 1 ? `(${v})<<24` : size === 2 ? `(${v})<<16` : v;
+        v === "0" || size >= 4
+          ? v
+          : size === 1
+            ? `((${v})<<24)`
+            : `((${v})<<16)`;
       flags = {
         at: "came",
         kind,
         size,
-        a: keep(top(a)),
-        ah: keep(size === 8 ? ah : "0"),
-        b: keep(kind >= Kind.Inc ? b : top(b)),
-        bh: keep(size === 8 ? bh : "0"),
-        r: keep(top(r)),
-        rh: keep(size === 8 ? rh : "0"),
+        a: top(a),
+        ah: size === 8 ? ah : "0",
+        b: kind >= Kind.Inc ? b : top(b),
+        bh: size === 8 ? bh : "0",
+        r: top(r),
+        rh: size === 8 ? rh : "0",
         known,
       };
     }
@@ -1181,6 +1408,10 @@ export function createTranslator(
 
     // -------------------------------------------- arithmetic
 
+    /** The upper word of two words' product, unsigned, whose lower one is r (see upperProduct). */
+    const upperOf = (a: string, b: string, r: string): string =>
+      `(floor(((${a}>>>0)*(${b}>>>0)-(${r}>>>0))/4294967296+0.5)|0)`;
+
     /** The sum of two numbers of 64 bits (and a carry, 0 or 1). */
     function add(
       a: [string, string],
@@ -1191,7 +1422,8 @@ export function createTranslator(
       const over = c
         ? `((${a[0]}&${b[0]}|(${a[0]}|${b[0]})&~${r})>>>31)`
         : `(${r}>>>0<${a[0]}>>>0?1:0)`;
-      return [r, keep(`${a[1]}+${b[1]}+${over}|0`)];
+      const h = [a[1], b[1], over].filter((x) => x !== "0");
+      return [r, keep(`${h.join("+")}|0`)];
     }
     function subtract(
       a: [string, string],
@@ -1202,7 +1434,7 @@ export function createTranslator(
       const under = c
         ? `((~${a[0]}&${b[0]}|(~${a[0]}|${b[0]})&${r})>>>31)`
         : `(${a[0]}>>>0<${b[0]}>>>0?1:0)`;
-      return [r, keep(`${a[1]}-${b[1]}-${under}|0`)];
+      return [r, keep(`${a[1]}${b[1] === "0" ? "" : `-${b[1]}`}-${under}|0`)];
     }
     /** What's known of the upper half of a & b, a | b or a ^ b. */
     function logicKind(op: number, a: number, b: number): number {
@@ -1222,6 +1454,10 @@ export function createTranslator(
       const y: [string, string] = [keep(b[0]), size === 8 ? keep(b[1]) : "0"];
       let r: [string, string];
       let kind = 0;
+      if (op === Alu.Cmp && live === 0) {
+        flags = { at: "nowhere" };
+        return ["0", "0", 0];
+      }
       switch (op) {
         case Alu.Add:
         case Alu.Adc: {
@@ -1237,11 +1473,17 @@ export function createTranslator(
         case Alu.Cmp:
         case Alu.Sbb: {
           const c = op === Alu.Sbb ? carry() : "";
-          // (Who only compares needs no difference, unless flags are kept.)
-          r =
-            size === 8
-              ? subtract(x, y, c)
-              : [keep(`${x[0]}-${y[0]}${c && `-${c}`}|0`), "0"];
+          if (op === Alu.Cmp)
+            // (Worked out where it's asked for, if it is.)
+            r = [
+              `(${x[0]}-${y[0]}|0)`,
+              `(${x[1]}-${y[1]}-(${x[0]}>>>0<${y[0]}>>>0?1:0)|0)`,
+            ];
+          else
+            r =
+              size === 8
+                ? subtract(x, y, c)
+                : [keep(`${x[0]}-${y[0]}${c && `-${c}`}|0`), "0"];
           came(
             op === Alu.Sbb ? Kind.Sbb : Kind.Sub,
             size,
@@ -1271,73 +1513,157 @@ export function createTranslator(
     // -------------------------------------------- xmm registers
 
     const word = (x: number, n = 0): string => `S[${XMM + 4 * x + n}]`;
-    /** 16 bytes of memory to an xmm register (or the temporary); `aligned`: or else it fails. */
-    function readVector(i: Insn, to: number, aligned: boolean): void {
-      const a = memory(i);
-      const u = `t${temporaries++}`;
-      say(`const ${u}=R[${a.at}>>>12]|${a.at}&4095;`);
-      const at = XMM + 4 * to;
-      const slow = giveUp();
-      if (aligned) say(`if((${a.at}&15)!==0){S[${STEP}]=1;${slow}}`);
-      const w = `t${temporaries++}`;
-      say(
-        `if((${u}&${masks[4]}${a.check})===0${aligned ? "" : `&&(${u}&4095)<=4080`}){const ${w}=${u}>>2;S[${at}]=I[${w}];S[${at + 1}]=I[${w}+1];S[${at + 2}]=I[${w}+2];S[${at + 3}]=I[${w}+3];}else{S[${UPPER}]=${at};q16(${a.parts});if(S[${STEP}]!==0){${slow}}}`,
-      );
-      proven(a);
+    /** Where a register's doubles are, by D, and its floats, by E. */
+    const at64 = (x: number, n = 0): number => ((XMM + 4 * x) >> 1) + n;
+    const at32 = (x: number, n = 0): number => XMM + 4 * x + n;
+    // What doubles and floats are there by names, as registers' halves are: D's
+    // by where they are, E's by that from below 0. A NaN's is only that it's
+    // one, not which: what makes numbers of them asks sse.ts then.
+    const single = (at: number): number => -1 - at;
+    function dbl(at: number): string {
+      let t = known.get(at);
+      if (t === undefined) known.set(at, (t = keep(`D[${at}]`)));
+      return t;
     }
-    function writeVector(i: Insn, from: number, aligned: boolean): void {
-      const a = memory(i);
-      const u = `t${temporaries++}`;
-      say(`const ${u}=W[${a.at}>>>12]|${a.at}&4095;`);
-      const at = XMM + 4 * from;
-      const slow = giveUp();
-      if (aligned) say(`if((${a.at}&15)!==0){S[${STEP}]=1;${slow}}`);
-      const w = `t${temporaries++}`;
-      say(
-        `if((${u}&${masks[4]}${a.check})===0${aligned ? "" : `&&(${u}&4095)<=4080`}){const ${w}=${u}>>2;I[${w}]=S[${at}];I[${w}+1]=S[${at + 1}];I[${w}+2]=S[${at + 2}];I[${w}+3]=S[${at + 3}];}else{p16(${a.parts},${at},0);if(S[${STEP}]!==0){${slow}}}`,
-      );
-      proven(a);
+    function flt(at: number): string {
+      let t = known.get(single(at));
+      if (t === undefined) known.set(single(at), (t = keep(`E[${at}]`)));
+      return t;
     }
+    /** A register was written, as words: nothing's known of it. */
+    function wrote(x: number): void {
+      for (const n of [0, 1]) wrote64(at64(x, n));
+    }
+    function wrote64(at: number, name?: string): void {
+      known.delete(single(2 * at));
+      known.delete(single(2 * at + 1));
+      if (name === undefined) known.delete(at);
+      else known.set(at, name);
+    }
+    function wrote32(at: number, name: string): void {
+      known.delete(at >> 1);
+      known.set(single(at), name);
+    }
+    /** 16 or 32 bytes of memory to a register (or the temporary), or from it; `aligned`: or else it fails. */
+    function block16(
+      i: Insn,
+      x: number,
+      size: number,
+      store: boolean,
+      aligned: boolean,
+    ): void {
+      const a = memory(i);
+      const u = located(store ? "W" : "R", a);
+      const slot = (n: number): number => (n < 2 ? x : x + UPPER_HALF);
+      const inWords = (m: (n: number) => string): string => {
+        let each = "";
+        for (let n = 0; n < size >> 2; n++) {
+          const at = word(slot(n >> 1), n & 3);
+          each += store ? `${m(n)}=${at};` : `${at}=${m(n)};`;
+        }
+        return each;
+      };
+      const ints = (n: number): string =>
+        n === 0 ? `I[${u}>>2]` : `I[(${u}>>2)+${n}]`;
+      const done = (): void => {
+        proven(a);
+        if (store) return;
+        wrote(x);
+        if (size === 32) wrote(x + UPPER_HALF);
+      };
+      if (aligned) {
+        sure(`(${a.at}&${size - 1})===0&&${reached(u, masks[1], a)}`);
+      } else if (often(i)) {
+        sure(whole(u, size, a));
+        for (let n = 0; n < size >> 2; n++) {
+          const at = word(slot(n >> 1), n & 3);
+          say(
+            store
+              ? `J.setInt32(${u}+${4 * n},${at},true);`
+              : `${at}=J.getInt32(${u}+${4 * n},true);`,
+          );
+        }
+        return done();
+      }
+      if (i.imm === 1 && (i.op === Op.XMov || i.op === Op.VMov)) {
+        // Doubles, if they're where doubles may be, and not NaNs, whose bits
+        // JavaScript doesn't keep.
+        const at = Array.from({ length: size >> 3 }, (_, n) =>
+          at64(slot(n), n & 1),
+        );
+        if (!aligned)
+          sure(`${reached(u, masks[8], a)}&&(${u}&4095)<=${PAGE - size}`);
+        const m = (n: number): string =>
+          n === 0 ? `F[${u}>>3]` : `F[(${u}>>3)+${n}]`;
+        const v = store ? at.map(dbl) : at.map((_, n) => keep(m(n)));
+        const real = v.map((t) => `${t}===${t}`).join("&&");
+        say(
+          `if(${real}){${v.map((t, n) => (store ? `${m(n)}=${t};` : `D[${at[n]}]=${t};`)).join("")}}else{${inWords(ints)}}`,
+        );
+        done();
+        if (!store) v.forEach((t, n) => wrote64(at[n], t));
+        return;
+      }
+      if (!aligned)
+        sure(`${reached(u, masks[4], a)}&&(${u}&4095)<=${PAGE - size}`);
+      say(inWords(ints));
+      done();
+    }
+    const readVector = (i: Insn, to: number, aligned: boolean): void =>
+      block16(i, to, 16, false, aligned);
+    const writeVector = (i: Insn, from: number, aligned: boolean): void =>
+      block16(i, from, 16, true, aligned);
     /** What's above 16 bytes of a register is 0. */
     function clear(x: number): void {
-      const at = XMM + 4 * (x + UPPER_HALF);
-      say(`S[${at}]=0;S[${at + 1}]=0;S[${at + 2}]=0;S[${at + 3}]=0;`);
+      for (const n of [0, 1]) {
+        say(`D[${at64(x + UPPER_HALF, n)}]=0;`);
+        wrote64(at64(x + UPPER_HALF, n), "0");
+      }
     }
     function copy(to: number, from: number): void {
       if (to === from) return;
       for (let n = 0; n < 4; n++) say(`${word(to, n)}=${word(from, n)};`);
+      const names = [0, 1].map((n) => known.get(at64(from, n)));
+      const floats = [0, 1, 2, 3].map((n) => known.get(single(at32(from, n))));
+      wrote(to);
+      names.forEach((t, n) => {
+        if (t !== undefined) known.set(at64(to, n), t);
+      });
+      floats.forEach((t, n) => {
+        if (t !== undefined) known.set(single(at32(to, n)), t);
+      });
     }
-    /** 32 bytes of memory to a register or from it. */
-    function wide(i: Insn, x: number, store: boolean, aligned: boolean): void {
-      const a = memory(i);
-      const u = `t${temporaries++}`;
-      say(`const ${u}=${store ? "W" : "R"}[${a.at}>>>12]|${a.at}&4095;`);
-      const slow = giveUp();
-      if (aligned) say(`if((${a.at}&31)!==0){S[${STEP}]=1;${slow}}`);
-      const w = `t${temporaries++}`;
-      let each = "";
-      for (let n = 0; n < 8; n++) {
-        const at = word(n < 4 ? x : x + UPPER_HALF, n & 3);
-        each += store ? `I[${w}+${n}]=${at};` : `${at}=I[${w}+${n}];`;
-      }
-      say(
-        `if((${u}&${masks[4]}${a.check})===0${aligned ? "" : `&&(${u}&4095)<=4064`}){const ${w}=${u}>>2;${each}}else{${
-          store
-            ? `p32(${a.parts},${XMM + 4 * x},0);`
-            : `S[${UPPER}]=${XMM + 4 * x};q32(${a.parts});`
-        }if(S[${STEP}]!==0){${slow}}}`,
-      );
-      proven(a);
-    }
+    const wide = (i: Insn, x: number, store: boolean, aligned: boolean): void =>
+      block16(i, x, 32, store, aligned);
     /** A double of memory's into the lower half of an xmm register (or the temporary), as one. */
     function readDouble(i: Insn, to: number): void {
       const a = memory(i);
-      const u = `t${temporaries++}`;
-      const x = `t${temporaries++}`;
-      say(`const ${u}=R[${a.at}>>>12]|${a.at}&4095;`);
-      const slow = giveUp();
+      const u = located("R", a);
+      const at = at64(to);
+      const any = often(i);
+      sure(any ? whole(u, 8, a) : reached(u, masks[8], a));
+      const x = keep(any ? `J.getFloat64(${u},true)` : `F[${u}>>3]`);
+      const [l, h] = any
+        ? [`J.getInt32(${u},true)`, `J.getInt32(${u}+4,true)`]
+        : [`I[${u}>>2]`, `I[(${u}>>2)+1]`];
       say(
-        `if((${u}&${masks[8]}${a.check})===0){const ${x}=F[${u}>>3];if(${x}===${x})D[${(XMM + 4 * to) >> 1}]=${x};else{${word(to)}=I[${u}>>2];${word(to, 1)}=I[(${u}>>2)+1];}}else{const ${x}=q8(${a.parts});if(S[${STEP}]!==0){${slow}}${word(to)}=${x};${word(to, 1)}=S[${UPPER}];}`,
+        `if(${x}===${x})D[${at}]=${x};else{${word(to)}=${l};${word(to, 1)}=${h};}`,
+      );
+      proven(a);
+      wrote64(at, x);
+    }
+    /** And from there to memory. */
+    function writeDouble(i: Insn, at: number): void {
+      const a = memory(i);
+      const u = located("W", a);
+      const x = dbl(at);
+      const any = often(i);
+      sure(any ? whole(u, 8, a) : reached(u, masks[8], a));
+      const [l, h] = [`S[${2 * at}]`, `S[${2 * at + 1}]`];
+      say(
+        any
+          ? `J.setInt32(${u},${l},true);J.setInt32(${u}+4,${h},true);`
+          : `if(${x}===${x})F[${u}>>3]=${x};else{I[${u}>>2]=${l};I[(${u}>>2)+1]=${h};}`,
       );
       proven(a);
     }
@@ -1350,44 +1676,121 @@ export function createTranslator(
       else {
         const [v] = read(memory(i), i.size);
         say(`${word(TEMP)}=${v};`);
+        wrote(TEMP);
       }
       return TEMP;
     }
     /** What has no name of its own here is sse.ts's function. */
     function simd(op: Sse, d: number, s: number, imm: number): void {
+      if (numbers(op, d, s, imm)) return;
+      vectors(op, d, s, imm);
+      wrote(d);
+    }
+    /**
+     * What's done if results are numbers; else sse.ts does it, but in a piece
+     * where that's often so only (its functions are calls).
+     */
+    function real(condition: string, then: string, call: string): void {
+      if (often(insn)) return say(`if(${condition}){${then}}else{${call}}`);
+      sure(condition);
+      say(then);
+    }
+    /** a op b of numbers, where the result isn't a NaN: true if it was one of those. */
+    function numbers(op: Sse, d: number, s: number, imm: number): boolean {
+      const call = `G[${op}](${d},${s},${imm});`;
+      const one64 = (e: string, also = ""): true => {
+        const t = keep(e);
+        real(`${also}${t}===${t}`, `D[${at64(d)}]=${t};`, call);
+        wrote64(at64(d), t);
+        return true;
+      };
+      const one32 = (e: string, also = ""): true => {
+        const t = keep(`fround(${e})`);
+        real(`${also}${t}===${t}`, `E[${at32(d)}]=${t};`, call);
+        wrote32(at32(d), t);
+        return true;
+      };
+      const both = (sign: string): true => {
+        const v = [0, 1].map((n) =>
+          keep(`${dbl(at64(d, n))}${sign}${dbl(at64(s, n))}`),
+        );
+        real(
+          `${v[0]}===${v[0]}&&${v[1]}===${v[1]}`,
+          `D[${at64(d)}]=${v[0]};D[${at64(d, 1)}]=${v[1]};`,
+          call,
+        );
+        v.forEach((t, n) => wrote64(at64(d, n), t));
+        return true;
+      };
+      const [x, y] = [at64(d), at64(s)];
+      const [f, g] = [at32(d), at32(s)];
+      switch (op) {
+        case Sse.Addsd:
+          return one64(`${dbl(x)}+${dbl(y)}`);
+        case Sse.Subsd:
+          return one64(`${dbl(x)}-${dbl(y)}`);
+        case Sse.Mulsd:
+          return one64(`${dbl(x)}*${dbl(y)}`);
+        case Sse.Divsd:
+          // (By 0 the function does it, which says so in MXCSR.)
+          return one64(`${dbl(x)}/${dbl(y)}`, `${dbl(y)}!==0&&`);
+        case Sse.Sqrtsd:
+          return one64(`sqrt(${dbl(y)})`);
+        case Sse.Addss:
+          return one32(`${flt(f)}+${flt(g)}`);
+        case Sse.Subss:
+          return one32(`${flt(f)}-${flt(g)}`);
+        case Sse.Mulss:
+          return one32(`${flt(f)}*${flt(g)}`);
+        case Sse.Divss:
+          return one32(`${flt(f)}/${flt(g)}`, `${flt(g)}!==0&&`);
+        case Sse.Sqrtss:
+          return one32(`sqrt(${flt(g)})`);
+        case Sse.Cvtss2sd:
+          return one64(flt(g));
+        case Sse.Cvtsd2ss:
+          return one32(dbl(y));
+        case Sse.Addpd:
+          return both("+");
+        case Sse.Subpd:
+          return both("-");
+        case Sse.Mulpd:
+          return both("*");
+        case Sse.Unpckhpd:
+        case Sse.Unpcklpd: {
+          const n = op === Sse.Unpckhpd ? 1 : 0;
+          const v = [known.get(at64(d, n)), known.get(at64(s, n))];
+          vectors(op, d, s, imm);
+          v.forEach((t, k) => wrote64(at64(d, k), t));
+          return true;
+        }
+        case Sse.Xor:
+          if (s !== d) return false;
+          for (const n of [0, 1]) {
+            say(`D[${at64(d, n)}]=0;`);
+            wrote64(at64(d, n), "0");
+          }
+          return true;
+      }
+      return false;
+    }
+    function vectors(op: Sse, d: number, s: number, imm: number): void {
       const call = `G[${op}](${d},${s},${imm})`;
-      const x = (XMM + 4 * d) >> 1;
-      const y = (XMM + 4 * s) >> 1;
       const each = (f: (a: string, b: string) => string): void => {
         for (let n = 0; n < 4; n++)
           say(`${word(d, n)}=${f(word(d, n), word(s, n))};`);
       };
-      const scalar = (e: string, single: boolean): void => {
-        const r = `t${temporaries++}`;
-        say(
-          `const ${r}=${e};if(${r}===${r})${single ? `E[${2 * x}]` : `D[${x}]`}=${r};else ${call};`,
-        );
+      /** The same, of names. */
+      const named = (f: (a: string, b: string) => string): void => {
+        for (let n = 0; n < 4; n++) {
+          const r = f(keep(word(d, n)), keep(word(s, n)));
+          say(`${word(d, n)}=${r};`);
+        }
+      };
+      const become = (v: string[]): void => {
+        v.map(keep).forEach((t, n) => say(`${word(d, n)}=${t};`));
       };
       switch (op) {
-        case Sse.Addsd:
-          return scalar(`D[${x}]+D[${y}]`, false);
-        case Sse.Subsd:
-          return scalar(`D[${x}]-D[${y}]`, false);
-        case Sse.Mulsd:
-          return scalar(`D[${x}]*D[${y}]`, false);
-        case Sse.Sqrtsd:
-          return scalar(`sqrt(D[${y}])`, false);
-        case Sse.Addss:
-          return scalar(`fround(E[${2 * x}]+E[${2 * y}])`, true);
-        case Sse.Subss:
-          return scalar(`fround(E[${2 * x}]-E[${2 * y}])`, true);
-        case Sse.Mulss:
-          return scalar(`fround(E[${2 * x}]*E[${2 * y}])`, true);
-        case Sse.Divsd:
-          // (By 0 the function does it, which says so in MXCSR.)
-          return void say(
-            `if(D[${y}]!==0&&D[${y}]===D[${y}]&&D[${x}]-D[${x}]===0)D[${x}]=D[${x}]/D[${y}];else ${call};`,
-          );
         case Sse.And:
           return each((a, b) => `${a}&${b}`);
         case Sse.Or:
@@ -1399,27 +1802,192 @@ export function createTranslator(
         case Sse.Paddd:
           return each((a, b) => `${a}+${b}`);
         case Sse.Psubd:
-          return each((a, b) => `${a}-${b}`);
+          return each((a, b) => (s === d ? "0" : `${a}-${b}`));
+        case Sse.Pmulld:
+          return each((a, b) => `imul(${a},${b})`);
         case Sse.Pcmpeqd:
           return each((a, b) => (s === d ? "-1" : `${a}===${b}?-1:0`));
+        case Sse.Pcmpgtd:
+          return each((a, b) => `${a}>${b}?-1:0`);
+        case Sse.Pminsd:
+        case Sse.Pmaxsd:
+        case Sse.Pminud:
+        case Sse.Pmaxud: {
+          const u = op === Sse.Pminud || op === Sse.Pmaxud ? ">>>0" : "";
+          const than = op === Sse.Pminsd || op === Sse.Pminud ? "<" : ">";
+          return named((a, b) => `${a}${u}${than}${b}${u}?${a}:${b}`);
+        }
+        case Sse.Paddb:
+          return named(
+            (a, b) =>
+              `(${a}&2139062143)+(${b}&2139062143)^(${a}^${b})&-2139062144`,
+          );
+        case Sse.Psubb:
+          if (s === d) return each(() => "0");
+          return named(
+            (a, b) =>
+              `(${a}|-2139062144)-(${b}&2139062143)^(${a}^~${b})&-2139062144`,
+          );
+        case Sse.Paddw:
+          return named((a, b) => `${a}+${b}&65535|(${a}>>>16)+(${b}>>>16)<<16`);
+        case Sse.Psubw:
+          if (s === d) return each(() => "0");
+          return named((a, b) => `${a}-${b}&65535|(${a}>>>16)-(${b}>>>16)<<16`);
+        case Sse.Pcmpeqb:
+          if (s === d) return each(() => "-1");
+          return named((a, b) => {
+            const x = keep(`${a}^${b}`);
+            return `imul(~((${x}&2139062143)+2139062143|${x}|2139062143)>>>7,255)`;
+          });
+        case Sse.Pcmpeqw:
+          if (s === d) return each(() => "-1");
+          return named((a, b) => {
+            const x = keep(`${a}^${b}`);
+            return `((${x}&65535)===0?65535:0)|(${x}>>>16===0?-65536:0)`;
+          });
+        case Sse.Paddq:
+        case Sse.Psubq:
+          if (op === Sse.Psubq && s === d) return each(() => "0");
+          for (const n of [0, 2]) {
+            const [a, ah, b, bh] = [
+              word(d, n),
+              word(d, n + 1),
+              word(s, n),
+              word(s, n + 1),
+            ].map(keep);
+            const [r, rh] = (op === Sse.Paddq ? add : subtract)(
+              [a, ah],
+              [b, bh],
+            );
+            say(`${word(d, n)}=${r};${word(d, n + 1)}=${rh};`);
+          }
+          return;
+        case Sse.Pmuludq:
+          for (const n of [0, 2]) {
+            const a = keep(word(d, n));
+            const b = keep(word(s, n));
+            const r = keep(`imul(${a},${b})`);
+            say(`${word(d, n)}=${r};${word(d, n + 1)}=${upperOf(a, b, r)};`);
+          }
+          return;
         case Sse.Punpcklqdq:
         case Sse.Unpcklpd:
           say(`${word(d, 2)}=${word(s)};${word(d, 3)}=${word(s, 1)};`);
           return;
-        case Sse.Psubb:
-        case Sse.Psubw:
-        case Sse.Psubq:
-          if (s === d) return each(() => "0");
-          break;
-        case Sse.Pcmpeqb:
-        case Sse.Pcmpeqw:
-        case Sse.Pcmpeqq:
-          if (s === d) return each(() => "-1");
-          break;
+        case Sse.Punpckhqdq:
+        case Sse.Unpckhpd:
+          say(
+            `${word(d)}=${word(d, 2)};${word(d, 1)}=${word(d, 3)};${word(d, 2)}=${word(s, 2)};${word(d, 3)}=${word(s, 3)};`,
+          );
+          return;
         case Sse.Punpckldq:
-        case Sse.Unpcklps: {
-          const v = [word(d), word(s), word(d, 1), word(s, 1)].map(keep);
-          v.forEach((t, n) => say(`${word(d, n)}=${t};`));
+        case Sse.Unpcklps:
+          return become([word(d), word(s), word(d, 1), word(s, 1)]);
+        case Sse.Punpckhdq:
+        case Sse.Unpckhps:
+          return become([word(d, 2), word(s, 2), word(d, 3), word(s, 3)]);
+        case Sse.Shufps:
+          return become([
+            word(d, imm & 3),
+            word(d, (imm >> 2) & 3),
+            word(s, (imm >> 4) & 3),
+            word(s, (imm >> 6) & 3),
+          ]);
+        case Sse.Shufpd: {
+          const [a, b] = [2 * (imm & 1), imm & 2];
+          return become([
+            word(d, a),
+            word(d, a + 1),
+            word(s, b),
+            word(s, b + 1),
+          ]);
+        }
+        case Sse.PermilpdImm: {
+          const [a, b] = [2 * (imm & 1), imm & 2];
+          return become([
+            word(s, a),
+            word(s, a + 1),
+            word(s, b),
+            word(s, b + 1),
+          ]);
+        }
+        case Sse.Movddup:
+          return become([word(s), word(s, 1), word(s), word(s, 1)]);
+        case Sse.Movsldup:
+          return become([word(s), word(s), word(s, 2), word(s, 2)]);
+        case Sse.Movshdup:
+          return become([word(s, 1), word(s, 1), word(s, 3), word(s, 3)]);
+        case Sse.Psrldq:
+        case Sse.Pslldq:
+        case Sse.Palignr: {
+          // Bytes from `imm` on of s and then d: words, or parts of two.
+          const n = Math.min(imm, 32);
+          const all = [0, 1, 2, 3].map((k) =>
+            word(op === Sse.Palignr ? s : d, k),
+          );
+          const more =
+            op === Sse.Palignr
+              ? [0, 1, 2, 3].map((k) => word(d, k))
+              : ["0", "0", "0", "0"];
+          const [bytes, by] =
+            op === Sse.Pslldq
+              ? [[...more, ...all], 16 - Math.min(n, 16)]
+              : [[...all, ...more], n];
+          const w = bytes.map((x) => (x === "0" ? x : keep(x)));
+          const from = by >> 2;
+          const bits = 8 * (by & 3);
+          for (let k = 0; k < 4; k++) {
+            const a = w[from + k] ?? "0";
+            const b = w[from + k + 1] ?? "0";
+            say(
+              `${word(d, k)}=${bits === 0 ? a : `${a}>>>${bits}|${b}<<${32 - bits}`};`,
+            );
+          }
+          return;
+        }
+        case Sse.Pslld:
+        case Sse.Psrld:
+        case Sse.Psrad:
+          if (s !== IMM) break;
+          if (imm > 31 && op !== Sse.Psrad) return each(() => "0");
+          return each(
+            (a) =>
+              `${a}${op === Sse.Pslld ? "<<" : op === Sse.Psrld ? ">>>" : ">>"}${Math.min(imm, 31)}`,
+          );
+        case Sse.Psllq:
+        case Sse.Psrlq:
+          if (s !== IMM) break;
+          if (imm > 63) return each(() => "0");
+          if (imm === 0) return;
+          for (const n of [0, 2]) {
+            const a = keep(word(d, n));
+            const ah = keep(word(d, n + 1));
+            const m = imm & 31;
+            const [r, rh] =
+              op === Sse.Psllq
+                ? imm < 32
+                  ? [`${a}<<${m}`, `${ah}<<${m}|${a}>>>${32 - m}`]
+                  : ["0", `${a}<<${m}`]
+                : imm < 32
+                  ? [`${a}>>>${m}|${ah}<<${32 - m}`, `${ah}>>>${m}`]
+                  : [`${ah}>>>${m}`, "0"];
+            say(`${word(d, n)}=${r};${word(d, n + 1)}=${rh};`);
+          }
+          return;
+        case Sse.Addps:
+        case Sse.Subps:
+        case Sse.Mulps: {
+          // (NaNs are the function's; there's one if their sum is.)
+          const sign = op === Sse.Addps ? "+" : op === Sse.Subps ? "-" : "*";
+          const v = [0, 1, 2, 3].map((n) =>
+            keep(`fround(E[${at32(d, n)}]${sign}E[${at32(s, n)}])`),
+          );
+          const sum = keep(v.join("+"));
+          real(
+            `${sum}===${sum}`,
+            v.map((x, n) => `E[${at32(d, n)}]=${x};`).join(""),
+            `${call};`,
+          );
           return;
         }
         case Sse.Blendps:
@@ -1428,11 +1996,8 @@ export function createTranslator(
             if ((imm >> n) & 1) say(`${word(d, n)}=${word(s, n)};`);
           return;
         case Sse.PermilpsImm:
-        case Sse.Pshufd: {
-          const v = [0, 2, 4, 6].map((n) => keep(word(s, (imm >> n) & 3)));
-          v.forEach((t, n) => say(`${word(d, n)}=${t};`));
-          return;
-        }
+        case Sse.Pshufd:
+          return become([0, 2, 4, 6].map((n) => word(s, (imm >> n) & 3)));
       }
       say(`${call};`);
     }
@@ -1441,6 +2006,30 @@ export function createTranslator(
     function halves(i: Insn): void {
       const { d, v, aux: op, imm } = i;
       const s = i.s === IMM ? IMM : vector(i);
+      const sign = PACKED[op];
+      if (sign !== undefined && !often(i)) {
+        const singles =
+          op === Sse.Addps || op === Sse.Subps || op === Sse.Mulps;
+        const n = (singles ? 4 : 2) * i.vex;
+        const half = singles ? 4 : 2;
+        const at = (x: number, k: number): number =>
+          (singles ? at32 : at64)(k < half ? x : x + UPPER_HALF, k % half);
+        const got = Array.from({ length: n }, (_, k) =>
+          keep(
+            singles
+              ? `fround(${flt(at(v, k))}${sign}${flt(at(s, k))})`
+              : `${dbl(at(v, k))}${sign}${dbl(at(s, k))}`,
+          ),
+        );
+        sure(got.map((t) => `${t}===${t}`).join("&&"));
+        got.forEach((t, k) => {
+          say(`${singles ? "E" : "D"}[${at(d, k)}]=${t};`);
+          if (singles) wrote32(at(d, k), t);
+          else wrote64(at(d, k), t);
+        });
+        if (i.vex === 1) clear(d);
+        return;
+      }
       const most = op >= Sse.Psrlw && op <= Sse.Psllq;
       const blend = op >= Sse.Blendvps && op <= Sse.Pblendvb;
       const aside = v >= 0 && v !== d && (s === d || (blend && imm === d));
@@ -1462,6 +2051,9 @@ export function createTranslator(
     }
     /** What's VEX's: true if it was done. */
     function vexed(i: Insn): boolean {
+      // (Once a block for each register would do; it's one operation.)
+      if (i.vex === 2 && i.d < 16 && i.op !== Op.VZero && i.op !== Op.XMask)
+        say(`S[${UPPERS}]|=${1 << i.d};`);
       switch (i.op) {
         case Op.VMov: {
           const long = i.size === 32;
@@ -1496,18 +2088,29 @@ export function createTranslator(
               }
               break;
             }
+            case Whole.Broadcastb:
+            case Whole.Broadcastw: {
+              const one = i.aux === Whole.Broadcastb;
+              const v = keep(
+                `imul(${word(s)}&${one ? 255 : 65535},${one ? 0x01010101 : 0x00010001})`,
+              );
+              for (let k = 0; k < 4; k++) {
+                say(`${word(d, k)}=${v};`);
+                if (i.vex === 2) say(`${word(d + UPPER_HALF, k)}=${v};`);
+              }
+              break;
+            }
             default:
               say(`A[${i.aux}](${d},${i.v},${s},${i.imm});`);
           }
+          wrote(d);
+          wrote(d + UPPER_HALF);
           if (i.vex === 1) clear(d);
           return true;
         }
-        case Op.VFma: {
-          const long = i.vex === 2 && !(i.aux & 64);
-          say(`X(${i.d},${i.v},${vector(i)},${i.aux},${long});`);
-          if (!long) clear(i.d);
+        case Op.VFma:
+          fma(i, vector(i));
           return true;
-        }
         case Op.VExtract: {
           const from = i.s + (i.imm & 1 ? UPPER_HALF : 0);
           if (i.d === MEM) writeVector(i, from, false);
@@ -1518,8 +2121,8 @@ export function createTranslator(
           return true;
         }
         case Op.VZero: {
-          const at = XMM + 4 * UPPER_HALF;
-          say(`S.fill(0,${at},${at + 64});`);
+          say(`if(S[${UPPERS}]!==0)zu();`);
+          known.clear();
           if (i.aux) say(`S.fill(0,${XMM},${XMM + 64});`);
           return true;
         }
@@ -1618,13 +2221,88 @@ export function createTranslator(
           const a = keep(lo(RDX));
           const c = keep(b);
           const r = keep(`imul(${a},${c})`);
-          const h = keep(`U(${a},${c},${r})`);
+          const h = keep(`${upperOf(a, c, r)}`);
           set(i.v, r, "0", Z_);
           set(i.d, h, "0", Z_);
           return true;
         }
       }
       return false;
+    }
+    /** A double's upper half and its lower, whose products are exact. */
+    function apart(x: string): [string, string] {
+      let v = split.get(x);
+      if (v === undefined) {
+        const t = keep(`134217729*${x}`);
+        const h = keep(`${t}-(${t}-${x})`);
+        split.set(x, (v = [h, keep(`${x}-${h}`)]));
+      }
+      return v;
+    }
+    /** FMA's, as fma.ts has it (see there), for each number by itself; what that isn't for sse.ts does. */
+    function fma(i: Insn, s: number): void {
+      const { d, v, aux: how } = i;
+      const scalar = (how & 64) !== 0;
+      const long = i.vex === 2 && !scalar;
+      const kind = how & 7;
+      const form = (how >> 3) & 3;
+      const [a, b, c] =
+        form === 0 ? [d, s, v] : form === 1 ? [v, d, s] : [v, s, d];
+      const call = `X(${d},${v},${s},${how},${long});`;
+      const minus = (x: string, not: boolean): string => (not ? `-${x}` : x);
+      if (kind > 3 || !(how & 32 || scalar)) {
+        say(call);
+        wrote(d);
+        if (long) wrote(d + UPPER_HALF);
+        else clear(d);
+        return;
+      }
+      if (!(how & 32)) {
+        // (A double has the product, and the sum but for its last bits.)
+        const p = keep(minus(`(${flt(at32(a))}*${flt(at32(b))})`, kind > 1));
+        const t = keep(`${p}${kind & 1 ? "-" : "+"}${flt(at32(c))}`);
+        const q = keep(`fround(${t})`);
+        const k = keep(`2*(${t}-${q})`);
+        const ok = `${q}===${q}&&(${k}===0||fround(${q}+${k})!==${q}+${k})`;
+        real(ok, `E[${at32(d)}]=${q};`, call);
+        wrote32(at32(d), q);
+        if (often(i)) known.clear();
+        return clear(d);
+      }
+      const lanes = scalar ? [0] : long ? [0, 1, 2, 3] : [0, 1];
+      const where = (r: number, n: number): number =>
+        at64(n < 2 ? r : r + UPPER_HALF, n & 1);
+      const good: string[] = [];
+      const got = lanes.map((n) => {
+        const x = dbl(where(a, n));
+        const y = dbl(where(b, n));
+        const w = keep(minus(dbl(where(c, n)), (kind & 1) !== 0));
+        const [xh, xl] = apart(x);
+        const [yh, yl] = apart(y);
+        const p = keep(`${x}*${y}`);
+        const e = keep(
+          `${xl}*${yl}-(${p}-${xh}*${yh}-${xl}*${yh}-${xh}*${yl})`,
+        );
+        // (The product with its sign, and its error with that.)
+        const [m, l] = kind & 2 ? [keep(`-${p}`), "-"] : [p, "+"];
+        const r = keep(`${m}+${w}`);
+        const t = keep(`${r}-${m}`);
+        const u = keep(`${m}-(${r}-${t})+(${w}-${t})${l}${e}`);
+        const q = keep(`${u}===0?${r}:${r}+${u}`);
+        const k = keep(`2*(${u}-(${q}-${r}))`);
+        good.push(
+          `(abs(${p})>1e-250||${x}===0||${y}===0)&&${q}===${q}&&(${k}===0||${q}+${k}-${q}!==${k})`,
+        );
+        return q;
+      });
+      real(
+        good.join("&&"),
+        got.map((t, n) => `D[${where(d, n)}]=${t};`).join(""),
+        call,
+      );
+      // (Its last bits may not be what they'd be here, if it was called.)
+      got.forEach((t, n) => wrote64(where(d, n), often(i) ? undefined : t));
+      if (!long) clear(d);
     }
     /** pmovmskb's bits of 16 bytes. */
     const signs = (x: number): string => {
@@ -1687,29 +2365,22 @@ export function createTranslator(
     function push(v: string, vh: string): void {
       const a: Address = {
         at: keep(`${lo(RSP)}-8|0`),
-        check: hi(RSP) === "0" ? "" : `|${hi(RSP)}`,
-        parts: `a${RSP},${hi(RSP)},0,0,0,-8`,
+        up: hi(RSP),
         base: RSP,
       };
       write(a, 8, v, vh);
       // (It was 0 above, and what's 8 less was reached: it is still.)
       set(RSP, a.at, "0", Z_);
     }
-    function top(): Address {
-      return {
-        at: keep(lo(RSP)),
-        check: hi(RSP) === "0" ? "" : `|${hi(RSP)}`,
-        parts: `a${RSP},${hi(RSP)},0,0,0,0`,
-        base: RSP,
-      };
-    }
+    const top = (): Address => ({ at: lo(RSP), up: hi(RSP), base: RSP });
     /** rsp goes up by what was read there. */
-    const release = (n: number): void => set(RSP, `a${RSP}+${n}|0`, "0", Z_);
+    const release = (n: number): void => set(RSP, `${lo(RSP)}+${n}|0`, "0", Z_);
 
     /** One instruction, which goes on to the next. */
     function emit(i: Insn): void {
       if ((i.d === MEM || i.s === MEM) && strange(i) && i.op !== Op.Nop)
         return perform();
+      if (often(i) && onlyOne(i)) return perform();
       if (i.vex === 0) return plain(i);
       if (!vexed(i)) perform();
     }
@@ -1864,19 +2535,38 @@ export function createTranslator(
         }
         case Op.Imul2:
         case Op.Imul3: {
-          if (live !== 0 || size === 2) return perform();
+          if (size === 2) return perform();
           const b = value(i, i.s, size);
           const a: [string, string, number] =
             i.op === Op.Imul2
               ? value(i, i.d, size)
               : [signed(i.imm), signed(i.immHi), 0];
-          flags = { at: "nowhere" };
-          if (size === 4) return set(i.d, `imul(${a[0]},${b[0]})`, "0", Z_);
+          const asked = (live & (CF | OF)) !== 0;
+          if (size === 4) {
+            const r = keep(`imul(${a[0]},${b[0]})`);
+            // (A double's off by less than what tells them apart.)
+            flags = !asked
+              ? { at: "packed", f: "0" }
+              : {
+                  at: "packed",
+                  f: keep(`${a[0]}*${b[0]}===${r}?0:${CF | OF}`),
+                };
+            return set(i.d, r, "0", Z_);
+          }
+          if (asked) {
+            say(`mi(${a[0]},${a[1]},${b[0]},${b[1]});`);
+            flags = {
+              at: "packed",
+              f: keep(`M4[2]===M4[3]&&M4[2]===M4[1]>>31?0:${CF | OF}`),
+            };
+            return set(i.d, "M4[0]", "M4[1]", 0);
+          }
+          flags = { at: "packed", f: "0" };
           const r = keep(`imul(${a[0]},${b[0]})`);
           return set(
             i.d,
             r,
-            `U(${a[0]},${b[0]},${r})+imul(${a[0]},${b[1]})+imul(${a[1]},${b[0]})|0`,
+            `${upperOf(a[0], b[0], r)}+imul(${a[0]},${b[1]})+imul(${a[1]},${b[0]})|0`,
             0,
           );
         }
@@ -1896,7 +2586,7 @@ export function createTranslator(
           const r = keep(`imul(${a},${c})`);
           const u =
             i.op === Op.Mul
-              ? `U(${a},${c},${r})`
+              ? `${upperOf(a, c, r)}`
               : `floor((${a}*${c}-(${r}>>>0))/4294967296+0.5)|0`;
           const h = keep(u);
           set(RAX, r, "0", Z_);
@@ -2012,12 +2702,7 @@ export function createTranslator(
           return set(i.d, v, vh, 0);
         }
         case Op.Leave: {
-          const a: Address = {
-            at: keep(lo(RBP)),
-            check: hi(RBP) === "0" ? "" : `|${hi(RBP)}`,
-            parts: `a${RBP},${hi(RBP)},0,0,0,0`,
-            base: RBP,
-          };
+          const a: Address = { at: lo(RBP), up: hi(RBP), base: RBP };
           const [v, vh] = read(a, 8);
           set(RSP, `${a.at}+8|0`, "0", Z_);
           return set(RBP, v, vh, 0);
@@ -2041,26 +2726,40 @@ export function createTranslator(
         case Op.XMov: {
           if (i.s === MEM) return readVector(i, i.d, i.aux !== 0);
           if (i.d === MEM) return writeVector(i, i.s, i.aux !== 0);
-          for (let n = 0; n < 4; n++) say(`${word(i.d, n)}=${word(i.s, n)};`);
-          return;
+          return copy(i.d, i.s);
         }
         case Op.XLoad: {
           if (i.s === MEM && i.aux && size === 8) readDouble(i, i.d);
           else if (i.s === MEM) {
             const [v, vh] = read(memory(i), size);
             say(`${word(i.d)}=${v};${word(i.d, 1)}=${vh};`);
-          } else
+            wrote64(at64(i.d));
+          } else {
+            const name = size === 8 ? known.get(at64(i.s)) : undefined;
             say(
               `${word(i.d)}=${word(i.s)};${word(i.d, 1)}=${size === 8 ? word(i.s, 1) : "0"};`,
             );
-          say(`${word(i.d, 2)}=0;${word(i.d, 3)}=0;`);
+            wrote64(at64(i.d), name);
+          }
+          say(`D[${at64(i.d, 1)}]=0;`);
+          wrote64(at64(i.d, 1), "0");
           return;
         }
-        case Op.XMerge:
+        case Op.XMerge: {
           say(`${word(i.d)}=${word(i.s)};`);
-          if (size === 8) say(`${word(i.d, 1)}=${word(i.s, 1)};`);
+          if (size === 8) {
+            const name = known.get(at64(i.s));
+            say(`${word(i.d, 1)}=${word(i.s, 1)};`);
+            wrote64(at64(i.d), name);
+          } else {
+            const name = known.get(single(at32(i.s)));
+            wrote64(at64(i.d));
+            if (name !== undefined) wrote32(at32(i.d), name);
+          }
           return;
+        }
         case Op.XStore:
+          if (size === 8 && i.imm === 1) return writeDouble(i, at64(i.s));
           return write(
             memory(i),
             size,
@@ -2068,12 +2767,7 @@ export function createTranslator(
             size === 8 ? keep(word(i.s, 1)) : "0",
           );
         case Op.XStoreHalf:
-          return write(
-            memory(i),
-            8,
-            keep(word(i.s, 2 * i.aux)),
-            keep(word(i.s, 2 * i.aux + 1)),
-          );
+          return writeDouble(i, at64(i.s, i.aux));
         case Op.XLoadHalf: {
           let v = word(i.s === MEM ? 0 : i.s, i.aux ? 0 : 2);
           let vh = word(i.s === MEM ? 0 : i.s, i.aux ? 1 : 3);
@@ -2082,6 +2776,7 @@ export function createTranslator(
           say(
             `${word(i.d, 2 * i.aux)}=${v};${word(i.d, 2 * i.aux + 1)}=${vh};`,
           );
+          wrote64(at64(i.d, i.aux));
           return;
         }
         case Op.XFromG: {
@@ -2089,6 +2784,7 @@ export function createTranslator(
           say(
             `${word(i.d)}=${v};${word(i.d, 1)}=${size === 8 ? vh : "0"};${word(i.d, 2)}=0;${word(i.d, 3)}=0;`,
           );
+          wrote(i.d);
           return;
         }
         case Op.XToG:
@@ -2105,29 +2801,30 @@ export function createTranslator(
         case Op.XComi: {
           const s = vector(i);
           const of = (x: number): string =>
-            keep(size === 8 ? `D[${(XMM + 4 * x) >> 1}]` : `E[${XMM + 4 * x}]`);
+            size === 8 ? dbl(at64(x)) : flt(at32(x));
           flags = { at: "floats", a: of(i.d), b: of(s) };
           return;
         }
         case Op.XFromInt: {
           const [v, vh] = value(i, i.s, size);
-          if (i.aux === 8)
-            say(
-              `D[${(XMM + 4 * i.d) >> 1}]=${size === 8 ? `${vh}*4294967296+(${v}>>>0)` : v};`,
+          if (i.aux === 8) {
+            const t = keep(size === 8 ? `${vh}*4294967296+(${v}>>>0)` : v);
+            say(`D[${at64(i.d)}]=${t};`);
+            wrote64(at64(i.d), t);
+          } else {
+            const t = keep(
+              size === 8 ? `toSingle(${v},${vh})` : `fround(${v})`,
             );
-          else
-            say(
-              `E[${XMM + 4 * i.d}]=${size === 8 ? `toSingle(${v},${vh})` : v};`,
-            );
+            say(`E[${at32(i.d)}]=${t};`);
+            wrote32(at32(i.d), t);
+          }
           return;
         }
         case Op.XToInt: {
           if (i.s === MEM || i.imm === 0) return perform();
-          const x = keep(
-            i.aux === 8 ? `D[${(XMM + 4 * i.s) >> 1}]` : `E[${XMM + 4 * i.s}]`,
-          );
+          const x = i.aux === 8 ? dbl(at64(i.s)) : flt(at32(i.s));
           say(
-            `if(!(abs(${x})<${size === 8 ? 9007199254740992 : 2147483648})){S[${STEP}]=1;${giveUp()}}`,
+            `if(!(abs(${x})<${size === 8 ? 9007199254740992 : 2147483648})){${giveUp()}}`,
           );
           if (size === 4) return set(i.d, `${x}|0`, "0", Z_);
           const t = keep(`trunc(${x})`);
@@ -2156,6 +2853,7 @@ export function createTranslator(
             say(`${w}=${v};`);
             if (size === 8) say(`${word(i.d, (at >> 2) + 1)}=${vh};`);
           }
+          wrote(i.d);
           return;
         }
         case Op.Popcnt: {
@@ -2222,8 +2920,8 @@ export function createTranslator(
       if (i.size === 4) {
         say(
           signed_
-            ? `if(${y}===0||${d}!==${a}>>31||${y}===-1){S[${STEP}]=1;${giveUp()}}`
-            : `if(${y}===0||${d}!==0){S[${STEP}]=1;${giveUp()}}`,
+            ? `if(${y}===0||${d}!==${a}>>31||${y}===-1){${giveUp()}}`
+            : `if(${y}===0||${d}!==0){${giveUp()}}`,
         );
         const q = keep(signed_ ? `${a}/${y}|0` : `(${a}>>>0)/(${y}>>>0)>>>0`);
         const r = keep(`${a}-imul(${q},${y})|0`);
@@ -2236,8 +2934,8 @@ export function createTranslator(
       const dh = keep(hi(RDX));
       say(
         signed_
-          ? `if((${y}|${yh})===0||${d}!==${dh}||${d}!==${ah}>>31||${ah}>2097150||${ah}<-2097150||${yh}>2097150||${yh}<-2097150){S[${STEP}]=1;${giveUp()}}`
-          : `if((${y}|${yh})===0||(${d}|${dh})!==0||${ah}>>>0>2097150||${yh}>>>0>2097150){S[${STEP}]=1;${giveUp()}}`,
+          ? `if((${y}|${yh})===0||${d}!==${dh}||${d}!==${ah}>>31||${ah}>2097150||${ah}<-2097150||${yh}>2097150||${yh}<-2097150){${giveUp()}}`
+          : `if((${y}|${yh})===0||(${d}|${dh})!==0||${ah}>>>0>2097150||${yh}>>>0>2097150){${giveUp()}}`,
       );
       const x = keep(`${ah}*4294967296+(${a}>>>0)`);
       const z = keep(`${yh}*4294967296+(${y}>>>0)`);
@@ -2362,54 +3060,101 @@ export function createTranslator(
         if (n < b.insns.length - 1 || !ends(i)) emit(i);
       });
     }
-    /** The last instruction, where it ends the region. */
+    /** Control goes to an address that was worked out: one that's in the region, or not. */
+    function jump(b: Block, t: string, th: string): void {
+      if (measuring) return;
+      const s = state();
+      const wanted = live;
+      if (b.next.length > 0) {
+        const d = keep(`${t}-b|0`);
+        const ok = th === "0" ? "" : `${th}===0`;
+        if (b.next.length === 1) {
+          const k = (b.next[0] - base) | 0;
+          say(`if(${ok && `${ok}&&`}${d}===${k}){`);
+          go(b, b.next[0]);
+          say("}");
+        } else {
+          say(`${ok && `if(${ok})`}switch(${d}){`);
+          for (const to of b.next) {
+            resume(s);
+            say(`case ${(to - base) | 0}:{`);
+            go(b, to);
+            say("}");
+          }
+          say("}");
+        }
+        resume(s);
+      }
+      if (insn.op !== Op.Ret) {
+        const n = jumps.push({ i: insn, at: (pc - base) | 0 }) - 1;
+        if (open(insn)) say(`T(${n},${t}-b|0);`);
+      }
+      leave(t, th, wanted);
+    }
+    /** (Not once as many are known as are ever.) */
+    const open = (i: Insn): boolean => (i.targets?.length ?? 0) < 24;
+    /** The last instruction, where it isn't known where it goes, or it's a call. */
     function finish(b: Block): void {
       const i = insn;
       switch (i.op) {
         case Op.Call: {
           const after = (pc + i.len) | 0;
           push(code(after), "0");
-          return leave(code((after + i.imm) | 0), null, live);
+          if (measuring) return;
+          if (b.next.length > 0) return go(b, b.next[0]);
+          return leave((after + i.imm) | 0, null, live);
         }
         case Op.CallInd: {
           if (i.s === MEM && strange(i)) break;
           const [v, vh] = value(i, i.s, 8);
           const [t, th] = [keep(v), keep(vh)];
           push(code((pc + i.len) | 0), "0");
-          return leave(t, th, live);
+          return jump(b, t, th);
         }
         case Op.JmpInd: {
           if (i.s === MEM && strange(i)) break;
           const [v, vh] = value(i, i.s, 8);
-          return leave(v, vh, live);
+          return jump(b, v, vh);
         }
         case Op.Ret: {
           const [v, vh] = read(top(), 8);
           release(8 + i.imm);
-          return leave(v, vh, live);
+          return jump(b, v, vh);
         }
       }
       // What stops: a call of the system's, an exception.
-      say(`S[${STEP}]=1;${giveUp()}`);
-      void b;
+      say(giveUp());
     }
 
     // -------------------------------------------- the whole
 
     /** Each block's kinds and changed registers at its beginning, until they agree. */
+    measuring = true;
+    /** What's known of upper halves at blocks' ends. */
+    const after_ = new Map<Block, number[]>();
     first.kinds = new Array<number>(16).fill(0);
     const pending = new Set<Block>([first]);
     while (pending.size > 0) {
       let b!: Block;
       for (const x of pending) if (b === undefined || x.order < b.order) b = x;
       pending.delete(b);
-      kinds = b.kinds!.slice();
-      dirty = b.dirty;
-      flags = { at: "state" };
+      begin(b);
       out = [];
+      // (What was changed on some way here is stored if this is left; so on
+      // the others it has to be there.)
+      asks = b.dirty;
+      for (let r = 0; r < 16; r++)
+        if ((b.dirty >> r) & 1 && b.kinds![r] === 0) asks |= 0x10000 << r;
+      sets = 0;
       body(b);
       const last = b.insns[b.insns.length - 1].i;
       if (last.op === Op.Loop) loop(last);
+      else if (last.op === Op.Call || goesOut(last)) finish(b);
+      else if (last.op === Op.Jcc) condition(last.aux);
+      // (The last time is when all's known.)
+      b.asks = asks;
+      b.sets = sets;
+      after_.set(b, kinds.slice());
       for (const to of b.next) {
         const t = blocks.get(to);
         if (t === undefined) continue;
@@ -2429,6 +3174,30 @@ export function createTranslator(
         }
       }
     }
+    for (const b of order) {
+      // (Where others don't know an upper half, it's made of the lower one.)
+      const at = after_.get(b)!;
+      for (const to of b.next) {
+        const t = blocks.get(to);
+        if (t !== undefined)
+          for (let r = 0; r < 16; r++)
+            if (at[r] === S_ && t.kinds![r] === 0) b.asks |= (1 << r) & ~b.sets;
+      }
+      b.needs = b.asks;
+    }
+    for (let changed = true; changed;) {
+      changed = false;
+      for (let n = order.length - 1; n >= 0; n--) {
+        const b = order[n];
+        let needs = b.asks;
+        for (const to of b.next)
+          needs |= (blocks.get(to)?.needs ?? 0) & ~b.sets;
+        if (needs === b.needs) continue;
+        b.needs = needs;
+        changed = true;
+      }
+    }
+    measuring = false;
     /** rcx goes down by one: whether it jumps. */
     function loop(i: Insn): string {
       if (i.aux === 3) {
@@ -2448,9 +3217,29 @@ export function createTranslator(
       for (const p of b.preds) if (p.order < b.order) n++;
       return n > 1;
     };
-    type State = { kinds: number[]; dirty: number; flags: Flags };
-    const state = (): State => ({ kinds: kinds.slice(), dirty, flags });
+    type State = {
+      kinds: number[];
+      dirty: number;
+      flags: Flags;
+      lower: (string | null)[];
+      upper: (string | null)[];
+      known: Map<number, string>;
+      split: Map<string, [string, string]>;
+    };
+    const state = (): State => ({
+      known: new Map(known),
+      split: new Map(split),
+      kinds: kinds.slice(),
+      dirty,
+      flags,
+      lower: lower.slice(),
+      upper: upper.slice(),
+    });
     const resume = (s: State): void => {
+      known = new Map(s.known);
+      split = new Map(s.split);
+      lower = s.lower.slice();
+      upper = s.upper.slice();
       kinds = s.kinds.slice();
       dirty = s.dirty;
       flags = s.flags;
@@ -2458,10 +3247,11 @@ export function createTranslator(
     /** Control goes from a block to an address. */
     function go(from: Block, to: number): void {
       const t = blocks.get(to);
-      if (t === undefined || (t.order <= from.order && !dominates(t, from)))
-        return leave(code(to), null, t?.liveIn ?? wanted(to));
+      if (t === undefined) return leave(to, null, wanted(to));
       const back = t.order <= from.order;
-      if (!back && !merges(t) && !t.loop) return tree(t);
+      const loops = back && dominates(t, from);
+      const root = t.root >= 0 && !loops;
+      if (!back && !merges(t) && !t.loop && !root) return tree(t);
       // It's reached from elsewhere too: things are as they are for all.
       for (let r = 0; r < 16; r++)
         if (kinds[r] !== 0 && t.kinds![r] === 0 && (used >> r) & 1)
@@ -2470,27 +3260,31 @@ export function createTranslator(
       if (back) {
         const n = from.insns.length + 4;
         const s = state();
-        kinds = t.kinds!.slice();
-        dirty = t.dirty;
-        flags = { at: "state" };
+        begin(t);
         say(`if((f-=${n})<0){`);
-        leave(code(to), null, 0);
+        leave(to, null, 0);
         say("}");
         resume(s);
-        say(`continue L${t.order};`);
-      } else if (merges(t)) say(`break M${t.order};`);
+      }
+      if (root) say(`x=${t.root};continue D;`);
+      else if (loops) say(`continue L${t.order};`);
+      else if (merges(t)) say(`break M${t.order};`);
       else tree(t);
+    }
+    /** Things are as all agreed they are where the block begins. */
+    function begin(b: Block): void {
+      kinds = b.kinds!.slice();
+      dirty = b.dirty;
+      flags = { at: "state" };
+      unknown();
     }
     function tree(b: Block): void {
       const later = b.children.filter(merges).sort((x, y) => y.order - x.order);
       // (What isn't reached from one place only begins as all agreed.)
-      if (b.loop || merges(b) || b === first) {
-        kinds = b.kinds!.slice();
-        dirty = b.dirty;
-        flags = { at: "state" };
-      }
+      const met = b.loop || merges(b) || b.root >= 0;
       if (b.loop) say(`L${b.order}:for(;;){`);
       for (const m of later) say(`M${m.order}:{`);
+      if (met) begin(b);
       block(b);
       for (const m of later.reverse()) {
         say("}");
@@ -2501,7 +3295,8 @@ export function createTranslator(
     function block(b: Block): void {
       body(b);
       const { i } = b.insns[b.insns.length - 1];
-      if (b.next.length === 0) return finish(b);
+      if (b.next.length === 0 || i.op === Op.Call || goesOut(i))
+        return finish(b);
       if (b.next.length === 1) return go(b, b.next[0]);
       if (b.next[0] === b.next[1] && i.op === Op.Jcc) return go(b, b.next[0]);
       const c = i.op === Op.Loop ? loop(i) : condition(i.aux);
@@ -2518,7 +3313,17 @@ export function createTranslator(
     temporaries = 0;
     performed.length = 0;
     places.length = 0;
-    tree(first);
+    exits.clear();
+    jumps.length = 0;
+    if (several) {
+      say("D:for(;;){switch(x){");
+      for (const b of roots) {
+        say(`case ${b.root}:{`);
+        tree(b);
+        say("}");
+      }
+      say("}}");
+    } else tree(first);
 
     const list = (f: (r: number) => string, which: number): string => {
       let s = "";
@@ -2529,24 +3334,52 @@ export function createTranslator(
       (r) => `a${r}=S[${2 * r}];h${r}=S[${2 * r + 1}];`,
       used,
     );
+    // (Those nobody asks for needn't be read.)
+    const { needs } = first;
     const declare = list(
-      (r) => `,a${r}=S[${2 * r}],h${r}=S[${2 * r + 1}]`,
+      (r) =>
+        `,a${r}=${(needs >>> r) & 1 ? `S[${2 * r}]` : 0},h${r}=${(needs >>> (r + 16)) & 1 ? `S[${2 * r + 1}]` : 0}`,
       used,
     );
-    const text =
-      `return function(b){"use strict";let k=0${loops ? `,f=S[${FUEL}]` : ""}${declare};Q:{\n` +
-      out.map((s) => (s === "//reload" ? reload : s)).join("\n") +
-      `\n}\n${list((r) => `S[${2 * r}]=a${r};S[${2 * r + 1}]=h${r};`, changed)}${loops ? `S[${FUEL}]=f;` : ""}Z(k,b);}`;
+    const stored = (r: number): string =>
+      `S[${2 * r}]=a${r};S[${2 * r + 1}]=h${r};`;
+    let text = out.map((s) => (s === "//reload" ? reload : s)).join("\n");
+    // (`z` is only for practice: which end to go to at once. See `practise`.)
+    const doors = [...exits].map((e, n) => `case ${n + 1}:break E${e};`);
+    if (places.length > 0)
+      doors.push(`case ${doors.length + 1}:k=${places.length};m=-1;break X;`);
+    text = `switch(z){${doors.join("")}}\n${text}`;
+    for (const e of exits)
+      text = `E${e}:{\n${text}\n}${list(stored, e)}break Q;`;
+    // Where it's left to the interpreter, what's stored is as `m` says.
+    let given = "";
+    if (places.length > 0) {
+      given = "";
+      for (let r = 0; r < 16; r++)
+        if ((changed >> r) & 1) given += `if(m&${1 << r}){${stored(r)}}`;
+    }
+    text =
+      `return (function x${(entry >>> 0).toString(16)}(b,z){"use strict";const S=S_,R=R_,W=W_,I=I_,c=b;let k=-1,m=0,o=0,p=0${several ? ",x=0" : ""}${loops ? `,f=${LAP}` : ""}${declare};Q:{X:{\n` +
+      text +
+      `\n}${given}}\n${loops ? `S[${FUEL}]=S[${FUEL}]+f-${LAP}|0;` : ""}S[${PC}]=b+o|0;S[${PC + 1}]=p;if(k>=0){Z(k,c);return true;}return p!==0;})`;
 
     return {
       text,
+      ends: doors.length,
       perform: (n, from) => {
         const p = performed[n];
         return !I.one(p.i, (from + p.at) | 0);
       },
+      remade: (f) => {
+        again = f;
+      },
+      elsewhere: (n, to) => went(jumps[n].i, (to - jumps[n].at) | 0),
       settle: (n, from) => {
+        if (n === places.length) return;
         const p = places[n];
         S[PC] = from + p.at;
+        S[STEP] = 1;
+        strayed(p.i, p.knew ? null : again);
         for (let r = 0; r < 16; r++) {
           const bit = 1 << r;
           if (!(changed & bit)) continue;

@@ -1,7 +1,7 @@
 // A program's memory: 4 KiB pages, wherever the host has them in one
 // buffer. Where the pages of the lower 4 GiB are is kept in flat maps, one
 // for each kind of access; whatever they don't have, the host is asked for.
-import { ADDRESS, CODE, ERROR, EXIT, Exit } from "./state.js";
+import { ADDRESS, CODE, ERROR, EXIT, Exit, FRESH } from "./state.js";
 
 export const PAGE = 4096;
 /**
@@ -89,6 +89,7 @@ export function createMemory(
         (page >= EDGE / PAGE && page < LOW_PAGES - EDGE / PAGE)
       )
         map[page] = found;
+      S[FRESH] = 1;
       return found | (lo & 4095);
     }
     // (47 bits of addresses, and those of the upper half: not a program's.)

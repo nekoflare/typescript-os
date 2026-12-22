@@ -123,7 +123,12 @@ const groups = [
   [AVX, "avx"],
   [X87, "x87"],
 ];
-const mode = process.env.MODE === "jit" ? { threshold: 0 } : {};
+const mode =
+  process.env.MODE === "jit"
+    ? { threshold: 0 }
+    : process.env.MODE === "strays"
+      ? { threshold: 0, strays: 100 }
+      : {};
 if (process.env.NODE_TEST_CONTEXT === undefined) {
   let bad = 0;
   for (const [group, kind] of groups)
@@ -155,8 +160,9 @@ if (process.env.NODE_TEST_CONTEXT === undefined) {
         for (const [how, options] of [
           ["interpreted", {}],
           ["compiled", { threshold: 0 }],
+          ["compiled, as what strays", { threshold: 0, strays: 100 }],
         ]) {
-          const wrong = check(name, make, 100, kind, options);
+          const wrong = check(name, make, 80, kind, options);
           if (wrong === null) return t.skip("not on this CPU");
           assert.deepEqual(
             wrong.map((w) => `${how}: ${w.bytes}: ${w.d.join(", ")}`),

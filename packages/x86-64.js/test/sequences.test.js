@@ -157,7 +157,10 @@ function shorter(w, options) {
 if (process.env.NODE_TEST_CONTEXT === undefined) {
   const n = Number(process.argv[2] ?? 2000);
   const seed = Number(process.argv[3] ?? 1);
-  const options = process.env.MODE === "interpreter" ? {} : { threshold: 0 };
+  const options =
+    process.env.MODE === "interpreter"
+      ? {}
+      : { threshold: 0, strays: process.env.MODE === "strays" ? 100 : 0 };
   const wrong = run(n, seed, options);
   wrong.sort((a, b) => a.code.length - b.code.length);
   const few = wrong
@@ -169,6 +172,7 @@ if (process.env.NODE_TEST_CONTEXT === undefined) {
 } else
   for (const [name, options] of [
     ["compiled", { threshold: 0 }],
+    ["compiled, as what strays", { threshold: 0, strays: 100 }],
     ["interpreted", {}],
   ])
     test(`sequences, ${name}`, (t) => {

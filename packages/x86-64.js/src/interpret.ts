@@ -6,6 +6,7 @@ import {
   AF,
   Alu,
   CF,
+  Cc,
   DF,
   HIGH,
   IMM,
@@ -18,6 +19,7 @@ import {
   STATUS,
   Shift,
   ZF,
+  went,
 } from "./insn.js";
 import type { Insn } from "./insn.js";
 import { Access, FAULT, PAGE } from "./memory.js";
@@ -33,6 +35,7 @@ import {
   FLAG_KIND,
   FLAG_R,
   FS_BASE,
+  FUEL,
   GS_BASE,
   IDLE_FLAGS,
   KIND_SIZE,
@@ -49,6 +52,7 @@ import {
   RSP,
   TEMP,
   TEMP2,
+  UPPERS,
   UPPER_HALF,
   XMM,
 } from "./state.js";
@@ -87,6 +91,9 @@ export type CodePage = {
   fetch(lo: number, hi: number): Insn;
   /** Until it's written. */
   live: boolean;
+  /** How often control came to an address, and what's compiled that begins there. */
+  readonly heat: Uint16Array;
+  readonly regions: (object | undefined)[];
 };
 
 export type Interpreter = ReturnType<typeof createInterpreter>;
@@ -97,6 +104,8 @@ export function createInterpreter(
   sse: ReturnType<typeof createSse>,
   x87: X87,
   identity: Identity,
+  /** How often it comes to an address before that's to be compiled. */
+  threshold: number,
 ) {
   const { read8, read16, read32, read64, read128, upper } = M;
   const { write8, write16, write32, write64, write128, writable, U8 } = M;
@@ -228,7 +237,50 @@ export function createInterpreter(
     S[FLAG_KIND] = 0;
     S[FLAG_A] = f & STATUS;
   }
-  const condition = (cc: number): boolean => holds(cc, flags());
+  function condition(cc: number): boolean {
+    const kind = S[FLAG_KIND];
+    const base = kind & ((1 << KIND_SIZE) - 1);
+    const long = kind >> KIND_SIZE === 3;
+    // (Of operands narrower than 4 bytes, too, as they're kept.)
+    if (base === Kind.Sub || base === Kind.Logic) {
+      const a = S[FLAG_A];
+      const b = S[FLAG_B];
+      const r = S[FLAG_R];
+      const ah = long ? S[FLAG_A + 1] : 0;
+      const bh = long ? S[FLAG_B + 1] : 0;
+      const rh = long ? S[FLAG_R + 1] : 0;
+      let v: boolean;
+      switch (cc >> 1) {
+        case Cc.E >> 1:
+          v = (r | rh) === 0;
+          break;
+        case Cc.S >> 1:
+          v = (long ? rh : r) < 0;
+          break;
+        case Cc.B >> 1:
+          v =
+            base === Kind.Sub &&
+            (long && ah !== bh ? ah >>> 0 < bh >>> 0 : a >>> 0 < b >>> 0);
+          break;
+        case Cc.BE >> 1:
+          v =
+            (r | rh) === 0 ||
+            (base === Kind.Sub &&
+              (long && ah !== bh ? ah >>> 0 < bh >>> 0 : a >>> 0 < b >>> 0));
+          break;
+        case Cc.L >> 1:
+        case Cc.LE >> 1:
+          if (base === Kind.Logic) v = (long ? rh : r) < 0;
+          else v = !long ? a < b : ah === bh ? a >>> 0 < b >>> 0 : ah < bh;
+          if (cc >> 1 === Cc.LE >> 1) v ||= (r | rh) === 0;
+          break;
+        default:
+          return holds(cc, flags());
+      }
+      return (cc & 1) !== 0 ? !v : v;
+    }
+    return holds(cc, flags());
+  }
   function came(
     kind: Kind,
     size: number,
@@ -1263,6 +1315,7 @@ export function createInterpreter(
     push(next, nextHi);
     next = to;
     nextHi = toHi;
+    went(i, (to - S[PC]) | 0);
   };
   run[Op.Ret] = (i) => {
     const to = pop();
@@ -1274,6 +1327,7 @@ export function createInterpreter(
   run[Op.JmpInd] = (i) => {
     next = get(i, i.s, 8);
     nextHi = H;
+    went(i, (next - S[PC]) | 0);
   };
   run[Op.Jcc] = (i) => {
     if (condition(i.aux)) jump(i.imm);
@@ -1438,6 +1492,7 @@ export function createInterpreter(
     const v = new DataView(area.buffer, area.byteOffset);
     S[MXCSR] = v.getInt32(24, true) & 0xffff;
     xmmBytes.set(area.subarray(160, 416));
+    S[UPPERS] = 0xffff;
     if (area.length >= XSAVE_SIZE) ymmBytes.set(area.subarray(576, 832));
     else ymmBytes.fill(0);
   }
@@ -1879,11 +1934,294 @@ export function createInterpreter(
     }
   };
   run[Op.VZero] = (i) => {
-    for (let r = 0; r < 16; r++) {
-      clear(r);
-      if (i.aux) S[w(r)] = S[w(r) + 1] = S[w(r) + 2] = S[w(r) + 3] = 0;
-    }
+    if (i.aux) S.fill(0, XMM, XMM + 64);
+    zeroUppers();
   };
+  /** The upper halves are 0, if they aren't. */
+  function zeroUppers(): void {
+    const which = S[UPPERS];
+    S[UPPERS] = 0;
+    for (let r = 0; r < 16; r++) if ((which >> r) & 1) clear(r);
+  }
+
+  // What's most of what runs, each by itself: operands of 4 and 8 bytes. (One
+  // function for each, that knows it from the instruction it's given, stays
+  // one that V8 knows what to make of.)
+
+  /** Flags are those of a result: SF, ZF, PF, the others 0. */
+  function logic(kind: number, r: number, rh: number): void {
+    S[FLAG_KIND] = kind;
+    S[FLAG_A] = S[FLAG_A + 1] = S[FLAG_B] = S[FLAG_B + 1] = 0;
+    S[FLAG_R] = r;
+    S[FLAG_R + 1] = rh;
+  }
+  const K4 = 2 << KIND_SIZE;
+  const K8 = 3 << KIND_SIZE;
+  function sum4(op: number, a: number, b: number): number {
+    const r = op === Alu.Add ? (a + b) | 0 : (a - b) | 0;
+    S[FLAG_KIND] = (op === Alu.Add ? Kind.Add : Kind.Sub) | K4;
+    S[FLAG_A] = a;
+    S[FLAG_B] = b;
+    S[FLAG_R] = r;
+    return r;
+  }
+  function bits4(op: number, a: number, b: number): number {
+    const r = op === Alu.And ? a & b : op === Alu.Or ? a | b : a ^ b;
+    logic(Kind.Logic | K4, r, 0);
+    return r;
+  }
+  function sum8(
+    op: number,
+    a: number,
+    ah: number,
+    b: number,
+    bh: number,
+  ): number {
+    let r: number;
+    if (op === Alu.Add) {
+      r = (a + b) | 0;
+      H = (ah + bh + (r >>> 0 < a >>> 0 ? 1 : 0)) | 0;
+      S[FLAG_KIND] = Kind.Add | K8;
+    } else {
+      r = (a - b) | 0;
+      H = (ah - bh - (a >>> 0 < b >>> 0 ? 1 : 0)) | 0;
+      S[FLAG_KIND] = Kind.Sub | K8;
+    }
+    S[FLAG_A] = a;
+    S[FLAG_A + 1] = ah;
+    S[FLAG_B] = b;
+    S[FLAG_B + 1] = bh;
+    S[FLAG_R] = r;
+    S[FLAG_R + 1] = H;
+    return r;
+  }
+  function bits8(
+    op: number,
+    a: number,
+    ah: number,
+    b: number,
+    bh: number,
+  ): number {
+    let r: number;
+    if (op === Alu.And) {
+      r = a & b;
+      H = ah & bh;
+    } else if (op === Alu.Or) {
+      r = a | b;
+      H = ah | bh;
+    } else {
+      r = a ^ b;
+      H = ah ^ bh;
+    }
+    logic(Kind.Logic | K8, r, H);
+    return r;
+  }
+  /** Of addresses, what's a register and a displacement. */
+  function near(i: Insn): number {
+    const at = 2 * i.base;
+    const { disp } = i;
+    const l = S[at];
+    const r = (l + disp) | 0;
+    EH = (S[at + 1] + (disp >> 31) + (r >>> 0 < l >>> 0 ? 1 : 0)) | 0;
+    return r;
+  }
+  const isNear = (i: Insn): boolean =>
+    i.base >= 0 && i.base < RIP && i.index < 0 && i.seg === 0 && !i.a32;
+
+  const movRR8 = (i: Insn): void => {
+    S[2 * i.d] = S[2 * i.s];
+    S[2 * i.d + 1] = S[2 * i.s + 1];
+  };
+  const movRR4 = (i: Insn): void => {
+    S[2 * i.d] = S[2 * i.s];
+    S[2 * i.d + 1] = 0;
+  };
+  const movRI = (i: Insn): void => {
+    S[2 * i.d] = i.imm;
+    S[2 * i.d + 1] = i.size === 8 ? i.immHi : 0;
+  };
+  const movRN8 = (i: Insn): void => {
+    const lo = near(i);
+    S[2 * i.d] = read64(lo, EH);
+    S[2 * i.d + 1] = upper[0];
+  };
+  const movRN4 = (i: Insn): void => {
+    const lo = near(i);
+    S[2 * i.d] = read32(lo, EH);
+    S[2 * i.d + 1] = 0;
+  };
+  const movRM8 = (i: Insn): void => {
+    const lo = address(i);
+    S[2 * i.d] = read64(lo, EH);
+    S[2 * i.d + 1] = upper[0];
+  };
+  const movRM4 = (i: Insn): void => {
+    const lo = address(i);
+    S[2 * i.d] = read32(lo, EH);
+    S[2 * i.d + 1] = 0;
+  };
+  const movNR8 = (i: Insn): void => {
+    const lo = near(i);
+    write64(lo, EH, S[2 * i.s], S[2 * i.s + 1]);
+  };
+  const movNR4 = (i: Insn): void => {
+    const lo = near(i);
+    write32(lo, EH, S[2 * i.s]);
+  };
+  const movMR8 = (i: Insn): void => {
+    const lo = address(i);
+    write64(lo, EH, S[2 * i.s], S[2 * i.s + 1]);
+  };
+  const movMR4 = (i: Insn): void => {
+    const lo = address(i);
+    write32(lo, EH, S[2 * i.s]);
+  };
+  const lea8 = (i: Insn): void => {
+    S[2 * i.d] = address(i);
+    S[2 * i.d + 1] = EH;
+  };
+  const lea4 = (i: Insn): void => {
+    S[2 * i.d] = address(i);
+    S[2 * i.d + 1] = 0;
+  };
+  const movzxM1 = (i: Insn): void => {
+    const lo = address(i);
+    S[2 * i.d] = read8(lo, EH);
+    S[2 * i.d + 1] = 0;
+  };
+  const movzxR1 = (i: Insn): void => {
+    S[2 * i.d] = S[2 * i.s] & 255;
+    S[2 * i.d + 1] = 0;
+  };
+  // d op= s, d a register; the flags alone, for cmp.
+  const sumRR4 = (i: Insn): void => {
+    S[2 * i.d] = sum4(i.aux, S[2 * i.d], S[2 * i.s]);
+    S[2 * i.d + 1] = 0;
+  };
+  const sumRI4 = (i: Insn): void => {
+    S[2 * i.d] = sum4(i.aux, S[2 * i.d], i.imm);
+    S[2 * i.d + 1] = 0;
+  };
+  const cmpRR4 = (i: Insn): void => {
+    sum4(Alu.Sub, S[2 * i.d], S[2 * i.s]);
+  };
+  const cmpRI4 = (i: Insn): void => {
+    sum4(Alu.Sub, S[2 * i.d], i.imm);
+  };
+  const cmpMI4 = (i: Insn): void => {
+    const lo = address(i);
+    sum4(Alu.Sub, read32(lo, EH), i.imm);
+  };
+  const bitsRR4 = (i: Insn): void => {
+    S[2 * i.d] = bits4(i.aux, S[2 * i.d], S[2 * i.s]);
+    S[2 * i.d + 1] = 0;
+  };
+  const bitsRI4 = (i: Insn): void => {
+    S[2 * i.d] = bits4(i.aux, S[2 * i.d], i.imm);
+    S[2 * i.d + 1] = 0;
+  };
+  const sumRR8 = (i: Insn): void => {
+    const d = 2 * i.d;
+    const s = 2 * i.s;
+    S[d] = sum8(i.aux, S[d], S[d + 1], S[s], S[s + 1]);
+    S[d + 1] = H;
+  };
+  const sumRI8 = (i: Insn): void => {
+    const d = 2 * i.d;
+    S[d] = sum8(i.aux, S[d], S[d + 1], i.imm, i.immHi);
+    S[d + 1] = H;
+  };
+  const cmpRR8 = (i: Insn): void => {
+    const d = 2 * i.d;
+    const s = 2 * i.s;
+    sum8(Alu.Sub, S[d], S[d + 1], S[s], S[s + 1]);
+  };
+  const cmpRI8 = (i: Insn): void => {
+    const d = 2 * i.d;
+    sum8(Alu.Sub, S[d], S[d + 1], i.imm, i.immHi);
+  };
+  const cmpRM8 = (i: Insn): void => {
+    const lo = address(i);
+    const b = read64(lo, EH);
+    const d = 2 * i.d;
+    sum8(Alu.Sub, S[d], S[d + 1], b, upper[0]);
+  };
+  const bitsRR8 = (i: Insn): void => {
+    const d = 2 * i.d;
+    const s = 2 * i.s;
+    S[d] = bits8(i.aux, S[d], S[d + 1], S[s], S[s + 1]);
+    S[d + 1] = H;
+  };
+  const bitsRI8 = (i: Insn): void => {
+    const d = 2 * i.d;
+    S[d] = bits8(i.aux, S[d], S[d + 1], i.imm, i.immHi);
+    S[d + 1] = H;
+  };
+  const testRR4 = (i: Insn): void => {
+    logic(Kind.Logic | K4, S[2 * i.d] & S[2 * i.s], 0);
+  };
+  const testRR8 = (i: Insn): void => {
+    const d = 2 * i.d;
+    const s = 2 * i.s;
+    logic(Kind.Logic | K8, S[d] & S[s], S[d + 1] & S[s + 1]);
+  };
+  const testRR1 = (i: Insn): void => {
+    logic(Kind.Logic, (S[2 * i.d] & S[2 * i.s]) << 24, 0);
+  };
+  const pushR = (i: Insn): void => push(S[2 * i.s], S[2 * i.s + 1]);
+  const popR = (i: Insn): void => {
+    const v = pop();
+    const vh = H;
+    release(8);
+    S[2 * i.d] = v;
+    S[2 * i.d + 1] = vh;
+  };
+
+  function common(i: Insn): ((i: Insn) => void) | null {
+    const { size, d, s, aux } = i;
+    const [rd, rs] = [d < 16, s < 16];
+    if (size === 1) return i.op === Op.Test && rd && rs ? testRR1 : null;
+    if (size < 4) return null;
+    const long = size === 8;
+    switch (i.op) {
+      case Op.Mov:
+        if (rd && rs) return long ? movRR8 : movRR4;
+        if (rd && s === IMM) return movRI;
+        if (rd && s === MEM)
+          return isNear(i) ? (long ? movRN8 : movRN4) : long ? movRM8 : movRM4;
+        if (d === MEM && rs)
+          return isNear(i) ? (long ? movNR8 : movNR4) : long ? movMR8 : movMR4;
+        return null;
+      case Op.Lea:
+        return long ? lea8 : lea4;
+      case Op.Movzx:
+        if (aux !== 1) return null;
+        return s === MEM ? movzxM1 : rs ? movzxR1 : null;
+      case Op.Alu: {
+        const cmp = aux === Alu.Cmp;
+        const sum = aux === Alu.Add || aux === Alu.Sub;
+        const bits = aux === Alu.And || aux === Alu.Or || aux === Alu.Xor;
+        if (rd && rs) {
+          if (cmp) return long ? cmpRR8 : cmpRR4;
+          if (sum) return long ? sumRR8 : sumRR4;
+          if (bits) return long ? bitsRR8 : bitsRR4;
+        } else if (rd && s === IMM) {
+          if (cmp) return long ? cmpRI8 : cmpRI4;
+          if (sum) return long ? sumRI8 : sumRI4;
+          if (bits) return long ? bitsRI8 : bitsRI4;
+        } else if (cmp && rd && s === MEM && long) return cmpRM8;
+        else if (cmp && d === MEM && s === IMM && !long) return cmpMI4;
+        return null;
+      }
+      case Op.Test:
+        return rd && rs ? (long ? testRR8 : testRR4) : null;
+      case Op.Push:
+        return long && rs ? pushR : null;
+      case Op.Pop:
+        return long && rd ? popR : null;
+    }
+    return null;
+  }
 
   /**
    * What does an instruction. What VEX adds to one that's there without it
@@ -1892,7 +2230,14 @@ export function createInterpreter(
    */
   function handler(i: Insn): (i: Insn) => void {
     const plain = run[i.op];
-    if (i.vex === 0) return plain;
+    if (i.vex === 0) return common(i) ?? plain;
+    if (i.vex === 2 && i.d < 16 && i.op !== Op.VZero && i.op !== Op.XMask) {
+      const bit = 1 << i.d;
+      return () => {
+        S[UPPERS] |= bit;
+        plain(i);
+      };
+    }
     switch (i.op) {
       case Op.XLoad:
       case Op.XFromG:
@@ -2194,26 +2539,44 @@ export function createInterpreter(
   };
 
   /**
-   * Runs what's on a page from an address of it on, until control goes
-   * somewhere else than to the next instruction, or off the page. What's
-   * thrown leaves PC at the instruction it's about.
+   * Runs what's on a page from an address of it on, until control goes off
+   * it, or to where there's compiled code, or should be. What's thrown leaves
+   * PC at the instruction it's about.
    */
-  function walk(page: CodePage, lo: number, hi: number): void {
+  function walk(page: CodePage, from: number, hi: number): void {
+    const { insns, heat, regions } = page;
+    let lo = from;
+    let jumps = 0;
     S[PC + 1] = hi;
     for (;;) {
-      const i = page.insns[lo & 4095] ?? page.fetch(lo, hi);
+      const i = insns[lo & 4095] ?? page.fetch(lo, hi);
       const then = (lo + i.len) | 0;
       S[PC] = lo;
       next = then;
       nextHi =
         then === 0 || (then ^ lo) >>> 31 > 0 ? carried(lo, then, hi) : hi;
+      i.ran++;
       i.run(i);
-      if (next !== then || !page.live || (then ^ lo) >>> 12 !== 0) {
-        S[PC] = next;
-        S[PC + 1] = nextHi;
+      if (next === then && page.live && (then ^ lo) >>> 12 === 0) {
+        lo = then;
+        continue;
+      }
+      S[PC] = next;
+      S[PC + 1] = nextHi;
+      const at = next & 4095;
+      if (
+        !page.live ||
+        (next ^ lo) >>> 12 !== 0 ||
+        nextHi !== hi ||
+        regions[at] !== undefined ||
+        heat[at] >= threshold ||
+        ++jumps > 500
+      ) {
+        S[FUEL] -= 8 * jumps;
         return;
       }
-      lo = then;
+      heat[at]++;
+      lo = next;
     }
   }
   /** Does one instruction of compiled code's, which doesn't jump: false if it failed. */
@@ -2234,6 +2597,7 @@ export function createInterpreter(
 
   return {
     handler,
+    zeroUppers,
     flags,
     setFlags,
     eflags,

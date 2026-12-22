@@ -47,17 +47,27 @@ export type Options = {
   name?: string;
   /** The time stamp counter; by default, microseconds. */
   cycles?: () => number;
-  /** How often code runs before it's compiled (Infinity: it isn't). */
+  /**
+   * How often code runs before it's compiled (Infinity: it isn't; 0: at
+   * once, and all of it, which is for tests).
+   */
   threshold?: number;
+  /**
+   * For tests: how often every instruction is taken to have been left to the
+   * interpreter by compiled code, which compiles it otherwise from some time on.
+   */
+  strays?: number;
 };
 
 /** About how many instructions run between two looks at the clock. */
-const QUANTUM = 20000;
+const QUANTUM = 100000;
 
 type Page = CodePage & {
   readonly frame: number;
-  readonly heat: Uint8Array;
+  readonly heat: Uint16Array;
   readonly regions: (Region | undefined)[];
+  /** How often what begins there was compiled, and so how well it's worth it. */
+  readonly levels: Uint8Array;
   /** What it was when it was looked at. */
   readonly bytes: Uint8Array;
   /** Other pages' instructions that end here. */
@@ -70,7 +80,7 @@ export function createX86(options: Options) {
   const byteOffset = options.byteOffset ?? 0;
   const byteLength =
     options.byteLength ?? options.memory.byteLength - byteOffset;
-  const threshold = options.threshold ?? 24;
+  const threshold = options.threshold ?? 3000;
   const S = new Int32Array(WORDS);
   const M = createMemory(
     options.memory,
@@ -82,14 +92,23 @@ export function createX86(options: Options) {
   );
   const sse = createSse(S);
   const x87 = createX87(M);
-  const I = createInterpreter(S, M, sse, x87, {
-    vendor: options.vendor ?? "GenuineIntel",
-    name: options.name ?? "x86-64.js",
-    cycles:
-      options.cycles ??
-      (() =>
-        Math.floor((globalThis as unknown as Clock).performance.now() * 1000)),
-  });
+  const I = createInterpreter(
+    S,
+    M,
+    sse,
+    x87,
+    {
+      vendor: options.vendor ?? "GenuineIntel",
+      name: options.name ?? "x86-64.js",
+      cycles:
+        options.cycles ??
+        (() =>
+          Math.floor(
+            (globalThis as unknown as Clock).performance.now() * 1000,
+          )),
+    },
+    threshold,
+  );
 
   // ---------------------------------------------------- code
 
@@ -119,6 +138,7 @@ export function createX86(options: Options) {
       }
     }
     i.run = I.handler(i);
+    i.strays = options.strays ?? 0;
     // (One on two pages is only itself while the second one is the same.)
     if (i.second < 0) page.insns[off] = i;
     return i;
@@ -129,8 +149,9 @@ export function createX86(options: Options) {
     const page: Page = {
       frame,
       insns: new Array<Insn | undefined>(PAGE).fill(undefined),
-      heat: new Uint8Array(PAGE),
+      heat: new Uint16Array(PAGE),
       regions: new Array<Region | undefined>(PAGE).fill(undefined),
+      levels: new Uint8Array(PAGE),
       bytes: M.U8.slice(frame * PAGE, (frame + 1) * PAGE),
       tails: [],
       live: true,
@@ -150,7 +171,15 @@ export function createX86(options: Options) {
     translator.forget(frame);
   }
 
-  const translator = createTranslator(S, M, sse, I, fetchAt, frameAt);
+  const translator = createTranslator(
+    S,
+    M,
+    sse,
+    I,
+    fetchAt,
+    frameAt,
+    threshold > 0,
+  );
   /** The frame of a page that can be run; -1 if it can't. */
   function frameAt(lo: number): number {
     try {
@@ -198,13 +227,20 @@ export function createX86(options: Options) {
           if (!region.dead && translator.fits(region, lo & -PAGE)) {
             translator.enter(region, lo);
             if (S[EXIT] !== 0) return S[EXIT];
-          } else page.regions[off] = undefined;
+            continue;
+          }
+          page.regions[off] = undefined;
+          // (It was let go because it's worth compiling better: at once.)
+          if (region.left <= 0) {
+            page.levels[off] = region.level + 1;
+            page.heat[off] = Math.min(threshold, 65534);
+          }
           continue;
         }
         S[STEP] = 0;
         if (region === undefined && hi === 0 && ++page.heat[off] > threshold) {
           page.heat[off] = 0;
-          const made = translator.compile(lo);
+          const made = translator.compile(lo, page.levels[off]);
           if (made !== null) {
             page.regions[off] = made;
             continue;

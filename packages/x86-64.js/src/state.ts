@@ -39,6 +39,10 @@ export const FUEL = 53;
 export const UPPER = 54;
 /** Compiled code stopped at an instruction that's for the interpreter. */
 export const STEP = 55;
+/** Which ymm registers' upper halves may be anything but 0: a bit each. */
+export const UPPERS = 56;
+/** The maps were told of a page since this was last 0. */
+export const FRESH = 57;
 /**
  * The vector registers, four words each: xmm0-xmm15 (the lower halves of
  * ymm0-ymm15), two more for operands on their way, and from UPPER_HALF on

@@ -14,7 +14,8 @@ const source = fileURLToPath(new URL("program.c", import.meta.url));
 
 for (const level of ["x86-64", "x86-64-v3"])
   for (const [name, options] of [
-    ["compiled", {}],
+    ["compiled early", { threshold: 20 }],
+    ["compiled", { threshold: 1000 }],
     ["interpreted", { threshold: Infinity }],
   ])
     test(`${level}, ${name}`, (t) => {

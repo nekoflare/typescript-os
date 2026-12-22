@@ -5,7 +5,7 @@
 // whatever MXCSR says; conversions to integers round as it says. Of its
 // exceptions' flags there are the invalid operation's and the division by zero's.
 import { IMM } from "./insn.js";
-import { fmaDouble, fmaSingle } from "./fma.js";
+import { fmaDouble, fmaDoubles, fmaSingle } from "./fma.js";
 import { MXCSR, TEMP2, UPPER_HALF, XMM } from "./state.js";
 import { Sse, Whole } from "./sseops.js";
 
@@ -1205,6 +1205,11 @@ export function createSse(S: Int32Array): {
       S[d] = lo;
     }
   };
+  const rests = [0, 1, 2, 3].map(
+    (kind) =>
+      (d: number, a: number, c: number, e: number): void =>
+        doubly(2 * d, 2 * a, 2 * c, 2 * e, kind),
+  );
   /** FMA's: `how` is VFma's `aux`; both halves if `long`. */
   function fma(
     d: number,
@@ -1217,6 +1222,25 @@ export function createSse(S: Int32Array): {
     const kind = how & 7;
     const [a, c, e] =
       form === 0 ? [d, s, v] : form === 1 ? [v, d, s] : [v, s, d];
+    if (how & 32 && kind < 4) {
+      const n = how & 64 ? 1 : 2;
+      const sp = kind & 2 ? -1 : 1;
+      const sc = kind & 1 ? -1 : 1;
+      fmaDoubles(D, q(d), q(a), q(c), q(e), n, sp, sc, rests[kind]);
+      if (long)
+        fmaDoubles(
+          D,
+          q(d + HIGHER),
+          q(a + HIGHER),
+          q(c + HIGHER),
+          q(e + HIGHER),
+          2,
+          sp,
+          sc,
+          rests[kind],
+        );
+      return;
+    }
     const f = how & 32 ? doubly : singly;
     const step = how & 32 ? 2 : 1;
     for (let half = 0; half <= (long ? HIGHER : 0); half += HIGHER)

@@ -227,6 +227,12 @@ export type Insn = {
   second: number;
   /** What the interpreter does for it. */
   run: (i: Insn) => void;
+  /** How often it has run, interpreted. */
+  ran: number;
+  /** How often compiled code left it to the interpreter, though it did nothing new. */
+  strays: number;
+  /** Where a jump or a call through a register or memory went, as seen from itself. */
+  targets: number[] | null;
 };
 
 /** The conditions, by their numbers in jcc, setcc and cmovcc. */
@@ -259,3 +265,11 @@ export const DF = 1024;
 export const OF = 2048;
 /** Those that arithmetic changes. */
 export const STATUS = CF | PF | AF | ZF | SF | OF;
+
+/** The most places a jump is remembered to go to. */
+const PLACES = 40;
+export function went(i: Insn, to: number): void {
+  if (i.targets === null) i.targets = [to];
+  else if (i.targets.length < PLACES && !i.targets.includes(to))
+    i.targets.push(to);
+}

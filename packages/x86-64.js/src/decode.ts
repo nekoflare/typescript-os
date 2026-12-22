@@ -185,6 +185,9 @@ export function decode(bytes: Uint8Array, at: number): Insn {
     rep: 0,
     second: -1,
     run: unset,
+    ran: 0,
+    strays: 0,
+    targets: null,
   };
   let wide = false;
   let lock = false;
@@ -693,8 +696,9 @@ function twoByte(i: Insn, wide: boolean, v: number): void {
       if (prefix < 2) i.op = Op.XMov;
       else i.op = mod === 3 ? Op.XMerge : store ? Op.XStore : Op.XLoad;
       i.size = [16, 16, 4, 8][prefix];
-      // (movsd and movss: floating point, for whoever moves it as such.)
+      // (Floating point, for whoever moves it as such.)
       if (i.op === Op.XLoad) i.aux = 1;
+      i.imm = 1;
       return;
     }
     case 0x12:
@@ -720,6 +724,7 @@ function twoByte(i: Insn, wide: boolean, v: number): void {
       i.op = Op.XMov;
       i.size = 16;
       i.aux = 1;
+      i.imm = 1;
       i.d = c === 0x28 ? V() : W();
       i.s = c === 0x28 ? W() : V();
       return;
