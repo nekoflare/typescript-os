@@ -1,19 +1,20 @@
 // Video Player: a WebM (src/media/webm.ts), a file or over HTTP, its VP8 video decoded
 // by jsvpx (src/media/vp8.ts) and shown at the timestamps the file gives,
-// as it's read. Fitted to the window, keeping its shape. Vorbis sound
+// as it's read. Its colors are converted, and it's fitted to the window,
+// keeping its shape, by @/gfx: by the GPU, smoothly, where there's one. Vorbis sound
 // (src/media/vorbis.ts) plays on the default output, and while it does its
 // clock is the video's: what's been heard says which frame is due. Opus
 // isn't supported yet. Space or a click pauses, R starts over.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { timeNow } from "jsos:intrinsics";
-import { newSurface } from "@/fb";
-import type { Surface } from "@/fb";
-import { Text, View, redraw } from "@/react-fb";
+import { SwapChain } from "@/gfx";
+import type { AdapterDesc, Texture } from "@/gfx";
+import { Text, View } from "@/react-fb";
 import type { KeyEvent } from "@/react-fb";
 import { clearTimeout, setTimeout } from "@/globals";
 import { WebmDemuxer } from "@/media/webm";
 import type { WebmPacket, WebmTrack } from "@/media/webm";
-import { Vp8Decoder, yuvToSurface } from "@/media/vp8";
+import { Vp8Decoder, vp8Texture } from "@/media/vp8";
 import type { VpxImage } from "@/media/vp8";
 import { VorbisDecoder, vorbisToStereo } from "@/media/vorbis";
 import { AudioStream } from "@/aud/stream";
@@ -81,6 +82,9 @@ class Player {
   error = "";
   /** The last picture (the decoder's buffer: valid until the next decode). */
   img: VpxImage | null = null;
+  /** Whether it's another than `made` is of (the decoder may use the same object). */
+  private changed = false;
+  private made: Texture | null = null;
   private dec = new Vp8Decoder();
   private next = 0;
   /** timeNow() at which the stream's time 0 is (moves on when paused or starved). */
@@ -99,7 +103,7 @@ class Player {
   constructor(
     readonly url: string,
     private readonly onStatus: () => void,
-    private readonly present: (img: VpxImage) => void,
+    private readonly present: () => void,
     private readonly onTracks: () => void,
     /** The session the shell gave the app: its sound plays at its level. */
     private readonly session: AudioSession,
@@ -344,13 +348,14 @@ class Player {
       this.time = p.time;
       if (img === null) continue;
       this.img = img;
+      this.changed = true;
       // Late, and the next frame is due too: decode it without showing this one.
       const after = this.packets[this.next];
       if (after !== undefined && this.origin + after.time * 1000 <= timeNow()) {
         this.dropped++;
         continue;
       }
-      this.present(img);
+      this.present();
       this.shown++;
       const t = timeNow();
       if (t - this.since >= 500) {
@@ -361,6 +366,15 @@ class Player {
       }
     }
   };
+
+  /** The last picture, to draw. */
+  get texture(): Texture | null {
+    if (this.img !== null && this.changed) {
+      this.made = vp8Texture(this.img, this.made);
+      this.changed = false;
+    }
+    return this.made;
+  }
 
   toggle(): void {
     if (this.phase === "playing") {
@@ -417,7 +431,6 @@ export function VideoPlayer({ id, arg, width, height }: AppProps) {
   const C = useColors();
   const wm = useWM();
   const audio = useAudioSession();
-  const box = useRef<unknown>(null);
   const [status, setStatus] = useState<Status>({
     phase: "connecting",
     error: "",
@@ -431,8 +444,9 @@ export function VideoPlayer({ id, arg, width, height }: AppProps) {
   const viewW = Math.max(1, width);
   const viewH = Math.max(1, height - BAR_H);
 
-  // The picture's size: the video's (its display size) fitted to the view.
-  const surfaceRef = useRef<Surface | null>(null);
+  /** Has the last picture drawn (SwapChain's). */
+  const present = useRef<(() => void) | null>(null);
+  const [drawing, setDrawing] = useState<AdapterDesc | null>(null);
   const player = useMemo(() => {
     if (arg === undefined) return null;
     const p: Player = new Player(
@@ -446,32 +460,18 @@ export function VideoPlayer({ id, arg, width, height }: AppProps) {
           dropped: p.dropped,
           loaded: p.bytes,
         }),
-      (img) => {
-        const s = surfaceRef.current;
-        if (s === null) return;
-        yuvToSurface(img, s);
-        if (box.current !== null) redraw(box.current);
-      },
+      () => present.current?.(),
       () => setTracks((n) => n + 1),
       audio,
     );
     return p;
   }, [arg]);
   const v = player?.track?.video;
-  const surface = useMemo(() => {
-    if (v === undefined) return null;
-    const k = Math.min(viewW / v.displayWidth, viewH / v.displayHeight);
-    return newSurface(
-      Math.max(1, Math.round(v.displayWidth * k)),
-      Math.max(1, Math.round(v.displayHeight * k)),
-    );
-  }, [v, viewW, viewH]);
-  surfaceRef.current = surface;
-  // A new size: the picture there is, again.
-  useLayoutEffect(() => {
-    if (surface !== null && player?.img != null)
-      yuvToSurface(player.img, surface);
-  }, [surface]);
+  // The picture's size: the video's (its display size) fitted to the view.
+  const k =
+    v === undefined
+      ? 0
+      : Math.min(viewW / v.displayWidth, viewH / v.displayHeight);
 
   useEffect(() => {
     if (player === null) return;
@@ -559,6 +559,7 @@ export function VideoPlayer({ id, arg, width, height }: AppProps) {
                   ? "Paused"
                   : "Ended",
             s.dropped ? `${s.dropped} dropped` : "",
+            drawing?.DriverType === "HAL" ? "GPU" : "",
             player.soundNote,
           ]
             .filter((x) => x !== "")
@@ -575,11 +576,17 @@ export function VideoPlayer({ id, arg, width, height }: AppProps) {
         }}
         onClick={() => player.toggle()}
       >
-        {surface !== null && (
-          <View
-            ref={(b) => void (box.current = b)}
-            image={surface}
-            style={{ width: surface.width, height: surface.height }}
+        {v === undefined ? null : (
+          <SwapChain
+            width={Math.max(1, Math.round(v.displayWidth * k))}
+            height={Math.max(1, Math.round(v.displayHeight * k))}
+            present={present}
+            onRender={(context) => {
+              const t = player.texture;
+              if (t !== null)
+                context.StretchRect(t, 0, 0, context.Width, context.Height);
+            }}
+            onDevice={setDrawing}
           />
         )}
       </View>
