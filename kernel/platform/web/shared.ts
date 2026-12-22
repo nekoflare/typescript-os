@@ -304,6 +304,8 @@ export type ToPage =
   | { type: "print"; agent: number; text: string }
   | { type: "spawn"; agent: number; parent: number; entry: string }
   | { type: "kill"; agent: number }
+  /** An embedded file it starts to download: it can say nothing until that's here. */
+  | { type: "fetching"; name: string }
   /** A file it downloaded (its modules, the embedded files'). */
   | { type: "fetched"; name: string; bytes: number }
   /** A sandbox for a page's scripts (IE's), with the line to it; and its end. */

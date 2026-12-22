@@ -45,7 +45,13 @@ const front = new Uint32Array(screen.front);
 // ---------------------------------------------------------------- console
 
 let shown = false;
+/** The desktop has started: what's to come may be nothing more. */
+let started = false;
 function print(agent: number, text: string): void {
+  if (agent === 0 && text.includes("desktop (interactive)")) {
+    started = true;
+    settle();
+  }
   const line = agent === 0 ? text : `[agent ${agent}] ${text}`;
   console.log(line);
   log.textContent += `${line}\n`;
@@ -55,46 +61,110 @@ function print(agent: number, text: string): void {
 // ---------------------------------------------------------------- downloads
 
 // What the page and the agents download (the system's modules, as they're
-// first imported, and the embedded files), shown in a corner as it comes,
-// until a while after the last (and the desktop's first frame).
-const loading = document.getElementById("loading") as HTMLDivElement;
-const loadingFrom = document.getElementById("loading-from") as HTMLDivElement;
-const loadingCount = document.getElementById("loading-count") as HTMLDivElement;
-const loadingFile = document.getElementById("loading-file") as HTMLDivElement;
-loadingFrom.textContent = `Downloading TypeScriptOS from ${location.host || "this computer"}`;
-let files = 0;
+// first imported, and the embedded files), shown as it comes: how far along
+// it is until the desktop's first frame, and then, while there's more, what
+// comes, in a corner. The build says what files there are, how long they
+// are, and which a boot takes (vite.config.ts `sizes`; the dev server
+// doesn't, and there's no bar then).
+const el = (id: string) => document.getElementById(id) as HTMLElement;
+const loading = el("loading");
+const FROM = `Downloading TypeScriptOS from ${location.host || "this computer"}`;
+el("loading-from").textContent = FROM;
+type Sizes = { files: Record<string, [number, string?]>; boot: string[] };
+const sizes = JSON.parse(el("sizes").textContent || "null") as Sizes | null;
+/** What a boot takes, as far as is known: the build's list, and what else came before the desktop. */
+const wanted = new Set(sizes?.boot);
+/** URLs already counted: every agent's worker imports the same modules. */
+const seen = new Set<string>();
 let bytes = 0;
 let quiet: ReturnType<typeof setTimeout> | undefined;
+let last = "";
+/** What an agent waits for now, and since when. */
+let current: { file: string; since: number } | null = null;
+const began = performance.now();
+/** All a boot takes is here (or the desktop is, and nothing more came for a while). */
+let booted = sizes === null;
 
 function size(n: number): string {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
-
-function settle(): void {
-  clearTimeout(quiet);
-  if (shown) quiet = setTimeout(() => (loading.hidden = true), 1500);
+function time(s: number): string {
+  if (s < 60) return `${Math.max(1, Math.round(s))} s`;
+  return `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`;
 }
 
-/** URLs already counted: every agent's worker imports the same modules. */
-const seen = new Set<string>();
+/** A file by its place next to the page (null: it isn't one of the system's). */
+function fileOf(url: string): string | null {
+  const base = new URL(".", location.href).href;
+  return url.startsWith(base) ? url.slice(base.length).split(/[?#]/)[0] : null;
+}
+const lengthOf = (file: string): number => sizes?.files[file]?.[0] ?? 0;
+function nameOf(file: string): string {
+  const name = sizes?.files[file]?.[1] ?? file.split("/").pop() ?? file;
+  return decodeURIComponent(name).replace(/-[\w-]{8}\.js$/, ".js");
+}
+
+function progress(): void {
+  const s = (performance.now() - began) / 1000;
+  const now = current;
+  el("loading-file").textContent =
+    now === null
+      ? last
+      : `${nameOf(now.file)}${lengthOf(now.file) > 0 ? ` (${size(lengthOf(now.file))})` : ""}: ` +
+        time((performance.now() - now.since) / 1000);
+  if (booted) {
+    el("loading-count").textContent = `${seen.size} files, ${size(bytes)}`;
+    return;
+  }
+  let all = 0;
+  let done = 0;
+  let here = 0;
+  for (const f of wanted) {
+    all += lengthOf(f);
+    if (!seen.has(f)) continue;
+    here++;
+    done += lengthOf(f);
+  }
+  const part = all === 0 ? 0 : done / all;
+  el("loading-done").style.width = `${(part * 100).toFixed(1)}%`;
+  el("loading-count").textContent =
+    `${Math.floor(part * 100)}%: ${size(done)} of ${size(all)}, ${here} of ${wanted.size} files`;
+  // (A guess is worth something once there's something to go by.)
+  el("loading-time").textContent =
+    s < 5 || part < 0.05 || part === 1
+      ? `${time(s)} so far`
+      : `${time(s)} so far, about ${time((s * (1 - part)) / part)} to go (${size(done / s)}/s)`;
+}
+const ticking = setInterval(() => {
+  if (sizes === null ? !shown : !booted) progress();
+  else clearInterval(ticking);
+}, 1000);
+
+/** The desktop's there, or something more came: the box goes after a while. */
+function settle(): void {
+  clearTimeout(quiet);
+  if (!started || !shown || current !== null) return;
+  const here = [...wanted].every((f) => seen.has(f));
+  quiet = setTimeout(
+    () => {
+      loading.hidden = booted = true;
+      loading.className = "more";
+    },
+    here ? 500 : 3000,
+  );
+}
 
 function fetched(url: string, n: number): void {
-  if (seen.has(url)) return;
-  seen.add(url);
-  files++;
+  const file = fileOf(url);
+  if (current !== null && current.file === file) current = null;
+  if (file === null || seen.has(file)) return;
+  seen.add(file);
+  if (!booted) wanted.add(file);
   bytes += n;
-  let name = url;
-  try {
-    const parts = new URL(url).pathname.split("/").filter(Boolean);
-    // The embedded files are @jsos/KIND/ID.
-    const at = parts.indexOf("@jsos");
-    name = at >= 0 ? parts.slice(at + 1).join(" ") : (parts.pop() ?? url);
-  } catch {}
-  // A line each, in a box of its own width, so that it doesn't jump about.
-  loadingCount.textContent = `${files} files, ${size(bytes)}`;
-  loadingFile.textContent = decodeURIComponent(name);
+  last = nameOf(file);
+  progress();
   loading.hidden = false;
   settle();
 }
@@ -149,6 +219,10 @@ function fromAgent(m: ToPage): void {
       else gives.set(m.to, [...(gives.get(m.to) ?? []), ...m.handles]);
       break;
     }
+    case "fetching":
+      current = { file: fileOf(m.name) ?? "", since: performance.now() };
+      progress();
+      break;
     case "fetched":
       fetched(m.name, m.bytes);
       break;

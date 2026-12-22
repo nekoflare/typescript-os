@@ -20,7 +20,13 @@
 // worker (agent.ts) imports it from the table virtual:jsos-entries, so
 // that agents' modules are chunks of one build, with one
 // jsos:intrinsics.
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import {
+  existsSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build, defineConfig } from "vite";
@@ -195,6 +201,75 @@ function pageWorld(): Plugin {
   };
 }
 
+/** The embedded files a boot takes before there's a desktop (what else it does is counted as it comes). */
+const EMBEDDED_AT_BOOT = new Set([
+  ...["DejaVuSans", "DejaVuSans-Bold", "DejaVuSansMono"],
+  ...[
+    "NotoSansArabic",
+    "NotoSansHebrew",
+    "NotoSansDevanagari",
+    "NotoSansThai",
+  ].flatMap((f) => [`${f}-Regular`, `${f}-Bold`]),
+  ...["SansSerif8-Regular", "SansSerif8-Bold", "Fixedsys-Regular"],
+  ...["czapek", "qwinci", "catflare", "mintsuki"],
+]);
+/** The chunks agents' workers take at boot: the worker's, agent 0's module and the filesystem's, and what they import. */
+const chunksAtBoot = new Set<string>();
+function workerSizes(): Plugin {
+  const first = [
+    path.join(here, "agent.ts"),
+    ...["src/main.ts", "src/fs/agent.ts"].map((f) => path.join(kernel, f)),
+  ];
+  return {
+    name: "jsos-worker-sizes",
+    generateBundle(_, bundle) {
+      const add = (name: string): void => {
+        const c = bundle[name];
+        if (c?.type !== "chunk" || chunksAtBoot.has(name)) return;
+        chunksAtBoot.add(name);
+        c.imports.forEach(add);
+      };
+      for (const c of Object.values(bundle))
+        if (c.type === "chunk" && first.includes(c.facadeModuleId ?? ""))
+          add(c.fileName);
+    },
+  };
+}
+/** Tells the page (index.html's #sizes) how long the build's files are, and which a boot takes, for it to show how far along that is. */
+function sizes(): Plugin {
+  return {
+    name: "jsos-sizes",
+    apply: "build",
+    writeBundle(options, bundle) {
+      const dir = options.dir as string;
+      const files: Record<string, [number, string?]> = {};
+      const boot = new Set(chunksAtBoot);
+      for (const f of Object.keys(bundle))
+        if (f.endsWith(".js") || f.startsWith("@jsos/"))
+          files[f] = [statSync(path.join(dir, f)).size];
+      for (const [kind, list] of Object.entries(embeddedFiles()))
+        list.forEach((file, id) => {
+          const f = files[`@jsos/${kind}/${id}`];
+          if (f === undefined) return;
+          const name = path.basename(file);
+          f.push(name);
+          if (EMBEDDED_AT_BOOT.has(path.parse(name).name))
+            boot.add(`@jsos/${kind}/${id}`);
+        });
+      const html = path.join(dir, "index.html");
+      const text = readFileSync(html, "utf8");
+      for (const m of text.matchAll(/src="\.\/([^"]+\.js)"/g)) boot.add(m[1]);
+      writeFileSync(
+        html,
+        text.replace(
+          /(<script type="application\/json" id="sizes">)/,
+          (at) => at + JSON.stringify({ files, boot: [...boot] }),
+        ),
+      );
+    },
+  };
+}
+
 /** Cross-origin isolation, without which there's no SharedArrayBuffer. */
 const isolated = {
   "Cross-Origin-Opener-Policy": "same-origin",
@@ -205,7 +280,7 @@ export default defineConfig({
   root: here,
   // Wherever it's put on a server.
   base: "./",
-  plugins: [embedded(), entries(), pageWorld()],
+  plugins: [embedded(), entries(), pageWorld(), sizes()],
   resolve: {
     alias: [
       { find: /^@\//, replacement: `${path.join(kernel, "src")}/` },
@@ -255,5 +330,5 @@ export default defineConfig({
   },
   preview: { headers: isolated },
   build: { outDir: "dist", emptyOutDir: true, target: "es2016" },
-  worker: { format: "es", plugins: () => [entries()] },
+  worker: { format: "es", plugins: () => [entries(), workerSizes()] },
 });

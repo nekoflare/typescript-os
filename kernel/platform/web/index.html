@@ -42,22 +42,45 @@
         white-space: pre-wrap;
         pointer-events: none;
       }
+      #loading {
+        position: fixed;
+        left: calc(50vw - 200px);
+        top: calc(50vh - 60px);
+        width: 400px;
+        color: #c0c0c0;
+        font: 12px/1.5 monospace;
+        white-space: nowrap;
+        pointer-events: none;
+      }
       #loading div {
         overflow: hidden;
         text-overflow: ellipsis;
       }
-      #loading {
-        position: fixed;
+      #loading #loading-bar {
+        height: 14px;
+        margin: 6px 0;
+        padding: 2px;
+        border: 1px solid #808080;
+      }
+      #loading #loading-done {
+        width: 0;
+        height: 14px;
+        background: #000080;
+      }
+      /* What comes once the desktop's there: in a corner, without the bar. */
+      #loading.more {
+        left: auto;
+        top: auto;
         right: 8px;
         bottom: 36px;
         width: 44ch;
-        max-width: calc(100vw - 32px);
         padding: 4px 8px;
         color: #fff;
         background: rgb(0 0 0 / 70%);
-        font: 12px/1.3 monospace;
-        white-space: nowrap;
-        pointer-events: none;
+      }
+      #loading.more #loading-bar,
+      #loading.more #loading-time {
+        display: none;
       }
     </style>
   </head>
@@ -68,9 +91,13 @@
     <pre id="log"></pre>
     <div id="loading">
       <div id="loading-from">Downloading TypeScriptOS…</div>
+      <div id="loading-bar"><div id="loading-done"></div></div>
       <div id="loading-count"></div>
       <div id="loading-file"></div>
+      <div id="loading-time"></div>
     </div>
+    <!-- What files there are: the build puts it here (vite.config.ts). -->
+    <script type="application/json" id="sizes"></script>
     <script type="module" src="./page.ts"></script>
   </body>
 </html>

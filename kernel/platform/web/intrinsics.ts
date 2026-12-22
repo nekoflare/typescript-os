@@ -218,7 +218,9 @@ const files = new Map<string, Uint8Array | undefined>();
 function file(path: string): Uint8Array | undefined {
   if (files.has(path)) return files.get(path);
   const xhr = new XMLHttpRequest();
-  xhr.open("GET", new URL(`@jsos/${path}`, init?.base).href, false);
+  const name = new URL(`@jsos/${path}`, init?.base).href;
+  toPage({ type: "fetching", name });
+  xhr.open("GET", name, false);
   xhr.responseType = "arraybuffer";
   let bytes: Uint8Array | undefined;
   try {
@@ -227,6 +229,7 @@ function file(path: string): Uint8Array | undefined {
   } catch {
     bytes = undefined;
   }
+  toPage({ type: "fetched", name, bytes: bytes?.length ?? 0 });
   files.set(path, bytes);
   return bytes;
 }
