@@ -81,9 +81,14 @@ export type Region = {
   era: number;
   /** It's to be made again, whether it would have more in it or not. */
   stale: boolean;
-  /** How often it's entered until it's made again, knowing more; and how often it was. */
+  /** How often it's entered until V8 is urged, or it's made again, knowing more; and how often each was. */
   left: number;
+  urged: number;
   level: number;
+  /** How many ends it has. */
+  readonly ends: number;
+  /** Where it goes straight on, but was cut: what's there runs as often as it does. */
+  readonly cuts: number[];
   /** What's in it: where its instructions are, and where jumps are known to go. */
   readonly what: string;
   /** How many instructions it might have been. */
@@ -95,6 +100,17 @@ export type Region = {
  * know of it: the first time, the second and so on.
  */
 const ENTERED = [200000, 1000000, 1e9, 1e9, 1e9];
+/**
+ * V8 optimizes a function once it has run so much of it, which it reckons by
+ * how far from the function's beginning each call returned. Going straight to
+ * an end takes no time, but counts as all of it: that's done so often after a
+ * region was entered 60 times, by when V8 has seen what it does, and again
+ * after 340 more, for its best compiler to follow the first. Only regions of
+ * vectors' instructions, mostly: they're long, and take long until then. Of
+ * others there are too many that don't run much more often.
+ */
+const URGED = [60, 340];
+const URGING = 30000;
 /** How often an instruction is left to the interpreter before that's reckoned with. */
 const STRAYS = 30;
 /** And how often to be compiled for that, when its region is made again. */
@@ -482,6 +498,12 @@ export function createTranslator(
   /** Whether there's nothing more to know of a region than when it was made: V8 has made it fast by now. */
   function stays(region: Region, lo: number): boolean {
     if (region.stale) return false;
+    if (region.urged < URGED.length) {
+      practise(region.run, region.ends, Math.ceil(URGING / region.ends));
+      region.urged++;
+      region.left = URGED[region.urged] ?? ENTERED[region.level];
+      return true;
+    }
     const next = Math.min(region.level + 1, ENTERED.length - 1);
     const blocks = explore(
       lo,
@@ -776,9 +798,11 @@ export function createTranslator(
     let order!: Block[];
     let what = "";
     let most = selective ? byLevel(REGION, level) : REGION[1];
+    let blocks!: Map<number, Block>;
     for (;;) {
-      const blocks = explore(entry, level, most);
-      if (blocks === null) return null;
+      const found = explore(entry, level, most);
+      if (found === null) return null;
+      blocks = found;
       what = described(blocks);
       const all = arrange(blocks, blocks.get(entry)!);
       order = all.order;
@@ -811,6 +835,17 @@ export function createTranslator(
         `x86-64.js: what was made of ${(entry >>> 0).toString(16)} doesn't compile: ${String(e)}\n${source.text}`,
       );
     }
+    const cuts: number[] = [];
+    let all = 0;
+    let vectors = 0;
+    for (const { insns, next } of order) {
+      all += insns.length;
+      for (const { i } of insns) if (i.vex > 0) vectors++;
+      const { i, pc } = insns[insns.length - 1];
+      const then = (pc + i.len) | 0;
+      if (!ends(i) && next[0] === then && !blocks.has(then)) cuts.push(then);
+    }
+    const urge = selective && 2 * vectors > all;
     const region: Region = {
       run,
       parts: [...parts].map(([delta, frame]) => ({ delta, frame })),
@@ -818,12 +853,15 @@ export function createTranslator(
       fitted: -1,
       era: era - 1,
       stale: false,
-      left: ENTERED[level],
+      left: urge ? URGED[0] : ENTERED[level],
+      urged: urge ? 0 : URGED.length,
+      ends: source.ends,
+      cuts,
       level,
       what,
       most,
     };
-    practise(run, source.ends);
+    practise(run, source.ends, 4);
     source.remade(() => {
       // (Longer each time.)
       if (region.stale) return;
@@ -846,9 +884,10 @@ export function createTranslator(
   function practise(
     run: (base: number, end: number) => boolean,
     ends: number,
+    rounds: number,
   ): void {
     const was = S.slice(0, XMM);
-    for (let round = 0; round < 4; round++)
+    for (let round = 0; round < rounds; round++)
       for (let end = 1; end <= ends; end++) run(0, end);
     S.set(was);
   }

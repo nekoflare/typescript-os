@@ -247,6 +247,10 @@ export function createX86(options: Options) {
           const made = translator.compile(lo, place.level);
           if (made !== null) {
             place.region = made;
+            for (const pc of made.cuts) {
+              const then = fetchAt(pc, 0);
+              if (then !== null && then.region === null) then.heat = S[HOT];
+            }
             if (++compiled > MANY)
               S[HOT] = Math.min(4, compiled / MANY) * threshold;
             continue;
