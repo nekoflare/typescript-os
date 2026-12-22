@@ -19,6 +19,7 @@
 #                   against recorded ones (fonttest.mjs)
 #   make test-flex  flextest
 #   make test-net   nettest
+#   make test-dom   domtest
 #                   each with its output in RESULTS/NAME.txt, shown if it
 #                   fails: the top level's make test runs them
 #   make usbtest    the USB core, hubs, HID, storage and serial ports on the
@@ -28,6 +29,9 @@
 #   make nettest    the network stack on the host, two of them with a router
 #                   between that's simulated: IPv6, TCP, UDP and DNS over
 #                   either IP, damaged packets: V=1 prints all
+#   make domtest    web pages with scripts on the host: the world they run in
+#                   on the web, and Internet Explorer's side of it: V=1
+#                   prints all
 #   make fstest     the filesystem drivers on the host: random operations
 #                   against a model on FAT12, 16 and 32 and ext2 images,
 #                   fsck.fat or e2fsck after each (SEED=n OPS=n; needs
@@ -198,12 +202,16 @@ test-flex:
 	$(call host_test,flextest)
 test-net:
 	$(call host_test,nettest)
+test-dom:
+	$(call host_test,domtest)
 
-.PHONY: usbtest nettest fstest pwrtest flextest
+.PHONY: usbtest nettest domtest fstest pwrtest flextest
 usbtest:
 	cd .. && node tests/usbtest.mjs $(if $(V),-v)
 nettest:
 	cd .. && node tests/nettest.mjs $(if $(V),-v)
+domtest:
+	cd .. && node tests/domtest.mjs $(if $(V),-v)
 fstest:
 	cd .. && node tests/fstest.mjs $(or $(SEED),1) $(or $(OPS),1500)
 pwrtest:

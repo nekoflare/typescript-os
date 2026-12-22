@@ -713,6 +713,8 @@ export function paintPage(
         border(it, y);
         break;
       case "field":
+      case "box":
+      case "frame":
         break;
     }
     span(it.t, ti);

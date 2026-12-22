@@ -27,6 +27,7 @@
     "react": "19.3",
     "react-reconciler": "^0.34.0",
     "restructure": "^3.0.2",
+    "tldts": "^7.6.10",
     "zustand": "^5.1.0"
   }
 }

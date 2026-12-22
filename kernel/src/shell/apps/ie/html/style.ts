@@ -354,7 +354,6 @@ const NONE = new Set([
   "link",
   "base",
   "template",
-  "iframe",
   "object",
   "embed",
   "param",
@@ -441,6 +440,14 @@ const KEYWORD_SIZES: Record<string, number> = {
   "x-large": 24,
   "xx-large": 32,
 };
+
+/** The text in `n`. */
+export function textOf(n: Node): string {
+  if (n.nodeName === "#text")
+    return (n as DefaultTreeAdapterTypes.TextNode).value;
+  if ("childNodes" in n) return n.childNodes.map(textOf).join("");
+  return "";
+}
 
 export function attr(el: Element, name: string): string | null {
   for (const a of el.attrs) if (a.name === name) return a.value;
@@ -1926,6 +1933,7 @@ export function computeCss(
     css.display = "none";
   else if (
     tag === "img" ||
+    tag === "iframe" ||
     tag === "input" ||
     tag === "button" ||
     tag === "select" ||
@@ -2106,12 +2114,13 @@ export function computeCss(
   if (
     (align === "center" || align === "right" || align === "left") &&
     tag !== "img" &&
+    tag !== "iframe" &&
     tag !== "table"
   )
     css.align = align;
   // Pictures and tables with align=left/right float.
   if (
-    (tag === "img" || tag === "table") &&
+    (tag === "img" || tag === "iframe" || tag === "table") &&
     (align === "left" || align === "right")
   )
     css.float = align;

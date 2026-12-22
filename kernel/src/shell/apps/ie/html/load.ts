@@ -10,16 +10,30 @@ import { parse } from "parse5";
 import type { DefaultTreeAdapterTypes } from "parse5";
 import { decodeImage } from "@/image";
 import type { Surface } from "@/fb";
-import { formatUrl, get, parseUrl, request, resolveUrl } from "@/net/http";
-import type { Header, HttpResponse, RequestOptions } from "@/net/http";
+import { formatUrl, parseUrl, resolveUrl } from "@/net/http";
+import type { Header, HttpResponse } from "@/net/http";
+import { askFor, originOf } from "./ask";
+import type { Asker } from "./jar";
 import type { TcpSocket } from "@/net/socket";
-import { StyleSheets, mediaMatches } from "./css";
+import { StyleSheets, mediaMatches, scopeOf } from "./css";
+import { worldId } from "./mirror";
 import { textOf } from "./layout";
 import { note, now, round } from "./perf";
+import { scriptsRun } from "./sandbox";
+import type { SheetSource } from "@/shell/apps/ie/dom/protocol";
 import type { Element } from "./style";
 
-export const USER_AGENT = "Mozilla/4.0 (compatible; MSIE 5.5; Windows NT 5.0)";
-const HEADERS: Header[] = [
+/**
+ * What we say we are: IE 5.5; but on the web, where it's the engine of the
+ * browser we're in that runs pages' scripts, that browser.
+ */
+const engine = (
+  globalThis as { navigator?: { userAgent?: string } }
+).navigator?.userAgent?.replace(/[^\x20-\x7e]/g, "");
+export const USER_AGENT = engine?.startsWith("Mozilla/")
+  ? engine
+  : "Mozilla/4.0 (compatible; MSIE 5.5; Windows NT 5.0)";
+export const HEADERS: Header[] = [
   ["User-Agent", USER_AGENT],
   ["Accept", "image/gif, image/x-xbitmap, image/jpeg, image/pjpeg, */*"],
   ["Accept-Language", "en-us"],
@@ -38,7 +52,34 @@ export type HtmlDoc = {
   document: DefaultTreeAdapterTypes.Document;
   sheets: StyleSheets;
   base: string;
+  /** What they're against where the page doesn't say (its address, or for a frame's srcdoc its parent's base). */
+  fallback: string;
+  /** Whose it is, as browsers say it: "http://host[:port]", or "null" (nobody's). */
+  origin: string;
+  /** The origins of the pages it's in, the outermost last. */
+  above: string[];
+  /** What a frame's sandbox lets it do (null: it's in none). */
+  sandbox: Set<string> | null;
+  /** Its frames that have names: to send one somewhere. */
+  frames: Map<string, Go>;
+  /** In a frame: sends it elsewhere. */
+  goTo?: Go;
+  /** The page as it came, if it has scripts and they can be run (./scripts). */
+  source: string | null;
+  /** What `sheets` was made of. */
+  sources: SheetSource[];
+  /** The style sheets got, by address (null: there was no getting it). */
+  texts: Map<string, string | null>;
 };
+
+/** Sends a frame somewhere, or a form there, for a page of `from`'s. */
+export type Go = (url: string, post: string | null, from: string) => void;
+
+/** Who asks for what's on a page. */
+export const askerOf = (doc: Pick<HtmlDoc, "origin" | "above">): Asker => ({
+  from: doc.origin,
+  above: doc.above,
+});
 
 /** What can stop a download: Stop, or going elsewhere. */
 export class Download {
@@ -57,7 +98,7 @@ export class Download {
 
 export class Stopped extends Error {}
 
-async function readAll(
+export async function readAll(
   body: AsyncIterable<Uint8Array>,
   max: number,
   dl: Download,
@@ -135,7 +176,8 @@ export type Progress = (status: string) => void;
 
 /**
  * Gets `url` (or sends it a form, `post`) and makes a page of it: HTML
- * parsed, plain text and pictures shown as IE shows them. Throws a net error
+ * parsed, plain text and pictures shown as IE shows them. `from` is the
+ * origin of the page that has it go there (null: the user). Throws a net error
  * if there's no getting it, Stopped if `dl` was stopped.
  */
 export async function loadPage(
@@ -143,30 +185,36 @@ export async function loadPage(
   dl: Download,
   progress: Progress,
   post: string | null = null,
+  frame: FrameOf | null = null,
+  from: string | null = null,
 ): Promise<HtmlDoc> {
   const host = parseUrl(url).host;
   progress(`Finding site: ${host}`);
   const t0 = now();
-  const res = await (
-    post === null ? get : (u: string, o: Opts) => postThenGet(u, post ?? "", o)
-  )(url, {
+  const above = frame?.above ?? [];
+  const opts = {
     headers: HEADERS,
     insecure: true,
     timeout: 20000,
-    onSocket: (s) => dl.watch(s),
-    trace: (kind, t) => {
+    onSocket: (s: TcpSocket) => dl.watch(s),
+    trace: (kind: string, t: string) => {
       if (kind !== "*") return;
       const trying = /^\s*Trying ([0-9.]+)/.exec(t);
       if (trying !== null) progress(`Connecting to site ${trying[1]}`);
       else if (t.startsWith("Connected to "))
         progress("Web site found. Waiting for reply...");
     },
-  });
+  };
+  const res = await askFor(url, opts, { from, above, nav: true }, post);
   if (dl.stopped) {
     res.close();
     throw new Stopped();
   }
   const final = formatUrl(res.url);
+  if (frame !== null && !mayFrame(res, frame.above)) {
+    res.close();
+    throw new Error("the site doesn't let its pages be in others' frames");
+  }
   progress(`Opening page ${final}...`);
   const type = (res.header("content-type") ?? "text/html").toLowerCase();
   const t1 = now();
@@ -186,46 +234,147 @@ export async function loadPage(
   else
     html = `<html><body><p>Internet Explorer can't show this file (${escapeHtml(type)}, ${bytes.length} bytes).</p></body></html>`;
   const t3 = now();
-  const document = parse(html);
-  const t4 = now();
+  const doc = await makePage(
+    html,
+    type.includes("html"),
+    final,
+    final,
+    originOf(res.url),
+    dl,
+    frame?.sandbox ?? null,
+    above,
+  );
+  note(
+    `load ${final}: ${bytes.length} bytes; reply ${round(t1 - t0)} ms, body ${round(t2 - t1)} ms, decode ${round(t3 - t2)} ms, parse5 and style sheets ${round(now() - t3)} ms (${doc.sheets.rules.length} rules)`,
+  );
+  return doc;
+}
+
+/** The frame a page is for: the origins of the pages it's in, from the one with the frame up, and its sandbox. */
+export type FrameOf = { above: string[]; sandbox: Set<string> | null };
+
+/** Whether the page in `res` lets itself be in a frame of `above`'s: X-Frame-Options, or its policy's frame-ancestors, which goes before it. */
+export function mayFrame(res: HttpResponse, above: string[]): boolean {
+  const own = originOf(res.url);
+  const policy = (res.header("content-security-policy") ?? "")
+    .split(/[;,]/)
+    .map((d) => d.trim().split(/\s+/))
+    .find((d) => d[0].toLowerCase() === "frame-ancestors");
+  if (policy !== undefined)
+    return above.every((a) =>
+      policy.slice(1).some((s) => sourceMatches(s.toLowerCase(), a, own)),
+    );
+  const option = (res.header("x-frame-options") ?? "").trim().toLowerCase();
+  if (/^deny\b/.test(option)) return false;
+  return !/^sameorigin\b/.test(option) || above.every((a) => a === own);
+}
+function sourceMatches(source: string, origin: string, own: string): boolean {
+  if (source === "'self'") return origin === own;
+  const o = /^(https?):\/\/(.*?)(?::(\d+))?$/.exec(origin);
+  if (o === null) return false;
+  if (source === "*") return true;
+  if (/^https?:$/.test(source)) return source === `${o[1]}:`;
+  const s = /^(?:(https?):\/\/)?(\*\.)?([^:/*]+)(?::(\d+|\*))?\/?$/.exec(
+    source,
+  );
+  if (s === null) return false;
+  if (
+    s[1] !== undefined &&
+    s[1] !== o[1] &&
+    !(s[1] === "http" && o[1] === "https")
+  )
+    return false;
+  if (s[2] === undefined ? o[2] !== s[3] : !o[2].endsWith(`.${s[3]}`))
+    return false;
+  return s[4] === "*" || s[4] === o[3];
+}
+
+/** A page of its text: `html` says whether scripts in it can be run; `base` is what its links are against unless it says. */
+export async function makePage(
+  html: string,
+  isHtml: boolean,
+  url: string,
+  base: string,
+  origin: string,
+  dl: Download,
+  sandbox: Set<string> | null,
+  above: string[],
+): Promise<HtmlDoc> {
+  // Scripts, or handlers in attributes: the page is as they make it.
+  const scripted =
+    scriptsRun() &&
+    isHtml &&
+    (sandbox === null || sandbox.has("allow-scripts")) &&
+    /<script\b|\son[a-z]+\s*=|javascript:/i.test(html);
+  // (Where they aren't run, what <noscript> holds is the page's.)
+  const document = parse(html, { scriptingEnabled: scripted });
+  if (scripted) dropNoscript(document);
   const titleEl = findElement(document, "title");
   const title =
     titleEl === null ? "" : textOf(titleEl).replace(/\s+/g, " ").trim();
-  const baseEl = findElement(document, "base");
-  const baseHref =
-    baseEl === null
-      ? null
-      : (baseEl.attrs.find((a) => a.name === "href")?.value ?? null);
-  let base = final;
-  if (baseHref !== null) {
-    try {
-      base = formatUrl(resolveUrl(res.url, baseHref.trim()));
-    } catch {
-      base = final;
-    }
-  }
-  const sheets = await loadSheets(document, base, dl);
-  note(
-    `load ${final}: ${bytes.length} bytes; reply ${round(t1 - t0)} ms, body ${round(t2 - t1)} ms, decode ${round(t3 - t2)} ms, parse5 ${round(t4 - t3)} ms, style sheets ${round(now() - t4)} ms (${sheets.rules.length} rules)`,
-  );
+  const against = baseOf(document, base);
+  const texts = new Map<string, string | null>();
+  const mine =
+    sandbox !== null && !sandbox.has("allow-same-origin") ? "null" : origin;
+  const { sheets, sources } = await loadSheets(document, against, dl, texts, {
+    from: mine,
+    above,
+  });
   return {
-    url: final,
-    title: title === "" ? final : title,
+    url,
+    title: title === "" ? url : title,
     document,
     sheets,
-    base,
+    base: against,
+    fallback: base,
+    origin: mine,
+    above,
+    sandbox,
+    frames: new Map(),
+    source: scripted ? html : null,
+    sources,
+    texts,
   };
 }
 
-/** Gets a style sheet's text (null if there's no getting it). */
-async function getSheet(url: string, dl: Download): Promise<string | null> {
+/** What `document`, from `url`, has its links against: its <base>'s, or its own address. */
+export function baseOf(
+  document: DefaultTreeAdapterTypes.Document,
+  url: string,
+): string {
+  const el = findElement(document, "base");
+  const href = el?.attrs.find((a) => a.name === "href")?.value;
+  if (href === undefined) return url;
   try {
-    const res = await get(url, {
+    return formatUrl(resolveUrl(parseUrl(url), href.trim()));
+  } catch {
+    return url;
+  }
+}
+
+/** Where scripts are run, <noscript>s hold nothing. */
+function dropNoscript(n: DefaultTreeAdapterTypes.ParentNode): void {
+  for (const c of n.childNodes) {
+    if (!("tagName" in c)) continue;
+    if (c.tagName === "noscript") c.childNodes = [];
+    else dropNoscript(c);
+  }
+}
+
+/** Gets a style sheet's text (null if there's no getting it). */
+async function getSheet(
+  url: string,
+  dl: Download,
+  who: Asker,
+): Promise<string | null> {
+  try {
+    const opts = {
       headers: HEADERS,
       insecure: true,
       timeout: 15000,
-      onSocket: (s) => dl.watch(s),
-    });
+      onSocket: (s: TcpSocket) => dl.watch(s),
+    };
+    const res = await askFor(url, opts, who);
     if (res.status !== 200) {
       res.close();
       return null;
@@ -259,21 +408,29 @@ function importsOf(text: string, base: string): string[] {
   return out;
 }
 
-/** The page's style sheets: <style> and <link rel=stylesheet> in the page's order, and their @imports (a few levels of them), got all at once. */
-async function loadSheets(
+/** The page's style sheets: <style> and <link rel=stylesheet> in the page's order, and their @imports (a few levels of them), got all at once, but for those in `texts`. */
+export async function loadSheets(
   document: DefaultTreeAdapterTypes.Document,
   base: string,
   dl: Download,
-): Promise<StyleSheets> {
+  texts: Map<string, string | null>,
+  who: Asker,
+): Promise<{ sheets: StyleSheets; sources: SheetSource[] }> {
   const t0 = now();
-  type Source = { text: string | null; url: string; media: string };
+  type Source = {
+    text: string | null;
+    url: string;
+    media: string;
+    /** The shadow tree's it's in. */
+    scope: Element | null;
+  };
   const sources: Source[] = [];
   const walk = (n: DefaultTreeAdapterTypes.ParentNode) => {
     for (const c of n.childNodes) {
       if (!("tagName" in c)) continue;
       const media = c.attrs.find((a) => a.name === "media")?.value ?? "";
       if (c.tagName === "style")
-        sources.push({ text: textOf(c), url: base, media });
+        sources.push({ text: textOf(c), url: base, media, scope: scopeOf(c) });
       else if (c.tagName === "link") {
         const rel = (c.attrs.find((a) => a.name === "rel")?.value ?? "")
           .toLowerCase()
@@ -287,19 +444,18 @@ async function loadSheets(
           url !== null &&
           (media.includes("(") || mediaMatches(media, { width: 800 }))
         )
-          sources.push({ text: null, url, media });
+          sources.push({ text: null, url, media, scope: scopeOf(c) });
       }
       if (c.tagName !== "template" && c.tagName !== "svg") walk(c);
     }
   };
   walk(document);
-  // What's fetched, by address (a sheet a page names twice is got once).
-  const texts = new Map<string, string | null>();
+  // What's fetched is kept by address (a sheet a page names twice is got once).
   const fetchAll = async (urls: string[]) => {
     const todo = [...new Set(urls)]
       .filter((u) => !texts.has(u))
       .slice(0, Math.max(0, MAX_SHEETS - texts.size));
-    const got = await Promise.all(todo.map((u) => getSheet(u, dl)));
+    const got = await Promise.all(todo.map((u) => getSheet(u, dl, who)));
     todo.forEach((u, i) => texts.set(u, got[i]));
     return todo;
   };
@@ -322,10 +478,15 @@ async function loadSheets(
     const text = url === null ? null : (texts.get(url) ?? null);
     return url === null || text === null ? null : { text, url };
   };
+  const used: SheetSource[] = [];
   for (const s of sources) {
     const text = s.text ?? texts.get(s.url) ?? null;
-    if (text !== null)
-      sheets.add(text, s.url, s.media.trim() === "" ? [] : [s.media], imported);
+    if (text === null) continue;
+    const media = s.media.trim() === "" ? [] : [s.media];
+    const host = worldId(s.scope);
+    used.push({ text, url: s.url, media, ...(host === null ? {} : { host }) });
+    sheets.scope = s.scope;
+    sheets.add(text, s.url, media, imported);
   }
   let size = 0;
   for (const t of texts.values()) size += t?.length ?? 0;
@@ -333,31 +494,7 @@ async function loadSheets(
   note(
     `style sheets: ${sources.length} (${texts.size} fetched), ${size} chars; fetched in ${round(tp - t0)} ms, parsed in ${round(now() - tp)} ms`,
   );
-  return sheets;
-}
-
-type Opts = Omit<RequestOptions, "url" | "method" | "body">;
-
-/** A form POSTed to `url`; a redirect after it is followed with a GET (as browsers do). */
-async function postThenGet(
-  url: string,
-  body: string,
-  opts: Opts,
-): Promise<HttpResponse> {
-  const res = await request({
-    ...opts,
-    url,
-    method: "POST",
-    body,
-    headers: [
-      ...(opts.headers ?? []),
-      ["Content-Type", "application/x-www-form-urlencoded"],
-    ],
-  });
-  const location = res.header("location");
-  if (location === null || res.status < 300 || res.status >= 400) return res;
-  res.close();
-  return get(resolveUrl(parseUrl(url), location), opts);
+  return { sheets, sources: used };
 }
 
 /** Link or picture address `ref` on a page at `base`, made absolute; null for one IE won't go to (javascript:, mailto:, ...). */
@@ -383,15 +520,20 @@ export function resolveRef(base: string, ref: string): string | null {
 }
 
 /** Gets and decodes a picture. */
-export async function loadPicture(url: string, dl: Download): Promise<Surface> {
+export async function loadPicture(
+  url: string,
+  dl: Download,
+  who: Asker,
+): Promise<Surface> {
   const t0 = now();
   if (/^data:/i.test(url)) return decodeImage(dataBytes(url));
-  const res = await get(url, {
+  const opts = {
     headers: HEADERS,
     insecure: true,
     timeout: 20000,
-    onSocket: (s) => dl.watch(s),
-  });
+    onSocket: (s: TcpSocket) => dl.watch(s),
+  };
+  const res = await askFor(url, opts, who);
   if (res.status !== 200) {
     res.close();
     throw new Error(`HTTP ${res.status}`);

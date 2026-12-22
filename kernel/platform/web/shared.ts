@@ -306,6 +306,9 @@ export type ToPage =
   | { type: "kill"; agent: number }
   /** A file it downloaded (its modules, the embedded files'). */
   | { type: "fetched"; name: string; bytes: number }
+  /** A sandbox for a page's scripts (IE's), with the line to it; and its end. */
+  | { type: "sandbox"; id: number; port: MessagePort }
+  | { type: "sandboxEnd"; id: number }
   | {
       type: "give";
       to: number;

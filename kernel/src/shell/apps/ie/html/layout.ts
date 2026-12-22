@@ -31,6 +31,7 @@ import {
   parseLength,
   rootCss,
   setRem,
+  textOf,
 } from "./style";
 import type {
   BgSize,
@@ -68,6 +69,8 @@ export type Item =
         strike: boolean;
         ls?: number;
         ws?: number;
+        /** The element it's in, for a page with scripts. */
+        el?: Element;
       }
     | { t: "rect"; x: number; y: number; w: number; h: number; color: number }
     /** A background picture (drawn if it's come), repeated as `repeat` says from `pos`; with `tint`, a mask: that color where the picture is. */
@@ -148,6 +151,10 @@ export type Item =
       }
     /** Where a picture button is (nothing to paint: the picture is). */
     | { t: "field"; x: number; y: number; w: number; h: number; el: Element }
+    /** Where a frame's page shows (./view's to draw, over the page's own). */
+    | { t: "frame"; x: number; y: number; w: number; h: number; el: Element }
+    /** Where an element's border box is, for a page with scripts (nothing to paint). */
+    | { t: "box"; x: number; y: number; w: number; h: number; el: Element }
     /** A CSS border: each side's width, color and style. */
     | {
         t: "border";
@@ -246,6 +253,8 @@ type Ctx = {
   baseline: number | null;
   measured: Map<Element, Map<number, Box>>;
   blockish: Map<Element, boolean>;
+  /** For a page with scripts, whose elements' boxes are wanted: whose each look is. */
+  owners: Map<Css, Element> | null;
 };
 
 /** What laying something out at a width gave: its height, how wide its content is, and the margin below it still to collapse. */
@@ -261,6 +270,7 @@ function styleOf(el: Element, parent: Css, ctx: Ctx): Css {
   if (hit !== undefined && hit.parent === parent) return hit.css;
   const css = computeCss(el, parent, ctx.colors, ctx.cascade);
   ctx.styles.set(el, { parent, css });
+  ctx.owners?.set(css, el);
   return css;
 }
 
@@ -759,6 +769,8 @@ function layoutInline(
             underline: rc.underline,
             strike: rc.strike,
           };
+          const owner = ctx.owners?.get(rc);
+          if (owner !== undefined) it.el = owner;
           if (rc.letterSpacing !== 0) it.ls = rc.letterSpacing * ctx.zoom;
           if (rc.wordSpacing !== 0) it.ws = rc.wordSpacing * ctx.zoom;
           out.push(it);
@@ -1125,12 +1137,26 @@ function pushBackground(
   }
 }
 
+/** Says that `el`'s border box is at (x, y), w x h, if that's wanted. */
+function pushBox(
+  out: Item[],
+  el: Element,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  ctx: Ctx,
+): void {
+  if (ctx.owners !== null) out.push({ t: "box", x, y, w, h, el });
+}
+
 /** What has no ::before or ::after. */
 const NO_PSEUDO = new Set([
   "br",
   "hr",
   "wbr",
   "img",
+  "iframe",
   "input",
   "select",
   "textarea",
@@ -1200,13 +1226,6 @@ function lengthAttr(el: Element, name: string, of: number): number | null {
   return Number.isNaN(n) || n < 0 ? null : n;
 }
 
-function textOf(n: Node): string {
-  if (n.nodeName === "#text")
-    return (n as DefaultTreeAdapterTypes.TextNode).value;
-  if ("childNodes" in n) return n.childNodes.map(textOf).join("");
-  return "";
-}
-
 function imageAtom(
   el: Element,
   css: Css,
@@ -1264,6 +1283,7 @@ function imageAtom(
     draw: (x, y, out) => {
       const ix = x + hspace + sides[3] + pl;
       const iy = y + vspace + sides[0] + pt;
+      pushBox(out, el, x + hspace, y + vspace, bw, bh, ctx);
       if (css.borderSet) pushBorder(out, css, x + hspace, y + vspace, bw, bh);
       else if (old > 0)
         out.push({
@@ -1291,6 +1311,75 @@ function imageAtom(
     },
   };
 }
+
+/** An <iframe>: 300 x 150 unless it says, in a sunken edge unless it's not to have one. */
+function frameAtom(el: Element, css: Css, width: number, ctx: Ctx): Atom {
+  const cssW = lenPx(css.width, width);
+  const cssH = css.height !== null && !css.height.pct ? css.height.v : null;
+  const [pt, pr, pb, pl] = css.padding;
+  const edge =
+    !css.borderSet && !/^(0|no)$/i.test(attr(el, "frameborder") ?? "1") ? 2 : 0;
+  const sides: Sides<number> = css.borderSet
+    ? borderOf(css)
+    : [edge, edge, edge, edge];
+  const across = sides[1] + sides[3] + pl + pr;
+  const down = sides[0] + sides[2] + pt + pb;
+  const heightAttr = attr(el, "height") ?? "";
+  let w = Math.round(cssW ?? lengthAttr(el, "width", width) ?? 300);
+  let h = Math.round(
+    cssH ??
+      (heightAttr.includes("%") ? null : lengthAttr(el, "height", 0)) ??
+      150,
+  );
+  // (The attributes' sizes are the page's in it; CSS's too, unless it says border-box.)
+  if (!css.contentBox) {
+    if (cssW !== null) w -= across;
+    if (cssH !== null) h -= down;
+  }
+  const max = lenPx(css.maxWidth, width);
+  if (max !== null) w = Math.min(w, Math.round(max));
+  const min = lenPx(css.minWidth, width);
+  if (min !== null) w = Math.max(w, Math.round(min));
+  w = Math.max(0, w);
+  h = Math.max(0, h);
+  const bw = w + across;
+  const bh = h + down;
+  return {
+    w: bw,
+    h: bh,
+    draw: (x, y, out) => {
+      pushBox(out, el, x, y, bw, bh, ctx);
+      if (css.borderSet) pushBorder(out, css, x, y, bw, bh);
+      else if (edge > 0)
+        out.push({
+          t: "edge",
+          x,
+          y,
+          w: bw,
+          h: bh,
+          width: edge,
+          raised: false,
+          color: css.color,
+        });
+      out.push({
+        t: "frame",
+        x: x + sides[3] + pl,
+        y: y + sides[0] + pt,
+        w,
+        h,
+        el,
+      });
+    },
+  };
+}
+
+/** What stands for an element that isn't its content: a picture, a frame, a control. */
+const replacedAtom = (el: Element, css: Css, avail: number, ctx: Ctx): Atom =>
+  (el.tagName === "img"
+    ? imageAtom(el, css, avail, ctx)
+    : el.tagName === "iframe"
+      ? frameAtom(el, css, avail, ctx)
+      : controlAtom(el, css, avail, ctx)) ?? { w: 0, h: 0, draw: () => {} };
 
 /** Box `css`'s border round (x, y, w, h), if it has one. */
 function pushBorder(
@@ -1766,9 +1855,7 @@ function layoutChildren(
     let spec: number | null = null;
     // A picture or control made a block: its own box, on a line of its own.
     const replaced = REPLACED.has(el.tagName)
-      ? ((el.tagName === "img"
-          ? imageAtom(el, c, avail, ctx)
-          : controlAtom(el, c, avail, ctx)) ?? { w: 0, h: 0, draw: () => {} })
+      ? replacedAtom(el, c, avail, ctx)
       : null;
     if (c.display !== "table") {
       spec = replaced !== null ? replaced.w : specWidth(c, width);
@@ -1902,6 +1989,7 @@ function layoutBlock(
   const moved =
     out !== null && css.translate.length > 0 ? mark(out, ctx) : null;
   if (out !== null && css.visible) {
+    pushBox(out, el, x, y, width, 0, ctx);
     pushBackground(out, css, x, y, width, 0, ctx, el !== ctx.canvas);
     pushBorder(out, css, x, y, width, 0);
   }
@@ -2064,7 +2152,14 @@ function layoutBlock(
 
 // ---- Widths ----
 
-const REPLACED = new Set(["img", "input", "select", "textarea", "button"]);
+const REPLACED = new Set([
+  "img",
+  "iframe",
+  "input",
+  "select",
+  "textarea",
+  "button",
+]);
 
 /** Whether a box keeps its floats in it, and keeps out of the floats beside it: floats, tables, cells, inline blocks, overflow other than visible, and (IE's "layout") a width or height. */
 function holdsFloats(css: Css): boolean {
@@ -2146,9 +2241,7 @@ function shrinkBox(el: Element, css: Css, avail: number, ctx: Ctx): Atom {
   const ml = css.marginLeft;
   const mr = css.marginRight;
   if (REPLACED.has(tag)) {
-    const a = (tag === "img"
-      ? imageAtom(el, css, avail, ctx)
-      : controlAtom(el, css, avail, ctx)) ?? { w: 0, h: 0, draw: () => {} };
+    const a = replacedAtom(el, css, avail, ctx);
     return relative(
       {
         w: a.w + ml + mr,
@@ -2315,9 +2408,7 @@ function flexItems(
       };
     let item: FlexItem;
     if (REPLACED.has(el.tagName)) {
-      const a = (el.tagName === "img"
-        ? imageAtom(el, c, width, ctx)
-        : controlAtom(el, c, width, ctx)) ?? { w: 0, h: 0, draw: () => {} };
+      const a = replacedAtom(el, c, width, ctx);
       const draw = rel((dx, dy, o) => {
         if (c.visible) a.draw(dx, dy, o);
       });
@@ -3701,6 +3792,7 @@ function layoutTable(
 
   if (out !== null) {
     if (css.visible) {
+      pushBox(out, el, tx, top, realW, tableH, ctx);
       pushBackground(out, css, tx, top, realW, tableH, ctx);
       if (cssBorder) pushBorder(out, css, tx, top, realW, tableH);
       else if (border > 0)
@@ -3722,6 +3814,7 @@ function layoutTable(
       const ch =
         rowY[c.row + c.rowspan - 1] + rowH[c.row + c.rowspan - 1] - cy0;
       if (c.css.visible) {
+        pushBox(out, c.el, cx0, cy0, d.w, ch, ctx);
         pushBackground(out, c.css, cx0, cy0, d.w, ch, ctx);
         if (c.css.borderSet) pushBorder(out, c.css, cx0, cy0, d.w, ch);
         else if (cellBorder > 0)
@@ -3770,7 +3863,8 @@ function layoutTable(
  * Lays out document `doc` (with its style sheets) at `width`, in a window
  * `viewHeight` tall; `resolve` makes a page's link or picture address
  * absolute, against `base` if it's given (a style sheet's), else the page's
- * (null: not one to follow).
+ * (null: not one to follow). With `boxes`, the display list says where the
+ * elements are too (elementAt, boxesOf), for the page's scripts.
  */
 export function layoutPage(
   doc: DefaultTreeAdapterTypes.Document,
@@ -3780,6 +3874,7 @@ export function layoutPage(
   imageSize: (src: string) => ImageSize,
   zoom = 1,
   viewHeight = 0,
+  boxes = false,
 ): Laid {
   discard();
   const t0 = now();
@@ -3814,6 +3909,7 @@ export function layoutPage(
     baseline: null,
     measured: new Map(),
     blockish: new Map(),
+    owners: boxes ? new Map() : null,
   };
   let items: Item[] = [];
   let height = 0;
@@ -3902,6 +3998,60 @@ export function layoutPage(
     fields,
     byHeight,
   };
+}
+
+/** The innermost element at (x, y) of the page (null: none), as it's painted: what's on top. */
+export function elementAt(laid: Laid, x: number, y: number): Element | null {
+  for (let i = laid.items.length - 1; i >= 0; i--) {
+    const it = laid.items[i];
+    if (!("el" in it) || it.el === undefined) continue;
+    if (x < it.x || y < it.y || x >= it.x + it.w || y >= it.y + it.h) continue;
+    const c = it.clip;
+    if (
+      c !== undefined &&
+      (x < c.x || y < c.y || x >= c.x + c.w || y >= c.y + c.h)
+    )
+      continue;
+    // (::before and ::after are their element's.)
+    if (!it.el.tagName.startsWith("::")) return it.el;
+    return it.el.parentNode as Element;
+  }
+  return null;
+}
+
+/** Where each element that shows is: its border box, or for one in lines, what holds its text and what's in it. */
+export function boxesOf(laid: Laid): Map<Element, Clip> {
+  const own = new Map<Element, Clip>();
+  const inline = new Map<Element, Clip>();
+  const add = (el: Element, b: Clip) => {
+    const r = inline.get(el);
+    if (r === undefined) {
+      inline.set(el, { x: b.x, y: b.y, w: b.w, h: b.h });
+      return;
+    }
+    const x1 = Math.max(r.x + r.w, b.x + b.w);
+    const y1 = Math.max(r.y + r.h, b.y + b.h);
+    r.x = Math.min(r.x, b.x);
+    r.y = Math.min(r.y, b.y);
+    r.w = x1 - r.x;
+    r.h = y1 - r.y;
+  };
+  for (const it of laid.items)
+    if (it.t === "box" || it.t === "control" || it.t === "field")
+      own.set(it.el, { x: it.x, y: it.y, w: it.w, h: it.h });
+  const up = (from: Element, b: Clip) => {
+    for (
+      let e: Element | null = from;
+      e !== null && "tagName" in e && !own.has(e);
+      e = e.parentNode as Element | null
+    )
+      add(e, b);
+  };
+  for (const it of laid.items)
+    if (it.t === "text" && it.el !== undefined) up(it.el, it);
+  for (const [el, b] of [...own]) up(el.parentNode as Element, b);
+  for (const [el, b] of inline) own.set(el, b);
+  return own;
 }
 
 export { textOf };

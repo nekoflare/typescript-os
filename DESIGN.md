@@ -76,6 +76,9 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 - Promise jobs are the platform's own queue, which the kernel drains, as the runtime's are: async functions and generators are lowered to generators that await through it.
 - On the web an agent's event loop doesn't block when it has nothing to do: it gives the browser its turn, having said when it wants to run again (`agentNextTimer`), and runs again then or at a message. Waits inside a task block.
 
+- Web pages' scripts run on the web only; natively Internet Explorer has none for now. They run in the browser's own engine, in a worker in a hidden sandboxed frame that can load nothing (`kernel/platform/web/page-world.ts`), on a DOM of our own (`kernel/src/shell/apps/ie/dom/`). Each page has a world of its own, a frame's too, and so do its workers, in the same sandbox. The world parses the page and runs its scripts, and sends what changes; Internet Explorer checks that, lays it out and draws it, and it alone has the network: it makes a page's requests, over the system's stack, and holds them to the same origin, CORS and cookies' rules.
+- Pages aren't told what isn't so. Internet Explorer's name on the web is the browser's it runs in, its engine being what runs the scripts; a feature that isn't there is missing, and a function of ours isn't made to look like the engine's.
+
 ## The ISP (`server/inf-eth0/`)
 
 - inf-eth0 is the telephone company, and stays as it is whatever's built behind it: it takes calls and puts each through, on a telephone line, to the demarc of a rack. What's in the rack is the ISP, which accounts with privilege 15 build; what answers the line is whatever is plugged into it, and where nothing is, the caller gets `NO CARRIER`. Beyond the rack is the uplink, a port that is the Internet (the server's own interface).
@@ -99,6 +102,7 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 - TLS is ours; its primitives are npm's (`@noble/*`, `micro-rsa-dsa-dh`).
 - Files are shared between computers as Windows 95 shared them: SMB1 (NT LM 0.12) over NetBIOS's session service, and NetBIOS's name and datagram services as a B node (names, and Host Announcements for browsing; no WINS, no master browser). A computer's NetBIOS name is its host name in upper case; the workgroup is `WORKGROUP`. The server is agent 0's; the client is a filesystem driver, `smbfs`.
 - Who's logged on shares folders of theirs (a folder's Sharing, or `net share`), read-only or with full access; their shares are kept in `~/.config/tsos/shares.json` and served, as them, while their session lasts. Whoever reaches a share from the network is a guest there, with no account or password; nothing outside a share is reached, through links or not.
+- Internet Explorer's cookies are who's logged on's, kept in `~/.config/tsos/cookies.json` (what lasts longer than the session). They follow browsers' present rules: SameSite is Lax unless they say otherwise, and what a site keeps while it's in another's page, cookies and storage, is kept apart for each outermost site. Which hosts are one site is the Public Suffix List's to say (`tldts`).
 - Network Neighborhood shows the computers that announce themselves and their shares; a share opened there (or with `net use`) is mounted, as theirs who's logged on, on `/net/COMPUTER/SHARE`, until they log off. No drive letters.
 
 ## Storage

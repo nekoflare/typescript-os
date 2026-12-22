@@ -12,7 +12,7 @@ import { font, textWidth } from "@/fb";
 import type { Surface } from "@/fb";
 import { Text, View } from "@/react-fb";
 import type { KeyEvent, PointerEvent } from "@/react-fb";
-import { clearInterval, setInterval } from "@/globals";
+import { clearInterval, setInterval, setTimeout } from "@/globals";
 import type { AppProps } from "@/shell/apps";
 import { onDesktop, useWM } from "@/shell/wm";
 import { shortcutOnDesktop } from "@/shell/internet-shortcut";
@@ -52,13 +52,27 @@ import {
 import type { ButtonArt } from "./ie/art";
 import { PageView, canceled, pageFor } from "./ie/pages";
 import type { Page } from "./ie/pages";
-import { HtmlView, Pictures } from "./ie/html/view";
-import { Download, Stopped, loadPage } from "./ie/html/load";
+import { HtmlView, Pictures, sendFrame } from "./ie/html/view";
+import { Download, Stopped, askerOf, loadPage } from "./ie/html/load";
+import { jar } from "./ie/html/jar";
+import type { Asker } from "./ie/html/jar";
+import "./ie/cookies";
+import { formStateOf } from "./ie/html/form";
+import { OUTERMOST } from "./ie/html/scripts";
+import { usePageScripts } from "./ie/html/session";
+import type { PageHost } from "./ie/html/session";
 
 const PIXEL = font("pixel", false, false);
 const tw = (s: string) => Math.ceil(textWidth(s, FONT, PIXEL));
 
 const HOME = "about:blank";
+/** The origins of the pages that had windows opened, by address, until those are there. */
+const openers = new Map<string, string>();
+function openerOf(url: string): string | null {
+  const from = openers.get(url) ?? null;
+  openers.delete(url);
+  return from;
+}
 /** View > Text Size: Largest to Smallest. */
 const TEXT_ZOOM = [1.5, 1.25, 1, 0.875, 0.75];
 const APP_NAME = "Microsoft Internet Explorer";
@@ -821,6 +835,12 @@ export function InternetExplorer({ id, arg }: AppProps) {
   const addressBlur = useRef<() => void>(() => {});
   const pageBlur = useRef<() => void>(() => {});
 
+  const [scriptStatus, setScriptStatus] = useState("");
+  const [scriptErrors, setScriptErrors] = useState(false);
+  /** Scripts' message boxes, the one shown first, and what's done when each is closed. */
+  const alerts = useRef<{ spec: MessageSpec; closed: () => void }[]>([]);
+  const doc = page.kind === "html" ? page.doc : null;
+
   useEffect(() => wm.setTitle(id, `${page.title} - ${APP_NAME}`), [page.title]);
   useEffect(() => {
     setScroll(0);
@@ -834,6 +854,15 @@ export function InternetExplorer({ id, arg }: AppProps) {
       p.dispose();
     };
   }, []);
+  useEffect(() => {
+    setScriptStatus("");
+    setScriptErrors(false);
+    return () => {
+      if (alerts.current.length === 0) return;
+      alerts.current = [];
+      setMessage(null);
+    };
+  }, [doc]);
   // The throbber turns while a page is on its way.
   useEffect(() => {
     if (loading === null) {
@@ -884,6 +913,8 @@ export function InternetExplorer({ id, arg }: AppProps) {
     raw: string,
     replace = false,
     post: string | null = null,
+    /** The origin of the page that has it go there (null: the user). */
+    from: string | null = null,
   ) => {
     const url = normalize(raw);
     if (/^(mailto|javascript):/i.test(url)) return;
@@ -920,6 +951,8 @@ export function InternetExplorer({ id, arg }: AppProps) {
         if (!dl.stopped) setLoading((l) => (l === null ? l : { ...l, status }));
       },
       post,
+      null,
+      from,
     )
       .then((doc) => {
         if (dl.stopped) return;
@@ -945,7 +978,8 @@ export function InternetExplorer({ id, arg }: AppProps) {
   };
   // Opened with an address (another app's link): it goes there.
   useEffect(() => {
-    if (arg !== undefined && arg !== "") navigate(arg);
+    if (arg !== undefined && arg !== "")
+      navigate(arg, false, null, openerOf(arg));
   }, []);
 
   const stop = () => {
@@ -974,6 +1008,93 @@ export function InternetExplorer({ id, arg }: AppProps) {
     setLoading(null);
     setNav((n) => ({ ...n, at: i }));
   };
+  /** Shows a script's message box, after those that wait. */
+  const ask = (spec: MessageSpec, closed: () => void) => {
+    alerts.current.push({ spec, closed });
+    if (alerts.current.length === 1 && message === null) setMessage(spec);
+  };
+  /** The message box is closed: the next that waits is shown. */
+  const messageClosed = () => {
+    const l = alerts.current;
+    if (l.length > 0 && l[0].spec === message) l.shift()?.closed();
+    setMessage(null);
+    // (A new box, not the old one with another text.)
+    if (l.length > 0)
+      setTimeout(() => setMessage((m) => m ?? l[0]?.spec ?? null), 0);
+  };
+  /** The page shown is `change`d (its title, its address), in the history too. */
+  const amend = (change: { title?: string; url?: string }) =>
+    setNav((n) => ({
+      ...n,
+      pages: n.pages.map((p) =>
+        p.kind === "html" && p.doc === doc
+          ? { ...p, title: change.title ?? p.title, url: change.url ?? p.url }
+          : p,
+      ),
+    }));
+  /** A window of its own for `url`, which a page of `from`'s wants. */
+  const openFrom = (url: string, from: string) => {
+    openers.set(url, from);
+    wm.open("ie", url);
+  };
+  const picture = (url: string, who: Asker) => {
+    (pictures.current as Pictures).want([url], who);
+    setPictureVersion((v) => v + 1);
+  };
+  const host: PageHost = {
+    title: (title) => title !== page.title && amend({ title }),
+    alert: (text, done) =>
+      ask(
+        {
+          title: APP_NAME,
+          text: text.replace(/[^\n]{60,90}\s|[^\n]{90}/g, "$&\n"),
+          icon: "warning",
+          buttons: [{ label: "OK", onClick: () => {} }],
+        },
+        done,
+      ),
+    stuck: (answer) =>
+      ask(
+        {
+          title: APP_NAME,
+          text: "A script on this page is causing Internet Explorer to run slowly.\nIf it continues to run, your computer may become unresponsive.\n\nDo you want to abort the script?",
+          icon: "warning",
+          buttons: [
+            { label: "&Yes", onClick: () => answer(true) },
+            { label: "&No", onClick: () => {} },
+          ],
+        },
+        () => answer(false),
+      ),
+    navigate: (url, replace, post, target) => {
+      const from = doc?.origin ?? null;
+      if (doc !== null && sendFrame(doc, doc.origin, target, url, post)) return;
+      navigate(url, replace, post, from);
+    },
+    history: (delta) => {
+      const to = nav.at + delta;
+      if (delta !== 0 && to >= 0 && to < nav.pages.length) goTo(to);
+    },
+    open: (url) => openFrom(url, doc?.origin ?? "null"),
+    address: (url) => amend({ url }),
+    scrollTo: (y) => scrollTo(y),
+    status: setScriptStatus,
+    failed: () => setScriptErrors(true),
+    picture: (url) => {
+      if (doc !== null) picture(url, askerOf(doc));
+    },
+    loaded: () => {},
+  };
+  // The scripts of the page shown, if it has some that run.
+  const { scripts, revision } = usePageScripts(
+    doc,
+    OUTERMOST,
+    docSize,
+    host,
+    pictures.current as Pictures,
+    pictureVersion,
+  );
+  useEffect(() => scripts?.moved(page.url), [scripts, page.url]);
   const toggleBar = (b: Exclude<Bar, null>) =>
     setBar((x) => (x === b ? null : b));
   const newWindow = () => wm.open("ie");
@@ -1009,6 +1130,16 @@ export function InternetExplorer({ id, arg }: AppProps) {
         failed(e instanceof Error ? e.message : String(e)),
       );
   };
+  const askCookies = () =>
+    setMessage({
+      title: "Delete Cookies",
+      text: "Delete all cookies? Web sites won't know you, and you'll have to\nlog on to them again.",
+      icon: "question",
+      buttons: [
+        { label: "OK", onClick: () => jar.clear() },
+        { label: "Cancel", onClick: () => {} },
+      ],
+    });
   /** Create Shortcut: asked first, as IE asks. */
   const askShortcut = () =>
     setMessage({
@@ -1027,10 +1158,13 @@ export function InternetExplorer({ id, arg }: AppProps) {
     const items: MenuItem[] =
       href !== null
         ? [
-            { label: "&Open", onClick: () => navigate(href) },
+            {
+              label: "&Open",
+              onClick: () => navigate(href, false, null, doc?.origin),
+            },
             {
               label: "Open in &New Window",
-              onClick: () => wm.open("ie", href),
+              onClick: () => openFrom(href, doc?.origin ?? "null"),
             },
             { label: "Save Target &As..." },
             { label: "&Print Target" },
@@ -1280,6 +1414,7 @@ export function InternetExplorer({ id, arg }: AppProps) {
         { label: "", separator: true },
         { label: "Show &Related Links" },
         { label: "", separator: true },
+        { label: "Delete Coo&kies...", onClick: askCookies },
         { label: "Internet &Options..." },
       ],
     },
@@ -1419,7 +1554,8 @@ export function InternetExplorer({ id, arg }: AppProps) {
 
   // ---- What the status bar says ----
 
-  let status = "Done";
+  let status = scriptErrors ? "Done, but with errors on page." : "Done";
+  if (scriptStatus !== "") status = scriptStatus;
   const coming = (pictures.current as Pictures).remaining();
   if (help !== null) status = help;
   else if (loading !== null) status = loading.status;
@@ -1442,7 +1578,24 @@ export function InternetExplorer({ id, arg }: AppProps) {
         fontSize: FONT,
         color: BLACK,
       }}
-      onKeyDown={onKeyDown}
+      onKeyDown={(e) => {
+        // The page's scripts have a key before it does anything, if they listen; not Alt's, which are the window's.
+        if (
+          scripts === null ||
+          !scripts.live ||
+          scripts.over ||
+          !scripts.keys ||
+          e.altKey ||
+          /^F\d/.test(e.key)
+        )
+          return onKeyDown(e);
+        e.stopPropagation();
+        scripts.key(e, null, () => onKeyDown(e));
+      }}
+      onKeyUp={(e) => {
+        if (scripts?.live && scripts.keys && doc !== null)
+          scripts.key(e, formStateOf(doc.document).focus, () => {});
+      }}
       onLayout={(r) => {
         origin.current = { x: r.x, y: r.y };
         if (r.w !== size.w || r.h !== size.h) setSize({ w: r.w, h: r.h });
@@ -1696,6 +1849,16 @@ export function InternetExplorer({ id, arg }: AppProps) {
                   zoom={TEXT_ZOOM[textSize]}
                   pictures={pictures.current as Pictures}
                   version={pictureVersion}
+                  scripts={scripts}
+                  revision={revision}
+                  shell={{
+                    ...host,
+                    navigate,
+                    open: openFrom,
+                    picture,
+                    key: onKeyDown,
+                  }}
+                  above={[]}
                   onHeight={(h) => h !== contentH && setContentH(h)}
                   onScrollTo={(y) =>
                     setScroll(
@@ -1705,8 +1868,19 @@ export function InternetExplorer({ id, arg }: AppProps) {
                       ),
                     )
                   }
-                  onNavigate={(u) => navigate(u)}
-                  onSubmit={(s) => navigate(s.url, false, s.post)}
+                  onNavigate={(u, target) =>
+                    sendFrame(page.doc, page.doc.origin, target, u, null) ||
+                    navigate(u, false, null, page.doc.origin)
+                  }
+                  onSubmit={(s, target) =>
+                    sendFrame(
+                      page.doc,
+                      page.doc.origin,
+                      target,
+                      s.url,
+                      s.post,
+                    ) || navigate(s.url, false, s.post, page.doc.origin)
+                  }
                   onHover={setHoverUrl}
                   blurRef={pageBlur}
                   onContextMenu={contextMenu}
@@ -1816,11 +1990,7 @@ export function InternetExplorer({ id, arg }: AppProps) {
         />
       ) : null}
       {message !== null ? (
-        <MessageBox
-          spec={message}
-          area={size}
-          onClose={() => setMessage(null)}
-        />
+        <MessageBox spec={message} area={size} onClose={messageClosed} />
       ) : null}
       {about ? (
         <AboutIE

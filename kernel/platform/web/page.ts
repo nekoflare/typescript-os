@@ -61,8 +61,7 @@ const loading = document.getElementById("loading") as HTMLDivElement;
 const loadingFrom = document.getElementById("loading-from") as HTMLDivElement;
 const loadingCount = document.getElementById("loading-count") as HTMLDivElement;
 const loadingFile = document.getElementById("loading-file") as HTMLDivElement;
-loadingFrom.textContent =
-  `Downloading TypeScriptOS from ${location.host || "this computer"}`;
+loadingFrom.textContent = `Downloading TypeScriptOS from ${location.host || "this computer"}`;
 let files = 0;
 let bytes = 0;
 let quiet: ReturnType<typeof setTimeout> | undefined;
@@ -153,6 +152,13 @@ function fromAgent(m: ToPage): void {
     case "fetched":
       fetched(m.name, m.bytes);
       break;
+    case "sandbox":
+      void sandbox(m.id, m.port);
+      break;
+    case "sandboxEnd":
+      sandboxes.get(m.id)?.remove();
+      sandboxes.delete(m.id);
+      break;
     case "kill":
       workers.get(m.agent)?.terminate();
       workers.delete(m.agent);
@@ -167,6 +173,43 @@ function fromAgent(m: ToPage): void {
       setPointerImage(m.pixels, m.w, m.h, m.hx, m.hy);
       break;
   }
+}
+
+// ---------------------------------------------------------------- sandboxes
+
+// Where a web page's scripts run (page-world.ts), for Internet Explorer: a
+// worker in a frame that's nobody's. The frame is sandboxed without an
+// origin of its own, so that nothing of this site's (its storage, its
+// cookies, this page) is in reach, and its policy, which the worker has
+// too, lets nothing be loaded or connected to but what's made in it. The
+// scripts have one line out, the port, to agent 0. Taking the frame away
+// ends them, whatever they're doing.
+const sandboxes = new Map<number, HTMLIFrameElement>();
+const POLICY =
+  "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; worker-src blob:";
+const FRAME = `<!doctype html>
+<meta http-equiv="Content-Security-Policy" content="${POLICY}">
+<script>
+addEventListener("message", (e) => {
+  if (e.source !== parent) return;
+  const code = new Blob([e.data.code], { type: "text/javascript" });
+  new Worker(URL.createObjectURL(code)).postMessage(e.data.port, [e.data.port]);
+}, { once: true });
+</script>`;
+
+async function sandbox(id: number, port: MessagePort): Promise<void> {
+  const frame = document.createElement("iframe");
+  sandboxes.set(id, frame);
+  frame.setAttribute("sandbox", "allow-scripts");
+  frame.style.display = "none";
+  frame.srcdoc = FRAME;
+  const there = new Promise((done) => (frame.onload = done));
+  const { default: code } = await import("virtual:jsos-page-world");
+  // (Ended already.)
+  if (sandboxes.get(id) !== frame) return;
+  document.body.append(frame);
+  await there;
+  frame.contentWindow?.postMessage({ code, port }, "*", [port]);
 }
 
 // ---------------------------------------------------------------- the screen

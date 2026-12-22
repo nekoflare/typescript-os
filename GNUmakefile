@@ -49,6 +49,8 @@
 #                    simulated devices
 #   make nettest     the network stack on the host: IPv6, and both IPs' TCP,
 #                    UDP and DNS, against a simulated router
+#   make domtest     web pages with scripts on the host: their DOM, and what
+#                    Internet Explorer does for them
 #   make fstest      the filesystem drivers on the host, against fsck
 #   make pwrtest     the planner of clocks, rails, power domains and resets on
 #                    the host, against a simulated SoC
@@ -249,7 +251,7 @@ kernel/.deps-obtained:
 # The kernels the goals need, made by one make in kernel/, as two at once
 # would race.
 override GOALS := $(or $(MAKECMDGOALS),all)
-override KERNEL_TEST_GOALS := test-fs test-usb test-pwr test-font test-flex test-net usbtest nettest fstest pwrtest flextest
+override KERNEL_TEST_GOALS := test-fs test-usb test-pwr test-font test-flex test-net test-dom usbtest nettest domtest fstest pwrtest flextest
 override HOST_GOALS := clean distclean format test-format $(KERNEL_TEST_GOALS) serve-media serve-ftp start-ircserver tap \
     untap profile-view edk2-ovmf-bins limine-binary/limine kernel/.deps-obtained
 override KERNEL_GOALS := \

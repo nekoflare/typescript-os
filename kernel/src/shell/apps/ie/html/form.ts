@@ -4,8 +4,7 @@
 // fields in the address' query, POST sends them as
 // application/x-www-form-urlencoded).
 import type { DefaultTreeAdapterTypes } from "parse5";
-import { textOf } from "./layout";
-import { attr } from "./style";
+import { attr, textOf } from "./style";
 import type { Element, Node } from "./style";
 
 /** Where a submitted form goes, and (POST) what it sends. */
@@ -122,6 +121,17 @@ export class FormState {
       }
       this.checks.set(el, true);
     }
+  }
+
+  /** A box ticked or not, whatever it was (a script's doing). */
+  setChecked(el: Element, on: boolean): void {
+    if (on && fieldType(el) === "radio") this.click(el);
+    else this.checks.set(el, on);
+  }
+
+  /** The page's tree changed: which fields there are, and whose, is worked out again. */
+  touched(): void {
+    this.owners = null;
   }
 
   /** The option a (one line) select shows. */

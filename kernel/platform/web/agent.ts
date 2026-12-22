@@ -28,7 +28,10 @@ import type { Give, Init, ToPage } from "./shared";
 import entries from "virtual:jsos-entries";
 
 // What it downloads, for the page to show.
-const toPage = globalThis.postMessage.bind(globalThis) as (m: ToPage) => void;
+const toPage = globalThis.postMessage.bind(globalThis) as (
+  m: ToPage,
+  transfer?: Transferable[],
+) => void;
 new PerformanceObserver((list) => {
   for (const e of list.getEntries() as PerformanceResourceTiming[])
     toPage({ type: "fetched", name: e.name, bytes: e.encodedBodySize });
@@ -37,6 +40,32 @@ new PerformanceObserver((list) => {
 // The browser's, before the kernel's globals replace them.
 const browserTimeout = globalThis.setTimeout.bind(globalThis);
 const browserClearTimeout = globalThis.clearTimeout.bind(globalThis);
+const BrowserChannel = globalThis.MessageChannel;
+
+/**
+ * Where a page's scripts run (src/shell/apps/ie/dom/world.ts): a sandbox the
+ * page makes (page.ts), out of everything's reach, and the line to it.
+ * Agent 0's, as IE is; what it says is given to `heard` between turns.
+ */
+let nextSandbox = 1;
+class PageSandbox {
+  private readonly id = nextSandbox++;
+  private readonly port: MessagePort;
+  constructor(heard: (m: unknown) => void) {
+    const { port1, port2 } = new BrowserChannel();
+    this.port = port1;
+    port1.onmessage = (e) => heard(e.data);
+    toPage({ type: "sandbox", id: this.id, port: port2 }, [port2]);
+  }
+  post(m: unknown): void {
+    this.port.postMessage(m);
+  }
+  close(): void {
+    this.port.onmessage = null;
+    this.port.close();
+    toPage({ type: "sandboxEnd", id: this.id });
+  }
+}
 
 const scope = globalThis as unknown as Record<string, unknown>;
 for (const name of [
@@ -146,6 +175,7 @@ function turns(init: Init, loop: () => void): void {
 
 function start(init: Init): void {
   setup(init);
+  if (init.agent === 0) scope.PageSandbox = PageSandbox;
   // The browser's own promises (import()'s), not ours.
   import("@/globals")
     .then((globals) => {

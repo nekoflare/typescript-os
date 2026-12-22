@@ -183,6 +183,8 @@ type Attr = { name: string; op: string; value: string; i: boolean };
 type Pseudo =
   | { k: "nth"; a: number; b: number; ofType: boolean; last: boolean }
   | { k: "not" | "is"; list: Complex[] }
+  /** The element whose shadow tree the sheet's for (null: whatever it is). */
+  | { k: "host"; list: Complex[] | null }
   | {
       k:
         | "first-child"
@@ -360,6 +362,9 @@ function parseCompound(s: string, i: number): [Compound, number] {
       i = j;
       if (arg !== null) {
         switch (name) {
+          case "host":
+            c.pseudos.push({ k: "host", list: parseList(arg) });
+            break;
           case "not":
           case "is":
           case "matches":
@@ -391,7 +396,6 @@ function parseCompound(s: string, i: number): [Compound, number] {
           }
           case "lang":
           case "dir":
-          case "host":
           case "host-context":
           case "state":
           case "current":
@@ -405,6 +409,9 @@ function parseCompound(s: string, i: number): [Compound, number] {
         continue;
       }
       switch (name) {
+        case "host":
+          c.pseudos.push({ k: "host", list: null });
+          break;
         case "first-child":
         case "last-child":
         case "only-child":
@@ -533,8 +540,15 @@ function attrOf(el: Element, name: string): string | null {
   return null;
 }
 
-/** What matching asks of an element, worked out once: its id, classes, parent, its parent's element children, and its ancestors' filter. */
+/** Counts the changes to trees (a page's scripts make them): what was worked out of an element before the last is worked out again. */
+let changes = 0;
+export function treeChanged(): void {
+  changes++;
+}
+
+/** What matching asks of an element, worked out once (until the tree changes): its id, classes, parent, its parent's element children, and its ancestors' filter. */
 type Info = {
+  at: number;
   id: string | null;
   classes: string[];
   parent: Element | null;
@@ -546,10 +560,11 @@ type WithInfo = Element & { cssInfo?: Info };
 
 function info(el: Element): Info {
   let i = (el as WithInfo).cssInfo;
-  if (i === undefined) {
+  if (i === undefined || i.at !== changes) {
     const c = attrOf(el, "class");
     const p = el.parentNode;
     i = {
+      at: changes,
       id: attrOf(el, "id"),
       classes:
         c === null ? [] : c.split(/[ \t\n\r\f]+/).filter((x) => x !== ""),
@@ -672,6 +687,11 @@ function matchCompound(el: Element, c: Compound): boolean {
       case "is":
         if (!p.list.some((x) => matchComplex(el, x))) return false;
         break;
+      // (Whether it's the element: Buckets.match.)
+      case "host":
+        if (p.list !== null && !p.list.some((x) => matchComplex(el, x)))
+          return false;
+        break;
       case "root":
         if (parentEl(el) !== null) return false;
         break;
@@ -694,7 +714,10 @@ function matchCompound(el: Element, c: Compound): boolean {
           return false;
         break;
       case "checked":
-        if (attrOf(el, "checked") === null && attrOf(el, "selected") === null)
+        if (!(
+          liveChecked?.(el) ??
+          (attrOf(el, "checked") !== null || attrOf(el, "selected") !== null)
+        ))
           return false;
         break;
       case "disabled":
@@ -760,6 +783,31 @@ function matchFrom(el: Element, parts: Complex["parts"], k: number): boolean {
 
 function matchComplex(el: Element, x: Complex): boolean {
   return matchFrom(el, x.parts, 0);
+}
+
+/** Whether a box is ticked now, or an option chosen, where there's somebody who knows (null: as its attributes say). */
+let liveChecked: ((el: Element) => boolean | null) | null = null;
+export function setLiveChecked(f: typeof liveChecked): void {
+  liveChecked = f;
+}
+
+const matchers = new Map<string, (el: Element) => boolean>();
+/** What tells whether an element matches selector list `s` (querySelector's); null if it doesn't parse. */
+export function matcherOf(s: string): ((el: Element) => boolean) | null {
+  let m = matchers.get(s);
+  if (m === undefined) {
+    let list: Complex[];
+    try {
+      list = parseList(s);
+    } catch (e) {
+      if (e instanceof Bad) return null;
+      throw e;
+    }
+    m = (el) => list.some((x) => x.pe === "" && matchComplex(el, x));
+    if (matchers.size > 500) matchers.clear();
+    matchers.set(s, m);
+  }
+  return m;
 }
 
 // ---- Media queries ----
@@ -973,11 +1021,28 @@ export type Imported = (
 
 export type Matched = { normal: Decl[]; important: Decl[] };
 
-type Rule = { sel: Complex; decls: Decl[]; order: number; media: string[] };
+type Rule = {
+  sel: Complex;
+  decls: Decl[];
+  order: number;
+  media: string[];
+  /** The shadow tree's it's for (its element), or the page's (null); and whether it's for that element itself (:host). */
+  scope: Element | null;
+  host: boolean;
+};
+
+/** The element whose shadow tree `el` is in: IE's copy of the tree says it on each; the world's has the trees. */
+export let scopeOf = (el: Element): Element | null =>
+  (el as { scope?: Element }).scope ?? null;
+export function setScopeOf(f: (el: Element) => Element | null): void {
+  scopeOf = f;
+}
 
 /** A page's style sheets, parsed (in the page's order). */
 export class StyleSheets {
   readonly rules: Rule[] = [];
+  /** The shadow tree what's added is for. */
+  scope: Element | null = null;
   private cascade: { key: string; c: Cascade } | null = null;
 
   /**
@@ -1077,8 +1142,20 @@ export class StyleSheets {
       if (decls.length === 0) continue;
       for (const d of decls) if (d.lower.includes("url(")) d.base = base;
       for (const sel of sels)
-        this.rules.push({ sel, decls, order: this.rules.length, media });
+        this.rules.push({
+          sel,
+          decls,
+          order: this.rules.length,
+          media,
+          scope: this.scope,
+          host: sel.parts[0].c.pseudos.some((p) => p.k === "host"),
+        });
     }
+  }
+
+  /** The page's tree changed: what matched its elements is worked out again. */
+  touched(): void {
+    this.cascade = null;
   }
 
   /** The cascade at a window `width` (the one made last is kept while the same queries are true). */
@@ -1132,11 +1209,13 @@ class Buckets {
     let filtered = 0;
     const me = info(el);
     const bloom = bloomOf(el);
+    const scope = scopeOf(el);
     const tryAll = (l: Rule[] | undefined) => {
       if (l === undefined) return;
       for (let k = 0; k < l.length; k++) {
         const r = l[k];
         tried++;
+        if (r.scope !== (r.host ? el : scope)) continue;
         if (r.sel.need.length > 0 && !mayMatch(bloom, r.sel)) filtered++;
         else if (matchComplex(el, r.sel)) found.push(r);
       }

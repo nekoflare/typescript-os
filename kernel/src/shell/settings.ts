@@ -77,13 +77,14 @@ async function folder(files: Files, home: string): Promise<string> {
 export async function loadSettings(
   name: string,
   user = currentUser(),
+  max = FILE_MAX,
 ): Promise<unknown> {
   if (user === null) return null;
   try {
     return JSON.parse(
       await sessionFiles().readText(
         join(user.home, `${FOLDER}/${name}.json`),
-        FILE_MAX,
+        max,
       ),
     );
   } catch {

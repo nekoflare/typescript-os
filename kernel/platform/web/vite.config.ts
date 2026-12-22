@@ -23,7 +23,7 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { defineConfig } from "vite";
+import { build, defineConfig } from "vite";
 import type { Plugin } from "vite";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -147,6 +147,54 @@ function entries(): Plugin {
   };
 }
 
+/**
+ * What a web page's scripts run in (page-world.ts), as the text of one
+ * script: where it runs nothing can be loaded. Its promises are the
+ * browser's own, so nothing is lowered.
+ */
+function pageWorld(): Plugin {
+  const id = "virtual:jsos-page-world";
+  return {
+    name: "jsos-page-world",
+    resolveId: (source) => (source === id ? `\0${id}` : undefined),
+    async load(source) {
+      if (source !== `\0${id}`) return;
+      const stub = path.join(here, "page-world-stubs.ts");
+      const out = await build({
+        configFile: false,
+        root: here,
+        logLevel: "warn",
+        resolve: {
+          alias: [
+            { find: "@/shell/log", replacement: stub },
+            { find: "jsos:intrinsics", replacement: stub },
+            { find: /^@\//, replacement: `${path.join(kernel, "src")}/` },
+          ],
+        },
+        build: {
+          write: false,
+          // (Pages see the classes' names.)
+          minify: false,
+          target: "es2022",
+          copyPublicDir: false,
+          lib: {
+            entry: path.join(here, "page-world.ts"),
+            formats: ["iife"],
+            name: "pageWorld",
+          },
+        },
+      });
+      const chunk = [out]
+        .flat()
+        .flatMap((o) => ("output" in o ? o.output : []))[0];
+      if (chunk?.type !== "chunk") throw new Error("page-world.ts: no bundle");
+      for (const f of Object.keys(chunk.modules))
+        if (existsSync(f)) this.addWatchFile(f);
+      return `export default ${JSON.stringify(chunk.code)};\n`;
+    },
+  };
+}
+
 /** Cross-origin isolation, without which there's no SharedArrayBuffer. */
 const isolated = {
   "Cross-Origin-Opener-Policy": "same-origin",
@@ -157,7 +205,7 @@ export default defineConfig({
   root: here,
   // Wherever it's put on a server.
   base: "./",
-  plugins: [embedded(), entries()],
+  plugins: [embedded(), entries(), pageWorld()],
   resolve: {
     alias: [
       { find: /^@\//, replacement: `${path.join(kernel, "src")}/` },

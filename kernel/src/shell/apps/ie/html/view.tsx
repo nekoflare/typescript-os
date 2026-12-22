@@ -19,7 +19,7 @@ import {
 import { metrics } from "@/text";
 import { paintCursor } from "@/shell/apps/paint/art";
 import { shapeCursor } from "@/shell/cursors";
-import { FONT } from "@/shell/apps/paint/widgets";
+import { FONT, ScrollBar } from "@/shell/apps/paint/widgets";
 import { HAND } from "@/shell/apps/ie/art";
 import {
   fieldType,
@@ -29,15 +29,22 @@ import {
   optionsOf,
 } from "./form";
 import type { FormState, Submission } from "./form";
-import { layoutPage, textOf } from "./layout";
+import { elementAt, layoutPage, textOf } from "./layout";
 import type { FieldBox, ImageSize, Laid, LinkBox } from "./layout";
-import { Download, Stopped, loadPicture, resolveRef } from "./load";
+import { Download, Stopped, askerOf, loadPicture, resolveRef } from "./load";
+import type { Go } from "./load";
+import type { Asker } from "./jar";
 import type { HtmlDoc } from "./load";
+import { loadPage, makePage } from "./load";
+import type { FrameOf } from "./load";
+import type { PageScripts } from "./scripts";
+import { usePageScripts } from "./session";
 import { paintPage, scaleTo } from "./paint";
 import { PERF, note, now, round } from "./perf";
 import type { Dropped } from "./paint";
 import { attr } from "./style";
 import type { Element } from "./style";
+import type { DefaultTreeAdapterTypes } from "parse5";
 
 /** How many pictures come at once. */
 const AT_ONCE = 3;
@@ -46,6 +53,8 @@ const AT_ONCE = 3;
 export class Pictures {
   private got = new Map<string, Surface | "error" | "loading">();
   private queue: string[] = [];
+  /** Who wanted each first. */
+  private readonly who = new Map<string, Asker>();
   private running = new Set<string>();
   private dl = new Download();
   private timer: number | null = null;
@@ -68,11 +77,12 @@ export class Pictures {
   }
 
   /** Starts getting the ones of `srcs` not yet got. */
-  want(srcs: string[]): void {
+  want(srcs: string[], who: Asker): void {
     let added = false;
     for (const s of srcs)
       if (!this.got.has(s)) {
         this.got.set(s, "loading");
+        this.who.set(s, who);
         this.queue.push(s);
         added = true;
       }
@@ -105,7 +115,7 @@ export class Pictures {
       const src = this.queue.shift() as string;
       const dl = this.dl;
       this.running.add(src);
-      loadPicture(src, dl)
+      loadPicture(src, dl, this.who.get(src) as Asker)
         .then((s) => {
           if (dl === this.dl) this.got.set(src, s);
         })
@@ -137,22 +147,50 @@ export class Pictures {
   }
 }
 
+/** What a page in a frame has the window do, that's the window's. */
+export type FrameShell = {
+  alert(text: string, done: () => void): void;
+  stuck(answer: (end: boolean) => void): void;
+  history(delta: number): void;
+  open(url: string, from: string): void;
+  /** The outermost page goes elsewhere. */
+  navigate(
+    url: string,
+    replace: boolean,
+    post: string | null,
+    from: string,
+  ): void;
+  status(text: string): void;
+  failed(text: string): void;
+  picture(url: string, who: Asker): void;
+  /** A key no field in the frame took. */
+  key(e: KeyEvent): void;
+};
+
 type Props = {
   doc: HtmlDoc;
   /** The fragment to scroll to (once laid out). */
   anchor: string | null;
   width: number;
   height: number;
+  /** A frame's, where only part of it shows: how high it is, and how far down it what shows is. */
+  whole?: { height: number; top: number };
   scroll: number;
   zoom: number;
   pictures: Pictures;
   /** Bumped when pictures come in. */
   version: number;
+  /** The page's scripts, if it has some that run; and bumped when they changed it. */
+  scripts: PageScripts | null;
+  revision: number;
+  /** The window, and the pages this one is in, their addresses and origins, the nearest first. */
+  shell: FrameShell;
+  above: { url: string; origin: string }[];
   onHeight: (h: number) => void;
   onScrollTo: (y: number) => void;
-  onNavigate: (url: string) => void;
-  /** A form sent. */
-  onSubmit: (s: Submission) => void;
+  /** A link followed, or a form sent, to the window `target` says. */
+  onNavigate: (url: string, target: string) => void;
+  onSubmit: (s: Submission, target: string) => void;
   onHover: (url: string | null) => void;
   /** Gets how to take the caret out of the page's fields (a press elsewhere in the window). */
   blurRef: { current: () => void };
@@ -178,6 +216,18 @@ const faceOf = (f: FieldBox | undefined): Face =>
 const tw = (s: string, face: Face = NATIVE) =>
   textWidth(s, face.size, face.font);
 const lineH = (face: Face = NATIVE) => metrics(face.font, face.size).lineHeight;
+type Rect = { x: number; y: number; w: number; h: number };
+/** What's in both. */
+function meet(a: Rect, b: Rect): Rect {
+  const x = Math.max(a.x, b.x);
+  const y = Math.max(a.y, b.y);
+  return {
+    x,
+    y,
+    w: Math.max(0, Math.min(a.x + a.w, b.x + b.w) - x),
+    h: Math.max(0, Math.min(a.y + a.h, b.y + b.h) - y),
+  };
+}
 /** The most rows a dropped list shows (more scroll). */
 const DROP_ROWS = 11;
 
@@ -275,15 +325,346 @@ function typeIn(
   return true;
 }
 
+/** How deep frames go, and how many a page has. */
+const FRAMES_DEEP = 5;
+const FRAMES_MAX = 40;
+
+const frameKeys = new WeakMap<Element, number>();
+let nextFrameKey = 1;
+function keyOf(el: Element): number {
+  let k = frameKeys.get(el);
+  if (k === undefined) frameKeys.set(el, (k = nextFrameKey++));
+  return k;
+}
+
+/** The page's frames, in its order. */
+function iframesIn(doc: HtmlDoc): Element[] {
+  const found: Element[] = [];
+  const look = (n: DefaultTreeAdapterTypes.ParentNode): void => {
+    for (const c of n.childNodes)
+      if ("tagName" in c && found.length < FRAMES_MAX) {
+        if (c.tagName === "iframe") found.push(c);
+        else look(c);
+      }
+  };
+  look(doc.document);
+  return found;
+}
+
+/** What `el`'s sandbox lets its page do, in a page in `outer` (null: no sandbox). */
+function sandboxOf(el: Element, outer: Set<string> | null): Set<string> | null {
+  const own = attr(el, "sandbox");
+  if (own === null) return outer;
+  const lets = own.toLowerCase().split(/\s+/).filter(Boolean);
+  return new Set(outer === null ? lets : lets.filter((t) => outer.has(t)));
+}
+
+/** Where a link or form element has what it goes to shown. */
+const targetOf = (el: Element | null): string => {
+  for (
+    let e: Element | null = el;
+    e !== null && "tagName" in e;
+    e = e.parentNode as Element | null
+  )
+    if (e.tagName === "a" || e.tagName === "area" || e.tagName === "form")
+      return attr(e, "target") ?? "";
+  return "";
+};
+
+/** Sends the frame of `doc`'s that `target` names to `url`; false if there's none. */
+export function sendFrame(
+  doc: HtmlDoc,
+  from: string,
+  target: string,
+  url: string,
+  post: string | null,
+): boolean {
+  const go = target === "" ? undefined : doc.frames.get(target);
+  go?.(url, post, from);
+  return go !== undefined;
+}
+
+type FrameProps = {
+  el: Element;
+  parent: Pick<
+    Props,
+    "doc" | "scripts" | "pictures" | "version" | "zoom" | "shell" | "above"
+  > &
+    Pick<Props, "onHover" | "onContextMenu" | "onDragLink" | "canDrop">;
+  /** Where it is in the parent's view, and what of that shows (null: nowhere). */
+  at: { x: number; y: number; w: number; h: number } | null;
+  clip: { x: number; y: number; w: number; h: number };
+  /** The height of the parent's view. */
+  room: number;
+  blurRef: { current: () => void };
+  /** The pointer did something in it: what the parent hears of that isn't the parent's. */
+  onPointer: () => void;
+};
+
+/** An <iframe>'s page: a view of its own over its parent's, scrolling by itself. */
+function Frame({ el, parent, at, clip, room, blurRef, onPointer }: FrameProps) {
+  const { doc: outer, shell } = parent;
+  const [doc, setDoc] = useState<HtmlDoc | null>(null);
+  const [anchor, setAnchor] = useState<string | null>(null);
+  const [scroll, setScroll] = useState(0);
+  const [contentH, setContentH] = useState(0);
+  const dl = useRef<Download | null>(null);
+  const src = attr(el, "src") ?? "";
+  const srcdoc = attr(el, "srcdoc");
+  const name = attr(el, "name") ?? "";
+  const w = at === null ? 0 : Math.round(at.w);
+  const h = at === null ? 0 : Math.round(at.h);
+  // The scroll bar, once the page is found to need one, stays while it's the page and the size.
+  const bar = useRef<{ key: unknown; w: number; h: number; on: boolean }>({
+    key: null,
+    w: 0,
+    h: 0,
+    on: false,
+  });
+  if (bar.current.key !== doc || bar.current.w !== w || bar.current.h !== h)
+    bar.current = { key: doc, w, h, on: false };
+  if (contentH > h && attr(el, "scrolling")?.toLowerCase() !== "no")
+    bar.current.on = true;
+  const barred = bar.current.on && w >= 32 && h > 0;
+  const width = w - (barred ? 16 : 0);
+  const max = Math.max(0, contentH - h);
+  const pos = Math.min(scroll, max);
+  const scrollTo = (y: number) =>
+    setScroll(Math.max(0, Math.min(max, Math.round(y))));
+
+  const above = [{ url: outer.url, origin: outer.origin }, ...parent.above];
+  const show = (d: HtmlDoc | null, hash: string | null = null) => {
+    setContentH(0);
+    setScroll(0);
+    setAnchor(hash);
+    setDoc(d);
+    // Without scripts it's loaded once it's there; with them, when they say.
+    if (d === null || d.source === null) parent.scripts?.frameLoaded(el);
+  };
+  const go = (to: string, post: string | null, from: string): void => {
+    dl.current?.stop();
+    const mine = (dl.current = new Download());
+    const [bare, hash] = to.split(/#(.*)/s);
+    // (A page isn't in itself.)
+    if (
+      !/^https?:/i.test(to) ||
+      above.some((a) => a.url.replace(/#.*$/, "") === bare)
+    )
+      return show(null);
+    if (post === null && hash !== undefined && doc?.url === bare) {
+      setAnchor(hash);
+      return;
+    }
+    const frame: FrameOf = {
+      above: above.map((a) => a.origin),
+      sandbox: sandboxOf(el, outer.sandbox),
+    };
+    loadPage(bare, mine, () => {}, post, frame, from)
+      .then((d) => {
+        if (!mine.stopped) show(d, hash ?? null);
+      })
+      .catch((e: unknown) => {
+        if (mine.stopped) return;
+        note(`frame ${bare}: ${e}`);
+        show(null);
+      });
+  };
+  // What the parent says it shows; and again when that changes.
+  useEffect(() => {
+    if (srcdoc !== null) {
+      dl.current?.stop();
+      const mine = (dl.current = new Download());
+      void makePage(
+        srcdoc,
+        true,
+        "about:srcdoc",
+        outer.base,
+        outer.origin,
+        mine,
+        sandboxOf(el, outer.sandbox),
+        above.map((a) => a.origin),
+      ).then((d) => {
+        if (!mine.stopped) show(d);
+      });
+    } else {
+      const to = src.trim() === "" ? null : resolveRef(outer.base, src);
+      go(to ?? "", null, outer.origin);
+    }
+  }, [src, srcdoc]);
+  useEffect(() => () => dl.current?.stop(), []);
+  useEffect(() => {
+    if (name === "") return;
+    const mine: Go = (url, post, from) => goRef.current(url, post, from);
+    outer.frames.set(name, mine);
+    return () => {
+      if (outer.frames.get(name) === mine) outer.frames.delete(name);
+    };
+  }, [outer, name]);
+  const goRef = useRef(go);
+  goRef.current = go;
+
+  /** To `url`, in the window `target` says. */
+  const follow = (url: string, target: string, post: string | null): void => {
+    const t = target.toLowerCase();
+    const from = doc?.origin ?? "null";
+    if (doc !== null && sendFrame(doc, from, target, url, post)) return;
+    if (t === "_blank") shell.open(url, from);
+    else if (t === "_top" || (t === "_parent" && parent.above.length === 0))
+      shell.navigate(url, false, post, from);
+    else if (t === "_parent") parentGo?.(url, post, from);
+    else if (!sendFrame(outer, from, target, url, post)) go(url, post, from);
+  };
+  const parentGo = outer.goTo;
+  const { scripts, revision } = usePageScripts(
+    doc,
+    {
+      framed: true,
+      parent: parent.scripts,
+      el,
+      from: { url: outer.url, origin: outer.origin },
+    },
+    { w: width, h },
+    {
+      title: () => {},
+      alert: shell.alert,
+      stuck: shell.stuck,
+      history: shell.history,
+      open: (url) => shell.open(url, doc?.origin ?? "null"),
+      status: shell.status,
+      failed: shell.failed,
+      picture: (url) => {
+        if (doc !== null) shell.picture(url, askerOf(doc));
+      },
+      navigate: (url, _replace, post, target) => follow(url, target, post),
+      address: () => {},
+      scrollTo,
+      loaded: () => parent.scripts?.frameLoaded(el),
+    },
+    parent.pictures,
+    parent.version,
+  );
+  if (doc !== null)
+    doc.goTo = (url, post, from) => goRef.current(url, post, from);
+  if (doc === null || at === null || width <= 0 || h <= 0) return null;
+  // What shows of it, and no more of it than that is drawn.
+  const x0 = Math.max(at.x, clip.x);
+  const y0 = Math.max(at.y, clip.y);
+  const x1 = Math.min(at.x + w, clip.x + clip.w);
+  const y1 = Math.min(at.y + h, clip.y + clip.h);
+  if (x1 <= x0 || y1 <= y0) return null;
+  const shownH = Math.min(h, room);
+  const top = Math.max(0, Math.min(Math.round(-at.y), h - shownH));
+  return (
+    <View
+      testID="ie-frame"
+      style={{
+        position: "absolute",
+        left: x0,
+        top: y0,
+        width: x1 - x0,
+        height: y1 - y0,
+      }}
+      onMouseDown={onPointer}
+      onMouseUp={onPointer}
+      onMouseMove={onPointer}
+      onClick={onPointer}
+      onWheel={(e) => {
+        const to = Math.max(0, Math.min(max, pos + (e.deltaY > 0 ? 57 : -57)));
+        if (to === pos) return;
+        e.stopPropagation();
+        setScroll(to);
+      }}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        const act = () => {
+          const by = {
+            ArrowDown: 19,
+            ArrowUp: -19,
+            PageDown: h - 19,
+            PageUp: 19 - h,
+            Home: -max,
+            End: max,
+          }[e.key];
+          if (by !== undefined && max > 0 && !e.altKey && !e.ctrlKey)
+            scrollTo(pos + by);
+          else shell.key(e);
+        };
+        if (scripts?.live && !scripts.over && scripts.keys && !e.altKey)
+          scripts.key(e, null, act);
+        else act();
+      }}
+      onKeyUp={(e) => {
+        e.stopPropagation();
+        if (scripts?.live && scripts.keys)
+          scripts.key(e, formStateOf(doc.document).focus, () => {});
+      }}
+    >
+      <View
+        style={{ position: "absolute", left: at.x - x0, top: at.y - y0 + top }}
+      >
+        <HtmlView
+          doc={doc}
+          anchor={anchor}
+          width={Math.min(width, 4096)}
+          height={shownH}
+          whole={{ height: h, top }}
+          scroll={pos}
+          zoom={parent.zoom}
+          pictures={parent.pictures}
+          version={parent.version}
+          scripts={scripts}
+          revision={revision}
+          shell={shell}
+          above={above}
+          onHeight={(v) => v !== contentH && setContentH(v)}
+          onScrollTo={scrollTo}
+          onNavigate={(url, target) => follow(url, target, null)}
+          onSubmit={(s, target) => follow(s.url, target, s.post)}
+          onHover={parent.onHover}
+          blurRef={blurRef}
+          onContextMenu={parent.onContextMenu}
+          onDragLink={parent.onDragLink}
+          canDrop={parent.canDrop}
+        />
+      </View>
+      {barred ? (
+        <View
+          style={{
+            position: "absolute",
+            left: at.x + width - x0,
+            top: at.y - y0,
+          }}
+        >
+          <ScrollBar
+            vertical
+            length={h}
+            view={h}
+            content={contentH}
+            pos={pos}
+            line={19}
+            onScroll={scrollTo}
+            disabled={max === 0}
+          />
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
 export function HtmlView({
   doc,
   anchor,
   width,
   height,
-  scroll,
+  whole,
+  scroll: pageScroll,
   zoom,
   pictures,
   version,
+  scripts,
+  revision,
+  shell,
+  above,
   onHeight,
   onScrollTo,
   onNavigate,
@@ -295,6 +676,9 @@ export function HtmlView({
   canDrop,
 }: Props) {
   const renderStart = now();
+  /** How high the page's window is, and how far down the page what's drawn starts. */
+  const viewH = whole?.height ?? height;
+  const scroll = pageScroll + (whole?.top ?? 0);
   // Times the event loop was held up (a timer late by more than a quarter second), with the collector's part.
   useEffect(() => {
     if (!PERF) return;
@@ -340,6 +724,7 @@ export function HtmlView({
     zoom: number;
     laid: Laid;
     sizes: string;
+    revision: number;
   } | null>(null);
   const sizesOf = (srcs: string[]) =>
     srcs.map((src) => JSON.stringify(pictures.size(src))).join();
@@ -349,8 +734,9 @@ export function HtmlView({
       l !== null &&
       l.doc === doc &&
       l.width === width &&
-      (l.height === height || !l.laid.byHeight) &&
+      (l.height === viewH || !l.laid.byHeight) &&
       l.zoom === zoom &&
+      l.revision === revision &&
       sizesOf(l.laid.sizedBy) === l.sizes
     )
       return l.laid;
@@ -358,23 +744,60 @@ export function HtmlView({
       doc.document,
       doc.sheets,
       Math.max(0, width),
-      (ref, base) => resolveRef(base ?? doc.base, ref),
+      (ref, base) =>
+        // (A link to a script is one to follow, where they're run.)
+        doc.source !== null &&
+        base === undefined &&
+        /^\s*javascript:/i.test(ref)
+          ? ref.trim()
+          : resolveRef(base ?? doc.base, ref),
       (src) => pictures.size(src),
       zoom,
-      height,
+      viewH,
+      doc.source !== null,
     );
     last.current = {
       doc,
       width,
-      height,
+      height: viewH,
       zoom,
       laid: fresh,
       sizes: sizesOf(fresh.sizedBy),
+      revision,
     };
     return fresh;
-  }, [doc, width, height, zoom, version]);
-  useEffect(() => onHeight(laid.height), [laid.height]);
-  useEffect(() => pictures.want(laid.images), [laid]);
+  }, [doc, width, viewH, zoom, version, revision]);
+  // The page's scripts, while they run: they hear what's done to it, and do what comes of it.
+  const live =
+    scripts !== null && scripts.live && !scripts.over ? scripts : null;
+  useEffect(() => scripts?.laidOut(laid), [scripts, laid]);
+  useEffect(() => scripts?.size(width, viewH), [scripts, width, viewH]);
+  useEffect(() => scripts?.scrolled(pageScroll), [scripts, pageScroll]);
+  // Its frames: with scripts, once they've made the tree.
+  const settled = doc.source === null || (scripts !== null && scripts.live);
+  const frames = useMemo(
+    () => (settled && above.length < FRAMES_DEEP ? iframesIn(doc) : []),
+    [doc, settled, revision],
+  );
+  const frameBlurs = useRef(new Map<number, { current: () => void }>());
+  const blurOf = (k: number) => {
+    let r = frameBlurs.current.get(k);
+    if (r === undefined) frameBlurs.current.set(k, (r = { current: () => {} }));
+    return r;
+  };
+  /** What the pointer did was in a frame, which has heard of it first. */
+  const inFrame = useRef(false);
+  const theirs = (): boolean => {
+    const t = inFrame.current;
+    inFrame.current = false;
+    return t;
+  };
+  const moved = useRef(-Infinity);
+  // (In braces: what it returns isn't an effect's cleanup.)
+  useEffect(() => {
+    onHeight(laid.height);
+  }, [laid.height]);
+  useEffect(() => pictures.want(laid.images, askerOf(doc)), [laid]);
   // The fragment, once for each time it's asked for.
   const anchored = useRef<string | null>(null);
   useEffect(() => {
@@ -392,12 +815,14 @@ export function HtmlView({
   // the page (its own press handler, heard after the window's, says where it goes).
   const blurring = useRef(false);
   blurRef.current = () => {
+    for (const f of frames) blurOf(keyOf(f)).current();
     if (form.focus === null && dropped === null) return;
     blurring.current = true;
     void Promise.resolve().then(() => {
       if (!blurring.current) return;
       blurring.current = false;
       form.focus = null;
+      live?.focusOn(null);
       setDropped(null);
       again();
     });
@@ -433,7 +858,7 @@ export function HtmlView({
         `frame ${round(t2 - renderStart)} ms: render ${round(t0 - renderStart)} ms${laid !== lastLaid.current ? " (laid out again)" : ""}, paint ${round(t1 - t0)} ms, redraw ${round(t2 - t1)} ms`,
       );
     lastLaid.current = laid;
-  }, [surface, laid, scroll, tick, blink, dropped, version]);
+  }, [surface, laid, scroll, tick, blink, dropped, version, revision]);
 
   const linkAt = (x: number, y: number): LinkBox | null => {
     const py = y + scroll;
@@ -484,7 +909,17 @@ export function HtmlView({
       (ref) => resolveRef(doc.base, ref),
       at,
     );
-    if (s !== null) onSubmit(s);
+    const owner = form.ownerOf(el);
+    if (s !== null) onSubmit(s, targetOf(owner));
+  };
+  /** Tells the scripts of the mouse, at `e`. */
+  const mouse = (
+    type: Parameters<PageScripts["mouse"]>[0],
+    e: PointerEvent,
+  ): void => {
+    if (live === null) return;
+    const y = e.localY + scroll;
+    live.mouse(type, elementAt(laid, e.localX, y), e.localX, y, e);
   };
   /** A button pressed (clicked, or Space or Enter on it). */
   const activate = (
@@ -492,6 +927,8 @@ export function HtmlView({
     at: { x: number; y: number } | null = null,
   ) => {
     const t = fieldType(el);
+    // (A click is the scripts': their "click" event does it.)
+    if (live !== null) return;
     if (isSubmit(el)) submit(el, el, at);
     else if (t === "reset" || t === "button-reset") {
       form.reset(el);
@@ -500,6 +937,7 @@ export function HtmlView({
   };
   /** Enter in a text field: its form sent, as by its first submit button. */
   const enter = (el: Element) => {
+    if (live !== null) return live.entered(el);
     const owner = form.ownerOf(el);
     const button =
       form
@@ -513,6 +951,7 @@ export function HtmlView({
     submit(el, button);
   };
   const focus = (el: Element | null, caret = 0) => {
+    if (form.focus !== el) live?.focusOn(el);
     form.focus = el;
     form.caret = caret;
     again();
@@ -553,17 +992,20 @@ export function HtmlView({
   const pick = (r: number) => {
     if (dropped === null) return;
     form.choose(dropped.el, r);
+    live?.chose(dropped.el, r);
     form.focus = dropped.el;
     setDropped(null);
     again();
   };
 
   const onMouseDown = (e: PointerEvent) => {
+    if (theirs()) return;
     blurring.current = false;
     linkPress.current = null;
     dragged.current = false;
-    if (e.button !== 0) return;
     const row = rowAt(e.localX, e.localY);
+    if (row === null) mouse("mousedown", e);
+    if (e.button !== 0) return;
     if (row !== null) return;
     const f = fieldAt(e.localX, e.localY);
     if (dropped !== null) {
@@ -621,7 +1063,7 @@ export function HtmlView({
       return;
     }
     if (t === "checkbox" || t === "radio") {
-      form.click(el);
+      if (live === null) form.click(el);
       return focus(el);
     }
     // A button: held down until the press ends.
@@ -629,8 +1071,10 @@ export function HtmlView({
     focus(el);
   };
   const onMouseUp = (e: PointerEvent) => {
+    if (theirs()) return;
     const press = linkPress.current;
     linkPress.current = null;
+    if (rowAt(e.localX, e.localY) === null) mouse("mouseup", e);
     if (press !== null && press.dragging) {
       dragged.current = true;
       setDragging(null);
@@ -663,6 +1107,15 @@ export function HtmlView({
       );
   };
   const onKeyDown = (e: KeyEvent) => {
+    // With scripts that listen, a key in a field does what it does once they've had it.
+    if (live !== null && live.keys && form.focus !== null && dropped === null) {
+      e.stopPropagation();
+      live.key(e, form.focus, () => keyDown(e));
+      return;
+    }
+    keyDown(e);
+  };
+  const keyDown = (e: KeyEvent) => {
     const k = e.key;
     const take = () => e.stopPropagation();
     if (dropped !== null) {
@@ -702,6 +1155,7 @@ export function HtmlView({
       }
       if (typeIn(form, el, e, faceOf(laid.fields.find((f) => f.el === el)))) {
         take();
+        live?.typed(el, form.value(el));
         again();
       }
       return;
@@ -723,13 +1177,15 @@ export function HtmlView({
               ? n - 1
               : form.chosen(el) + (k === "ArrowDown" ? 1 : -1),
         );
+        live?.chose(el, form.chosen(el));
         again();
       }
       return;
     }
     if (k === " " || (k === "Enter" && t !== "checkbox" && t !== "radio")) {
       take();
-      if (t === "checkbox" || t === "radio") {
+      if (live !== null) live.pressed(el);
+      else if (t === "checkbox" || t === "radio") {
         form.click(el);
         again();
       } else activate(el);
@@ -754,6 +1210,7 @@ export function HtmlView({
       }
       style={{ width, height }}
       onMouseMove={(e) => {
+        if (theirs()) return hover(null);
         const press = linkPress.current;
         if (press !== null && (e.buttons & 1) !== 0) {
           if (
@@ -768,6 +1225,12 @@ export function HtmlView({
             if (ok !== dragging) setDragging(ok);
             return;
           }
+        }
+        // (Not every step of it.)
+        const t = now();
+        if (live !== null && t - moved.current >= 30) {
+          moved.current = t;
+          mouse("mousemove", e);
         }
         const row = rowAt(e.localX, e.localY);
         if (row !== null && row >= 0 && dropped !== null && row !== dropped.hot)
@@ -798,19 +1261,60 @@ export function HtmlView({
         setDropped({ ...dropped, first });
       }}
       onClick={(e) => {
+        if (theirs()) return;
         if (dragged.current) {
           dragged.current = false;
           return;
         }
-        if (
-          e.button !== 0 ||
-          rowAt(e.localX, e.localY) !== null ||
-          fieldAt(e.localX, e.localY) !== null
-        )
-          return;
+        if (e.button !== 0 || rowAt(e.localX, e.localY) !== null) return;
+        // What a click does is for the page's scripts to say.
+        if (live !== null) return mouse("click", e);
+        if (fieldAt(e.localX, e.localY) !== null) return;
         const l = linkAt(e.localX, e.localY);
-        if (l !== null) onNavigate(l.href);
+        if (l !== null)
+          onNavigate(
+            l.href,
+            targetOf(elementAt(laid, e.localX, e.localY + scroll)),
+          );
       }}
-    />
+    >
+      {frames.map((el) => {
+        const it = laid.items.find((i) => i.t === "frame" && i.el === el);
+        const view = { x: 0, y: 0, w: width, h: height };
+        const c = it?.clip;
+        return (
+          <Frame
+            key={keyOf(el)}
+            el={el}
+            parent={{
+              doc,
+              scripts,
+              pictures,
+              version,
+              zoom,
+              shell,
+              above,
+              onHover,
+              onContextMenu,
+              onDragLink,
+              canDrop,
+            }}
+            at={
+              it === undefined
+                ? null
+                : { x: it.x, y: it.y - scroll, w: it.w, h: it.h }
+            }
+            clip={
+              c === undefined ? view : meet(view, { ...c, y: c.y - scroll })
+            }
+            room={height}
+            blurRef={blurOf(keyOf(el))}
+            onPointer={() => {
+              inFrame.current = true;
+            }}
+          />
+        );
+      })}
+    </View>
   );
 }

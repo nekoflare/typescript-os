@@ -14,6 +14,7 @@
     "env.d.ts",
     "intrinsics.ts",
     "page.ts",
+    "page-world.ts",
     "promise.ts",
     "shared.ts",
     "../../src/arch.d.ts",
