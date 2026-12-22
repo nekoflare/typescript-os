@@ -442,7 +442,8 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 
 - [ ] A server that can't send the cross-origin isolation headers can't serve it (a service worker could add them)
 - [ ] A SharedArrayBuffer that comes while the agent waits inside a task (`waitFor`, a call to a peer) isn't there until that task ends: a message that passes one, there, waits that long
-- [ ] Firefox has no `Atomics.waitAsync`: an idle agent polls its bell every 4 ms there
+- [ ] Firefox has no `Atomics.waitAsync`, and Pale Moon's (35.1) freezes the page, so it isn't used there: an idle agent polls its bell every 4 ms in both
+- [ ] Pale Moon: the browser keeps no disk (no private file system), so nothing stays; Dial-Up and pages in Internet Explorer not tried there, and pages have no `<canvas>` (no `OffscreenCanvas`)
 - [ ] The screen is the window's size at boot; resizing the window doesn't resize it
 - [ ] No sound (`/dev/dsp`, the desktop's sounds), or POSIX userland; Doom's WAD and the Segoe fonts are fetched if they're there
 - [ ] The clock is the browser's local time, not UTC with the user's zone

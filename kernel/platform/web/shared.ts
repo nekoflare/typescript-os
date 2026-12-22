@@ -290,6 +290,8 @@ export type Init = {
   screen: Screen | null;
   /** The page's query string, as boot options. */
   options: Record<string, string>;
+  /** Whether workers can be modules here (page.ts): if not, the engine is an older one. */
+  modules: boolean;
   /** The page's directory, which the embedded files (@jsos/) are in. */
   base: string;
   /** When the page started, on performance.timeOrigin's clock: timeNow() counts from it. */

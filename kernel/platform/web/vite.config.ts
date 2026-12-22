@@ -27,10 +27,11 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build, defineConfig } from "vite";
-import type { Plugin } from "vite";
+import type { Plugin, UserConfig } from "vite";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const kernel = path.resolve(here, "../..");
@@ -235,6 +236,80 @@ function workerSizes(): Plugin {
     },
   };
 }
+/** How the kernel's TypeScript is built, for modules and for the one script alike. */
+const kernelCode = {
+  resolve: {
+    alias: [
+      { find: /^@\//, replacement: `${path.join(kernel, "src")}/` },
+      // Oxc's helpers, which the lowered kernel imports: this directory's.
+      {
+        find: /^@oxc-project\/runtime\//,
+        replacement: `${path.join(here, "node_modules/@oxc-project/runtime")}/`,
+      },
+      {
+        find: "jsos:intrinsics",
+        replacement: path.join(here, "intrinsics.ts"),
+      },
+    ],
+  },
+  define: {
+    __JSOS_ARCH__: JSON.stringify("web"),
+    __JSOS_PACKAGES__: JSON.stringify({
+      bundled: [],
+      build: [],
+      ownBytes: 0,
+      totalBytes: 0,
+    }),
+  },
+  oxc: { target: "es2016", jsx: { development: false } },
+} satisfies UserConfig;
+
+/**
+ * Agents' workers as one script, not modules, for browsers whose workers
+ * can't be modules (page.ts asks): all of agents' code, each module of it
+ * run when it's first imported, as it would be.
+ */
+function classicAgent(): Plugin {
+  const id = "virtual:jsos-classic-agent";
+  let building = false;
+  return {
+    name: "jsos-classic-agent",
+    configResolved: (config) => void (building = config.command === "build"),
+    resolveId: (source) => (source === id ? `\0${id}` : undefined),
+    async load(source) {
+      if (source !== `\0${id}`) return;
+      // (The dev server has modules only.)
+      if (!building) return "export default null;";
+      const out = await build({
+        configFile: false,
+        root: here,
+        logLevel: "error",
+        ...kernelCode,
+        plugins: [entries()],
+        build: {
+          write: false,
+          target: "es2016",
+          copyPublicDir: false,
+          rolldownOptions: {
+            input: path.join(here, "agent.ts"),
+            output: { format: "iife", codeSplitting: false },
+          },
+        },
+      });
+      const chunks = [out]
+        .flat()
+        .flatMap((o) => ("output" in o ? o.output : []))
+        .filter((c) => c.type === "chunk");
+      if (chunks.length !== 1) throw new Error("agent.ts: not one script");
+      const code = chunks[0].code;
+      const hash = createHash("sha256").update(code).digest("base64url");
+      const file = `assets/agent-classic-${hash.slice(0, 8)}.js`;
+      this.emitFile({ type: "asset", fileName: file, source: code });
+      return `export default ${JSON.stringify(file)};`;
+    },
+  };
+}
+
 /** Tells the page (index.html's #sizes) how long the build's files are, and which a boot takes, for it to show how far along that is. */
 function sizes(): Plugin {
   return {
@@ -280,31 +355,8 @@ export default defineConfig({
   root: here,
   // Wherever it's put on a server.
   base: "./",
-  plugins: [embedded(), entries(), pageWorld(), sizes()],
-  resolve: {
-    alias: [
-      { find: /^@\//, replacement: `${path.join(kernel, "src")}/` },
-      // Oxc's helpers, which the lowered kernel imports: this directory's.
-      {
-        find: /^@oxc-project\/runtime\//,
-        replacement: `${path.join(here, "node_modules/@oxc-project/runtime")}/`,
-      },
-      {
-        find: "jsos:intrinsics",
-        replacement: path.join(here, "intrinsics.ts"),
-      },
-    ],
-  },
-  define: {
-    __JSOS_ARCH__: JSON.stringify("web"),
-    __JSOS_PACKAGES__: JSON.stringify({
-      bundled: [],
-      build: [],
-      ownBytes: 0,
-      totalBytes: 0,
-    }),
-  },
-  oxc: { target: "es2016", jsx: { development: false } },
+  plugins: [embedded(), entries(), pageWorld(), classicAgent(), sizes()],
+  ...kernelCode,
   optimizeDeps: {
     entries: [path.join(kernel, "src/**/*.{ts,tsx}")],
     // Packages' production builds, as the kernel has them.

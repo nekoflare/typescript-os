@@ -43,6 +43,24 @@ const browserTimeout = globalThis.setTimeout.bind(globalThis);
 const browserClearTimeout = globalThis.clearTimeout.bind(globalThis);
 const BrowserChannel = globalThis.MessageChannel;
 
+// Older engines (Pale Moon's) have globals with a getter and nothing to set
+// them by, which the kernel's couldn't replace: they're plain ones.
+for (let o: object = globalThis; o !== Object.prototype;) {
+  for (const [k, d] of Object.entries(Object.getOwnPropertyDescriptors(o)))
+    if (d.get !== undefined && d.set === undefined && k !== "__proto__")
+      try {
+        Object.defineProperty(globalThis, k, {
+          value: (globalThis as unknown as Record<string, unknown>)[k],
+          writable: true,
+          enumerable: d.enumerable,
+          configurable: true,
+        });
+      } catch {
+        // (It's there to stay, or can't be read here.)
+      }
+  o = Object.getPrototypeOf(o) as object;
+}
+
 /**
  * Where a page's scripts run (src/shell/apps/ie/dom/world.ts): a sandbox the
  * page makes (page.ts), out of everything's reach, and the line to it.
@@ -116,6 +134,8 @@ function drain(init: Init): void {
 function turns(init: Init, loop: () => void): void {
   const agents = new Agents(init.shared, true);
   const bell = agents.at(init.agent, BELL);
+  // (Not an older engine's: Pale Moon's, 35.1, freezes the page sooner or
+  // later when it's used.)
   const waitAsync = (
     Atomics as unknown as {
       waitAsync?: (
@@ -156,12 +176,12 @@ function turns(init: Init, loop: () => void): void {
       return;
     }
     if (ms !== Infinity) timer = browserTimeout(turn, ms);
-    if (waitAsync) {
+    if (waitAsync && init.modules) {
       const w = waitAsync(agents.ctl, bell, rung);
       if (w.async) (w.value as Promise<string>).then(turn);
       else browserTimeout(turn, 0);
     } else {
-      // No Atomics.waitAsync (Firefox): it looks at the bell now and then.
+      // No Atomics.waitAsync (Firefox) to go by: it looks at the bell now and then.
       const poll = (): void => {
         if (!waiting) return;
         if (agents.bell(init.agent) !== rung) turn();
@@ -187,7 +207,8 @@ function start(init: Init): void {
 }
 
 function run(init: Init): void {
-  // The browser's own promises (import()'s), not ours.
+  // The browser's own promises (import()'s), not ours; but in the one script
+  // (vite.config.ts classicAgent) import() gives ours, which want draining.
   import("@/globals")
     .then((globals) => {
       const load = entries[init.entry];
@@ -206,6 +227,7 @@ function run(init: Init): void {
         agentKill(init.agent);
       },
     );
+  drain(init);
 }
 
 addEventListener("message", (e: MessageEvent<Init | Give>) => {

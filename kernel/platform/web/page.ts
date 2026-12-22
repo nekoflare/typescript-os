@@ -4,6 +4,7 @@
 // keyboard and the mouse, as the input drivers' news ("input", which
 // src/hw/input/inputdev.ts takes) in its mailbox. It never blocks, so it
 // is the one that can be given things by postMessage.
+import classicAgent from "virtual:jsos-classic-agent";
 import { serialize } from "@/clone";
 import type { InputEvent } from "@/hw/input/inputdev";
 import {
@@ -74,6 +75,29 @@ type Sizes = { files: Record<string, [number, string?]>; boot: string[] };
 const sizes = JSON.parse(el("sizes").textContent || "null") as Sizes | null;
 /** What a boot takes, as far as is known: the build's list, and what else came before the desktop. */
 const wanted = new Set(sizes?.boot);
+/** Whether workers can be modules: older engines (Pale Moon's, Firefox's before 114) take no notice of that they're to be. */
+const modules = ((): boolean => {
+  let asked = false;
+  const nothing = URL.createObjectURL(new Blob([""]));
+  try {
+    new Worker(nothing, {
+      get type() {
+        asked = true;
+        return "module" as const;
+      },
+    }).terminate();
+  } catch {
+    // (It asked, or it didn't.)
+  }
+  URL.revokeObjectURL(nothing);
+  return asked;
+})();
+/** What agents' workers are then, if there is one: one script of everything. */
+const classic = modules ? null : classicAgent;
+if (classic !== null) {
+  for (const f of wanted) if (/^assets\/(?!index-)/.test(f)) wanted.delete(f);
+  wanted.add(classic);
+}
 /** URLs already counted: every agent's worker imports the same modules. */
 const seen = new Set<string>();
 let bytes = 0;
@@ -181,10 +205,14 @@ const workers = new Map<number, Worker>();
 const gives = new Map<number, [number, SharedArrayBuffer][]>();
 
 function spawn(agent: number, parent: number, entry: string): void {
-  const w = new Worker(new URL("./agent.ts", import.meta.url), {
-    type: "module",
-    name: `agent ${agent}`,
-  });
+  const name = `agent ${agent}`;
+  const w =
+    classic === null
+      ? new Worker(new URL("./agent.ts", import.meta.url), {
+          type: "module",
+          name,
+        })
+      : new Worker(new URL(classic, location.href), { name });
   w.onmessage = (e: MessageEvent<ToPage>) => fromAgent(e.data);
   w.onerror = (e) => print(agent, `Uncaught ${e.message}`);
   workers.set(agent, w);
@@ -196,6 +224,7 @@ function spawn(agent: number, parent: number, entry: string): void {
     screen: agent === 0 ? screen : null,
     options,
     base: new URL(".", location.href).href,
+    modules,
     origin,
   };
   w.postMessage(init);
