@@ -1,7 +1,7 @@
 // A program's memory: 4 KiB pages, wherever the host has them in one
 // buffer. Where the pages of the lower 4 GiB are is kept in flat maps, one
 // for each kind of access; whatever they don't have, the host is asked for.
-import { ADDRESS, CODE, ERROR, EXIT, Exit, FRESH } from "./state.js";
+import { ADDRESS, CODE, ERA, ERROR, EXIT, Exit, FRESH } from "./state.js";
 
 export const PAGE = 4096;
 /**
@@ -248,9 +248,11 @@ export function createMemory(
 
   /** The page at that number may be somewhere else now. */
   function forget(page: number): void {
+    S[ERA]++;
     if (page < LOW_PAGES) RM[page] = WM[page] = XM[page] = -1;
   }
   function forgetAll(): void {
+    S[ERA]++;
     for (const p of known) RM[p] = WM[p] = XM[p] = -1;
     known = [];
   }

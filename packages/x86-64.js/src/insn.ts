@@ -204,17 +204,26 @@ export type Insn = {
   // in memory.
   /** What the interpreter does for it. */
   run: (i: Insn) => void;
+  /** Its number, if it's one of the most frequent functions; or else 0. */
+  quick: number;
   /** Bytes it is. */
   len: number;
   /** How often it has run, interpreted. */
   ran: number;
   /** The next one, if that's on the same page and known. */
   then: Insn | null;
-  /** Where on its page it jumped last, and what's there; null: nowhere there yet. */
+  /**
+   * Where it jumped last, and what's there: null if that isn't known. If it's
+   * on another page: that, and when it was there (state.ts's ERA).
+   */
   to: number;
   target: Insn | null;
+  home: { live: boolean } | null;
+  era: number;
   /** How often control came to it by a jump. */
   heat: number;
+  /** It was put off compiling it, for once. */
+  late: boolean;
   /** What's compiled that begins with it. */
   region: object | null;
   /** How often what begins with it was compiled, and so how well it's worth it. */

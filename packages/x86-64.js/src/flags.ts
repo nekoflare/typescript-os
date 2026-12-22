@@ -49,6 +49,8 @@ export function pack(
       return (
         f | (bl & CF) | (((al ^ rl) >>> shift) & AF) | ((~a & r) < 0 ? OF : 0)
       );
+    case Kind.Shift:
+      return f | bl;
     case Kind.Dec:
       return (
         f | (bl & CF) | (((al ^ rl) >>> shift) & AF) | ((a & ~r) < 0 ? OF : 0)

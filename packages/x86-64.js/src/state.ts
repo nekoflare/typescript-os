@@ -43,8 +43,8 @@ export const STEP = 55;
 export const UPPERS = 56;
 /** The maps were told of a page since this was last 0. */
 export const FRESH = 57;
-/** How often control comes to code before it's compiled. */
-export const HOT = 58;
+/** How often pages may have gone elsewhere: what's kept of where one is holds for that only. */
+export const ERA = 58;
 /**
  * The vector registers, four words each: xmm0-xmm15 (the lower halves of
  * ymm0-ymm15), two more for operands on their way, and from UPPER_HALF on
@@ -68,6 +68,8 @@ export const enum Kind {
   /** CF, which stays, is in the second operand. */
   Inc,
   Dec,
+  /** CF and OF are in the second operand. */
+  Shift,
 }
 export const KIND_SIZE = 4;
 

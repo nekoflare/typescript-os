@@ -28,6 +28,7 @@ import {
   CODE,
   DIRECTION,
   ERROR,
+  ERA,
   EXIT,
   Exit,
   FLAG_A,
@@ -36,7 +37,6 @@ import {
   FLAG_R,
   FS_BASE,
   FUEL,
-  HOT,
   GS_BASE,
   IDLE_FLAGS,
   KIND_SIZE,
@@ -102,6 +102,8 @@ export function createInterpreter(
   sse: ReturnType<typeof createSse>,
   x87: X87,
   identity: Identity,
+  /** How often it comes to an address before that's to be compiled. */
+  threshold: number,
 ) {
   const { read8, read16, read32, read64, read128, upper } = M;
   const { write8, write16, write32, write64, write128, writable, U8 } = M;
@@ -114,6 +116,8 @@ export function createInterpreter(
   /** Where the next instruction is: control flow changes it. */
   let next = 0;
   let nextHi = 0;
+  /** An exception was after the instruction it's of, as a trap is. */
+  let past = false;
 
   // ---------------------------------------------------- operands
 
@@ -1301,29 +1305,20 @@ export function createInterpreter(
     release(8);
     setEflags(f);
   };
-  run[Op.Call] = (i) => {
-    push(next, nextHi);
-    jump(i.imm);
-  };
   run[Op.CallInd] = (i) => {
     const to = get(i, i.s, 8);
     const toHi = H;
+    const from = (next - i.len) | 0;
     push(next, nextHi);
     next = to;
     nextHi = toHi;
-    went(i, (to - S[PC]) | 0);
+    went(i, (to - from) | 0);
   };
-  run[Op.Ret] = (i) => {
-    const to = pop();
-    release(8 + i.imm);
-    next = to;
-    nextHi = H;
-  };
-  run[Op.Jmp] = (i) => jump(i.imm);
   run[Op.JmpInd] = (i) => {
+    const from = (next - i.len) | 0;
     next = get(i, i.s, 8);
     nextHi = H;
-    went(i, (next - S[PC]) | 0);
+    went(i, (next - from) | 0);
   };
   run[Op.Jcc] = (i) => {
     if (condition(i.aux)) jump(i.imm);
@@ -1430,6 +1425,7 @@ export function createInterpreter(
     if (i.aux === 3) {
       S[PC] = next;
       S[PC + 1] = nextHi;
+      past = true;
     }
     exception(i.aux);
   };
@@ -2256,6 +2252,66 @@ export function createInterpreter(
   const testRR1 = (i: Insn): void => {
     logic(Kind.Logic, (S[2 * i.d] & S[2 * i.s]) << 24, 0);
   };
+  /** d shifted by a constant, not 0. */
+  function shifted(kind: number, r: number, rh: number, c: number, o: number) {
+    S[FLAG_KIND] = kind;
+    S[FLAG_B] = (c & 1) | (o !== 0 ? OF : 0);
+    S[FLAG_R] = r;
+    S[FLAG_R + 1] = rh;
+  }
+  const shiftRI4 = (i: Insn): void => {
+    const n = i.imm;
+    const a = S[2 * i.d];
+    let r: number;
+    if (i.aux === Shift.Shr) {
+      r = (a >>> n) | 0;
+      shifted(Kind.Shift | K4, r, 0, a >>> (n - 1), a >>> 31);
+    } else if (i.aux === Shift.Sar) {
+      r = a >> n;
+      shifted(Kind.Shift | K4, r, 0, a >> (n - 1), 0);
+    } else {
+      r = a << n;
+      const c = (a >>> (32 - n)) & 1;
+      shifted(Kind.Shift | K4, r, 0, c, (r >>> 31) ^ c);
+    }
+    S[2 * i.d] = r;
+    S[2 * i.d + 1] = 0;
+  };
+  /** (By less than 32.) */
+  const shiftRI8 = (i: Insn): void => {
+    const n = i.imm;
+    const a = S[2 * i.d];
+    const ah = S[2 * i.d + 1];
+    let r: number;
+    let rh: number;
+    if (i.aux === Shift.Shr) {
+      r = (a >>> n) | (ah << (32 - n));
+      rh = (ah >>> n) | 0;
+      shifted(Kind.Shift | K8, r, rh, a >>> (n - 1), ah >>> 31);
+    } else if (i.aux === Shift.Sar) {
+      r = (a >>> n) | (ah << (32 - n));
+      rh = ah >> n;
+      shifted(Kind.Shift | K8, r, rh, a >>> (n - 1), 0);
+    } else {
+      r = a << n;
+      rh = (ah << n) | (a >>> (32 - n));
+      const c = (ah >>> (32 - n)) & 1;
+      shifted(Kind.Shift | K8, r, rh, c, (rh >>> 31) ^ c);
+    }
+    S[2 * i.d] = r;
+    S[2 * i.d + 1] = rh;
+  };
+  const callTo = (i: Insn): void => {
+    push(next, nextHi);
+    jump(i.imm);
+  };
+  const ret = (i: Insn): void => {
+    const to = pop();
+    release(8 + i.imm);
+    next = to;
+    nextHi = H;
+  };
+  const jmp = (i: Insn): void => jump(i.imm);
   const pushR = (i: Insn): void => push(S[2 * i.s], S[2 * i.s + 1]);
   const popR = (i: Insn): void => {
     const v = pop();
@@ -2272,6 +2328,9 @@ export function createInterpreter(
     const r = S[FLAG_R];
     return (kind >> KIND_SIZE === 3 ? r | S[FLAG_R + 1] : r) === 0;
   }
+  const jcc = (i: Insn): void => {
+    if (condition(i.aux)) jump(i.imm);
+  };
   const jccE = (i: Insn): void => {
     if (zero()) jump(i.imm);
   };
@@ -2279,11 +2338,26 @@ export function createInterpreter(
     if (!zero()) jump(i.imm);
   };
 
+  run[Op.Call] = callTo;
+  run[Op.Ret] = ret;
+  run[Op.Jmp] = jmp;
+
   function common(i: Insn): ((i: Insn) => void) | null {
     const { size, d, s, aux } = i;
     const [rd, rs] = [d < 16, s < 16];
+    if (i.op === Op.Call) return callTo;
+    if (i.op === Op.Ret) return ret;
+    if (i.op === Op.Jmp) return jmp;
     if (i.op === Op.Jcc)
-      return aux === Cc.E ? jccE : aux === Cc.NE ? jccNE : null;
+      return aux === Cc.E ? jccE : aux === Cc.NE ? jccNE : jcc;
+    if (i.op === Op.Shift)
+      return rd && s === IMM && aux >= Shift.Shl && size >= 4 && i.imm > 0
+        ? size === 4
+          ? shiftRI4
+          : i.imm < 32
+            ? shiftRI8
+            : null
+        : null;
     if (size === 1)
       switch (i.op) {
         case Op.Test:
@@ -2348,13 +2422,71 @@ export function createInterpreter(
   }
 
   /**
+   * Those that `walk` calls by name, by their number there (from 1 on): that's
+   * most of what runs, and a call of a function that's known costs V8 a part of
+   * one of whichever it is.
+   */
+  const QUICK = [
+    movRR8,
+    movRN8,
+    movNR8,
+    movRR4,
+    movRN4,
+    movNR4,
+    movRM8,
+    movMR8,
+    movRM4,
+    movMR4,
+    movRI,
+    lea8,
+    lea4,
+    pushR,
+    popR,
+    sumRI8,
+    sumRR8,
+    sumRI4,
+    sumRR4,
+    sumRM8,
+    cmpRR8,
+    cmpRI8,
+    cmpRM8,
+    cmpRR4,
+    cmpRI4,
+    cmpMI4,
+    cmpMI1,
+    cmpRI1,
+    testRR8,
+    testRR4,
+    testRR1,
+    bitsRR4,
+    bitsRI4,
+    bitsRR8,
+    bitsRI8,
+    movzxM1,
+    movzxR1,
+    jccE,
+    jccNE,
+    jcc,
+    shiftRI4,
+    shiftRI8,
+    callTo,
+    ret,
+    jmp,
+  ];
+
+  /**
    * What does an instruction. What VEX adds to one that's there without it
    * is another source, whose rest the destination gets, and that what's above
    * 16 bytes becomes 0.
    */
   function handler(i: Insn): (i: Insn) => void {
     const plain = run[i.op];
-    if (i.vex === 0) return common(i) ?? plain;
+    if (i.vex === 0) {
+      const f = common(i);
+      if (f === null) return plain;
+      i.quick = QUICK.indexOf(f) + 1;
+      return f;
+    }
     if (i.vex === 2 && i.d < 16 && i.op !== Op.VZero && i.op !== Op.XMask) {
       const bit = 1 << i.d;
       return () => {
@@ -2677,45 +2809,213 @@ export function createInterpreter(
     let i = first;
     let lo = from;
     let jumps = 0;
-    for (;;) {
-      const then = (lo + i.len) | 0;
-      next = then;
-      nextHi = then >>> 0 < lo >>> 0 ? hi + 1 : hi;
-      i.ran++;
-      i.run(i);
-      if (next === then && page.live && (then ^ lo) >>> 12 === 0) {
-        // (Before it's known: it may go on to a page that can't be read.)
-        S[PC] = lo = then;
-        if (i.then !== null) i = i.then;
+    nextHi = hi;
+    try {
+      for (;;) {
+        const then = (lo + i.len) | 0;
+        next = then;
+        if (then >>> 0 < lo >>> 0) nextHi = hi + 1;
+        i.ran++;
+        switch (i.quick) {
+          case 1:
+            movRR8(i);
+            break;
+          case 2:
+            movRN8(i);
+            break;
+          case 3:
+            movNR8(i);
+            break;
+          case 4:
+            movRR4(i);
+            break;
+          case 5:
+            movRN4(i);
+            break;
+          case 6:
+            movNR4(i);
+            break;
+          case 7:
+            movRM8(i);
+            break;
+          case 8:
+            movMR8(i);
+            break;
+          case 9:
+            movRM4(i);
+            break;
+          case 10:
+            movMR4(i);
+            break;
+          case 11:
+            movRI(i);
+            break;
+          case 12:
+            lea8(i);
+            break;
+          case 13:
+            lea4(i);
+            break;
+          case 14:
+            pushR(i);
+            break;
+          case 15:
+            popR(i);
+            break;
+          case 16:
+            sumRI8(i);
+            break;
+          case 17:
+            sumRR8(i);
+            break;
+          case 18:
+            sumRI4(i);
+            break;
+          case 19:
+            sumRR4(i);
+            break;
+          case 20:
+            sumRM8(i);
+            break;
+          case 21:
+            cmpRR8(i);
+            break;
+          case 22:
+            cmpRI8(i);
+            break;
+          case 23:
+            cmpRM8(i);
+            break;
+          case 24:
+            cmpRR4(i);
+            break;
+          case 25:
+            cmpRI4(i);
+            break;
+          case 26:
+            cmpMI4(i);
+            break;
+          case 27:
+            cmpMI1(i);
+            break;
+          case 28:
+            cmpRI1(i);
+            break;
+          case 29:
+            testRR8(i);
+            break;
+          case 30:
+            testRR4(i);
+            break;
+          case 31:
+            testRR1(i);
+            break;
+          case 32:
+            bitsRR4(i);
+            break;
+          case 33:
+            bitsRI4(i);
+            break;
+          case 34:
+            bitsRR8(i);
+            break;
+          case 35:
+            bitsRI8(i);
+            break;
+          case 36:
+            movzxM1(i);
+            break;
+          case 37:
+            movzxR1(i);
+            break;
+          case 38:
+            jccE(i);
+            break;
+          case 39:
+            jccNE(i);
+            break;
+          case 40:
+            jcc(i);
+            break;
+          case 41:
+            shiftRI4(i);
+            break;
+          case 42:
+            shiftRI8(i);
+            break;
+          case 43:
+            callTo(i);
+            break;
+          case 44:
+            ret(i);
+            break;
+          case 45:
+            jmp(i);
+            break;
+          default:
+            i.run(i);
+        }
+        if (next === then && page.live && (then ^ lo) >>> 12 === 0) {
+          // (Before it's known: it may go on to a page that can't be read.)
+          lo = then;
+          if (i.then !== null) i = i.then;
+          else {
+            const n: Insn = page.insns[then & 4095] ?? page.fetch(then, hi);
+            // (One on two pages is another each time.)
+            if (n.second < 0) i.then = n;
+            i = n;
+          }
+          continue;
+        }
+        const was = lo;
+        lo = next;
+        if (!page.live || nextHi !== hi || ++jumps > 500) break;
+        let t: Insn | null;
+        if ((next ^ was) >>> 12 !== 0) {
+          const home = i.home as CodePage | null;
+          if (
+            home !== null &&
+            home.live &&
+            i.to === next &&
+            i.era === S[ERA] &&
+            hi === 0
+          ) {
+            page = home;
+            t = i.target;
+          } else {
+            page = pageOf(next, hi);
+            t = page.insns[next & 4095] ?? null;
+            if (t !== null && hi === 0) {
+              i.to = next;
+              i.target = t;
+              i.home = page;
+              i.era = S[ERA];
+            }
+          }
+        } else if (i.to === next) t = i.target;
         else {
-          const n: Insn = page.insns[then & 4095] ?? page.fetch(then, hi);
-          // (One on two pages is another each time.)
-          if (n.second < 0) i.then = n;
-          i = n;
+          t = page.insns[next & 4095] ?? null;
+          if (t !== null) {
+            i.to = next;
+            i.target = t;
+          }
         }
-        continue;
+        // (One that isn't known yet, or is on two pages, is left to who called.)
+        if (t === null || t.region !== null || t.heat >= threshold) break;
+        t.heat++;
+        i = t;
       }
-      S[PC] = next;
-      S[PC + 1] = nextHi;
-      if (!page.live || nextHi !== hi || ++jumps > 500) break;
-      let t: Insn | null;
-      if ((next ^ lo) >>> 12 !== 0) {
-        page = pageOf(next, hi);
-        t = page.insns[next & 4095] ?? null;
-      } else if (i.to === next) t = i.target;
+    } catch (e) {
+      // (Not at each instruction, as that would be a store more.)
+      if (past) past = false;
       else {
-        t = page.insns[next & 4095] ?? null;
-        if (t !== null) {
-          i.to = next;
-          i.target = t;
-        }
+        S[PC] = lo;
+        S[PC + 1] = hi;
       }
-      // (One that isn't known yet, or is on two pages, is left to who called.)
-      if (t === null || t.region !== null || t.heat >= S[HOT]) break;
-      t.heat++;
-      i = t;
-      lo = next;
+      throw e;
     }
+    S[PC] = next;
+    S[PC + 1] = nextHi;
     S[FUEL] -= 8 * jumps;
   }
   /** Does one instruction of compiled code's, which doesn't jump: false if it failed. */

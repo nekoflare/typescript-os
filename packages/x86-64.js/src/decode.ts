@@ -167,12 +167,16 @@ export function decode(bytes: Uint8Array, at: number): Insn {
   rex = 0;
   const i: Insn = {
     run: unset,
+    quick: 0,
     len: 0,
     ran: 0,
     then: null,
     to: -1,
     target: null,
+    home: null,
+    era: 0,
     heat: 0,
+    late: false,
     region: null,
     level: 0,
     op: Op.Invalid,

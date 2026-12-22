@@ -2,6 +2,7 @@
 // decoded (interpret.ts), then, what runs often, compiled to JavaScript
 // (translate.ts).
 import { LONGEST, decode } from "./decode.js";
+import { Op } from "./insn.js";
 import type { Insn } from "./insn.js";
 import { createInterpreter } from "./interpret.js";
 import type { CodePage } from "./interpret.js";
@@ -16,7 +17,6 @@ import {
   Exit,
   FS_BASE,
   FUEL,
-  HOT,
   GS_BASE,
   MXCSR,
   PC,
@@ -98,14 +98,23 @@ export function createX86(options: Options) {
   );
   const sse = createSse(S);
   const x87 = createX87(M);
-  const I = createInterpreter(S, M, sse, x87, {
-    vendor: options.vendor ?? "GenuineIntel",
-    name: options.name ?? "x86-64.js",
-    cycles:
-      options.cycles ??
-      (() =>
-        Math.floor((globalThis as unknown as Clock).performance.now() * 1000)),
-  });
+  const I = createInterpreter(
+    S,
+    M,
+    sse,
+    x87,
+    {
+      vendor: options.vendor ?? "GenuineIntel",
+      name: options.name ?? "x86-64.js",
+      cycles:
+        options.cycles ??
+        (() =>
+          Math.floor(
+            (globalThis as unknown as Clock).performance.now() * 1000,
+          )),
+    },
+    threshold,
+  );
 
   // ---------------------------------------------------- code
 
@@ -163,6 +172,16 @@ export function createX86(options: Options) {
     const there = page.split.get(off);
     if (there === undefined) page.split.set(off, i);
     return there ?? i;
+  }
+  /** Whether it's vectors' code, as far as it goes straight on: that's slow until it's compiled. */
+  function vectors(first: Insn): boolean {
+    let all = 0;
+    let some = 0;
+    for (let i: Insn | null = first; i !== null && all < 32; i = i.then) {
+      all++;
+      if (i.op >= Op.XMov && i.op <= Op.VZero) some++;
+    }
+    return 4 * some > all;
   }
   /** What's known of a frame's code isn't so any more. */
   function drop(frame: number): void {
@@ -237,22 +256,30 @@ export function createX86(options: Options) {
           // (It was let go because it's worth compiling better: at once.)
           if (region.left <= 0) {
             place.level = region.level + 1;
-            place.heat = S[HOT];
+            place.heat = threshold;
           }
           continue;
         }
         S[STEP] = 0;
-        if (region === null && hi === 0 && ++place.heat > S[HOT]) {
+        if (region === null && hi === 0 && ++place.heat > threshold) {
+          if (compiled > MANY && !place.late && !vectors(i)) {
+            place.late = true;
+            place.heat = Math.floor(
+              (1 - Math.min(4, compiled / MANY)) * threshold,
+            );
+            continue;
+          }
           place.heat = 0;
           const made = translator.compile(lo, place.level);
           if (made !== null) {
             place.region = made;
             for (const pc of made.cuts) {
               const then = fetchAt(pc, 0);
-              if (then !== null && then.region === null) then.heat = S[HOT];
+              if (then === null || then.region !== null) continue;
+              then.heat = threshold;
+              then.late = true;
             }
-            if (++compiled > MANY)
-              S[HOT] = Math.min(4, compiled / MANY) * threshold;
+            compiled++;
             continue;
           }
         }
@@ -274,7 +301,6 @@ export function createX86(options: Options) {
   function reset(): void {
     S.fill(0);
     S[MXCSR] = 0x1f80;
-    S[HOT] = Math.min(threshold, 0x7fffffff);
     compiled = 0;
     x87.reset();
   }
