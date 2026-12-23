@@ -153,7 +153,7 @@ export type Answer =
 
 /** From the agent that has the disks (block/serve.ts): a disk that's there, or that's gone. */
 export const DISK = 24;
-/** A disk's sectors, asked of that agent: [id, disk, "read", sector, count], [id, disk, "write", sector, bytes] or [id, disk, "flush"]. */
+/** A disk's sectors, asked of that agent, by the disk's number: [id, disk, "read", sector, count], [id, disk, "write", sector, bytes] or [id, disk, "flush"]. */
 export const BLOCK = 25;
 /** Its answer: [id, "ok", bytes | null] or [id, "error", message]. */
 export const BLOCK_DONE = 26;
@@ -174,6 +174,8 @@ export const MEMORY = 33;
 
 export type DiskInfo = {
   name: string;
+  /** Its own, which no other disk ever has, as one may have its name once it's gone. */
+  number: number;
   sectorSize: number;
   sectors: number;
   readOnly: boolean;
@@ -209,8 +211,8 @@ export type Device = {
   mounted: string | null;
 };
 export type BlockRequest =
-  | [number, string, "read", number, number]
-  | [number, string, "write", number, Uint8Array]
-  | [number, string, "flush" | "rescan"];
+  | [number, number, "read", number, number]
+  | [number, number, "write", number, Uint8Array]
+  | [number, number, "flush" | "rescan"];
 export type BlockAnswer =
   [number, "ok", Uint8Array | null] | [number, "error", string];

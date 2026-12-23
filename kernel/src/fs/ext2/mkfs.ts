@@ -72,13 +72,15 @@ export async function formatExt2(
   let groups = Math.ceil(blocks / PER_GROUP);
   // (An inode table is whole blocks.)
   const inBlock = BLOCK / INODE;
-  const inodesPerGroup = Math.min(
-    8 * BLOCK,
-    Math.ceil(
-      Math.max(16, (blocks * BLOCK) / BYTES_PER_INODE / groups) / inBlock,
-    ) * inBlock,
-  );
-  const table = inodesPerGroup / inBlock;
+  const share = (): number =>
+    Math.min(
+      8 * BLOCK,
+      Math.ceil(
+        Math.max(16, (blocks * BLOCK) / BYTES_PER_INODE / groups) / inBlock,
+      ) * inBlock,
+    );
+  let inodesPerGroup = share();
+  let table = inodesPerGroup / inBlock;
   /** Blocks of a group that are its own: the copies, the bitmaps, the inodes. */
   const own = (g: number): number =>
     (hasSuper(g) ? 1 + Math.ceil((groups * GROUP_BYTES) / BLOCK) : 0) +
@@ -89,6 +91,8 @@ export async function formatExt2(
   if (groups > 1 && last < own(groups - 1) + 50) {
     groups--;
     blocks = groups * PER_GROUP;
+    inodesPerGroup = share();
+    table = inodesPerGroup / inBlock;
   }
   if (blocks < own(0) + 2) throw new Error(`${disk.name}: it's too small`);
 
@@ -96,6 +100,9 @@ export async function formatExt2(
     const per = BLOCK / disk.sectorSize;
     return disk.write(block * per, (data.length / BLOCK) * per, data);
   };
+  // Until all of it is there it's no filesystem, nor what it was: the first superblock is written last.
+  await write(0, new Uint8Array(BLOCK));
+  await disk.flush();
   const s = Math.floor(at / 1000);
   const descriptors = new Uint8Array(
     Math.ceil((groups * GROUP_BYTES) / BLOCK) * BLOCK,
@@ -200,13 +207,13 @@ export async function formatExt2(
   b.set(uuid.subarray(0, 16), S.uuid);
   for (let i = 0; i < Math.min(16, label.length); i++)
     b[S.label + i] = label.charCodeAt(i);
-  // The first superblock last: until then it's no ext2.
   for (let g = groups - 1; g >= 0; g--) {
     if (!hasSuper(g)) continue;
     const head = new Uint8Array(BLOCK + descriptors.length);
     put16(b, MORE.group, g);
     head.set(b, g === 0 ? SUPER_AT : 0);
     head.set(descriptors, BLOCK);
+    if (g === 0) await disk.flush();
     await write(g * PER_GROUP, head);
   }
   await disk.flush();

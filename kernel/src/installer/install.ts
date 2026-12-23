@@ -8,6 +8,7 @@ import { machineInfo } from "jsos:intrinsics";
 import { allDisks, findDisk, formatSize } from "@/block/disk";
 import type { Disk, PartitionInfo } from "@/block/disk";
 import { Files, FsError } from "@/fs/client";
+import { newSerial } from "@/fs/fat/layout";
 import { ROOT } from "@/fs/vnode";
 import { openSession } from "@/posix/service";
 import type { Session } from "@/posix/service";
@@ -213,9 +214,7 @@ const partitionSpec = (p: PartitionInfo): string =>
 
 /** A FAT volume ID, at random: as mkfs.fat takes it (8 hex digits) and as FATID= names it. */
 function newFatId(): { hex: string; spec: string } {
-  const id = new Uint32Array(1);
-  crypto.getRandomValues(id);
-  const hex = id[0].toString(16).toUpperCase().padStart(8, "0");
+  const hex = newSerial().toString(16).toUpperCase().padStart(8, "0");
   return { hex, spec: `FATID=${hex.slice(0, 4)}-${hex.slice(4)}` };
 }
 

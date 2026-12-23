@@ -1,10 +1,12 @@
 // FAT's on-disk formats, after Microsoft's FAT specification (1.03) and
 // what Linux's vfat does where the two differ: the boot sector (BPB),
 // directory entries (8.3 and VFAT long names), names and times.
-import { wallClock } from "jsos:intrinsics";
 import { civil } from "@/shell/clock";
 
 export type FatKind = 12 | 16 | 32;
+
+/** The most clusters a mounted volume may have (the FAT is kept in memory: 64 MiB). */
+export const MAX_CLUSTERS = 16 << 20;
 
 /** What the boot sector says, worked out: where everything is, in bytes from the volume's start. */
 export type Geometry = {
@@ -437,8 +439,7 @@ export function fromFat(date: number, time: number, tenth = 0): number {
   );
 }
 
-/** A volume serial number for a new file system, from the clock as DOS made them. */
+/** A volume's ID, for a new filesystem: at random, as it names it (FATID=). */
 export function newSerial(): number {
-  const t = wallClock();
-  return (Math.floor(t / 1000) * 0x9e3779b1 + (t % 1000) * 0x10001) >>> 0;
+  return crypto.getRandomValues(new Uint32Array(1))[0];
 }

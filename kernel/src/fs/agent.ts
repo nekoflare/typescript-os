@@ -51,6 +51,7 @@ import { IMAGE_FILES, PICTURES } from "@/pictures";
 import { layoutFiles } from "@/layout-files";
 import { AtPortal } from "./vfs";
 import { Wait } from "./vnode";
+import type { Mount } from "./vnode";
 import { connect } from "./smb/net";
 import { useNetwork } from "./smb/smbfs";
 import type { Streamed } from "./streamed";
@@ -61,6 +62,8 @@ useNetwork(connect);
 const MIB = 1 << 20;
 /** What's kept elsewhere is written there so long after it changed (ms): soon on the web, where a page is closed without a word. */
 const SYNC_AFTER = __JSOS_ARCH__ === "web" ? 1000 : 5000;
+/** And what may be written where it's mapped, of which nothing is heard, so often. */
+const SYNC_MAPPED = 30000;
 /** Changes of what's watched are told of together (ms). */
 const WATCH_DELAY = 60;
 
@@ -98,23 +101,28 @@ function memory(userland: boolean): Uint8Array | Supply {
   if (block === undefined) throw new Error("no memory for files");
   return block.bytes;
 }
-/** How long the disk the root is on may take to be there (ms), and those /etc/fstab names. */
-const ROOT_WAIT = 10000;
-/** The disk that `root` (as root= says it) names, once it's there; or now, if it's not to be waited for. */
-async function rootDisk(
-  root: string,
+/** How long a disk may take to be there as the system starts (ms): the root's, and those /etc/fstab names. */
+const DISK_WAIT = 10000;
+/** And all of them together (who starts this waits for 20 s: main.ts). */
+const START_WAIT = 17000;
+/** What it's looked for again after, besides whenever there's news (its first sectors may not have been read) (ms). */
+const LOOK_AGAIN = 1000;
+/** The disk that `name` (as root= says it) names, once it's there; or now, if it's not to be waited for. */
+async function startDisk(
+  name: string,
   wait = true,
 ): Promise<Awaited<ReturnType<typeof findDisk>>> {
-  const end = performance.now() + (wait ? ROOT_WAIT : 0);
+  const now = performance.now();
+  const end = wait ? Math.min(now + DISK_WAIT, startedAt + START_WAIT) : now;
   for (;;) {
     let wake: () => void = () => {};
     const news = new Promise<void>((resolve) => (wake = resolve));
     const stop = whenDisks(wake);
     try {
-      const found = await findDisk(root);
+      const found = await findDisk(name);
       const left = end - performance.now();
       if (found !== null || left <= 0) return found;
-      const late = setTimeout(wake, left);
+      const late = setTimeout(wake, Math.min(left, LOOK_AGAIN));
       await news;
       clearTimeout(late);
     } finally {
@@ -122,8 +130,10 @@ async function rootDisk(
     }
   }
 }
+let startedAt = 0;
 /** Starts, with the root on what `root` says. */
 async function boot(root: string | null): Promise<void> {
+  startedAt = performance.now();
   const random = (b: Uint8Array): void => {
     for (let i = 0; i < b.length; i += 65536)
       crypto.getRandomValues(
@@ -138,12 +148,13 @@ async function boot(root: string | null): Promise<void> {
     device: diskDevice,
     devices: listDevices,
     random,
+    print,
     // (On the web: what the page's server has of them, if anything.)
     streamed: await (
       globalThis as { streamedUserland?: Promise<Streamed | null> }
     ).streamedUserland,
   };
-  const found = root === null ? null : await rootDisk(root);
+  const found = root === null ? null : await startDisk(root);
   const device = found === null ? null : diskDevice(found.name);
   if (root !== null && device === null)
     print(`filesystem: the root, ${root}, isn't there: files are in memory`);
@@ -169,7 +180,7 @@ async function boot(root: string | null): Promise<void> {
   whenDisks(disksChanged);
   disksChanged();
   // What else is mounted as the system starts (the boot partition, on /boot).
-  await mountTable(server, rootDisk, print, machineInfo().bootPartition);
+  await mountTable(server, startDisk, print, machineInfo().bootPartition);
   attach({ agent: 0, who: null });
   const early = waiting!;
   waiting = null;
@@ -305,16 +316,41 @@ function tryCall(from: number, c: Client, name: string, args: unknown[]): void {
     );
 }
 
-let syncing = false;
-/** Writes what's kept elsewhere there, after a while. */
+/** The syncs to come, or under way: which of them can come sooner (0: none). */
+const syncs = new Map<Mount, ReturnType<typeof setTimeout> | 0>();
+/** What was said last of one that didn't work. */
+const troubles = new WeakMap<Mount, string>();
+/** Writes what's kept elsewhere there, after a while: a filesystem at a time, as one's disk may not answer. */
 function syncSoon(): void {
-  if (syncing || !server.mounts.mounts.some((m) => m.fs.unsynced && !m.ended))
-    return;
-  syncing = true;
-  setTimeout(() => {
-    syncing = false;
-    call(clients.get(0)!, "sync", [], () => {});
-  }, SYNC_AFTER);
+  for (const m of server.mounts.mounts) {
+    const { pending, mappedFiles, over } = m.fs;
+    if (m.ended || over || (!pending && mappedFiles.size === 0)) continue;
+    const planned = syncs.get(m);
+    if (planned === 0 || (planned !== undefined && !pending)) continue;
+    clearTimeout(planned);
+    const start = (): void => {
+      syncs.set(m, 0);
+      void m.fs
+        .sync(true)
+        .then(
+          () => void troubles.delete(m),
+          (e: unknown) => {
+            const why = e instanceof Error ? e.message : String(e);
+            if (troubles.get(m) !== why)
+              print(`filesystem: ${m.source} can't be written: ${why}`);
+            troubles.set(m, why);
+          },
+        )
+        .finally(() => {
+          syncs.delete(m);
+          if (server.mounts.mounts.includes(m)) syncSoon();
+        });
+    };
+    if (pending) {
+      setTimeout(start, SYNC_AFTER);
+      syncs.set(m, 0);
+    } else syncs.set(m, setTimeout(start, SYNC_MAPPED));
+  }
 }
 
 /** What came before it had started (null: it has). */

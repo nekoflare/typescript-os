@@ -5,12 +5,13 @@ import { waitFor } from "@/hw/wait";
 import { filesAgent, serveBlocks } from "@/fs/client";
 import { BLOCK_DONE, DISK } from "@/fs/protocol";
 import type { BlockAnswer, BlockRequest, DiskInfo } from "@/fs/protocol";
-import { findDisk, onDisk } from "./disk";
+import { allDisks, onDisk } from "./disk";
 import type { Disk } from "./disk";
 import { rescan } from "./partition";
 
 const info = (d: Disk, gone = false): DiskInfo => ({
   name: d.name,
+  number: d.number,
   sectorSize: d.sectorSize,
   sectors: d.sectors,
   readOnly: d.readOnly,
@@ -40,11 +41,11 @@ function serve(r: BlockRequest): void {
 }
 
 async function answer(r: BlockRequest): Promise<void> {
-  const [id, name, op] = r;
+  const [id, disk, op] = r;
   let a: BlockAnswer;
   try {
-    const d = findDisk(name);
-    if (d === null) throw new Error(`${name}: no such disk`);
+    const d = allDisks().find((x) => x.number === disk);
+    if (d === undefined) throw new Error("the disk is gone");
     if (r[2] === "read") {
       const into = new Uint8Array(r[4] * d.sectorSize);
       await d.read(r[3], r[4], into);

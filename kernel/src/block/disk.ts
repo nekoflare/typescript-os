@@ -103,8 +103,11 @@ export type PartitionInfo = {
 };
 
 const DEFAULT_MAX_BYTES = 128 * 1024;
+let lastNumber = 0;
 
 export class Disk {
+  /** Its own, for good: another disk may get its name once it's gone. */
+  readonly number = ++lastNumber;
   readonly sectorSize: number;
   readonly sectors: number;
   readonly readOnly: boolean;
@@ -284,8 +287,11 @@ export class Disk {
   ): Promise<void> {
     while (this.inFlight >= this.depth)
       await new Promise<void>((resolve) => this.waiting.push(resolve));
-    if (this.gone)
+    if (this.gone) {
+      // (Whoever waits next is to hear of it, too.)
+      this.waiting.shift()?.();
       throw new BlockError(this.name, "gone", lba, "the disk is gone");
+    }
     if (this.inFlight++ === 0) this.busySince = timeNow();
     try {
       await request();

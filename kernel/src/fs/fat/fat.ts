@@ -17,9 +17,9 @@
 //
 // FAT has no inode numbers: a file is its directory entry. A directory's vnode keeps its
 // entries' vnodes by the slot of their 8.3 entry, as long as it's there; move() moves one.
-import { registerDriver } from "@/fs/driver";
+import { loaded, registerDriver } from "@/fs/driver";
 import type { BlockDevice, Options } from "@/fs/driver";
-import { BlockCache, BlockFile } from "@/fs/block";
+import { BlockCache, BlockFile, NotedDevice } from "@/fs/block";
 import type { Extent } from "@/fs/block";
 import { FsError, fail } from "@/fs/errors";
 import { PAGE } from "@/fs/frames";
@@ -41,6 +41,7 @@ import {
   ATTR_READONLY,
   DELETED,
   ENTRY,
+  MAX_CLUSTERS,
   checkName,
   exact83,
   fold,
@@ -63,8 +64,6 @@ type Run = { cluster: number; count: number };
 const MAX_SIZE = 0xffffffff;
 /** A directory may have 65536 entries (2 MiB) at most. */
 const MAX_DIR = 65536 * ENTRY;
-/** The most clusters a mounted volume may have (the FAT in memory: 64 MiB). */
-const MAX_CLUSTERS = 16 << 20;
 /** Bytes of zeros written in one go. */
 const ZEROS_STEP = 1 << 20;
 /** Bytes read in one request at mount (the FAT). */
@@ -123,10 +122,6 @@ type Loaded = {
   fsInfo: Uint8Array | null;
   root: Uint8Array;
 };
-
-/** Volumes being read, by their devices (which disks.ts keeps one of for each disk). */
-type Loading = { ready: Promise<void>; done?: Loaded; failed?: unknown };
-const loading = new WeakMap<BlockDevice, Loading>();
 
 async function load(dev: BlockDevice): Promise<Loaded> {
   const bs = dev.blockSize;
@@ -203,24 +198,12 @@ function mount(
   frames: Frames,
 ): FatFs {
   if (dev === null) fail("ENODEV");
-  const l = loading.get(dev);
-  if (l === undefined) {
-    const state: Loading = { ready: Promise.resolve() };
-    state.ready = load(dev).then(
-      (d) => void (state.done = d),
-      (e: unknown) => void (state.failed = e),
-    );
-    loading.set(dev, state);
-    throw new Wait(state.ready);
-  }
-  if (l.done === undefined && l.failed === undefined) throw new Wait(l.ready);
-  loading.delete(dev);
-  if (l.failed !== undefined) throw l.failed;
+  const l = loaded(dev, load);
   const mask = (name: string, or: number): number => {
     const v = options[name] ?? options.umask;
     return v === undefined ? or : parseInt(v, 8) & 0o777;
   };
-  return new FatFs(dev, l.done!, frames, {
+  return new FatFs(new NotedDevice(dev), l, frames, {
     uid: Number(options.uid ?? 0),
     gid: Number(options.gid ?? 0),
     fmask: mask("fmask", 0o022),
@@ -249,24 +232,26 @@ export class FatFs extends FileSystem {
   /** Free clusters, and where to look for the next. */
   free = 0;
   private nextFree = 2;
-  /** It wasn't unmounted cleanly last time: it stays marked so, for a check to find. */
-  private readonly wasDirty: boolean;
-  /** It's marked as in use (written to since it was mounted). */
-  private marked = false;
+  /** (It stays marked so, for a check to find.) */
+  override readonly unclean: boolean;
+  /** Set once it's marked as in use (as it's written to): when the disk says so. */
+  private marked: Promise<void> | null = null;
   /** Something was written into the cache since the last sync. */
   private wrote = false;
   /** Vnodes whose entries are to be written. */
   readonly dirtyEntries = new Set<FatDir | FatFile>();
   /** Files with bytes on the disk that are to be zeros. */
   readonly unzeroed = new Set<FatFile>();
+  /** Chains that are free once nothing's being written to them any more. */
+  private readonly freeing = new Set<Promise<void>>();
 
   constructor(
-    override readonly device: BlockDevice,
+    override readonly device: NotedDevice,
     l: Loaded,
     frames: Frames,
     o: { uid: number; gid: number; fmask: number; dmask: number },
   ) {
-    super("vfat", frames, device.readOnly ?? false);
+    super("vfat", frames, device.readOnly);
     this.bs = device.blockSize;
     this.cache = new BlockCache(device);
     this.g = l.g;
@@ -286,7 +271,7 @@ export class FatFs extends FileSystem {
           ? this.get(1) & 0x08000000
           : 1;
     const state = g.stateByte >= 0 ? this.boot[g.stateByte] & 1 : 0;
-    this.wasDirty = !clean || state !== 0;
+    this.unclean = !clean || state !== 0;
     if (this.fsInfo !== null) {
       const hint = u32(this.fsInfo, 492);
       if (hint >= 2 && hint < g.clusters + 2) this.nextFree = hint;
@@ -317,6 +302,7 @@ export class FatFs extends FileSystem {
       this.dirtyEntries.size > 0 ||
       this.dirtyFat.size > 0 ||
       this.unzeroed.size > 0 ||
+      this.freeing.size > 0 ||
       this.fsInfoStale ||
       this.cache.dirty
     );
@@ -458,9 +444,16 @@ export class FatFs extends FileSystem {
       c = next;
     }
   }
+  /** There are so many free clusters, or ENOSPC. */
+  needFree(count: number): void {
+    if (count <= this.free) return;
+    // (There may be more once what's being freed is.)
+    if (this.freeing.size > 0) throw new Wait(Promise.all(this.freeing));
+    fail("ENOSPC");
+  }
   /** Allocates `count` clusters as a chain after cluster `after` (0: a new chain), looking on from there so files stay in one piece. ENOSPC takes nothing. */
   allocate(count: number, after: number): Run[] {
-    if (count > this.free) fail("ENOSPC");
+    this.needFree(count);
     const runs: Run[] = [];
     const total = this.g.clusters;
     let c = after !== 0 && after + 1 < total + 2 ? after + 1 : this.nextFree;
@@ -495,6 +488,16 @@ export class FatFs extends FileSystem {
     }
     this.fsInfoStale = true;
   }
+  /** Frees a chain once `written` settles: what's still being written to it could be over what it's given to next. */
+  freeAfter(written: Promise<unknown> | null, first: number): void {
+    if (written === null) return this.freeChain(first);
+    const free = (): void => {
+      this.freeChain(first);
+      this.freeing.delete(p);
+    };
+    const p: Promise<void> = written.then(free, free);
+    this.freeing.add(p);
+  }
   /** Ends the chain at `last` (which stays), freeing what came after. */
   cut(last: number): void {
     const next = this.get(last);
@@ -507,7 +510,7 @@ export class FatFs extends FileSystem {
   /** The volume's "in use" marks (FAT[1]'s clean bit, the boot sector's state byte), set or cleared; one found set stays set. */
   private mark(inUse: boolean): void {
     const g = this.g;
-    if (!inUse && this.wasDirty) return;
+    if (!inUse && this.unclean) return;
     if (g.kind !== 12) {
       const bit = g.kind === 16 ? 0x8000 : 0x08000000;
       const v = this.get(1);
@@ -519,7 +522,19 @@ export class FatFs extends FileSystem {
         : this.boot[g.stateByte] & ~1;
       this.writeBlocks(0, this.boot);
     }
-    this.marked = inUse;
+  }
+  /** The disk says it's in use before anything else on it changes: then whoever finds it so, the power having gone, knows. (FAT[1]'s mark comes with the rest of the FAT.) */
+  override begin(): Promise<void> {
+    if (this.marked !== null) return this.marked;
+    this.mark(true);
+    this.marked =
+      this.g.stateByte < 0
+        ? Promise.resolve()
+        : this.cache.writeNow(0, this.boot.slice()).catch((e: unknown) => {
+            this.marked = null;
+            throw e;
+          });
+    return this.marked;
   }
   /** Puts what's only in memory (entries, the FAT, FSInfo) into the cache. */
   private gather(): void {
@@ -546,6 +561,8 @@ export class FatFs extends FileSystem {
   }
   protected override async flush(): Promise<void> {
     if (this.unwritable) return;
+    while (this.freeing.size > 0) await Promise.all(this.freeing);
+    if (this.unzeroed.size > 0) await this.begin();
     for (const f of [...this.unzeroed]) await f.writeBack();
     if (
       this.wrote ||
@@ -553,7 +570,7 @@ export class FatFs extends FileSystem {
       this.dirtyFat.size > 0 ||
       this.fsInfoStale
     ) {
-      if (!this.marked) this.mark(true);
+      await this.begin();
       await settle(() => this.gather());
       this.wrote = false;
     }
@@ -561,7 +578,8 @@ export class FatFs extends FileSystem {
   }
   override async finish(): Promise<void> {
     // (sync() wrote the rest: the marks go last.)
-    if (this.unwritable || !this.marked) return;
+    if (this.unwritable || this.marked === null) return;
+    this.marked = null;
     this.mark(false);
     await settle(() => this.gather());
     this.wrote = false;
@@ -666,6 +684,7 @@ export class FatDir extends Directory implements Home {
   raw(): Uint8Array {
     if (this.bytes === null) {
       const pieces = this.pieces();
+      this.fat.cache.room(pieces.reduce((s, [, n]) => s + n, 0) / this.fat.bs);
       all(
         pieces.map(
           ([pos, n]) =>
@@ -902,7 +921,10 @@ export class FatDir extends Directory implements Home {
     try {
       at = this.put(n, newEntry(attr, cluster, t), -1);
     } catch (e) {
-      if (cluster !== 0) v.freeChain(cluster);
+      if (cluster !== 0) {
+        v.forget(v.clusterPos(cluster), v.g.clusterSize);
+        v.freeChain(cluster);
+      }
       throw e;
     }
     const node = dir
@@ -984,8 +1006,13 @@ export class FatDir extends Directory implements Home {
   }
   protected override destroy(): void {
     // (What was written into them is nobody's: they may be a file's next.)
-    for (const [pos, n] of this.pieces()) this.fat.forget(pos, n);
-    if (this.cluster !== 0) this.fat.freeChain(this.cluster);
+    const { fat } = this;
+    let written: Promise<void> | null = null;
+    for (const [pos, n] of this.pieces()) {
+      fat.forget(pos, n);
+      written ??= fat.cache.beingWritten(pos / fat.bs, n / fat.bs);
+    }
+    if (this.cluster !== 0) fat.freeAfter(written, this.cluster);
     this.cluster = 0;
     this.runs = [];
   }
@@ -1126,14 +1153,16 @@ export class FatFile extends BlockFile implements Home {
   protected override get known(): number {
     return this.valid;
   }
+  /** (There are no holes: what it grows by has its clusters.) */
+  override extend(length: number): void {
+    this.truncate(length);
+  }
   protected allocate(_first: number, _count: number, size: number): void {
     if (size > MAX_SIZE) fail("EFBIG");
     // (resize() takes the clusters.)
-    if (
-      Math.ceil(size / this.fat.g.clusterSize) - this.clusterCount() >
-      this.fat.free
-    )
-      fail("ENOSPC");
+    this.fat.needFree(
+      Math.ceil(size / this.fat.g.clusterSize) - this.clusterCount(),
+    );
   }
   protected resize(length: number): void {
     if (length > MAX_SIZE) fail("EFBIG");
@@ -1196,7 +1225,11 @@ export class FatFile extends BlockFile implements Home {
     this.cluster = 0;
     this.runs = [];
     this.starts = [];
-    if (cluster !== 0) this.afterWrites(() => this.fat.freeChain(cluster));
+    if (cluster !== 0)
+      this.fat.freeAfter(
+        this.underway === null ? null : this.written(),
+        cluster,
+      );
   }
 }
 

@@ -6,12 +6,12 @@
 // through its device while it (or what it's a part of, or a part of it) is mounted or is
 // written as another device, and isn't mounted while it's written; what was read of it
 // is read again once somebody else has written it.
-import { BlockFile } from "./block";
+import { BlockFile, NotedDevice } from "./block";
 import type { Extent } from "./block";
 import { diskNumber } from "./devices";
-import { registerDriver } from "./driver";
+import { registerDriver, unloaded } from "./driver";
 import type { BlockDevice } from "./driver";
-import { fail } from "./errors";
+import { FsError, fail } from "./errors";
 import type { Frames } from "./frames";
 import type { DiskInfo } from "./protocol";
 import { Tmpfs } from "./tmpfs";
@@ -28,32 +28,22 @@ export class DiskFile extends BlockFile {
   stale = false;
   /** There's no such disk any more. */
   private gone = false;
-  /** Written since the disk was last told to keep it. */
-  unkept = false;
-  /** It couldn't: only who syncs has it told again. */
-  refused = false;
 
   constructor(
     private readonly devfs: DevFs,
     readonly disk: DiskInfo,
-    private readonly under: BlockDevice,
+    under: BlockDevice,
     rdev: number,
+    override readonly device = new NotedDevice({
+      blockSize: under.blockSize,
+      blocks: under.blocks,
+      readOnly: under.readOnly ?? false,
+      read: (block, count) => under.read(block, count),
+      write: (block, data) => devfs.write(disk, () => under.write(block, data)),
+      flush: () => under.flush(),
+    }),
   ) {
-    super(
-      devfs,
-      {
-        blockSize: under.blockSize,
-        blocks: under.blocks,
-        readOnly: under.readOnly ?? false,
-        read: (block, count) => under.read(block, count),
-        write: (block, data) =>
-          devfs.write(disk, () => under.write(block, data)),
-        flush: () => under.flush(),
-      },
-      S_IFBLK | 0o600,
-      0,
-      0,
-    );
+    super(devfs, device, S_IFBLK | 0o600, 0, 0);
     this.rdev = rdev;
   }
   override get size(): number {
@@ -73,7 +63,7 @@ export class DiskFile extends BlockFile {
   /** It's about to be used: it's there, and what's here of it is what's there. */
   private look(): void {
     if (this.gone) fail("ENXIO");
-    if (!this.stale || this.mapped > 0 || this.busy) return;
+    if (!this.stale || this.mapped > 0 || this.busy !== null) return;
     this.stale = false;
     this.refetch();
   }
@@ -100,6 +90,8 @@ export class DiskFile extends BlockFile {
   private settled(): void {
     if (!this.writing) return;
     if (this.holds > 0) fail("EBUSY");
+    // (It's tried again by the next sync.)
+    if (this.failing) fail("EIO");
     throw new Wait(this.writeBack());
   }
   /** It's about to be opened for writing, which nothing may be in the way of. */
@@ -111,7 +103,8 @@ export class DiskFile extends BlockFile {
       const on = m.source.startsWith(PLACE)
         ? this.devfs.find(m.source.slice(PLACE.length))
         : undefined;
-      if (on !== undefined && this.overlaps(on.disk)) fail("EBUSY");
+      if (on !== undefined && !m.fs.over && this.overlaps(on.disk))
+        fail("EBUSY");
     }
     this.writing = true;
   }
@@ -129,20 +122,21 @@ export class DiskFile extends BlockFile {
   protected override async after(): Promise<void> {
     if (this.holds > 0 || !this.writing) return;
     // (What was written meanwhile is to be there, too.)
-    if (this.fs.changedFiles.has(this))
-      return this.afterWrites(() => void this.writeBack().catch(() => {}));
+    if (this.altered) return void this.writeBack().catch(() => {});
     this.writing = false;
     this.devfs.onWritten(this.disk);
   }
   /** The disk went. */
   remove(): void {
     this.gone = true;
+    if (this.altered) this.fs.failure ??= new FsError("EIO", this.disk.name);
     this.destroy();
   }
 }
 
 export class DevFs extends Tmpfs {
   private readonly disks = new Map<string, DiskFile>();
+  private open: (name: string) => BlockDevice | null = () => null;
   /** Whose writing it is that a device is asked for. */
   private writer: DiskInfo | null = null;
   /** Called when what's written of a disk is there, and nobody writes it any more. */
@@ -164,12 +158,14 @@ export class DevFs extends Tmpfs {
     disks: readonly DiskInfo[],
     open: (name: string) => BlockDevice | null,
   ): void {
+    this.open = open;
     let changed = false;
     const now = new Map(disks.map((d) => [d.name, d]));
     for (const [name, node] of [...this.disks]) {
       const d = now.get(name);
       if (
         d !== undefined &&
+        d.number === node.disk.number &&
         d.sectors === node.disk.sectors &&
         d.sectorSize === node.disk.sectorSize &&
         d.readOnly === node.disk.readOnly &&
@@ -196,10 +192,10 @@ export class DevFs extends Tmpfs {
   }
   /** (Its own devices' writing.) */
   write(by: DiskInfo, write: () => Promise<void>): Promise<void> {
-    const node = this.disks.get(by.name);
-    if (node !== undefined) {
-      node.unkept = true;
-      node.refused = false;
+    for (const d of this.disks.values()) {
+      if (d.disk.name !== by.name && !d.overlaps(by)) continue;
+      const device = this.open(d.disk.name);
+      if (device !== null) unloaded(device);
     }
     this.writer = by;
     try {
@@ -218,24 +214,13 @@ export class DevFs extends Tmpfs {
         d.stale = true;
   }
   protected override async flush(): Promise<void> {
-    let failure: unknown = null;
-    for (const d of this.disks.values()) {
-      if (!d.unkept) continue;
-      d.unkept = false;
-      try {
-        await d.device.flush();
-      } catch (e) {
-        d.unkept = d.refused = true;
-        failure ??= e;
-      }
-    }
-    if (failure !== null) throw failure;
+    let failed: unknown = null;
+    for (const d of [...this.disks.values()])
+      await d.device.flush().catch((e: unknown) => void (failed ??= e));
+    if (failed !== null) throw failed;
   }
   override get unsynced(): boolean {
-    return (
-      super.unsynced ||
-      [...this.disks.values()].some((d) => d.unkept && !d.refused)
-    );
+    return super.unsynced || [...this.disks.values()].some((d) => d.device.due);
   }
 }
 

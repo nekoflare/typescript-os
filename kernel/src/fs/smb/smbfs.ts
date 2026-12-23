@@ -597,6 +597,11 @@ export class SmbFile extends BlockFile implements Remote {
     super.truncate(length);
   }
 
+  /** (Where its bytes are is the server's to say.) */
+  override extend(length: number): void {
+    this.truncate(length);
+  }
+
   // ---- the FID
 
   /** It was made with this FID open. */

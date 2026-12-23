@@ -21,7 +21,6 @@ import { describeBars, describePci, pciDevices } from "@/hw/pci/pci";
 import { lsusb } from "@/usb/core";
 import { allDisks, findDisk, formatSize } from "@/block/disk";
 import type { Disk } from "@/block/disk";
-import { tellDisk } from "@/block/serve";
 import { formatFat } from "@/fs/fat/mkfs";
 import type { FatKind } from "@/fs/fat/layout";
 import { cacheStats } from "@/block/cache";
@@ -1256,11 +1255,29 @@ const COMMANDS: Record<string, Command> = {
           "red",
         );
       try {
-        const got = await formatFat(disk, { kind, label });
+        // (By way of /dev, so that whoever else has it there sees what it is now.)
+        const dev = `/dev/${disk.name}`;
+        const files = sessionFiles();
+        const got = await formatFat(
+          {
+            size: disk.size,
+            sectorSize: disk.sectorSize,
+            partition: disk.partition,
+            write: async (lba, _count, data) => {
+              for (let done = 0; done < data.length;)
+                done += await files.write(
+                  dev,
+                  lba * disk.sectorSize + done,
+                  data.subarray(done),
+                );
+            },
+            flush: () => files.fsync(dev),
+          },
+          { kind, label },
+        );
         c.out(
           `${disk.name}: FAT${got}, ${formatSize(disk.size)}${label ? `, label ${label.toUpperCase()}` : ""}`,
         );
-        tellDisk(disk);
       } catch (e) {
         c.out(`mkfs: ${e instanceof Error ? e.message : String(e)}`, "red");
       }

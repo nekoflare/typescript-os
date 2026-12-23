@@ -17,6 +17,8 @@ import type { Credentials, FileSystem, New, Vnode } from "./vnode";
 const NAME_MAX = 255;
 const PATH_MAX = 4096;
 const LINKS_MAX = 40;
+/** How long writing what's left to a filesystem may take as the power's about to go (ms). */
+const END_PATIENCE = 20000;
 
 // ------------------------------------------------------------ mounts
 
@@ -64,42 +66,77 @@ export class MountTable {
   unmount(root: Directory): void {
     const m = root.fs.mount;
     if (m === null || root !== m.fs.root) return fail("EINVAL");
+    const { problem } = m;
+    m.problem = null;
     if (
       m.covered === null ||
       m.fs.held > 0 ||
+      (m.fs.mapped.size > 0 && !m.fs.over) ||
       root.mountedHere !== null ||
       this.mounts.some((o) => o.covered?.fs === m.fs)
-    )
+    ) {
+      // (It goes on being used: it's finished anew when it's unmounted.)
+      m.finished = false;
       fail("EBUSY");
+    }
     // (What's written to it meanwhile is, too: nobody has anything of it open.)
-    if (m.problem === null && (!m.finished || m.fs.unsynced))
+    if (
+      problem === null &&
+      !m.fs.over &&
+      (!m.finished || m.fs.pending || m.fs.device?.unflushed)
+    )
       throw new Wait(this.finish(m).catch((e) => void (m.problem = e)));
     m.covered.mountedHere = null;
     this.mounts.splice(this.mounts.indexOf(m), 1);
+    // (What can't be written any more is lost, but it's gone all the same.)
+    m.fs.abandon();
     m.fs.mount = null;
     m.fs.unmounted();
-    // (What can't be written any more is lost, but it's gone all the same.)
-    if (m.problem !== null) throw m.problem;
+    const lost = problem ?? m.fs.failure;
+    if (lost !== null) throw lost;
   }
   /** Writes everything there is to write of a filesystem, which is as if it weren't mounted then. */
   private async finish(m: Mount): Promise<void> {
     do await m.fs.sync();
-    while (m.fs.unsynced);
-    await m.fs.finish?.();
-    m.finished = !m.fs.unsynced;
+    while (m.fs.pending);
+    if (!m.fs.over) await m.fs.finish?.();
+    m.finished = !m.fs.pending;
   }
   /** The power's about to go: so it is with all of them, and none can be written any more. Those that couldn't be written, and why. */
   async finishAll(): Promise<{ mount: Mount; error: unknown }[]> {
     const failed: { mount: Mount; error: unknown }[] = [];
-    for (const m of [...this.mounts].reverse()) {
+    const end = async (m: Mount): Promise<void> => {
       try {
         await m.fs.sync();
+      } finally {
         m.ended = true;
-        await this.finish(m);
+      }
+      await this.finish(m);
+    };
+    /** (A disk that doesn't answer is waited for so long, and no other's filesystem for it.) */
+    const inTime = async (m: Mount): Promise<void> => {
+      let late: ReturnType<typeof setTimeout> | null = null;
+      try {
+        await Promise.race([
+          end(m),
+          new Promise<never>((_, reject) => {
+            // (The POSIX kernel's tests, which run without the rest, have no timers.)
+            if (typeof setTimeout !== "function") return;
+            late = setTimeout(
+              () => reject(new Error("its disk doesn't answer")),
+              END_PATIENCE,
+            );
+          }),
+        ]);
       } catch (error) {
         failed.push({ mount: m, error });
+      } finally {
+        if (late !== null) clearTimeout(late);
       }
-    }
+    };
+    const [root, ...others] = [...this.mounts];
+    await Promise.all(others.map(inTime));
+    await inTime(root);
     return failed;
   }
   /** Where something's mounted. */

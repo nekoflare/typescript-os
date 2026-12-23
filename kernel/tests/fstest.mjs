@@ -5,10 +5,11 @@
 // volume is unmounted, fsck.fat -n or e2fsck -fn checks the image, and it's mounted
 // again to see that everything lasted. And trees that mke2fs put on an ext2 are read.
 // And the disk a browser keeps (platform/web/disk.ts), ended at every point of a flush.
+// First come cases of their own (CASES): disks that fail, are slow, or are pulled out.
 //
 //   node tests/fstest.mjs [SEED] [OPS] [WHICH]     (from kernel/; needs dosfstools, mtools and e2fsprogs)
 //
-// WHICH is a part of an image's name. FSTEST_KIB is how much memory there is for files.
+// WHICH is a part of an image's name, or of a case's. FSTEST_KIB is how much memory there is for files.
 //
 // The kernel's modules are bundled by esbuild with jsos:intrinsics and
 // hw/wait replaced by what Node has, and hw/link and hw/device (drivers'
@@ -33,6 +34,31 @@ const shims = {
     b.onResolve({ filter: /\/hw\/wait$/ }, () => ({
       path: "wait",
       namespace: "shim",
+    }));
+    b.onResolve({ filter: /^@\/(globals|clone)$|\/fs\/client$/ }, (a) => ({
+      path: a.path.slice(a.path.lastIndexOf("/") + 1),
+      namespace: "shim",
+    }));
+    // (Agent 0 and the filesystem's, which are one here: what one tells the other comes a little later.)
+    b.onLoad({ filter: /^globals$/, namespace: "shim" }, () => ({
+      contents: `
+        export const heard = {};
+        export const postPeer = (_to, kind, data) => {
+          const copy = structuredClone(data);
+          setTimeout(() => heard[kind]?.(copy), 0);
+          return true;
+        };
+        export const setDeviceSettler = () => {};`,
+      loader: "js",
+    }));
+    b.onLoad({ filter: /^client$/, namespace: "shim" }, () => ({
+      contents: `
+        import { heard } from "@/globals";
+        import { BLOCK } from "./src/fs/protocol";
+        export const filesAgent = () => 1;
+        export const serveBlocks = (f) => void (heard[BLOCK] = f);`,
+      loader: "ts",
+      resolveDir: process.cwd(),
     }));
     b.onResolve({ filter: /\/hw\/(link|device)$/ }, (a) => ({
       path: a.path.slice(a.path.lastIndexOf("/") + 1),
@@ -60,20 +86,28 @@ const shims = {
       loader: "js",
     }));
     b.onLoad({ filter: /^wait$/, namespace: "shim" }, () => ({
-      contents: `export const sleep = (ms) => new Promise((r) => setTimeout(r, ms).unref());`,
+      contents: `
+        export const sleep = (ms) => new Promise((r) => setTimeout(r, ms).unref());
+        export const waitFor = () => true;`,
       loader: "js",
     }));
   },
 };
 
 const entry = `
-  export { startFiles } from "./src/fs/boot";
+  export { mountTable, parseTable, startFiles } from "./src/fs/boot";
   export { perform } from "./src/fs/server";
   export { Wait, ROOT } from "./src/fs/vnode";
   export { codeOf } from "./src/fs/errors";
   export { toBytes, toText } from "./src/fs/names";
   export { PAGE } from "./src/fs/frames";
-  export { addDisk } from "./src/block/disk";
+  export { addDisk, removeDisk } from "./src/block/disk";
+  export { serveDisks, tellDisk } from "./src/block/serve";
+  export * from "./src/fs/disks";
+  export { heard } from "@/globals";
+  export { BLOCK_DONE, DISK } from "./src/fs/protocol";
+  export { identify } from "./src/fs/driver";
+  export { parseBoot } from "./src/fs/fat/layout";
   export { formatFat } from "./src/fs/fat/mkfs";
   export { formatExt2 } from "./src/fs/ext2/mkfs";
   export { PageDisk } from "./platform/web/disk";
@@ -91,6 +125,9 @@ await esbuild.build({
 });
 const k = await import(out);
 fs.unlinkSync(out);
+k.heard[k.DISK] = k.diskNews;
+k.heard[k.BLOCK_DONE] = k.diskAnswer;
+k.serveDisks();
 
 // ---------------------------------------------------------------- the file server
 
@@ -750,8 +787,10 @@ const images = [
  * The disk a browser keeps (platform/web/disk.ts), whose page ends at every point there is:
  * it has all of a flush then, or nothing of it.
  */
-function keptDisk() {
+function keptDisk(parts) {
   const B = 4096;
+  /** (So many blocks are kept in memory: with fewer than are written, its log is in parts.) */
+  const most = parts ? 4 : undefined;
   const N = 64;
   let left = Infinity;
   class Ended extends Error {}
@@ -803,15 +842,28 @@ function keptDisk() {
     left = Infinity;
     const disk = file(new Uint8Array(0));
     const log = file(new Uint8Array(0));
-    const d = new k.PageDisk(disk, log, N * B);
+    const d = new k.PageDisk(disk, log, N * B, most);
     for (let i = 0; i < N; i++) d.write(i, 1, block(1));
     d.flush();
     const before = all(d);
-    for (const i of [3, 4, 5, 9, 40, 63]) d.write(i, 1, block(2));
-    const after = all(d);
+    // (Block 4 is in two parts.)
+    const written = [
+      [3, 2],
+      [4, 9],
+      [5, 2],
+      [9, 2],
+      [40, 2],
+      [4, 2],
+      [63, 2],
+    ];
+    const model = before.split(",");
+    for (const [i, v] of written) model[i] = v;
+    const after = model.join();
     left = end;
     let done = true;
     try {
+      for (const [i, v] of written) d.write(i, 1, block(v));
+      if (all(d) !== after) fail(`before the flush, it has ${all(d)}`);
       d.flush();
     } catch (e) {
       if (!(e instanceof Ended)) throw e;
@@ -823,92 +875,916 @@ function keptDisk() {
       const l2 = file(log.bytes.slice());
       left = more;
       try {
-        new k.PageDisk(d2, l2, N * B);
+        new k.PageDisk(d2, l2, N * B, most);
       } catch (e) {
         if (!(e instanceof Ended)) throw e;
       }
       left = Infinity;
-      const had = all(new k.PageDisk(d2, l2, N * B));
+      const had = all(new k.PageDisk(d2, l2, N * B, most));
       if (had !== after && (done || had !== before))
         fail(`ended after ${end} steps and ${more} more, it has ${had}`);
     }
     left = Infinity;
-    const has = all(new k.PageDisk(disk, log, N * B));
+    const has = all(new k.PageDisk(disk, log, N * B, most));
     if (has !== after && (done || has !== before))
       fail(`ended after ${end} steps, it has ${has}`);
     if (has === after) whole++;
     ends++;
     if (done) break;
   }
+  // Its log is whole, but putting it in its places fails: the next flush mustn't take its place before that's done.
+  left = Infinity;
+  const disk = file(new Uint8Array(0));
+  const log = file(new Uint8Array(0));
+  const d = new k.PageDisk(disk, log, N * B, most);
+  for (const i of [3, 10, 20]) d.write(i, 1, block(2));
+  const { write } = disk;
+  let writes = 0;
+  disk.write = function (...a) {
+    if (++writes === 2) throw new Ended();
+    return write.apply(this, a);
+  };
+  for (const end of [Infinity, 1]) {
+    left = end;
+    try {
+      d.flush();
+      fail("a flush that can't be done is");
+    } catch (e) {
+      if (!(e instanceof Ended)) throw e;
+    }
+    d.write(30, 1, block(3));
+  }
+  left = Infinity;
+  const has = all(new k.PageDisk(disk, log, N * B, most)).split(",");
+  if ([3, 10, 20].some((i) => has[i] !== "2")) fail(`it has ${has}`);
   console.log(
-    `the disk a browser keeps: ended at ${ends} points, ${whole} of them with what was written, none with a part`,
+    `the disk a browser keeps${parts ? ", its log in parts" : ""}: ended at ${ends} points, ${whole} of them with what was written, none with a part`,
   );
 }
 
-/**
- * What a disk was given is flushed before sync says that it's kept: also where the flush
- * before that failed, or the disk was given it without the filesystem knowing of a change.
- */
-async function flushes() {
-  const image = new Uint8Array(8 << 20);
-  const disk = k.addDisk(null, "ram", {
+// ---------------------------------------------------------------- disks that fail, or are slow
+
+const MIB = 1 << 20;
+const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
+const fill = (n, v) => new Uint8Array(n).fill(v);
+/** What came of a call: its code, or "ok"; "never" if it doesn't come to an end. */
+const outcome = (p, ms = 4000) =>
+  Promise.race([
+    p.then(
+      () => "ok",
+      (e) => k.codeOf(e),
+    ),
+    tick(ms).then(() => "never"),
+  ]);
+function is(got, want, what) {
+  if (JSON.stringify(got) !== JSON.stringify(want))
+    fail(`${what}: ${JSON.stringify(got)}, not ${JSON.stringify(want)}`);
+}
+/** An image with a filesystem of ours: "ext2", or a kind of FAT. */
+async function made(kind, mib, more = {}) {
+  const image = new Uint8Array(mib * MIB);
+  const disk = {
+    size: image.length,
     sectorSize: 512,
-    sectors: image.length / 512,
-    read: async (lba, n, into) =>
-      into.set(image.subarray(lba * 512, (lba + n) * 512)),
-    write: async (lba, n, data) => image.set(data, lba * 512),
-  });
-  await k.formatExt2(disk, {
-    uuid: new Uint8Array(16).fill(1),
-    label: "",
-    at: Date.now(),
-  });
-  const on = diskOf(image);
-  let broken = false;
-  device = {
-    ...on,
-    write: async (block, data) => {
-      await on.write(block, data);
-      device.unkept = true;
+    partition: null,
+    write: async (lba, n, data) =>
+      image.set(data.subarray(0, n * 512), lba * 512),
+    flush: async () => {},
+  };
+  if (kind === "ext2") {
+    const uuid = crypto.getRandomValues(new Uint8Array(16));
+    await k.formatExt2(disk, { uuid, label: "OURS", at: Date.now(), ...more });
+  } else await k.formatFat(disk, { kind, label: "OURS", ...more });
+  return image;
+}
+function mke2fs(mib, ...options) {
+  const file = path.join(tmp, "made");
+  fs.writeFileSync(file, "");
+  fs.truncateSync(file, mib * MIB);
+  execFileSync("mke2fs", ["-q", "-t", "ext2", ...options, file]);
+  return new Uint8Array(fs.readFileSync(file));
+}
+/** What's wrong with an image ("": nothing). */
+function checked(image, kind) {
+  const file = path.join(tmp, "checked");
+  fs.writeFileSync(file, image);
+  const r =
+    kind === "ext2"
+      ? spawnSync("e2fsck", ["-fn", file], { encoding: "utf8" })
+      : spawnSync("fsck.fat", ["-n", file], { encoding: "utf8" });
+  return r.status === 0 ? "" : r.stdout;
+}
+/**
+ * A disk that does one thing after the other, each in pieces of `pieces` sectors that
+ * take `ms`, and has a cache of its own: `stable` is what's left when the power goes.
+ * What `fail(op, block, count)` says fails; `log` has what was done.
+ */
+function slowDisk(image, pieces = 0) {
+  let line = Promise.resolve();
+  const turn = (op, block = 0, count = 0) => {
+    const p = line.then(async () => {
+      if (d.ms > 0) await tick(d.ms);
+      else await later();
+      if (d.fail?.(op, block, count)) throw new Error(`${op} fails`);
+      d.log.push([op, block, count]);
+    });
+    line = p.catch(() => {});
+    return p;
+  };
+  const d = {
+    blockSize: 512,
+    blocks: image.length / 512,
+    image,
+    stable: image.slice(),
+    ms: 0,
+    fail: null,
+    log: [],
+    async read(block, count) {
+      await turn("read", block, count);
+      return image.slice(block * 512, (block + count) * 512);
     },
-    flush: async () => {
-      if (broken) throw new Error("the flush failed");
-      device.unkept = false;
+    async write(block, data) {
+      const step = (pieces || data.length / 512) * 512;
+      for (let i = 0; i < data.length; i += step) {
+        const part = data.subarray(i, i + step);
+        await turn("write", block + i / 512, part.length / 512);
+        image.set(part, block * 512 + i);
+      }
+    },
+    async flush() {
+      await turn("flush");
+      d.stable = image.slice();
     },
   };
-  await api.mkdir("/mnt/flush");
-  await api.mount("/mnt/flush", "ext2");
-  await api.writeFile("/mnt/flush/a", new Uint8Array(10000).fill(1));
-  broken = true;
-  for (let i = 0; i < 2; i++)
-    if (
-      await call("sync").then(
-        () => true,
-        () => false,
-      )
-    )
-      fail(`sync ${i + 1} says that it's kept, though no flush worked`);
-  broken = false;
-  await call("sync");
-  if (device.unkept) fail("sync didn't flush after a flush that failed");
-  await device.write(4000, new Uint8Array(512));
-  await call("sync");
-  if (device.unkept) fail("sync didn't flush what it knew no change of");
-  await api.umount("/mnt/flush");
-  console.log("flushes: every sync that worked had one that worked");
+  return d;
 }
+/** A system with so much memory for files, and those disks. */
+async function system(disks, kib = 65536, boot = {}) {
+  const memory = new Uint8Array(kib << 10);
+  const server = await k.startFiles({
+    memory: () => memory,
+    root: null,
+    clock: () => Date.now(),
+    device: (s) => disks[s.replace("/dev/", "")] ?? null,
+    ...boot,
+  });
+  const client = server.connect(null, () => {});
+  const once = (name, ...args) => k.perform(server, client, name, args);
+  const call = async (name, ...args) => {
+    for (;;)
+      try {
+        return await once(name, ...args);
+      } catch (e) {
+        if (!(e instanceof k.Wait)) throw e;
+        await e.ready.catch(() => {});
+      }
+  };
+  const at = (name, p, ...rest) =>
+    call(name, 0, 0, k.toBytes(p), k.ROOT, ...rest);
+  const s = {
+    server,
+    frames: server.frames,
+    once,
+    call,
+    at,
+    async put(p, pos, data, flags = 0) {
+      for (let done = 0; ; flags = 0) {
+        done += await at(
+          "save",
+          p,
+          pos + done,
+          data.subarray(done),
+          flags,
+          0o644,
+        );
+        if (done >= data.length) return;
+      }
+    },
+    write: (p, data) => s.put(p, 0, data, OPEN_CREATE | OPEN_TRUNCATE),
+    async read(p, pos = 0, length = Infinity) {
+      const size = (await at("stat", p, true))[8];
+      const out = new Uint8Array(Math.min(length, size - pos));
+      for (let i = 0; i < out.length;) {
+        const { data } = await at("load", p, pos + i, out.length - i);
+        out.set(data, i);
+        i += data.length;
+      }
+      return out;
+    },
+    open: async (p, flags = 3) => (await at("open", p, flags, 0)).stat[0],
+    close: (id) => call("release", id, 1),
+    unlink: (p) => at("unlink", p, false),
+    sync: () => call("sync"),
+    mount: (p, type, source, options = {}) =>
+      at("mount", p, type, source, options),
+    umount: (p) => at("umount", p),
+    mounted: (source) =>
+      server.mounts.mounts.find((m) => m.source === `/dev/${source}`)?.fs,
+    /** A file or directory's vnode, which nobody holds. */
+    async vnode(p) {
+      const id = await s.open(p, OPEN_READ);
+      const v = server.vnodes.get(id);
+      await s.close(id);
+      return v;
+    },
+  };
+  return s;
+}
+/** The same with one disk, that's mounted on /m. */
+async function on(d, kind, kib) {
+  const s = await system({ img: d }, kib);
+  await s.at("mkdir", "/m", 0o755);
+  s.type = kind === "ext2" ? "ext2" : "vfat";
+  await s.mount("/m", s.type, "img");
+  return s;
+}
+/** Once, what a disk does fails if `which` says so. */
+const failsOnce = (which) => {
+  let failed = false;
+  return (...a) => !failed && which(...a) && (failed = true);
+};
+const onlyBytes = (data, v, what) => {
+  const wrong = data.reduce((n, x) => n + (x === v ? 0 : 1), 0);
+  if (wrong > 0) fail(`${what}: ${wrong} of ${data.length} bytes are wrong`);
+};
+
+const KINDS = ["ext2", 32];
+const CASES = {
+  async "a file that's bigger than the memory for files"(kind) {
+    const d = slowDisk(await made(kind, 48));
+    const s = await on(d, kind, 16384);
+    for (let i = 0; i < 24; i++)
+      await s.put("/m/f", i * MIB, fill(MIB, i + 1), OPEN_CREATE);
+    for (let i = 0; i < 24; i++)
+      onlyBytes(await s.read("/m/f", i * MIB, MIB), i + 1, `MiB ${i}`);
+    await s.umount("/m");
+    is(checked(d.image, kind), "", "fsck");
+  },
+  async "what's synced while something else is being written"(kind) {
+    const d = slowDisk(await made(kind, 64), 256);
+    const s = await on(d, kind);
+    await s.write("/m/f", fill(4096, 1));
+    await s.sync();
+    // Memory fills up, so it's written; then it's changed and synced.
+    d.ms = 1;
+    d.log.length = 0;
+    let end = 4096;
+    for (; !d.log.some(([op]) => op === "write"); end += 1 << 18)
+      await s.put("/m/f", end, fill(1 << 18, 1));
+    await s.put("/m/f", 0, fill(4096, 2));
+    await s.put("/m/f", end, fill(65536, 2));
+    await s.sync();
+    let after = await on(slowDisk(d.stable.slice()), kind);
+    onlyBytes(await after.read("/m/f", 0, 4096), 2, "changed during a write");
+    onlyBytes(await after.read("/m/f", end), 2, "added during a write");
+    // Another sync has begun.
+    await s.write("/m/g", fill(4 * MIB, 3));
+    const first = s.sync();
+    await tick(3);
+    await s.put("/m/f", 0, fill(4096, 4));
+    await s.sync();
+    await first;
+    after = await on(slowDisk(d.stable.slice()), kind);
+    onlyBytes(await after.read("/m/f", 0, 4096), 4, "synced during a sync");
+  },
+  async "flushes: what a disk was given is flushed before sync says that it's kept"(
+    kind,
+  ) {
+    const d = slowDisk(await made(kind, 40));
+    const s = await on(d, kind);
+    const { fs } = await s.vnode("/m");
+    const kept = () => d.log.at(-1)?.[0] === "flush";
+    await s.write("/m/f", fill(10000, 1));
+    // Every sync that's asked for has it told again; by itself, nothing does.
+    d.fail = (op) => op === "flush";
+    for (let i = 0; i < 2; i++)
+      is(await outcome(s.sync()), "EIO", `sync ${i + 1}, with no flush`);
+    d.fail = null;
+    await s.sync();
+    if (!kept()) fail("sync didn't flush after a flush that failed");
+    await fs.device.write(d.blocks - 1, new Uint8Array(512));
+    is(fs.pending, true, "something to flush");
+    d.fail = (op) => op === "flush";
+    is(await outcome(s.sync()), "EIO", "sync, with no flush");
+    is(fs.pending, false, "something to flush by itself, after a refusal");
+    is(await outcome(s.umount("/m")), "EIO", "umount, with no flush");
+    is(s.mounted("img"), undefined, "what's mounted after it");
+    d.fail = null;
+    // What's written where it's mapped, which the filesystem hears nothing of.
+    await s.mount("/m", s.type, "img");
+    const id = await s.open("/m/f");
+    const { frames } = await s.call("pages", id, 0, 1, true);
+    await s.call("touched", id, 0);
+    await s.sync();
+    s.frames.bytes(frames[0])[5] = 9;
+    d.log.length = 0;
+    await s.sync();
+    if (!kept()) fail("sync didn't flush what was written where it's mapped");
+    const after = await on(slowDisk(d.stable.slice()), kind);
+    is((await after.read("/m/f"))[5], 9, "what was written where it's mapped");
+    await s.close(id);
+    await s.call("unmap", id);
+    await s.umount("/m");
+  },
+  async "flushes: what's written to a disk's device"() {
+    const d = slowDisk(new Uint8Array(16 * MIB));
+    const s = await system({ img: d });
+    s.server.setDisks([
+      {
+        name: "img",
+        number: 1,
+        sectorSize: 512,
+        sectors: d.blocks,
+        readOnly: false,
+        disk: "img",
+      },
+    ]);
+    await s.put("/dev/img", 0, fill(8192, 3));
+    const { fs } = await s.vnode("/dev/img");
+    d.fail = (op) => op === "flush";
+    for (let i = 0; i < 2; i++)
+      is(await outcome(s.sync()), "EIO", `sync ${i + 1}, with no flush`);
+    is(fs.pending, false, "something to flush by itself, after a refusal");
+    d.fail = null;
+    await s.sync();
+    onlyBytes(d.stable.subarray(0, 8192), 3, "what was written");
+  },
+  async "a flush or a write that fails is made again"(kind) {
+    const d = slowDisk(await made(kind, 40));
+    const s = await on(d, kind);
+    await s.write("/m/f", fill(4096, 1));
+    await s.sync();
+    for (const [v, op] of [
+      [2, "flush"],
+      [3, "write"],
+    ]) {
+      await s.put("/m/f", 0, fill(4096, v));
+      d.fail = failsOnce((x) => x === op);
+      is(await outcome(s.sync()), "EIO", `a sync whose ${op} fails`);
+      is(await outcome(s.sync()), "ok", "the next");
+      const after = await on(slowDisk(d.stable.slice()), kind);
+      onlyBytes(await after.read("/m/f"), v, `after a ${op} that failed`);
+    }
+  },
+  async "one disk that fails is no matter to others"(kind) {
+    const [d, bad] = [
+      slowDisk(await made("ext2", 48)),
+      slowDisk(await made(kind, 40)),
+    ];
+    const s = await system({ img: d, bad }, 16384);
+    for (const p of ["/m", "/b"]) await s.at("mkdir", p, 0o755);
+    await s.mount("/m", "ext2", "img");
+    await s.mount("/b", kind === "ext2" ? "ext2" : "vfat", "bad");
+    // (With zeros still to be written, on FAT.)
+    await s.write("/b/f", fill(10, 1));
+    await s.sync();
+    await s.at("truncate", "/b/f", MIB);
+    await s.put("/b/f", MIB, fill(4096, 2));
+    bad.fail = () => true;
+    await s.write("/m/f", fill(0, 0));
+    for (let i = 0; i < 12; i++)
+      is(
+        await outcome(s.put("/m/f", i * MIB, fill(MIB, 3))),
+        "ok",
+        `writing MiB ${i}`,
+      );
+    is(await outcome(s.at("fsync", "/m/f")), "ok", "syncing one that's well");
+    is(await outcome(s.at("fsync", "/b/f")), "EIO", "and the one that isn't");
+    is(await outcome(s.umount("/b")), "EIO", "unmounting it");
+    is(
+      s.server.mounts.mounts.some((m) => m.source === "/dev/bad"),
+      false,
+      "it's still mounted",
+    );
+    is(await outcome(s.call("end")), "ok", "the system's end");
+  },
+  async "a volume that's only read is unmounted, whatever its FSInfo says"() {
+    const image = await made(32, 40);
+    image.set([0xff, 0xff, 0xff, 0xff], 512 + 488);
+    const s = await system({ img: slowDisk(image) });
+    await s.at("mkdir", "/m", 0o755);
+    await s.mount("/m", "vfat", "img", { ro: "" });
+    // (It went round without letting anything else run: that can't be told by a timer.)
+    const { fs: volume } = s.server.mounts.mounts.at(-1);
+    let syncs = 0;
+    const { sync } = volume;
+    volume.sync = function () {
+      if (++syncs > 100) throw new Error("it's synced again and again");
+      return sync.call(this);
+    };
+    await s.umount("/m");
+  },
+  async "a file that's deleted as it's written, and unmounted"(kind) {
+    const d = slowDisk(await made(kind, 48), 256);
+    const s = await on(d, kind);
+    d.ms = 1;
+    d.log.length = 0;
+    let end = 0;
+    for (; !d.log.some(([op]) => op === "write"); end += 1 << 18)
+      await s.put("/m/f", end, fill(1 << 18, 1), OPEN_CREATE);
+    await s.unlink("/m/f");
+    await s.umount("/m");
+    is(checked(d.image, kind), "", "fsck");
+  },
+  async "a directory's blocks, given to files while it's written"() {
+    const d = slowDisk(mke2fs(48, "-b", "4096"), 256);
+    const s = await on(d, "ext2", 16384);
+    const long = "n".repeat(240);
+    await s.at("mkdir", "/m/d", 0o755);
+    await s.write("/m/d/a", fill(0, 0));
+    for (let i = 0; i < 3000; i++)
+      await s.at("link", "/m/d/a", 0, `/m/d/${long}${i}`, false);
+    const blocks = (await s.vnode("/m/d")).own().map((b) => b * 8);
+    for (let i = 0; i < 3000; i++) await s.unlink(`/m/d/${long}${i}`);
+    await s.unlink("/m/d/a");
+    d.ms = 10;
+    d.log.length = 0;
+    const sync = s.sync();
+    while (!d.log.some(([op, b]) => op === "write" && blocks.includes(b)))
+      await tick(1);
+    await s.at("unlink", "/m/d", true);
+    await tick(1);
+    for (let i = 0; i < 120; i++) await s.write(`/m/f${i}`, fill(65536, 5));
+    await sync;
+    d.ms = 0;
+    await s.umount("/m");
+    is(checked(d.image, "ext2"), "", "fsck");
+    await s.mount("/m", "ext2", "img");
+    for (let i = 0; i < 120; i++)
+      onlyBytes(await s.read(`/m/f${i}`), 5, `file ${i}`);
+  },
+  async "an older version of a block doesn't come last"() {
+    const d = slowDisk(mke2fs(16, "-b", "4096", "-I", "256"));
+    const s = await on(d, "ext2");
+    await s.write("/m/f", fill(4096, 1));
+    await s.sync();
+    const v = await s.vnode("/m/f");
+    const block = v.ext.inodeBlock(v.ino) * 8;
+    // The inodes' write takes long; another one fails at once.
+    const { write } = d;
+    let go;
+    const gate = new Promise((r) => (go = r));
+    let held = false;
+    let fails = true;
+    d.write = async (b, data) => {
+      if (!held && b <= block && b + data.length / 512 > block) {
+        held = true;
+        const was = data.slice();
+        await gate;
+        return write(b, was);
+      }
+      if (held && fails) {
+        fails = false;
+        throw new Error("it fails");
+      }
+      return write(b, data);
+    };
+    await s.write("/m/g", fill(4096, 1));
+    await s.at("chmod", "/m/f", true, 0o600);
+    const first = s.sync().catch(() => {});
+    await tick(20);
+    await s.write("/m/h", fill(4096, 1));
+    const second = s.sync().catch(() => {});
+    await tick(20);
+    go();
+    await first;
+    await second;
+    await s.umount("/m");
+    is(checked(d.image, "ext2"), "", "fsck");
+  },
+  async "a mount that was given up, and another filesystem made there"() {
+    const d = slowDisk(mke2fs(16, "-b", "4096"));
+    const s = await system({ img: d });
+    await s.at("mkdir", "/m", 0o755);
+    const about = {
+      name: "img",
+      number: 1,
+      sectorSize: 512,
+      sectors: d.blocks,
+      readOnly: false,
+      disk: "img",
+    };
+    s.server.setDisks([about]);
+    let waits;
+    try {
+      s.once("mount", 0, 0, "/m", k.ROOT, "ext2", "/dev/img", {});
+    } catch (e) {
+      waits = e;
+    }
+    await waits.ready;
+    await s.put("/dev/img", 0, mke2fs(16, "-b", "1024"));
+    await s.sync();
+    await s.mount("/m", "ext2", "/dev/img");
+    is(s.mounted("img").bs, 1024, "its blocks' size");
+  },
+  async "a directory that can't be made leaves nothing"() {
+    const d = slowDisk(await made(12, 1));
+    const s = await on(d, 12);
+    let n = 0;
+    while ((await outcome(s.write(`/m/F${n}`, fill(0, 0)))) === "ok") n++;
+    is(await outcome(s.at("mkdir", "/m/D", 0o755)), "ENOSPC", "mkdir");
+    const volume = s.mounted("img");
+    await s.put("/m/F0", 0, fill(volume.free * volume.g.clusterSize, 6));
+    await s.umount("/m");
+    await s.mount("/m", "vfat", "img");
+    onlyBytes(await s.read("/m/F0"), 6, "the file that got its cluster");
+  },
+  async "a block that can't be read is told of to who asked for it"() {
+    const d = slowDisk(await made("ext2", 40));
+    const s = await on(d, "ext2");
+    await s.at("mkdir", "/m/bad", 0o755);
+    await s.write("/m/bad/f", fill(1, 1));
+    await s.at("mkdir", "/m/good", 0o755);
+    await s.write("/m/good/f", fill(9 * MIB, 1));
+    const [block] = (await s.vnode("/m/bad")).own();
+    await s.umount("/m");
+    await s.mount("/m", "ext2", "img");
+    for (const p of ["/m/good/f", "/m/bad"]) await s.at("stat", p, true);
+    d.fail = (op, b, n) => op === "read" && b <= block * 8 && b + n > block * 8;
+    let waits;
+    try {
+      s.once("stat", 0, 0, "/m/bad/f", k.ROOT, true);
+    } catch (e) {
+      waits = e;
+    }
+    const deleted = s.unlink("/m/good/f");
+    await waits.ready;
+    is(await outcome(s.write("/m/good/g", fill(1, 1))), "ok", "somebody else");
+    is(await outcome(s.at("stat", "/m/bad/f", true)), "EIO", "who asked");
+    await deleted;
+    d.fail = null;
+    await s.umount("/m");
+    is(checked(d.image, "ext2"), "", "fsck");
+  },
+  async "what can't be freed is tried again, and isn't clean if it can't be"() {
+    for (const times of [1, Infinity]) {
+      const d = slowDisk(await made("ext2", 16));
+      const s = await on(d, "ext2");
+      await s.write("/m/f", fill(MIB, 1));
+      const [, block] = [0, (await s.vnode("/m/f")).inode.block[12] * 8];
+      await s.umount("/m");
+      await s.mount("/m", "ext2", "img");
+      let n = 0;
+      d.fail = (op, b, c) =>
+        op === "read" && b <= block && b + c > block && n++ < times;
+      await s.unlink("/m/f");
+      await tick(5);
+      const whole = times === 1;
+      is(await outcome(s.umount("/m")), whole ? "ok" : "EIO", "umount");
+      is((d.image[1024 + 58] & 1) === 1, whole, "marked clean");
+      if (whole) is(checked(d.image, "ext2"), "", "fsck");
+    }
+  },
+  async "a bad sector fails its own page only"(kind) {
+    const d = slowDisk(await made(kind, 40));
+    const s = await on(d, kind);
+    await s.write("/m/f", fill(100 * k.PAGE, 1));
+    const v = await s.vnode("/m/f");
+    const bad = v.extents(60 * k.PAGE, 512)[0].at / 512;
+    await s.umount("/m");
+    await s.mount("/m", s.type, "img");
+    d.fail = (op, b, n) => op === "read" && b <= bad && b + n > bad;
+    const failed = [];
+    for (let p = 0; p < 100; p++) {
+      const got = await outcome(s.at("load", "/m/f", p * k.PAGE, k.PAGE));
+      if (got !== "ok") failed.push(p);
+      await tick();
+    }
+    is(failed, [60], "pages that can't be read");
+    await s.umount("/m");
+    await s.mount("/m", s.type, "img");
+    const { data } = await s.at("load", "/m/f", 0, 100 * k.PAGE);
+    is(data.length, 60 * k.PAGE, "what's read at once");
+  },
+  async "an unmount that didn't come to be isn't the next one's"(kind) {
+    const d = slowDisk(await made(kind, 40));
+    const s = await on(d, kind);
+    await s.write("/m/f", fill(4096, 1));
+    d.fail = failsOnce((op) => op === "write");
+    const umount = outcome(s.umount("/m"));
+    const id = await s.open("/m/f");
+    is(await umount, "EBUSY", "umount, as it's opened");
+    await s.write("/m/g", fill(4096, 2));
+    await s.close(id);
+    is(await outcome(s.umount("/m")), "ok", "umount");
+    await s.mount("/m", s.type, "img");
+    onlyBytes(await s.read("/m/g"), 2, "what was written between them");
+  },
+  async "a file that's mapped grows, and is in use"() {
+    const d = slowDisk(mke2fs(16, "-b", "1024"));
+    const s = await on(d, "ext2");
+    for (const [name, before] of [
+      ["f", 0],
+      ["g", 7],
+    ]) {
+      const p = `/m/${name}`;
+      await s.write(p, fill(100, 1));
+      const id = await s.open(p);
+      const { frames } = await s.call("pages", id, 0, 1, true);
+      await s.call("touched", id, 0);
+      const page = s.frames.bytes(frames[0]);
+      page[2000] = before;
+      await s.at("truncate", p, 3000);
+      is((await s.read(p))[2000], 0, "what was past its end");
+      page[2001] = 8;
+      await s.close(id);
+      is(await outcome(s.umount("/m")), "EBUSY", "umount, as it's mapped");
+      await s.call("unmap", id);
+      await s.umount("/m");
+      is(s.frames.dirty, 0, "changed pages after an unmount");
+      await s.mount("/m", "ext2", "img");
+      is((await s.read(p))[2001], 8, "what was written where it's mapped");
+    }
+  },
+  async "room that's allocated is there"(kind) {
+    const d = slowDisk(
+      kind === "ext2" ? mke2fs(16, "-m", "0") : await made(16, 16),
+    );
+    const s = await on(d, kind);
+    await s.write("/m/f", fill(10, 1));
+    const id = await s.open("/m/f");
+    await s.call("allocate", id, 4 * MIB);
+    await s.close(id);
+    let end = 0;
+    while (
+      (await outcome(s.put("/m/g", end, fill(1 << 16, 2), OPEN_CREATE))) ===
+      "ok"
+    )
+      end += 1 << 16;
+    is(
+      await outcome(s.put("/m/f", 2 * MIB, fill(65536, 3))),
+      "ok",
+      "writing there",
+    );
+    is((await s.read("/m/f", MIB, 1))[0], 0, "what's there");
+    await s.umount("/m");
+    is(checked(d.image, kind), "", "fsck");
+  },
+  async "a directory as big as they get, and others changed"() {
+    const d = slowDisk(await made(32, 40));
+    const s = await on(d, 32);
+    await s.at("mkdir", "/m/d", 0o755);
+    (await s.vnode("/m/d")).grow(65000);
+    await s.umount("/m");
+    await s.mount("/m", "vfat", "img");
+    for (let i = 0; i < 60; i++) await s.at("mkdir", `/m/e${i}`, 0o755);
+    is(await outcome(s.at("entries", "/m/d")), "ok", "listing it");
+  },
+  async "the machine has no more memory"() {
+    let pieces = 2;
+    const s = await system({ img: slowDisk(await made("ext2", 16)) }, 1, {
+      memory: () => ({
+        bytes: 64 * MIB,
+        take: (n) => (pieces-- > 0 ? new Uint8Array(n) : undefined),
+      }),
+    });
+    await s.at("mkdir", "/m", 0o755);
+    await s.mount("/m", "ext2", "img");
+    for (let i = 0; i < 40; i++) {
+      await s.write(`/m/f${i}`, fill(100000, i));
+      await s.sync();
+    }
+    onlyBytes(await s.read("/m/f3"), 3, "a file");
+  },
+  async "it says it's in use before anything else is written"(kind) {
+    const d = slowDisk(await made(kind, 40));
+    const s = await on(d, kind);
+    await s.write("/m/f", fill(4096, 1));
+    d.fail = (op, b, n) =>
+      op === "write" && n > 0 && d.log.some(([x]) => x === "flush");
+    d.log.length = 0;
+    await outcome(s.sync());
+    const after = await on(slowDisk(d.stable.slice()), kind);
+    is(after.mounted("img").unclean, true, "that it wasn't unmounted");
+    is(
+      (await after.at("entries", "/m")).names.includes("f"),
+      false,
+      "the file",
+    );
+  },
+  async "a disk that's pulled out, and another in its place"(kind) {
+    const type = kind === "ext2" ? "ext2" : "vfat";
+    const stick = (image) => ({
+      image,
+      plug() {
+        this.disk = k.addDisk(null, "sd", {
+          sectorSize: 512,
+          sectors: image.length / 512,
+          read: async (lba, n, into) =>
+            void into.set(image.subarray(lba * 512, (lba + n) * 512)),
+          write: async (lba, n, data) =>
+            void image.set(data.subarray(0, n * 512), lba * 512),
+          flush: later,
+        });
+        return tick(5);
+      },
+      pull() {
+        k.removeDisk(this.disk);
+        return tick(5);
+      },
+    });
+    const [a, b] = [stick(await made(kind, 40)), stick(await made(kind, 48))];
+    const s = await system({}, 65536, {
+      device: k.diskDevice,
+      devices: k.listDevices,
+    });
+    const stop = k.whenDisks(() => s.server.setDisks(k.allDisks()));
+    k.whenWritten((name, disk) => s.server.devfs.written(name, disk));
+    s.server.devfs.onWritten = k.rewritten;
+    for (const p of ["/a", "/b"]) await s.at("mkdir", p, 0o755);
+    await a.plug();
+    is(a.disk.name, "sda", "its name");
+    await s.mount("/a", type, "sda");
+    await s.write("/a/f", fill(100000, 1));
+    await a.pull();
+    is(await outcome(s.sync()), "EIO", "syncing what's gone");
+    await b.plug();
+    is(b.disk.name, "sda", "the other's name");
+    const was = b.image.slice();
+    is(await outcome(s.sync()), "ok", "and again");
+    is(await outcome(s.at("mkdir", "/a/d", 0o755)), "EROFS", "changing it");
+    same(b.image, was, "the other disk");
+    await s.mount("/b", type, "sda");
+    await s.umount("/a");
+    await s.umount("/b");
+    // Another filesystem is made on it, not by way of /dev: what's read there is that.
+    await s.read("/dev/sda", 0, MIB);
+    await k.formatFat(b.disk, { kind: 16, label: "NEW" });
+    k.tellDisk(b.disk);
+    await tick(5);
+    same(await s.read("/dev/sda", 0, MIB), b.image.slice(0, MIB), "/dev/sda");
+    // What can't be read when it comes is looked at again.
+    const { read } = b.disk.ops;
+    let fails = true;
+    b.disk.ops.read = async (...x) => {
+      if (fails) throw new Error("it fails");
+      return read(...x);
+    };
+    k.tellDisk(b.disk);
+    await tick(5);
+    is(await k.findDisk("LABEL=NEW"), null, "one that can't be read");
+    fails = false;
+    is((await k.findDisk("LABEL=NEW"))?.name, "sda", "the same, later");
+    await b.pull();
+    stop();
+  },
+  async "requests that wait for a disk that goes"() {
+    let go;
+    const gate = new Promise((r) => (go = r));
+    const pulled = async () => {
+      await gate;
+      throw new Error("pulled out");
+    };
+    const disk = k.addDisk(null, "sd", {
+      sectorSize: 512,
+      sectors: 2048,
+      read: pulled,
+      write: pulled,
+    });
+    const all = Array.from({ length: 5 }, (_, i) =>
+      outcome(disk.write(i, 1, fill(512, 1)), 500),
+    );
+    const page = outcome(disk.cache.read(0, fill(4096, 0)), 500);
+    await tick(5);
+    k.removeDisk(disk);
+    // Another's pages aren't those that are still being read into.
+    const other = k.addDisk(null, "sd", {
+      sectorSize: 512,
+      sectors: 2048,
+      read: async (_lba, _n, into) => void into.fill(2),
+      write: async () => {},
+    });
+    const into = fill(4096, 0);
+    await other.cache.read(0, into);
+    go();
+    is([...(await Promise.all(all)), await page], Array(6).fill("EIO"), "them");
+    await other.cache.read(0, into);
+    onlyBytes(into, 2, "another disk's page");
+    k.removeDisk(other);
+  },
+  async "making a filesystem"() {
+    const image = (await made(16, 16)).slice();
+    /** A disk of so many bytes that goes after so many writes. */
+    const target = (size, sectorSize, bytes = null, left = Infinity) => ({
+      size,
+      sectorSize,
+      partition: null,
+      write: async (lba, n, data) => {
+        if (left-- <= 0) throw new Error("it's gone");
+        bytes?.set(data.subarray(0, n * sectorSize), lba * sectorSize);
+      },
+      flush: later,
+    });
+    for (const [left, make] of [
+      [1, (t) => k.formatFat(t, { kind: 16 })],
+      [3, (t) => k.formatFat(t, { kind: 12 })],
+      [2, (t) => k.formatExt2(t, { uuid: fill(16, 1), at: 0 })],
+    ]) {
+      const bytes = image.slice();
+      is(
+        await outcome(make(target(bytes.length, 512, bytes, left))),
+        "EIO",
+        "it",
+      );
+      is(await k.identify(slowDisk(bytes)), null, "what's there of it");
+    }
+    // As many clusters as can be mounted, whatever its size (what it writes isn't kept).
+    for (const [size, sectorSize, kind, cluster] of [
+      [9 * 1024 * MIB, 512, 32, 8192],
+      [700 * 1024 * MIB, 512, 32, 65536],
+      [40 * MIB, 512, undefined, 1024],
+      [8 * MIB, 4096, undefined, 4096],
+      [40 * MIB, 512, 32, 512],
+    ]) {
+      const boot = fill(4096, 0);
+      const t = target(size, sectorSize);
+      t.write = async (lba, _n, data) => {
+        if (lba === 0) boot.set(data.subarray(0, 4096));
+      };
+      const got = await k.formatFat(t, { kind });
+      const g = k.parseBoot(boot, size);
+      if (typeof g === "string" || g.kind !== got || g.clusterSize !== cluster)
+        fail(`${size} bytes: ${JSON.stringify(g)}`);
+      if (((boot[17] | (boot[18] << 8)) * 32) % sectorSize !== 0)
+        fail(`${size} bytes: a root directory that isn't whole sectors`);
+      if (g.clusters > 16 << 20) fail(`${size} bytes: ${g.clusters} clusters`);
+    }
+    for (const label of ["CAFÉ", "A*B", "TWELVE CHARS"])
+      is(await outcome(made(12, 1, { label })), "EIO", `the label ${label}`);
+    const e = await made("ext2", 129);
+    if (new DataView(e.buffer).getUint32(1024, true) < 8192)
+      fail("an ext2 with too few inodes");
+  },
+  async "what can't be made as it starts is done without"() {
+    const d = slowDisk(mke2fs(8, "-b", "1024", "-N", "128"));
+    const said = [];
+    const root = { type: "ext2", source: "/dev/img", device: d };
+    const boot = { root, print: (s) => said.push(s) };
+    let s = await system({}, 65536, boot);
+    await s.at("symlink", "/etc/loop", "loop");
+    let n = 0;
+    while ((await outcome(s.write(`/root/f${n}`, fill(0, 0)))) === "ok") n++;
+    await s.call("end");
+    is(said, [], "what it says of a new one");
+    s = await system({}, 65536, {
+      ...boot,
+      files: [
+        ["/etc/loop/x", fill(10, 1)],
+        ["/etc/new", fill(10, 1)],
+      ],
+    });
+    is(said.length, 2, "what it couldn't make");
+    is(s.server.mounts.mounts[0].fs.type, "ext2", "the root");
+    // /etc/fstab: a # is a comment's where it begins the line; disks are waited for at once.
+    const odd = [];
+    const table = k.parseTable(
+      "# one\n  # two\nLABEL=A#1 /a#b vfat ro\nthat's nothing\n",
+      (line) => odd.push(line),
+    );
+    is(
+      table,
+      [{ spec: "LABEL=A#1", file: "/a#b", type: "vfat", options: ["ro"] }],
+      "the table",
+    );
+    is(odd, ["that's nothing"], "what's no entry");
+    await s.unlink("/root/f0");
+    await s.sync();
+    await s.write(
+      "/etc/fstab",
+      new TextEncoder().encode("LABEL=A /a ext2\nLABEL=B /b ext2\n"),
+    );
+    let waiting = 0;
+    let most = 0;
+    const disk = async () => {
+      most = Math.max(most, ++waiting);
+      await tick(5);
+      waiting--;
+      return null;
+    };
+    await k.mountTable(s.server, disk, () => {}, null);
+    is(most, 2, "disks waited for at once");
+  },
+};
 
 let failed = false;
-if ("flushes".includes(WHICH))
-  try {
-    await flushes();
-  } catch (e) {
-    failed = true;
-    console.log(`flushes: FAILED: ${e.stack ?? e}`);
-  }
+for (const [name, run] of Object.entries(CASES)) {
+  if (!name.includes(WHICH)) continue;
+  // (Those that take one are run on each kind.)
+  for (const kind of run.length > 0 ? KINDS : [undefined])
+    try {
+      await run(kind);
+      console.log(
+        `${name}${kind === undefined ? "" : `, ${kind}`}: as it should be`,
+      );
+    } catch (e) {
+      failed = true;
+      console.log(`${name}, ${kind}: FAILED: ${e.stack ?? e}`);
+    }
+}
 if ("the disk a browser keeps".includes(WHICH))
   try {
-    keptDisk();
+    keptDisk(false);
+    keptDisk(true);
   } catch (e) {
     failed = true;
     console.log(`the disk a browser keeps: FAILED: ${e.stack ?? e}`);

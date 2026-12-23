@@ -26,8 +26,14 @@ export type Supply = {
 export interface Keeper {
   /** Forgets up to `count` pages that are kept elsewhere as they are: how many. */
   evict(count: number): number;
-  /** Writes the pages that changed to where they're kept. */
+  /** Writes the pages that changed to where they're kept (all that did until it's asked): it rejects if some couldn't be, which are still changed then. */
   writeBack(): Promise<void>;
+  /** Settles when what's being written of it now is (null: nothing is). */
+  readonly underway: Promise<void> | null;
+  /** The last time, some of its pages couldn't be written. */
+  readonly failing: boolean;
+  /** What couldn't be written is lost: those pages count as kept. */
+  giveUp(): void;
   /** Pages it has in memory. */
   readonly resident: number;
 }
@@ -46,7 +52,7 @@ export class Frames {
   private words: Int32Array | null = null;
   private supply: Supply | null = null;
 
-  /** Files with pages that are kept elsewhere too, the one something was read of longest ago first; and those of them with pages that changed. */
+  /** Files with pages that are kept elsewhere too, the one something was read of longest ago first; and those of them with pages that changed, or that are being written. */
   readonly keepers = new Set<Keeper>();
   readonly changed = new Set<Keeper>();
   /** Such pages (those of files that are mapped aside), and how many of all changed. */
@@ -104,10 +110,22 @@ export class Frames {
     }
     return n > 0;
   }
-  /** Writes pages that changed, so that they can go: what to wait for (null: there are none). */
-  clean(): Promise<void> | null {
-    for (const k of this.changed) return k.writeBack();
-    return null;
+  /**
+   * Writes pages that changed, so that they can go: what to wait for (null: there are
+   * none, or none that can be written). Where there `must` be some, what can't be
+   * written is given up, once there's nothing else.
+   */
+  clean(must = true): Promise<void> | null {
+    let leaving: Promise<void> | null = null;
+    let failing: Keeper | null = null;
+    for (const k of this.changed) {
+      if (k.underway !== null) leaving ??= k.underway;
+      else if (k.failing) failing ??= k;
+      else return k.writeBack();
+    }
+    if (leaving !== null || failing === null || !must) return leaving;
+    failing.giveUp();
+    return Promise.resolve();
   }
   /** A READY was posted: whoever runs programs looks for it. */
   posted(): void {
@@ -134,17 +152,23 @@ export class Frames {
   /** A frame, its contents whatever they were; 0 if there's none (but the `reserve`, if it isn't root's). */
   take(root: boolean): number {
     if (this.available <= (root ? 0 : this.reserve)) return 0;
-    if (this.unused === 0 && !this.reclaim(RECLAIM)) return 0;
-    const f = this.free.pop() ?? this.fresh();
+    let f = this.free.pop() ?? this.fresh();
+    if (f === 0 && this.reclaim(RECLAIM)) f = this.free.pop() ?? 0;
     this.publish();
     return f;
   }
   /** One that never was used; 0 if there's no memory for it. */
   private fresh(): number {
+    if (this.next >= this.total) return 0;
     const i = Math.floor(this.next / PIECE);
     if (this.supply !== null && this.pieces[i] === undefined) {
       const b = this.supply.take(PIECE * PAGE);
-      if (b === undefined) return 0;
+      if (b === undefined) {
+        // (The machine has no more: what there is is all.)
+        this.total = this.next;
+        this.reserve = Math.min(this.reserve, this.total >> 4);
+        return 0;
+      }
       this.pieces[i] = b;
     }
     return this.next++;
@@ -162,9 +186,10 @@ export class Frames {
     if (n > this.unused) this.reclaim(n - this.unused);
     n = Math.min(n, this.unused);
     const out = new Int32Array(n);
-    for (let i = 0; i < n; i++) out[i] = this.free.pop() ?? this.fresh();
+    let got = 0;
+    while (got < n && (out[got] = this.free.pop() ?? this.fresh()) !== 0) got++;
     this.publish();
-    return out;
+    return got < n ? out.slice(0, got) : out;
   }
   giveAll(frames: Int32Array): void {
     for (let i = 0; i < frames.length; i++) this.free.push(frames[i]);

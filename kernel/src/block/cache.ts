@@ -74,13 +74,24 @@ function touch(s: Slot): void {
 }
 
 function release(s: Slot): void {
-  if (s.cache !== null) s.cache.forget(s);
+  // (Its disk went while it was used: abandon().)
+  if (s.cache === null) return;
+  s.cache.forget(s);
   lru.delete(s);
   s.cache = null;
   s.dirty = false;
   s.loading = null;
   s.pins = 0;
   free.push(s);
+}
+
+/** A page of a disk that went, which is still being read into or written: nobody's again, as that may come yet. */
+function abandon(s: Slot): void {
+  s.cache?.forget(s);
+  lru.delete(s);
+  s.cache = null;
+  s.dirty = false;
+  allocated--;
 }
 
 /** A page from the free list, a new one while under budget, or the least recently used clean one; null if every page is pinned or dirty. */
@@ -266,7 +277,9 @@ export class BlockCache {
 
   /** Drops every page: dirty ones are lost (the disk went, or a removable one's media changed). */
   drop(): void {
-    for (const s of [...this.pages.values()]) release(s);
+    for (const s of [...this.pages.values()])
+      if (s.pins > 0 || s.loading !== null) abandon(s);
+      else release(s);
     caches.delete(this);
   }
 

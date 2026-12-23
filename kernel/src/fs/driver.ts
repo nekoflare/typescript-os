@@ -3,6 +3,7 @@
 // and import it in drivers.ts.
 import { fail } from "./errors";
 import type { Frames } from "./frames";
+import { Wait } from "./vnode";
 import type { FileSystem } from "./vnode";
 
 /** What a filesystem that isn't just in memory is kept on. */
@@ -14,12 +15,12 @@ export interface BlockDevice {
   readonly blocks: number;
   /** It can't be written. */
   readonly readOnly?: boolean;
+  /** It isn't there any more, and never will be again (what comes in its place is another one). */
+  readonly gone?: boolean;
   read(block: number, count: number): Promise<Uint8Array>;
   write(block: number, data: Uint8Array): Promise<void>;
   /** Settles once all that was written would survive the power going. */
   flush(): Promise<void>;
-  /** Something was written to it since flush() last worked. */
-  readonly unkept?: boolean;
 }
 
 /** What mount was told besides (mode=755). */
@@ -72,6 +73,41 @@ export async function identify(device: BlockDevice): Promise<Contents | null> {
       return { type: d.name, ownerless: d.ownerless === true, ...found };
   }
   return null;
+}
+
+/** What's being read of devices, for drivers to mount them, and by what. */
+const loading = new WeakMap<
+  BlockDevice,
+  {
+    load: unknown;
+    ready: Promise<void>;
+    done?: { of: unknown };
+    failed?: { why: unknown };
+  }
+>();
+
+/** What `load` reads of a device, which a driver needs before it can mount it: a Wait until it's there. */
+export function loaded<T>(
+  device: BlockDevice,
+  load: (device: BlockDevice) => Promise<T>,
+): T {
+  let l = loading.get(device);
+  if (l?.load !== load) {
+    const state: NonNullable<typeof l> = { load, ready: Promise.resolve() };
+    state.ready = load(device).then(
+      (of) => void (state.done = { of }),
+      (why: unknown) => void (state.failed = { why }),
+    );
+    loading.set(device, (l = state));
+  }
+  if (l.done === undefined && l.failed === undefined) throw new Wait(l.ready);
+  loading.delete(device);
+  if (l.failed !== undefined) throw l.failed.why;
+  return l.done!.of as T;
+}
+/** A device is written: what was read of it, for a mount that didn't come to be, isn't what's there. */
+export function unloaded(device: BlockDevice): void {
+  loading.delete(device);
 }
 
 export function makeFileSystem(

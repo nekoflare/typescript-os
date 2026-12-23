@@ -76,10 +76,13 @@ import {
   X_OK,
   now,
 } from "./vnode";
-import type { Credentials, FileSystem, Vnode } from "./vnode";
+import type { Credentials, FileSystem, Mount, Vnode } from "./vnode";
 
 /** The most one call reads or writes. */
 const IO_MAX = 1 << 20;
+/** How long clients have to let go of files they still have mapped, though nobody uses them, as their filesystem is unmounted (ms). */
+const LET_GO = 500;
+const LOOK_AGAIN = 10;
 
 export class Client {
   /** Vnodes it keeps, how many times. */
@@ -402,11 +405,11 @@ export class FileServer {
     this.changed(c, n);
     return [done, at + done];
   }
-  /** Makes a file at least so long. */
+  /** Makes a file at least so long, with room for what it grows by. */
   allocate(c: Client, id: number, length: number): void {
     const n = this.file(id);
     if (length <= n.size) return;
-    n.truncate(length);
+    n.extend(length);
     this.changed(c, n);
   }
   pages(
@@ -916,14 +919,17 @@ export class FileServer {
     if (!(on instanceof Directory)) return fail("ENOTDIR");
     this.mountOn(on, type, source, options);
   }
+  /** Where a disk is mounted (one that's gone, and had its name, isn't it). */
+  private mountOf(source: string): Mount | undefined {
+    return this.mounts.mounts.find((m) => m.source === source && !m.fs.over);
+  }
   /** Mounts a filesystem of a type, on what `source` names (a disk; or nothing, for one in memory), on a directory. */
   mountOn(on: Directory, type: string, source: string, options: Options): void {
     const { ro, nosuid, nodev, ...own } = options;
     const device = this.on.device?.(source) ?? null;
     if (device !== null && !source.startsWith("/dev/"))
       source = `/dev/${source}`;
-    if (device !== null && this.mounts.mounts.some((m) => m.source === source))
-      fail("EBUSY");
+    if (device !== null && this.mountOf(source) !== undefined) fail("EBUSY");
     if (device !== null)
       this.devfs?.find(source.slice("/dev/".length))?.settle();
     const fs = makeFileSystem(type, device, own, this.frames);
@@ -938,7 +944,7 @@ export class FileServer {
   }
   /** Unmounts what's mounted on a directory. */
   umount(
-    _c: Client,
+    c: Client,
     root: number,
     at: number,
     path: string,
@@ -948,17 +954,60 @@ export class FileServer {
     const n = this.place(root, at, path, who, true);
     if (!(n instanceof Directory)) return fail("EINVAL");
     const covered = n.fs.mount?.covered ?? null;
+    if (n === n.fs.root && n.fs.held === 0) this.letGo(c, n.fs);
     this.mounts.unmount(n);
-    for (const [, v] of [...this.vnodes])
-      if (v.fs === n.fs)
-        for (const c of this.clients)
-          if (c.mapped.has(v.id)) c.tell({ type: "gone", id: v.id });
+    this.tellGone(n.fs);
     covered?.notify();
     this.devicesChanged();
+  }
+  private readonly lettingGo = new WeakMap<
+    FileSystem,
+    { over: boolean; ready: Promise<void> }
+  >();
+  /**
+   * Clients keep files mapped that nobody uses any more, in case somebody does again.
+   * They're told to forget those of a filesystem, which is waited for a little: what's
+   * mapped then is in use. (Who asks for that has forgotten its own.)
+   */
+  private letGo(by: Client, fs: FileSystem): void {
+    const kept = (): boolean =>
+      [...fs.mapped].some((f) => f.mapped > (by.mapped.has(f.id) ? 1 : 0));
+    if (fs.over || !kept()) return;
+    let asked = this.lettingGo.get(fs);
+    if (asked?.over === true) return void this.lettingGo.delete(fs);
+    if (asked === undefined) {
+      const a = { over: false, ready: Promise.resolve() };
+      a.ready = (async () => {
+        this.tellGone(fs);
+        for (let t = 0; t < LET_GO && kept(); t += LOOK_AGAIN)
+          await new Promise<void>(
+            (resolve) => void setTimeout(resolve, LOOK_AGAIN),
+          );
+        a.over = true;
+      })();
+      this.lettingGo.set(fs, (asked = a));
+    }
+    throw new Wait(asked.ready);
+  }
+  /** Who has files of a filesystem mapped is told that they're gone. */
+  private tellGone(fs: FileSystem): void {
+    for (const f of fs.mapped)
+      for (const c of this.clients)
+        if (c.mapped.has(f.id)) c.tell({ type: "gone", id: f.id });
   }
   /** Settles once everything's where it's kept. */
   async sync(_c: Client): Promise<void> {
     await Promise.all(this.mounts.mounts.map((m) => m.fs.sync()));
+  }
+  /** Settles once everything of the filesystem that (at, path) is on is where it's kept: what's wrong with others is no matter. */
+  fsync(
+    _c: Client,
+    root: number,
+    at: number,
+    path: string,
+    who: Credentials,
+  ): Promise<void> {
+    return this.place(root, at, path, who, true).fs.sync();
   }
   /** The power's about to go: everything's written, and nothing can be any more. What couldn't be, and why. */
   async end(_c: Client): Promise<string[]> {
@@ -974,12 +1023,14 @@ export class FileServer {
   async devices(_c: Client): Promise<Device[]> {
     const all = (await this.on.devices?.()) ?? [];
     return all.map((d) => {
-      const m = this.mounts.mounts.find((x) => x.source === `/dev/${d.name}`);
+      const m = this.mountOf(`/dev/${d.name}`);
       return { ...d, mounted: m === undefined ? null : this.mounts.path(m) };
     });
   }
-  /** These are the disks there are: /dev has them. */
+  /** These are the disks there are: /dev has them. What was mounted from one that's gone is unmounted by whoever did that, but isn't written any more. */
   setDisks(disks: readonly DiskInfo[]): void {
+    for (const { fs } of this.mounts.mounts)
+      if (fs.device?.gone === true) fs.abandon();
     this.devfs?.update(disks, (name) => this.on.device?.(name) ?? null);
     this.devicesChanged();
   }
@@ -1072,6 +1123,7 @@ const PLACES = [
   "utimes",
   "access",
   "space",
+  "fsync",
   "mount",
   "umount",
   "watch",

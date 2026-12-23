@@ -20,8 +20,8 @@
 import { device } from "./devices";
 import { FsError, fail } from "./errors";
 import { PAGE } from "./frames";
-import type { BlockDevice } from "./driver";
 import type { Frames, Keeper } from "./frames";
+import type { NotedDevice } from "./block";
 
 /** A node's type and permissions, as every Unix has them. */
 export const S_IFMT = 0o170000;
@@ -87,15 +87,20 @@ export abstract class FileSystem {
   dev = device(0, nextDevice++);
   /** Where it's mounted, once it is. */
   mount: Mount | null = null;
-  /** Vnodes of it that clients hold. */
+  /** The disk it's on, if it's on one. */
+  readonly device?: NotedDevice;
+  /** Vnodes of it that clients hold, and files that they have mapped. */
   held = 0;
-  /** Files with pages that aren't where they're kept yet. */
+  readonly mapped = new Set<RegularFile>();
+  /** Files with pages that aren't where they're kept yet, or are on their way there. */
   readonly changedFiles = new Set<Keeper>();
   /** Files with pages that may be written where they're mapped, which nobody hears of. */
   readonly mappedFiles = new Set<Keeper>();
   private syncing: Promise<void> = Promise.resolve();
-  /** Something couldn't be written: why, for whoever syncs next. */
+  /** Something that was written is lost: why, for whoever syncs next. */
   failure: unknown = null;
+  /** Nothing of it is written any more: it was unmounted, or its disk is gone. */
+  over = false;
 
   constructor(
     /** Its driver's name. */
@@ -109,14 +114,12 @@ export abstract class FileSystem {
     return this.fixed || (this.mount?.readOnly ?? false);
   }
   get readOnly(): boolean {
-    return this.unwritable || (this.mount?.ended ?? false);
+    return this.unwritable || this.over || (this.mount?.ended ?? false);
   }
 
   // ---- For a driver to say
 
   abstract readonly root: Directory;
-  /** What it's kept on, if that has blocks. */
-  readonly device: BlockDevice | null = null;
   /** It wasn't unmounted as it should be, the last time. */
   readonly unclean: boolean = false;
   /** What it calls itself. */
@@ -146,36 +149,58 @@ export abstract class FileSystem {
   finish?(): Promise<void>;
   /** It isn't mounted any more. */
   unmounted(): void {}
-  /** Something's changed that sync() would write. */
+  /** Something's changed that sync() would write, or have the disk keep (where it refused to, only who asks for a sync has it asked again). */
   get unsynced(): boolean {
-    return this.changedFiles.size > 0;
+    return this.changedFiles.size > 0 || (this.device?.due ?? false);
+  }
+  /** Before anything of it is written: that it's in use is, if it says so. */
+  begin(): Promise<void> {
+    return Promise.resolve();
   }
 
   // ----
 
-  /** Writes all that's only in memory to where it's kept: settles once it's there. */
-  sync(): Promise<void> {
+  /** There's something for sync() to do. */
+  get pending(): boolean {
+    return !this.over && !this.unwritable && this.unsynced;
+  }
+  /** It's unmounted, or its disk is gone: nothing of it is written from now on. What wasn't is lost. */
+  abandon(): void {
+    if (this.over) return;
+    if (this.pending || this.device?.unflushed)
+      this.failure ??= new FsError("EIO", "it wasn't written");
+    this.over = true;
+    for (const f of new Set([...this.changedFiles, ...this.mappedFiles]))
+      f.giveUp();
+  }
+  /**
+   * Writes all that's only in memory to where it's kept: settles once it's there. What
+   * can't be written is tried again by the next. (`unasked`: nobody hears what comes of
+   * it, so what was lost is told to the next who asks.)
+   */
+  sync(unasked = false): Promise<void> {
     // (One at a time: what changes meanwhile is for the next.)
     const before = this.syncing;
     const now = (async () => {
       await before.catch(() => {});
-      // (What fails of a file's is in `failure`.)
-      await Promise.all(
-        [...new Set([...this.changedFiles, ...this.mappedFiles])].map((f) =>
-          f.writeBack().catch(() => {}),
-        ),
-      );
       let e: unknown = null;
-      try {
-        await this.flush?.();
-        // (What's written where it's mapped, or before a flush that failed, is
-        // no change flush() knows of.)
-        if (this.device?.unkept) await this.device.flush();
-      } catch (x) {
-        e = x;
+      if (!this.over) {
+        await Promise.all(
+          [...new Set([...this.changedFiles, ...this.mappedFiles])].map((f) =>
+            f.writeBack().catch((x: unknown) => void (e ??= x)),
+          ),
+        );
+        try {
+          await this.flush?.();
+          await this.device?.flush();
+        } catch (x) {
+          e ??= x;
+        }
       }
-      e = this.failure ?? e;
-      this.failure = null;
+      if (!unasked) {
+        e = this.failure ?? e;
+        this.failure = null;
+      }
       if (e !== null) throw e;
     })();
     now.catch(() => {});
@@ -380,6 +405,9 @@ export class Special extends Vnode {}
 
 /** Pages whose frames are kept together. */
 const CHUNK = 64;
+/** What a file is made longer by is written in pieces of so many bytes, and so many of them at once. */
+const ZEROS = 1 << 18;
+const ZEROS_MAX = 64;
 
 /**
  * A file: its pages are kept in frames, from which they're read, written and
@@ -387,11 +415,11 @@ const CHUNK = 64;
  * tell at once, this is all; one that keeps files on a disk extends block.ts's BlockFile.
  */
 export abstract class RegularFile extends Vnode {
-  /** Frames by page (0: none yet), CHUNK of them at a time. */
+  /** Frames by page (0: none yet), CHUNK of them at a time, and how many those are; the CHUNK that was begun first comes first. */
   private readonly chunks = new Map<number, Int32Array>();
   protected frameCount = 0;
-  /** In the middle of a call: none of its pages may go. */
-  protected busy = false;
+  /** The pages a call is in the middle of (null: there's none): they may not go. */
+  protected busy: { from: number; to: number } | null = null;
   /** Counts changes of what's in it. */
   version = 0;
   private maps = 0;
@@ -430,6 +458,8 @@ export abstract class RegularFile extends Vnode {
   protected dirty(_index: number, _mapped: boolean): void {}
   /** It's about to be cut short. */
   protected beforeCut(): void {}
+  /** Or to be `size` long, which is more: what's mapped of its last page may be written past its end so far without a word. */
+  protected beforeGrowth(_size: number, _root: boolean): void {}
   /** A page is here now, or isn't any more. */
   protected came(): void {}
   protected went(_index: number): void {}
@@ -448,8 +478,9 @@ export abstract class RegularFile extends Vnode {
   protected place(i: number, frame: number): void {
     const at = Math.floor(i / CHUNK);
     let c = this.chunks.get(at);
-    if (c === undefined) this.chunks.set(at, (c = new Int32Array(CHUNK)));
+    if (c === undefined) this.chunks.set(at, (c = new Int32Array(CHUNK + 1)));
     c[i % CHUNK] = frame;
+    c[CHUNK]++;
     this.frameCount++;
     this.came();
   }
@@ -490,10 +521,13 @@ export abstract class RegularFile extends Vnode {
     return this.maps;
   }
   addMapping(): void {
-    if (this.maps++ === 0) this.mappedChanged();
+    if (this.maps++ > 0) return;
+    this.fs.mapped.add(this);
+    this.mappedChanged();
   }
   removeMapping(): void {
     if (--this.maps > 0) return;
+    this.fs.mapped.delete(this);
     for (const f of this.limbo) this.fs.frames.give(f);
     this.limbo = [];
     this.mappedChanged();
@@ -508,8 +542,19 @@ export abstract class RegularFile extends Vnode {
     this.saveAttributes();
     this.notify();
   }
+  /** What it's about to be given would be lost. */
+  private mayChange(): void {
+    if (this.fs.over) fail("EIO");
+  }
+  /** It grows: what was written past its end where it's mapped was nowhere, and reads as zeros. */
+  private clearEnd(): void {
+    const end = this.size;
+    const frame = end % PAGE === 0 ? 0 : this.frame(Math.floor(end / PAGE));
+    if (frame !== 0) this.fs.frames.bytes(frame, end % PAGE).fill(0);
+  }
   /** Page `index` is about to be written where it's mapped. */
   touched(index: number): void {
+    this.mayChange();
     this.reserve(index, 1, this.size, false);
     this.dirty(index, true);
     this.changed();
@@ -547,6 +592,7 @@ export abstract class RegularFile extends Vnode {
     const end = pos + data.length;
     if (end > FILE_MAX) fail("EFBIG");
     if (data.length === 0) return 0;
+    this.mayChange();
     const { frames } = this.fs;
     const first = Math.floor(pos / PAGE);
     const count = Math.floor((end - 1) / PAGE) + 1 - first;
@@ -555,7 +601,7 @@ export abstract class RegularFile extends Vnode {
     const covered = (p: number): boolean =>
       pos <= p * PAGE && (end >= (p + 1) * PAGE || end >= was);
     const fresh: number[] = [];
-    this.busy = true;
+    this.busy = { from: first, to: first + count };
     try {
       for (const p of count === 1 ? [first] : [first, first + count - 1])
         if (p * PAGE < was && !covered(p) && this.bring(p, 1, 1) === 0)
@@ -575,6 +621,7 @@ export abstract class RegularFile extends Vnode {
       }
       if (have === 0) this.full();
       let n = Math.min(data.length, (first + have) * PAGE - pos);
+      if (pos + n > was) this.beforeGrowth(pos + n, root);
       for (;;) {
         try {
           this.reserve(
@@ -595,7 +642,10 @@ export abstract class RegularFile extends Vnode {
           have = Math.ceil(have / 2);
         }
       }
-      if (pos + n > was) this.resize(pos + n);
+      if (pos + n > was) {
+        this.clearEnd();
+        this.resize(pos + n);
+      }
       for (let i = 0; i < n;) {
         const p = Math.floor((pos + i) / PAGE);
         const off = (pos + i) % PAGE;
@@ -608,18 +658,19 @@ export abstract class RegularFile extends Vnode {
       this.changed();
       return n;
     } finally {
-      this.busy = false;
+      this.busy = null;
       for (const f of fresh) frames.give(f);
     }
   }
   truncate(length: number): void {
     if (length > FILE_MAX) fail("EFBIG");
+    this.mayChange();
     const was = this.size;
     if (length < was) this.beforeCut();
     // What's past the end of the last page must read as zeros if the file grows again.
     const part =
       length < was && length % PAGE !== 0 ? Math.floor(length / PAGE) : -1;
-    this.busy = true;
+    this.busy = { from: part, to: part + 1 };
     try {
       const frame =
         part < 0
@@ -628,31 +679,47 @@ export abstract class RegularFile extends Vnode {
             ? this.full()
             : this.load(part, true);
       if (part >= 0 && frame === 0) this.full();
+      if (length > was) {
+        this.beforeGrowth(length, false);
+        this.clearEnd();
+      }
       this.resize(length);
       if (frame !== 0) {
         this.fs.frames.bytes(frame, length % PAGE).fill(0);
         this.dirty(part, false);
       }
     } finally {
-      this.busy = false;
+      this.busy = null;
     }
     if (length < was) this.drop(Math.ceil(length / PAGE));
     this.changed();
   }
+  /** Makes it that long, which is more than it is, with a place for all of it. */
+  extend(length: number): void {
+    if (length > FILE_MAX) fail("EFBIG");
+    if ((length - this.size) / PAGE > this.fs.space().available) fail("ENOSPC");
+    const zeros = new Uint8Array(ZEROS);
+    for (let n = 0; this.size < length; n++) {
+      // (Others have their turns.)
+      if (n === ZEROS_MAX) throw new Wait(Promise.resolve());
+      const more = Math.min(ZEROS, length - this.size);
+      this.write(zeros.subarray(0, more), this.size, true);
+    }
+  }
   /** Forgets the frames from page `from` on. */
   protected drop(from: number): void {
     for (const [at, c] of [...this.chunks]) {
-      const first = Math.max(0, from - at * CHUNK);
-      for (let i = first; i < CHUNK; i++)
+      for (let i = Math.max(0, from - at * CHUNK); i < CHUNK; i++)
         if (c[i] !== 0) this.forget(at * CHUNK + i);
-      if (first === 0) this.chunks.delete(at);
     }
   }
   protected forget(i: number): void {
-    const c = this.chunks.get(Math.floor(i / CHUNK))!;
+    const at = Math.floor(i / CHUNK);
+    const c = this.chunks.get(at)!;
     if (this.maps > 0) this.limbo.push(c[i % CHUNK]);
     else this.fs.frames.give(c[i % CHUNK]);
     c[i % CHUNK] = 0;
+    if (--c[CHUNK] === 0) this.chunks.delete(at);
     this.frameCount--;
     this.went(i);
   }
@@ -663,7 +730,7 @@ export abstract class RegularFile extends Vnode {
   }
   /** Nobody would notice if it were forgotten and made again. */
   get idle(): boolean {
-    return this.maps === 0 && !this.busy;
+    return this.maps === 0 && this.busy === null;
   }
   protected override destroy(): void {
     this.drop(0);

@@ -438,8 +438,14 @@ export async function filesTest(memory: Uint8Array): Promise<void> {
       removable: false,
       disk: "disk0",
     };
-    const whole = { ...about, name: "disk0", sectors: disk.blocks };
-    const part = { ...about, name: "disk0p1", sectors: 8, readOnly: true };
+    const whole = { ...about, name: "disk0", number: 1, sectors: disk.blocks };
+    const part = {
+      ...about,
+      name: "disk0p1",
+      number: 2,
+      sectors: 8,
+      readOnly: true,
+    };
     const rewritten: string[] = [];
     s.devfs!.onWritten = (d) => void rewritten.push(d.name);
     disk.onWrite = () => s.devfs!.written("disk0", "disk0");

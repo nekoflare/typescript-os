@@ -231,7 +231,9 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 - [ ] Quotas; files' holes (`SEEK_DATA`, `SEEK_HOLE`); noexec
 - [ ] A watch tells that something changed, not what
 - [ ] Reclaiming: a disk's pages that are mapped stay in memory, as do those the POSIX kernel remembers of up to 256 files nobody has open (an eighth of the memory for files, at the most); a running program's are never given up
-- [ ] What can't be written to a disk that fails is lost: whoever syncs next hears of it, and nobody else
+- [ ] What can't be written to a disk that fails is tried again by each sync, until memory for files is short or it's unmounted; then it's lost, and whoever syncs that filesystem next hears of it, and nobody else
+- [ ] The POSIX kernel's `fsync`, `fdatasync` and `msync` sync every filesystem (`sync`), so they fail if another one's disk does, and wait for it: the filesystem has a call for one alone (`fsync`). Its `posix_fallocate` says only where the range ends, so a hole in what a file has already isn't filled
+- [ ] What was mounted from a disk that's pulled out stays mounted, if it wasn't the desktop that mounted it, until somebody unmounts it; it isn't written any more
 - [ ] What a system call writes to a program (into pages of a file it has mapped privately, which aren't there yet) is waited for by all programs; a write to a page that has no place on a full disk is a SIGBUS
 - [ ] A call by messages takes some 40 microseconds (most of it making and reading the messages), which programs that stat a great deal notice
 - [ ] The memory for files and programs is taken whole at boot (45% of the machine's, at most 1.5 GiB; without a userland as it's needed, up to a quarter) and never given back

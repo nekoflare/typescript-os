@@ -340,6 +340,10 @@ export class Files {
   async sync(): Promise<void> {
     await call("", "sync");
   }
+  /** The same of the filesystem that's on alone. */
+  async fsync(path: string): Promise<void> {
+    await this.at("fsync", path);
+  }
   /** The power's about to go: everything's written, and nothing can be any more. What couldn't be, and why. */
   end(): Promise<string[]> {
     return call("", "end");

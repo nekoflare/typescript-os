@@ -31,8 +31,10 @@ async function look(): Promise<void> {
       (d) => d.type !== null && (d.mounted === null || mine.has(d.name)),
     ),
   });
-  // What was pulled out is nowhere any more.
-  const pulled = [...mine].filter((name) => !all.some((d) => d.name === name));
+  // What was pulled out is nowhere any more (nor is it another disk that has its name now).
+  const pulled = [...mine].filter(
+    (name) => (all.find((d) => d.name === name)?.mounted ?? null) === null,
+  );
   for (const name of pulled) mine.delete(name);
   if (pulled.length > 0) void unmountAll(pulled);
 }

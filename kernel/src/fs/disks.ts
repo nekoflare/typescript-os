@@ -48,24 +48,29 @@ export function diskNews(d: DiskInfo): void {
   if (d.gone) disks.delete(d.name);
   else disks.set(d.name, d);
   onNews();
+  // (What was read of it may be what was there.)
+  if (!d.gone) onWrite(d.name, d.disk);
 }
 /** Something else may be on a disk, which nobody writes any more: its table is read again, and what's on it looked for. */
 export function rewritten(d: DiskInfo): void {
   for (const o of disks.values()) if (o.disk === d.disk) found.delete(o.name);
-  if (d.name === d.disk) ask([nextId++, d.name, "rescan"]).then(onNews, onNews);
+  if (d.name === d.disk)
+    ask([nextId++, d.number, "rescan"]).then(onNews, onNews);
   else onNews();
 }
-/** What's on a disk (which is looked at once). */
+/** What's on a disk (which is looked at once; again if it couldn't be read). */
 function contents(d: DiskInfo): Promise<Contents | null> {
-  let f = found.get(d.name);
-  if (f === undefined) {
-    const device = diskDevice(d.name);
-    f =
-      device === null || d.parted
-        ? Promise.resolve(null)
-        : identify(device).catch(() => null);
-    found.set(d.name, f);
-  }
+  const had = found.get(d.name);
+  if (had !== undefined) return had;
+  const device = diskDevice(d.name);
+  const f =
+    device === null || d.parted
+      ? Promise.resolve(null)
+      : identify(device).catch(() => {
+          if (found.get(d.name) === f) found.delete(d.name);
+          return null;
+        });
+  found.set(d.name, f);
   return f;
 }
 /** All disks and partitions (but for disks that are in partitions), and what's on them. */
@@ -140,7 +145,7 @@ function ask(r: BlockRequest): Promise<Uint8Array | null> {
     asked.set(r[0], { resolve, reject });
     if (!postPeer(OWNER, BLOCK, r)) {
       asked.delete(r[0]);
-      reject(new DiskError(`${r[1]}: nobody has it`));
+      reject(new DiskError("nobody has the disk"));
     }
   });
 }
@@ -152,30 +157,21 @@ export function diskDevice(source: string): BlockDevice | null {
   if (d === undefined) return null;
   const had = devices.get(name);
   if (had !== undefined) return had;
-  // Writes that ended, and how many of them a flush that worked came after.
-  let written = 0;
-  let kept = 0;
   const dev: BlockDevice = {
     number: diskNumber(name),
     blockSize: d.sectorSize,
     blocks: d.sectors,
     readOnly: d.readOnly,
+    get gone() {
+      return disks.get(name)?.number !== d.number;
+    },
     read: async (block, count) =>
-      (await ask([nextId++, name, "read", block, count]))!,
+      (await ask([nextId++, d.number, "read", block, count]))!,
     write: (block, data) => {
       onWrite(name, d.disk);
-      return ask([nextId++, name, "write", block, data]).then(
-        () => void written++,
-      );
+      return ask([nextId++, d.number, "write", block, data]).then(() => {});
     },
-    flush: async () => {
-      const upTo = written;
-      await ask([nextId++, name, "flush"]);
-      kept = Math.max(kept, upTo);
-    },
-    get unkept() {
-      return written > kept;
-    },
+    flush: async () => void (await ask([nextId++, d.number, "flush"])),
   };
   devices.set(name, dev);
   return dev;

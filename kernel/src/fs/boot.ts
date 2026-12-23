@@ -14,8 +14,8 @@ import type { Supply } from "./frames";
 import type { Device } from "./protocol";
 import { FileServer } from "./server";
 import { makePlace, setStreamed } from "./streamed";
-import type { Streamed, StreamedDirectory } from "./streamed";
-import { create, find, makeDirectories, pathOf, resolve } from "./vfs";
+import type { Streamed, StreamedDirectory, StreamedNode } from "./streamed";
+import { create, find, makeDirectories, pathOf, resolve, take } from "./vfs";
 import {
   Directory,
   ROOT,
@@ -120,9 +120,17 @@ async function makeFile(
     (!made && (!current || (await same(node, contents))))
   )
     return;
-  if (!made) await settle(() => node.truncate(0));
-  for (let done = 0; done < contents.length;)
-    done += await settle(() => node.write(contents.subarray(done), done, true));
+  try {
+    if (!made) await settle(() => node.truncate(0));
+    for (let done = 0; done < contents.length;)
+      done += await settle(() =>
+        node.write(contents.subarray(done), done, true),
+      );
+  } catch (e) {
+    // (Without all of it, it isn't there: the next start makes it.)
+    await settle(() => take(makeDirectories(root, parent), name, node));
+    throw e;
+  }
 }
 /** Whether a file has these contents. */
 async function same(node: RegularFile, contents: Uint8Array): Promise<boolean> {
@@ -153,17 +161,36 @@ async function makeLink(
       );
   });
 }
+/** Makes something of what every system has: whether it could. Where not (there's no room, or something else is in its place), that's said, and the system does without it. */
+type Attempt = (path: string, make: () => Promise<void>) => Promise<boolean>;
+const attempting =
+  (print: (s: string) => void): Attempt =>
+  async (path, make) => {
+    try {
+      await make();
+      return true;
+    } catch (e) {
+      print(`filesystem: ${path} can't be made: ${whyOf(e)}`);
+      return false;
+    }
+  };
+const whyOf = (e: unknown): string =>
+  e instanceof Error ? e.message : String(e);
+
 /** Makes what isn't there yet. */
-async function seed(root: Directory): Promise<void> {
-  for (const [path, mode, owner] of DIRECTORIES) {
-    if (await there(root, path)) continue;
-    await settle(() => makeDirectories(root, path, mode, owner, owner));
-    for (const [dir, name, target] of LINKS)
-      if (dir === path) await makeLink(root, `${dir}/${name}`, target, owner);
-  }
+async function seed(root: Directory, attempt: Attempt): Promise<void> {
+  for (const [path, mode, owner] of DIRECTORIES)
+    await attempt(path, async () => {
+      if (await there(root, path)) return;
+      await settle(() => makeDirectories(root, path, mode, owner, owner));
+      for (const [dir, name, target] of LINKS)
+        if (dir === path) await makeLink(root, `${dir}/${name}`, target, owner);
+    });
   for (const [path, mode, text] of FILES)
-    if (!(await there(root, path)))
-      await makeFile(root, path, mode, bytes(text));
+    await attempt(path, async () => {
+      if (!(await there(root, path)))
+        await makeFile(root, path, mode, bytes(text));
+    });
 }
 
 /** Where the kernel's own files are on /usr: in memory, where that can't be written. */
@@ -176,7 +203,11 @@ const NOT_COPIED = new Set(["usr", "dev", "run", "tmp", "boot", "etc/fstab"]);
  * Copies what a streamed userland has outside /usr to the root, where that isn't there:
  * once, for each version of it.
  */
-async function install(root: Directory, tree: Streamed): Promise<void> {
+async function install(
+  root: Directory,
+  tree: Streamed,
+  print: (s: string) => void,
+): Promise<void> {
   const version = bytes(tree.version);
   try {
     const node = await settle(() =>
@@ -186,32 +217,43 @@ async function install(root: Directory, tree: Streamed): Promise<void> {
   } catch (e) {
     if (codeOf(e) !== "ENOENT") throw e;
   }
+  const failed: string[] = [];
   const copy = async (dir: StreamedDirectory, at: string): Promise<void> => {
+    const one = async (name: string, e: StreamedNode): Promise<void> => {
+      const path = `${at}/${name}`;
+      if (NOT_COPIED.has(path.slice(1))) return;
+      if (e.kind === "link") {
+        // (A directory with nothing in it, where a link is to be, is an older system's.)
+        await settle(() => {
+          const node = find(root, name);
+          if (at === "" && node instanceof Directory && node.isEmpty())
+            root.unlink(name, node);
+        });
+        return makeLink(root, path, e.target, e.uid);
+      }
+      if (e.kind === "directory") {
+        await settle(() => makeDirectories(root, path, e.mode, e.uid, e.gid));
+        return copy(e, path);
+      }
+      if (await there(root, path)) return;
+      const contents = await tree.read(e, 0, e.size);
+      return makeFile(root, path, e.mode, contents);
+    };
     await Promise.all(
-      [...dir.entries].map(async ([name, e]) => {
-        const path = `${at}/${name}`;
-        if (NOT_COPIED.has(path.slice(1))) return;
-        if (e.kind === "link") {
-          // (A directory with nothing in it, where a link is to be, is an older system's.)
-          await settle(() => {
-            const node = find(root, name);
-            if (at === "" && node instanceof Directory && node.isEmpty())
-              root.unlink(name, node);
-          });
-          return makeLink(root, path, e.target, e.uid);
-        }
-        if (e.kind === "directory") {
-          await settle(() => makeDirectories(root, path, e.mode, e.uid, e.gid));
-          return copy(e, path);
-        }
-        if (await there(root, path)) return;
-        const contents = await tree.read(e, 0, e.size);
-        return makeFile(root, path, e.mode, contents);
-      }),
+      [...dir.entries].map(([name, e]) =>
+        one(name, e).catch(
+          (x: unknown) => void failed.push(`${at}/${name}: ${whyOf(x)}`),
+        ),
+      ),
     );
   };
   await copy(tree.root, "");
-  await makeFile(root, INSTALLED, 0o644, version, true);
+  if (failed.length === 0)
+    return makeFile(root, INSTALLED, 0o644, version, true);
+  // (The next start tries again.)
+  print(
+    `filesystem: ${failed.length} of the userland's files can't be made: ${failed[0]}`,
+  );
 }
 
 export type Boot = {
@@ -230,12 +272,15 @@ export type Boot = {
   devices?: () => Promise<Omit<Device, "mounted">[]>;
   /** What random bytes are from. */
   random?: (out: Uint8Array) => void;
+  /** Where it says what can't be made of what every system has. */
+  print?: (s: string) => void;
 };
 
 export async function startFiles(b: Boot): Promise<FileServer> {
   setClock(b.clock);
   const frames = new Frames();
-  const { root: on } = b;
+  const { root: on, print = () => {} } = b;
+  const attempt = attempting(print);
   const fs = await settle(() =>
     on === null
       ? makeFileSystem("tmpfs", null, {}, frames)
@@ -268,15 +313,17 @@ export async function startFiles(b: Boot): Promise<FileServer> {
   if (streamed !== null) {
     setStreamed(streamed);
     for (const path of OWN) makePlace(streamed, path);
-    await install(root, streamed);
+    await install(root, streamed, print).catch((e: unknown) =>
+      print(`filesystem: ${INSTALLED}: ${whyOf(e)}`),
+    );
     await mount("streamed", "/usr", { dir: "usr" });
     for (const path of OWN) await mount("tmpfs", path, { mode: "755" });
   }
-  await seed(root);
+  await seed(root, attempt);
   for (const [path, contents] of b.files ?? [])
-    await makeFile(root, path, 0o644, contents);
+    await attempt(path, () => makeFile(root, path, 0o644, contents));
   for (const [path, contents] of b.current ?? [])
-    await makeFile(root, path, 0o644, contents, true);
+    await attempt(path, () => makeFile(root, path, 0o644, contents, true));
   const dev = await mount("devfs", "/dev", {}, { noSuid: true });
   server.devfs = dev.fs as DevFs;
   for (const [name, mode, rdev, gid] of DEVICES)
@@ -294,7 +341,7 @@ export async function startFiles(b: Boot): Promise<FileServer> {
   const run = await mount("tmpfs", "/run", { mode: "755" }, { noSuid: true });
   // (What's mounted is this time's only.)
   create(run, "mtab", { type: S_IFREG, mode: 0o644, uid: 0, gid: 0 }, ROOT);
-  await makeLink(root, "/etc/mtab", "../run/mtab");
+  await attempt("/etc/mtab", () => makeLink(root, "/etc/mtab", "../run/mtab"));
   await writeMountTable(server);
   return server;
 }
@@ -306,16 +353,23 @@ export type TableEntry = {
   type: string;
   options: string[];
 };
-/** /etc/fstab's lines, as getmntent reads them (spaces as \040). */
-export function parseTable(text: string): TableEntry[] {
+/** /etc/fstab's lines, as getmntent reads them (spaces as \040; comments are lines of their own); `odd` is told of those that aren't entries. */
+export function parseTable(
+  text: string,
+  odd: (line: string) => void = () => {},
+): TableEntry[] {
   const field = (f: string): string =>
     f.replace(/\\([0-7]{3})/g, (_, o: string) =>
       String.fromCharCode(parseInt(o, 8)),
     );
   const out: TableEntry[] = [];
   for (const line of text.split("\n")) {
-    const f = line.replace(/#.*/, "").trim().split(/\s+/);
-    if (f.length < 3 || f[0] === "") continue;
+    const f = line.trim().split(/\s+/);
+    if (f[0] === "" || f[0].startsWith("#")) continue;
+    if (f.length < 3) {
+      odd(line.trim());
+      continue;
+    }
     out.push({
       spec: field(f[0]),
       file: field(f[1]),
@@ -357,28 +411,35 @@ export async function mountTable(
       if (n === 0) break;
       done += n;
     }
-    table = parseTable(new TextDecoder().decode(bytes));
+    table = parseTable(new TextDecoder().decode(bytes), (line) =>
+      print(`filesystem: /etc/fstab: ${line}: that's no entry`),
+    );
   } else {
     if (file !== null || kernel === null) return;
     table = [{ spec: kernel, file: "/boot", type: "auto", options: ["ro"] }];
   }
-  for (const e of table) {
-    if (
-      e.file === "/" ||
-      e.type === "swap" ||
-      e.file === "none" ||
-      e.options.includes("noauto")
-    )
-      continue;
+  table = table.filter(
+    (e) =>
+      e.file !== "/" &&
+      e.type !== "swap" &&
+      e.file !== "none" &&
+      !e.options.includes("noauto"),
+  );
+  // What's in memory has no disk; what's on one is found as root= names it: all at once, as each may be waited for.
+  const disks = table.map((e) =>
+    ["tmpfs", "devfs", "fdescfs"].includes(e.type)
+      ? null
+      : disk(e.spec, !e.options.includes("nofail")).catch(() => null),
+  );
+  for (const [i, e] of table.entries()) {
     const say = (why: string): void =>
       print(
         `filesystem: ${file === null ? "" : "/etc/fstab: "}${e.spec} on ${e.file}: ${why}`,
       );
-    // What's in memory has no disk; what's on one is found as root= names it.
     let source = e.spec;
     let type = e.type;
-    if (!["tmpfs", "devfs", "fdescfs"].includes(type)) {
-      const found = await disk(e.spec, !e.options.includes("nofail"));
+    if (disks[i] !== null) {
+      const found = await disks[i];
       if (found === null) {
         say("there's no such disk");
         continue;
