@@ -1,5 +1,28 @@
 // Virtual registers to real ones.
-import type { Code } from "../machine";
+//
+//   steps.ts      what there is to go over: instructions, spills and fills
+//   stretches.ts  from when to when each piece of a virtual register is taken
+//   places.ts     where it goes
+//   scratch.ts    what finds no place: to scratch memory
+//   check.ts      whether that's right, by other means
+import { CompilerError } from "../ir";
+import { GRF, GRFS, reads, writes } from "../machine";
+import type { Code, Inst, Operand, Touch, Virtual } from "../machine";
+import { fill, spill, SPILL_NEEDS } from "../messages/memory";
+import { checkPlaces } from "./check";
+import { copies, Places } from "./places";
+import { toScratch } from "./scratch";
+import { isControl, remake } from "./steps";
+import type { Besides } from "./scratch";
+import type { Step } from "./steps";
+import { stretches } from "./stretches";
+import type { Stretches } from "./stretches";
+
+/** spill() and fill() of messages/memory.ts, or a test's. */
+export type Memory = {
+  readonly spill: typeof spill;
+  readonly fill: typeof fill;
+};
 
 /**
  * Gives every virtual register its place (`at`) and every operand its real
@@ -21,6 +44,10 @@ import type { Code } from "../machine";
  *   write (one in an `if` that the read isn't in, or with a predicate, doesn't
  *   count as one). Then it's in all of that loop, too.
  *
+ * Each register of a virtual one has a stretch of its own, and each 4 bytes of
+ * a packed one: a message's payload is taken as it's filled, and what of its
+ * result nobody wants is free again at once.
+ *
  * Fixed ones are taken from the beginning. What's dead after an instruction
  * may have its register taken by that one's result if both are of the same
  * shape and region; never by a message's.
@@ -28,7 +55,10 @@ import type { Code } from "../machine";
  * What doesn't fit goes to scratch memory (spill() and fill() of
  * messages/memory.ts), after the stacks (code.scratch grows): whole registers.
  * A register that's written under the mask, or in part, is fetched before
- * that, as all of it is stored after. r0 stays, then.
+ * that, as all of it is stored after. r0 stays, then. Nothing is put between
+ * what writes the part of a0 that spill() and fill() have and what reads it. A
+ * virtual register that's in scratch memory has no place (`at` is -1); new
+ * ones in code.virtuals stand for it where it's named.
  *
  * mov's that move something to where it is go. `check`: goes over it once
  * more, by other means, and throws a CompilerError if two have the same place
@@ -39,6 +69,180 @@ export function allocate(
   registers: number,
   check: boolean,
 ): { registers: number; spilled: number } {
-  void [code, registers, check];
-  throw new Error("xe2: registers aren't written");
+  return allocateWith(code, registers, check, { spill, fill });
+}
+
+/** For tests. `away`: values that go to scratch memory however much room there is. */
+export function allocateWith(
+  code: Code,
+  registers: number,
+  check: boolean,
+  memory: Memory,
+  away: ReadonlySet<Virtual> = new Set(),
+): { registers: number; spilled: number } {
+  const known = besides(memory);
+  const { steps, spilled, most, stay } = giveOut(code, registers, known, away);
+  if (check) checkPlaces(steps, code.virtuals, registers, stay);
+  code.insts = toReal(steps, memory);
+  return { registers: most, spilled };
+}
+
+/** All but the last step: virtual registers have their places, but operands are still theirs. */
+export function giveOut(
+  code: Code,
+  registers: number,
+  besides: Besides,
+  away: ReadonlySet<Virtual> = new Set(),
+): { steps: Step[]; spilled: number; most: number; stay: Set<Virtual> } {
+  if (registers < 1 || registers > GRFS)
+    throw new CompilerError(0, "registers", `there are no ${registers}`);
+  let steps = code.insts.map((inst): Step => ({ kind: "inst", inst }));
+  // What can't go to scratch memory: what's there for that itself, and r0.
+  const stay = new Set(code.virtuals.filter((v) => v.fixed && v.at < GRF));
+  const all = new Set<Virtual>();
+  let s = stretches(steps, code.virtuals, stay);
+  const goes = (out: ReadonlySet<Virtual>) => {
+    for (const v of out) all.add(v);
+    steps = toScratch(code, steps, s, out, stay, besides);
+    s = stretches(steps, code.virtuals, stay);
+  };
+  if (away.size > 0) goes(away);
+  for (;;) {
+    const places = () => {
+      for (const v of code.virtuals) if (!v.fixed) v.at = -1;
+      return new Places(steps, code.virtuals, s, registers, all.size > 0);
+    };
+    const orders = [inTurn, bigFirst].map((o) => o(code.virtuals, s, stay));
+    for (const order of orders) {
+      const p = places();
+      if (p.fill(order, null) !== null)
+        return { steps, spilled: all.size, most: p.most(), stay };
+    }
+    const last = places();
+    const out = last.fill(orders[0], stay)!;
+    // (Making room may have been enough.)
+    if (out.size === 0)
+      return { steps, spilled: all.size, most: last.most(), stay };
+    goes(out);
+  }
+}
+
+/** Those that have to be somewhere first, and those that can't go anywhere else; then as they come. */
+function inTurn(
+  virtuals: readonly Virtual[],
+  s: Stretches,
+  stay: ReadonlySet<Virtual>,
+): Virtual[] {
+  const first = (v: Virtual) => {
+    let from = Infinity;
+    for (let p = s.base[v.id]; p < s.base[v.id + 1]; p++)
+      from = Math.min(from, s.from[p]);
+    return from;
+  };
+  const rank = (v: Virtual) => (v.high ? 0 : stay.has(v) ? 1 : 2);
+  return virtuals
+    .filter((v) => !v.fixed)
+    .map((v) => ({ v, rank: rank(v), first: first(v) }))
+    .sort(
+      (a, b) =>
+        a.rank - b.rank ||
+        (a.rank === 1 ? b.v.bytes - a.v.bytes : 0) ||
+        a.first - b.first ||
+        a.v.id - b.v.id,
+    )
+    .map((o) => o.v);
+}
+/** The same, but those of several registers before those of one, and what's packed last. */
+function bigFirst(
+  virtuals: readonly Virtual[],
+  s: Stretches,
+  stay: ReadonlySet<Virtual>,
+): Virtual[] {
+  const order = inTurn(virtuals, s, stay);
+  const big = (v: Virtual) =>
+    v.high ? Infinity : Math.max(v.bytes, v.shape === "lanes" ? GRF : 0);
+  return order
+    .map((v, n) => ({ v, n }))
+    .sort((a, b) => (big(a.v) === big(b.v) ? a.n - b.n : big(b.v) - big(a.v)))
+    .map((o) => o.v);
+}
+
+/** What isn't a register, but is written by what spills and fills: they're asked for one of each. */
+export function besides(memory: Memory): Besides {
+  const out: Touch[] = [];
+  for (const i of [...memory.spill(1, 1, 0, 2), ...memory.fill(1, 1, 0, 2)])
+    writes(i, (t) => t.file === "arf" && out.push(t));
+  return out;
+}
+
+/** Instructions on real registers. */
+export function toReal(steps: readonly Step[], memory: Memory): Inst[] {
+  const real = (o: Operand): Operand => {
+    if (o.file !== "virtual") return o;
+    const at = o.virtual!.at + o.byte;
+    const nr = Math.floor(at / GRF);
+    return { ...o, file: "grf", virtual: null, nr, byte: at - nr * GRF };
+  };
+  const out: Inst[] = [];
+  const known = besides(memory);
+  for (const s of steps) {
+    if (s.kind !== "inst") {
+      const first = Math.floor(s.of.at / GRF) + s.first;
+      const made = memory[s.kind](first, s.count, s.at, s.spare.at / GRF);
+      for (const i of made) {
+        i.line = s.line;
+        only(s.kind, i, first, s.count, s.spare.at / GRF, known);
+        out.push(i);
+      }
+      continue;
+    }
+    const i = s.inst;
+    const plain = copies(i);
+    remake(i, real);
+    // A mov to where it is.
+    if (
+      plain &&
+      i.dst!.file === "grf" &&
+      i.src[0].file === "grf" &&
+      i.dst!.nr === i.src[0].nr &&
+      i.dst!.byte === i.src[0].byte
+    )
+      continue;
+    out.push(i);
+  }
+  return out;
+}
+
+/** Throws if what spills or fills reads or writes anything but what it was given, r0 and what all of them write. */
+function only(
+  kind: "spill" | "fill",
+  i: Inst,
+  first: number,
+  count: number,
+  spare: number,
+  known: Besides,
+): void {
+  const inside = (from: number, to: number, nr: number, n: number) =>
+    from >= nr * GRF && to <= (nr + n) * GRF;
+  let right = i.noMask && !isControl(i);
+  reads(i, (t) => {
+    if (t.file === "grf")
+      right &&=
+        inside(t.from, t.to, spare, SPILL_NEEDS) ||
+        inside(t.from, t.to, 0, 1) ||
+        (kind === "spill" && inside(t.from, t.to, first, count));
+  });
+  writes(i, (t) => {
+    right &&=
+      t.file === "grf"
+        ? inside(t.from, t.to, spare, SPILL_NEEDS) ||
+          (kind === "fill" && inside(t.from, t.to, first, count))
+        : known.some((k) => k.nr === t.nr && k.from <= t.from && k.to >= t.to);
+  });
+  if (!right)
+    throw new CompilerError(
+      i.line,
+      "registers",
+      `a ${kind} does more than that`,
+    );
 }
