@@ -167,7 +167,7 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 ## Drivers as files
 
 - [ ] A driver SDK, once our own drivers are files in `/boot/drivers` (`.sys` and `.inf`): a package to write, build and try a driver with outside this repository (the layers' types, the build, a template, documentation)
-- [ ] Open, for the SDK: what of the kernel drivers may count on from one version to the next. As planned a `.sys` runs only on the kernel it was built with (one hash of all that compiled code depends on), so others' drivers would have to be built anew for each
+- [ ] The interface drivers from outside are promised (DESIGN.md): which functions and types it is, from what our own drivers turn out to use, and its version. Compiled code has the runtime's structures and inline caches built in (`compiled.h`), so such a driver has to be compiled to use only what's promised
 - [ ] Installing a driver from a disk ("Have Disk…") in the Devices app
 
 ## Hardware: ACPI, PCI, USB

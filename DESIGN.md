@@ -44,6 +44,7 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 - There is one tree of devices, whatever described them (ACPI, a device tree, PCI, USB), and no platform bus. Drivers match ACPI IDs, compatible strings, PCI or USB IDs and classes.
 - Each kind of device has a layer (`nic.ts`, `pcm.ts`, `disk.ts`, `hcd.ts`, `display.ts`, `serial.ts`) whose drivers know nothing of what's above it. In a driver's agent the layer passes what its drivers give it on to agent 0, by messages; memory both sides use as it changes (a sound ring) is shared.
 - Serial ports are such a layer (`serial.ts`), whatever drives them (CDC ACM, USB converters): a port has its line (rate, data bits, parity, stop bits, RTS/CTS flow control), its modem lines (DTR and RTS out, CTS, DSR, DCD and RI in) and breaks, and data both ways. Whoever has it open is given no more than it has taken; what isn't read stays in the hardware.
+- Drivers from outside this repository (planned, with an SDK, once our own are files in `/boot/drivers`) are promised an interface that stays the same from one version of the kernel to the next, as Windows' are: a driver built once goes on working with later kernels. It has a version, only grows, and is all such a driver can use.
 - Drivers use no BigInt: 64-bit registers are read as halves; addresses, sizes and block numbers are doubles, exact below 2^53.
 
 ## Clocks, rails and power
