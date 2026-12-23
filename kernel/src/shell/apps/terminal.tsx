@@ -1274,9 +1274,12 @@ const COMMANDS: Record<string, Command> = {
       for (const n of names)
         if (findDisk(n) === null)
           return c.out(`lsblk: ${n}: no such disk`, "red");
-      const whole = allDisks().filter(
-        (d) => d.parent === null && (!names.length || names.includes(d.name)),
-      );
+      // (By name: the order their controllers' agents found them in is another each time.)
+      const whole = allDisks()
+        .filter(
+          (d) => d.parent === null && (!names.length || names.includes(d.name)),
+        )
+        .sort((x, y) => (x.name < y.name ? -1 : 1));
       if (!whole.length)
         return c.out(
           "lsblk: no disks (no disk controller with a driver: lsdev)",
