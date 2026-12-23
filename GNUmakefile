@@ -347,12 +347,14 @@ define make_hdd
 	$(if $(4),$(if $(5),printf '%s\n' 'rm /etc/fstab' 'write $(1).fstab /etc/fstab' 'sif /etc/fstab uid 0' 'sif /etc/fstab gid 0' \
 		'sif /etc/fstab mode 0100644' | debugfs -w -f - '$(1)?offset=$(ROOT_OFFSET)' > /dev/null))
 	$(if $(4),$(if $(5),debugfs -R 'cat /etc/fstab' '$(1)?offset=$(ROOT_OFFSET)' 2> /dev/null | cmp -s - $(1).fstab))
-	$(if $(4),$(if $(6),printf '%s\n' 'mkdir /System32' 'sif /System32 uid 0' 'sif /System32 gid 0' > $(1).dlls; for f in $(6)/System32/*.dll; do [ -f "$$f" ] || continue; n=/System32/$${f##*/}; \
+	$(if $(4),$(if $(6),{ debugfs -R 'stat /System32' '$(1)?offset=$(ROOT_OFFSET)' 2> /dev/null | grep -q '^Inode:' || echo 'mkdir /System32'; \
+		printf '%s\n' 'sif /System32 uid 0' 'sif /System32 gid 0'; } > $(1).dlls; for f in $(6)/System32/*.dll; do [ -f "$$f" ] || continue; n=/System32/$${f##*/}; \
 		printf '%s\n' "rm $$n" "write $$f $$n" "sif $$n uid 0" "sif $$n gid 0" "sif $$n mode 0100644" >> $(1).dlls; done; \
 		if grep -q write $(1).dlls; then debugfs -w -f $(1).dlls '$(1)?offset=$(ROOT_OFFSET)' > /dev/null 2>&1; fi; \
 		for f in $(6)/System32/*.dll; do [ ! -f "$$f" ] || \
 			debugfs -R "cat /System32/$${f##*/}" '$(1)?offset=$(ROOT_OFFSET)' 2> /dev/null | cmp -s - "$$f" || exit 1; done))
-	rm -f $(1).limine.conf $(1).fat-id $(1).fstab $(1).dlls
+	$(if $(4),e2fsck -fn '$(1)?offset=$(ROOT_OFFSET)' > $(1).fsck 2>&1 || { cat $(1).fsck; rm -f $(1).fsck; exit 1; })
+	rm -f $(1).fsck $(1).limine.conf $(1).fat-id $(1).fstab $(1).dlls
 endef
 
 # The root= an image's limine.conf names, as $(call image_root,IMAGE) in a
