@@ -145,6 +145,8 @@ export class Thread {
   ticket = 0;
   /** That came: what it waits in goes on, whatever signals there are. */
   resumed = false;
+  /** What it had of the CPU, in ms weighed by its process's nice value: whoever had least goes first. */
+  used = 0;
   /** What it does before it's a program (starting one). */
   starting: (() => void) | null = null;
 
@@ -190,6 +192,7 @@ export class Thread {
     if (this.state !== State.Waiting || this.ticket !== 0) return;
     this.unwatch();
     this.state = State.Runnable;
+    this.kernel.rested(this);
     this.kernel.enqueue(this);
   }
 
@@ -562,6 +565,8 @@ const ROOTS_PART = 8;
 
 /** How long a thread runs before another gets a turn (ms). */
 const SLICE = 4;
+/** How much more a ms of the CPU counts for each nice value: one of 5 gets a third of what one of 0 does, one of 19 a seventieth. */
+const NICER = 1.25;
 
 export class Kernel {
   readonly pool: Pool;
@@ -708,6 +713,7 @@ export class Kernel {
   createThread(p: Process, tid: number): Thread {
     this.checkThreads();
     const t = new Thread(this, p, tid);
+    t.used = this.level;
     useLdt(p, t.cpu);
     p.threads.push(t);
     this.threads.set(tid, t);
@@ -717,6 +723,27 @@ export class Kernel {
     if (t.queued) return;
     t.queued = true;
     this.queue.push(t);
+  }
+  /** What the last to run had had of the CPU before it did: about where all are who want it. */
+  private level = 0;
+  /**
+   * `t` has waited: it goes before those that computed meanwhile, so that who
+   * slept until a time, or for a message, isn't late for whoever just goes on
+   * computing. But what it didn't use isn't saved up: it's ahead by a slice
+   * at the most.
+   */
+  rested(t: Thread): void {
+    t.used = Math.max(t.used, this.level - SLICE);
+  }
+  /** Who runs next: the one that had least of the CPU, of those the one who came first. */
+  private next(): Thread | undefined {
+    const { queue } = this;
+    let at = 0;
+    for (let i = 1; i < queue.length; i++)
+      if (queue[i].used < queue[at].used) at = i;
+    const [t] = queue.splice(at, 1);
+    if (t !== undefined) this.level = Math.max(this.level, t.used);
+    return t;
   }
   /** Threads that wait for the filesystem, by what they wait for. */
   private readonly later = new Map<number, Thread>();
@@ -736,6 +763,7 @@ export class Kernel {
     t.ticket = 0;
     t.resumed = true;
     t.state = State.Runnable;
+    this.rested(t);
     this.enqueue(t);
   }
 
@@ -916,10 +944,11 @@ export class Kernel {
     const end = this.now() + ms;
     do {
       this.runTimers();
-      const t = this.queue.shift();
+      const t = this.next();
       if (t === undefined) return false;
       t.queued = false;
       if (t.state !== State.Runnable || t.proc.stopped) continue;
+      const start = this.now();
       try {
         this.runThread(t);
       } catch (e) {
@@ -930,6 +959,7 @@ export class Kernel {
         );
       }
       this.actFor(null);
+      t.used += (this.now() - start) * NICER ** t.proc.nice;
       // (What somebody waits for comes first.)
     } while (
       this.now() < end &&
