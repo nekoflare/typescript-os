@@ -141,6 +141,7 @@ export function send(
   second: Operand | null = null,
   more: More = {},
 ): Inst {
+  if (second !== null) second = apart(e, m, payload, second);
   return e.emit(
     // (A pixel has to wait for the one before it at the same place.)
     m.sfid === SFID.RENDER ? "sendc" : "send",
@@ -151,6 +152,26 @@ export function send(
 }
 
 // ---------------------------------------------------------------- payloads
+
+/** The second payload where the first isn't: they can't have a register in common, though they may be of the same value (a texel at x, x). */
+function apart(
+  e: Emitter,
+  m: Message,
+  first: Operand,
+  second: Operand,
+): Operand {
+  const [one, other] = [first.byte / GRF, second.byte / GRF];
+  if (
+    first.virtual !== second.virtual ||
+    one >= other + m.lengths[1] ||
+    other >= one + m.lengths[0]
+  )
+    return second;
+  const all = e.lanes(`${m.what}, again`, m.lengths[1]);
+  for (let n = 0; n < m.lengths[1]; n++)
+    put(e, all, n, { ...second, byte: second.byte + n * GRF });
+  return lanes(all, "ud");
+}
 
 /** Whether it's a register as it is: a value of each lane, in its place. */
 const whole = (o: Operand): boolean =>
