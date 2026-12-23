@@ -526,6 +526,18 @@ export function ext2Cases(k, tmp, rand, rounds) {
       const [u] = await on(e.image);
       is(u.fs.unclean, true, "unclean");
     },
+    async "names that lead elsewhere"() {
+      const [, d] = await ready(async (s) => {
+        await s.mkdir("/m/d");
+        await s.write("/m/d/good", fill(9, "g"));
+        await s.write("/m/d/xxxkeep", fill(9, "x"));
+      });
+      const { buffer, byteOffset, length } = d.image;
+      const at = Buffer.from(buffer, byteOffset, length).indexOf("xxxkeep");
+      d.image.set(new TextEncoder().encode("../keep"), at);
+      const [s] = await on(d.image);
+      is((await s.ls("/m/d")).join(), "good", "what's there");
+    },
     async "a directory that's in itself"() {
       const [, d] = await ready(async (s) => {
         await s.mkdir("/m/a");

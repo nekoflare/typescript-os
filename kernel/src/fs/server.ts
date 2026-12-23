@@ -43,6 +43,7 @@ import {
   MountTable,
   create,
   forCreation,
+  isName,
   link,
   list,
   makeDirectories,
@@ -371,7 +372,7 @@ export class FileServer {
   list(_c: Client, id: number): Listing {
     const d = this.directory(id);
     d.wasRead();
-    const all = d.listing();
+    const all = d.listing().filter((e) => isName(e.name));
     const covered = new Map<string, number>();
     for (const e of d.known())
       if (e.node instanceof Directory && e.node.mountedHere !== null)

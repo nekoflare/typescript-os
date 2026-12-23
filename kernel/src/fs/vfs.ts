@@ -199,8 +199,12 @@ export function find(dir: Directory, name: string): Vnode | undefined {
   const node = dir.find(name);
   return node === undefined ? undefined : belongs(dir, name, node);
 }
+/** Whether something can be called that. A damaged disk, or another computer, may say what can't be: put after a directory's path, it would lead elsewhere. */
+export const isName = (name: string): boolean =>
+  name !== "" && name !== "." && name !== ".." && !name.includes("/");
 export function list(dir: Directory): { name: string; node: Vnode }[] {
   return dir.list().filter((e) => {
+    if (!isName(e.name)) return false;
     // (What would be an error by itself is just not there.)
     if (e.node instanceof Directory && isIn(dir, e.node)) return false;
     belongs(dir, e.name, e.node);
