@@ -4289,14 +4289,18 @@ const keyEvents = () =>
   ecm.incoming.push(frame(1514, 2));
   ecm.incoming.push(new Uint8Array(10));
   ecm.incoming.push(new Uint8Array(0));
-  ecm.incoming.push(frame(1600, 3));
-  await until(() => got.length >= 2 && nic.stats.rxDropped >= 2);
+  // (One of 1600 bytes, in two transfers: the rest of it isn't a frame.)
+  ecm.incoming.push(frame(1536, 3));
+  ecm.incoming.push(frame(64, 3));
+  ecm.incoming.push(frame(1518, 4));
+  await until(() => got.length >= 3 && nic.stats.rxDropped >= 2);
   check(
-    "frames come in whole; a runt and one past wMaxSegmentSize are dropped",
-    got.length === 2 &&
+    "frames come in whole, one with a VLAN tag too; a runt and one past wMaxSegmentSize are dropped, all of it",
+    got.length === 3 &&
       got[0].length === 60 &&
       got[1].length === 1514 &&
       got[1][100] === 2 &&
+      got[2].length === 1518 &&
       nic.stats.rxDropped === 2,
     `${got.map((f) => f.length)} dropped ${nic?.stats.rxDropped}`,
   );
@@ -4604,14 +4608,21 @@ const keyEvents = () =>
         this.command(data);
         return new Uint8Array(0);
       }
-      if (s.request === 1)
+      if (s.request === 1) {
+        // (One that always has something to say, though never what's asked.)
+        if (this.chatty && this.responses.length === 0) {
+          await sleep(5);
+          return bytes(le32(7), le32(20), le32(0x4001000b), le32(0), le32(0));
+        }
         return (this.responses.shift() ?? bytes(0)).slice(0, s.length);
+      }
       throw stall();
     }
     command(d) {
       const type = u32(d, 0);
       const id = u32(d, 8);
       this.messages.push({ type, id, data: d.slice() });
+      if (this.chatty && type === 8) return;
       const reply = (len, fields = []) => {
         const b = new Uint8Array(len);
         b.set([...le32((type | 0x80000000) >>> 0), ...le32(len), ...le32(id)]);
@@ -4788,6 +4799,28 @@ const keyEvents = () =>
     rn.messages.map((m) => m.type.toString(16)).join(),
   );
   rn.keepaliveStatus = 0;
+  {
+    // A message that's shorter than it says, then one that isn't, for one notification.
+    const m = rn.messages.length;
+    rn.responses.push(bytes(le32(7), le32(400), le32(0)));
+    rn.respond(bytes(le32(8), le32(12), le32(78)));
+    check(
+      "a malformed message is passed over, and what's after it read",
+      await until(() =>
+        rn.messages.slice(m).some((x) => x.type === 0x80000008 && x.id === 78),
+      ),
+    );
+    rn.chatty = true;
+    check(
+      "a KEEPALIVE it never answers, though it keeps saying things: it's reset after 8 s all the same",
+      await until(() => rn.messages.slice(m).some((x) => x.type === 6), 20000),
+      rn.messages
+        .slice(m)
+        .map((x) => x.type.toString(16))
+        .join(),
+    );
+    rn.chatty = false;
+  }
   hc.unplug(3);
   await settled();
   check(

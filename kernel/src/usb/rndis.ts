@@ -368,8 +368,8 @@ class Rndis extends UsbNet {
     return this.classOut(SEND_ENCAPSULATED_COMMAND, 0, msg);
   }
 
-  /** A message from the device, if there's one (a response shorter than its header, or than its type's fields, is none). */
-  private async read(): Promise<DataView | null> {
+  /** A message from the device, if there's one ("malformed": one that's shorter than its type's fields, or than it says). */
+  private async read(): Promise<DataView | "malformed" | null> {
     let b: Uint8Array;
     try {
       b = await this.classIn(GET_ENCAPSULATED_RESPONSE, 0, RESPONSE);
@@ -386,16 +386,17 @@ class Rndis extends UsbNet {
     if (b.length < 8) return null;
     const v = view(b);
     const length = v.getUint32(4, true);
-    if (length > b.length || length < minLength(v.getUint32(0, true)))
-      return null;
     this.heard = timeNow();
+    if (length > b.length || length < minLength(v.getUint32(0, true)))
+      return "malformed";
     return new DataView(b.buffer, b.byteOffset, length);
   }
 
   /**
    * A request of `type`, with `fields` after its header ([MS-RNDIS] 3.1.5):
    * its completion, whatever its status. A reset's has no RequestID, and is
-   * known by its type. Throws if none comes within TIMEOUT_MS.
+   * known by its type. Throws if none comes within TIMEOUT_MS, whatever
+   * else does.
    */
   private request(type: number, fields = new Uint8Array(0)): Promise<DataView> {
     return this.exclusive(async () => {
@@ -407,18 +408,17 @@ class Rndis extends UsbNet {
       for (;;) {
         const m = await this.read();
         if (this.stopped) throw new Error("it stopped");
-        if (m !== null) {
+        if (m !== null && m !== "malformed") {
           if (
             m.getUint32(0, true) === COMPLETION + type &&
             (type === RESET_MSG || m.getUint32(8, true) === id)
           )
             return m;
           this.unasked(m);
-          continue;
         }
         if (timeNow() >= until)
           throw new Error(`no answer to ${NAMES[type] ?? hex(type)}`);
-        await sleep(REREAD_MS);
+        if (m === null) await sleep(REREAD_MS);
       }
     });
   }
@@ -432,7 +432,7 @@ class Rndis extends UsbNet {
       for (let n = 0; n < POLL_MAX && !this.stopped; n++) {
         const m = await this.read();
         if (m === null) return;
-        this.unasked(m);
+        if (m !== "malformed") this.unasked(m);
       }
     }).catch(() => {});
   }

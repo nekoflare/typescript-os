@@ -22,10 +22,11 @@
 //
 // Frames go as transfers on the bulk pipes, several queued each way, and
 // frames waiting their turn are bounded: ECM's a frame a transfer, ended by
-// a short packet; NCM's NTBs (CDC NCM 3), a header and a table of the
-// datagrams in them, as many as queued up while the transfers before were
-// under way. What comes in is checked before it's used: an NTB's offsets
-// and lengths lie within it and add up to no more than it holds, frames are
+// a short packet (one too long for that is dropped, all of it); NCM's NTBs
+// (CDC NCM 3), a header and a table of the datagrams in them, as many as
+// queued up while the transfers before were under way. What comes in is
+// checked before it's used: an NTB's offsets and lengths lie within it and
+// add up to no more than it holds, and no table is read twice; frames are
 // an Ethernet frame's size. The link is what NETWORK_CONNECTION and
 // CONNECTION_SPEED_CHANGE notifications say (CDC 1.2 6.3), each of which
 // may be spread over transfers; a function that says nothing within a
@@ -51,7 +52,7 @@ import type { Nic } from "@/net/nic";
 import { RECIPIENT_INTERFACE, TYPE_CLASS } from "./core";
 import type { UsbDevice } from "./core";
 import type { Interface } from "./descriptors";
-import { UsbError, XFER_BULK, XFER_INTERRUPT } from "./hcd";
+import { HALTS, UsbError, XFER_BULK, XFER_INTERRUPT } from "./hcd";
 import { quirksOf } from "./quirks";
 
 export const CLASS_COMM = 0x02;
@@ -95,6 +96,8 @@ const NOTIFICATION_MAX = 128;
 
 export const ETH_HEADER = 14;
 const ETH_CRC = 4;
+/** What a frame may be longer by, whether its function counts it or not: an 802.1Q tag. */
+const VLAN_TAG = 4;
 /** An Ethernet frame without its CRC, as the stack's MTU of 1500 makes it. */
 export const ETH_FRAME = 1514;
 /** The biggest frame (or ECM segment) taken from a device's descriptors. */
@@ -391,7 +394,9 @@ export function parseNtb(b: Uint8Array, largest: number): Uint8Array[] {
   const frames: Uint8Array[] = [];
   let taken = 0;
   let ndp = field(f.wide ? 12 : 10);
-  for (let n = 0; n < NTB_TABLES && ndp !== 0; n++) {
+  const seen: number[] = [];
+  while (seen.length < NTB_TABLES && ndp !== 0 && !seen.includes(ndp)) {
+    seen.push(ndp);
     if (ndp < f.nthLength || ndp % 4 !== 0 || ndp + f.ndpHeader > block) break;
     const s = v.getUint32(ndp, true);
     const crc = s === f.ndp ? 0 : s === f.ndpCrc ? ETH_CRC : -1;
@@ -596,7 +601,7 @@ export abstract class UsbNet {
   protected mac: Uint8Array = new Uint8Array(6);
   /** The biggest frame (no CRC) that goes out, and that's taken in. */
   protected txLimit = ETH_FRAME;
-  protected rxLimit = ETH_FRAME;
+  protected rxLimit = ETH_FRAME + VLAN_TAG;
   /** Transfers queued in and out, at most, and how big each one in is. */
   protected rxDepth = ECM_DEPTH;
   protected txDepth = ECM_DEPTH;
@@ -783,10 +788,10 @@ export abstract class UsbNet {
     }
   }
 
-  /** A transfer out failed: its frames are lost; a stall is cleared before anything else goes. */
+  /** A transfer out failed: its frames are lost; if it halted the pipe, that's cleared before anything else goes. */
   private sendFailed(e: unknown, endpoint: number): void {
     if (this.stopped) return;
-    if (!(e instanceof UsbError && e.status === "stall")) {
+    if (!(e instanceof UsbError && HALTS.has(e.status))) {
       this.pump();
       return;
     }
@@ -804,7 +809,7 @@ export abstract class UsbNet {
   /**
    * The bulk IN pipe, rxDepth transfers queued on it all along, each
    * unwrapped as it comes (in order). A failure fails what was queued
-   * after it: a stall is cleared, other errors are waited out; after
+   * after it, and is cleared, after a pause if it's no stall; after
    * MAX_ERRORS in a row the pipe is given up on.
    */
   private async receive(): Promise<void> {
@@ -842,11 +847,8 @@ export abstract class UsbNet {
       if (++errors > MAX_ERRORS)
         throw new Error(`${failure.message}, ${MAX_ERRORS} times in a row`);
       try {
-        if (failure.status === "stall") await this.usb.clearHalt(pipes.in);
-        else {
-          await sleep(RETRY_MS);
-          await this.usb.hc.resetEndpoint(pipes.in);
-        }
+        if (failure.status !== "stall") await sleep(RETRY_MS);
+        await this.usb.clearHalt(pipes.in);
       } catch (e) {
         if (this.stopped || this.usb.gone) return;
         if (!(e instanceof UsbError)) throw e;
@@ -943,6 +945,8 @@ class CdcNet extends UsbNet {
   private caps = 0;
   /** The device knows the MAC address (else it's asked for every frame). */
   private known = true;
+  /** ECM: what comes is the rest of a frame too long for a transfer. */
+  private skipping = false;
   /** A NETWORK_CONNECTION came. */
   private heard = false;
   private linkWait: { cancel(): void } | null = null;
@@ -973,8 +977,10 @@ class CdcNet extends UsbNet {
     this.caps = functional(this.control, FD_NCM, 6)?.[5] ?? 0;
     if (eth !== null) {
       const segment = eth[8] | (eth[9] << 8);
-      if (segment >= ETH_HEADER)
-        this.rxLimit = this.txLimit = Math.min(segment, FRAME_LIMIT);
+      if (segment >= ETH_HEADER) {
+        this.txLimit = Math.min(segment, FRAME_LIMIT);
+        this.rxLimit = this.txLimit + VLAN_TAG;
+      }
     }
     // The default setting first, where its network state starts anew (CDC ECM 3.3) and NCM's parameters are set (CDC NCM 7.2).
     const n = this.data.number;
@@ -998,9 +1004,10 @@ class CdcNet extends UsbNet {
       );
     await this.useData(this.setting);
     if (this.ntb === null) {
-      // A frame a transfer, and its CRC on some, in whole packets.
+      // A frame a transfer, and its CRC on some, with the short packet that ends it: a transfer that's full is part of a frame too long.
       const packet = Math.max(1, this.pipes?.packet ?? 1);
-      this.rxSize = alignUp(this.rxLimit + (this.crc ? ETH_CRC : 0), packet);
+      const longest = this.rxLimit + (this.crc ? ETH_CRC : 0);
+      this.rxSize = (Math.floor(longest / packet) + 1) * packet;
     }
     // What the stack takes: frames to its address, broadcasts and multicasts (CDC ECM 6.2.4; it sorts those itself); everything, if it doesn't know the address. Refused is as good.
     if (this.ntb === null || this.caps & NCM_FILTER)
@@ -1058,7 +1065,7 @@ class CdcNet extends UsbNet {
       }
       const size = d !== null && d.length >= 2 ? d[0] | (d[1] << 8) : 0;
       if (size >= ETH_HEADER && size <= FRAME_LIMIT) {
-        this.rxLimit = size;
+        this.rxLimit = size + VLAN_TAG;
         this.txLimit = Math.min(size, roomFor(p.out));
       }
     }
@@ -1087,7 +1094,13 @@ class CdcNet extends UsbNet {
       for (const f of parseNtb(data, this.rxLimit)) this.deliver(f);
       return;
     }
-    // ECM: a frame a transfer (CDC ECM 3.3.1); a zero-length packet ends one that filled the last.
+    // ECM: a frame a transfer (CDC ECM 3.3.1); one too long goes on in the next, up to one that isn't full.
+    const full = data.length >= this.rxSize;
+    if (full || this.skipping) {
+      if (full && !this.skipping) this.nic?.droppedByCard(1);
+      this.skipping = full;
+      return;
+    }
     if (data.length === 0) return;
     if (!this.crc) this.deliver(data);
     else if (data.length >= ETH_HEADER + ETH_CRC)
