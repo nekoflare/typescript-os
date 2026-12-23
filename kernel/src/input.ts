@@ -207,7 +207,8 @@ function key(code: string, down: boolean): void {
     held.add(code);
     const info = keyInfo(code, true);
     typed(info);
-    if (noRepeat(code, info.key)) return;
+    // (What it did may have waited for a driver's agent, whose news were delivered meanwhile: its release.)
+    if (!held.has(code) || noRepeat(code, info.key)) return;
     stopRepeat();
     repeating = code;
     const tick = (): void => {

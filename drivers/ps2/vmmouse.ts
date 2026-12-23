@@ -36,6 +36,7 @@ const DATA = 39;
 const STATUS = 40;
 const COMMAND = 41;
 const ENABLE = 0x45414552;
+const DISABLE = 0xf5;
 const REQUEST_ABSOLUTE = 0x53424152;
 const VERSION_ID = 0x3442554a;
 
@@ -53,12 +54,22 @@ let active = false;
 export function vmmouseInit(): boolean {
   active = false;
   if (backdoor(GETVERSION, 0)[1] !== MAGIC) return false;
+  // What's queued from before would be taken for the version.
+  let queued = backdoor(STATUS, 0)[0] & 0xffff;
+  for (; queued > 0; queued -= Math.min(queued, 4))
+    backdoor(DATA, Math.min(queued, 4));
   backdoor(COMMAND, ENABLE);
   if ((backdoor(STATUS, 0)[0] & 0xffff) === 0) return false;
   if (backdoor(DATA, 1)[0] !== VERSION_ID) return false;
   backdoor(COMMAND, REQUEST_ABSOLUTE);
   active = true;
   return true;
+}
+
+/** Turns it off: the pointer is the PS/2 mouse's again. */
+export function vmmouseStop(): void {
+  if (active) backdoor(COMMAND, DISABLE);
+  active = false;
 }
 
 export function vmmouseActive(): boolean {

@@ -41,7 +41,7 @@ class Pl061 implements GpioController {
     this.regs.w32(GPIOIC, 0xff);
   }
 
-  watch(pin: number, rising: boolean, onEdge: () => void): void {
+  watch(pin: number, rising: boolean, onEdge: () => void): () => void {
     if (pin < 0 || pin > 7) throw new Error(`${this.name}: no pin ${pin}`);
     const bit = 1 << pin;
     this.handlers[pin].push(onEdge);
@@ -53,6 +53,11 @@ class Pl061 implements GpioController {
     r.w32(GPIOIEV, rising ? r.u32(GPIOIEV) | bit : r.u32(GPIOIEV) & ~bit);
     r.w32(GPIOIC, bit);
     r.w32(GPIOIE, r.u32(GPIOIE) | bit);
+    return () => {
+      const hs = this.handlers[pin];
+      hs.splice(hs.indexOf(onEdge), 1);
+      if (!hs.length) r.w32(GPIOIE, r.u32(GPIOIE) & ~bit);
+    };
   }
 
   service(): void {
@@ -84,11 +89,13 @@ export const pl061Driver: Driver = {
     if (regs === null || phandle === null) return null;
     const g = new Pl061(dev.name, regs);
     let started = false;
+    let removed = false;
     let problem: string | null = null;
     // Its clock (apb_pclk) first.
     const ready = powerOf(dev)
       .up()
       .then(() => {
+        if (removed) return;
         g.start();
         dev.irq(0, "pl061", () => g.service());
         addGpioController(phandle, g);
@@ -105,6 +112,7 @@ export const pl061Driver: Driver = {
             ? `8 pins, ${g.interrupts} interrupts`
             : "starting",
       remove: () => {
+        removed = true;
         if (!started) return;
         g.stop();
         removeGpioController(phandle);

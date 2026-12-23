@@ -207,6 +207,7 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 - [ ] Devices: no PCI hotplug (PCIe's, or ACPI's for a slot: a Notify for a device with only an `_ADR` is left alone), no power management (_PSx, D-states: acpi.js's `DevicePower`), no driver unbinding beyond `unbind()`; one PS/2 controller, and only if the namespace describes it (a PC without ACPI, or whose namespace lacks PNP0303, has no keyboard: the FADT's 8042 flag isn't used)
 - [ ] Keyboard layouts: none is chosen for the machine, so the logon screen types with US's until somebody has logged on (then with the last session's); the keys only Japanese and Brazilian keyboards have (IntlRo, IntlYen, NumpadComma) type nothing; no editor for layouts (they're JSON files)
 - [ ] PS/2 keyboard LEDs aren't set (command 0xED)
+- [ ] PS/2: starting the mouse beside keys, a mouse firmware left reporting, one that resets and a mouse without a keyboard were tried only against kernel/tests/ps2test.mjs's simulated controller; a mouse whose packets are out of step stays so until it rests for 50 ms; a keyboard's web, mail, calculator, power and sleep keys, and Korean's two, are dropped
 - [ ] The keyboard's repeat delay and rate are fixed (no setting)
 
 ## Storage
@@ -397,7 +398,7 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 - [ ] Not checked on screen yet (written without a build): layout against Windows 95's dialog, the tree's lines and scrolling, the property sheets
 - [ ] What the old Devices app showed and this doesn't: PCI capabilities and BARs (`lspci -v`), live interrupt counts (Task Manager's Performance tab has the totals), interrupt controllers and ACPI tables (`acpi`)
 - [ ] Monitors: on a firmware's framebuffer alone, only the EDID the bootloader got at boot (Limine's; none by the Linux boot protocol), and only the first monitor; EDID's extension blocks other than CTA-861's (DisplayID) aren't read, nor CTA-861's other data blocks; no drivers for modems, printers or PCMCIA, so nothing lands there, though their icons are in; Print has no printer; Hardware Profiles and Performance are mostly static (one configuration, no virtual memory); Reserve Resources does nothing; the property pages' controls are shown, not working (Use automatic settings, Change Setting/Driver)
-- [ ] Removing a device whose driver has no `remove()` (bochs-display, PCI hosts, PS/2) frees its interrupts but leaves the hardware running; Refresh probes it again from scratch
+- [ ] Removing a device whose driver has no `remove()` (bochs-display, PCI hosts) frees its interrupts but leaves the hardware running; Refresh probes it again from scratch
 
 ## Notepad and Paint
 

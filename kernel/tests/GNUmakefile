@@ -15,6 +15,7 @@
 #   make test-fs    fstest, briefly (500 operations)
 #   make test-usb   usbtest
 #   make test-pwr   pwrtest
+#   make test-ps2   ps2test
 #   make test-aero  aerotest
 #   make test-gpu   gputest
 #   make test-font  text (src/font) on the host: metrics, shaping and glyphs
@@ -29,6 +30,9 @@
 #                   host, against simulated devices (hubs of every speed,
 #                   digitizers, floppies on CBI, sticks that misbehave,
 #                   serial converters and modems): V=1 prints all
+#   make ps2test    the PS/2 and GPIO drivers on the host, against a simulated
+#                   i8042 and PL061: keys as the mouse is started, devices
+#                   pulled out, removed and back again
 #   make nettest    the network stack on the host, two of them with a router
 #                   between that's simulated: IPv6, TCP, UDP and DNS over
 #                   either IP, damaged packets: V=1 prints all
@@ -212,13 +216,15 @@ define host_test
 	cd .. && node tests/$(1).mjs $(2) > "$(abspath $(RESULTS))/$(1).txt" || { cat "$(abspath $(RESULTS))/$(1).txt"; exit 1; }
 endef
 
-.PHONY: test-fs test-usb test-pwr test-aero test-gpu test-font test-flex test-net test-e1000 test-loader
+.PHONY: test-fs test-usb test-pwr test-ps2 test-aero test-gpu test-font test-flex test-net test-e1000 test-loader
 test-fs:
 	$(call host_test,fstest,1 500)
 test-usb:
 	$(call host_test,usbtest)
 test-pwr:
 	$(call host_test,pwrtest,1 2000)
+test-ps2:
+	$(call host_test,ps2test)
 test-aero:
 	$(call host_test,aerotest,1 300)
 test-gpu:
@@ -237,9 +243,11 @@ test-loader:
 test-dom:
 	$(call host_test,domtest)
 
-.PHONY: usbtest nettest e1000test loadertest domtest fstest pwrtest aerotest gputest virgltest flextest
+.PHONY: usbtest ps2test nettest e1000test loadertest domtest fstest pwrtest aerotest gputest virgltest flextest
 usbtest:
 	cd .. && node tests/usbtest.mjs $(if $(V),-v)
+ps2test:
+	cd .. && node tests/ps2test.mjs
 nettest:
 	cd .. && node tests/nettest.mjs $(if $(V),-v)
 e1000test:

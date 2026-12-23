@@ -13,39 +13,50 @@ import { powerButton } from "@/hw/acpi/events";
 
 export interface GpioController {
   readonly name: string;
-  /** Calls `onEdge` on each rising (or falling) edge of pin `pin`. */
-  watch(pin: number, rising: boolean, onEdge: () => void): void;
+  /** Calls `onEdge` on each rising (or falling) edge of pin `pin`; returns how to stop. */
+  watch(pin: number, rising: boolean, onEdge: () => void): () => void;
 }
 
-type Waiting = { pin: number; rising: boolean; onEdge: () => void };
+type Watch = {
+  pin: number;
+  rising: boolean;
+  onEdge: () => void;
+  /** Stops it at the controller; null while that isn't there. */
+  stop: (() => void) | null;
+};
 
 const controllers = new Map<number, GpioController>();
-const waiting = new Map<number, Waiting[]>();
+/** Who watches which pins, by their controller's phandle, whether that's there or not: it may go and come back. */
+const watches = new Map<number, Watch[]>();
 
-/** A controller's driver: its pins are here from now on (and what waited for them is wired). */
+/** A controller's driver: its pins are here from now on (and what's to be watched of them is wired). */
 export function addGpioController(phandle: number, c: GpioController): void {
   controllers.set(phandle, c);
-  for (const w of waiting.get(phandle) ?? [])
-    c.watch(w.pin, w.rising, w.onEdge);
-  waiting.delete(phandle);
+  for (const w of watches.get(phandle) ?? [])
+    w.stop = c.watch(w.pin, w.rising, w.onEdge);
 }
 
 export function removeGpioController(phandle: number): void {
   controllers.delete(phandle);
+  for (const w of watches.get(phandle) ?? []) w.stop = null;
 }
 
-/** Watches pin `pin` of the controller with this phandle, now or once its driver comes. */
+/** Watches pin `pin` of the controller with this phandle, now or once its driver comes; returns how to stop. */
 export function watchGpio(
   phandle: number,
   pin: number,
   rising: boolean,
   onEdge: () => void,
-): void {
-  const c = controllers.get(phandle);
-  if (c !== undefined) return c.watch(pin, rising, onEdge);
-  const list = waiting.get(phandle) ?? [];
-  list.push({ pin, rising, onEdge });
-  waiting.set(phandle, list);
+): () => void {
+  const stop = controllers.get(phandle)?.watch(pin, rising, onEdge) ?? null;
+  const w: Watch = { pin, rising, onEdge, stop };
+  const list = watches.get(phandle) ?? [];
+  list.push(w);
+  watches.set(phandle, list);
+  return () => {
+    list.splice(list.indexOf(w), 1);
+    w.stop?.();
+  };
 }
 
 const KEY_POWER = 116;
@@ -63,6 +74,7 @@ export const gpioKeysDriver: Driver = {
     const node = dev.fdt;
     if (node === null) return null;
     const keys: string[] = [];
+    const stops: (() => void)[] = [];
     let presses = 0;
     for (const k of node.children) {
       const g = k.cells("gpios");
@@ -70,15 +82,19 @@ export const gpioKeysDriver: Driver = {
       if (g.length < 3 || code === null) continue;
       const label = k.strings("label")[0] ?? k.name;
       // Pressed: the line goes active (high, unless it's active low).
-      watchGpio(g[0], g[1], (g[2] & GPIO_ACTIVE_LOW) === 0, () => {
+      const stop = watchGpio(g[0], g[1], (g[2] & GPIO_ACTIVE_LOW) === 0, () => {
         presses++;
         if (code === KEY_POWER) powerButton(`gpio-keys ${label}`);
         else print(`gpio-keys: ${label} (code ${code}) pressed`);
       });
+      stops.push(stop);
       keys.push(code === KEY_POWER ? `${label} (power)` : label);
     }
     return keys.length
-      ? { status: () => `${keys.join(", ")}; ${presses} presses` }
+      ? {
+          status: () => `${keys.join(", ")}; ${presses} presses`,
+          remove: () => stops.forEach((stop) => stop()),
+        }
       : null;
   },
 };
