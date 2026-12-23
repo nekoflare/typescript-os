@@ -1,7 +1,8 @@
 // Serial ports for the POSIX agent: what a program's terminal on one (serial.ts) asks goes to
 // the port (src/serial.ts), and what comes from it goes back, as fast as the terminal takes
 // it. Each port is opened by one terminal at a time; what's done to it happens in turn, so
-// that a port that's closing has written what it had before it's opened again.
+// that a port that's closing has written what it had before it's opened again. A write waits
+// for the turns before it (that it's open, that its line is set), but they aren't turns.
 import { print } from "jsos:intrinsics";
 import { clearTimeout, setTimeout } from "@/globals";
 import { DEFAULT_LINE, allSerialPorts, findSerial, onSerial } from "@/serial";
@@ -22,6 +23,8 @@ type Opened = {
   /** Writes under way. */
   writes: Set<Promise<void>>;
   closing: boolean;
+  /** The port is gone, or this is over: it isn't opened any more. */
+  gone: boolean;
 };
 
 const message = (e: unknown): string =>
@@ -46,6 +49,7 @@ export class SerialService {
       (port) => {
         for (const [id, o] of [...this.opened])
           if (o.port === port) {
+            o.gone = true;
             this.opened.delete(id);
             this.post({ type: "serial-gone", id });
           }
@@ -90,7 +94,7 @@ export class SerialService {
             line = port.line;
           }
           if (!sameLine(line, m.line) && this.opened.get(m.id) === o)
-            this.post({ type: "serial-line", id: m.id, line });
+            this.post({ type: "serial-line", id: m.id, line, n: m.n });
         });
       case "serial-modem":
         return this.inTurn(port, () => port.setModem(m.dtr, m.rts));
@@ -98,11 +102,10 @@ export class SerialService {
         return this.inTurn(port, () => port.setBreak(m.on));
       case "serial-write": {
         const bytes = m.data.length;
-        const w: Promise<void> = port
-          .write(m.data)
+        const w: Promise<void> = (this.turns.get(port) ?? Promise.resolve())
+          .then(() => port.write(m.data))
           .catch((e: unknown) => {
-            if (this.opened.get(m.id) === o)
-              print(`serial ${port.name}: writing: ${message(e)}`);
+            if (!o.gone) print(`serial ${port.name}: writing: ${message(e)}`);
           })
           .then(() => {
             o.writes.delete(w);
@@ -112,6 +115,14 @@ export class SerialService {
         o.writes.add(w);
         return;
       }
+      case "serial-drain":
+        void this.sent(o).then(() => {
+          if (this.opened.get(m.id) === o)
+            this.post({ type: "serial-drained", id: m.id });
+        });
+        return;
+      case "serial-flush":
+        return this.inTurn(port, () => port.flush());
       case "serial-taken":
         return port.taken(m.bytes);
       case "serial-close":
@@ -122,7 +133,12 @@ export class SerialService {
   private open(m: Extract<ToSerial, { type: "serial-open" }>): void {
     const port = findSerial(m.name);
     if (port === null) return this.post({ type: "serial-gone", id: m.id });
-    const o: Opened = { port, writes: new Set(), closing: false };
+    const o: Opened = {
+      port,
+      writes: new Set(),
+      closing: false,
+      gone: false,
+    };
     this.opened.set(m.id, o);
     const consumer: SerialConsumer = {
       data: (bytes: Uint8Array): void => {
@@ -141,7 +157,8 @@ export class SerialService {
       },
     };
     this.inTurn(port, async () => {
-      if (this.opened.get(m.id) !== o) return;
+      // (Closed already, it's opened all the same: what was written meanwhile is to go.)
+      if (o.gone) return;
       let line: LineSettings;
       try {
         line = await port.open(m.line, m.dtr, m.rts, consumer);
@@ -157,7 +174,7 @@ export class SerialService {
       }
       if (this.opened.get(m.id) !== o) return;
       if (!sameLine(line, m.line))
-        this.post({ type: "serial-line", id: m.id, line });
+        this.post({ type: "serial-line", id: m.id, line, n: m.n });
       this.post({
         type: "serial-status",
         id: m.id,
@@ -167,19 +184,28 @@ export class SerialService {
     });
   }
 
+  /** Waits until what was written is gone, from the port too, or DRAIN_MS has passed. */
+  private async sent(o: Opened): Promise<void> {
+    let timer = 0;
+    await Promise.race([
+      Promise.allSettled([...o.writes])
+        .then(() => o.port.drain())
+        .catch(() => {}),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(() => resolve(), DRAIN_MS);
+      }),
+    ]);
+    clearTimeout(timer);
+  }
+
   /** Closes a port once what was written to it is gone (or DRAIN_MS has passed), its modem lines dropped first if it's to hang up. */
   private close(id: number, o: Opened, hangUp: boolean): void {
     o.closing = true;
     this.opened.delete(id);
     this.inTurn(o.port, async () => {
-      let timer = 0;
-      await Promise.race([
-        Promise.allSettled([...o.writes]),
-        new Promise<void>((resolve) => {
-          timer = setTimeout(() => resolve(), DRAIN_MS);
-        }),
-      ]);
-      clearTimeout(timer);
+      // (Nothing is sent during a break.)
+      if (o.port.breaking) await o.port.setBreak(false).catch(() => {});
+      await this.sent(o);
       if (hangUp) await o.port.setModem(false, false).catch(() => {});
       await o.port.close();
     });
@@ -190,7 +216,7 @@ export class SerialService {
     this.unwatch();
     for (const [id, o] of [...this.opened]) {
       this.opened.delete(id);
-      o.closing = true;
+      o.closing = o.gone = true;
       this.inTurn(o.port, () => o.port.close());
     }
   }

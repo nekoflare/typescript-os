@@ -5,14 +5,16 @@
 //
 // - IFC_ENABLE, before anything else as it's opened, and to disable it as
 //   it's closed;
-// - SET_BAUDRATE, the rate as it is (the chip takes the nearest it has),
-//   and SET_LINE_CTL, stop bits, parity and data bits (what it doesn't have
-//   it stalls);
+// - SET_LINE_CTL, stop bits, parity and data bits (what it doesn't have it
+//   stalls), and SET_BAUDRATE, the rate as it is (the chip takes the
+//   nearest it has);
 // - SET_FLOW (Table 9): the handshake (DTR, CTS for RTS/CTS flow control)
 //   and the flow replacement (RTS, or flow control); SET_MHS: DTR and RTS,
 //   each with a bit that says it's to change (RTS is flow control's while
 //   that's on);
-// - SET_BREAK.
+// - SET_BREAK;
+// - GET_COMM_STATUS (Table 8), which says how much is still to be sent, and
+//   PURGE, which throws away what is, or what came.
 //
 // It has no interrupt endpoint: its modem lines are asked for (GET_MDMSTS)
 // four times a second while it's open.
@@ -21,6 +23,7 @@
 // FreeBSD's (ISC: kernel/src/usb/NOTICES.md).
 import { print } from "jsos:intrinsics";
 import type { Driver, DriverInstance } from "@/hw/device";
+import { sleep } from "@/hw/wait";
 import type { LineSettings } from "@/serial";
 import type { UsbDevice } from "@/usb/core";
 import { UsbError } from "@/usb/hcd";
@@ -28,6 +31,7 @@ import {
   UsbSerial,
   VENDOR_INTERFACE_IN,
   VENDOR_INTERFACE_OUT,
+  characterMs,
   hasBulkPair,
   le32,
   parityCode,
@@ -177,6 +181,8 @@ const SET_LINE_CTL = 0x03;
 const SET_BREAK = 0x05;
 const SET_MHS = 0x07;
 const GET_MDMSTS = 0x08;
+const GET_COMM_STATUS = 0x10;
+const PURGE = 0x12;
 const SET_FLOW = 0x13;
 const SET_BAUDRATE = 0x1e;
 // SET_MHS's wValue.
@@ -184,6 +190,12 @@ const MHS_DTR = 0x01;
 const MHS_RTS = 0x02;
 const MHS_DTR_CHANGES = 0x0100;
 const MHS_RTS_CHANGES = 0x0200;
+// PURGE's wValue: the transmit queue, or both.
+const PURGE_TX = 0x05;
+const PURGE_ALL = 0x0f;
+/** GET_COMM_STATUS's answer, and where ulAmountInOutQueue is in it. */
+const COMM_STATUS_BYTES = 19;
+const OUT_QUEUE = 12;
 // SET_FLOW's ulControlHandshake and ulFlowReplace.
 const DTR_ACTIVE = 0x01;
 const CTS_HANDSHAKE = 0x08;
@@ -194,7 +206,8 @@ class Cp210x implements Chip {
   readonly name = "Silicon Labs CP210x";
   private dtr = false;
   private rts = false;
-  private rtscts = false;
+  /** The line as it was last set. */
+  private line: LineSettings | null = null;
 
   constructor(
     private readonly usb: UsbDevice,
@@ -217,11 +230,46 @@ class Cp210x implements Chip {
   }
 
   async close(): Promise<void> {
+    // (Disabled with something in its queues, a CP2108 may hang.)
+    await this.request(PURGE, PURGE_ALL).catch(() => {});
     await this.request(IFC_ENABLE, 0);
   }
 
+  async empty(): Promise<boolean> {
+    const s = await this.usb.controlIn(
+      VENDOR_INTERFACE_IN,
+      GET_COMM_STATUS,
+      0,
+      this.iface,
+      COMM_STATUS_BYTES,
+    );
+    if (s.subarray(OUT_QUEUE, OUT_QUEUE + 4).some((b) => b !== 0)) return false;
+    // (The character that's on its way isn't in the queue any more.)
+    if (this.line !== null) await sleep(characterMs(this.line));
+    return true;
+  }
+
+  async flush(): Promise<void> {
+    await this.request(PURGE, PURGE_TX);
+  }
+
+  /** The format first, which may be refused: nothing has changed then. What fails after it is undone. */
   async setLine(line: LineSettings): Promise<void> {
-    await this.request(SET_BAUDRATE, 0, le32(line.rate));
+    await this.format(line);
+    const was = this.line;
+    try {
+      await this.rate(line);
+    } catch (e) {
+      this.line = was;
+      if (was !== null) {
+        await this.format(was).catch(() => {});
+        await this.rate(was).catch(() => {});
+      }
+      throw e;
+    }
+  }
+
+  private async format(line: LineSettings): Promise<void> {
     try {
       await this.request(
         SET_LINE_CTL,
@@ -233,19 +281,20 @@ class Cp210x implements Chip {
         throw new RangeError(`${this.name} can't do that line`);
       throw e;
     }
-    this.rtscts = line.rtscts;
+  }
+
+  private async rate(line: LineSettings): Promise<void> {
+    await this.request(SET_BAUDRATE, 0, le32(line.rate));
+    this.line = line;
     await this.flow();
   }
 
   /** SET_FLOW: the lines as they're set, or RTS/CTS flow control; no XON/XOFF. */
   private async flow(): Promise<void> {
+    const rtscts = this.line?.rtscts === true;
     const flow = new Uint8Array(16);
-    flow.set(
-      le32((this.dtr ? DTR_ACTIVE : 0) | (this.rtscts ? CTS_HANDSHAKE : 0)),
-    );
-    const replace = le32(
-      this.rtscts ? RTS_HANDSHAKE : this.rts ? RTS_ACTIVE : 0,
-    );
+    flow.set(le32((this.dtr ? DTR_ACTIVE : 0) | (rtscts ? CTS_HANDSHAKE : 0)));
+    const replace = le32(rtscts ? RTS_HANDSHAKE : this.rts ? RTS_ACTIVE : 0);
     flow.set(replace, 4);
     // (The XON limit, which XON/XOFF alone would use: the first CP2102Ns,
     // A01s, take what RTS does from it, their erratum CP2102N_E104.)
@@ -257,7 +306,8 @@ class Cp210x implements Chip {
     this.dtr = dtr;
     this.rts = rts;
     let value = MHS_DTR_CHANGES | (dtr ? MHS_DTR : 0);
-    if (!this.rtscts) value |= MHS_RTS_CHANGES | (rts ? MHS_RTS : 0);
+    if (this.line?.rtscts !== true)
+      value |= MHS_RTS_CHANGES | (rts ? MHS_RTS : 0);
     await this.request(SET_MHS, value);
   }
 

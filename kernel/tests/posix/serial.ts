@@ -43,7 +43,7 @@ export class Loopback {
         if (m.line.rate > 3000000 && was !== null) {
           this.log.push(`refused ${m.line.rate}`);
           return this.later(() =>
-            this.tell({ type: "serial-line", id: m.id, line: was }),
+            this.tell({ type: "serial-line", id: m.id, line: was, n: m.n }),
           );
         }
         this.line = m.line;
@@ -66,6 +66,11 @@ export class Loopback {
           this.tell({ type: "serial-data", id: m.id, data });
         });
       }
+      case "serial-drain":
+        return this.later(() =>
+          this.tell({ type: "serial-drained", id: m.id }),
+        );
+      case "serial-flush":
       case "serial-taken":
         return;
       case "serial-close":

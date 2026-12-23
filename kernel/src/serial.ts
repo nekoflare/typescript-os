@@ -98,6 +98,10 @@ export type SerialOps = {
   setBreak(on: boolean): Promise<void>;
   /** Sends `data`: settles when it's gone to the hardware. */
   write(data: Uint8Array): Promise<void>;
+  /** Settles once what was written has left the hardware too, as far as it can tell (default: it can't). */
+  drain?(): Promise<void>;
+  /** Throws away what was written and isn't sent yet, as far as the hardware can: writes under way settle. */
+  flush?(): Promise<void>;
   /** (Agent 0's, for a driver's agent's port: so much of what came was taken.) */
   taken?(bytes: number): void;
 };
@@ -210,8 +214,12 @@ export class SerialPort {
     this.consumer = null;
     this.given = 0;
     this.wake();
+    const { breaking } = this;
     this.breaking = false;
-    if (!this.gone) await this.ops.close();
+    if (this.gone) return;
+    // (A break lasts until it's ended, whoever has the port open.)
+    if (breaking) await this.ops.setBreak(false).catch(() => {});
+    await this.ops.close();
   }
 
   /** The line as it's set. */
@@ -238,6 +246,16 @@ export class SerialPort {
       throw new RangeError(`a ${data.length}-byte write`);
     await this.ops.write(data);
     this.stats.txBytes += data.length;
+  }
+
+  /** Settles once what was written has left the hardware, as far as that can tell. */
+  async drain(): Promise<void> {
+    if (this.consumer !== null) await this.ops.drain?.();
+  }
+
+  /** Throws away what was written and isn't sent yet. */
+  async flush(): Promise<void> {
+    if (this.consumer !== null) await this.ops.flush?.();
   }
 
   /** Whoever has it open dealt with `bytes` of what came: more may come. */
@@ -421,6 +439,8 @@ handle("serial.break", (_from, id: number, on: boolean) =>
 handle("serial.write", (_from, id: number, data: Uint8Array) =>
   local(id).write(data),
 );
+handle("serial.drain", (_from, id: number) => remotePorts.get(id)?.drain());
+handle("serial.flush", (_from, id: number) => remotePorts.get(id)?.flush());
 handle("serial.taken", (_from, id: number, bytes: number) =>
   remotePorts.get(id)?.taken(bytes),
 );
@@ -445,6 +465,8 @@ handle(
       setModem: (dtr, rts) => call("serial.modem", dtr, rts),
       setBreak: (on) => call("serial.break", on),
       write: (data) => call("serial.write", data),
+      drain: () => call("serial.drain"),
+      flush: () => call("serial.flush"),
       taken: (bytes) => void tell(from, "serial.taken", id, bytes),
     });
     fromAgents.set(`${from}:${id}`, port);

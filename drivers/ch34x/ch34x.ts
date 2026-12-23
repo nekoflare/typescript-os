@@ -9,7 +9,8 @@
 //   wIndex); its version (5Fh), which says how its line and its modem lines
 //   are set (one that doesn't say is taken for a new one);
 // - the line: the rate, as a prescaler (one of 12 MHz divided by 1, 2, 16,
-//   128 or 1024) and what's taken from 256 for the divisor of that, and a
+//   128 or 1024; a CH340 or CH341 takes the first with a divisor of 9 at
+//   least) and what's taken from 256 for the divisor of that, and a
 //   line control register (receiver and transmitter on, data bits, parity,
 //   stop bits). A CH340 or CH341 has registers for them, but the line
 //   control one, which came with version 30h: the older do 8N1 alone. A
@@ -20,7 +21,8 @@
 //   bit (a CH343 has a register of its own for it).
 //
 // Its status comes on the interrupt endpoint: CTS, DSR, RI and DCD, active
-// low, in the low bits of its third byte (a CH343's last). None has 1.5
+// low, in the low bits of its third byte (a CH343's last), when they change;
+// as they are, a CH340's or CH341's are in a register. None has 1.5
 // stop bits, and only a CH343 RTS/CTS flow control (which another leaves
 // out of the line it says it set).
 //
@@ -65,6 +67,7 @@ const RESET = 0xa1;
 const SET_DTR_RTS = 0xa4;
 // Registers.
 const REG_STATUS = 0x06;
+const REG_STATUS2 = 0x07;
 const REG_PRESCALER = 0x12;
 const REG_DIVISOR = 0x13;
 const REG_PAD = 0x0f;
@@ -104,7 +107,10 @@ const RATE_MAX: Record<Ch34xVariant, number> = {
   CH343: 6_000_000,
 };
 
-/** The prescaler (bits 2-0; bit 7 where a CH341's version has it) and 256 minus the divisor (bits 15-8) that come nearest to `rate`; null if it can't. */
+/** What it holds of what's to be sent, at most (bytes): not known, so as much as a PL2303. */
+const FIFO = 256;
+
+/** The prescaler (bits 2-0; bit 7 where a CH341's version has it) and 256 minus the divisor (bits 15-8) that come nearest to `rate`; null if that isn't within 3% of it. */
 export function ch34xRate(
   v: Ch34xVariant,
   rate: number,
@@ -119,15 +125,25 @@ export function ch34xRate(
   else if (rate > 367) [clock, prescaler] = [93_750, 1];
   else [clock, prescaler] = [11_719, 0];
   let divisor = Math.round(clock / rate);
-  if (divisor > 256) return null;
-  // (921600 on a CH341: 12 MHz / 13, which the above would miss.)
-  if (rate === 921600 && v === "CH341") [divisor, prescaler] = [13, 7];
+  const off = (c: number, d: number): number => Math.abs(c / d - rate);
+  // A CH341 has 12 MHz too, for divisors of 9 to 255 (921600: 13).
+  const fine = Math.round(12_000_000 / rate);
+  if (
+    prescaler === 3 &&
+    v === "CH341" &&
+    fine >= 9 &&
+    fine <= 255 &&
+    off(12_000_000, fine) < off(clock, divisor)
+  )
+    [clock, prescaler, divisor] = [12_000_000, 7, fine];
+  if (divisor > 256 || off(clock, divisor) > rate * 0.03) return null;
   const now = v === "CH341" && version >= VERSION_PRESCALER ? 0x80 : 0;
   return (((256 - divisor) & 0xff) << 8) | prescaler | now;
 }
 
 class Ch34x implements Chip {
   readonly name: string;
+  readonly fifo = FIFO;
   private version = VERSION_UNKNOWN;
   private dtr = false;
   private rts = false;
@@ -233,9 +249,27 @@ class Ch34x implements Chip {
     await this.registers(REG_BREAK, brk & 0xff, REG_LCR, lcr & 0xff);
   }
 
+  /** (Whether a CH343 has them in that register isn't known.) */
+  async lines(): Promise<LineReport | null> {
+    if (this.variant === "CH343") return null;
+    const r = await this.usb.controlIn(
+      VENDOR_IN,
+      READ_REGISTERS,
+      REG_STATUS | (REG_STATUS2 << 8),
+      0,
+      2,
+    );
+    return r.length < 2 ? null : this.report(r[0]);
+  }
+
   notified(bytes: Uint8Array): LineReport | null {
     if (bytes.length < 4) return null;
-    const s = ~bytes[this.variant === "CH343" ? bytes.length - 1 : 2];
+    return this.report(bytes[this.variant === "CH343" ? bytes.length - 1 : 2]);
+  }
+
+  /** The lines, active low. */
+  private report(low: number): LineReport {
+    const s = ~low;
     return {
       status: {
         cts: (s & 1) !== 0,

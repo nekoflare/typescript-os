@@ -5,10 +5,11 @@
 // the class requests; and the data interface (class 0Ah), with a bulk
 // endpoint each way, which the driver takes along with the first. Which one
 // that is, the communications interface's functional descriptors say: the
-// Call Management one's bDataInterface, else the Union one's first
-// subordinate (CDC 1.2 5.2.3.2, PSTN 1.2 5.3.1); without them, an
-// interface next to it (or itself, if it has the bulk endpoints). The data
-// interface's endpoints may be in an alternate setting of it.
+// Union one's subordinates (CDC 1.2 5.2.3.2), else the Call Management
+// one's bDataInterface (PSTN 1.2 5.3.1), which many a composite device has
+// wrong; without them, it's itself or an interface next to it. It's the
+// first of these that has the bulk endpoints, and no driver yet. They may
+// be in an alternate setting of it.
 //
 // The requests are SET_LINE_CODING (PSTN 1.2 6.3.10),
 // SET_CONTROL_LINE_STATE (6.3.12) and SEND_BREAK (6.3.13, if its ACM
@@ -23,10 +24,11 @@
 //
 // Some devices are known by their IDs (ACM_QUIRKS, and the acm.quirks= boot
 // option: "1004:6000:cmoverdata,..."), and some vendors' interfaces are
-// ACM's too. How the data interface is found, the quirks and the vendors'
-// interfaces are derived from FreeBSD's (BSD-2-Clause: kernel/src/usb/NOTICES.md).
+// ACM's too. How a neighbour is taken for the data interface, the quirks
+// and the vendors' interfaces are derived from FreeBSD's (BSD-2-Clause:
+// kernel/src/usb/NOTICES.md).
 import { print } from "jsos:intrinsics";
-import { claim } from "@/hw/device";
+import { claim, unbind } from "@/hw/device";
 import type { Driver, DriverInstance, Match } from "@/hw/device";
 import type { LineSettings } from "@/serial";
 import type { UsbDevice } from "@/usb/core";
@@ -128,19 +130,16 @@ function functional(
   return d !== undefined && d.length >= length ? d : null;
 }
 
-/** The number of the data interface of communications interface `control`, or null. */
-function dataInterface(
+/** The numbers of what may be the data interface of communications interface `control`, the likeliest first. */
+function dataInterfaces(
   usb: UsbDevice,
   control: Interface,
   quirks: Set<AcmQuirk>,
-): number | null {
-  const cm = quirks.has("nocm")
-    ? null
-    : functional(control, CALL_MANAGEMENT, 5);
-  if (cm !== null) return cm[4];
-  const union = functional(control, UNION, 5);
-  if (union !== null) return union[4];
-  if (hasBulkPair(control)) return control.number;
+): number[] {
+  const said = [...(functional(control, UNION, 5)?.subarray(4) ?? [])];
+  const cm = functional(control, CALL_MANAGEMENT, 5);
+  if (cm !== null && !quirks.has("nocm")) said.push(cm[4]);
+  said.push(control.number);
   // The one after it, unless only the one before it is a CDC data interface.
   const current = usb.interfaces();
   const at = current.findIndex((i) => i.number === control.number);
@@ -148,9 +147,10 @@ function dataInterface(
   const after = current[at + 1];
   const isData = (i: Interface | undefined): boolean =>
     i !== undefined && i.class === CLASS_CDC_DATA && i.subclass === 0;
-  if (after !== undefined && (isData(after) || !isData(before)))
-    return after.number;
-  return before?.number ?? null;
+  const next =
+    after !== undefined && (isData(after) || !isData(before)) ? after : before;
+  if (next !== undefined) said.push(next.number);
+  return said;
 }
 
 /** The longest notification taken (SerialState is 10 bytes). */
@@ -216,6 +216,11 @@ class Acm implements Chip {
       )
         throw e;
     }
+  }
+
+  /** (CTS doesn't come: it's always on.) */
+  async lines(): Promise<LineReport> {
+    return { status: { cts: true }, events: [] };
   }
 
   async setLine(line: LineSettings): Promise<LineSettings> {
@@ -294,25 +299,22 @@ export const acmDriver: Driver = {
       d.product,
       d.release,
     );
-    const n = dataInterface(usb, iface, quirks);
-    if (n === null) return null;
     // Its setting now, or the first with the endpoints.
-    const current = usb.interfaces().find((i) => i.number === n);
-    const data =
-      current !== undefined && hasBulkPair(current)
-        ? current
-        : usb.configuration?.interfaces.find(
-            (i) => i.number === n && hasBulkPair(i),
-          );
-    if (data === undefined) return null;
-    if (n !== iface.number) {
-      const node = usb.interfaceNode(n);
-      if (
-        node === null ||
-        !claim(node, acmDriver, { status: () => `${dev.name}'s data` })
+    const settings = [
+      ...usb.interfaces(),
+      ...(usb.configuration?.interfaces ?? []),
+    ].filter(hasBulkPair);
+    const data = dataInterfaces(usb, iface, quirks)
+      .filter(
+        (n) => n === iface.number || usb.interfaceNode(n)?.driver === null,
       )
-        return null;
-    }
+      .map((n) => settings.find((i) => i.number === n))
+      .find((i) => i !== undefined);
+    if (data === undefined) return null;
+    const node =
+      data.number === iface.number ? null : usb.interfaceNode(data.number);
+    const taken: DriverInstance = { status: () => `${dev.name}'s data` };
+    if (node !== null && !claim(node, acmDriver, taken)) return null;
     // (Without a Call Management descriptor, call management is over the data interface.)
     const cm = functional(iface, CALL_MANAGEMENT, 5);
     const acm = functional(iface, ABSTRACT_CONTROL, 4);
@@ -327,7 +329,7 @@ export const acmDriver: Driver = {
         cm === null ? CM_HANDLES | CM_OVER_DATA : cm[3],
         acm === null ? 0 : acm[3],
         quirks,
-        data === current ? null : data,
+        usb.interfaces().includes(data) ? null : data,
         Math.min(STATUS_BYTES, intr?.maxPacket ?? STATUS_BYTES),
       ),
       "ttyACM",
@@ -340,7 +342,10 @@ export const acmDriver: Driver = {
     });
     return {
       status: () => serial.status(),
-      remove: () => serial.stop(),
+      remove: () => {
+        serial.stop();
+        if (node?.instance === taken) unbind(node);
+      },
       ready,
     };
   },

@@ -15,11 +15,15 @@
 //   in wIndex's high byte;
 // - SET_LATENCY_TIMER: how long the chip holds a packet that isn't full
 //   before sending it anyway (16 ms, as it is at power-up: AN232B-04 3.1);
-//   RESET: what's in its buffers thrown away, as it's opened.
+//   RESET: what's in its buffers thrown away, as it's opened;
+// - GET_MODEM_STATUS: the two bytes below, asked for: whether its
+//   transmitter is empty.
 //
 // Every packet that comes begins with two bytes of status, the modem lines'
 // and the line's (an overrun, parity and framing errors, a break), and the
-// data follows. Reads ask for what the latency timer's worth of data at the
+// data follows. Without data, they repeat the line's of the last character,
+// so only what wasn't there before counts then; a break is the 00h that ends
+// a packet's data, which isn't data. Reads ask for what the latency timer's worth of data at the
 // rate fills, so that a trickle isn't held back long in a big transfer
 // (AN232B-04 3.3).
 //
@@ -32,17 +36,18 @@ import { print } from "jsos:intrinsics";
 import type { Driver, DriverInstance } from "@/hw/device";
 import type { LineEvent, LineSettings } from "@/serial";
 import type { UsbDevice } from "@/usb/core";
-import { XFER_BULK } from "@/usb/hcd";
+import { UsbError, XFER_BULK } from "@/usb/hcd";
 import { quirksOf } from "@/usb/quirks";
 import {
   UsbSerial,
+  VENDOR_IN,
   VENDOR_OUT,
   endpointOf,
   hasBulkPair,
   parityCode,
   stopCode,
   type Chip,
-  type LineReport,
+  type Received,
 } from "@/usb/usbserial";
 
 /** FTDI's chips, by what they're called. */
@@ -765,6 +770,7 @@ const MODEM_CTRL = 0x01;
 const SET_FLOW_CTRL = 0x02;
 const SET_BAUD_RATE = 0x03;
 const SET_DATA = 0x04;
+const GET_MODEM_STATUS = 0x05;
 const SET_LATENCY_TIMER = 0x09;
 const MODEM_DTR = 0x01;
 const MODEM_RTS = 0x02;
@@ -772,6 +778,12 @@ const MODEM_DTR_CHANGES = 0x0100;
 const MODEM_RTS_CHANGES = 0x0200;
 const FLOW_RTS_CTS = 0x01;
 const DATA_BREAK = 0x4000;
+// The line's status, a packet's second byte.
+const LINE_OVERRUN = 0x02;
+const LINE_PARITY = 0x04;
+const LINE_FRAMING = 0x08;
+const LINE_BREAK = 0x10;
+const LINE_SENT = 0x40;
 /** The chip's latency timer (ms), and the most packets a read asks for. */
 const LATENCY_MS = 16;
 const READ_PACKETS = 8;
@@ -866,6 +878,8 @@ class Ftdi implements Chip {
   readonly name: string;
   private breaking = false;
   private line: LineSettings | null = null;
+  /** The last packet's line status. */
+  private last = 0;
 
   constructor(
     private readonly usb: UsbDevice,
@@ -888,14 +902,20 @@ class Ftdi implements Chip {
   }
 
   async start(): Promise<void> {
-    await this.request(SET_LATENCY_TIMER, LATENCY_MS);
+    // (An FT232A's is always 16 ms, as others' is until it's set: one that refuses it works too.)
+    if (this.variant === "FT232A") return;
+    await this.request(SET_LATENCY_TIMER, LATENCY_MS).catch((e: unknown) => {
+      if (!(e instanceof UsbError) || e.status === "gone") throw e;
+    });
   }
 
   async open(): Promise<void> {
     await this.request(RESET, 0);
+    this.breaking = false;
+    this.last = 0;
   }
 
-  private data(line: LineSettings): number {
+  private data(line: LineSettings, breaking = this.breaking): number {
     if (line.dataBits !== 7 && line.dataBits !== 8)
       throw new RangeError(`${line.dataBits} data bits`);
     if (line.stopBits === 1.5) throw new RangeError("1.5 stop bits");
@@ -903,7 +923,7 @@ class Ftdi implements Chip {
       line.dataBits |
       (parityCode(line) << 8) |
       (stopCode(line) << 11) |
-      (this.breaking ? DATA_BREAK : 0)
+      (breaking ? DATA_BREAK : 0)
     );
   }
 
@@ -933,8 +953,19 @@ class Ftdi implements Chip {
 
   async setBreak(on: boolean): Promise<void> {
     if (this.line === null) throw new Error("its line isn't set");
+    await this.request(SET_DATA, this.data(this.line, on));
     this.breaking = on;
-    await this.request(SET_DATA, this.data(this.line));
+  }
+
+  async empty(): Promise<boolean> {
+    const s = await this.usb.controlIn(
+      VENDOR_IN,
+      GET_MODEM_STATUS,
+      0,
+      this.port,
+      2,
+    );
+    return s.length < 2 || (s[1] & LINE_SENT) !== 0;
   }
 
   readSize(line: LineSettings, maxPacket: number): number {
@@ -945,39 +976,50 @@ class Ftdi implements Chip {
     );
   }
 
-  unpack(bytes: Uint8Array): { data: Uint8Array; report: LineReport | null } {
+  unpack(bytes: Uint8Array): Received[] {
+    const all: Received[] = [];
     const data = new Uint8Array(bytes.length);
-    let length = 0;
-    let modem = -1;
-    let line = 0;
+    let from = 0;
+    let to = 0;
     for (let at = 0; at + 2 <= bytes.length; at += this.packet) {
-      modem = bytes[at];
-      line |= bytes[at + 1];
+      const modem = bytes[at];
+      const line = bytes[at + 1];
       const part = bytes.subarray(
         at + 2,
         Math.min(at + this.packet, bytes.length),
       );
-      data.set(part, length);
-      length += part.length;
-    }
-    if (modem < 0) return { data: data.subarray(0, 0), report: null };
-    const events: LineEvent[] = [];
-    if (line & 0x02) events.push("overrun");
-    if (line & 0x04) events.push("parity");
-    if (line & 0x08) events.push("framing");
-    if (line & 0x10) events.push("break");
-    return {
-      data: data.subarray(0, length),
-      report: {
-        status: {
-          cts: (modem & 0x10) !== 0,
-          dsr: (modem & 0x20) !== 0,
-          ri: (modem & 0x40) !== 0,
-          dcd: (modem & 0x80) !== 0,
+      data.set(part, to);
+      to += part.length;
+      let news = line;
+      if (part.length === 0) news &= ~this.last;
+      else if (line & LINE_BREAK) {
+        if (part[part.length - 1] === 0) to--;
+        else news &= ~LINE_BREAK;
+      }
+      this.last = line;
+      const events: LineEvent[] = [];
+      if (news & LINE_OVERRUN) events.push("overrun");
+      if (news & LINE_PARITY) events.push("parity");
+      if (news & LINE_FRAMING) events.push("framing");
+      if (news & LINE_BREAK) events.push("break");
+      // (Packets nothing happened in are given as one.)
+      const more = at + this.packet + 2 <= bytes.length;
+      if (more && events.length === 0) continue;
+      all.push({
+        data: data.subarray(from, to),
+        report: {
+          status: {
+            cts: (modem & 0x10) !== 0,
+            dsr: (modem & 0x20) !== 0,
+            ri: (modem & 0x40) !== 0,
+            dcd: (modem & 0x80) !== 0,
+          },
+          events,
         },
-        events,
-      },
-    };
+      });
+      from = to;
+    }
+    return all;
   }
 }
 

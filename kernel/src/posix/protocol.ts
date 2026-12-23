@@ -210,7 +210,9 @@ export type FromSound =
 // Serial ports are the desktop's agent's, too (serialservice.ts): a terminal of the POSIX
 // kernel's (serial.ts) opens one by its name, with a number of its own for each time it's
 // opened. What comes is sent no faster than it's taken (as the port allows: src/serial.ts),
-// and the POSIX kernel writes no more than it's been told is gone, and SERIAL_UNSENT.
+// and the POSIX kernel writes no more than it's been told is gone, and SERIAL_UNSENT. The
+// lines it asks for are numbered (`n`, the one it's opened with too), so that an answer to
+// one isn't taken for the next one's.
 
 /** What the POSIX kernel has written to a port that isn't gone yet, at most (bytes): as much as one of the port's writes may be. */
 export const SERIAL_UNSENT = 16384;
@@ -221,13 +223,18 @@ export type ToSerial =
       id: number;
       name: string;
       line: LineSettings;
+      n: number;
       dtr: boolean;
       rts: boolean;
     }
-  | { type: "serial-line"; id: number; line: LineSettings }
+  | { type: "serial-line"; id: number; line: LineSettings; n: number }
   | { type: "serial-modem"; id: number; dtr: boolean; rts: boolean }
   | { type: "serial-break"; id: number; on: boolean }
   | { type: "serial-write"; id: number; data: Uint8Array }
+  /** To be told once what was written has left the port, too (or a while has gone by). */
+  | { type: "serial-drain"; id: number }
+  /** What was written and isn't sent yet is thrown away. */
+  | { type: "serial-flush"; id: number }
   /** So many bytes of what came were taken: more may come. */
   | { type: "serial-taken"; id: number; bytes: number }
   /** It's over once what was written is gone (or a while has gone by), its modem lines dropped first if it's to hang up. */
@@ -244,8 +251,9 @@ export type FromSerial =
   | { type: "serial-data"; id: number; data: Uint8Array }
   /** So many bytes of what was written are gone: more may be written. */
   | { type: "serial-written"; id: number; bytes: number }
-  /** The line as it's set, where that isn't what was asked. */
-  | { type: "serial-line"; id: number; line: LineSettings }
+  | { type: "serial-drained"; id: number }
+  /** The line as it's set, where that isn't what was asked (by the `n`th). */
+  | { type: "serial-line"; id: number; line: LineSettings; n: number }
   /** It's gone, or couldn't be opened. */
   | { type: "serial-gone"; id: number };
 

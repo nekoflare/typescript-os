@@ -46,6 +46,10 @@ const shims = {
       path: "intrinsics",
       namespace: "shim",
     }));
+    b.onResolve({ filter: /^@\/globals$/ }, () => ({
+      path: "globals",
+      namespace: "shim",
+    }));
     b.onResolve(
       {
         filter:
@@ -68,6 +72,9 @@ const shims = {
         export const wallClock = () => Date.now();
         export const machineInfo = () => ({ memory: 1 << 30 });
         export const bootOption = (n) => ${T}.options[n];`,
+      globals: `
+        export const setTimeout = (f, ms) => globalThis.setTimeout(f, ms / ${SPEED});
+        export const clearTimeout = (h) => globalThis.clearTimeout(h);`,
       wait: `
         export const sleep = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms) / ${SPEED}));
         export function timer(ms) {
@@ -155,6 +162,7 @@ const entry = `
   export { cp210xDriver } from "../drivers/cp210x/cp210x";
   export { acmDriver } from "../drivers/acm/acm";
   export { allSerialPorts, findSerial, SERIAL_WINDOW } from "./src/serial";
+  export { SerialService } from "./src/posix/serialservice";
   export { cdcNetDriver, parseNtb, parseMac } from "../drivers/cdcnet/cdcnet";
   export { rndisDriver, parsePackets } from "../drivers/cdcnet/rndis";
   export { allNics, formatMac } from "./src/net/nic";
@@ -9000,7 +9008,7 @@ const keyEvents = () =>
 
 // ---------------------------------------------------------------- serial ports
 
-/** A serial converter or modem: what it's asked (its vendor and class requests answered as `answer` says, refused where `refuse` does), what's written to it, and what it says (rx: on its bulk IN endpoint, status: on its interrupt one). */
+/** A serial converter or modem: what it's asked (its vendor and class requests answered as `answer` says, refused where `refuse` does, each after `delay` ms), what's written to it (each write in `requests` too, once `hold`, if it's there, has settled), and what it says (rx: on its bulk IN endpoint, status: on its interrupt one). */
 class SerialModel extends Model {
   constructor(o) {
     super(o);
@@ -9010,6 +9018,7 @@ class SerialModel extends Model {
     this.reads = [];
   }
   async classRequest(s) {
+    if (this.o.delay) await sleep(this.o.delay);
     if (this.o.refuse?.(s)) throw stall();
     if (s.requestType & 0x80)
       return (this.o.answer?.(s) ?? new Uint8Array(s.length)).slice(
@@ -9018,24 +9027,35 @@ class SerialModel extends Model {
       );
     return new Uint8Array(0);
   }
-  async transfer(ep, data) {
-    if ((ep & 0x80) === 0) {
-      this.written.push(...data);
-      return data;
-    }
+  async write(data) {
+    if (this.hold) await this.hold;
+    this.requests.push({ written: String.fromCharCode(...data) });
+    this.written.push(...data);
+    return data;
+  }
+  /** (A read's promise is its queue's, which takes the wait back when it's called off.) */
+  transfer(ep, data) {
+    if ((ep & 0x80) === 0) return this.write(data);
     if (ep === this.o.intr) return this.status.take();
     this.reads.push(data);
+    if (this.fail) {
+      const why = this.fail;
+      this.fail = null;
+      return Promise.reject(new k.UsbError(why, why));
+    }
     return this.rx.take();
   }
   /** Its vendor and class requests from the `from`th request on, as [bmRequestType, bRequest, wValue, wIndex] (and the data, if there was any). */
   asked(from = 0) {
     return this.requests
       .slice(from)
-      .filter((r) => (r.requestType & 0x60) !== 0)
+      .filter((r) => r.written !== undefined || (r.requestType & 0x60) !== 0)
       .map((r) =>
-        r.data?.length
-          ? [r.requestType, r.request, r.value, r.index, [...r.data]]
-          : [r.requestType, r.request, r.value, r.index],
+        r.written !== undefined
+          ? r.written
+          : r.data?.length
+            ? [r.requestType, r.request, r.value, r.index, [...r.data]]
+            : [r.requestType, r.request, r.value, r.index],
       );
   }
 }
@@ -9464,7 +9484,9 @@ for (const d of [
       s.request === 0x5f
         ? bytes(0x31, 0)
         : s.request === 0x95
-          ? bytes(0x51, 0xc3)
+          ? s.value === 0x0706
+            ? bytes(0xf7, 0)
+            : bytes(0x51, 0xc3)
           : null,
     config: {
       interfaces: [
@@ -9499,6 +9521,12 @@ for (const d of [
   const got = opener();
   let at = ch.requests.length;
   await port.open(LINE_8N1(115200), true, true, got.consumer);
+  check(
+    "its lines are read as it's opened (DCD), as it only says when they change",
+    json(port.status) ===
+      json({ cts: false, dsr: false, dcd: true, ri: false }),
+    json(port.status),
+  );
   const set = await port.setLine({ ...LINE_8N1(921600), rtscts: true });
   check(
     "115200 8N1 in its registers (6 MHz / 52), 921600 as 12 MHz / 13; DTR and RTS active low; no RTS/CTS",
@@ -9507,6 +9535,7 @@ for (const d of [
         [0x40, 0x9a, 0x1312, 0xcc83],
         [0x40, 0x9a, 0x2518, 0x00c3],
         [0x40, 0xa4, 0x9f, 0],
+        [0xc0, 0x95, 0x0706, 0],
         [0x40, 0x9a, 0x1312, 0xf387],
         [0x40, 0x9a, 0x2518, 0x00c3],
       ]) &&
@@ -9544,8 +9573,16 @@ for (const d of [
       ]),
     json(ch.asked(at)),
   );
+  check(
+    "CH340: a rate 12 MHz divides better has that (576000: 21, 256000: 47); one nothing's within 3% of is refused, a CH343's too",
+    k.ch34xRate("CH341", 576000) === (((256 - 21) << 8) | 0x87) &&
+      k.ch34xRate("CH341", 256000) === (((256 - 47) << 8) | 0x87) &&
+      k.ch34xRate("CH341", 1843200) === null &&
+      k.ch34xRate("CH343", 5000000) === null &&
+      k.ch34xRate("CH343", 6000000) === ((254 << 8) | 7),
+  );
   ch.status.push(bytes(0, 0, 0xfc, 0));
-  await until(() => got.status !== null);
+  await until(() => got.status?.cts === true);
   check(
     "its status, active low: CTS and DSR",
     got.status?.cts && got.status?.dsr && !got.status?.dcd && !got.status?.ri,
@@ -9590,6 +9627,7 @@ for (const d of [
       json([
         [0x40, 0x9a, 0x1312, 0xb202],
         [0x40, 0xa4, 0xff, 0],
+        [0xc0, 0x95, 0x0706, 0],
       ]) && seven instanceof RangeError,
     json(old.asked(at)),
   );
@@ -9669,8 +9707,8 @@ for (const d of [
     json(cp.asked(at).filter((r) => !polled(r))) ===
       json([
         [0x41, 0, 1, 0],
-        [0x41, 0x1e, 0, 0, [0x00, 0xc2, 0x01, 0x00]],
         [0x41, 3, 0x0800, 0],
+        [0x41, 0x1e, 0, 0, [0x00, 0xc2, 0x01, 0x00]],
         [0x41, 0x13, 0, 0, flow(0, 0)],
         [0x41, 7, 0x0303, 0],
       ]),
@@ -9690,22 +9728,46 @@ for (const d of [
     rtscts: true,
   });
   await port.setModem(true, false);
-  const refused = await port.setLine({ ...LINE_8N1(9600), dataBits: 5 }).then(
+  const refused = await port.setLine({ ...LINE_8N1(19200), dataBits: 5 }).then(
     () => null,
     (e) => e,
   );
   const asked = cp.asked(at).filter((r) => !polled(r));
   check(
-    "9600 8M2 with RTS/CTS: CTS's handshake and RTS flow control; then only DTR is the host's; 5 data bits stalled, and refused",
-    json(asked.slice(0, 5)) ===
+    "9600 8M2 with RTS/CTS: CTS's handshake and RTS flow control; then only DTR is the host's; 5 data bits stalled, and refused, with the rate as it was",
+    json(asked) ===
       json([
-        [0x41, 0x1e, 0, 0, [0x80, 0x25, 0, 0]],
         [0x41, 3, 0x0832, 0],
+        [0x41, 0x1e, 0, 0, [0x80, 0x25, 0, 0]],
         [0x41, 0x13, 0, 0, flow(0x09, 0x80)],
         [0x41, 7, 0x0101, 0],
-        [0x41, 0x1e, 0, 0, [0x80, 0x25, 0, 0]],
+        [0x41, 3, 0x0500, 0],
       ]) && refused instanceof RangeError,
     json(asked),
+  );
+  // (19 bytes: 5 to be sent at first, and 3 that came, which don't count.)
+  let queued = 5;
+  cp.o.answer = (s) => {
+    if (s.request !== 0x10) return null;
+    const status = new Uint8Array(19);
+    status[8] = 3;
+    status[12] = queued;
+    queued = Math.max(0, queued - 4);
+    return status;
+  };
+  at = cp.requests.length;
+  await port.drain();
+  await port.flush();
+  check(
+    "a CP2102 is asked until its transmit queue is empty; what it holds is purged",
+    json(cp.asked(at).filter((r) => !polled(r))) ===
+      json([
+        [0xc1, 0x10, 0, 0],
+        [0xc1, 0x10, 0, 0],
+        [0xc1, 0x10, 0, 0],
+        [0x41, 0x12, 5, 0],
+      ]),
+    json(cp.asked(at)),
   );
   at = cp.requests.length;
   await port.close();
@@ -9765,6 +9827,7 @@ for (const d of [
   const got = opener();
   let at = acm.requests.length;
   await port.open(LINE_8N1(9600), true, false, got.consumer);
+  check("CTS is on from the start", port.status.cts, json(port.status));
   await port.setBreak(true);
   check(
     "opened: SET_LINE_CODING (9600 8N1), SET_CONTROL_LINE_STATE (DTR); SEND_BREAK",
@@ -9778,7 +9841,7 @@ for (const d of [
   );
   acm.status.push(bytes(0xa1, 0x20, 0, 0, 0, 0, 2, 0, 0x03, 0));
   acm.rx.push(bytes(ascii("OK\r\n")));
-  await until(() => got.status !== null && got.bytes.length === 4);
+  await until(() => got.status?.dcd && got.bytes.length === 4);
   check(
     "SerialState says DCD and DSR (CTS is always on); its data as it is",
     got.status?.dcd &&
@@ -9827,6 +9890,317 @@ for (const d of [
     "unplugged, both interfaces' nodes and the port are gone",
     k.allSerialPorts().length === 0 && node("1-3:1.1") === null,
   );
+
+  // Two functions, whose Call Management descriptors both name interface 1, as their Unions don't.
+  const control = (number, addr) => ({
+    number,
+    cls: 2,
+    sub: 2,
+    proto: 1,
+    extra: [
+      [5, 0x24, 0x01, 0x00, 1],
+      [4, 0x24, 0x02, 0x02],
+      [5, 0x24, 0x06, number, number + 1],
+    ],
+    endpoints: [{ addr, type: 3, mps: 16, interval: 16 }],
+  });
+  const two = new SerialModel({
+    vid: 0x2341,
+    pid: 0x0044,
+    speed: "full",
+    config: {
+      interfaces: [
+        control(0, 0x81),
+        { number: 1, cls: 0x0a, endpoints: bulkPair(0x82, 0x02, 64) },
+        control(2, 0x83),
+        { number: 3, cls: 0x0a, endpoints: bulkPair(0x84, 0x04, 64) },
+      ],
+    },
+  });
+  hc.plug(3, two);
+  await settled();
+  check(
+    "a Union goes before a Call Management descriptor: two functions, each with its own data interface",
+    k.allSerialPorts().length === 2 &&
+      node("1-3:1.1")?.instance?.status() === "1-3:1.0's data" &&
+      node("1-3:1.3")?.instance?.status() === "1-3:1.2's data",
+    json(["1-3:1.1", "1-3:1.3"].map((n) => node(n)?.instance?.status())),
+  );
+  hc.unplug(3);
+  await settled();
+}
+
+// --- A port as a terminal has it (posix/serialservice.ts), of an FT232R whose requests take a while.
+{
+  let left = 0;
+  const ftdi = new SerialModel({
+    vid: 0x0403,
+    pid: 0x6001,
+    release: 0x0600,
+    speed: "full",
+    delay: 10,
+    // (Its latency timer refused; its transmitter is empty the `left`th time it's asked.)
+    refuse: (s) => s.request === 9,
+    answer: (s) =>
+      s.request === 5 ? bytes(0x31, left-- > 0 ? 0x20 : 0x60) : null,
+    config: {
+      interfaces: [
+        { number: 0, cls: 0xff, endpoints: bulkPair(0x81, 0x02, 64) },
+      ],
+    },
+  });
+  hc.plug(3, ftdi);
+  await settled();
+  check(
+    "one that refuses the latency timer's request is a port all the same",
+    k.findSerial("ttyUSB0") !== null,
+    T.log.slice(-3).join(" | "),
+  );
+  const told = [];
+  const service = new k.SerialService((m) => told.push(m));
+  const tell = (type, id, o = {}) => service.receive({ type, id, ...o });
+  const open = (id, rate = 9600) =>
+    tell("serial-open", id, {
+      name: "ttyUSB0",
+      line: LINE_8N1(rate),
+      n: 1,
+      dtr: true,
+      rts: true,
+    });
+  const write = (id, s) => tell("serial-write", id, { data: bytes(ascii(s)) });
+  const close = (id) => tell("serial-close", id, { hangUp: true });
+  const idle = async () => {
+    for (let n = -1; n !== ftdi.requests.length; await sleep(300))
+      n = ftdi.requests.length;
+  };
+  const RESET = [0x40, 0, 0, 0];
+  const RATE = [0x40, 3, 0x4138, 0];
+  const opening = [
+    RESET,
+    RATE,
+    [0x40, 4, 0x0008, 0],
+    [0x40, 2, 0, 0],
+    [0x40, 1, 0x0303, 0],
+  ];
+  const SENT = [0xc0, 5, 0, 0];
+  const DOWN = [0x40, 1, 0x0300, 0];
+
+  let at = ftdi.requests.length;
+  left = 2;
+  open(1);
+  write(1, "first");
+  close(1);
+  open(2);
+  write(2, "second");
+  close(2);
+  await idle();
+  check(
+    "opened, written and closed at once, twice: each is opened, its text goes, it's sent, then the lines go down",
+    json(ftdi.asked(at)) ===
+      json([
+        ...opening,
+        "first",
+        SENT,
+        SENT,
+        SENT,
+        DOWN,
+        ...opening,
+        "second",
+        SENT,
+        DOWN,
+      ]),
+    json(ftdi.asked(at)),
+  );
+
+  open(3);
+  await idle();
+  at = ftdi.requests.length;
+  tell("serial-line", 3, { line: LINE_8N1(115200), n: 2 });
+  write(3, "fast");
+  tell("serial-break", 3, { on: true });
+  tell("serial-break", 3, { on: false });
+  write(3, "after");
+  left = 1;
+  tell("serial-drain", 3);
+  await idle();
+  check(
+    "what's written after a line is set, or a break, goes out once that's done; then it's told that it's sent",
+    json(ftdi.asked(at)) ===
+      json([
+        [0x40, 3, 0x001a, 0],
+        [0x40, 4, 0x0008, 0],
+        [0x40, 2, 0, 0],
+        "fast",
+        [0x40, 4, 0x4008, 0],
+        [0x40, 4, 0x0008, 0],
+        "after",
+        SENT,
+        SENT,
+      ]) && told.at(-1).type === "serial-drained",
+    json([ftdi.asked(at), told.slice(-3)]),
+  );
+  tell("serial-line", 3, { line: { ...LINE_8N1(9600), dataBits: 5 }, n: 3 });
+  tell("serial-line", 3, { line: LINE_8N1(9600), n: 4 });
+  await idle();
+  const answers = told.filter((m) => m.type === "serial-line");
+  check(
+    "a line it can't do is answered with what it is, and which was asked",
+    json(answers) ===
+      json([{ type: "serial-line", id: 3, line: LINE_8N1(115200), n: 3 }]),
+    json(answers),
+  );
+
+  // What the bus still has (the other end holds it, say) is thrown away.
+  at = ftdi.requests.length;
+  ftdi.hold = new Promise(() => {});
+  const lines = T.log.length;
+  write(3, "never");
+  await sleep(50);
+  tell("serial-flush", 3);
+  await sleep(50);
+  ftdi.hold = null;
+  write(3, "next");
+  await idle();
+  check(
+    "a flush calls off what's still to be written, without a word; what's written then goes",
+    json(ftdi.asked(at)) === json(["next"]) &&
+      T.log.length === lines &&
+      told.filter((m) => m.type === "serial-written").at(-2)?.bytes === 5,
+    json([ftdi.asked(at), T.log.slice(lines), told.slice(-2)]),
+  );
+
+  // What comes: a break's 00h isn't data, and it's told after what came before it, once.
+  told.length = 0;
+  ftdi.rx.push(
+    bytes(0x01, 0x60, new Array(62).fill(0x55), 0x01, 0x70, ascii("abc"), 0),
+  );
+  for (let i = 0; i < 3; i++) ftdi.rx.push(bytes(0x01, 0x70));
+  ftdi.rx.push(bytes(0x01, 0x60, ascii("d"), 0));
+  ftdi.rx.push(bytes(0x01, 0x70));
+  await idle();
+  check(
+    "FTDI: a break comes after the data before it, without its 00h; status alone that says it again isn't another, one that's new is",
+    json(
+      told.map((m) =>
+        m.type === "serial-data"
+          ? String.fromCharCode(...m.data)
+          : m.events.join(),
+      ),
+    ) === json(["U".repeat(62) + "abc", "break", "d\0", "break"]),
+    json(told),
+  );
+
+  at = ftdi.requests.length;
+  tell("serial-break", 3, { on: true });
+  close(3);
+  open(4);
+  await idle();
+  check(
+    "a break that's on as it's closed is ended, and the next opening has none",
+    json(ftdi.asked(at)) ===
+      json([
+        [0x40, 4, 0x4008, 0],
+        [0x40, 4, 0x0008, 0],
+        SENT,
+        DOWN,
+        ...opening,
+      ]),
+    json(ftdi.asked(at)),
+  );
+
+  // A read fails, and in the pause after it the port is closed and opened again.
+  ftdi.o.delay = 0;
+  ftdi.fail = "transaction";
+  ftdi.rx.push(bytes(0x01, 0x60));
+  await until(() => ftdi.fail === null);
+  close(4);
+  open(5);
+  await idle();
+  told.length = 0;
+  ftdi.rx.push(bytes(0x01, 0x60, ascii("x")));
+  await idle();
+  check(
+    "a read loop of before a close leaves the next opening's alone",
+    told.some((m) => m.type === "serial-data"),
+    json(told),
+  );
+  // One called off by something else (its endpoint cleared) is read again.
+  await device("1-3").cancel(0x81);
+  await idle();
+  told.length = 0;
+  ftdi.rx.push(bytes(0x01, 0x60, ascii("y")));
+  await idle();
+  check(
+    "and a read that's called off while the port is open isn't the last",
+    told.some((m) => m.type === "serial-data"),
+    json(told),
+  );
+  service.stop();
+  await idle();
+  hc.unplug(3);
+  await settled();
+
+  const old = new SerialModel({
+    ...ftdi.o,
+    release: 0x0200,
+    refuse: undefined,
+  });
+  hc.plug(3, old);
+  await settled();
+  check(
+    "an FT232A isn't asked for a latency timer",
+    /FT232A/.test(k.findSerial("ttyUSB0")?.describe() ?? "") &&
+      old.asked().length === 0,
+    json(old.asked()),
+  );
+  hc.unplug(3);
+  await settled();
+
+  // A Siemens cable's status is the UART state alone.
+  const siemens = new SerialModel({
+    vid: 0x11f5,
+    pid: 0x0003,
+    usb: 0x0110,
+    release: 0x0300,
+    speed: "full",
+    intr: 0x81,
+    config: {
+      interfaces: [
+        {
+          number: 0,
+          cls: 0xff,
+          endpoints: [
+            { addr: 0x81, type: 3, mps: 10, interval: 1 },
+            ...bulkPair(0x83, 0x02, 64),
+          ],
+        },
+      ],
+    },
+  });
+  hc.plug(3, siemens);
+  await settled();
+  const port = k.findSerial("ttyUSB0");
+  const got = opener();
+  await port?.open(LINE_8N1(300), true, true, got.consumer);
+  siemens.status.push(bytes(0x81));
+  await until(() => got.status !== null);
+  check(
+    "a Siemens cable's lines are its status's first byte",
+    got.status?.dcd && got.status?.cts && !got.status?.dsr,
+    json(got.status),
+  );
+  // (30 characters at 300 baud: a second.)
+  const from = performance.now();
+  await port?.write(new Uint8Array(30));
+  await port?.drain();
+  const took = (performance.now() - from) * SPEED;
+  check(
+    "a PL2303, which can't say when all is sent, is given the time that takes",
+    took >= 990,
+    `${took} ms`,
+  );
+  hc.unplug(3);
+  await settled();
 }
 
 // --- Bugs found when the stack was compared with another: fixed.

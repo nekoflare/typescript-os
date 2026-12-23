@@ -60,6 +60,11 @@ export class SerialTty extends Tty {
   private unsent = 0;
   /** The line as it was last asked for. */
   private asked: LineSettings | null = null;
+  /** How many lines were asked for: the answers to all but the last are late. */
+  private asks = 0;
+  /** Drains asked for, and those that are over. */
+  private drains = 0;
+  private drained = 0;
 
   constructor(
     private readonly serial: Serial,
@@ -93,6 +98,7 @@ export class SerialTty extends Tty {
       id: this.id,
       name: this.name,
       line: this.asked,
+      n: ++this.asks,
       dtr: up,
       rts: up,
     });
@@ -123,6 +129,7 @@ export class SerialTty extends Tty {
     this.node = null;
     this.pending = [];
     this.unsent = 0;
+    this.drained = this.drains;
   }
 
   /** Sends what was written, as far as what isn't gone yet allows. */
@@ -166,13 +173,21 @@ export class SerialTty extends Tty {
     super.flushInput();
   }
 
+  override flushOutput(): void {
+    super.flushOutput();
+    if (this.id !== 0) this.serial.send!({ type: "serial-flush", id: this.id });
+  }
+
+  /** Waits until the port has what was written, then until it's sent. */
   override drain(t: Thread): void {
-    if (
-      (this.output.length > 0 || this.unsent > 0) &&
-      this.id !== 0 &&
-      !this.hungUp
-    )
-      t.block([this.canWrite]);
+    if (this.id === 0 || this.hungUp) return;
+    const mine = t.call.drain as number | undefined;
+    if (mine !== undefined && this.drained >= mine) return;
+    if (mine === undefined && this.output.length === 0 && this.unsent === 0) {
+      t.call.drain = ++this.drains;
+      this.serial.send!({ type: "serial-drain", id: this.id });
+    }
+    t.block([this.canWrite]);
   }
 
   override setAttributes(b: Uint8Array, when: number): void {
@@ -191,7 +206,12 @@ export class SerialTty extends Tty {
     const line = lineOf(cflag, ospeed);
     if (this.asked !== null && sameLine(line, this.asked)) return;
     this.asked = line;
-    this.serial.send!({ type: "serial-line", id: this.id, line });
+    this.serial.send!({
+      type: "serial-line",
+      id: this.id,
+      line,
+      n: ++this.asks,
+    });
   }
 
   override modemLines(): number {
@@ -237,13 +257,20 @@ export class SerialTty extends Tty {
     this.pump();
   }
 
+  /** What was written is sent, for who asked first. */
+  drainIsOver(): void {
+    this.drained++;
+    this.canWrite.wake();
+  }
+
   statusIs(status: ModemStatus, events: readonly LineEvent[]): void {
     this.status = { ...status };
     if (events.includes("break")) this.inputBreak();
   }
 
-  /** The line as the port set it, which wasn't what was asked: termios says it. */
-  lineIs(line: LineSettings): void {
+  /** The line as the port set it, which wasn't what was asked by the `n`th: termios says it, unless another was asked for since. */
+  lineIs(line: LineSettings, n: number): void {
+    if (n !== this.asks) return;
     const t = this.termios;
     if (t.ospeed !== 0) t.ospeed = t.ispeed = line.rate;
     let c = t.cflag & ~(CSIZE | CSTOPB | PARENB | PARODD | CRTSCTS);
@@ -326,7 +353,9 @@ export class Serial {
       case "serial-status":
         return tty.statusIs(m.status, m.events);
       case "serial-line":
-        return tty.lineIs(m.line);
+        return tty.lineIs(m.line, m.n);
+      case "serial-drained":
+        return tty.drainIsOver();
       case "serial-gone":
         return tty.gone();
     }

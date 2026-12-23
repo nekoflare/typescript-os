@@ -11,10 +11,12 @@
 //   whose flow control, if it's on, holds the other end); and the interrupt
 //   IN endpoint, for the lines' changes, or for a chip without one, its
 //   lines asked for four times a second;
-// - writes, on the bulk OUT endpoint, queued as they come.
+// - writes, on the bulk OUT endpoint, queued as they come. They're done when
+//   the chip has them; when it has sent them (drain) it says, or that's
+//   reckoned from the rate and how much it holds.
 //
 // Closing it stops the reading and calls off what's under way.
-import { print } from "jsos:intrinsics";
+import { print, timeNow } from "jsos:intrinsics";
 import type { Device } from "@/hw/device";
 import { sleep } from "@/hw/wait";
 import {
@@ -44,6 +46,9 @@ export type LineReport = {
   events: LineEvent[];
 };
 
+/** A part of what a read brought: data, and what's said of the lines after it. */
+export type Received = { data: Uint8Array; report: LineReport | null };
+
 /** What's particular to a chip. */
 export interface Chip {
   /** "FTDI FT232R": for people. */
@@ -60,12 +65,20 @@ export interface Chip {
   setBreak(on: boolean): Promise<void>;
   /** How much a read asks for, with that line (default: four packets). */
   readSize?(line: LineSettings, maxPacket: number): number;
-  /** What a read brought: the data in it, and what it says of the lines (FTDI's packets begin with their status). Default: all of it is data. */
-  unpack?(bytes: Uint8Array): { data: Uint8Array; report: LineReport | null };
+  /** What a read brought: the data in it, and what it says of the lines (FTDI's packets begin with their status), in the order they came. Default: all of it is data. */
+  unpack?(bytes: Uint8Array): Received[];
   /** What came on the interrupt endpoint: what it says of the lines, if anything. */
   notified?(bytes: Uint8Array): LineReport | null;
   /** The lines, asked for (a chip without an interrupt endpoint): every POLL_MS while it's open. */
   poll?(): Promise<LineReport | null>;
+  /** The lines as it's opened (a chip that only says when they change). */
+  lines?(): Promise<LineReport | null>;
+  /** Whether all that was written is sent. */
+  empty?(): Promise<boolean>;
+  /** For a chip that can't say that: how much it holds, at most (bytes). */
+  readonly fifo?: number;
+  /** Throws away what it holds that isn't sent yet. */
+  flush?(): Promise<void>;
 }
 
 /** How often a chip without an interrupt endpoint is asked for its lines (ms). */
@@ -75,6 +88,9 @@ export const STATUS_BYTES = 64;
 /** Reads that fail in a row before reading is given up, and the pause after each (ms). */
 const READ_ERRORS = 50;
 const RETRY_MS = 20;
+/** How often a chip is asked whether all is sent, and how long that's waited for at most (ms). */
+const DRAIN_POLL_MS = 10;
+const DRAIN_MS = 30000;
 
 const message = (e: unknown): string =>
   e instanceof Error ? e.message : String(e);
@@ -96,6 +112,11 @@ export function uartState(bits: number, cts?: boolean): LineReport {
     events,
   };
 }
+
+/** How long a character takes on a line (ms). */
+export const characterMs = (l: LineSettings): number =>
+  ((1 + l.dataBits + (l.parity === "none" ? 0 : 1) + l.stopBits) * 1000) /
+  l.rate;
 
 /** Little-endian 32 bits. */
 export function le32(v: number): Uint8Array {
@@ -169,6 +190,10 @@ export class UsbSerial {
   /** Counts its openings: a loop of an earlier one stops. 0: closed. */
   private opened = 0;
   private openings = 0;
+  /** Counts what was thrown away of what was written: the writes called off by that didn't fail. */
+  private flushes = 0;
+  /** When a chip that can't say it has sent all that was written (Chip.fifo). */
+  private sentBy = 0;
   private stopped = false;
   problem = "";
 
@@ -205,6 +230,8 @@ export class UsbSerial {
       setModem: (dtr, rts) => this.inTurn(() => this.chip.setModem(dtr, rts)),
       setBreak: (on) => this.inTurn(() => this.chip.setBreak(on)),
       write: (bytes) => this.write(bytes),
+      drain: () => this.drain(),
+      flush: () => this.flush(),
     });
     print(`usb-serial ${this.dev.name}: ${this.port.name}: ${this.chip.name}`);
   }
@@ -254,6 +281,8 @@ export class UsbSerial {
       if (this.endpointIntr !== null)
         void this.statusLoop(n, this.endpointIntr);
       else if (this.chip.poll !== undefined) void this.pollLoop(n);
+      const now = await this.chip.lines?.().catch(() => null);
+      if (now) this.port?.changed(now.status, now.events);
       return set;
     });
   }
@@ -271,14 +300,47 @@ export class UsbSerial {
   private async write(bytes: Uint8Array): Promise<void> {
     if (this.opened === 0) throw new Error("it isn't open");
     const endpoint = this.endpointOut.address;
+    const { flushes } = this;
+    const from = timeNow();
     try {
       await this.usb.transfer(endpoint, bytes);
+      if (this.chip.fifo !== undefined && this.line !== null) {
+        const ms = characterMs(this.line);
+        this.sentBy = Math.min(
+          Math.max(this.sentBy, from) + bytes.length * ms,
+          timeNow() + this.chip.fifo * ms,
+        );
+      }
     } catch (e) {
+      if (this.flushes !== flushes) return;
       // (The next write is to go again.)
       if (e instanceof UsbError && HALTS.has(e.status))
         await this.usb.clearHalt(endpoint).catch(() => {});
       throw e;
     }
+  }
+
+  /** Waits until the chip has sent what was written, as far as it can tell. */
+  private async drain(): Promise<void> {
+    const n = this.opened;
+    const until = timeNow() + DRAIN_MS;
+    const { chip } = this;
+    if (chip.empty === undefined)
+      return sleep(Math.min(this.sentBy - timeNow(), DRAIN_MS));
+    while (this.opened === n && !this.usb.gone && timeNow() < until) {
+      // (One that doesn't answer isn't waited for.)
+      if (await this.inTurn(() => chip.empty!()).catch(() => true)) return;
+      await sleep(DRAIN_POLL_MS);
+    }
+  }
+
+  /** Throws away what was written and isn't sent. */
+  private flush(): Promise<void> {
+    return this.inTurn(async () => {
+      this.flushes++;
+      await this.usb.cancel(this.endpointOut.address);
+      await this.chip.flush?.();
+    });
   }
 
   /** Reads what comes while opening `n` lasts. */
@@ -298,7 +360,6 @@ export class UsbSerial {
         if (
           !(e instanceof UsbError) ||
           e.status === "gone" ||
-          e.status === "cancelled" ||
           this.opened !== n
         )
           return;
@@ -308,17 +369,21 @@ export class UsbSerial {
           );
           return;
         }
-        if (e.status !== "stall") await sleep(RETRY_MS);
+        if (e.status !== "stall") {
+          await sleep(RETRY_MS);
+          // (Another opening's reads aren't to be called off.)
+          if (this.opened !== n) return;
+        }
         await this.usb.clearHalt(this.endpointIn.address).catch(() => {});
         continue;
       }
       errors = 0;
-      const { data, report } =
-        this.chip.unpack !== undefined
-          ? this.chip.unpack(got)
-          : { data: got, report: null };
-      if (report !== null) port.changed(report.status, report.events);
-      if (data.length > 0) port.received(data);
+      for (const { data, report } of this.chip.unpack?.(got) ?? [
+        { data: got, report: null },
+      ]) {
+        if (data.length > 0) port.received(data);
+        if (report !== null) port.changed(report.status, report.events);
+      }
     }
   }
 

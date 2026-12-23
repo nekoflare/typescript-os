@@ -18,7 +18,8 @@
 // others, on all but the first PL2303, as a mantissa and an exponent of 4
 // (of 2 on a TA or TB) that divide 384 MHz. What changes on the lines comes
 // on the interrupt endpoint, as CDC's
-// UART state bitmap (byte 8), with CTS in its bit 7. Some have their data
+// UART state bitmap (byte 8; all there is of it on Siemens' cables), with
+// CTS in its bit 7. Some have their data
 // endpoints on a second interface.
 //
 // The IDs, the rates and the setup are derived from FreeBSD's
@@ -119,6 +120,15 @@ const IDS: ReadonlySet<string> = new Set([
   "6189:2068", // SITECOM SERIAL
 ]);
 
+/** Siemens' cables whose status is the bitmap alone. */
+const STATE_ALONE: ReadonlySet<string> = new Set([
+  "11f5:0001",
+  "11f5:0003",
+  "11f5:0004",
+]);
+/** What a PL2303 holds of what's to be sent, at most (bytes). */
+const FIFO = 256;
+
 /** The first PL2303, the HX, the HXD, the TA, the TB, and the G series (GC, GB, GT, GL, GE, GS). */
 export type Pl2303Variant =
   "PL2303" | "PL2303HX" | "PL2303HXD" | "PL2303TA" | "PL2303TB" | "PL2303G";
@@ -208,6 +218,8 @@ export function pl2303Rate(v: Pl2303Variant, rate: number): number | null {
 }
 
 class Pl2303 implements Chip {
+  readonly fifo = FIFO;
+
   constructor(
     private readonly usb: UsbDevice,
     private variant: Pl2303Variant,
@@ -215,6 +227,8 @@ class Pl2303 implements Chip {
     private readonly maybeG: boolean,
     /** The interface with the data, which CDC's requests go to. */
     private readonly data: number,
+    /** Where the UART state is in what the interrupt endpoint says. */
+    private readonly stateAt: number,
   ) {}
 
   get name(): string {
@@ -299,7 +313,8 @@ class Pl2303 implements Chip {
   }
 
   notified(bytes: Uint8Array): LineReport | null {
-    return bytes.length > 8 ? uartState(bytes[8]) : null;
+    const at = this.stateAt;
+    return bytes.length > at ? uartState(bytes[at]) : null;
   }
 }
 
@@ -348,6 +363,7 @@ export const pl2303Driver: Driver = {
         variant,
         d.usb === 0x0200 && variant !== "PL2303" && variant !== "PL2303G",
         data.number,
+        STATE_ALONE.has(usb.ids) ? 0 : 8,
       ),
       "ttyUSB",
       endpointOf(iface, XFER_INTERRUPT, 0x80),
