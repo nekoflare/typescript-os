@@ -1,0 +1,54 @@
+#! /bin/sh
+
+# mesa_clc and vtn_bindgen2, which Mesa's build runs for its Intel drivers:
+# they have shaders written in OpenCL C. Of LLVM's versions the image has, the
+# newest there's a SPIR-V translator for.
+from_source=mesa
+revision=1
+imagedeps="build-essential pkg-config python3-mako python3-packaging python3-yaml llvm-22-dev libclang-22-dev libclang-cpp22-dev libllvmspirvlib-22-dev spirv-tools-dev zlib1g-dev"
+
+configure() {
+        PATH="/usr/lib/llvm-22/bin:$PATH" \
+        CFLAGS="$HOST_CFLAGS" \
+        CXXFLAGS="$HOST_CXXFLAGS" \
+        LDFLAGS="$HOST_LDFLAGS" \
+    meson setup "${source_dir}" \
+        --prefix="${prefix}" \
+        --libdir=lib \
+        --sbindir=bin \
+        --buildtype=release \
+        --wrap-mode=nodownload \
+        -Dplatforms= \
+        -Dgallium-drivers= \
+        -Dvulkan-drivers= \
+        -Dopengl=false \
+        -Dgles1=disabled \
+        -Dgles2=disabled \
+        -Dglx=disabled \
+        -Degl=disabled \
+        -Dgbm=disabled \
+        -Dllvm=enabled \
+        -Dshared-llvm=enabled \
+        -Dmesa-clc=enabled \
+        -Dinstall-mesa-clc=true \
+        -Dmesa-clc-bundle-headers=enabled \
+        -Dvideo-codecs= \
+        -Dzstd=disabled \
+        -Dvalgrind=disabled \
+        -Dlibunwind=disabled \
+        -Dlmsensors=disabled \
+        -Dbuild-tests=false
+}
+
+build() {
+    meson compile --verbose -j${parallelism} mesa_clc vtn_bindgen2
+}
+
+package() {
+    install -d "${dest_dir}${prefix}/bin"
+    install -m755 src/compiler/clc/mesa_clc src/compiler/spirv/vtn_bindgen2 \
+        "${dest_dir}${prefix}/bin/"
+
+        strip_command=strip \
+    post_package_strip
+}

@@ -69,6 +69,56 @@ index fe0e122..d78b1c4 100644
  extern const struct drm_driver_descriptor v3d_driver_descriptor;
  extern const struct drm_driver_descriptor vc4_driver_descriptor;
  extern const struct drm_driver_descriptor panfrost_driver_descriptor;
+diff --git mesa-clean/src/gallium/auxiliary/util/u_screen.c mesa-workdir/src/gallium/auxiliary/util/u_screen.c
+index d1399be..0765168 100644
+--- mesa-clean/src/gallium/auxiliary/util/u_screen.c
++++ mesa-workdir/src/gallium/auxiliary/util/u_screen.c
+@@ -175,7 +175,7 @@ u_init_pipe_screen_caps(struct pipe_screen *pscreen, int accel)
+ 
+    caps->throttle = true;
+ 
+-#if defined(HAVE_LIBDRM) && (DETECT_OS_LINUX || DETECT_OS_BSD || DETECT_OS_MANAGARM)
++#if defined(HAVE_LIBDRM) && (DETECT_OS_LINUX || DETECT_OS_BSD || DETECT_OS_MANAGARM || DETECT_OS_TSOS)
+    if (pscreen->get_screen_fd) {
+       uint64_t cap;
+       int fd = pscreen->get_screen_fd(pscreen);
+diff --git mesa-clean/src/intel/vulkan/anv_allocator.c mesa-workdir/src/intel/vulkan/anv_allocator.c
+index 22186c4..cc13a14 100644
+--- mesa-clean/src/intel/vulkan/anv_allocator.c
++++ mesa-workdir/src/intel/vulkan/anv_allocator.c
+@@ -35,6 +35,32 @@
+ #include "util/futex.h"
+ #include "util/os_mman.h"
+ 
++#if !UTIL_FUTEX_SUPPORTED
++/* Whoever waits looks again at what it waits for: one condition does for all. */
++#include <pthread.h>
++
++static pthread_mutex_t futex_mutex = PTHREAD_MUTEX_INITIALIZER;
++static pthread_cond_t futex_cond = PTHREAD_COND_INITIALIZER;
++
++static void
++futex_wake(uint32_t *addr, int32_t count)
++{
++   pthread_mutex_lock(&futex_mutex);
++   pthread_cond_broadcast(&futex_cond);
++   pthread_mutex_unlock(&futex_mutex);
++}
++
++static void
++futex_wait(uint32_t *addr, uint32_t value, const struct timespec *timeout)
++{
++   assert(timeout == NULL);
++   pthread_mutex_lock(&futex_mutex);
++   if (p_atomic_read(addr) == value)
++      pthread_cond_wait(&futex_cond, &futex_mutex);
++   pthread_mutex_unlock(&futex_mutex);
++}
++#endif
++
+ #ifdef HAVE_VALGRIND
+ #define VG_NOACCESS_READ(__ptr) ({                       \
+    VALGRIND_MAKE_MEM_DEFINED((__ptr), sizeof(*(__ptr))); \
 diff --git mesa-clean/src/util/detect_os.h mesa-workdir/src/util/detect_os.h
 index 7403724..42f41b7 100644
 --- mesa-clean/src/util/detect_os.h
@@ -95,7 +145,7 @@ index 7403724..42f41b7 100644
  
  #endif /* DETECT_OS_H */
 diff --git mesa-clean/src/util/os_misc.c mesa-workdir/src/util/os_misc.c
-index ea73839..5d7a233 100644
+index ea73839..75070af 100644
 --- mesa-clean/src/util/os_misc.c
 +++ mesa-workdir/src/util/os_misc.c
 @@ -60,7 +60,7 @@
@@ -107,6 +157,22 @@ index ea73839..5d7a233 100644
  #  include <unistd.h>
  #elif DETECT_OS_OPENBSD || DETECT_OS_FREEBSD
  #  include <sys/resource.h>
+@@ -444,6 +444,15 @@ os_get_available_system_memory(uint64_t *size)
+ 
+    free(meminfo);
+    return false;
++#elif DETECT_OS_TSOS
++   const long pages = sysconf(_SC_AVPHYS_PAGES);
++   const long page_size = sysconf(_SC_PAGESIZE);
++
++   if (pages < 0 || page_size <= 0)
++      return false;
++
++   *size = (uint64_t)pages * (uint64_t)page_size;
++   return true;
+ #elif DETECT_OS_OPENBSD || DETECT_OS_FREEBSD
+    struct rlimit rl;
+ #if DETECT_OS_OPENBSD
 diff --git mesa-clean/src/util/os_time.c mesa-workdir/src/util/os_time.c
 index 71fc7e3..bfc9217 100644
 --- mesa-clean/src/util/os_time.c
@@ -151,6 +217,50 @@ index d1cf085..9843f60 100644
     struct timespec ts;
     clockid_t cid;
  
+diff --git mesa-clean/src/vulkan/runtime/vk_image.c mesa-workdir/src/vulkan/runtime/vk_image.c
+index 474cd41..76f07ec 100644
+--- mesa-clean/src/vulkan/runtime/vk_image.c
++++ mesa-workdir/src/vulkan/runtime/vk_image.c
+@@ -23,7 +23,7 @@
+ 
+ #include "vk_image.h"
+ 
+-#if DETECT_OS_LINUX || DETECT_OS_BSD
++#if DETECT_OS_LINUX || DETECT_OS_BSD || DETECT_OS_TSOS
+ #include <drm-uapi/drm_fourcc.h>
+ #endif
+ 
+@@ -111,7 +111,7 @@ vk_image_init(struct vk_device *device,
+       vk_find_struct_const(pCreateInfo->pNext, WSI_IMAGE_CREATE_INFO_MESA);
+    image->wsi_legacy_scanout = wsi_info && wsi_info->scanout;
+ 
+-#if DETECT_OS_LINUX || DETECT_OS_BSD
++#if DETECT_OS_LINUX || DETECT_OS_BSD || DETECT_OS_TSOS
+    image->drm_format_mod = ((1ULL << 56) - 1) /* DRM_FORMAT_MOD_INVALID */;
+ #endif
+ 
+@@ -196,7 +196,7 @@ vk_image_destroy(struct vk_device *device,
+    vk_object_free(device, alloc, image);
+ }
+ 
+-#if DETECT_OS_LINUX || DETECT_OS_BSD
++#if DETECT_OS_LINUX || DETECT_OS_BSD || DETECT_OS_TSOS
+ VKAPI_ATTR VkResult VKAPI_CALL
+ vk_common_GetImageDrmFormatModifierPropertiesEXT(UNUSED VkDevice device,
+                                                  VkImage _image,
+diff --git mesa-clean/src/vulkan/runtime/vk_image.h mesa-workdir/src/vulkan/runtime/vk_image.h
+index 4518281..bf64ec5 100644
+--- mesa-clean/src/vulkan/runtime/vk_image.h
++++ mesa-workdir/src/vulkan/runtime/vk_image.h
+@@ -80,7 +80,7 @@ struct vk_image {
+    /* wsi_image_create_info::scanout */
+    bool wsi_legacy_scanout;
+ 
+-#if DETECT_OS_LINUX || DETECT_OS_BSD
++#if DETECT_OS_LINUX || DETECT_OS_BSD || DETECT_OS_TSOS
+    /* VK_EXT_drm_format_modifier
+     *
+     * Initialized by vk_image_create/init() to DRM_FORMAT_MOD_INVALID.  It's
 diff --git mesa-clean/src/vulkan/wsi/wsi_common_wayland.c mesa-workdir/src/vulkan/wsi/wsi_common_wayland.c
 index 8a1e86f..bff3b2c 100644
 --- mesa-clean/src/vulkan/wsi/wsi_common_wayland.c

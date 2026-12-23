@@ -52,7 +52,10 @@ libraries are ports like others (`wayland`, without its server's side, and
 is not a compositor here).
 
 OpenGL, OpenGL ES and EGL are Mesa's (`mesa`: llvmpipe and softpipe, which
-draw with the CPU, LLVM compiling llvmpipe's shaders; lavapipe for Vulkan),
+draw with the CPU, LLVM compiling llvmpipe's shaders; lavapipe for Vulkan;
+virgl for the GPUs of the DRM drivers `virtio_gpu` and `webgpu`, and for `xe`,
+on x86-64, iris and anv, whose OpenCL C shaders `host:mesa`'s `mesa_clc`
+compiles),
 behind `libglvnd`'s `libOpenGL` and `libEGL`. Mesa runs as on GNU/Hurd, with
 DRI and no KMS, and its Wayland platform needs no `libwayland-server`. Meson
 asks `build-support/cross-llvm-config` about the sysroot's LLVM (`llvm-libs`,
