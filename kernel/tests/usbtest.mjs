@@ -7,10 +7,10 @@
 // won't do wrong (Bulk-Only devices that stall, lose their phase, stop
 // answering, say more came than did; units that don't answer or have to
 // be started; UAS commands that hang, or fail with their data still to
-// come). The host controller (xHCI's place) is a fake one that
-// hands transfers to the simulated devices; a UHCI controller is simulated
-// besides, at its registers and its schedule in memory, for uhci.ts to
-// drive the same devices a packet at a time. The core (usb/core.ts), the hub,
+// come). The host controller is a fake one that hands transfers to the
+// simulated devices; a UHCI controller is simulated besides, at its
+// registers and its schedule in memory, for uhci.ts to drive the same
+// devices a packet at a time, and so are an EHCI and an xHCI one. The core (usb/core.ts), the hub,
 // HID, storage and serial drivers, the device tree, the block layer and the
 // serial layer are the kernel's own, bundled by esbuild with jsos:intrinsics, hw/wait, hw/link,
 // hw/input/inputdev and hw/acpi/events replaced by what's here. Time runs ten times
@@ -34,6 +34,7 @@ globalThis.__usbtest = {
   options: {},
   // DMA memory handed out (a simulated controller reads it by address), interrupt handlers, and what agent 0 would say of PCI's functions.
   dma: [],
+  mmio: [],
   irqs: [],
   pciFunctions: null,
 };
@@ -85,7 +86,15 @@ const shims = {
         export const askDriverAgents = (name, args) => [handlers.get(name)(1, ...args)];`,
       io: `
         export function hex(v, n = 0) { let s = v.toString(16); while (s.length < n) s = "0" + s; return "0x" + s; }
-        export class Phys {}
+        // (Registers are a simulated controller's, by address.)
+        export class Phys {
+          constructor(base, length) {
+            this.base = base; this.length = length;
+            this.of = ${T}.mmio.find((m) => base >= m.base && base < m.base + m.length);
+          }
+          u32(o) { return this.of.read(this.base - this.of.base + o) >>> 0; }
+          w32(o, v) { this.of.write(this.base - this.of.base + o, v >>> 0); }
+        }
         const no = () => { throw new Error("no ports here"); };
         export const inb = no, inw = no, inl = no, outb = no, outw = no, outl = no;`,
       irq: `export const requestIrq = () => { throw new Error("no interrupts here"); }; export const interruptsRunning = () => false;`,
@@ -133,7 +142,8 @@ const entry = `
   export { Device, root, addDevice, registerDriver, bindDrivers, allDevices } from "./src/hw/device";
   export { allDisks, findDisk } from "./src/block/disk";
   export { parseReportDescriptor } from "./src/usb/hidreport";
-  export { ProducerRing } from "./src/usb/xhci";
+  export { ProducerRing, Xhci } from "./src/usb/xhci";
+  export { Phys } from "./src/hw/io";
   export { Uhci } from "./src/usb/uhci";
   export { Ehci, ehciDriver, ehciFirst } from "./src/usb/ehci";
   export { quirksOf } from "./src/usb/quirks";
@@ -7676,6 +7686,906 @@ const keyEvents = () =>
     declined === null && waited,
   );
   T.pciFunctions = null;
+}
+
+// --- xHCI (usb/xhci.ts), against a simulated controller: its registers,
+// the command ring, device contexts, transfer rings and event ring in (the
+// shim's) DMA memory, and root ports, a USB 2.0 and a USB 3 one a pair. It
+// can hang on commands, lose isochronous packets with and without a word,
+// and notes what the driver may not do (`wrong`).
+{
+  const at = (a) => {
+    let lo = 0;
+    let hi = T.dma.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const p = T.dma[mid];
+      if (a < p.phys) hi = mid - 1;
+      else if (a >= p.phys + p.u8.length) lo = mid + 1;
+      else return [p.u8, a - p.phys];
+    }
+    throw new Error(`no DMA memory at ${a.toString(16)}`);
+  };
+  const r32 = (a) => {
+    const [u8, o] = at(a);
+    return new DataView(u8.buffer, u8.byteOffset + o, 4).getUint32(0, true);
+  };
+  const w32 = (a, v) => {
+    const [u8, o] = at(a);
+    new DataView(u8.buffer, u8.byteOffset + o, 4).setUint32(0, v >>> 0, true);
+  };
+  const r64 = (a) => r32(a + 4) * 2 ** 32 + r32(a);
+  const w64 = (a, v) => {
+    w32(a, v % 2 ** 32);
+    w32(a + 4, Math.floor(v / 2 ** 32));
+  };
+  const get = (a, n) => {
+    const out = new Uint8Array(n);
+    for (let i = 0; i < n;) {
+      const [u8, o] = at(a + i);
+      const m = Math.min(n - i, u8.length - o);
+      out.set(u8.subarray(o, o + m), i);
+      i += m;
+    }
+    return out;
+  };
+  const put = (a, x) => {
+    for (let i = 0; i < x.length;) {
+      const [u8, o] = at(a + i);
+      const m = Math.min(x.length - i, u8.length - o);
+      u8.set(x.subarray(i, i + m), o);
+      i += m;
+    }
+  };
+
+  // TRB types, endpoint states, link states.
+  const NORMAL = 1;
+  const SETUP = 2;
+  const DATA = 3;
+  const STATUS = 4;
+  const ISOCH = 5;
+  const LINK = 6;
+  const RESET_EP = 14;
+  const STOP_EP = 15;
+  const RUNNING = 1;
+  const HALTED = 2;
+  const STOPPED = 3;
+  const CCS = 1;
+  const PED = 2;
+  const PP = 1 << 9;
+  const CSC = 1 << 17;
+  const PRC = 1 << 21;
+  const PLC = 1 << 22;
+  const WRC = 1 << 19;
+  const OP = 0x20;
+  const RT = 0x600;
+  const DB = 0x800;
+
+  class XhciModel {
+    /** `pairs` pairs of root ports: 1..pairs USB 2.0, the rest USB 3. */
+    constructor({ base, pairs = 2, version = 0x110, slots = 16, ...o }) {
+      this.base = base;
+      this.length = o.length ?? 0x1000;
+      this.pairs = pairs;
+      this.version = version;
+      this.maxSlots = slots;
+      this.wrong = [];
+      this.commandsSeen = [];
+      this.tdSizes = [];
+      this.legacy = 0x401; // next at + 4 dwords; nobody owns it
+      this.absent = false;
+      this.resets = 0;
+      /** (command type) => whether it never ends. */
+      this.hangs = () => false;
+      /** What becomes of isochronous TDs, in turn: "ok", "missed" (an event with no TRB), "silent". */
+      this.fates = [];
+      this.ports = [];
+      for (let p = 0; p <= 2 * pairs; p++)
+        this.ports.push({ dev: null, sc: PP | (5 << 5) });
+      this.handler = null;
+      this.reset();
+    }
+    reset() {
+      this.cmd = 0;
+      this.sts = 1; // halted
+      this.crcr = { low: 0, at: 0, cycle: 1 };
+      this.crr = false;
+      this.stuck = null;
+      this.dcbaap = 0;
+      this.erst = { size: 0, at: 0 };
+      this.erdp = 0;
+      this.enq = 0;
+      this.evCycle = 1;
+      this.iman = 0;
+      for (const s of this.slots?.values() ?? [])
+        for (const e of s.eps) this.drop(e);
+      this.slots = new Map();
+    }
+    // Registers.
+    read(o) {
+      if (this.absent) return 0xffffffff;
+      if (o < OP)
+        return [
+          (this.version << 16) | OP,
+          this.maxSlots | (1 << 8) | ((2 * this.pairs) << 24),
+          2 << 27, // two scratchpads, one event ring segment
+          0,
+          (0x140 << 16) | (3 << 12) | (1 << 3) | 1, // 64-bit addresses, power control, 16 streams
+          DB,
+          RT,
+          0,
+        ][o >> 2];
+      if (o >= 0x500 && o < RT)
+        return (
+          {
+            0x500: this.legacy,
+            0x504: 0,
+            0x510: (2 << 24) | (4 << 8) | 2,
+            0x518: (this.pairs << 8) | 1,
+            0x520: (3 << 24) | 2,
+            0x528: (this.pairs << 8) | (this.pairs + 1),
+          }[o] ?? 0
+        );
+      if (o === RT) return Math.floor(performance.now() * SPEED * 8) & 0x3fff;
+      if (o === RT + 0x20) return this.iman;
+      if (o > RT) return 0;
+      const r = o - OP;
+      if (r >= 0x400) return this.ports[((r - 0x400) >> 4) + 1].sc >>> 0;
+      return { 0: this.cmd, 4: this.sts, 8: 1, 0x18: this.crr ? 8 : 0 }[r] ?? 0;
+    }
+    write(o, v) {
+      if (this.absent) return;
+      if (o >= DB) return this.doorbell((o - DB) >> 2, v & 0xff);
+      if (o === RT + 0x20) return void (this.iman = v & 2);
+      if (o === RT + 0x28) return void (this.erst.size = v & 0xffff);
+      if (o === RT + 0x30) return void (this.erst.low = v);
+      if (o === RT + 0x34)
+        return void (this.erst.at = v * 2 ** 32 + this.erst.low);
+      if (o === RT + 0x38) return void (this.erdp = v);
+      if (o === 0x500) return void (this.legacy = v);
+      if (o >= 0x500) return;
+      const r = o - OP;
+      if (r >= 0x400) return this.portWrite(((r - 0x400) >> 4) + 1, v);
+      if (r === 0) {
+        if (v & 2) {
+          if (!(this.sts & 1)) this.wrong.push("reset while it ran");
+          this.resets++;
+          this.reset();
+          for (let p = 1; p < this.ports.length; p++) {
+            const { dev } = this.ports[p];
+            this.ports[p] = { dev: null, sc: PP | (5 << 5) };
+            if (dev) this.plug(p, dev);
+          }
+          return;
+        }
+        this.cmd = v;
+        this.sts = v & 1 ? this.sts & ~1 : this.sts | 1;
+        if (!(v & 1))
+          for (const s of this.slots.values())
+            for (const e of s.eps) this.drop(e);
+      } else if (r === 4) this.sts &= ~(v & 0x1c);
+      else if (r === 0x18) this.crcr.low = v;
+      else if (r === 0x1c) {
+        // (It only takes it once both halves are written.)
+        if (this.crr && this.crcr.low & 4) this.abort();
+        else if (!this.crr)
+          this.crcr = {
+            at: v * 2 ** 32 + (this.crcr.low & ~0x3f),
+            cycle: this.crcr.low & 1,
+          };
+      } else if (r === 0x30) this.dcLow = v;
+      else if (r === 0x34) this.dcbaap = v * 2 ** 32 + this.dcLow;
+    }
+    // Events.
+    post(p, status, control) {
+      const seg = r64(this.erst.at);
+      const n = r32(this.erst.at + 8);
+      if (this.erst.size !== 1) this.wrong.push("more segments than it takes");
+      if (Math.floor(seg / 65536) !== Math.floor((seg + n * 16 - 1) / 65536))
+        this.wrong.push("an event ring segment across 64 KiB");
+      const a = seg + this.enq * 16;
+      w64(a, p);
+      w32(a + 8, status);
+      w32(a + 12, control | this.evCycle);
+      if (++this.enq === n) {
+        this.enq = 0;
+        this.evCycle ^= 1;
+      }
+      this.sts |= 8;
+      if (this.cmd & 4 && this.iman & 2 && !this.irq)
+        this.irq = setTimeout(() => {
+          this.irq = null;
+          this.handler?.();
+        }, 0);
+    }
+    transferEvent(s, i, a, code, residual) {
+      this.post(
+        a,
+        (code << 24) | residual,
+        (s.number << 24) | (i << 16) | (32 << 10),
+      );
+    }
+    // Commands.
+    /** The TRB at a ring's place (links followed), or null if it isn't the controller's yet. */
+    fetch(ring) {
+      for (;;) {
+        const c = r32(ring.at + 12);
+        if ((c & 1) !== ring.cycle) return null;
+        if (((c >> 10) & 0x3f) !== LINK)
+          return { at: ring.at, p: r64(ring.at), s: r32(ring.at + 8), c };
+        if (c & 2) ring.cycle ^= 1;
+        ring.at = r64(ring.at);
+      }
+    }
+    doorbell(n, target) {
+      if (this.sts & 1) return;
+      if (n > 0) {
+        const s = this.slots.get(n);
+        const e = s?.eps[target];
+        if (!e || e.state === 0 || e.state === HALTED) return;
+        e.state = RUNNING;
+        this.context(s, target);
+        void this.pump(s, target);
+        return;
+      }
+      this.crr = true;
+      this.commands();
+    }
+    commands() {
+      while (this.crr && this.stuck === null) {
+        const t = this.fetch(this.crcr);
+        if (t === null) return void (this.crr = false);
+        const type = (t.c >> 10) & 0x3f;
+        this.commandsSeen.push({ type, c: t.c });
+        if (this.hangs(type)) return void (this.stuck = t);
+        const slot = { n: t.c >>> 24 };
+        const code = this.execute(type, t, slot);
+        this.crcr.at += 16;
+        this.post(t.at, code << 24, (slot.n << 24) | (33 << 10));
+      }
+    }
+    /** Command Abort: the one it's stuck on is aborted, and the ring stops, which the event says with where it'd go on. */
+    abort() {
+      setTimeout(() => {
+        if (this.stuck !== null) {
+          this.post(this.stuck.at, 25 << 24, 33 << 10);
+          this.stuck = null;
+          this.crcr.at += 16;
+        }
+        this.fetch(this.crcr);
+        this.crr = false;
+        this.post(this.crcr.at, 24 << 24, 33 << 10);
+      }, 1);
+    }
+    execute(type, t, slot) {
+      if (type === 23) return 1;
+      if (type === 9) {
+        for (let n = 1; n <= this.maxSlots; n++)
+          if (!this.slots.has(n)) {
+            slot.n = n;
+            this.slots.set(n, { number: n, eps: Array(32).fill(null) });
+            return 1;
+          }
+        return 9;
+      }
+      const s = this.slots.get(slot.n);
+      if (s === undefined) return 11;
+      const i = (t.c >> 16) & 0x1f;
+      const e = s.eps[i];
+      switch (type) {
+        case 10:
+          for (const x of s.eps) this.drop(x);
+          this.slots.delete(slot.n);
+          return 1;
+        case 11: {
+          s.port = (r32(t.p + 32 + 4) >>> 16) & 0xff;
+          s.dev = this.ports[s.port].dev;
+          if (!s.dev || !(this.ports[s.port].sc & PED)) return 4;
+          this.open(s, 1, t.p);
+          const out = r64(this.dcbaap + 8 * slot.n);
+          for (let k = 0; k < 4; k++)
+            w32(out + 4 * k, r32(t.p + 32 + 4 * k) >>> 0);
+          w32(out + 12, slot.n | (2 << 27));
+          return 1;
+        }
+        case 12: {
+          const drop = r32(t.p);
+          const add = r32(t.p + 4);
+          for (let k = 2; k < 32; k++) {
+            if (drop & (1 << k)) {
+              this.drop(s.eps[k]);
+              s.eps[k] = null;
+              w32(r64(this.dcbaap + 8 * slot.n) + 32 * k, 0);
+            }
+            if (add & (1 << k)) this.open(s, k, t.p);
+          }
+          return 1;
+        }
+        case 13:
+          e1(s).mps = r32(t.p + 64 + 4) >>> 16;
+          return 1;
+        case RESET_EP:
+          if (e?.state !== HALTED) return 19;
+          if (!(t.c & (1 << 9))) e.kept = false;
+          e.state = STOPPED;
+          this.context(s, i);
+          return 1;
+        case STOP_EP:
+          if (e?.state !== RUNNING) return 19;
+          this.drop(e);
+          e.state = STOPPED;
+          this.context(s, i);
+          return 1;
+        case 16:
+          if (e?.state !== STOPPED) return 19;
+          e.ring = { at: t.p - (t.p % 16), cycle: t.p % 2 };
+          this.context(s, i);
+          return 1;
+        case 17:
+          for (let k = 2; k < 32; k++) {
+            if (s.eps[k]) this.wrong.push("a device reset with endpoints");
+            this.drop(s.eps[k]);
+            s.eps[k] = null;
+          }
+          return 1;
+      }
+      throw new Error(`command ${type}`);
+    }
+    /** Endpoint `i`, as the input context at `input` says it. */
+    open(s, i, input) {
+      const c = input + 32 * (1 + i);
+      const p = r64(c + 8);
+      s.eps[i] = {
+        state: RUNNING,
+        type: (r32(c + 4) >> 3) & 7,
+        mps: r32(c + 4) >>> 16,
+        ring: { at: p - (p % 16), cycle: p % 2 },
+        op: null,
+        pumping: false,
+      };
+      this.context(s, i);
+    }
+    /** Its output context: its state, and where on its ring it is. */
+    context(s, i) {
+      const e = s.eps[i];
+      const c = r64(this.dcbaap + 8 * s.number) + 32 * i;
+      w32(c, e.state);
+      w64(c + 8, e.ring.at + e.ring.cycle);
+    }
+    /** What it's doing there is let go of. */
+    drop(e) {
+      if (e?.op) e.op.off = true;
+      if (e) e.op = null;
+    }
+    // Transfers.
+    /** The TD an endpoint's at: its TRBs, or null. It mustn't meet a link inside a packet. */
+    gather(e) {
+      const ring = { ...e.ring };
+      const td = [];
+      let sum = 0;
+      for (;;) {
+        const before = ring.at;
+        const t = this.fetch(ring);
+        if (t === null) {
+          if (td.length > 0) this.wrong.push("half a TD handed over");
+          return null;
+        }
+        if (td.length > 0 && t.at !== before && sum % e.mps !== 0)
+          this.wrong.push(`a link after ${sum} bytes of a TD`);
+        t.len = t.s & 0x1ffff;
+        t.type = (t.c >> 10) & 0x3f;
+        if (t.type !== SETUP) this.tdSizes.push((t.s >> 17) & 0x1f);
+        sum += t.type === SETUP ? 0 : t.len;
+        td.push(t);
+        ring.at += 16;
+        if (!(t.c & 16)) return { td, sum, next: ring };
+      }
+    }
+    async pump(s, i) {
+      const e = s.eps[i];
+      if (e.pumping) return;
+      e.pumping = true;
+      for (let ran = false; s.eps[i] === e && e.state === RUNNING; ran = true) {
+        await new Promise((r) => setImmediate(r));
+        if (e.state !== RUNNING || s.eps[i] !== e) break;
+        const g = this.gather(e);
+        if (g === null) {
+          // An isochronous ring that ran dry says so.
+          if (ran && (e.type === 5 || e.type === 1))
+            this.transferEvent(s, i, 0, e.type === 5 ? 15 : 14, 0);
+          break;
+        }
+        const op = { off: false };
+        e.op = op;
+        if (e.type === 5 || e.type === 1) await this.isoch(s, i, e, g, op);
+        else await this.run(s, i, e, g, op);
+        if (op.off) continue;
+        e.op = null;
+        if (e.state === RUNNING) {
+          e.ring = g.next;
+          this.context(s, i);
+        }
+      }
+      e.pumping = false;
+      // (Its doorbell may have been rung as it stopped.)
+      if (s.eps[i] === e && e.state === RUNNING && this.gather(e) !== null)
+        void this.pump(s, i);
+    }
+    async isoch(s, i, e, g, op) {
+      const last = g.td[g.td.length - 1];
+      if (g.td[0].type !== ISOCH) return; // a No-Op
+      if (op.off) return;
+      const fate = this.fates.shift() ?? "ok";
+      if (fate === "silent") return;
+      if (fate === "missed") return this.transferEvent(s, i, 0, 23, 0);
+      const x = new Uint8Array(g.sum).fill(++e.count || (e.count = 1));
+      let o = 0;
+      for (const t of g.td) {
+        if (e.type === 5) put(t.p, x.subarray(o, o + t.len));
+        o += t.len;
+      }
+      this.transferEvent(s, i, last.at, 1, 0);
+    }
+    async run(s, i, e, g, op) {
+      const { td, sum } = g;
+      const fail = (err, t) => {
+        if (op.off) return;
+        const code = { stall: 6, transaction: 4, babble: 3 }[err.status] ?? 5;
+        e.state = HALTED;
+        this.context(s, i);
+        this.transferEvent(s, i, t.at, code, t.len);
+      };
+      const first = td[0];
+      let x;
+      try {
+        if (s.dev.suspended) throw new k.UsbError("transaction", "suspended");
+        if (first.type === SETUP) {
+          const u = get(first.at, 8);
+          e.setup = {
+            requestType: u[0],
+            request: u[1],
+            value: u[2] | (u[3] << 8),
+            index: u[4] | (u[5] << 8),
+            length: u[6] | (u[7] << 8),
+          };
+          return;
+        }
+        if (i === 1) {
+          const dirIn = (e.setup.requestType & 0x80) !== 0;
+          if (first.type === STATUS && e.setup.length > 0) x = new Uint8Array();
+          else {
+            const data = dirIn ? undefined : get(first.p, first.len);
+            x = await s.dev.control(e.setup, data);
+          }
+        } else if (first.type === NORMAL) {
+          const data =
+            i & 1
+              ? sum
+              : Uint8Array.from(td.flatMap((t) => [...get(t.p, t.len)]));
+          do {
+            x = await s.dev.transfer((i >> 1) | (i & 1 ? 0x80 : 0), data);
+            if (x === null) await sleep(1);
+          } while (x === null && !op.off);
+        } else return;
+      } catch (err) {
+        if (!(err instanceof k.UsbError)) throw err;
+        return fail(err, first);
+      }
+      if (op.off) return;
+      const reads =
+        i === 1 ? first.type === DATA && e.setup.requestType & 0x80 : i & 1;
+      let o = 0;
+      for (const t of td) {
+        const n = reads ? Math.min(t.len, x.length - o) : t.len;
+        if (reads) put(t.p, x.subarray(o, o + n));
+        o += n;
+        const short = n < t.len;
+        if (t.c & 32 || (short && t.c & 4))
+          this.transferEvent(s, i, t.at, short ? 13 : 1, t.len - n);
+        if (short) return;
+      }
+    }
+    // Ports.
+    pair(p) {
+      return p > this.pairs ? p - this.pairs : p + this.pairs;
+    }
+    changed(p, bits) {
+      this.ports[p].sc |= bits;
+      if (!(this.sts & 1)) this.post(p * 2 ** 24, 1 << 24, 34 << 10);
+    }
+    /** `dev` on port `p`; `stuck`: its link can't be trained, but by a warm reset. */
+    plug(p, dev, stuck = null) {
+      const port = this.ports[p];
+      port.dev = dev;
+      port.stuck = stuck;
+      if (p <= this.pairs)
+        port.sc =
+          PP | CCS | ({ low: 2, full: 1, high: 3 }[dev.speed] << 10) | (7 << 5);
+      // (SS.Disabled: it isn't seen there, and connects to the pair.)
+      else if (((port.sc >> 5) & 15) === 4) return this.fallBack(p);
+      else if (stuck !== null)
+        port.sc = PP | (stuck === "cas" ? (1 << 24) | (7 << 5) : 10 << 5);
+      else {
+        port.sc = PP | CCS | PED | (4 << 10);
+        dev.reset();
+      }
+      this.changed(p, CSC);
+    }
+    fallBack(p) {
+      const slow = this.ports[p].dev?.slow;
+      if (slow) setTimeout(() => this.plug(this.pair(p), slow), 2);
+    }
+    unplug(p) {
+      const port = this.ports[p];
+      const connected = port.sc & CCS;
+      const off = ((port.sc >> 5) & 15) === 4;
+      port.dev = null;
+      port.sc = PP | ((off ? 4 : 5) << 5);
+      if (connected) this.changed(p, CSC);
+    }
+    portWrite(p, v) {
+      const port = this.ports[p];
+      const usb3 = p > this.pairs;
+      port.sc &= ~(v & 0x00fe0000); // changes: written 1 to clear
+      if (v & PED) {
+        port.sc = (port.sc & ~(PED | CCS | (15 << 5))) | (usb3 ? 4 << 5 : CCS);
+        if (usb3) {
+          this.changed(p, CSC);
+          this.fallBack(p);
+        }
+        return;
+      }
+      if (v & (1 << 16)) {
+        const to = (v >> 5) & 15;
+        const was = (port.sc >> 5) & 15;
+        if (to === 5) {
+          if (was !== 4) return;
+          port.sc = PP | (5 << 5);
+          if (port.dev) this.plug(p, port.dev, port.stuck);
+          return;
+        }
+        if (to === 3) {
+          const s = [...this.slots.values()].find((x) => x.port === p);
+          if (s?.eps.some((e) => e?.state === RUNNING))
+            this.wrong.push("a port suspended with endpoints running");
+        }
+        port.sc = (port.sc & ~(15 << 5)) | (to << 5);
+        if (port.dev) port.dev.suspended = to === 3;
+        this.changed(p, PLC);
+        return;
+      }
+      if (v & ((1 << 4) | (1 << 31)) && port.dev) {
+        const warm = (v & (1 << 31)) !== 0;
+        port.sc |= 1 << 4;
+        setTimeout(() => {
+          if (!port.dev) return;
+          port.sc &= ~(1 << 4);
+          if (port.stuck !== null && port.stuck !== undefined && !warm) return;
+          port.stuck = null;
+          port.dev.reset();
+          port.dev.suspended = false;
+          port.sc =
+            (port.sc & ~((15 << 5) | (1 << 24) | (15 << 10))) |
+            CCS |
+            PED |
+            ({ low: 2, full: 1, high: 3, super: 4 }[port.dev.speed] << 10);
+          this.changed(p, warm ? WRC | PRC : PRC);
+        }, 1);
+      }
+    }
+  }
+  const e1 = (s) => s.eps[1];
+
+  /** Bulk 81h (numbered data) and 02h, interrupt 83h, isochronous 84h IN. */
+  class Gadget extends Model {
+    constructor(o = {}) {
+      const ss = o.speed === "super";
+      const mps = ss ? 1024 : 512;
+      const companion = ss;
+      super({
+        mps0: ss ? 9 : 64,
+        ...o,
+        config: {
+          interfaces: [
+            {
+              number: 0,
+              cls: 0xff,
+              endpoints: [
+                { addr: 0x81, type: 2, mps, companion },
+                { addr: 0x02, type: 2, mps, companion },
+                { addr: 0x83, type: 3, mps: 8, interval: 4, companion },
+                ...(ss
+                  ? []
+                  : [{ addr: 0x84, type: 1, mps: 1024, interval: 1 }]),
+              ],
+            },
+          ],
+          attributes: 0xa0,
+        },
+      });
+      this.counter = 0;
+      this.sink = [];
+      this.failures = 0;
+      this.hang = false;
+      this.reports = [];
+    }
+    async transfer(ep, data) {
+      if (this.hang) return null;
+      if (this.failures > 0) {
+        this.failures--;
+        throw new k.UsbError("transaction", "lost");
+      }
+      if (ep === 0x83) return this.reports.shift() ?? null;
+      if (ep === 0x02) {
+        this.sink.push(data.slice());
+        return new Uint8Array(0);
+      }
+      const c = ++this.counter;
+      return Uint8Array.from({ length: data }, (_, i) => (c + i) & 0xff);
+    }
+  }
+
+  let bases = 0x7000_0000;
+  /** A simulated controller, its driver not started. */
+  const make = (o = {}) => {
+    const sim = new XhciModel({ base: (bases += 0x10000), ...o });
+    T.mmio.push(sim);
+    const node = new k.Device("pci", `01:${T.mmio.length}.0`, "simulated xHCI");
+    const pci = { vendorId: 0x1234, deviceId: 0x1111 };
+    node.pci = pci;
+    node.pciEnable = () => {};
+    node.memBar = () => new k.Phys(sim.base, sim.length);
+    k.addDevice(k.root, node);
+    return { sim, node };
+  };
+  const start = async (o) => {
+    const { sim, node } = make(o);
+    const x = new k.Xhci(node);
+    const before = T.irqs.length;
+    sim.handler = () => T.irqs[before]?.h();
+    await x.bringUp();
+    return { sim, x };
+  };
+  const find = (x, product) =>
+    k.usbDevices().find((d) => d.host.hc === x && d.product === product) ??
+    null;
+  const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+  const numbered = (c, n) =>
+    Uint8Array.from({ length: n }, (_, i) => (c + i) & 0xff);
+  const seen = (sim, type) =>
+    sim.commandsSeen.filter((c) => c.type === type).length;
+
+  const { sim, x } = await start();
+  check(
+    "xHCI: it's said to be the OS's though the BIOS never had it; halted, then reset",
+    (sim.legacy & (1 << 24)) !== 0 && sim.resets === 1,
+    sim.legacy.toString(16),
+  );
+  const g = new Gadget({ product: "Gadget" });
+  sim.plug(1, g);
+  await until(() => find(x, "Gadget") !== null);
+  await settled();
+  const d = find(x, "Gadget");
+  check("a device is enumerated", d !== null && d.configuration !== null);
+  let ok = true;
+  for (let i = 0; i < 120; i++) {
+    const n = [100, 512, 70000, 200000, 4096][i % 5];
+    const data = await d.transfer(0x81, n);
+    if (!same(data, numbered(g.counter, n))) ok = false;
+    await d.transfer(0x02, numbered(i, n));
+    if (!same(g.sink.pop(), numbered(i, n))) ok = false;
+  }
+  check(
+    "240 transfers of up to 200000 bytes, several times round their rings, come as they were",
+    ok && sim.wrong.length === 0,
+    sim.wrong.join("; "),
+  );
+
+  // Transfers called off, one at every place of the ring, the one before a link among them.
+  ok = true;
+  for (let i = 0; i < 300 && ok; i++) {
+    g.hang = true;
+    const late = d.transfer(0x81, 64).catch((e) => e.status);
+    await sleep(3);
+    await d.cancel(0x81);
+    g.hang = false;
+    const was = g.counter;
+    const next = await d.transfer(0x81, 64, { ms: 2000 }).catch(() => null);
+    ok =
+      (await late) === "cancelled" &&
+      next !== null &&
+      g.counter === was + 1 &&
+      same(next, numbered(g.counter, 64));
+  }
+  check(
+    "300 transfers called off, wherever on the ring: none runs after that, and the next goes on",
+    ok,
+  );
+
+  // Transaction errors: tried again in place.
+  const resets = seen(sim, RESET_EP);
+  g.failures = 2;
+  const twice = await d.transfer(0x81, 64).catch((e) => e.status);
+  const soft = sim.commandsSeen.filter((c) => c.type === RESET_EP);
+  check(
+    "a transfer that's lost twice comes the third time (soft retries: Reset Endpoint keeps its state)",
+    twice instanceof Uint8Array &&
+      soft.length === resets + 2 &&
+      soft.slice(-2).every((c) => c.c & (1 << 9)),
+    String(twice),
+  );
+  g.failures = 4;
+  check(
+    "one that's lost four times fails",
+    (await d.transfer(0x81, 64).catch((e) => e.status)) === "transaction" &&
+      g.failures === 0,
+  );
+  await d.clearHalt(0x81);
+  check(
+    "and once it's cleared, the endpoint goes on",
+    (await d.transfer(0x81, 64, { ms: 2000 }).catch(() => null)) !== null,
+  );
+
+  // Isochronous: a packet across 64 KiB, where the first of its two TRBs would be the last before the link; and packets that are missed.
+  const iso = (n, ms = 3000) =>
+    d.isochronous(0x84, Array(n).fill(1000), { ms }).catch((e) => e.status);
+  await iso(70);
+  const ring = [...x.slots.values()][0].rings[9];
+  const { phys } = x.freeBuffers.get(131072).at(-1);
+  const cut = Math.floor((65536 - (phys % 65536)) / 1000);
+  while (ring.enqueue + cut !== 254) await iso(1);
+  const across = await iso(70);
+  check(
+    "a packet that crosses 64 KiB never meets a link there: it goes after it",
+    sim.wrong.length === 0 &&
+      across.packets?.length === 70 &&
+      across.packets.every((p) => p.status === "ok" && p.data.length === 1000),
+    sim.wrong.join("; "),
+  );
+  sim.fates = ["ok", "missed", "ok", "silent", "ok"];
+  const some = await d.isochronous(0x84, Array(5).fill(100), { ms: 3000 });
+  check(
+    "a missed interval that names no TRB is the oldest packet's; one the controller says nothing of was missed, too",
+    some.packets.map((p) => p.status).join() === "ok,missed,ok,missed,ok",
+    some.packets.map((p) => p.status).join(),
+  );
+  sim.fates = ["ok", "silent", "silent"];
+  const dry = await d
+    .isochronous(0x84, Array(3).fill(100), { ms: 3000 })
+    .catch((e) => e.status);
+  check(
+    "a transfer whose last packets went by without a word ends when the ring runs dry",
+    dry.packets?.map((p) => p.status).join() === "ok,missed,missed",
+    String(dry.packets?.map((p) => p.status).join() ?? dry),
+  );
+
+  // Commands that never end.
+  let hang = 23;
+  sim.hangs = (type) => type === hang && ((hang = 0), true);
+  const noop = () => x.command(0, 0, 0, 23 << 10).then((e) => e.status >>> 24);
+  const [first, second] = await Promise.all([noop(), noop()]);
+  check(
+    "a command that hangs is aborted; the one after it on the ring runs, and isn't taken for done as the ring stops",
+    first === 25 && second === 1 && sim.resets === 1,
+    `${first} ${second} ${sim.resets}`,
+  );
+  hang = STOP_EP;
+  g.hang = true;
+  const gone = d.transfer(0x81, 64, { ms: 100 }).catch((e) => e.status);
+  check(
+    "one that hangs as a transfer's called off: the controller is started again",
+    (await until(() => sim.resets > 1, 12000)) &&
+      ["gone", "timeout"].includes(await gone),
+    String(sim.resets),
+  );
+  g.hang = false;
+  await until(() => find(x, "Gadget") !== null);
+  check("and what's on it found again", find(x, "Gadget") !== null);
+
+  // Suspending.
+  const v = find(x, "Gadget");
+  check(
+    "a device nobody uses is suspended, its endpoints stopped for it first",
+    (await until(() => v.suspended, 5000)) &&
+      sim.wrong.length === 0 &&
+      sim.commandsSeen.some((c) => c.type === STOP_EP && c.c & (1 << 23)),
+    sim.wrong.join("; "),
+  );
+  check(
+    "and wakes up as it's used",
+    (await v.transfer(0x81, 64, { ms: 3000 }).catch((e) => e.status)).length ===
+      64 && !v.suspended,
+  );
+
+  // A reset of the device.
+  await v.transfer(0x02, numbered(0, 600));
+  await v.reset(0);
+  check(
+    "a device's reset: its endpoints dropped before its port is reset, and there again after",
+    (await v.transfer(0x81, 64, { ms: 2000 }).catch(() => null)) !== null &&
+      sim.wrong.length === 0,
+    sim.wrong.join("; "),
+  );
+  sim.unplug(1);
+  await settled();
+
+  // USB 3 ports.
+  for (const [how, what] of [
+    ["compliance", "a link in compliance mode"],
+    ["cas", "a device attached before it could train (CAS)"],
+  ]) {
+    const s = new Gadget({ product: how, speed: "super" });
+    sim.plug(3, s, how);
+    check(
+      `${what} is there though it says nothing's connected, and gets its warm reset`,
+      await until(() => find(x, how) !== null, 4000),
+    );
+    sim.unplug(3);
+    await settled();
+  }
+  const bad = new Gadget({
+    product: "Bad",
+    speed: "super",
+    failEnumerations: 99,
+  });
+  bad.slow = new Gadget({ product: "Slow" });
+  sim.plug(3, bad);
+  await until(() => find(x, "Slow") !== null, 8000);
+  check(
+    "a SuperSpeed device that fails to enumerate is given up on there, and works on the port's USB 2.0 pair",
+    find(x, "Slow")?.speed === "high" && ((sim.ports[3].sc >> 5) & 15) === 4,
+  );
+  sim.unplug(3);
+  sim.unplug(1);
+  await settled();
+  sim.plug(3, new Gadget({ product: "Fast", speed: "super" }));
+  check(
+    "once it's unplugged, the SuperSpeed port looks for devices again",
+    (await until(() => find(x, "Fast") !== null, 4000)) &&
+      find(x, "Fast").speed === "super",
+    (sim.ports[3].sc >>> 0).toString(16),
+  );
+  x.stop();
+  check(
+    "stopped: halted before it's reset",
+    sim.wrong.length === 0 && (sim.sts & 1) === 1,
+    sim.wrong.join("; "),
+  );
+
+  // xHCI 0.96's TD Size.
+  const old = await start({ version: 0x96 });
+  const og = new Gadget({ product: "Old" });
+  old.sim.plug(1, og);
+  await until(() => find(old.x, "Old") !== null);
+  old.sim.tdSizes = [];
+  await find(old.x, "Old").transfer(0x81, 5000);
+  check(
+    "before xHCI 1.0, TD Size is KiB, the TRB's own among them",
+    old.sim.tdSizes.join() === "4",
+    old.sim.tdSizes.join(),
+  );
+
+  // One that's pulled out.
+  old.sim.absent = true;
+  const t0 = performance.now();
+  old.sim.handler();
+  check(
+    "one whose registers read all ones is gone: its devices go, and it isn't waited for",
+    find(old.x, "Old") === null &&
+      /answer/.test(old.x.status()) &&
+      performance.now() - t0 < 50,
+    old.x.status(),
+  );
+
+  // Registers that aren't in its BAR.
+  const small = make({ length: 0x700 });
+  let why = "";
+  try {
+    new k.Xhci(small.node);
+  } catch (e) {
+    why = e.message;
+  }
+  check("doorbells outside its BAR: refused", /outside its BAR/.test(why), why);
 }
 
 // ---------------------------------------------------------------- serial ports
