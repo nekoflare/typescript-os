@@ -430,6 +430,30 @@ handle(
   },
 );
 
+/**
+ * Driver's agent `agent` ended: nobody hears any more what its adapter is
+ * told. What it left on the screen stays, and fb.c goes on drawing there, now
+ * the pointer too; other modes there are none.
+ */
+export function displayAgentEnded(agent: number): void {
+  for (const key of remotes.keys())
+    if (key.startsWith(`${agent}:`)) remotes.delete(key);
+  const { adapter, mode } = useDisplay.getState();
+  if (adapter === null) return;
+  if (remoteOf.get(adapter)?.startsWith(`${agent}:`) !== true) return;
+  const left: DisplayAdapter = {
+    name: adapter.name,
+    file: adapter.file,
+    modes: [mode],
+    monitor: adapter.monitor,
+    set: () => null,
+  };
+  follows = false;
+  useDisplay.setState({ adapter: left });
+  hook(left);
+  tellFollower();
+}
+
 export const sameMode = (a: Mode, b: Mode): boolean =>
   a.width === b.width && a.height === b.height && a.bpp === b.bpp;
 

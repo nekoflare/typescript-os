@@ -360,10 +360,11 @@ export const COMMAND_MEMORY = 0x2;
 export const COMMAND_BUS_MASTER = 0x4;
 export const COMMAND_INTX_DISABLE = 0x400;
 
-/** Sets then clears bits of `f`'s command register; what it was before. */
+/** Sets then clears bits of `f`'s command register; what it was before. Nothing is written if that changes nothing. */
 export function pciCommand(f: PciFunction, set: number, clear = 0): number {
   const old = f.config.u16(4);
-  f.config.w16(4, (old | set) & ~clear & 0xffff);
+  const now = (old | set) & ~clear & 0xffff;
+  if (now !== old) f.config.w16(4, now);
   return old;
 }
 

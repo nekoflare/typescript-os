@@ -331,6 +331,8 @@ define make_hdd
 		-h $(HDD_HEADS) -s $(HDD_SECTORS_PER_TRACK) -F -H $(HDD_PART_START) -v TSOS_BOOT -N $$(cat $(1).fat-id) ::
 	mmd -i $(1)@@$(HDD_PART_OFFSET) ::/EFI ::/EFI/BOOT ::/limine
 	mcopy -i $(1)@@$(HDD_PART_OFFSET) $(2) ::/jsos
+	printf '0.1, %s, image made %s\n' "$$(git describe --always --dirty=" with changes" --abbrev=10 --exclude='*' 2>/dev/null || echo 'of no commit known')" "$$(date '+%Y-%m-%d %H:%M')" | \
+		mcopy -i $(1)@@$(HDD_PART_OFFSET) - ::/build.txt
 	$(if $(6),if [ -d $(6)/drivers ]; then \
 		mmd -i $(1)@@$(HDD_PART_OFFSET) ::/drivers && mcopy -i $(1)@@$(HDD_PART_OFFSET) $(6)/drivers/*.sys $(6)/drivers/*.inf $(FIRMWARE) ::/drivers; fi)
 	mcopy -i $(1)@@$(HDD_PART_OFFSET) $(1).limine.conf ::/limine/limine.conf

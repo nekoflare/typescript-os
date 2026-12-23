@@ -228,6 +228,13 @@ export function firmwareOf(agent: number): readonly string[] {
   return agents.get(agent)?.firmware ?? [];
 }
 
+const whenEnded: ((agent: number, why: string) => void)[] = [];
+
+/** `f` hears of a driver's agent that ended by itself or was ended, once, and why. */
+export function onDriverEnded(f: (agent: number, why: string) => void): void {
+  whenEnded.push(f);
+}
+
 /** Before the power goes, or the machine starts again, when nothing else is to be done: drivers whose devices do things by themselves end that (DriverInstance.powerDown). */
 export function powerDownDrivers(): void {
   for (const [agent, a] of agents) {
@@ -314,6 +321,7 @@ function ended(a: Agent, why: string): void {
   // (Before others have the devices.)
   for (const d of had) if (d.pci !== null) pciQuiet(d.pci);
   endedAgent(agent);
+  for (const f of whenEnded) f(agent, why);
   for (const d of had) {
     const path = d.path();
     statuses.delete(path);

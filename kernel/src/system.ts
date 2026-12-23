@@ -14,14 +14,19 @@ import { flushDiskLog } from "./block/disk";
 import { blockSelfTest } from "./block/selftest";
 import { startConfig } from "./config";
 import { startDeviceNodes } from "./devnodes";
-import { firmwareMonitor } from "./display";
+import { displayAgentEnded, firmwareMonitor } from "./display";
 import { drawingSelfTest } from "./drawing-selftest";
 import { firstBoot } from "./firstboot";
 import { hasUserland, serveNetwork } from "./fs/service";
-import { powerDownDrivers } from "./hw/agent";
+import { onDriverEnded, powerDownDrivers } from "./hw/agent";
 import { settleDevices } from "./hw/device";
 import { startRamfb } from "./hw/display/ramfb";
-import { holdDriverLogs, logOption, startDriverLogs } from "./hw/driverlogs";
+import {
+  driversAtIt,
+  holdDriverLogs,
+  logOption,
+  startDriverLogs,
+} from "./hw/driverlogs";
 import { interruptsRunning } from "./hw/irq/irq";
 import { onPowerOff } from "./hw/power";
 import { waitFor } from "./hw/wait";
@@ -59,16 +64,21 @@ export function startSystem(problems: string[]): void {
   if (interruptsRunning()) print(drawingSelfTest());
   // The drivers that are files, for the devices that have none yet.
   onPowerOff(powerDownDrivers);
+  onDriverEnded(displayAgentEnded);
   if (__JSOS_ARCH__ === "x86_64") {
     startDriverLogs();
     waitFor(startDriverFiles(), 5000);
-    // (With log=, they're all to be seen before the desktop.)
-    if (!settleDevices(logOption() === null ? 10000 : 180000))
+    // (Those that keep a log may be at something that the desktop mustn't
+    // come into the middle of: a picture that's tried for 10 s.)
+    if (!settleDevices(10000) && !(driversAtIt() && settleDevices(170000)))
       print("devices: some drivers are still being loaded or starting");
   }
   // A system's first boot has its packages configured, while the desktop starts. (Not on
-  // the web: what that writes is mostly on /usr, which can't be written there.)
-  if (__JSOS_ARCH__ !== "web" && hasUserland()) void firstBoot();
+  // the web: what that writes is mostly on /usr, which can't be written there. With log=,
+  // it's once that's over, as it keeps the disk busy.)
+  const configure = __JSOS_ARCH__ !== "web" && hasUserland();
+  const held = __JSOS_ARCH__ === "x86_64" && logOption() !== null;
+  if (configure && !held) void firstBoot();
   // And the network has its addresses (or the first try gave up).
   waitFor(dhcpSettled(), 5000);
   // IPv6's come a second or two later, while the desktop starts; the scripted
@@ -92,4 +102,5 @@ export function startSystem(problems: string[]): void {
   if (monitor !== null) print(monitor);
   // What drivers said is on the screen, for as long as log= says.
   if (__JSOS_ARCH__ === "x86_64") holdDriverLogs();
+  if (configure && held) void firstBoot();
 }

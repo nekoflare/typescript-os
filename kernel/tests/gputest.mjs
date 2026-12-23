@@ -71,7 +71,7 @@ const contents = {
     export const fbWidth = () => M.screen?.width ?? 0, fbScreenWidth = fbWidth;
     export const fbHeight = () => M.screen?.height ?? 0, fbScreenHeight = fbHeight;
     export const fbScale = () => 100;
-    export const fbEdid = () => undefined, fbHardwareCursor = () => {};
+    export const fbEdid = () => undefined, fbHardwareCursor = (on) => void (M.hardwareCursor = on);
     export const asm = { volatile() {} };`,
   "@/globals": `
     const { machine: M, agent: me } = globalThis.__gputest;
@@ -1729,6 +1729,23 @@ await test("a mode the host can't set", async () => {
     await M.run(3000);
     agree(M, "it can be tried again", 1920, 1080);
   }
+});
+
+await test("a display whose driver ended", async () => {
+  const M = await boot({ virgl: false });
+  await M.run(20);
+  const { display } = M.zero.k;
+  check("the display draws the pointer", M.hardwareCursor === true);
+  M.kill(M.driver.id);
+  display.displayAgentEnded(M.driver.id + 1);
+  check("another's end is nothing to it", M.hardwareCursor === true);
+  display.displayAgentEnded(M.driver.id);
+  const { adapter, mode } = display.useDisplay.getState();
+  check("fb.c draws it now", M.hardwareCursor === false);
+  check("the picture stays", mode.width === 800 && mode.height === 600);
+  check("one mode is left", adapter.modes.length === 1);
+  check("the one it's in", display.setDisplayMode(mode));
+  check("and no other", !display.setDisplayMode(FULL));
 });
 
 await test("a device that doesn't reset", async () => {
