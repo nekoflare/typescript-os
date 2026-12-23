@@ -18,8 +18,9 @@ export type SamplerUse = { readonly group: number; readonly binding: number };
 
 /**
  * A vertex shader's. In the URB its vertices are of `entrySlots` slots of 16
- * bytes: 0 is the header (all 0), 1 the position, and from 2 on one for each
- * of `outputs`.
+ * bytes: 0 is the header (which the shader writes as Mesa's do: a shading rate
+ * of 1 by 1, no layer, no viewport), 1 the position, and from 2 on one for
+ * each of `outputs`.
  */
 export type VertexFacts = {
   /** The locations of attributes, one vertex element each (four components, what the buffer hasn't being 0, 0, 0, 1), in that order. */

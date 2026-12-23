@@ -26,7 +26,8 @@ export type Ran = {
    * - a token used again, or read by a sync, that isn't out; tokens past 15;
    * - registers read that nothing was ever written to, in lanes that run;
    * - scratch memory of another thread; a payload or a descriptor that isn't
-   *   one; the end without a last message, or with one not from r112 on;
+   *   one; the end without a last message; a sample mask for a target with one
+   *   sample;
    * - an instruction the hardware doesn't have, or this doesn't know.
    */
   faults: Fault[];
@@ -45,7 +46,7 @@ export function runThread(
   outputs: readonly Output[],
   world: World,
   given: readonly (Given | null)[],
-  options: { most?: number } = {},
+  options: { most?: number; samples?: 1 | 4 } = {},
 ): Ran {
   void [outputs, world, given, options];
   throw new Error(`the EU isn't written (${shader.entryPoint})`);

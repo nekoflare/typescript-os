@@ -21,7 +21,7 @@ import type { Program } from "./ir";
 /** A register's bytes, and how many there are. */
 export const GRF = 64;
 export const GRFS = 128;
-/** The last message of a thread (EOT) has to have its registers from here on. */
+/** The last message of a thread (EOT) has its registers from here on. Before Xe2 it had to; now Mesa's brw still does it and its jay doesn't, so it's only to be on the safe side. */
 export const HIGH = 112;
 export const LANES = 16;
 /** Tokens that messages are waited for by: a thread with 128 registers has 16 (an instruction has room for the number of 32). */
@@ -91,7 +91,7 @@ export type Virtual = {
   /** Where it is in the register file, in bytes; -1 until registers/ has said. Those that are there from the start (`fixed`) have it from messages/. */
   at: number;
   readonly fixed: boolean;
-  /** It has to be from HIGH on: a last message's. */
+  /** It's to be from HIGH on: a last message's. */
   readonly high: boolean;
   /** It would be good if it were where `byte` of that one is: then a mov is for nothing. */
   hint: { readonly of: Virtual; readonly byte: number } | null;
