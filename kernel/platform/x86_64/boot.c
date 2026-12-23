@@ -14,7 +14,17 @@ void jsos_arch_exit(int code) { outb(0xF4, (uint8_t)code); }
 
 #define COM1 0x3F8
 
+// Whether there is a UART there: many PCs have none, and what their ports
+// read then (all ones, or all zeroes) mustn't be waited on.
+static int present;
+
 void jsos_serial_init(void) {
+  // Its scratch register keeps what's written to it.
+  outb(COM1 + 7, 0x5A);
+  present = inb(COM1 + 7) == 0x5A;
+  outb(COM1 + 7, 0xA5);
+  present = present && inb(COM1 + 7) == 0xA5;
+  if (!present) return;
   outb(COM1 + 1, 0x00);  // no interrupts
   outb(COM1 + 3, 0x80);  // DLAB on: next two bytes set the divisor
   outb(COM1 + 0, 0x01);  // 115200 baud
@@ -27,6 +37,7 @@ void jsos_serial_init(void) {
 // With the FIFOs on (a 16550A), an empty transmitter takes 16 bytes: one
 // status read per 16 (under a hypervisor each port access is an exit).
 void jsos_serial_write(const char *s, size_t n) {
+  if (!present) return;
   for (size_t i = 0; i < n;) {
     while (!(inb(COM1 + 5) & 0x20)) {}  // wait for the transmit FIFO to empty
     for (size_t end = i + 16; i < n && i < end; i++) outb(COM1, (uint8_t)s[i]);
