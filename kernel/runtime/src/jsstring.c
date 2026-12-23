@@ -235,6 +235,12 @@ jsval jsos_interned(jsval s) {
   return js_from_cell(e);
 }
 
+jsval jsos_interned_shared(jsval s) {
+  jsos_cell *c = js_as_cell(s);
+  jsos_cell *e = intern_find(&shared, c, string_hash(c));
+  return e ? js_from_cell(e) : 0;
+}
+
 jsval jsos_intern(jsval s) {
   jsval found = jsos_interned(s);
   if (found) return found;

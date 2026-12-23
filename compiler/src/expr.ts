@@ -379,6 +379,16 @@ proto.exprAt = function (cx, e) {
       const v = this.expr(cx, e.argument);
       return this.awaitValue(cx, v, e);
     }
+    case "ImportExpression": {
+      if (e.phase) err(e, `\`import.${e.phase}\` is not supported yet`);
+      // A module of the program by its name, or whatever the runtime finds.
+      const src = strip(e.source);
+      const name = literalKind(src) === "string" ? src.value : src.type === "TemplateLiteral" && !src.expressions.length ? src.quasis[0].value.cooked : null;
+      const init = name === null ? null : this.dynamicImport(name);
+      const specifier = init === null ? this.expr(cx, e.source) : null;
+      const options = e.options ? this.expr(cx, e.options) : "JS_UNDEFINED";
+      return fb.value("jsval", init !== null ? `jsos_import_module(${init}, ${options})` : `jsos_import(${specifier}, ${options})`);
+    }
     case "YieldExpression": {
       const v = e.argument ? this.expr(cx, e.argument) : "JS_UNDEFINED";
       return e.delegate ? this.yieldStar(cx, v, e) : this.yieldValue(cx, v, e);

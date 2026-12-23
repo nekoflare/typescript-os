@@ -1,0 +1,67 @@
+ownKeys: ["2","10","Z","a","b","bump","f","later","n","setLater","z y","é","Symbol(Symbol.toStringTag)"]
+keys: ["2","10","Z","a","b","bump","f","later","n","setLater","z y","é"]
+values: ["2","2","2","2","1","() => { b++; }","function f() {}","undefined","NaN","function setLater(v) { later = v; }","2","2"]
+for in: ["2","10","Z","a","b","bump","f","later","n","setLater","z y","é"]
+prototype: null
+isExtensible: false
+isSealed: true
+isFrozen: false
+freeze throws TypeError: Cannot redefine property: 2
+seal: true
+preventExtensions: true
+descriptor: {"value":2,"writable":true,"enumerable":true,"configurable":false}
+descriptor of the tag: {"value":"Module","writable":false,"enumerable":false,"configurable":false}
+no descriptor: undefined
+set throws TypeError: Cannot assign to property 'a' of [object Module]
+set a new one throws TypeError: Cannot assign to property 'q' of [object Module]
+set the tag throws TypeError: Cannot assign to property 'Symbol(Symbol.toStringTag)' of [object Module]
+set an index throws TypeError: Cannot assign to property '5' of [object Module]
+Reflect.set: false
+Reflect.set a new one: false
+delete throws TypeError: Cannot delete property 'a' of [object Module]
+delete nothing: true
+delete the tag throws TypeError: Cannot delete property 'Symbol(Symbol.toStringTag)' of [object Module]
+deleteProperty: false
+deleteProperty nothing: true
+define the same: true
+define all the same: true
+define nothing: true
+define NaN: true
+define another value throws TypeError: Cannot redefine property: a
+define read-only throws TypeError: Cannot redefine property: a
+define not enumerable throws TypeError: Cannot redefine property: a
+define configurable throws TypeError: Cannot redefine property: a
+define an accessor throws TypeError: Cannot redefine property: a
+define a new one throws TypeError: Cannot redefine property: q
+define the tag: true
+define another tag throws TypeError: Cannot redefine property: Symbol(Symbol.toStringTag)
+Reflect.defineProperty: false
+Reflect.defineProperty the same: true
+Reflect.defineProperty a new one: false
+setPrototypeOf null: true
+setPrototypeOf throws TypeError: [object Module] is not extensible
+toString: [object Module]
+String throws TypeError: Cannot convert object to primitive value
+typeof: object
+call a missing one throws TypeError: ns.nope is not a function
+call a number throws TypeError: ns.a is not a function
+read of a missing one throws TypeError: Cannot read properties of undefined (reading 'x')
+index: 4
+no index: undefined
+in: true
+hasOwn: true
+a symbol it lacks: undefined
+JSON: {"2":2,"10":2,"Z":2,"a":2,"b":1,"n":null,"z y":2,"é":2}
+spread: ["2","10","Z","a","b","bump","f","later","n","setLater","z y","é"]
+Object.assign: {"2":2,"10":2,"Z":2,"a":2,"b":1,"n":null,"z y":2,"é":2}
+Object.assign to it throws TypeError: Cannot assign to property 'a' of [object Module]
+rest: [2,["2","10","Z","b","bump","f","later","n","setLater","z y","é"]]
+inherited: 2
+inherited in: true
+inherited set throws TypeError: Cannot assign to property 'a' of [object Module]
+inherited set of a new one throws TypeError: Cannot assign to property 'q' of [object Module]
+inherited Reflect.set: false
+live: [1,1,1,2,2,2,3,3,3,4,4,4]
+later: true
+later set: {"deep":["value"]}
+true

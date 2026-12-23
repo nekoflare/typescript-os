@@ -104,6 +104,9 @@ int jsos_gc_marked(jsos_cell *c);
 
 // Keep *slot (a jsval outside the heap, e.g. a C static) alive and up to date.
 void jsos_gc_add_root(jsval *slot);
+// Scan [lo, hi), outside the heap, as the agent's thread-local block is: a
+// library's thread-local variables (library.h).
+void jsos_gc_add_range(void *lo, void *hi);
 
 // `bytes` at p, in the agent's thread-local block, were written: the
 // runtime calls this after filling an inline cache (object.c), which a

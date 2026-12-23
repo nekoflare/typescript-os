@@ -1,13 +1,37 @@
 // Lists the npm packages in the kernel, for the Packages app and `npm ls`:
-//   node tools/packages.mjs obj-x86_64/meta.json > obj-x86_64/packages.json
-// "bundled" are the packages esbuild put in the kernel (from its metafile:
-// which files went in and how many bytes each left in the output); "build"
+//   node tools/packages.mjs JS_DIR ARCH > obj-x86_64/packages.json
+// "bundled" are the packages esbuild puts in the kernel (from the metafile of
+// a first bundle: which files went in and how many bytes each left in the
+// output, without the libraries, which aren't the kernel's); "build"
 // are the ones the build itself uses (devDependencies, from package-lock.json).
 // Versions, licenses and descriptions come from each package's package.json.
 import fs from "fs";
 import path from "path";
+import esbuild from "esbuild";
+import { bundleOptions, withoutDeadImports } from "./bundle.mjs";
 
-const meta = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+const [js, arch] = process.argv.slice(2);
+const options = bundleOptions(js, arch, "null");
+const { metafile: meta } = await esbuild.build({
+  ...options,
+  entryPoints: [`${js}/main.js`],
+  outfile: "/bundle.js",
+  write: false,
+  metafile: true,
+  plugins: [
+    {
+      name: "drivers",
+      setup(build) {
+        const own = path.resolve(js, "drivers") + "/";
+        build.onLoad({ filter: /\/drivers\/[^/]*\.js$/ }, async (args) => {
+          if (!args.path.startsWith(own)) return undefined;
+          const text = fs.readFileSync(args.path, "utf8");
+          return { contents: await withoutDeadImports(text, options) };
+        });
+      },
+    },
+  ],
+});
 const lock = JSON.parse(fs.readFileSync("package-lock.json", "utf8"));
 const lockPackages = lock.packages ?? {};
 

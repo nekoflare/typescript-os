@@ -167,7 +167,7 @@ extern const uint8_t __tdata_start[], __tdata_end[], __tbss_end[], __tls_align[]
 // (agent.c).
 static void tls_init(void **lo, void **hi) {
   struct jsos_tls_image img = {
-      __tdata_start, (size_t)(__tdata_end - __tdata_start), (size_t)(__tbss_end - __tdata_start), (size_t)__tls_align};
+      __tdata_start, (size_t)(__tdata_end - __tdata_start), (size_t)(__tbss_end - __tdata_start), (size_t)__tls_align, JSOS_LIBRARY_TLS};
   size_t bytes = (jsos_tls_block_size(&img) + 4095) & ~(size_t)4095, align = jsos_tls_block_align(&img);
   void *block = jsos_platform_alloc(bytes, align < 4096 ? 4096 : align);
   if (!block) jsos_trap("out of memory (TLS block)");

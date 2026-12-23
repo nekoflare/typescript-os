@@ -23,7 +23,7 @@
 // (inline assembly): each adds its methods to Compiler.
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { type Node, strip, walk } from "./ast.ts";
+import { type Node, strip, units, walk } from "./ast.ts";
 import type { Arch } from "./arch.ts";
 import { FN_PARAMS, FunctionBuilder, ModuleBuilder, P_ARGC, P_ARGV, P_CALLEE, P_SELF, mangle, type CType } from "./cbuild.ts";
 import type { Loc, Locator } from "./debug.ts";
@@ -102,6 +102,12 @@ export const INTRINSICS: ReadonlyMap<string, number> = new Map([
   ["userRun", 5],
   ["irqController", 1],
   ["irqLevel", 3],
+  // kernel/platform/x86_64/library.c
+  ["libraryArea", 0],
+  ["libraryImport", 1],
+  ["libraryString", 1],
+  ["libraryMap", 4],
+  ["libraryRegister", 2],
   // kernel/platform/aarch64/gic.c
   ["gicInfo", 0],
   ["gicLine", 2],
@@ -140,6 +146,8 @@ export const INTRINSICS: ReadonlyMap<string, number> = new Map([
   // kernel/runtime/src/promise.c: the job queue, for event loops
   ["runMicrotasks", 0],
   ["takeUnhandledRejections", 0],
+  // kernel/runtime/src/global.c: what import() of no known module asks
+  ["setImportHook", 1],
 ]);
 
 /** `JSOS_FN_CONSTRUCTOR`: `new` makes an object and calls the function with it. */
@@ -891,6 +899,8 @@ export class Compiler {
   templateSites = new Set<number>();
   /** Compiling one module of several (see "modules"): its ID, and whether it's the entry. null: a whole program. */
   moduleId: string | null = null;
+  /** `import()` may evaluate this module (`asModule`). */
+  dynamic = false;
   entry = false;
   /** Exported names of each exported top-level binding (by local name). */
   exports = new Map<string, string[]>();
@@ -971,9 +981,14 @@ export class Compiler {
     return /^[\w$]+\s*:\s*(\w+)(?:<\w+>)?\s*(?:[,)]|$)/.exec(lines?.[at.line - 1]?.slice(at.col - 1) ?? "")?.[1] ?? null;
   }
 
-  /** Compile as module `id` of a program of several (`entry`: the one jsos_main starts), instead of as a whole program. */
-  asModule(id: string, entry: boolean, root: string): this {
+  /**
+   * Compile as module `id` of a program of several (`entry`: the one
+   * jsos_main starts), instead of as a whole program. `dynamic`: `import()`
+   * may evaluate it ("modules", below).
+   */
+  asModule(id: string, entry: boolean, root: string, dynamic: boolean): this {
     this.moduleId = id;
+    this.dynamic = dynamic;
     this.entry = entry;
     this.moduleRoot = root;
     return this;
@@ -1151,6 +1166,18 @@ export class Compiler {
   // - a record in the `jsos_modules` section: its literals and those two,
   //   for jsos_modules_start (kernel/runtime/src/global.c), which the
   //   entry's `jsos_main` calls before evaluating the entry.
+  //
+  // `import("./m.js")` of a module of the program refers to m's jsinit; any
+  // other import() is the runtime's to resolve, by the program's hook
+  // (global.c, "import()"). What import() may evaluate (the modules it's
+  // asked for, and all they import) is compiled with `dynamic`
+  // (`--dynamic`), which only the build knows. Such a module has besides:
+  //
+  // - a jsinit that remembers what evaluating it threw (jsos_module_evaluate);
+  // - a record in the `jsos_namespaces` section: the names it exports, and
+  //   where their bindings are, for its namespace object. An import it
+  //   exports again is one of them too (the bundler's entry points are made
+  //   of those); modules can't import that from it by name.
 
   /** The exported names of each local binding: `export { a, b as c }` and `export` declarations. */
   collectExports(program: Node): void {
@@ -1187,19 +1214,32 @@ export class Compiler {
     const inst = mangle("jsinst", id);
     let f = `static void ${inst}(void) {\n`;
     for (const [global, desc] of startup) f += `  ${global} = jsos_closure_new(&${desc}, JS_UNDEFINED);\n`;
+    if (this.dynamic) {
+      // An exported intrinsic is there from the start, not from its first use.
+      for (const local of this.exports.keys()) {
+        const b = this.moduleBindings.get(local)!;
+        if (b.direct?.k !== "intrinsic") continue;
+        f += `  ${b.ptr} = jsos_closure_new(&${this.intrinsicWrapper(b.direct.name, b.direct.arity)}, JS_UNDEFINED);\n`;
+      }
+    }
     this.module.addFunction(f + "}");
 
     const done = mangle("jsinitdone", id);
-    this.module.addGlobal(`static _Thread_local _Bool ${done} JSOSC_TLS;`);
     const init = mangle("jsinit", id);
     const body = mangle("jsbody", id);
-    f = `void ${init}(void) {\n  if (${done}) return;\n  ${done} = 1;\n`;
-    for (const dep of this.deps) {
-      if (dep === id) continue;
-      this.module.prototype(`void ${mangle("jsinit", dep)}(void);`);
-      f += `  ${mangle("jsinit", dep)}();\n`;
+    const deps = this.deps.filter((dep) => dep !== id).map((dep) => mangle("jsinit", dep));
+    for (const dep of deps) this.module.prototype(`void ${dep}(void);`);
+    if (this.dynamic) {
+      this.module.addGlobal(`static _Thread_local struct jsos_evaluation ${done} JSOSC_TLS;`);
+      f = `void ${init}(void) {\n`;
+      if (deps.length) f += `  static void (*const imports[])(void) = {${deps.join(", ")}};\n`;
+      f += `  jsos_module_evaluate(&${done}, ${deps.length ? "imports" : "0"}, ${deps.length}, ${body});\n}`;
+    } else {
+      this.module.addGlobal(`static _Thread_local _Bool ${done} JSOSC_TLS;`);
+      f = `void ${init}(void) {\n  if (${done}) return;\n  ${done} = 1;\n`;
+      for (const dep of deps) f += `  ${dep}();\n`;
+      f += `  ${body}();\n}`;
     }
-    f += `  ${body}();\n}`;
     this.module.prototype(`void ${init}(void);`);
     this.module.addFunction(f);
 
@@ -1208,12 +1248,43 @@ export class Compiler {
       `static const struct { const uint64_t *literals; void (*instantiate)(void); void (*init)(void); const char *id; } ` +
         `jsmod __attribute__((section("jsos_modules"), used, aligned(8))) = { jsos_literals, ${inst}, ${init}, jsmod_id };`,
     ];
+    if (this.dynamic) out.push(...this.namespaceOf(init));
     if (this.entry) {
       // As node does after the main module: the jobs it queued run, and a
       // rejection nobody handled ends the program.
       out.push(`void jsos_main(void) {\n  jsos_modules_start();\n  ${init}();\n  jsos_run_jobs_at_exit();\n}`);
     }
     return out;
+  }
+
+  /** The module's record in `jsos_namespaces` (kernel/runtime/src/library.h, struct jsos_namespace), and what it refers to. */
+  namespaceOf(init: string): string[] {
+    // (Sorted by code units, as the namespace object's keys are.)
+    const names: [string, string][] = [];
+    for (const [local, exported] of this.exports) for (const name of exported) names.push([name, this.moduleBindings.get(local)!.ptr]);
+    names.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    const made = mangle("jsnsobj", this.moduleId!);
+    this.module.addGlobal(`static _Thread_local jsval ${made} JSOSC_TLS;`);
+    const at = mangle("jsnsat", this.moduleId!);
+    let f = `static jsval *${at}(uint32_t i) {\n  switch (i) {\n`;
+    names.forEach(([, ptr], i) => (f += `  case ${i}: return &${ptr};\n`));
+    this.module.addFunction(f + `  }\n  return &${made};\n}`);
+    this.module.prototype(`static jsval *${at}(uint32_t i);`);
+    const cells = names.map(([name]) => `, (uint64_t)(uintptr_t)&${this.module.jsString(units(name))}`);
+    return [
+      `static const uint64_t jsns_names[${names.length + 1}] __attribute__((aligned(8))) = {${names.length}${cells.join("")}};`,
+      `static const struct { void (*init)(void); const uint64_t *names; jsval *(*binding)(uint32_t i); } ` +
+        `jsns __attribute__((section("jsos_namespaces"), used, aligned(8))) = { ${init}, jsns_names, ${at} };`,
+    ];
+  }
+
+  /** The jsinit of the module `import(specifier)` names, declared, or null: no module of this program (there's no file). */
+  dynamicImport(specifier: string): string | null {
+    const dep = this.moduleId === null ? null : resolveModule(this.moduleId, specifier);
+    if (dep === null || !fs.existsSync(path.join(this.moduleRoot, `${dep}.js`))) return null;
+    const init = mangle("jsinit", dep);
+    this.module.prototype(`void ${init}(void);`);
+    return init;
   }
 
   /** Global storage for a top-level name. */

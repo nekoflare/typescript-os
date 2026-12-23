@@ -374,9 +374,15 @@ class E1000 {
 
 export const e1000Driver: Driver = {
   name: "e1000",
-  matches: Object.keys(MODELS).map((id) => ({
+  matches: Object.entries(MODELS).map(([id, model]) => ({
     pci: { vendor: 0x8086, device: Number(id) },
+    name: model.name,
   })),
+  about: {
+    title: "Intel PRO/1000 Ethernet",
+    manufacturer: "Intel",
+    class: "Net",
+  },
   probe(dev): DriverInstance | null {
     if (!interruptsRunning()) return null;
     const e = new E1000(dev);

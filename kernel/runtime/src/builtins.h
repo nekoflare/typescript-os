@@ -76,6 +76,19 @@ void jsos_global_init(void);  // global.c
 void jsos_modules_start(void);
 void (*jsos_module_init(const char *id, size_t len))(void);
 const char *jsos_module_id(void (*init)(void));
+// How far a module's evaluation is (global.c, "evaluation"): one for each
+// module and agent, zeros at first, which jsosc's C declares.
+struct jsos_evaluation {
+  uint32_t state;
+  uint32_t index, cycle;  // its place on the stack, and the lowest one it's in a cycle with
+  struct jsos_evaluation *below;
+  jsval error;  // what it threw
+};
+void jsos_module_evaluate(struct jsos_evaluation *e, void (*const *imports)(void), uint32_t n, void (*body)(void));
+// `import(specifier, options)`: of a module of the program, by its init
+// function, or of whatever setImportHook's function makes of it.
+jsval jsos_import_module(void (*init)(void), jsval options);
+jsval jsos_import(jsval specifier, jsval options);
 void jsos_iterator_init(void);  // iterator.c
 void jsos_typed_array_init(void);  // typedarray.c, after jsos_iterator_init
 void jsos_promise_init(void);  // promise.c, after the symbols and errors

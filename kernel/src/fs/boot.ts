@@ -329,6 +329,8 @@ export function parseTable(text: string): TableEntry[] {
  * Mounts what /etc/fstab says, as root, as the system starts: all but the root, swap and what's
  * `noauto`. `disk` finds a disk as `root=` would name it (waiting for it, unless the entry is
  * `nofail`), and says what's on it. Whatever can't be mounted is told of, and the rest is.
+ * Without a table, /boot is the partition the kernel was read from (`kernel`, as `root=` would
+ * name it; null: nobody knows), only to be read.
  */
 export async function mountTable(
   server: FileServer,
@@ -337,23 +339,30 @@ export async function mountTable(
     wait: boolean,
   ) => Promise<{ name: string; type: string } | null>,
   print: (s: string) => void,
+  kernel: string | null,
 ): Promise<void> {
   const root = server.root;
-  let file: Vnode;
+  let file: Vnode | null;
   try {
     file = await settle(() => resolve({ root, who: ROOT }, root, "/etc/fstab"));
   } catch {
-    return;
+    file = null;
   }
-  if (!(file instanceof RegularFile)) return;
-  const node = file;
-  const bytes = new Uint8Array(Math.min(node.size, 1 << 16));
-  for (let done = 0; done < bytes.length;) {
-    const n = await settle(() => node.read(bytes.subarray(done), done));
-    if (n === 0) break;
-    done += n;
+  let table: TableEntry[];
+  if (file instanceof RegularFile) {
+    const node = file;
+    const bytes = new Uint8Array(Math.min(node.size, 1 << 16));
+    for (let done = 0; done < bytes.length;) {
+      const n = await settle(() => node.read(bytes.subarray(done), done));
+      if (n === 0) break;
+      done += n;
+    }
+    table = parseTable(new TextDecoder().decode(bytes));
+  } else {
+    if (file !== null || kernel === null) return;
+    table = [{ spec: kernel, file: "/boot", type: "auto", options: ["ro"] }];
   }
-  for (const e of parseTable(new TextDecoder().decode(bytes))) {
+  for (const e of table) {
     if (
       e.file === "/" ||
       e.type === "swap" ||
@@ -362,7 +371,9 @@ export async function mountTable(
     )
       continue;
     const say = (why: string): void =>
-      print(`filesystem: /etc/fstab: ${e.spec} on ${e.file}: ${why}`);
+      print(
+        `filesystem: ${file === null ? "" : "/etc/fstab: "}${e.spec} on ${e.file}: ${why}`,
+      );
     // What's in memory has no disk; what's on one is found as root= names it.
     let source = e.spec;
     let type = e.type;

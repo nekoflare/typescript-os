@@ -135,8 +135,10 @@ static jsval index_string(uint32_t i) { return jsos_to_string(js_from_double(i))
 
 static int64_t find_prop(jsval o, jsval key);
 static inline jsval prop_value(jsval o, uint64_t i);
+static jsval binding_value(const jsval *entry);
 
 static JSOS_AGENT char msg_buf[256];
+jsval jsos_well_known_symbol(const char *name);  // symbol.c
 
 // Append the UTF-8 of string `s` at msg_buf[n], or "..." if it doesn't fit.
 static size_t msg_append(size_t n, const char *s) {
@@ -152,6 +154,7 @@ static size_t msg_append_string(size_t n, jsval s) {
 }
 
 JSOS_STATIC_STRING(s_obj_object, "#<Object>");
+JSOS_STATIC_STRING(s_obj_module, "[object Module]");
 JSOS_STATIC_STRING(s_comma, ",");
 
 // "#<Name>" from the first `constructor` data property on v's prototype
@@ -177,6 +180,7 @@ jsval jsos_describe(jsval v) {
   switch (class_of(v)) {
   case JSOS_CLASS_FUNCTION: return jsos_function_to_string(v);
   case JSOS_CLASS_ARRAY: break;
+  case JSOS_CLASS_NAMESPACE: return JSOS_STR(s_obj_module);
   default: return constructor_name(v);
   }
   // Arrays: their elements joined, without calling any JS.
@@ -237,6 +241,15 @@ _Noreturn static void not_extensible_error(const char *verb, jsval key) {
   n = msg_append(n, " property ");
   n = msg_append_string(n, jsos_describe(property_key(key)));
   n = msg_append(n, ", object is not extensible");
+  msg_buf[n] = 0;
+  jsos_throw_message(msg_buf);
+}
+
+// "TypeError: Cannot assign to property 'x' of [object Module]"
+_Noreturn static void namespace_set_error(jsval key) {
+  size_t n = msg_append(0, "TypeError: Cannot assign to property '");
+  n = msg_append_string(n, jsos_describe(property_key(key)));
+  n = msg_append(n, "' of [object Module]");
   msg_buf[n] = 0;
   jsos_throw_message(msg_buf);
 }
@@ -369,6 +382,9 @@ enum { SH_PARENT, SH_KEY, SH_ATTRS, SH_COUNT, SH_TABLE, SH_BASE, SH_SLOTS };
 // In a shape's (and a dictionary's) attributes: the value is an ACCESSOR
 // object, so objects of one shape hold data in the same slots.
 #define ATTR_ACCESSOR 0x100
+// In a namespace object's: the value is raw, the address of a module's
+// binding, which has it ("namespace objects" below).
+#define ATTR_BINDING 0x200
 
 static JSOS_AGENT jsval root_shape, plain_root_shape;
 
@@ -617,7 +633,9 @@ uint64_t jsos_prop_count(jsval o) { return prop_count(o); }
 
 // Property i of o (below prop_count): its value, attributes and key.
 static inline jsval prop_value(jsval o, uint64_t i) {
-  return props(o)[shaped(o) ? shaped_index(o, i) : PROP_WIDTH * i + 1];
+  if (shaped(o)) return props(o)[shaped_index(o, i)];
+  jsval *e = props(o) + PROP_WIDTH * i;
+  return __builtin_expect(e[2] & ATTR_BINDING, 0) ? binding_value(e) : e[1];
 }
 static inline void set_prop_value(jsval o, uint64_t i, jsval v) {
   cell_set(slots(o)[OBJ_PROPS], (uint32_t)(shaped(o) ? shaped_index(o, i) : PROP_WIDTH * i + 1), v);
@@ -826,7 +844,6 @@ jsval jsos_arguments_new(uint64_t argc, const jsval *argv) {
   slots(a)[OBJ_LENGTH] = argc;
   for (uint64_t i = 0; i < argc; i++) elem_put(a, (uint32_t)i, argv[i]);
   // Arguments objects iterate like arrays (an own @@iterator).
-  extern jsval jsos_well_known_symbol(const char *name);
   add_prop(a, jsos_well_known_symbol("iterator"), jsos_array_values, JSOS_ATTR_BUILTIN);
   return a;
 }
@@ -958,6 +975,48 @@ static own_prop get_own(jsval o, pkey *k) {
   return (own_prop){NONE, 0, -1};
 }
 
+// ---------------------------------------------------------------- namespace objects
+
+// A module's namespace object (what import() gives) is a dictionary object,
+// so that no cache is ever filled for it, whose properties' values are the
+// addresses of the module's bindings, thread-local variables of its
+// (ATTR_BINDING): prop_value reads them there. Its table never changes. The
+// rest of what's special about it is where its class is asked for:
+// assigning to it, or to what inherits from it, always fails, and a binding
+// that isn't initialized yet is there, but reading it throws.
+
+static jsval binding_value(const jsval *e) {
+  jsval v = *(const jsval *)(uintptr_t)e[1];
+  if (v == JS_HOLE) jsos_throw_with("ReferenceError: Cannot access '", e[0], "' before initialization");
+  return v;
+}
+
+// Before get_own where V8 asks a namespace object for the property's
+// descriptor, not its value, and says something else.
+static void namespace_check(jsval o, pkey *k) {
+  if (class_of(o) != JSOS_CLASS_NAMESPACE) return;
+  int64_t i = find_key(o, key_stored(k));
+  if (i < 0) return;
+  jsval *e = props(o) + PROP_WIDTH * i;
+  if ((e[2] & ATTR_BINDING) && *(jsval *)(uintptr_t)e[1] == JS_HOLE) jsos_throw_with("ReferenceError: ", e[0], " is not defined");
+}
+
+jsval jsos_namespace_new(const uint64_t *names, jsval *(*binding)(uint32_t i)) {
+  JSOS_STATIC_STRING(s_module, "Module");
+  jsval o = jsos_new_object(JSOS_CLASS_NAMESPACE, OBJ_SLOTS, JS_NULL);
+  jsos_make_dictionary(o);
+  uint64_t n = names[0];
+  for (uint64_t i = 0; i < n; i++) {
+    jsval key = jsos_intern(js_from_cell((jsos_cell *)(uintptr_t)names[1 + i]));
+    table_append(o, i, key, (uint64_t)(uintptr_t)binding((uint32_t)i), JSOS_ATTR_WRITABLE | JSOS_ATTR_ENUMERABLE | ATTR_BINDING);
+    slots(o)[OBJ_SHAPE] = i + 1;
+  }
+  table_append(o, n, jsos_well_known_symbol("toStringTag"), JSOS_STR(s_module), 0);
+  slots(o)[OBJ_SHAPE] = n + 1;
+  jsos_prevent_extensions(o);
+  return o;
+}
+
 // The object a property lookup on `v` starts at (for primitives, their prototype).
 static jsval lookup_start(jsval v) {
   if (js_is_object(v)) return v;
@@ -1042,6 +1101,7 @@ void jsos_set(jsval o, jsval key, jsval v) {
     }
   }
   for (jsval p = lookup_start(o); js_is_object(p); p = slots(p)[OBJ_PROTO]) {
+    if (class_of(p) == JSOS_CLASS_NAMESPACE) namespace_set_error(key);
     own_prop r = get_own(p, &k);
     if (r.kind == NONE) continue;
     if (r.kind == READ_ONLY) read_only_error(o, key);
@@ -1437,13 +1497,17 @@ void jsos_set_keyed(jsval o, jsval k, jsval v) {
 int jsos_has_own(jsval o, jsval key) {
   if (!js_is_object(o)) return 0;
   pkey k = make_key(key);
+  namespace_check(o, &k);
   return get_own(o, &k).kind != NONE;
 }
 
 int jsos_has_property(jsval o, jsval key) {
   pkey k = make_key(key);
-  for (jsval p = o; js_is_object(p); p = slots(p)[OBJ_PROTO])
+  for (jsval p = o; js_is_object(p); p = slots(p)[OBJ_PROTO]) {
+    // (A namespace object has a binding there's no value in yet.)
+    if (class_of(p) == JSOS_CLASS_NAMESPACE) return find_key(p, key_stored(&k)) >= 0;
     if (get_own(p, &k).kind != NONE) return 1;
+  }
   return 0;
 }
 
@@ -1477,6 +1541,10 @@ static int delete_property(jsval o, jsval key, int throws) {
   if (!js_is_object(o)) {
     // A string's indices and length can't be deleted; nothing else is there.
     if (js_is_string(o) && ((k.is_index && k.index < jsos_string_length(o)) || key_is(key, JSOS_STR(s_length)))) goto fail;
+    return 1;
+  }
+  if (class_of(o) == JSOS_CLASS_NAMESPACE) {
+    if (find_key(o, key_stored(&k)) >= 0) goto fail;
     return 1;
   }
   own_prop r = get_own(o, &k);
@@ -1524,6 +1592,7 @@ int jsos_set_receiver(jsval o, jsval key, jsval v, jsval receiver) {
       holder = p;
       break;
     }
+    if (class_of(p) == JSOS_CLASS_NAMESPACE) return 0;
     r = get_own(p, &k);
     if (r.kind != NONE) {
       holder = p;
@@ -1541,6 +1610,7 @@ int jsos_set_receiver(jsval o, jsval key, jsval v, jsval receiver) {
     jsos_set(receiver, key, v);
     return 1;
   }
+  if (class_of(receiver) == JSOS_CLASS_NAMESPACE) return 0;
   changing(receiver);
   own_prop own = get_own(receiver, &k);
   if (own.kind == ACCESSOR || own.kind == READ_ONLY) return 0;
@@ -1601,6 +1671,8 @@ jsval jsos_own_property_keys(jsval v, int which) {
       jsval key = prop_key(v, i);
       if (js_is_symbol(key) != symbols) continue;
       if (symbols && (js_as_cell(key)->flags & JSOS_CELL_PRIVATE)) continue;
+      // (Whether it's enumerable is asked of its descriptor, value and all.)
+      if (!all && class_of(v) == JSOS_CLASS_NAMESPACE) prop_value(v, i);
       elem_put(out, n++, key);
       uint32_t idx;
       if (symbols || !array_index(key, &idx)) continue;
@@ -1646,6 +1718,7 @@ jsval jsos_own_property_descriptor(jsval o, jsval key) {
   if (js_is_nullish(o)) jsos_throw_message("TypeError: Cannot convert undefined or null to object");
   if (!js_is_object(o)) return JS_UNDEFINED;  // TODO: wrapper objects for primitives
   pkey k = make_key(property_key(key));
+  namespace_check(o, &k);
   own_prop r = get_own(o, &k);
   if (r.kind == NONE) return JS_UNDEFINED;
   uint64_t attrs = own_attrs(o, &k, r);
@@ -1711,7 +1784,9 @@ static int define_from_descriptor(jsval o, jsval key, jsval desc, int throws) {
 
   pkey k = make_key(key);
   own_prop r = get_own(o, &k);
+  int ns = class_of(o) == JSOS_CLASS_NAMESPACE;
   if (r.kind == NONE && !extensible(o)) {
+    if (throws && ns) redefine_error(key);
     if (throws) not_extensible_error("define", key);
     return 0;
   }
@@ -1743,12 +1818,15 @@ static int define_from_descriptor(jsval o, jsval key, jsval desc, int throws) {
            !(has_set && set != slots(r.value)[ACC_SET]);
     else if (accessor)
       ok = 0;
+    else if (ns)  // nothing at all may change
+      ok = ok && !(has_writable && jsos_truthy(writable) != (r.kind == DATA)) && !(has_value && !same_value(value, r.value));
     else if (r.kind == READ_ONLY)
       ok = ok && !(has_writable && jsos_truthy(writable)) && !(has_value && !same_value(value, r.value));
     if (!ok) {
       if (throws) redefine_error(key);
       return 0;
     }
+    if (ns) return 1;
   }
   uint64_t attrs = 0;
   if (has_enum ? jsos_truthy(enumerable) : (old & JSOS_ATTR_ENUMERABLE) != 0) attrs |= JSOS_ATTR_ENUMERABLE;
@@ -1802,6 +1880,9 @@ void jsos_set_integrity(jsval o, int freeze) {
   if (class_of(o) == JSOS_CLASS_TYPEDARRAY && slots(o)[OBJ_LENGTH])
     jsos_throw_message(freeze ? "TypeError: Cannot freeze array buffer views with elements"
                               : "TypeError: Cannot seal array buffer views with elements");
+  // A namespace object's exports are writable, and can't be made otherwise.
+  if (freeze && class_of(o) == JSOS_CLASS_NAMESPACE && prop_count(o) > 1)
+    redefine_error(jsos_array_at_raw(jsos_own_property_keys(o, JSOS_KEYS_STRINGS), 0));
   changing(o);
   jsos_prevent_extensions(o);
   js_as_cell(o)->flags |= JSOS_CELL_SEALED_ELEMS | (freeze ? JSOS_CELL_FROZEN_ELEMS : 0);
@@ -1824,6 +1905,7 @@ int jsos_test_integrity(jsval o, int frozen) {
   jsval keys = jsos_own_property_keys(o, JSOS_KEYS_STRINGS | JSOS_KEYS_SYMBOLS);
   for (uint64_t i = 0; i < jsos_array_length_raw(keys); i++) {
     pkey k = make_key(jsos_array_at_raw(keys, i));
+    namespace_check(o, &k);
     own_prop r = get_own(o, &k);
     if (r.kind == NONE) continue;
     uint64_t attrs = own_attrs(o, &k, r);
@@ -1930,6 +2012,12 @@ void jsos_object_literal_proto(jsval o, jsval proto) {
 
 void jsos_object_spread(jsval target, jsval src) {
   if (js_is_nullish(src)) return;
+  if (js_is_object(src) && class_of(src) == JSOS_CLASS_NAMESPACE) {
+    for (uint64_t i = 0; i < prop_count(src); i++) {
+      pkey k = make_key(prop_key(src, i));
+      namespace_check(src, &k);
+    }
+  }
   jsval keys = jsos_own_property_keys(src, JSOS_KEYS_STRINGS | JSOS_KEYS_SYMBOLS | JSOS_KEYS_ENUMERABLE_ONLY);
   for (uint64_t i = 0; i < jsos_array_length_raw(keys); i++) {
     jsval k = jsos_array_at_raw(keys, i);

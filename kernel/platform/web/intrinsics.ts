@@ -267,6 +267,7 @@ export function machineInfo() {
     memory: (nav?.deviceMemory ?? 4) * 2 ** 30,
     tscHz: 0,
     firmware: null,
+    bootPartition: null,
   };
 }
 
@@ -356,6 +357,11 @@ export const acpiRsdp = (): number => 0;
 export const fdtAddress = (): number => 0;
 export const irqController = (): void => unsupported("irqController");
 export const irqLevel = (): void => unsupported("irqLevel");
+export const libraryArea = (): undefined => unsupported("libraryArea");
+export const libraryImport = (): null => null;
+export const libraryString = (): null => null;
+export const libraryMap = (): void => unsupported("libraryMap");
+export const libraryRegister = (): boolean => false;
 export const gicInfo = (): undefined => undefined;
 export const gicLine = (): void => unsupported("gicLine");
 export const gicEnable = (): void => unsupported("gicEnable");
@@ -375,6 +381,8 @@ export function irqWait(until: number): void {
 
 export const runMicrotasks = (): void => drainJobs();
 export const takeUnhandledRejections = (): unknown[] => takeRejections();
+/** import() is the engine's here, which has no hook: what the build doesn't resolve isn't found. */
+export const setImportHook = (_f?: (specifier: string) => unknown): void => {};
 
 // ---------------------------------------------------------------- agents
 

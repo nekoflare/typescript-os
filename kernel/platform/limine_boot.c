@@ -18,6 +18,7 @@ REQUEST uint64_t base_revision[] = LIMINE_BASE_REVISION(6);
 REQUEST struct limine_hhdm_request hhdm_request = {.id = LIMINE_HHDM_REQUEST_ID};
 REQUEST struct limine_memmap_request memmap_request = {.id = LIMINE_MEMMAP_REQUEST_ID};
 REQUEST struct limine_executable_address_request kernel_request = {.id = LIMINE_EXECUTABLE_ADDRESS_REQUEST_ID};
+REQUEST struct limine_executable_file_request file_request = {.id = LIMINE_EXECUTABLE_FILE_REQUEST_ID};
 REQUEST struct limine_framebuffer_request framebuffer_request = {.id = LIMINE_FRAMEBUFFER_REQUEST_ID};
 REQUEST struct limine_rsdp_request rsdp_request = {.id = LIMINE_RSDP_REQUEST_ID};
 REQUEST struct limine_executable_cmdline_request cmdline_request = {.id = LIMINE_EXECUTABLE_CMDLINE_REQUEST_ID};
@@ -30,6 +31,36 @@ _Static_assert(JSOS_MEM_FRAMEBUFFER == LIMINE_MEMMAP_FRAMEBUFFER, "memory map ty
 
 // Older base revisions gave the RSDP and DTB as direct-map addresses.
 static uint64_t physical(uint64_t a) { return a >= jsos_boot.hhdm ? a - jsos_boot.hhdm : a; }
+
+// The `digits` lowest hexadecimal ones of v, at `at`: what comes after them.
+static char *hex(char *at, uint32_t v, int digits) {
+  for (int i = digits - 1; i >= 0; i--) *at++ = "0123456789ABCDEF"[v >> (4 * i) & 15];
+  return at;
+}
+
+// jsos_boot.partition, from what Limine says of the kernel's file.
+static void boot_partition(const struct limine_file *f) {
+  char *at = jsos_boot.partition;
+  const struct limine_uuid *u = &f->gpt_part_uuid;
+  uint8_t any = 0;
+  for (size_t i = 0; i < sizeof *u; i++) any |= ((const uint8_t *)u)[i];
+  if (any) {
+    memcpy(at, "UUID=", 5);
+    at = hex(at + 5, u->a, 8), *at++ = '-';
+    at = hex(at, u->b, 4), *at++ = '-';
+    at = hex(at, u->c, 4), *at++ = '-';
+    for (int i = 0; i < 8; i++) {
+      if (i == 2) *at++ = '-';
+      at = hex(at, u->d[i], 2);
+    }
+  } else if (f->mbr_disk_id && f->partition_index >= 1 && f->partition_index <= 99) {
+    memcpy(at, "MBRID=", 6);
+    at = hex(at + 6, f->mbr_disk_id, 8), *at++ = '-';
+    *at++ = (char)('0' + f->partition_index / 10);
+    *at++ = (char)('0' + f->partition_index % 10);
+  }
+  *at = 0;
+}
 
 const char *jsos_limine_boot_info(void) {
   if (!LIMINE_BASE_REVISION_SUPPORTED(base_revision)) return "Limine base revision 6 not supported";
@@ -61,6 +92,7 @@ const char *jsos_limine_boot_info(void) {
                          : f == LIMINE_FIRMWARE_TYPE_EFI32 || f == LIMINE_FIRMWARE_TYPE_EFI64 ? JSOS_FIRMWARE_UEFI
                                                                                               : JSOS_FIRMWARE_UNKNOWN;
   }
+  if (file_request.response && file_request.response->executable_file) boot_partition(file_request.response->executable_file);
   if (cmdline_request.response && cmdline_request.response->cmdline)
     jsos_boot_set_cmdline(cmdline_request.response->cmdline, sizeof jsos_boot.cmdline);
   struct limine_framebuffer_response *fr = framebuffer_request.response;

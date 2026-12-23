@@ -1,0 +1,36 @@
+fine runs
+throws runs
+throws rejects: TypeError: while evaluated
+again rejects: TypeError: while evaluated
+true
+fine
+leaf runs
+an importer rejects: TypeError: while evaluated
+true
+the importer again rejects: TypeError: while evaluated
+true
+z runs
+y runs
+x runs, and throws
+cycle x rejects: Error: x's
+cycle y rejects: Error: x's
+cycle z rejects: Error: x's
+true
+a leaf
+undefined thrown rejects: undefined
+true
+undefined thrown again rejects: undefined
+then rejects: Error: then's
+a symbol rejects: TypeError: Cannot convert a Symbol value to a string
+toString throws rejects: RangeError: no string
+options undefined gives object
+options {} gives object
+options null rejects: TypeError: The second argument to import() must be an object
+options 1 rejects: TypeError: The second argument to import() must be an object
+with undefined gives object
+with {} gives object
+with 1 rejects: TypeError: The 'with' option must be an object
+with a number rejects: TypeError: Import attribute value must be a string
+with a getter rejects: RangeError: got
+caught Error: at once
+specifier,options,toString,returned,rejected 1

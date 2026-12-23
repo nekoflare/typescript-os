@@ -25,7 +25,7 @@
 #                    kernel/tests/session.expected, check what it wrote, run
 #                    the host's tests (kernel/tests/GNUmakefile's test-fs,
 #                    test-usb, test-pwr, test-aero, test-gpu, test-font,
-#                    test-flex and test-net)
+#                    test-flex, test-net and test-loader)
 #                    and check that the sources are as Prettier formats them
 #   make format      format the sources with Prettier (kernel/'s, and
 #                    packages/*/'s, each with its .prettierrc.json)
@@ -43,11 +43,13 @@
 #                    spent its time: the functions jsosc inlines its fast paths
 #                    in throughout
 #   make install-kernel
-#                    the kernel, installed as kernel/GNUmakefile's install
+#                    the kernel and its libraries, installed as kernel/GNUmakefile's install
 #                    does (DESTDIR, PREFIX): ports/build-support/mkrootfs.sh
 #                    packages it
 #   make usbtest     the USB core, hubs, HID and storage on the host, against
 #                    simulated devices
+#   make loadertest  drivers' files on the host: their linker and their .inf
+#                    files, whole and damaged ones (SEED=n ROUNDS=n)
 #   make nettest     the network stack on the host: IPv6, and both IPs' TCP,
 #                    UDP and DNS, against a simulated router
 #   make domtest     web pages with scripts on the host: their DOM, and what
@@ -257,7 +259,7 @@ kernel/.deps-obtained:
 # The kernels the goals need, made by one make in kernel/, as two at once
 # would race.
 override GOALS := $(or $(MAKECMDGOALS),all)
-override KERNEL_TEST_GOALS := test-fs test-usb test-pwr test-aero test-gpu test-font test-flex test-net test-dom usbtest nettest domtest fstest pwrtest aerotest gputest virgltest flextest
+override KERNEL_TEST_GOALS := test-fs test-usb test-pwr test-aero test-gpu test-font test-flex test-net test-loader test-dom usbtest nettest domtest fstest pwrtest aerotest gputest virgltest flextest loadertest
 override HOST_GOALS := clean distclean format test-format $(KERNEL_TEST_GOALS) serve-media serve-ftp start-ircserver tap \
     untap profile-view edk2-ovmf-bins limine-binary/limine kernel/.deps-obtained
 override KERNEL_GOALS := \
@@ -276,8 +278,15 @@ override CASES := $(patsubst tests/cases/%.js,%,$(wildcard tests/cases/*.js))
 kernel/bin-$(ARCH)/jsos kernel/bin-$(ARCH)/Image kernel/tests/bin-$(ARCH)/posix/jsos kernel/tests/bin-$(ARCH)/posix/Image \
 $(CASES:%=kernel/tests/bin-$(ARCH)/cases/%): kernel ;
 
-# $(call make_hdd,IMAGE,KERNEL,MIB,ROOT,ROOTFS): a disk image of so many MiB
-# with the kernel, and, if ROOT isn't empty, a root partition with what's in
+# The libraries the kernel loads while it runs (kernel/libraries.json), which
+# the images have in the boot partition's /drivers. (Those there are when make
+# starts: when there's another, the kernel has changed too.)
+override DRIVERS := $(wildcard kernel/bin-$(ARCH)/drivers/*.sys kernel/bin-$(ARCH)/drivers/*.inf)
+$(DRIVERS): kernel ;
+
+# $(call make_hdd,IMAGE,KERNEL,MIB,ROOT,ROOTFS,DRIVERS): a disk image of so
+# many MiB with the kernel, what's in the directory DRIVERS of its libraries,
+# if it's given and there, and, if ROOT isn't empty, a root partition with what's in
 # an archive, if one is given (else empty: the kernel makes what every system
 # has), whose UUID, new each time, its limine.conf names the root by. The
 # archive's /etc/fstab gets the boot partition's line, by the FAT volume's
@@ -300,6 +309,8 @@ define make_hdd
 		-h $(HDD_HEADS) -s $(HDD_SECTORS_PER_TRACK) -F -H $(HDD_PART_START) -v TSOS_BOOT -N $$(cat $(1).fat-id) ::
 	mmd -i $(1)@@$(HDD_PART_OFFSET) ::/EFI ::/EFI/BOOT ::/limine
 	mcopy -i $(1)@@$(HDD_PART_OFFSET) $(2) ::/jsos
+	$(if $(6),if [ -d $(6) ]; then \
+		mmd -i $(1)@@$(HDD_PART_OFFSET) ::/drivers && mcopy -i $(1)@@$(HDD_PART_OFFSET) $(6)/*.sys $(6)/*.inf ::/drivers; fi)
 	mcopy -i $(1)@@$(HDD_PART_OFFSET) $(1).limine.conf ::/limine/limine.conf
 	$(if $(filter x86_64,$(ARCH)),mcopy -i $(1)@@$(HDD_PART_OFFSET) limine-binary/limine-bios.sys ::/limine)
 	mcopy -i $(1)@@$(HDD_PART_OFFSET) $(addprefix limine-binary/,$(LIMINE_EFI)) ::/EFI/BOOT
@@ -320,8 +331,8 @@ endef
 override image_root = $$(mtype -i $(1)@@$(HDD_PART_OFFSET) ::/limine/limine.conf | sed -n 's/^[ \t]*cmdline:.*\(root=[^ ]*\).*/\1/p')
 
 # The image, made anew whenever what's in it changes.
-$(IMAGE_NAME).hdd: limine-binary/limine kernel/bin-$(ARCH)/jsos limine.conf $(ROOTFS)
-	$(call make_hdd,$@,kernel/bin-$(ARCH)/jsos,$(HDD_SIZE),yes,$(ROOTFS))
+$(IMAGE_NAME).hdd: limine-binary/limine kernel/bin-$(ARCH)/jsos $(DRIVERS) limine.conf $(ROOTFS)
+	$(call make_hdd,$@,kernel/bin-$(ARCH)/jsos,$(HDD_SIZE),yes,$(ROOTFS),kernel/bin-$(ARCH)/drivers)
 
 # VM=N (1-9): another machine, with a disk of its own (a copy of the image,
 # named vmN), and its own MAC and tap (NET=tap: tapN), so that two can run at
@@ -457,7 +468,7 @@ endif
 override TEST_DISKS := $(T)/test.hdd $(T)/test-disk.hdd $(T)/test.iso
 override TEST_HDD_SIZE := $(shell echo $$(( 2 + $(BOOT_SIZE) + 64 )))
 $(T)/test.hdd: FORCE limine-binary/limine kernel/bin-$(ARCH)/jsos limine.conf
-	$(call make_hdd,$@,kernel/bin-$(ARCH)/jsos,$(TEST_HDD_SIZE),yes,)
+	$(call make_hdd,$@,kernel/bin-$(ARCH)/jsos,$(TEST_HDD_SIZE),yes,,kernel/bin-$(ARCH)/drivers)
 $(T)/test-disk.hdd: FORCE
 	mkdir -p "$(dir $@)"
 	rm -f $@
@@ -500,7 +511,7 @@ override QEMU_TEST = qemu-system-$(ARCH) $(QEMUFLAGS) -m 1G $(QEMU_TEST_DEVICES)
 # network stack, then the USB core's. test.passed says it all passed, for compiler/tests/run.ts,
 # whose one make does other things besides.
 .PHONY: test test-session test-format format
-test: test-format test-session test-fs test-pwr test-aero test-gpu test-font test-flex test-net
+test: test-format test-session test-fs test-pwr test-aero test-gpu test-font test-flex test-net test-loader
 	@# After the session: kernel/tests/usbtest.mjs runs on real time (ten
 	@# times fast), which the busiest part of compiler/tests/run.ts, at the start, can
 	@# make miss (TODO.md).

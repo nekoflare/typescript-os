@@ -16,9 +16,26 @@
 // with (globals.ts Worker, agentSpawn). A worker's entry imports globals.js
 // first, whatever it references: that gives it its event loop.
 //
+// Libraries: what libraries.json lists for ARCH, the entries (module IDs) of
+// files the kernel loads while it runs (drivers, /boot/drivers), each named
+// after its entry's last part. A library has the modules only it needs; what
+// the kernel needs too, or another library, is the kernel's. Nothing in the
+// kernel may need an entry itself: a `new Worker` of one doesn't count.
+//
+// `import("./x")` (a literal) stays one, of the ID of a module that exports
+// what x does: x's own output, or, where other modules share x's chunk
+// (whose exports are as esbuild names them), its entry point, which only
+// exports them again and is `import/ID`. What import() can evaluate, those
+// and all they import, is DYNAMIC_MODULES, which jsosc compiles with
+// --dynamic.
+//
 // Writes OUT_DIR/ID.js for each module (ID: its path without .js; the
 // entry is "main"), only when its contents change (make goes by mtimes),
-// removes modules that are gone, and writes OUT_DIR.mk with MODULES := IDs.
+// removes modules that are gone, and writes OUT_DIR.mk with MODULES := IDs,
+// the kernel's; DYNAMIC_MODULES := those of all that import() can evaluate;
+// LIBRARIES := NAMES, and for each LIBRARY_NAME := IDs, its
+// modules, and LIBRARY_IMPORTS_NAME := IDs, the kernel's that they import
+// names from.
 //
 // Each module's source map goes next to it (ID.js.map), through tsc's to
 // the TypeScript: jsosc -g reads it for the debug information's lines. Its
@@ -27,29 +44,24 @@
 import esbuild from "esbuild";
 import fs from "fs";
 import path from "path";
+import {
+  bundleOptions,
+  libraryEntries as libraryIds,
+  withoutDeadImports,
+} from "./bundle.mjs";
 
 const [outDir, arch, packagesFile, jsDir] = process.argv.slice(2);
 const JS = path.normalize(jsDir) + "/";
 const ENTRY = JS + "main.js";
+const LIBRARIES = libraryIds(arch).map((id) => ({
+  name: path.basename(id),
+  entry: `${JS}${id}.js`,
+  modules: [],
+}));
+const libraryEntries = LIBRARIES.map((l) => l.entry);
 
-const options = {
-  bundle: true,
-  format: "esm",
-  platform: "neutral",
-  external: ["jsos:intrinsics"],
-  inject: [JS + "globals.js"],
-  define: {
-    __JSOS_ARCH__: JSON.stringify(arch),
-    __JSOS_USER_ARCH__: JSON.stringify(arch),
-    __JSOS_PACKAGES__: fs.readFileSync(packagesFile, "utf8").trim(),
-    "process.env.NODE_ENV": '"production"',
-  },
-  mainFields: ["module", "main"],
-  preserveSymlinks: true,
-  // The kernel's "@/x" imports (tsconfig.json's paths) are of JS_DIR/x.
-  alias: { "@": "./" + JS.slice(0, -1) },
-  logLevel: "warning",
-};
+const packages = fs.readFileSync(packagesFile, "utf8").trim();
+const options = bundleOptions(jsDir, arch, packages);
 
 /** A string as it reads in a regular expression. */
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
@@ -73,48 +85,90 @@ function workerFile(file, spec) {
 const workers = {
   name: "workers",
   setup(build) {
-    build.onLoad({ filter: new RegExp(`${escape(JS)}.*\\.js$`) }, (args) => {
-      const text = fs.readFileSync(args.path, "utf8");
-      const file = path.relative(".", args.path);
-      let contents = text.replace(
-        WORKER,
-        (_, _q, spec) =>
-          `new Worker(${JSON.stringify(idOf(workerFile(file, spec)))}`,
-      );
-      if (file !== ENTRY && entries.includes(file)) {
-        let rel = path.relative(path.dirname(file), JS + "globals.js");
-        if (!rel.startsWith(".")) rel = "./" + rel;
-        // (On the first line, which keeps the lines tsc's source map has.)
-        contents = `import ${JSON.stringify(rel)}; ` + contents;
-      }
-      return { contents, loader: "js" };
-    });
+    build.onLoad(
+      { filter: new RegExp(`${escape(JS)}.*\\.js$`) },
+      async (args) => {
+        const text = fs.readFileSync(args.path, "utf8");
+        const file = path.relative(".", args.path);
+        let contents = text.replace(
+          WORKER,
+          (_, _q, spec) =>
+            `new Worker(${JSON.stringify(idOf(workerFile(file, spec)))}`,
+        );
+        if (
+          file !== ENTRY &&
+          (entries.includes(file) || libraryEntries.includes(file))
+        ) {
+          let rel = path.relative(path.dirname(file), JS + "globals.js");
+          if (!rel.startsWith(".")) rel = "./" + rel;
+          // (On the first line, which keeps the lines tsc's source map has.)
+          contents = `import ${JSON.stringify(rel)}; ` + contents;
+        }
+        if (LIBRARIES.length && file.startsWith(JS + "drivers/"))
+          contents = await withoutDeadImports(contents, options);
+        return { contents, loader: "js" };
+      },
+    );
   },
 };
 options.plugins = [workers];
 
 // Every module the entry reaches, and the workers' entries, and what they reach.
 const entries = [ENTRY];
+let graph;
 let inputs;
-for (;;) {
+/** What these entries reach. (Large defines show up as virtual inputs, "<define:NAME>".) */
+async function reach(entryPoints) {
   const probe = await esbuild.build({
     ...options,
-    entryPoints: entries,
+    entryPoints,
     outdir: "/probe",
     write: false,
     metafile: true,
   });
-  // (Large defines show up as virtual inputs, "<define:NAME>".)
-  inputs = Object.keys(probe.metafile.inputs).filter((f) => !f.startsWith("<"));
+  graph = probe.metafile.inputs;
+  return Object.keys(graph).filter((f) => !f.startsWith("<"));
+}
+for (;;) {
+  inputs = await reach(entries);
   const found = new Set();
   for (const f of inputs) {
     if (!f.startsWith(JS)) continue;
     for (const m of fs.readFileSync(f, "utf8").matchAll(WORKER))
       found.add(workerFile(f, m[2]));
   }
-  const added = [...found].filter((w) => !entries.includes(w));
+  const added = [...found].filter(
+    (w) => !entries.includes(w) && !libraryEntries.includes(w),
+  );
   if (!added.length) break;
   entries.push(...added);
+}
+
+// The libraries' modules: what one of them needs and nothing else does.
+const kernelInputs = new Set(inputs);
+if (LIBRARIES.length) {
+  for (const l of LIBRARIES)
+    if (kernelInputs.has(l.entry))
+      throw new Error(
+        `${l.entry} is a library's (libraries.json), but the kernel imports it`,
+      );
+  inputs = await reach([...entries, ...libraryEntries]);
+  const users = new Map();
+  for (const l of LIBRARIES) {
+    const seen = new Set();
+    const visit = (f) => {
+      if (seen.has(f) || kernelInputs.has(f) || graph[f] === undefined) return;
+      seen.add(f);
+      users.set(f, [...(users.get(f) ?? []), l]);
+      for (const i of graph[f].imports) if (!i.external) visit(i.path);
+    };
+    visit(l.entry);
+  }
+  for (const [f, by] of users) {
+    if (f.startsWith("<")) continue;
+    if (by.length > 1) kernelInputs.add(f);
+    else by[0].modules.push(f);
+  }
 }
 
 const split = await esbuild.build({
@@ -159,27 +213,79 @@ for (const [out, info] of outputs) {
   if (
     info.entryPoint &&
     info.entryPoint !== ENTRY &&
-    entries.includes(info.entryPoint) &&
+    (entries.includes(info.entryPoint) ||
+      libraryEntries.includes(info.entryPoint)) &&
     !taken.has(idOf(info.entryPoint))
   )
     ids.set(path.resolve(out), idOf(info.entryPoint));
 }
 
+// The entry points of what's imported by import() (not workers', done).
+const importedOutputs = new Set(
+  outputs.flatMap(([, info]) =>
+    info.imports
+      .filter((i) => i.kind === "dynamic-import" && !i.external)
+      .map((i) => path.resolve(i.path)),
+  ),
+);
+for (const [out, info] of outputs) {
+  const abs = path.resolve(out);
+  if (!importedOutputs.has(abs) || ids.has(abs)) continue;
+  const id = idOf(info.entryPoint);
+  ids.set(abs, taken.has(id) ? "import/" + id : id);
+}
+
+// The library each module is in; the kernel's have none.
+const libraryOf = new Map();
+for (const l of LIBRARIES) {
+  const own = new Set(l.modules);
+  for (const [out, info] of outputs) {
+    const id = ids.get(path.resolve(out));
+    const from = [info.entryPoint, ...Object.keys(info.inputs)];
+    if (id !== undefined && from.some((f) => own.has(f))) libraryOf.set(id, l);
+  }
+}
+
+// What import() can evaluate: those, and what they import; and all there is
+// in libraries.
+const dynamic = new Set();
+const evaluates = (abs) => {
+  if (!ids.has(abs) || dynamic.has(ids.get(abs))) return;
+  dynamic.add(ids.get(abs));
+  for (const i of split.metafile.outputs[path.relative(".", abs)].imports)
+    if (!i.external && i.kind === "import-statement")
+      evaluates(path.resolve(i.path));
+};
+importedOutputs.forEach(evaluates);
+for (const id of libraryOf.keys()) dynamic.add(id);
+
 // Rewrite each module's imports to the IDs' paths and write what changed.
 const wanted = new Set();
+const imports = new Map();
 for (const [abs, id] of ids) {
+  const imported = [];
+  imports.set(id, imported);
   let text = files.get(abs);
   text = text.replace(
-    /(\bfrom\s*|\bimport\s*)"([^"]+)"/g,
+    /(\bfrom\s*|\bimport\s*|\bimport\s*\(\s*)"([^"]+)"/g,
     (whole, kw, spec) => {
       if (!spec.startsWith(".")) return whole;
       const target = ids.get(path.resolve(path.dirname(abs), spec));
       if (target === undefined)
         throw new Error(`${id}: imports ${spec}, which isn't a module`);
+      const owner = libraryOf.get(target);
+      if (owner !== undefined && owner !== libraryOf.get(id))
+        throw new Error(`${id}: imports ${target}, library ${owner.name}'s`);
+      if (kw.startsWith("from")) imported.push(target);
       let rel = path.relative(path.dirname(id), target);
       if (!rel.startsWith(".")) rel = "./" + rel;
       return `${kw}"${rel}.js"`;
     },
+  );
+  // The entry point of a CommonJS module, which jsosc has no syntax for.
+  text = text.replace(
+    /^export default (require_\w+\(\));$/m,
+    (_, call) => `var cjs = ${call}; export { cjs as default };`,
   );
   const file = path.join(outDir, id + ".js");
   wanted.add(path.resolve(file));
@@ -252,7 +358,33 @@ function pruneDeps(dir) {
 }
 if (fs.existsSync(outDir)) pruneDeps(outDir);
 
-const mk = `MODULES := ${[...ids.values()].sort().join(" ")}\n`;
+const all = [...ids.values()].sort();
+const inLibrary = (l) => all.filter((id) => libraryOf.get(id) === l);
+let mk = `MODULES := ${inLibrary(undefined).join(" ")}\n`;
+mk += `DYNAMIC_MODULES := ${[...dynamic].sort().join(" ")}\n`;
+mk += `LIBRARIES := ${LIBRARIES.map((l) => l.name).join(" ")}\n`;
+for (const l of LIBRARIES) {
+  const own = inLibrary(l);
+  const others = new Set(own.flatMap((id) => imports.get(id)));
+  mk += `LIBRARY_${l.name} := ${own.join(" ")}\n`;
+  mk += `LIBRARY_IMPORTS_${l.name} := ${[...others]
+    .filter((id) => !libraryOf.has(id))
+    .sort()
+    .join(" ")}\n`;
+}
 const mkFile = outDir.replace(/\/$/, "") + ".mk";
+
+// A module that import() can evaluate now, or no longer, is compiled again.
+const before = fs.existsSync(mkFile)
+  ? (
+      /^DYNAMIC_MODULES := (.*)$/m.exec(fs.readFileSync(mkFile, "utf8"))?.[1] ??
+      ""
+    )
+      .split(" ")
+      .filter(Boolean)
+  : [];
+for (const id of new Set([...before, ...dynamic]))
+  if (!before.includes(id) || !dynamic.has(id))
+    fs.rmSync(path.join(outDir, id + ".c"), { force: true });
 if (!fs.existsSync(mkFile) || fs.readFileSync(mkFile, "utf8") !== mk)
   fs.writeFileSync(mkFile, mk);

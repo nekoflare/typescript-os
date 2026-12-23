@@ -77,11 +77,24 @@ export type UsbMatch = {
 };
 
 /** What a driver handles: an ACPI _HID or _CID, a compatible string, a PCI ID or class, a USB interface. */
-export type Match =
+export type Match = (
   | { acpi: string }
   | { compatible: string }
   | { pci: PciMatch }
-  | { usb: UsbMatch };
+  | { usb: UsbMatch }
+) & {
+  /** What such a device is called, for the .inf of a driver that's a library. */
+  name?: string;
+};
+
+/** What the .inf of a driver that's a library (kernel/libraries.json) says of it besides. */
+export type DriverInfo = {
+  /** The driver's own name, for people: "Intel PRO/1000 Ethernet". */
+  title: string;
+  manufacturer: string;
+  /** Windows' name of the class of what it drives: "Net". */
+  class: string;
+};
 
 export interface DriverInstance {
   /** A few words on how it's going, for the Devices app and lsdev. */
@@ -106,6 +119,7 @@ export interface DriverInstance {
 export type Driver = {
   name: string;
   matches: Match[];
+  about?: DriverInfo;
   /** Takes the device, or declines with null. A throw declines too (printed, and kept as the device's problem). */
   probe(dev: Device): DriverInstance | null;
   /**
@@ -115,6 +129,20 @@ export type Driver = {
    */
   accepts?(dev: Device): boolean;
 };
+
+/**
+ * What a probe throws while its driver isn't there yet (its file is being
+ * loaded: loader/loader.ts): the device waits, which its problem says, and
+ * is probed again once `ready` settles.
+ */
+export class NotYet extends Error {
+  constructor(
+    message: string,
+    readonly ready: Promise<unknown>,
+  ) {
+    super(message);
+  }
+}
 
 /** A port range a driver was given: offsets from its base, checked. */
 export class IoPorts {
@@ -371,16 +399,20 @@ export function isHeld(dev: Device): boolean {
   return held.has(dev);
 }
 
+/** Those waiting for their drivers to be loaded: until they've been probed again. */
+const loading = new Map<Device, Promise<void>>();
+
 const unbindHooks: ((dev: Device) => void)[] = [];
 /** `f` runs after each device's driver lets it go. */
 export function onUnbind(f: (dev: Device) => void): void {
   unbindHooks.push(f);
 }
 
-function tryBind(dev: Device): boolean {
+/** Finds `dev` a driver, among those that match it (or `only` those). */
+function tryBind(dev: Device, only?: Driver): boolean {
   if (dev.driver !== null) return true;
   if (dev.mirror) return false;
-  const cands = candidates(dev);
+  const cands = only === undefined || held.has(dev) ? candidates(dev) : [only];
   if (cands.length && probeGate !== null) {
     const why = probeGate(dev);
     if (why !== null) {
@@ -395,6 +427,11 @@ function tryBind(dev: Device): boolean {
     try {
       inst = d.probe(dev);
     } catch (e) {
+      if (e instanceof NotYet) {
+        dev.problem = e.message;
+        waitForDriver(dev, e.ready);
+        return false;
+      }
       dev.problem = `${d.name}: ${e instanceof Error ? e.message : String(e)}`;
       print(`devices: ${d.name} failed on ${dev.path()}: ${dev.problem}`);
       for (const l of dev.lines.splice(0)) l.free();
@@ -414,6 +451,17 @@ function tryBind(dev: Device): boolean {
   return false;
 }
 
+function waitForDriver(dev: Device, ready: Promise<unknown>): void {
+  if (loading.has(dev)) return;
+  const again = (): void => {
+    // (Unless it was unplugged meanwhile.)
+    if (!loading.delete(dev)) return;
+    dev.problem = null;
+    tryBind(dev);
+  };
+  loading.set(dev, ready.then(again, again));
+}
+
 /** Visits `dev` and everything under it, parents first. */
 export function eachDevice(
   visit: (d: Device, depth: number) => void,
@@ -429,7 +477,10 @@ let started = false;
 /** Adds a driver, and probes it with every unbound device it matches (once devices are bound at all). */
 export function registerDriver(d: Driver): void {
   drivers.push(d);
-  if (started) eachDevice((dev) => void tryBind(dev));
+  if (started)
+    eachDevice((dev) => {
+      if (candidates(dev).includes(d)) tryBind(dev, d);
+    });
 }
 
 /** Adds `dev` under `parent` and, once binding has started, finds it a driver. */
@@ -483,7 +534,8 @@ export function unbind(dev: Device): void {
 
 /**
  * Waits (at boot: running interrupts and promise jobs, hw/wait.ts) until
- * every driver's `ready` has settled, or `ms` milliseconds. Whether they all did.
+ * every driver's `ready` has settled, those being loaded too, or `ms`
+ * milliseconds. Whether they all did.
  */
 export function settleDevices(ms: number): boolean {
   // Drivers that start while it waits (on devices a controller found) count too.
@@ -491,6 +543,7 @@ export function settleDevices(ms: number): boolean {
   const until = timeNow() + ms;
   for (;;) {
     const pending: Promise<void>[] = [];
+    for (const r of loading.values()) if (!seen.has(r)) pending.push(r);
     eachDevice((d) => {
       const r = d.instance !== null ? d.instance.ready : undefined;
       if (r !== undefined && !seen.has(r)) pending.push(r);
@@ -507,6 +560,7 @@ export function removeDevice(dev: Device): void {
   const visit = (d: Device): void => {
     for (const c of d.children) visit(c);
     held.delete(d);
+    loading.delete(d);
     if (d.driver !== null) unbind(d);
   };
   visit(dev);

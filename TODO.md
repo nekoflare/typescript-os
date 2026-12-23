@@ -72,6 +72,9 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 ### Modules
 
 - [ ] `export default` and re-exports (`export * from`, `export { a } from`) in the entry module (esbuild drops them from bundled packages)
+- [ ] `import * as ns` of a module (the bundler leaves none); only `import()` gives a namespace object
+- [ ] `import()`: import attributes are checked, but don't choose anything (no JSON modules); `import.source` and `import.defer` are compile errors
+- [ ] Reading a namespace object's property is a lookup each time (no inline cache), so a loop that calls `ns.f()` is slower than with the function in a `const`
 
 ## Compiler: infrastructure
 
@@ -124,6 +127,8 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 - [ ] A worker instantiates every module in the kernel (a closure for each top-level function) and copies the whole TLS image (~4 MB, mostly inline caches), not just what its entry reaches
 - [ ] Nothing keeps a worker from calling the intrinsics that are agent 0's (`fb*`) or drivers' (the hardware ones): it corrupts its heap or races the drivers
 - [ ] Drivers' agents (`hw/agent.ts`): one that dies or hangs isn't noticed: its interrupts stay routed and masked, its devices stay bound, nothing restarts it, and agent 0's calls to it time out (a probe after 10 s, a PCM's position after 50 ms, a mode set after 2 s). A device removed from Devices waits up to 10 s for its agent
+- [ ] Drivers that are files (`/boot/drivers`, `src/loader/`), still missing: only e1000 is one, and only on x86-64 (elsewhere there's no room for a library's thread-local variables, no `libraryMap`, and `elf.ts` knows no other relocations); a library is never unloaded, and what a failed registration mapped isn't given back; the .inf files are read once, as the system starts, so what's put there later needs a restart (or `import()`); nothing says who made a .sys (its Sha256 is in the .inf beside it, which tells damage, not intent)
+- [ ] Without an `/etc/fstab`, `/boot` is the kernel's partition as Limine tells it; by the Linux boot protocol nobody does, so there's none
 - [ ] Drivers' agents: an INTx line shared by devices whose drivers are in different agents (or with agent 0's SCI) is refused, so the second driver fails; config space is reached only by ECAM (a host that selects functions through an index register, the Raspberry Pi's, can't be given to an agent as it is)
 - [ ] Drivers' agents: frames, sectors and input events are copied through messages (a structured clone, then the mailbox's copy); a NIC can't tell agent 0 its transmit ring was full (agent 0 counts the frame sent); a PCM's position is a call to the agent each time the mixer asks; statuses and interrupt counts reach agent 0 when the agent goes idle (counts at most every 500 ms); a keyboard driver's agent knows the lock LEDs only from their next change; `lsusb` waits up to 500 ms for each agent
 - [ ] The scripted session: drivers' agents run their interrupts on real time, after boot too, so what's below about it lacking interrupts (nothing plays; a drag of desktop icons hanging the disk) needs looking at again
@@ -137,6 +142,7 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 
 ## Kernel and boot
 
+- [ ] x86-64's direct map is as Limine made it: writable and executable, all of memory (but for libraries' code and read-only data, which aren't in it once they're loaded)
 - [ ] Only the largest usable memory region is used
 - [ ] `print` writes `\n`, not `\r\n`; real serial terminals may want the latter
 - [ ] Other bootloader framebuffer formats (indexed, channels wider than 8 bits) are ignored: the kernel just has no screen

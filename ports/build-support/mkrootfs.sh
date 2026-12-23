@@ -57,10 +57,14 @@ test -f "${source_dir}"/../kernel/.deps-obtained || "${source_dir}"/../kernel/ge
 rm -rf kernel/install
 make -C "${source_dir}"/.. ARCH="${ARCH}" install-kernel DESTDIR="${build_dir}"/kernel/install PREFIX=/usr/local
 new=kernel/install/usr/local/share/jsos/jsos-"${ARCH}"
-if cmp -s "${new}" kernel/jsos && [ -n "$(find pkgs -maxdepth 1 -name 'tsos-kernel-*.xbps' 2>/dev/null)" ]; then
+new_drivers=kernel/install/usr/local/share/jsos/drivers-"${ARCH}"
+mkdir -p "${new_drivers}" kernel/drivers
+if cmp -s "${new}" kernel/jsos && diff -r "${new_drivers}" kernel/drivers >/dev/null && [ -n "$(find pkgs -maxdepth 1 -name 'tsos-kernel-*.xbps' 2>/dev/null)" ]; then
     :
 else
     cp "${new}" kernel/jsos
+    rm -rf kernel/drivers
+    cp -r "${new_drivers}" kernel/drivers
     "${source_dir}"/jinx rebuild tsos-kernel
 fi
 rm -rf kernel/install

@@ -31,6 +31,9 @@
 #   make nettest    the network stack on the host, two of them with a router
 #                   between that's simulated: IPv6, TCP, UDP and DNS over
 #                   either IP, damaged packets: V=1 prints all
+#   make loadertest drivers' files on the host: their linker, against objects
+#                   made there, whole and damaged ones, and their .inf files
+#                   (SEED=n ROUNDS=n, SYS=e1000.sys INF=e1000.inf: those too)
 #   make domtest    web pages with scripts on the host: the world they run in
 #                   on the web, and Internet Explorer's side of it: V=1
 #                   prints all
@@ -205,7 +208,7 @@ define host_test
 	cd .. && node tests/$(1).mjs $(2) > "$(abspath $(RESULTS))/$(1).txt" || { cat "$(abspath $(RESULTS))/$(1).txt"; exit 1; }
 endef
 
-.PHONY: test-fs test-usb test-pwr test-aero test-gpu test-font test-flex test-net
+.PHONY: test-fs test-usb test-pwr test-aero test-gpu test-font test-flex test-net test-loader
 test-fs:
 	$(call host_test,fstest,1 500)
 test-usb:
@@ -222,14 +225,20 @@ test-flex:
 	$(call host_test,flextest)
 test-net:
 	$(call host_test,nettest)
+test-loader:
+	$(call host_test,loadertest)
+	$(call host_test,inftest)
 test-dom:
 	$(call host_test,domtest)
 
-.PHONY: usbtest nettest domtest fstest pwrtest aerotest gputest virgltest flextest
+.PHONY: usbtest nettest loadertest domtest fstest pwrtest aerotest gputest virgltest flextest
 usbtest:
 	cd .. && node tests/usbtest.mjs $(if $(V),-v)
 nettest:
 	cd .. && node tests/nettest.mjs $(if $(V),-v)
+loadertest:
+	cd .. && node tests/loadertest.mjs $(or $(SEED),1) $(or $(ROUNDS),3000) $(SYS)
+	cd .. && node tests/inftest.mjs $(or $(SEED),1) $(or $(ROUNDS),5000) $(INF)
 domtest:
 	cd .. && node tests/domtest.mjs $(if $(V),-v)
 fstest:

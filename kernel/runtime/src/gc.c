@@ -43,7 +43,9 @@
 //    the linker puts them together (kernel/sections.ld: __jsos_ics_start
 //    and __jsos_ics_end) a minor collection scans only the 64-byte cards of
 //    them written since the last collection (jsos_gc_cache_written);
-//  - slots registered with jsos_gc_add_root.
+//  - slots registered with jsos_gc_add_root, and ranges with
+//    jsos_gc_add_range (libraries' thread-local variables), scanned whole,
+//    their inline caches too: there are few.
 // The intern table (jsstring.c) and the shape transitions (object.c) are
 // weak: after marking, jsos_intern_sweep and jsos_shape_sweep drop what
 // nothing else reached (in a minor collection, what's old counts as reached).
@@ -147,6 +149,7 @@ static void vec_push(ptr_vec *v, void *x) {
 }
 
 static JSOS_AGENT ptr_vec mark_stack, extra_roots;
+static JSOS_AGENT ptr_vec root_ranges;  // lo, hi, lo, hi, ...
 // Old cells stored into since the last collection (JSOS_CELL_OLD cleared).
 static JSOS_AGENT ptr_vec remembered;
 // Every coroutine frame there is: minor collections rescan the old ones.
@@ -447,6 +450,11 @@ static void sample(uint32_t kind, size_t size) {
 
 void jsos_gc_add_root(jsval *slot) { vec_push(&extra_roots, slot); }
 
+void jsos_gc_add_range(void *lo, void *hi) {
+  vec_push(&root_ranges, lo);
+  vec_push(&root_ranges, hi);
+}
+
 void jsos_gc_remember(jsos_cell *c) {
   c->flags &= (uint16_t)~JSOS_CELL_OLD;
   vec_push(&remembered, c);
@@ -734,6 +742,7 @@ __attribute__((noinline)) static void collect_from(uintptr_t *stack_lo, int full
   }
   for (size_t i = 0; i < dirty_cards.len; i++) cards[(uintptr_t)dirty_cards.items[i]] = 0;
   dirty_cards.len = 0;
+  for (size_t i = 0; i < root_ranges.len; i += 2) scan_range((uintptr_t)root_ranges.items[i], (uintptr_t)root_ranges.items[i + 1]);
   for (size_t i = 0; i < extra_roots.len; i++) mark_value(*(jsval *)extra_roots.items[i]);
   drain();
   // Frames nothing reached go.
@@ -800,8 +809,8 @@ void jsos_gc_teardown(void) {
   if (cards) jsos_platform_free(cards, cards_bytes);
   cards = 0;
   ics_lo = ics_hi = 0;
-  ptr_vec *vecs[] = {&mark_stack, &extra_roots, &remembered, &frames, &dirty_cards};
-  for (int i = 0; i < 5; i++) {
+  ptr_vec *vecs[] = {&mark_stack, &extra_roots, &root_ranges, &remembered, &frames, &dirty_cards};
+  for (size_t i = 0; i < sizeof vecs / sizeof vecs[0]; i++) {
     if (vecs[i]->items) jsos_platform_free(vecs[i]->items, vecs[i]->cap * sizeof(void *));
     *vecs[i] = (ptr_vec){0};
   }

@@ -92,6 +92,7 @@ JSOS_STATIC_STRING(s_tsc_hz, "tscHz");
 JSOS_STATIC_STRING(s_firmware, "firmware");
 JSOS_STATIC_STRING(s_bios, "bios");
 JSOS_STATIC_STRING(s_uefi, "uefi");
+JSOS_STATIC_STRING(s_partition, "bootPartition");
 JSOS_STATIC_STRING(s_heap, "heap");
 JSOS_STATIC_STRING(s_live, "live");
 JSOS_STATIC_STRING(s_peak_live, "peakLive");
@@ -105,7 +106,8 @@ JSOS_STATIC_STRING(s_max_sweep_ms, "maxSweepMs");
 JSOS_STATIC_STRING(s_last_pause_ms, "lastPauseMs");
 
 // machineInfo(): {cpu, memory (usable bytes), tscHz (the tick counter's rate, whatever the architecture),
-// firmware ("bios", "uefi", or null when the bootloader didn't say)}.
+// firmware ("bios", "uefi", or null when the bootloader didn't say),
+// bootPartition (the kernel's file's, as root= would name it, or null)}.
 jsval jsos_intrinsic_machineInfo(void) {
   jsval o = jsos_object_new();
   size_t n = 0;
@@ -119,6 +121,9 @@ jsval jsos_intrinsic_machineInfo(void) {
             : jsos_boot.firmware == JSOS_FIRMWARE_UEFI ? JSOS_STR(s_uefi)
                                                        : JS_NULL;
   jsos_define(o, JSOS_STR(s_firmware), f, JSOS_ATTR_DEFAULT);
+  uint32_t len = 0;
+  while (jsos_boot.partition[len]) len++;
+  jsos_define(o, JSOS_STR(s_partition), len ? jsos_string_latin1((const uint8_t *)jsos_boot.partition, len) : JS_NULL, JSOS_ATTR_DEFAULT);
   return o;
 }
 

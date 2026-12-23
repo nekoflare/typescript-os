@@ -10,6 +10,10 @@
 #
 #   make           the kernel, bin-$(ARCH)/jsos (its debug information in
 #                  bin-$(ARCH)/jsos.debug, which it names)
+#                  and on x86_64 what libraries.json lists, the libraries the
+#                  kernel loads while it runs, in bin-$(ARCH)/drivers/:
+#                  NAME.sys (its debug information in NAME.sys.debug), and
+#                  NAME.inf, which says what it is and what devices it's for
 #   make image     aarch64, loongarch64, riscv64: bin-$(ARCH)/Image, for the
 #                  Linux boot protocol (a bootloader, or QEMU's -kernel, loads
 #                  it and jumps to its start)
@@ -21,10 +25,11 @@
 #                  tests/bin-$(ARCH)/posix/Image
 #   make tests     both
 #   make test-fs, test-usb, test-pwr, test-aero, test-gpu, test-font, test-flex,
-#                test-net, test-dom, fstest, usbtest, nettest, domtest, pwrtest,
-#                aerotest, gputest, virgltest, flextest
+#                test-net, test-loader, test-dom, fstest, usbtest, nettest, domtest, pwrtest,
+#                aerotest, gputest, virgltest, flextest, loadertest
 #                  the host's tests (tests/GNUmakefile says what they are)
-#   make install   the kernel as $(DESTDIR)$(PREFIX)/share/jsos/jsos-$(ARCH)
+#   make install   the kernel as $(DESTDIR)$(PREFIX)/share/jsos/jsos-$(ARCH),
+#                  and its libraries in $(DESTDIR)$(PREFIX)/share/jsos/drivers-$(ARCH)/
 #
 # riscv64 doesn't build yet (the platform layer's #errors say what it needs).
 #
@@ -117,7 +122,7 @@ WINFONTS := /mnt/c/Windows/Fonts
 # tests/GNUmakefile's goals, made through it (below): the test kernels, made
 # of what's made here, and the host's tests, which need nothing of it.
 override TEST_KERNEL_GOALS := cases posix
-override TEST_HOST_GOALS := test-fs test-usb test-pwr test-aero test-gpu test-font test-flex test-net test-dom fstest usbtest nettest domtest pwrtest aerotest gputest virgltest flextest
+override TEST_HOST_GOALS := test-fs test-usb test-pwr test-aero test-gpu test-font test-flex test-net test-loader test-dom fstest usbtest nettest domtest pwrtest aerotest gputest virgltest flextest loadertest
 
 # The goals other than cleaning, uninstalling and the host's tests, which
 # need neither the dependencies nor a toolchain.
@@ -396,7 +401,19 @@ override MOD_OBJ := $(MODULES:%=obj-$(ARCH)/mods/%.c.o)
 # glyphs (panicfont.c, below), which test kernels don't draw, and the
 # compiled TypeScript.
 override OBJ := $(BASE_OBJ) $(call obj,$(FONTDATA)) obj-$(ARCH)/panicfont.c.o $(MOD_OBJ)
-override HEADER_DEPS := $(patsubst %.o,%.d,$(filter %.c.o %.S.o,$(OBJ) $(IMAGE_OBJ)))
+
+# The libraries (libraries.json): modules the kernel loads while it runs, by
+# relocating them (LIBRARY_NAME, in mods.mk, lists each one's). They're
+# linked by themselves, and to the kernel by exports.S: the kernel's symbols
+# they use (tools/libraries.mjs). So editing a library's module links that
+# library again, and the kernel only when the library uses something new of it.
+override LIBRARY_OBJ := $(foreach l,$(LIBRARIES),$(LIBRARY_$(l):%=obj-$(ARCH)/libraries/%.c.o))
+override LIBRARY_FILES := $(foreach l,$(LIBRARIES),bin-$(ARCH)/drivers/$(l).sys bin-$(ARCH)/drivers/$(l).inf)
+ifneq ($(LIBRARIES),)
+    override OBJ += obj-$(ARCH)/abi.S.o obj-$(ARCH)/exports.S.o
+endif
+
+override HEADER_DEPS := $(patsubst %.o,%.d,$(filter %.c.o %.S.o,$(OBJ) $(IMAGE_OBJ) $(LIBRARY_OBJ)))
 
 # The linker scripts: ARCH.lds for Limine, image.lds for the Image, which lay
 # out the same sections (sections.lds); aarch64's and loongarch64's two
@@ -405,7 +422,7 @@ override LDS := $(addprefix linker-scripts/,$(ARCH).lds image.lds sections.lds b
 
 # Default target. This must come first, before header dependencies.
 .PHONY: all
-all: bin-$(ARCH)/$(OUTPUT)
+all: bin-$(ARCH)/$(OUTPUT) $(LIBRARY_FILES)
 
 # Include header dependencies, for the goals that build (the host's tests
 # may run beside a make here that's writing them).
@@ -443,41 +460,26 @@ $(JS)/main.js: $(shell find src -name '*.ts' -o -name '*.tsx') tsconfig.json $(P
 	node_modules/.bin/tsc -p . --outDir $(JS)
 
 # esbuild resolves the imports, npm packages included, for jsosc, which
-# sees only ES modules importing each other by relative paths (the options
-# here and in tools/modules.mjs are the same).
-# `platform=neutral`: no Node built-ins, which the kernel doesn't have.
-# `--inject`: the globals npm packages expect (setTimeout, console, ...) come
-# from src/globals.ts. Packages get their production builds.
-# __JSOS_PACKAGES__ is the list of npm packages in the kernel (the Packages
-# app): a first bundle's metafile says what went in (tools/packages.mjs).
-# __JSOS_ARCH__ is the architecture (src/arch.d.ts), and jsosc's --arch;
-# __JSOS_USER_ARCH__ is programs', the same.
-# `--preserve-symlinks`: the packages of ../packages/ are links in
-# node_modules, and npm packages there like any other (tools/packages.mjs).
-# `--alias:@=./$(JS)`: the kernel's "@/x" imports (tsconfig.json's paths,
-# which tsc leaves as they are) are of what tsc made of src/x.
-override ESBUILD := node_modules/.bin/esbuild $(JS)/main.js --bundle --format=esm --platform=neutral --preserve-symlinks \
-    --alias:@=./$(JS) --external:jsos:intrinsics --inject:$(JS)/globals.js --define:__JSOS_ARCH__='"$(ARCH)"' --define:__JSOS_USER_ARCH__='"$(ARCH)"' \
-    --define:process.env.NODE_ENV='"production"' --main-fields=module,main --log-level=warning
-
-obj-$(ARCH)/meta.json: $(JS)/main.js package-lock.json
-	$(ESBUILD) --define:__JSOS_PACKAGES__=null --metafile=$@ --outfile=obj-$(ARCH)/bundle-probe.js
-
-obj-$(ARCH)/packages.json: obj-$(ARCH)/meta.json tools/packages.mjs package-lock.json
-	node tools/packages.mjs $< > $@
+# sees only ES modules importing each other by relative paths
+# (tools/bundle.mjs has its options). A first bundle says what npm packages
+# are in the kernel (__JSOS_PACKAGES__, for the Packages app).
+obj-$(ARCH)/packages.json: $(JS)/main.js tools/packages.mjs tools/bundle.mjs package-lock.json
+	mkdir -p obj-$(ARCH)
+	node tools/packages.mjs $(JS) $(ARCH) > $@
 
 # The kernel's modules, compiled one at a time (make -j runs them in
 # parallel, and an edit recompiles only the modules whose code changed):
 # tools/modules.mjs cuts the bundle into obj-$(ARCH)/mods/ID.js, one per
 # module (an import cycle's modules share one), and lists them in
 # obj-$(ARCH)/mods.mk; jsosc compiles each to C (`--module-id`; main is the
-# `--entry`), which is compiled as any other C is (with the runtime's
+# `--entry`, and DYNAMIC_MODULES, which import() can evaluate, are
+# `--dynamic`), which is compiled as any other C is (with the runtime's
 # headers: what compiled code calls is runtime/src/compiled.h) and linked
 # with the rest.
 #
 # Rewritten whenever the bundle's inputs change; mods.mk only when the list
 # of modules does (and each ID.js only when its code does).
-obj-$(ARCH)/mods.mk: $(JS)/main.js package-lock.json obj-$(ARCH)/packages.json tools/modules.mjs
+obj-$(ARCH)/mods.mk: $(JS)/main.js package-lock.json obj-$(ARCH)/packages.json tools/modules.mjs tools/bundle.mjs libraries.json
 	mkdir -p obj-$(ARCH)/mods
 	node tools/modules.mjs obj-$(ARCH)/mods $(ARCH) obj-$(ARCH)/packages.json $(JS)
 	touch $@
@@ -496,20 +498,79 @@ obj-$(ARCH)/mods/%.js.map: obj-$(ARCH)/mods.mk ;
 # small.
 obj-$(ARCH)/mods/%.c: obj-$(ARCH)/mods/%.js obj-$(ARCH)/mods/%.js.map $(JSOSC_DEPS) hot.txt GNUmakefile obj-$(ARCH)/JSOSC_DEBUG
 	$(JSOSC) --arch $(ARCH) $(JSOSC_DEBUG) --hot hot.txt --module-id $* $(if $(filter main,$*),--entry) \
-		--interface $(@:.c=.jsi) -MF $(@:.c=.jsd) $< -o $@
+		$(if $(filter $*,$(DYNAMIC_MODULES)),--dynamic )--interface $(@:.c=.jsi) -MF $(@:.c=.jsd) $< -o $@
 
 obj-$(ARCH)/mods/%.jsi: obj-$(ARCH)/mods/%.c ;
 # (Before its module is compiled, a depfile is just missing: not something
 # to make through the implicit rules, which mods/%.js would match.)
 obj-$(ARCH)/mods/%.jsd: ;
 obj-$(ARCH)/mods/%.c.d: ;
--include $(MODULES:%=obj-$(ARCH)/mods/%.jsd)
+-include $(MODULES:%=obj-$(ARCH)/mods/%.jsd) $(foreach l,$(LIBRARIES),$(LIBRARY_$(l):%=obj-$(ARCH)/mods/%.jsd))
 
 # Their debug information is functions and lines (the TypeScript's), not
 # the C's types and variables, which would be most of jsos.debug: -g1, with
 # CFLAGS' -g.
+override MOD_CFLAGS = $(CFLAGS) $(if $(filter-out -g0,$(lastword $(filter -g%,$(CFLAGS)))),-g1) $(CPPFLAGS) -I runtime/src
 obj-$(ARCH)/mods/%.c.o: obj-$(ARCH)/mods/%.c GNUmakefile obj-$(ARCH)/CC obj-$(ARCH)/CFLAGS obj-$(ARCH)/CPPFLAGS
-	$(CC) $(CFLAGS) $(if $(filter-out -g0,$(lastword $(filter -g%,$(CFLAGS)))),-g1) $(CPPFLAGS) -I runtime/src -c $< -o $@
+	$(CC) $(MOD_CFLAGS) -c $< -o $@
+
+# The libraries' modules: the same, but machine code whatever CFLAGS says of
+# LTO, as nothing compiles them later, and the kernel's thread-local
+# variables at their offsets, without a GOT: a kernel's link has the linker
+# take that out, but `ld -r` leaves it in.
+obj-$(ARCH)/libraries/%.c.o: obj-$(ARCH)/mods/%.c GNUmakefile obj-$(ARCH)/CC obj-$(ARCH)/CFLAGS obj-$(ARCH)/CPPFLAGS
+	mkdir -p "$(dir $@)"
+	$(CC) $(MOD_CFLAGS) -fno-lto -ftls-model=local-exec -c $< -o $@
+
+ifneq ($(LIBRARIES),)
+# jsos_abi: what's hashed is what decides whether a library compiled now
+# fits a kernel compiled now, and the other way round. abi.S and exports.S
+# are only written when they change, so what's made of them stays: the
+# .stamp files say when they were last looked at.
+override ABI_DEPS := $(JSOSC_DEPS) $(wildcard runtime/src/*.h) \
+    $(addprefix obj-$(ARCH)/,CC CFLAGS CPPFLAGS) \
+    $(foreach l,$(LIBRARIES),$(LIBRARY_IMPORTS_$(l):%=obj-$(ARCH)/mods/%.jsi))
+obj-$(ARCH)/abi.stamp: $(ABI_DEPS) tools/libraries.mjs GNUmakefile obj-$(ARCH)/mods.mk
+	node tools/libraries.mjs abi obj-$(ARCH)/abi.S $(ARCH) $(ABI_DEPS)
+	touch $@
+obj-$(ARCH)/abi.S: obj-$(ARCH)/abi.stamp ;
+
+obj-$(ARCH)/exports.stamp: $(LIBRARIES:%=bin-$(ARCH)/drivers/%.sys) tools/libraries.mjs obj-$(ARCH)/mods.mk
+	node tools/libraries.mjs exports obj-$(ARCH)/exports.S $(LIBRARIES:%=bin-$(ARCH)/drivers/%.sys)
+	touch $@
+obj-$(ARCH)/exports.S: obj-$(ARCH)/exports.stamp ;
+
+obj-$(ARCH)/abi.S.o obj-$(ARCH)/exports.S.o: obj-$(ARCH)/%.S.o: obj-$(ARCH)/%.S GNUmakefile obj-$(ARCH)/CC obj-$(ARCH)/CFLAGS obj-$(ARCH)/CPPFLAGS
+	$(CC) $(CFLAGS) $(CPPFLAGS) -fno-lto -c $< -o $@
+obj-$(ARCH)/libraries/abi.S.o: obj-$(ARCH)/abi.S GNUmakefile obj-$(ARCH)/CC obj-$(ARCH)/CFLAGS obj-$(ARCH)/CPPFLAGS
+	mkdir -p "$(dir $@)"
+	$(CC) $(CFLAGS) $(CPPFLAGS) -DJSOS_LIBRARY -fno-lto -c $< -o $@
+
+# $(call library,NAME): a library's link, into one relocatable object (with
+# the linker LDFLAGS picks, but none of the flags of a program's link), and
+# that without its debug information, as `link` (below) does it. (GNU as
+# leaves _GLOBAL_OFFSET_TABLE_ undefined in what calls functions, though
+# nothing needs it.)
+define library
+obj-$(ARCH)/libraries/$(1).sys: $$(LIBRARY_$(1):%=obj-$(ARCH)/libraries/%.c.o) obj-$(ARCH)/libraries/abi.S.o \
+		linker-scripts/library.lds GNUmakefile obj-$(ARCH)/mods.mk obj-$(ARCH)/CC obj-$(ARCH)/CFLAGS obj-$(ARCH)/LDFLAGS
+	$$(CC) $$(CFLAGS) -fno-lto $$(filter -fuse-ld=% --ld-path=% -Wl$$(comma)-m$$(comma)% -Wno-%,$$(LDFLAGS)) -nostdlib -r \
+		-Wl,--build-id=none -Wl,-T,linker-scripts/library.lds $$(filter %.o,$$^) -o $$@
+bin-$(ARCH)/drivers/$(1).sys: obj-$(ARCH)/libraries/$(1).sys obj-$(ARCH)/OBJCOPY
+	mkdir -p "$$(dir $$@)"
+	$$(OBJCOPY) --only-keep-debug $$< $$@.debug
+	$$(OBJCOPY) --strip-debug --strip-unneeded-symbol=_GLOBAL_OFFSET_TABLE_ --add-gnu-debuglink=$$@.debug $$< $$@
+endef
+override comma := ,
+$(foreach l,$(LIBRARIES),$(eval $(call library,$(l))))
+
+# Their .infs, all at once, which are only written when they change, too:
+# whenever the library does, as each has its hash.
+obj-$(ARCH)/inf.stamp: $(LIBRARIES:%=bin-$(ARCH)/drivers/%.sys) obj-$(ARCH)/abi.S $(JS)/main.js libraries.json tools/libraries.mjs tools/bundle.mjs GNUmakefile
+	node tools/libraries.mjs inf bin-$(ARCH)/drivers obj-$(ARCH)/abi.S $(JS) $(ARCH)
+	touch $@
+$(LIBRARIES:%=bin-$(ARCH)/drivers/%.inf): obj-$(ARCH)/inf.stamp ;
+endif
 
 # The panic screen's glyphs, rendered by src/font (tools/panicfont.mjs).
 obj-$(ARCH)/panicfont.c: tools/panicfont.mjs tools/fontmodules.mjs platform/fonts.h $(wildcard src/font/*.ts fonts/*.ttf) package-lock.json
@@ -671,9 +732,16 @@ install: all
 	mkdir -p "$(DESTDIR)$(PREFIX)/share/$(OUTPUT)"
 	cp bin-$(ARCH)/$(OUTPUT) "$(DESTDIR)$(PREFIX)/share/$(OUTPUT)/$(OUTPUT)-$(ARCH)"
 	chmod 644 "$(DESTDIR)$(PREFIX)/share/$(OUTPUT)/$(OUTPUT)-$(ARCH)"
+	rm -rf "$(DESTDIR)$(PREFIX)/share/$(OUTPUT)/drivers-$(ARCH)"
+ifneq ($(LIBRARIES),)
+	mkdir "$(DESTDIR)$(PREFIX)/share/$(OUTPUT)/drivers-$(ARCH)"
+	cp $(LIBRARY_FILES) "$(DESTDIR)$(PREFIX)/share/$(OUTPUT)/drivers-$(ARCH)"
+	chmod 644 "$(DESTDIR)$(PREFIX)/share/$(OUTPUT)/drivers-$(ARCH)"/*
+endif
 
 # Try to undo whatever the "install" target did.
 .PHONY: uninstall
 uninstall:
 	rm -f "$(DESTDIR)$(PREFIX)/share/$(OUTPUT)/$(OUTPUT)-$(ARCH)"
+	rm -rf "$(DESTDIR)$(PREFIX)/share/$(OUTPUT)/drivers-$(ARCH)"
 	rmdir "$(DESTDIR)$(PREFIX)/share/$(OUTPUT)" 2>/dev/null || :

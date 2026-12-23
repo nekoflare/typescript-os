@@ -25,4 +25,7 @@ struct jsos_level_line {
 };
 extern struct jsos_level_line jsos_irq_level[256];
 
+// Maps a library's page (library.c): code, or data, never both (hw.c).
+void jsos_x86_map_library_page(uint64_t virt, uint64_t phys, int executable, int writable);
+
 #endif

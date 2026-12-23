@@ -32,6 +32,13 @@ void *jsos_arch_map_stack(uint64_t phys, uint64_t bytes);
 // Makes the page at `at`, the lowest of agent 0's stack, one nobody can
 // touch, where that can be done.
 void jsos_arch_guard_page(void *at);
+// Room for libraries' thread-local variables in every agent's block
+// (runtime/src/library.h): x86-64 has libraries (x86_64/library.c).
+#if defined(__x86_64__)
+#define JSOS_LIBRARY_TLS ((size_t)256 << 10)
+#else
+#define JSOS_LIBRARY_TLS 0
+#endif
 // Whether the scheduler's timer fires at a tick count (else irqWait spins
 // for a deadline).
 int jsos_arch_deadline_timer(void);

@@ -67,6 +67,10 @@ struct jsos_boot_info {
   } fb;
   // What started the bootloader: JSOS_FIRMWARE_* (UNKNOWN when it doesn't say).
   uint8_t firmware;
+  // The partition the kernel was read from, as root= would name it
+  // (src/fs/disks.ts): "UUID=..." a GPT's, "MBRID=SSSSSSSS-NN" an MBR's; ""
+  // when the bootloader doesn't say.
+  char partition[48];
   // Something the protocol's code noticed but could carry on past (a
   // memory map it couldn't take whole, say), for kmain to report once it
   // can print; 0 if nothing.

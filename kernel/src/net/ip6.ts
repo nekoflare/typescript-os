@@ -633,6 +633,18 @@ export function start6(i: Iface): void {
   })();
 }
 
+/** Settles once every interface with a link has a router, and the addresses of its prefixes: never, where there's no router. */
+export async function settled6(): Promise<void> {
+  while (
+    !ifaces.every(
+      ({ nic, link6 }) =>
+        !nic.link ||
+        (link6.routers.size > 0 && link6.addresses.every((a) => a.ready)),
+    )
+  )
+    await sleep(50);
+}
+
 /** The link is down, or the interface gone: nothing we knew of it holds. */
 export function stop6(i: Iface): void {
   const { link6 } = i;

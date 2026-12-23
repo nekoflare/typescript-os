@@ -7,6 +7,9 @@
 
     . = ALIGN(CONSTANT(MAXPAGESIZE));
     .rodata : { *(.rodata .rodata.*) *(.srodata .srodata.*) } :rodata
+    /* What libraries may use of the kernel (tools/libraries.mjs), which the
+       loader finds by name. */
+    jsos_exports : { KEEP(*(jsos_exports)) } :rodata
     /* The build ID (--build-id). */
     .note.gnu.build-id : { *(.note.gnu.build-id) } :rodata
 
@@ -48,6 +51,10 @@
        jsos_modules_start (runtime/src/global.c). */
     jsos_modules : {
         KEEP(*(jsos_modules))
+    } :data
+    /* And one for each that import() may give (runtime/src/library.h). */
+    jsos_namespaces : {
+        KEEP(*(jsos_namespaces))
     } :data
 
     /* Last in :data so its zeros aren't stored in the file. */

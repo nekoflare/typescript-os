@@ -1,0 +1,34 @@
+true
+lazy 8 1
+2
+true
+from static
+true
+deeper itself
+one,two,one
+true
+one
+22 a's total: 22, ReferenceError
+a's total: 22, ReferenceError 22
+main's exported
+what then resolved to
+one
+two
+one
+two
+object undefined
+300
+the default a string's name
+again,call,count2,print lazy 6 2
+3 3
+an intrinsic exported again
+0
+static evaluated
+main starts
+import() returned
+main ends
+dep evaluated
+lazy evaluated
+deeper evaluated
+one evaluated
+two evaluated

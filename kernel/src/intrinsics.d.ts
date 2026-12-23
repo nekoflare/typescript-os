@@ -102,6 +102,8 @@ declare module "jsos:intrinsics" {
     memory: number;
     tscHz: number;
     firmware: "bios" | "uefi" | null;
+    /** The partition the kernel was read from, as `root=` would name it (fs/disks.ts), or null when the bootloader didn't say. */
+    bootPartition: string | null;
   };
   export function gcStats(): {
     heap: number;
@@ -207,6 +209,14 @@ declare module "jsos:intrinsics" {
   export function runMicrotasks(): void;
   /** The reasons of rejected promises that still have no handler, oldest first; forgets them. */
   export function takeUnhandledRejections(): unknown[];
+  /** Who says what `import(specifier)` means where the build doesn't (it resolves a literal that names a module of the kernel's): `hook` gives the ID of a module that's there by then, the kernel's or a library's (runtime/src/library.h), or a promise of one. What it throws, or rejects with, is the `cause` of the TypeError ("Cannot find module ...") that import() rejects with, as it does without a hook. One for each agent; undefined takes it away. */
+  export function setImportHook(
+    hook:
+      | ((
+          specifier: string,
+        ) => string | undefined | PromiseLike<string | undefined>)
+      | undefined,
+  ): void;
   /** The flattened device tree blob's physical address (0 if there is none). */
   export function fdtAddress(): number;
 
@@ -216,6 +226,32 @@ declare module "jsos:intrinsics" {
   export function irqController(lapic: number): void;
   /** `vector` is a level-triggered line, `pin` of the IOAPIC at physical `ioapic`: mask it on arrival (0 forgets). */
   export function irqLevel(vector: number, ioapic: number, pin: number): void;
+  // Libraries (kernel/platform/x86_64/library.c), for src/loader/loader.ts,
+  // in agent 0, on x86-64. Addresses are signed: the kernel's are negative.
+  /** The kernel's compiled code's version, and the room for libraries there is before any is loaded (loader/elf.ts's Kernel). */
+  export function libraryArea(): {
+    abi: string;
+    at: number;
+    room: number;
+    tlsEnd: number;
+    tlsRoom: number;
+    tlsAlign: number;
+  };
+  /** What the kernel has by that name for libraries: an address, or an offset from the thread pointer (tls). */
+  export function libraryImport(
+    name: string,
+  ): { value: number; tls: boolean } | null;
+  /** The cell that every agent has for a string literal with that text, or null. */
+  export function libraryString(text: string): number | null;
+  /** Maps whole pages of memory (rawMemory's), written already, at `address`: code (0), read-only data (1) or data (2). What's code or read-only can't be reached where it was written any more. */
+  export function libraryMap(
+    address: number,
+    phys: number,
+    bytes: number,
+    kind: 0 | 1 | 2,
+  ): void;
+  /** A library that's in its place now is every agent's to use: where its modules and its namespaces are (from, to), its thread-local variables' image, that's size, theirs, and their offset (struct jsos_library). False: there are too many, or one of its modules is there already. */
+  export function libraryRegister(name: string, where: Float64Array): boolean;
   // aarch64's GIC (kernel/platform/aarch64/gic.c): INTIDs are the vectors.
   /** [version (2 or 3), INTIDs the distributor has, the controller's phandle (0 if none)], or undefined without a GIC. */
   export function gicInfo(): [number, number, number] | undefined;

@@ -4,6 +4,10 @@
 // buses' (pcihost.ts), which are agent 0's. Those of devices a driver
 // finds (USB's hubs, HID, storage, network adapters and serial ports,
 // behind xHCI, EHCI, UHCI and OHCI) are only the agent's (usb.ts).
+//
+// On x86-64, drivers that nothing needs to read a disk are files
+// (/boot/drivers), and aren't here: loader/loader.ts registers those once
+// it has read what they're for. (kernel/libraries.json says which are.)
 import { Worker } from "@/globals";
 import { registerAgentDrivers } from "@/hw/agent";
 import { bochsDriver } from "@/hw/display/bochs";
@@ -42,15 +46,16 @@ export function registerDrivers(): void {
       }),
     [xhciDriver, ehciDriver, uhciDriver, ohciDriver],
   );
-  registerAgentDrivers(
-    "e1000",
-    () =>
-      new Worker(new URL("./e1000.ts", import.meta.url), {
-        name: "e1000",
-        driver: true,
-      }),
-    [e1000Driver],
-  );
+  if (__JSOS_ARCH__ !== "x86_64")
+    registerAgentDrivers(
+      "e1000",
+      () =>
+        new Worker(new URL("./e1000.ts", import.meta.url), {
+          name: "e1000",
+          driver: true,
+        }),
+      [e1000Driver],
+    );
   registerAgentDrivers(
     "virtio-net",
     () =>

@@ -27,6 +27,7 @@ import type { Worker } from "@/globals";
 import { screen } from "@/fb";
 import {
   Device,
+  NotYet,
   deviceAt,
   memoryOwner,
   registerDriver,
@@ -266,22 +267,45 @@ function probe(a: Agent, driver: string, dev: Device): AgentInstance | null {
  * Drivers that run in an agent `spawn` starts (once, when a device first
  * matches one of them): each matched here by its `name` and `matches`, and
  * probed there. (Only those for devices agent 0 finds: what drivers there
- * find, the agent's other drivers bind.)
+ * find, the agent's other drivers bind.) Where the drivers' code isn't in
+ * the kernel, `load` gets it, once, when a device first matches: that
+ * device, and others that come meanwhile, wait for it.
  */
 export function registerAgentDrivers(
   name: string,
   spawn: () => Worker,
   drivers: Pick<Driver, "name" | "matches" | "accepts">[],
+  load?: () => Promise<void>,
 ): void {
   const a: Agent = { name, spawn, worker: null };
+  let state: "to load" | "loading" | "there" | "failed" =
+    load === undefined ? "there" : "to load";
+  let loaded: Promise<void> | null = null;
+  let why = "";
+  const need = (driver: string): void => {
+    if (state === "there") return;
+    if (state === "failed") throw new Error(why);
+    if (state === "to load") {
+      state = "loading";
+      loaded = load!().then(
+        () => void (state = "there"),
+        (e: unknown) => {
+          state = "failed";
+          why = e instanceof Error ? e.message : String(e);
+        },
+      );
+    }
+    throw new NotYet(`Its driver, ${driver}, is being loaded.`, loaded!);
+  };
   for (const d of drivers)
     registerDriver({
       name: d.name,
       matches: d.matches as Match[],
-      probe: (dev) =>
-        d.accepts !== undefined && !d.accepts(dev)
-          ? null
-          : probe(a, d.name, dev),
+      probe: (dev) => {
+        if (d.accepts !== undefined && !d.accepts(dev)) return null;
+        need(d.name);
+        return probe(a, d.name, dev);
+      },
     });
 }
 

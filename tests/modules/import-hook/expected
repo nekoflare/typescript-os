@@ -1,0 +1,15 @@
+no hook rejects: TypeError: Cannot find module 'a package'
+no hook, not a literal rejects: TypeError: Cannot find module 'other'
+no such file rejects: TypeError: Cannot find module './nope.js'
+x gives found x
+x again gives found x
+true
+true
+y gives found y, with found x
+throw rejects: TypeError: Cannot find module 'throw', because of RangeError: hook's
+number rejects: TypeError: Cannot find module 'number'
+nothing rejects: TypeError: Cannot find module 'nothing'
+no module rejects: TypeError: Cannot find module 'no module'
+ rejects: TypeError: Cannot find module ''
+/x,/x,/y,throw,number,nothing,no module,
+the hook gone rejects: TypeError: Cannot find module 'nothing now'

@@ -31,10 +31,12 @@ import { partitionsSettled } from "./block/partition";
 import { startKeptDisk } from "./block/kept";
 import { blockSelfTest } from "./block/selftest";
 import { dhcpSettled, startDhcp } from "./net/dhcp";
+import { settled6 } from "./net/ip6";
 import { flushNetLog, startNet } from "./net/stack";
 import { startTcp } from "./net/tcp";
 import { desktop } from "./shell";
 import { registerDrivers } from "./drivers";
+import { startDriverFiles } from "./loader/loader";
 
 const tables = acpi();
 for (const line of tables ? describeAcpi(tables) : ["no ACPI"]) print(line);
@@ -127,11 +129,20 @@ if (
   )
 )
   print("the filesystem didn't start");
+// The drivers that are files, for the devices that have none yet.
+if (__JSOS_ARCH__ === "x86_64") {
+  waitFor(startDriverFiles(), 5000);
+  if (!settleDevices(10000))
+    print("devices: some drivers are still being loaded or starting");
+}
 // A system's first boot has its packages configured, while the desktop starts. (Not on
 // the web: what that writes is mostly on /usr, which can't be written there.)
 if (__JSOS_ARCH__ !== "web" && hasUserland()) void firstBoot();
 // And the network has its addresses (or the first try gave up).
 waitFor(dhcpSettled(), 5000);
+// IPv6's come a second or two later, while the desktop starts; the scripted
+// session, whose log is compared, has them first.
+if (bootOption("script") !== undefined) waitFor(settled6(), 5000);
 flushNetLog();
 flushAudioLog();
 flushDiskLog();

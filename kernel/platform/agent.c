@@ -36,6 +36,7 @@
 #include "../runtime/src/exception.h"
 #include "../runtime/src/gc.h"
 #include "../runtime/src/jsstring.h"
+#include "../runtime/src/library.h"
 #include "../runtime/src/platform.h"
 #include "arch.h"
 #include "bootinfo.h"
@@ -646,7 +647,8 @@ int jsos_agent_kill(int id) {
 }
 
 // Where a new agent starts, on its own stack with its TLS block current:
-// a runtime of its own, every module instantiated, then its module, the
+// a runtime of its own, every module instantiated (those of the library its
+// module is in, too, if it's in one), then its module, the
 // jobs that queued and the event loop the module registered (globals.ts).
 // An exception none of those catches goes to the parent, and the agent ends.
 static void agent_start(void) {
@@ -661,6 +663,8 @@ static void agent_start(void) {
     report(a, jsos_caught());
   } else {
     jsos_modules_start();
+    const struct jsos_library *lib = jsos_library_of(a->init);  // its module is one that was loaded
+    if (lib && !jsos_library_attach(lib)) jsos_trap("an agent's library isn't registered");
     a->init();
     jsos_intrinsic_runMicrotasks();
     if (js_is_function(event_loop)) jsos_call(event_loop, JS_UNDEFINED, 0, 0);

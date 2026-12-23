@@ -74,6 +74,12 @@ void jsos_arch_map_page(uint64_t phys, int kind) {
   map_page(phys + jsos_boot.hhdm, phys, PTE_WRITE | nx | caching);
 }
 
+// A page of a library's (library.c), once what it holds is written: never
+// both writable and executable.
+void jsos_x86_map_library_page(uint64_t virt, uint64_t phys, int executable, int writable) {
+  map_page(virt, phys, executable ? 0 : writable ? PTE_WRITE | nx : nx);
+}
+
 // Agents' stacks, one above the other, a page apart.
 #define STACK_BASE 0xfffff00000000000ull
 static uint64_t next_stack = STACK_BASE;

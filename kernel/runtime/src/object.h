@@ -31,6 +31,7 @@ enum jsos_object_class {
   JSOS_CLASS_DATE = 19,         // date.c: DATE_VALUE is its time value
   JSOS_CLASS_TEXT_ENCODER = 20, // encoding.c
   JSOS_CLASS_TEXT_DECODER = 21, // encoding.c
+  JSOS_CLASS_NAMESPACE = 22,    // a module's namespace object (object.c)
 };
 
 // Slots of an object cell. Raw slots hold small integers or pointers outside
@@ -152,6 +153,9 @@ void jsos_runtime_teardown(void);
 jsval jsos_new_object(uint64_t cls, uint32_t nslots, jsval proto);
 jsval jsos_object_new(void);
 jsval jsos_object_create(jsval proto);
+// A module's namespace object: names (library.h: struct jsos_namespace) and
+// where the current agent has the binding of each.
+jsval jsos_namespace_new(const uint64_t *names, jsval *(*binding)(uint32_t i));
 // An object inheriting from proto with room for n named properties
 // (jsos_object_create's grows to it).
 jsval jsos_object_create_sized(jsval proto, uint64_t n);

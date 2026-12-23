@@ -2,19 +2,21 @@
 // jsosc: an ahead-of-time compiler from JavaScript to C.
 //
 // Usage: jsosc [--arch x86_64|aarch64|riscv64|loongarch64] [-g] [--hot FILE]
-//              [--module-id ID [--entry] [--interface FILE] [-MF FILE]]
+//              [--module-id ID [--entry] [--dynamic] [--interface FILE] [-MF FILE]]
 //              <input.js> [-o <output.c> [--split BYTES]]
 //
 // With `--module-id`, the input is one module of a program of several (ES
 // modules importing each other by relative paths, IDs being their paths
 // without `.js`, so the input is ROOT/ID.js); `--entry` marks the one the
-// program starts with. `--interface` writes the module's interface
-// (interface.ts), only if it changed; `-MF` a make depfile: the output
-// depends on ROOT/DEP.jsi, the interface of each module it imports. `-g`
-// gives the C `#line`s of the sources `<input.js>.map` names if there is
-// one (the TypeScript), else of the input. `--split` writes the C as
-// several files, about BYTES of functions each, for compilers that can't
-// take a big module in one: <output.c>, then <output>.1.c, .2.c and so on
+// program starts with, `--dynamic` one that `import()` may evaluate (the
+// modules it's asked for, and all they import). `--interface` writes the
+// module's interface (interface.ts), only if it changed; `-MF` a make
+// depfile: the output depends on ROOT/DEP.jsi, the interface of each
+// module it imports. `-g` gives the C `#line`s of the sources
+// `<input.js>.map` names if there is one (the TypeScript), else of the
+// input. `--split` writes the C as several files, about BYTES of functions
+// each, for compilers that can't take a big module in one: <output.c>,
+// then <output>.1.c, .2.c and so on
 // (cbuild.ts, finishParts, says how they make one object).
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -32,7 +34,7 @@ import "./inline.ts";
 import "./purity.ts";
 
 const USAGE =
-  "usage: jsosc [--arch x86_64|aarch64|riscv64|loongarch64] [-g] [--hot FILE] [--module-id ID [--entry] [--interface FILE] [-MF FILE]] <input.js> [-o <output.c> [--split BYTES]]";
+  "usage: jsosc [--arch x86_64|aarch64|riscv64|loongarch64] [-g] [--hot FILE] [--module-id ID [--entry] [--dynamic] [--interface FILE] [-MF FILE]] <input.js> [-o <output.c> [--split BYTES]]";
 
 function fail(message: string, code = 1): never {
   process.stderr.write(message + "\n");
@@ -70,7 +72,8 @@ function main(argv: string[]): void {
   const split = take("--split");
   const debug = flag("-g");
   const entry = flag("--entry");
-  if (moduleId === null && (entry || interfaceFile !== null || depfile !== null)) fail("jsosc: --entry, --interface and -MF need --module-id", 2);
+  const dynamic = flag("--dynamic");
+  if (moduleId === null && (entry || dynamic || interfaceFile !== null || depfile !== null)) fail("jsosc: --entry, --dynamic, --interface and -MF need --module-id", 2);
   if (split !== null && (output === null || !output.endsWith(".c") || !(Number(split) > 0))) fail("jsosc: --split needs a size in bytes, and -o FILE.c", 2);
   if (args.length !== 1 || args[0].startsWith("-")) fail(USAGE, 2);
   const input = args[0];
@@ -103,7 +106,7 @@ function main(argv: string[]): void {
     if (!input.endsWith(`${moduleId}.js`)) fail(`jsosc: module ${moduleId} must be in ROOT/${moduleId}.js (got ${input})`, 2);
     const r = input.slice(0, input.length - `${moduleId}.js`.length);
     root = r === "" ? "." : r;
-    compiler.asModule(moduleId, entry, root);
+    compiler.asModule(moduleId, entry, root, dynamic);
   }
   // Where the input's offsets came from (its source map's sources, if it
   // has one), for `#line`s and for --hot's names.
@@ -161,7 +164,13 @@ function main(argv: string[]): void {
     } catch {
       old = null;
     }
-    if (old !== text) fs.writeFileSync(interfaceFile, text);
+    if (old !== text) {
+      fs.writeFileSync(interfaceFile, text);
+      // As old as the source it's of: modules that import this one may be
+      // compiled already (they read the source), and aren't out of date.
+      const { atime, mtime } = fs.statSync(input);
+      fs.utimesSync(interfaceFile, atime, mtime);
+    }
   }
   if (depfile !== null) {
     const target = output ?? "-";

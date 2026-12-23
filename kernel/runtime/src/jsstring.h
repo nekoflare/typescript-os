@@ -53,6 +53,9 @@ int jsos_string_cmp(jsval a, jsval b);       // both strings: <0, 0, >0 by code 
 // the same cell.
 jsval jsos_intern(jsval s);
 jsval jsos_interned(jsval s);
+// The static string with s's contents that's canonical in every agent, or 0
+// if there is none: for a library's literals (library.h).
+jsval jsos_interned_shared(jsval s);
 static inline int jsos_is_interned(jsval s) { return js_as_cell(s)->flags & JSOS_CELL_INTERNED; }
 // jsosc's table of the program's literals ({count, cells...}), interned at
 // startup before the runtime's own strings.

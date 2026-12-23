@@ -169,7 +169,7 @@ async function boot(root: string | null): Promise<void> {
   whenDisks(disksChanged);
   disksChanged();
   // What else is mounted as the system starts (the boot partition, on /boot).
-  await mountTable(server, rootDisk, print);
+  await mountTable(server, rootDisk, print, machineInfo().bootPartition);
   attach({ agent: 0, who: null });
   const early = waiting!;
   waiting = null;

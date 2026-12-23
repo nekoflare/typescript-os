@@ -17,6 +17,7 @@
 //   each `.js` file in it compiled on its own with `--module-id` (its path
 //   without `.js`; `main.js` is the `--entry`), linked together; stdout
 //   must match `NAME/expected`. Natively and on aarch64 (modules-aarch64).
+//   Where one uses import(), all are compiled with `--dynamic`.
 // - split: the modules again, natively, each compiled with `--split 1` (a
 //   file for each function) and its files made one object (`ld -r`, then
 //   `objcopy --localize-hidden`), as main.ts says a split module is built.
@@ -303,10 +304,12 @@ async function modulesOn(t: Target, dir: string, outDir: string, split = false):
   const build = path.join(outDir, path.basename(dir));
   fs.mkdirSync(build, { recursive: true });
   const cs: string[] = [];
-  for (const m of jsFilesUnder(dir)) {
+  const files = jsFilesUnder(dir);
+  const dynamic = files.some((m) => /\bimport\s*\(/.test(fs.readFileSync(path.join(dir, m), "utf8")));
+  for (const m of files) {
     const id = m.replace(/\.js$/, "");
     const c = path.join(build, `${id.replaceAll("/", "__")}.c`);
-    const args = ["--arch", t.arch, "-g", "--module-id", id, ...(id === "main" ? ["--entry"] : []), path.join(dir, m)];
+    const args = ["--arch", t.arch, "-g", "--module-id", id, ...(id === "main" ? ["--entry"] : []), ...(dynamic ? ["--dynamic"] : []), path.join(dir, m)];
     if (split) {
       try {
         cs.push(await splitModule(t, args, c));
