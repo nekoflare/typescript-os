@@ -27,6 +27,8 @@ export type FromWayland =
       root: number;
       appId: string;
       icon: Image | null;
+      /** It asked for all of the screen before it was opened. */
+      fullscreen: boolean;
       window: WindowState;
     }
   | { type: "wl-state"; root: number; window: WindowState }

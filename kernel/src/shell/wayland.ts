@@ -90,7 +90,7 @@ export function attachWayland(wm: WM): () => void {
         m.window.title,
         m.window.w,
         m.window.h,
-        lookOf(r),
+        { ...lookOf(r), fullscreen: m.fullscreen },
       );
       return;
     }

@@ -519,6 +519,12 @@ export class Toplevel extends Shown {
     const area = this.server.desktop;
     this.resource.send("wm_capabilities", u32s([2, 3, 4]));
     this.resource.send("configure_bounds", area.areaW, area.areaH);
+    // One that asked for all of the screen already is told how big that is: 0 x 0 would leave the size to it,
+    // and it may not have one of its own.
+    if (this.wanted.fullscreen) {
+      this.wanted.w = area.w;
+      this.wanted.h = area.h;
+    }
     this.configure(true);
   }
   /** Tells the client what's wanted of it. */
@@ -630,6 +636,7 @@ export class Toplevel extends Shown {
         root: this.number,
         appId: this.appId,
         icon: this.icon,
+        fullscreen: this.wanted.fullscreen,
         window: this.state,
       });
       return;
