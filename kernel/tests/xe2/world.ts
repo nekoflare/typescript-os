@@ -89,7 +89,11 @@ export function sampled(
   );
 }
 
-/** One lane's inputs, as they are in registers: a value for each of these. */
+/**
+ * One lane's inputs, as they are in registers: a value for each of these. A
+ * fragment shader's lanes are of one triangle: their varyings have to be what
+ * three corners' come to, or nobody could have set them up (eu/start.ts).
+ */
 export type Given = (input: Input) => number;
 /** What came of one: `alive` false, and nothing else, if it was discarded. */
 export type Result = { alive: boolean; outputs: number[] };
@@ -104,10 +108,19 @@ export function differs(
   b: Result,
   within = 1e-3,
 ): string | null {
-  if (a.alive !== b.alive) return `alive: ${a.alive}, ${b.alive}`;
-  if (!a.alive) return null;
+  // (A pixel none of whose four samples is written isn't alive, either.)
+  const mask = outputs.findIndex((o) => o.kind === "sample_mask");
+  const lives = (r: Result): boolean =>
+    r.alive && (mask < 0 || (r.outputs[mask] & 15) !== 0);
+  if (lives(a) !== lives(b)) return `alive: ${lives(a)}, ${lives(b)}`;
+  if (!lives(a)) return null;
   for (let i = 0; i < outputs.length; i++) {
     const o = outputs[i];
+    if (i === mask) {
+      if (((a.outputs[i] ^ b.outputs[i]) & 15) !== 0)
+        return `sample_mask: ${a.outputs[i] & 15}, ${b.outputs[i] & 15}`;
+      continue;
+    }
     const type: IrType = o.type;
     let same = a.outputs[i] === b.outputs[i];
     let [x, y] = [a.outputs[i], b.outputs[i]];
