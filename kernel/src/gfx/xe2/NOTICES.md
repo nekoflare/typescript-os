@@ -37,6 +37,16 @@ isn't the one above is named with its own. Paths are of `src/intel/`.
 - `compiler/gen/gen_enums.h`, `gen_types.h`: the instruction's fields, types,
   message units.
 
+## encode/
+
+- `compiler/gen/gen_opcodes.py`, `xe.json`: `layout.ts`, where what is in an
+  instruction.
+- `compiler/gen/gen_encoding.cpp`: `words.ts`.
+- `compiler/gen/gen_compact.cpp`: `compact.ts`, with its tables for Xe2.
+- `compiler/gen/gen_control_flow.cpp`: `flow.ts`.
+- `compiler/gen/gen_validate.cpp`: `refuses.ts`.
+- `compiler/gen/gen_print.cpp`, `gen_names.c`: `text.ts`, `messages.ts`.
+
 ## messages/
 
 - `compiler/gen/gen_helpers.h` (`lsc_msg_desc`), `gen_encoding.cpp` (extended
