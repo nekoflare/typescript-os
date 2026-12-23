@@ -1,144 +1,55 @@
-# JSOS
+# TypeScriptOS
 
-An operating system written in TypeScript/JavaScript and compiled ahead of time
-to native code through C.
+An operating system written in TypeScript, kernel and drivers included. The desktop is React 19 from npm, drawing Windows 95.
 
-## Layout
+It runs in a browser tab: **https://tsos.catfla.re**. Pick `user` and press OK; there's no password.
 
-- `compiler/` — `jsosc`, the JS → C compiler (TypeScript, run by node; parser: oxc's), with inline assembly (`asm` from `jsos:intrinsics`, GNU's extended asm: `compiler/src/asm.ts`); `compiler/tests/run.ts` runs the tests
-- `kernel/runtime/src/` — the runtime the generated code links against (C; `compiled.h` is what compiled code calls, with the fast paths it inlines; `gc.c` is the heap, `jsstring.c` the strings, `object.c` objects, arrays and properties, `function.c` calls and closures, `builtins.c` the built-in objects, `map.c` Map, Set, WeakMap and WeakSet, `exception.c` throw/try and the Error objects, `symbol.c` symbols, `iterator.c` the iterator protocol, `math.c` Math, `regexp.c` RegExp objects and matching, `number.c`/`numparse.c` number-to-string and back); `kernel/runtime/host/` its platform layer on Linux, for the compiler's tests, and `kernel/runtime/tools/` what makes its Unicode tables
-- `kernel/` — the kernel: `src/*.ts` (TypeScript, the kernel proper; npm packages it imports are bundled in by esbuild, with the host globals they expect from `src/globals.ts`; `src/fb.ts` draws on the framebuffer, with text from `src/font/` (TrueType fonts read, shaped with OpenType and bidi, and rasterized), and `src/react-fb.ts` renders React on it, laid out by `src/flexbox/`; `src/shell/` is the desktop: windows, a taskbar and apps, in React; `src/gfx/` is 2D and 3D graphics for apps, drawn by the browser's GPU on the web and by a software rasterizer everywhere; `src/input.ts` the keyboard and mouse; `src/hw/` drivers in TypeScript: ACPI tables (and their AML, through `packages/acpi.js`), PCI over ECAM, the APICs and interrupt routing, power off; `src/net/` the network stack over any NIC driver: Ethernet, ARP, IPv4, ICMP, UDP, TCP and a DHCP client, with packets declared through restructure; sockets for apps (`socket.ts`), and a DNS resolver and an HTTP/1.1 client on them, which the terminal's `curl` uses; `src/block/` disks (AHCI, USB), partitions and their cache; `src/fs/` the filesystem, in an agent of its own, and its drivers (tmpfs, ext2, FAT); `src/posix/` the POSIX kernel, whose programs run in user mode (with sockets over the same network stack), with `src/term/` the terminal they show; `src/wayland/` a Wayland server and compositor, whose clients' windows are the desktop's), `platform/` (Limine entry, serial, heap memory, the framebuffer's presenting, pointer and panic screen, time in C, physical memory access for the TS drivers (`hw.c`), the IDT and interrupt entry (`irq.c`)), `fonts/` (DejaVu Sans, Sans Mono and Serif; Noto Sans fallbacks for Arabic, Hebrew, Devanagari and Thai), `linker-scripts/`, `GNUmakefile` (the kernel; the test kernels through `tests/GNUmakefile`), `get-deps` (what they're built with)
-- `drivers/` — the drivers that are files of their own (below), a folder each, over the kernel's layers, which they import as `@/...`
-- `kernel/tests/` — the kernel's own tests, with a `GNUmakefile` of their own: `session.expected` (what `make test`'s scripted session prints), `posix/` (programs, without a libc, for the POSIX kernel, which run on one of their own that has nothing else in it, in QEMU; `expected` is what they have to print), `runtime/` (C unit tests for the runtime, each defining `jsos_main`), the host's tests of the kernel's code (`fstest.mjs`, `usbtest.mjs`, `pwrtest.mjs`, `gputest.mjs`, `virgl/`, which needs a GPU, `fonttest.mjs`, `flextest.mjs`, `nettest.mjs`, `loadertest.mjs`, `inftest.mjs`) and `ftp/` (what `make serve-ftp` serves the guest's FTP client)
-- `packages/` — npm packages of our own, which know nothing of the kernel: `acpi.js`, the AML interpreter (`npm test` in it; the kernel's build builds it); `x86-64.js`, an x86-64 CPU in TypeScript, which compiles programs to JavaScript; `piecemeal.js`, a tree of files that are fetched in pieces as they're read (the web version's userland runs with both)
-- `GNUmakefile`, `limine.conf` — the disk images, and booting them in QEMU
-- `tests/cases/` — end-to-end test programs (`*.js` + `*.expected`; a line `// expect-trap MESSAGE` means the program must trap with that message, e.g. `Uncaught TypeError: ...` for an uncaught exception). Each runs on the host and, as a kernel of its own, in QEMU, with the same output. `node tests/node.mjs CASE.js` writes the `.expected` node gives it (`--check` compares)
-- `tests/modules/` — programs of several ES modules, each compiled on its own (`--module-id`) and linked with the rest; `NAME/expected` is what they have to print
-- `tests/test262.py` — runs test262 (or the directories given) through jsosc; what's known to fail is in `tests/test262.known`. All of it is GitHub's to run (`.github/workflows/test262.yml`: every week, or from the Actions tab), in parts, with a summary
-- `.github/workflows/` — what GitHub runs on a push: `tests.yml` (all of the tests above, side by side; `.github/session.sh` compares the scripted session but for its numbers), `test262.yml` and `image.yml` (the disk image without the userland)
-- `ports/` — the userland: GNU programs for `x86_64-tsos-gnu` and `aarch64-tsos-gnu`, built with Jinx (`ports/README.md`; `ports/ABI.md` is the interface to the kernel)
-- `tests/errors/` — programs jsosc must reject (first line: `// error LINE:COL: MESSAGE`)
-- `tests/asm/` — the inline assembly, on an x86-64 host (as `tests/cases/`)
-- `.github/workflows/image.yml` — every push's x86-64 image, without the userland (`tsos-x86_64.hdd`), as the run's artifact on GitHub; master's newest is the release `latest` too, compressed with zstd
-- `DESIGN.md` — what's decided about how the system is made; nothing deviates from it
-- `TODO.md` — everything missing, known bugs and open decisions
+![A Windows 95 style desktop with DOOM, Minesweeper, and fastfetch in Bash saying the CPU is x86-64.js](.github/pictures/doom-and-bash-classic.png)
 
-## Usage
+The Bash in that picture is GNU Bash, the same x86-64 binary that goes on the disk image. Browsers don't run x86-64 binaries, so the tab also contains an x86-64 CPU, written in TypeScript, which compiles whatever runs often to JavaScript. It tells programs it's `GenuineIntel`, because glibc underestimates processors from makers it doesn't know.
 
-    cd compiler
-    npm install
-    node src/main.ts input.js -o out.c
-    cc -O2 -fno-math-errno -ffp-contract=off -I ../kernel/runtime/src out.c ../kernel/runtime/src/*.c ../kernel/runtime/host/host.c -o out
-    node tests/run.ts   # runs tests/cases/*.js (also on aarch64, riscv64 and loongarch64, with qemu-user), tests/modules/, tests/errors/*.js, tests/asm/, kernel/tests/runtime/*.c, kernel/tests/posix/ and boots the kernel (--only and --filter pick; --toolchain gnu for GCC's instead of Clang's)
+GCC works in there too. The first hello world is slow, because GCC is still being downloaded while it compiles. After that it's a few seconds.
 
-The C jsosc writes, and the runtime, are built with `-fno-math-errno` (the square root is the instruction, never libm's) and `-ffp-contract=off` (no fused multiply-adds, which GCC makes otherwise), by GCC or Clang.
+On a computer of its own there's no browser underneath, and no Node. A compiler in this repository, `jsosc`, turns the TypeScript into C ahead of time, and the result is a kernel that boots from a disk image. It compiles JavaScript as it's specified, so npm packages that don't need Node can go into the kernel unmodified. One of them plays chess.
 
-The kernel is built as [Limine's C template](https://github.com/Limine-Bootloader/limine-c-template) builds its own: the top-level `GNUmakefile` makes the disk image and runs it, and `kernel/GNUmakefile` compiles and links the kernel, and through `kernel/tests/GNUmakefile` the test kernels.
+Some C is written by hand: the runtime, garbage collector included, and what TypeScript can't do, like page tables. That's about 32,000 lines, next to some 310,000 of TypeScript in the kernel. Drivers are started with `new Worker()`. None of the TypeScript runs inside an interrupt: C notes which one it was, and the driver hears of it from its event loop.
 
-### Dependencies
+If React falls over, you get the Windows 9x blue screen, and Enter gives you a fresh desktop. It's an error boundary.
 
-Any `make` command depends on GNU make (`gmake`) and is expected to be run using it. This usually means using `make` on most GNU/Linux distros, or `gmake` on other non-GNU systems.
+There's an Internet Explorer. With everything compiled in advance, the system has no JavaScript interpreter, so on an operating system made of JavaScript the web browser shows you the `<noscript>`. Only in the browser version do pages' scripts run, on the engine of the browser outside.
 
-It is recommended to build this project using a standard UNIX-like system, using a Clang/LLVM toolchain capable of cross compilation. GCC with GNU binutils (a cross compiler for an architecture other than the host's) builds it too.
+That version gets online by dial-up. The modem trains for about twelve seconds. At the other end is a simulated rack of switches and routers, where a crossover cable in place of a straight one means no link, and a phone line plugged into nothing means `NO CARRIER`. It takes an account, and those are given out by hand.
 
-Building also requires `git`, used to fetch the kernel's dependencies (see `kernel/get-deps`), `curl`, used to download the EDK2 OVMF firmware images, and node with `npm install` run in `kernel/` (tsc, esbuild and the npm packages the kernel uses) and in `compiler/` (jsosc's parser). Limine is the ports' `host:limine`, which the first build has Jinx build in `ports/build-x86_64/` (a few minutes): that needs what Jinx needs (`ports/README.md`).
+If 1995 is too gray, there's an icon called "Switch to W7".
 
-Additionally, building the disk image with `make all` requires `sgdisk` (usually from `gdisk` or `gptfdisk` packages), `mtools`, `mke2fs` (e2fsprogs 1.47.1 or later, with libarchive) and `uuidgen` (util-linux), and `make test` requires `mkfs.fat`, `fsck.fat` and `e2fsck` besides. The `run` targets and the tests require `qemu`, with KVM on an x86-64 host.
+![The same desktop as Windows 7: a chess game, and Bash, where GCC has compiled a hello world in 3.4 seconds](.github/pictures/gcc-and-chess-aero.png)
 
-### Toolchain selection
+The disk image can have Wine on it as well. So far it has been tried with Notepad, winecfg, message boxes and console programs. The system has also booted on [a phone](art/oneplus_nord_n10_screensaver.jpg), a OnePlus Nord N10, where the camera is a hole in the screen saver.
 
-The `TOOLCHAIN` and `TOOLCHAIN_PREFIX` `make` variables can be used to set the toolchain. `TOOLCHAIN` can be set to `llvm` to use Clang/LLVM. The top-level `GNUmakefile` builds the kernel with `TOOLCHAIN=llvm` and `CFLAGS='-g -O2 -pipe -flto=thin'` (ThinLTO) unless told otherwise; `kernel/GNUmakefile` on its own defaults to the template's, `cc` without link-time optimisation. For example:
+## What's broken
 
-    make                                                  # Clang, ThinLTO
-    make TOOLCHAIN=                                       # cc (GCC), no LTO
-    make ARCH=aarch64 TOOLCHAIN_PREFIX=aarch64-linux-gnu-  # GCC, no LTO
-    make -C kernel                                        # cc (GCC), no LTO
+Internet Explorer doesn't check HTTPS certificates, and doesn't mention it, so don't type in a password you care about. An error while it's drawing its window takes the entire desktop down.
 
-`CC`, `OBJCOPY`, `NM` and `READELF` pick its commands one by one (`TOOLCHAIN=llvm`'s binary utilities are `llvm-objcopy` and so on).
+DOOM has no sound and can't save. There's also a ray traced DOOM, which doesn't start in Firefox. Emoji, Chinese, Japanese and Korean come out as boxes. On real hardware the whole system uses one CPU core. Windows 95 file sharing is implemented, but hasn't been tried with Windows 95.
 
-The kernel is linked through the compiler driver, using its default linker for GCC and LLD for Clang. A different linker can be picked by adding a `-fuse-ld=` option to `LDFLAGS`. Link-time optimisation can be enabled by adding `-flto` (or Clang's `-flto=thin`) to `CFLAGS`, for example:
+[TODO.md](TODO.md) has the rest, about four hundred items of it.
 
-    make CFLAGS='-g -O2 -pipe -flto'
+## Building it
 
-`CFLAGS` (by default `-g -O2 -pipe`, and at the top level with `-flto=thin` for LLVM's), `CPPFLAGS` and `LDFLAGS` add to the build's own flags; whatever is built with them is built again when they change.
+On x86-64 Linux with KVM, you need git, curl, make, a recent node, Clang and LLVM with LLD, QEMU, `sgdisk`, mtools, `uuidgen` and e2fsprogs 1.47.1 or later. The first build also makes the bootloader, which takes a few minutes and [a few more tools](ports/README.md#building).
 
-### Architectural targets
+```sh
+git clone https://github.com/nekoflare/typescript-os
+cd typescript-os
+(cd compiler && npm install)
+(cd kernel && npm install)
+make run
+```
 
-The `ARCH` make variable determines the target architecture to build the kernel and image for.
+You get the desktop in QEMU, without Bash, GCC or Wine: those are a separate and longer build. If you'd rather not build anything, there's a [disk image of the newest master](https://github.com/nekoflare/typescript-os/releases/tag/latest), also without them.
 
-The default `ARCH` is `x86_64`. Other options include: `aarch64`, `loongarch64`, and `riscv64`, which doesn't build a working kernel yet (see TODO.md). loongarch64 has no userland and no POSIX programs.
-
-### Makefile targets
-
-    cd kernel && npm install && cd ..
-    make                # the kernel (kernel/bin-ARCH/jsos), its drivers and the disk image
-    make run            # boot the image with UEFI (OVMF): the desktop (keyboard and mouse), serial on stdio
-    make run-bios       # the same with SeaBIOS (x86-64); DISKS=usb boots from a USB stick, ROOTFS= without the userland
-    make test           # boot headless and compare the serial output with kernel/tests/session.expected, and the host's tests
-    make cases          # boot each tests/cases/*.js as its own kernel (test-ARCH/cases/NAME.serial)
-    make fstest         # random operations on FAT and ext2 images, checked by fsck.fat and e2fsck
-    make loadertest    # drivers' files: their linker and their .inf files, whole and damaged ones (SEED=n ROUNDS=n)
-    make nettest        # the network stack (IPv6, and TCP, UDP and DNS over either IP) against a simulated router (V=1: all of it)
-    make usbtest        # the USB core and class drivers against simulated devices (V=1: all of it)
-    make perf           # profile the scripted session (kernel/tools/profile.py)
-
-Running `make all` will compile the kernel (from the `kernel/` directory) and then generate the disk image: `tsos-ARCH-rootfs.hdd` with the userland (below), `tsos-ARCH.hdd` without. Running `make run` will build the kernel and the image (equivalent to make all) and then run it using `qemu` with OVMF, which `make` downloads. For x86_64, the `run-bios` target is equivalent to `run` except that it boots `qemu` using the default SeaBIOS firmware instead of OVMF. `QEMUFLAGS` (by default `-m 2G`) adds to QEMU's flags. On x86_64 the guest's GPU is virtio's with 3D (`virtio-vga-gl`), which the host's GPU draws for, where the host has one (`/dev/dri/renderD*`): `GPU=none` has QEMU's own VGA instead, and `DISPLAY_GL=sdl` another of QEMU's windows than GTK's. For aarch64, loongarch64 and riscv64, `make run-image` boots the Linux boot protocol's Image (`make -C kernel image`) by QEMU's own loader (`-kernel`) instead, with the image's root. The tests' disks and what they print are in `test-ARCH/`.
-
-The image is a whole disk: a GPT (on x86-64 an MBR, made of one), a FAT partition with Limine, the kernel and the drivers that are files of their own (`/boot/drivers`), which BIOS and UEFI both boot, and the root, an ext2 one. Written to a disk or a USB stick (`dd if=tsos-x86_64-rootfs.hdd of=/dev/... bs=4M`) it's a system that runs from there, and keeps what's done in it. `make` makes it anew whenever the kernel or what else is in it changes. With the userland, Install TypeScriptOS (on the desktop) puts the system on another disk, or on a partition of one, with its packages: for UEFI a GPT and Limine's EFI loader, for BIOS an MBR and Limine's BIOS side, as the computer started the image.
-
-The drivers' sources are in `drivers/`, a folder each, `drivers/NAME/main.ts` being where one starts; `kernel/libraries.json` lists them (`kernel/tools/drivers.mjs` says how). On x86-64 they aren't in the kernel: the kernel loads each while it runs, once there's a device for it. Such a driver is two files, `NAME.sys` (its code, linked by itself) and `NAME.inf` (what devices it's for, made of the driver's own `matches` and `about`), in `kernel/bin-x86_64/drivers/` and on the image in `/boot/drivers`. Changing one compiles and links that driver only, and the kernel again only if the driver uses something of it that no such driver did.
-
-Options for a boot go in fw_cfg (`QEMUFLAGS`: `-fw_cfg name=opt/jsos/NAME,string=VALUE`) or on the command line (`limine.conf`: `cmdline: NAME=VALUE`): `root` (what the root is on: `UUID=...` (a GPT partition's or a filesystem's), `MBRID=...` (an MBR's partition), `FATID=...` (a FAT volume), `LABEL=...` or `/dev/sda2`), `look` (classic, original, modern), `mode` (WIDTHxHEIGHTxBPP), `scale` (percent), `logon` (who logs on without being asked), `verify` (1: check every repaint), `usbhid.quirks` (USB HID devices that need them: `VID:PID:FLAGS,...`, the flags `boot`, `noidle` and `ignore` joined by `+`).
-
-The userland (bash, coreutils, nano, vim, GCC, make, git, Python, GTK 3, Wine, ... on glibc) is optional and built on its own, with [Jinx](https://github.com/Mintsuki/Jinx). That needs user namespaces and what Jinx needs (`ports/README.md` has the list: the usual Unix tools, curl, wget, git, zstd, perl; no root); it downloads the sources and a Debian image to build in, builds a cross toolchain first (binutils, GCC, glibc) and takes about half an hour:
-
-    mkdir -p ports/build-x86_64 && cd ports/build-x86_64      # or build-aarch64
-    ../build-support/mkrootfs.sh    # makes rootfs.tar (about 3.3 GB), building the kernel first
-    cd ../.. && make run            # an image of it: Ctrl+Alt+B, or the icon, opens Bash
-                                    # (gtk3-demo, weston-terminal, ...: in the Start menu, too)
-
-The system starts with a logon screen: `root` and `user`, neither with a password at first. Users (in the Start menu) adds, changes and removes accounts and sets passwords; they're the ones in `/etc/passwd`, `/etc/shadow` and `/etc/group`, so `useradd`, `passwd` and so on do the same. Whoever is logged on is who programs run as; "Bash (Administrator)" is root's, for whoever knows root's password once there is one. `-fw_cfg name=opt/jsos/logon,string=user` logs on without asking.
-
-There's one filesystem (`kernel/src/fs/`), which an agent of its own has, for the desktop's apps (Files, Notepad, Paint, Terminal, ...) and the POSIX programs alike: paths, mounts, owners and permissions are POSIX's. The root is the image's ext2 partition (in memory, without one). Other partitions with a filesystem it knows (ext2, FAT) have icons on the desktop: a double click mounts one, on `/mnt/sda1` and so on, as whoever is logged on, until they log off. `/dev` has the disks as block devices for POSIX programs (`dd if=/dev/sda1`, `mount /dev/sdb1 /mnt`), and they play sound through `/dev/dsp` (OSS 4: `ossplay song.wav`). `kernel/src/fs/driver.ts` says how to add other kinds.
-
-`ports/README.md` says how to build, change and try single packages.
-
-The desktop runs in a browser too, without hardware (`kernel/platform/web/`):
-
-    cd kernel && npm install
-    cd platform/web && npm install
-    npm run userland   # if the ports are built (rootfs.tar): their files in pieces, for Bash and the rest
-    npm run dev        # then open the address Vite gives
-    npm run build      # or: dist/, for a server of your own
-
-Programs' files are fetched as they're read, and run on `packages/x86-64.js`;
-`node tests/userland.mjs` (in `kernel/`) does without a browser what that does,
-and checks some of it.
-
-`make deploy` (at the top level) builds it into `site/` and puts that on
-`DEPLOY_HOST`, in `DEPLOY_DIR`, by ssh.
-
-`dist/` can go anywhere on a server that sends every file of it with
-`Cross-Origin-Opener-Policy: same-origin` and
-`Cross-Origin-Embedder-Policy: require-corp` (without them there's no
-SharedArrayBuffer). Netlify and Cloudflare Pages take them from
-`dist/_headers`; nginx is
-
-    add_header Cross-Origin-Opener-Policy same-origin always;
-    add_header Cross-Origin-Embedder-Policy require-corp always;
-
-and Caddy
-
-    header Cross-Origin-Opener-Policy same-origin
-    header Cross-Origin-Embedder-Policy require-corp
-
-
-Hardware/host functions come from the special module `jsos:intrinsics`
-(for the host: `print`, which writes ToString of its argument and a newline, and `gc`, which forces a collection; the kernel's are in `kernel/src/intrinsics.d.ts`).
+[HACKING.md](HACKING.md) has that longer build, how to run the browser version on your own machine, and everything else technical.
 
 ## License
 
-MIT (see `LICENSE`). Third-party code and fonts keep their own licenses, in
-a header (`kernel/runtime/src/jsmath.c`: Arm's pow from musl, MIT) or a file
-beside them (`kernel/src/flexbox/LICENSE`, `kernel/src/media/jsvpx/LICENSE`,
-`kernel/fonts/*.LICENSE`).
+The code is [MIT](LICENSE), except for what came from elsewhere. Most of the icons and the sounds are Microsoft's, the DOOM levels are id Software's shareware ones, and none of that becomes MIT by being in this repository.

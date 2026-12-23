@@ -171,7 +171,7 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 - Libraries are shared ones, but for those of the C library and the compiler. All programs are in `/usr/bin` and all libraries in `/usr/lib`; `/bin`, `/sbin`, `/usr/sbin`, `/lib` and `/lib64` are links to them.
 - Limine is a port: `limine` for the userland, and `host:limine`, with every architecture's Limine, which the kernel's images are made with (the top-level `GNUmakefile` has Jinx build it when it isn't there).
 - The kernel is a package too, `tsos-kernel`, of the ELF `kernel/GNUmakefile` builds and installs (not built by Jinx), which puts it on `/boot`. `base` has it, Limine and XBPS.
-- The userland is optional, built on its own, and what the image's root is made of. The same packages give the same archive, byte for byte. `README.md` says how to build it.
+- The userland is optional, built on its own, and what the image's root is made of. The same packages give the same archive, byte for byte. `HACKING.md` says how to build it.
 - The image has every package built, as the repository the system installs from (`/usr/share/tsos/repository`): there's no other yet. XBPS knows the image's packages, and its first boot does what they do when they're installed (`xbps-reconfigure -a`, by `tsos-first-boot`, which the kernel runs as root until it's done).
 - The default image has GCC, and Wine.
 - Windows' programs run under Wine, a port: 64-bit ones, and 32-bit ones as 32-bit code in 64-bit processes (its WoW64). What's Windows' of it is built by MinGW, without debugging information. Its windows are Wayland's toplevels, which draw their own frames; its sound is OSS's, where `/dev/dsp` tells what OSS 4's mixer device would.
