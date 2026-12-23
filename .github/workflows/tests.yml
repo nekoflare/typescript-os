@@ -1,0 +1,144 @@
+# The system's own tests (CLAUDE.md, "Workflow"), side by side, on every
+# push that can change what they say. test262 has a workflow of its own.
+#
+# The scripted session's log is compared but for its numbers: addresses and
+# sizes are the machine's and its QEMU's, which are others than at home.
+
+name: Tests
+
+on:
+  push:
+    branches: ["**"]
+    paths-ignore:
+      - "**.md"
+      - "server/**"
+      - "ports/**"
+      - "media/**"
+      - "tests/test262*"
+      - ".github/workflows/image.yml"
+      - ".github/workflows/test262.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  LLVM: 22
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Compiler
+            run: cd compiler && node tests/run.ts --only typecheck,cases,modules,split,errors,runtime,asm,abi
+          - name: Compiler, aarch64
+            packages: qemu-user
+            run: cd compiler && node tests/run.ts --only cases-aarch64,modules-aarch64
+          - name: Compiler, riscv64
+            packages: qemu-user
+            run: cd compiler && node tests/run.ts --only cases-riscv64
+          - name: Compiler, loongarch64
+            packages: qemu-user
+            run: cd compiler && node tests/run.ts --only cases-loongarch64
+          - name: Kernel's code, on the host
+            packages: dosfstools
+            run: make -k -j2 ROOTFS= test-format test-fs test-pwr test-aero test-gpu test-font test-flex test-net test-loader test-dom
+          # On its own: it counts milliseconds.
+          - name: USB, on the host
+            run: make ROOTFS= test-usb
+          - name: Cases as kernels, and POSIX
+            packages: qemu-system-x86 dosfstools
+            boots: true
+            run: make -k -j"$(nproc)" ROOTFS= cases posix
+          - name: Scripted session
+            packages: qemu-system-x86 dosfstools
+            boots: true
+            run: .github/session.sh
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install the build's tools
+        run: |
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key |
+            sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc > /dev/null
+          echo "deb https://apt.llvm.org/noble/ llvm-toolchain-noble-$LLVM main" |
+            sudo tee /etc/apt/sources.list.d/llvm.list > /dev/null
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang-$LLVM lld-$LLVM llvm-$LLVM gdisk mtools e2fsprogs uuid-runtime ${{ matrix.packages }}
+          echo "/usr/lib/llvm-$LLVM/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: |
+            kernel/package-lock.json
+            compiler/package-lock.json
+
+      - name: Install the npm packages
+        run: |
+          (cd kernel && npm ci)
+          (cd compiler && npm ci)
+
+      # As image.yml has it: Limine is the ports' package, which Jinx makes
+      # (in user namespaces) where there's none.
+      - name: Restore Limine
+        if: matrix.boots
+        id: limine
+        uses: actions/cache/restore@v6
+        with:
+          path: ports/build-x86_64/host-pkgs
+          key: limine-${{ hashFiles('ports/recipes/limine/recipe', 'ports/host-recipes/limine/recipe', 'ports/jinx', 'ports/Jinxfile') }}
+
+      - name: Allow KVM and user namespaces
+        if: matrix.boots
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo chmod 666 /dev/kvm
+
+      # What it needs from the network (headers, the compiler's runtime).
+      - name: Get the kernel's dependencies
+        run: ./kernel/get-deps
+
+      # Into a file: node makes a pipe non-blocking, which all of make's
+      # jobs share (image.yml says more).
+      - name: Run them
+        run: |
+          set +e
+          bash -c '${{ matrix.run }}' > test.log 2>&1
+          code=$?
+          tail -n 400 test.log
+          exit $code
+
+      # As annotations, which can be read without logging on.
+      - name: Say what failed
+        if: failure()
+        run: |
+          {
+            grep -n -E '^FAIL|FAIL:|failed|error:|\*\*\*|^[<>] ' test.log | grep -v ' 0 failed' | head -n 40
+            echo ---
+            tail -n 25 test.log
+          } | cut -c 1-300 > why.txt
+          split -C 3800 why.txt why-
+          for f in why-*; do
+            echo "::error title=${{ matrix.name }} ($f)::$(sed -e 's/%/%25/g' -e 's/\r/%0D/g' "$f" | awk '{ printf "%s%%0A", $0 }')"
+          done
+
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: log-${{ strategy.job-index }}
+          path: |
+            test.log
+            test-x86_64/serial.txt
+          if-no-files-found: ignore

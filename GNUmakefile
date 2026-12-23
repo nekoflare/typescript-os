@@ -502,8 +502,11 @@ endif
 ifeq ($(ARCH),x86_64)
 test test-session perf: QEMU_CPU := -cpu 'host,model-id=TypeScriptOS test CPU'
 endif
+# TEST_MEMORY: that of the machines tests boot in. (kernel/tests/session.expected
+# has the addresses of one with 1 GiB.)
+TEST_MEMORY := 1G
 test test-session perf test-image: AUDIODEV := none
-override QEMU_TEST = qemu-system-$(ARCH) $(QEMUFLAGS) -m 1G $(QEMU_TEST_DEVICES) $(QEMU_TEST_FW) $(QEMU_TEST_DISKS) \
+override QEMU_TEST = qemu-system-$(ARCH) $(QEMUFLAGS) -m $(TEST_MEMORY) $(QEMU_TEST_DEVICES) $(QEMU_TEST_FW) $(QEMU_TEST_DISKS) \
     $(QEMU_DISK_DEVICES) -fw_cfg name=opt/jsos/script,string=1
 
 # The scripted session, and beside it (make -j) the host's tests of the
@@ -628,7 +631,7 @@ else
     override IMAGE_EXIT_STATUS := 1
 endif
 test-image: kernel/bin-$(ARCH)/Image $(TEST_DISKS)
-	timeout 600 qemu-system-$(ARCH) $(QEMUFLAGS) -m 1G $(call qemu_image,$(T)/test.hdd) $(QEMU_TEST_DISKS) -display none $(IMAGE_EXIT) \
+	timeout 600 qemu-system-$(ARCH) $(QEMUFLAGS) -m $(TEST_MEMORY) $(call qemu_image,$(T)/test.hdd) $(QEMU_TEST_DISKS) -display none $(IMAGE_EXIT) \
 		-fw_cfg name=opt/jsos/script,string=1 -serial file:$(T)/serial-image.txt; \
 		status=$$?; cat $(T)/serial-image.txt; [ $$status -eq $(IMAGE_EXIT_STATUS) ] || { echo "QEMU exited with $$status"; exit 1; }
 	@# (QEMU exits with 1 when it couldn't start, too.)
