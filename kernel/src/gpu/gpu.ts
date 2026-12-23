@@ -276,8 +276,9 @@ function done(n: number, token: number): Done {
   };
 }
 
-/** Whether a stretch is in memory that client was given. */
+/** Whether a stretch, of so many words but not none (a device may stop at that), is in memory that client was given. */
 function within(c: Client, phys: number, length: number): boolean {
+  if (!(length > 0) || length % 4 !== 0) return false;
   for (const p of c.memory.values())
     if (phys >= p.phys && phys + length <= p.phys + p.length) return true;
   return false;

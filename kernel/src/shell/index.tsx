@@ -12,6 +12,7 @@ import {
 import { screen } from "@/fb";
 import {
   autoScale,
+  followedMode,
   sameMode,
   setDisplayMode,
   setDisplayScale,
@@ -50,8 +51,9 @@ function describeProblem(p: Problem): string {
   return `frame ${p.frame}: a ${p.box.w}x${p.box.h} box in ${p.where} sticks out ${sides.join(", ")}`;
 }
 
-/** The display is as who logs on left it, or (who never changed it) as it was at first. */
+/** The display is as who logs on left it, or (who never changed it) as it was at first: in the mode its adapter prefers by now, where it followed that. */
 function keepDisplay(first: Mode, scale: number): void {
+  const followed = followedMode() !== undefined;
   onSession({
     begin: async (user) => {
       const v = await loadSettings("display", user);
@@ -67,7 +69,7 @@ function keepDisplay(first: Mode, scale: number): void {
         typeof m === "object" &&
         adapter.modes.some((a) => sameMode(a, m))
           ? m
-          : first;
+          : ((followed ? adapter?.preferred : followedMode()) ?? first);
       if (
         !sameMode(mode, useDisplay.getState().mode) &&
         !usableScale(mode, useDisplay.getState().scale)

@@ -85,10 +85,10 @@ const VICS: [number, number, number, number][] = [
   [115, 115, 4096, 2160],
   [116, 120, 3840, 2160],
   [121, 127, 5120, 2160],
-  [193, 196, 5120, 2160],
-  [197, 210, 7680, 4320],
-  [211, 218, 10240, 4320],
-  [219, 219, 4096, 2160],
+  [193, 193, 5120, 2160],
+  [194, 209, 7680, 4320],
+  [210, 217, 10240, 4320],
+  [218, 219, 4096, 2160],
 ];
 
 /** A detailed timing descriptor's size (a frame's lines, where it's interlaced), or null if `d` is another kind of descriptor. */

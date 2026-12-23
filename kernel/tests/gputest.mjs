@@ -8,7 +8,8 @@
 // read has to be what was sent, memory has to be still lent, a command's
 // request may not change while the device has it; and it answers late, with
 // fences out of order. Time is virtual. Some cases first, then random
-// drawing by programs and apps that come, go and are killed.
+// drawing by programs and apps that come, go and are killed. Agent 0's
+// display (src/display.ts) is there too, with a framebuffer that's a note.
 //
 //   node tests/gputest.mjs [SEED] [ROUNDS] [-v]     (from kernel/; -v prints what the kernel prints)
 import esbuild from "esbuild";
@@ -62,6 +63,15 @@ const contents = {
       else M.kicks.push({ avail, size, head });
       return true;
     };
+    export const fbSetMode = (address, width, height) => {
+      M.screen = { address, width, height };
+      return true;
+    };
+    export const fbAddress = () => M.screen?.address ?? 0;
+    export const fbWidth = () => M.screen?.width ?? 0, fbScreenWidth = fbWidth;
+    export const fbHeight = () => M.screen?.height ?? 0, fbScreenHeight = fbHeight;
+    export const fbScale = () => 100;
+    export const fbEdid = () => undefined, fbHardwareCursor = () => {};
     export const asm = { volatile() {} };`,
   "@/globals": `
     const { machine: M, agent: me } = globalThis.__gputest;
@@ -72,21 +82,37 @@ const contents = {
     export const postPeer = (to, kind, m) => M.post(me, to, kind, m);
     export const awaitPeer = (...a) => M.awaitPeer(me, ...a);`,
   "@/clone": `export const deserialize = (x) => x;`,
+  // (The tests have the driver's adapter itself, too.)
   "@/display": `
+    import * as display from "./src/display";
+    export * from "./src/display";
     const { machine: M } = globalThis.__gputest;
-    export const STANDARD_SIZES = [[640, 480], [1024, 768]];
-    export const bootFramebuffer = () => null;
-    export const displayModesChanged = () => {};
-    export const registerDisplayAdapter = (adapter) => void (M.display = adapter);`,
+    export const registerDisplayAdapter = (a, ...more) => {
+      M.display = a;
+      display.registerDisplayAdapter(a, ...more);
+    };`,
+  "./fb": `
+    export const ARROW = { pixels: new Uint32Array(4).fill(0xff000000), width: 2, height: 2, hotX: 0, hotY: 0 };
+    export const refreshScreen = () => {}, screen = () => null;
+    export const setDisplayHooks = (h) => {
+      h.cursor?.(undefined);
+      h.pointer?.(100, 100);
+    };`,
+  "./input": `export const clampPointer = () => {};`,
+  "./hw/driver-agent": `export const bootScreen = () => null;`,
   "@/hw/device": `
     export class Device {}
     export const addDevice = (_parent, d) => d;
+    export const memoryOwner = () => null, root = new Device();
     export const removeDevice = () => {};`,
   "@/hw/wait": `
     const { machine: M, agent: me } = globalThis.__gputest;
     export const sleep = (ms) => new Promise((r) => M.at(ms, r, me));`,
   "@/hw/irq/irq": `export const interruptsRunning = () => true;`,
-  "@/hw/pci/pci": `export const address = () => "0000:00:01.0";`,
+  "@/hw/pci/pci": `
+    export const address = () => "0000:00:01.0";
+    export const COMMAND_BUS_MASTER = 4;
+    export const pciCommand = (f, set, clear = 0) => void (f.command = (f.command | set) & ~clear);`,
   "@/hw/virtio/mmio": `
     export const VIRTIO_MMIO_MATCHES = [], virtioMmioId = () => 0;
     export class VirtioMmio {}`,
@@ -106,6 +132,16 @@ const shims = {
     b.onResolve({ filter: /^(jsos:|@\/|\.\/calls$)/ }, (a) =>
       a.path in contents ? { path: a.path, namespace: "shim" } : undefined,
     );
+    b.onResolve(
+      { filter: /^\.\/(fb|input|hw\/device|hw\/driver-agent)$/ },
+      (a) =>
+        a.importer.endsWith("/src/display.ts")
+          ? {
+              path: a.path === "./hw/device" ? "@/hw/device" : a.path,
+              namespace: "shim",
+            }
+          : undefined,
+    );
     b.onLoad({ filter: /.*/, namespace: "shim" }, (a) => ({
       contents: contents[a.path],
       loader: "js",
@@ -118,6 +154,8 @@ await esbuild.build({
   stdin: {
     contents: `
       export { virtioGpuDriver } from "../drivers/virtio-gpu/virtio-gpu";
+      export * as display from "./src/display";
+      export { becomeDriverAgent } from "./src/hw/link";
       export * as gpu from "./src/gpu/gpu";
       export * as protocol from "./src/gpu/protocol";
       export { GpuClient, gpus, openVirgl } from "./src/gpu/client";
@@ -158,6 +196,8 @@ class Machine {
   nextPhys = 0x100000;
   dmaLeft = 256 << 20;
   display = null;
+  /** Agent 0's framebuffer (fbSetMode). */
+  screen = null;
   /** What fb.c was told to do for the panic screen (fbPanicKick). */
   kicks = [];
 
@@ -352,9 +392,17 @@ class Device {
       drawing = 5,
       dead = false,
       manual = false,
+      window = [800, 600],
     } = {},
   ) {
     Object.assign(this, { M, virgl, size, legacy, drawing, dead, manual });
+    /** The host's window's size, and whether it changed since the driver last asked. */
+    this.window = window;
+    this.event = false;
+    /** A command that's refused, once. */
+    this.refuse = 0;
+    /** It doesn't reset any more. */
+    this.stuck = false;
     this.queues = [];
     this.live = false;
     this.rings = 0;
@@ -397,6 +445,7 @@ class Device {
       notifyTarget: () => ({ address: 0, how: 0, value: 0 }),
       ready: () => void (d.live = true),
       reset() {
+        if (d.stuck) throw new Error("it didn't reset");
         d.live = false;
         d.cmdq = [];
         d.fenceq = [];
@@ -404,9 +453,19 @@ class Device {
         d.contexts.clear();
       },
       config: (f) =>
-        f({ u32: (at) => (at === 8 ? 1 : at === 12 ? 2 : 0), w32() {} }),
+        f({
+          u32: (at) =>
+            at === 0 ? Number(d.event) : at === 8 ? 1 : at === 12 ? 2 : 0,
+          w32: () => void (d.event = false),
+        }),
     };
     return t;
+  }
+  /** The host's window has another size. */
+  resize(...size) {
+    this.window = size;
+    this.event = true;
+    this.interrupt({ config: true, queue: null });
   }
 
   notified(index) {
@@ -444,6 +503,8 @@ class Device {
           phys: q.desc.r64(d * 16),
           length: q.desc.r32(d * 16 + 8),
         };
+        // (QEMU stops the device at one.)
+        if (piece.length === 0) fail("a descriptor of no bytes");
         if (flags & 2) chain.write.push(piece);
         else {
           if (chain.write.length > 0)
@@ -455,6 +516,9 @@ class Device {
       }
       this.has.set(`${n}:${head}`, chain);
       if (n === 1) {
+        // (QEMU goes by the resource for a move, too.)
+        const b = this.M.bytes(chain.read[0].phys, 56);
+        this.pointer = b[40] !== 0;
         this.answered(chain);
         continue;
       }
@@ -474,7 +538,7 @@ class Device {
       const v = new DataView(c.request.buffer);
       let r = this.carryOut(c, v);
       if (typeof r === "number") r = { type: r };
-      if (r.type >= 0x1200)
+      if (r.type >= 0x1200 && !this.refused)
         fail(
           `command 0x${v.getUint32(0, true).toString(16)} is refused (0x${r.type.toString(16)}, context ${v.getUint32(16, true)}, resource ${v.byteLength > 24 ? v.getUint32(24, true) : 0})`,
         );
@@ -530,12 +594,17 @@ class Device {
     const id = u32(24);
     const res = this.resources.get(id);
     this.lent();
+    if (this.refuse !== 0 && u32(0) === this.refuse) {
+      this.refuse = 0;
+      this.refused = true;
+      return 0x1200;
+    }
     switch (u32(0)) {
       case 0x100:
         return {
           type: 0x1101,
           body: (r) =>
-            [0, 0, 800, 600, 1].forEach((x, i) =>
+            [0, 0, ...this.window, 1].forEach((x, i) =>
               r.setUint32(24 + i * 4, x, true),
             ),
         };
@@ -697,12 +766,15 @@ async function boot(options) {
   const M = new Machine(options);
   const zero = await M.load();
   const driver = await M.load();
-  const dev = { name: "gpu", pci: {}, path: () => "pci/gpu" };
+  const dev = { name: "gpu", pci: { command: 4 }, path: () => "pci/gpu" };
+  driver.k.becomeDriverAgent();
+  M.dev = dev;
   M.instance = driver.k.virtioGpuDriver.probe(dev);
   let ready = false;
   void M.instance.ready.then(() => (ready = true));
   M.driver = driver;
   M.zero = zero;
+  options?.starting?.(M);
   if (!M.device.dead)
     check(
       "the driver starts",
@@ -1514,6 +1586,172 @@ await test("a driver whose agent ended", async () => {
     failed = true;
   }
   check("nobody waits for it", failed && P.client.lost !== null);
+});
+
+await test("commands of no length", async () => {
+  const M = await boot();
+  const P = await posix(M);
+  const p = new Program(P);
+  const h = await p.create(PAGE);
+  const { submitted } = M.device;
+  check(
+    "a program may submit nothing",
+    (await p.exec(new Uint32Array(0), [h])) instanceof DataView,
+  );
+  check("and wait for it", (await p.wait(h)) instanceof DataView);
+  check("which the device doesn't see", M.device.submitted === submitted);
+  await p.exec(commands(5), [h]);
+  await p.wait(h);
+  check("it goes on", M.device.submitted === submitted + 1);
+  p.exit();
+  await clean(M, P);
+  const a = await app(M);
+  a.virgl.client.say([
+    P.k.protocol.SUBMIT,
+    a.virgl.context,
+    a.virgl.memory(PAGE).phys,
+    0,
+    1,
+  ]);
+  a.virgl.client.flush();
+  await M.run(20);
+  check("a client that says so is wrong", a.virgl.client.lost !== null);
+});
+
+await test("the pointer", async () => {
+  const M = await boot();
+  await M.run(20);
+  check("it's shown", M.device.pointer === true);
+  M.display.cursor.move(5, 5);
+  await M.run(20);
+  check("and when it moved", M.device.pointer === true);
+  M.display.cursor.move();
+  await M.run(20);
+  check("it's hidden", M.device.pointer === false);
+});
+
+/** Agent 0's display and the device are in the same mode, of that size. */
+function agree(M, what, width, height) {
+  const { mode } = M.zero.k.display.useDisplay.getState();
+  const r = M.device.resources.get(M.device.scanout);
+  const all = [
+    [mode.width, mode.height],
+    [M.screen.width, M.screen.height],
+    r?.size ?? [],
+  ].map((s) => s.join("x"));
+  check(
+    what,
+    all.every((s) => s === `${width}x${height}`),
+    all.join(", "),
+  );
+  check(
+    "it's drawn where the device reads",
+    r?.memory?.[0].phys === M.screen.address,
+  );
+}
+const FULL = { width: 1920, height: 1080, bpp: 32 };
+
+// (Here a driver's agent never answers while agent 0 waits: all it says is late.)
+await test("modes that are set late", async () => {
+  const M = await boot({ virgl: false });
+  const { display } = M.zero.k;
+  agree(M, "it's the host's window's at first", 800, 600);
+  M.device.resize(1000, 700);
+  await M.run(20000);
+  agree(M, "it follows the window", 1000, 700);
+  M.device.resize(1100, 700);
+  M.device.resize(1200, 800);
+  await M.run(50);
+  M.device.resize(1300, 900);
+  await M.run(20000);
+  agree(M, "which changes again meanwhile", 1300, 900);
+  display.setDisplayMode(FULL);
+  display.setDisplayMode({ width: 640, height: 480, bpp: 32 });
+  display.setDisplayMode(FULL);
+  await M.run(20000);
+  agree(M, "one after the other", 1920, 1080);
+  check("it doesn't follow then", display.followedMode() === undefined);
+  M.device.resize(1000, 700);
+  await M.run(20000);
+  agree(M, "as another was chosen", 1920, 1080);
+  display.setDisplayMode({ width: 1000, height: 700, bpp: 32 });
+  await M.run(20000);
+  M.device.resize(800, 600);
+  await M.run(20000);
+  agree(M, "until the window's is again", 800, 600);
+  check(
+    "only the screen and the pointer are left",
+    M.device.resources.size === 2,
+  );
+});
+
+await test("a window that's resized while the driver starts", async () => {
+  const M = await boot({
+    virgl: false,
+    starting(M) {
+      const { carryOut } = M.device;
+      M.device.carryOut = function (c, v) {
+        const r = carryOut.call(this, c, v);
+        // (The pointer's resource, after it asked for the size.)
+        if (v.getUint32(0, true) === 0x101 && this.window[0] === 800)
+          M.at(0, () => this.resize(1000, 700));
+        return r;
+      };
+    },
+  });
+  await M.run(3000);
+  agree(M, "it's followed", 1000, 700);
+});
+
+await test("a mode the host can't set", async () => {
+  // Each step of it.
+  for (const refuse of [0x101, 0x106, 0x103]) {
+    const M = await boot({ virgl: false });
+    M.device.refuse = refuse;
+    let failed = false;
+    await wait(
+      M,
+      M.display.set(FULL).catch(() => void (failed = true)),
+    );
+    await M.run(20);
+    check("it says so", failed);
+    agree(M, "what was there is", 800, 600);
+    check("nothing's left of it", M.device.resources.size === 2);
+    M.device.refused = false;
+    M.zero.k.display.setDisplayMode(FULL);
+    await M.run(3000);
+    agree(M, "it can be tried again", 1920, 1080);
+  }
+});
+
+await test("a device that doesn't reset", async () => {
+  const M = await boot({ manual: true });
+  const a = await app(M);
+  a.virgl.submit(commands(10));
+  const said = a.virgl.finished().catch((e) => e.message);
+  await M.run(10);
+  M.device.stuck = true;
+  M.instance.remove();
+  check("whoever waits is told", (await wait(M, said)) !== undefined);
+  check("it's kept off memory", (M.dev.pci.command & 4) === 0);
+  check("there's no GPU any more", (await wait(M, a.k.gpus())).length === 0);
+});
+
+await test("a second GPU", async () => {
+  const M = await boot();
+  const { virtioGpuDriver: driver } = M.driver.k;
+  const kicks = M.kicks.length;
+  check("it's left alone", driver.probe(M.dev) === null);
+  check(
+    "the first has the panic screen",
+    kicks > 0 && M.kicks.length === kicks,
+  );
+  M.instance.remove();
+  const again = driver.probe(M.dev);
+  check("one that's gone can come back", again !== null);
+  let ready = false;
+  void again?.ready.then(() => (ready = true));
+  check("and starts", await M.run(5000, () => ready), again?.status());
 });
 
 // ---------------------------------------------------------------- at random

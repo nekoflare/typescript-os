@@ -107,17 +107,31 @@ function failed(f: Failure): Error {
   );
 }
 
-/** Waits (nothing else of this agent's running) for agent `to`'s answer, at most `ms` milliseconds; throws its throw, or if it doesn't answer. */
+/**
+ * Waits (nothing else of this agent's running) for agent `to`'s answer, at
+ * most `ms` milliseconds; throws its throw, or if it doesn't answer. An
+ * answer that comes after that is `late`'s (undefined, if it's a throw).
+ */
 export function askNow(
   to: number,
   name: string,
   args: unknown[],
   ms = Infinity,
+  late?: (value: unknown) => void,
 ): unknown {
   const id = nextId++;
   if (!postPeer(to, CALL, [id, name, args]))
     throw new Error(`${name}: agent ${to} is gone`);
-  let answer: [string, unknown] | null = null;
+  // (As ask's: what's done meanwhile may ask the same agent and wait, and this answer come then.)
+  let answer: (() => unknown) | null = null;
+  asked.set(id, {
+    resolve: (v) => (answer = () => v),
+    reject(e) {
+      answer = () => {
+        throw e;
+      };
+    },
+  });
   const done = awaitPeer(
     to,
     timeNow() + ms,
@@ -128,11 +142,7 @@ export function askNow(
           string,
           unknown,
         ];
-        if (aid !== id) {
-          answered(aid, how, value);
-          return true;
-        }
-        answer = [how, value];
+        answered(aid, how, value);
         return true;
       }
       if (kind === CALL || kind === NEWS) {
@@ -143,11 +153,12 @@ export function askNow(
     },
     () => answer !== null,
   );
-  if (!done || answer === null)
+  if (!done || answer === null) {
+    if (late === undefined) asked.delete(id);
+    else asked.set(id, { resolve: late, reject: () => late(undefined) });
     throw new Error(`${name}: agent ${to} didn't answer`);
-  const [how, value] = answer as [string, unknown];
-  if (how === "ok") return value;
-  throw failed(value as Failure);
+  }
+  return (answer as () => unknown)();
 }
 
 function answered(id: number, how: string, value: unknown): void {

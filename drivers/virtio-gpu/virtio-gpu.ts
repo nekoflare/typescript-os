@@ -44,10 +44,10 @@
 // name, size and modes too (GET_EDID, parsed by @/hw/display/edid): it's put in
 // the tree under the device, and its sizes are offered as well. When
 // that changes (the window was resized: a display event in the
-// configuration), the layer is told, and follows if the display was in the
-// one preferred before. A mode is a new resource on the same backing,
-// which is allocated again only for a bigger one (DMA memory is never
-// freed).
+// configuration), the layer is told, and follows unless another mode was
+// chosen. A mode is a new resource, with a number of its own whatever became
+// of those before, on the same backing, which is allocated again only for a
+// bigger one (DMA memory is never freed).
 //
 // The panic screen is drawn when no TypeScript runs, so the driver keeps
 // commands ready for it, in descriptors kept aside (the screen's resource
@@ -57,7 +57,8 @@
 //
 // The bootloader's framebuffer is taken over when it's this device's (a
 // virtio-vga's VGA side, which BIOSes use) or RAM (ramfb's); when it's
-// another adapter's, that one is the display, and this one is left alone.
+// another adapter's, that one is the display, and this one is left alone;
+// so is a second one of these.
 // (edk2's GOP over virtio-gpu-pci only blits: a UEFI boot has no
 // framebuffer, and the screen is this driver's from the start.)
 import { fbPanicKick, print } from "jsos:intrinsics";
@@ -76,6 +77,7 @@ import type { Monitor } from "@/hw/display/edid";
 import { dmaPages } from "@/hw/dma";
 import type { DmaBuffer } from "@/hw/dma";
 import { interruptsRunning } from "@/hw/irq/irq";
+import { COMMAND_BUS_MASTER, pciCommand } from "@/hw/pci/pci";
 import {
   VIRTIO_MMIO_MATCHES,
   VirtioMmio,
@@ -85,6 +87,7 @@ import { virtioPci, virtioPciIds } from "@/hw/virtio/pci";
 import { Features } from "@/hw/virtio/virtio";
 import type { Transport, Virtqueue, VirtioCause } from "@/hw/virtio/virtio";
 import { sleep } from "@/hw/wait";
+import { OWN } from "@/gpu/protocol";
 import {
   ERRORS,
   F_VIRGL,
@@ -145,9 +148,8 @@ const SMALL = 64;
 /** A cursor command (virtio_gpu_update_cursor). */
 const CURSOR_CMD = 56;
 const CURSOR = 64;
-/** The screen's two resources (a mode's, and the one before it while it changes) and the pointer's. */
-const SCREEN_IDS = [1, 2];
-const CURSOR_ID = 3;
+/** The pointer's resource; the screen's (one for each mode that's set) have the numbers after it, below clients' (OWN). */
+const CURSOR_ID = 1;
 /** How long the device may leave commands unanswered before it's given up on: with 3D, the host may first have shaders to compile, or much to draw. */
 const COMMAND_MS = 2000;
 const DRAWING_MS = 60000;
@@ -214,11 +216,13 @@ class VirtioGpu {
   /** The backing of the screen's resource, and the resource now. */
   private backing: DmaBuffer | null = null;
   private screen: { id: number; width: number; height: number } | null = null;
+  private lastId = CURSOR_ID;
   /** What's waiting to be flushed, [x0, y0, x1, y1] (empty when x0 >= x1), and whether a flush is going. */
   private damage = [0, 0, 0, 0];
   private flushing = false;
-  /** Modes that are being set. */
-  private setting = 0;
+  /** A mode is being set; and when the last that was asked for is. */
+  private setting = false;
+  private settled: Promise<unknown> = Promise.resolve();
 
   // The pointer: its image's backing, its hot spot, where it is, and
   // whether it's shown. A move the cursor queue had no room for waits.
@@ -244,6 +248,8 @@ class VirtioGpu {
   private preferred: Mode | undefined;
   private mode: Mode = DEFAULT;
   private adapter: DisplayAdapter | null = null;
+  /** The host's display changed before there was one. */
+  private changed = false;
   private scanouts = 0;
   private stopped = false;
   problem: string | null = null;
@@ -308,6 +314,7 @@ class VirtioGpu {
     };
     this.adapter = adapter;
     registerDisplayAdapter(adapter, this.mode, fb);
+    if (this.changed) void this.look(adapter);
     if (t.accepted.has(F_VIRGL)) {
       const sets = t.config((c) => c.u32(CONFIG_NUM_CAPSETS));
       this.drawing = new Virgl3d(
@@ -316,7 +323,7 @@ class VirtioGpu {
         this.most,
         this.returns
           ? {
-              size: () => (this.setting > 0 ? null : this.screen),
+              size: () => (this.setting ? null : this.screen),
               back: () => this.back(),
             }
           : null,
@@ -472,7 +479,7 @@ class VirtioGpu {
   private service(cause: VirtioCause): void {
     if (cause.queue === "all" || cause.queue === CONTROLQ) this.reapControl();
     if (cause.queue === "all" || cause.queue === CURSORQ) this.reapCursor();
-    if (cause.config) void this.displayEvent();
+    if (cause.config) this.displayEvent();
   }
 
   // ---------------------------------------------------------------- modes
@@ -518,11 +525,16 @@ class VirtioGpu {
     this.monitorNode = m !== undefined ? addMonitor(this.dev, m) : null;
   }
 
-  /** The host's display changed (its window was resized): new modes, which the layer follows if it was in the preferred one. */
-  private async displayEvent(): Promise<void> {
+  /** The host's display changed (its window was resized). */
+  private displayEvent(): void {
     const events = this.t.config((c) => c.u32(CONFIG_EVENTS_READ));
     if ((events & EVENT_DISPLAY) === 0) return;
     this.t.config((c) => c.w32(CONFIG_EVENTS_CLEAR, EVENT_DISPLAY));
+    if (this.adapter === null) this.changed = true;
+    else void this.look(this.adapter);
+  }
+  /** What the host's display is now: new modes, which the layer follows unless another was chosen. */
+  private async look(adapter: DisplayAdapter): Promise<void> {
     let p: Mode | undefined;
     let monitor: Monitor | undefined;
     try {
@@ -533,7 +545,7 @@ class VirtioGpu {
     }
     if (p === undefined && monitor?.preferred)
       p = { ...monitor.preferred, bpp: 32 };
-    if (p === undefined || this.adapter === null) return;
+    if (p === undefined) return;
     const same =
       this.preferred !== undefined &&
       sameSize(p, this.preferred) &&
@@ -543,53 +555,58 @@ class VirtioGpu {
     if (same) return;
     this.preferred = p;
     this.modes = modeList(p, monitor);
-    displayModesChanged(this.adapter, this.modes, p, monitor);
+    displayModesChanged(adapter, this.modes, p, monitor);
   }
 
-  /** Puts scanout 0 in mode `m`, with the framebuffer on it. */
-  private async set(m: Mode): Promise<Framebuffer | null> {
-    if (m.bpp !== 32 || m.width < 1 || m.height < 1) return null;
-    if (!this.modes.some((x) => sameSize(x, m))) return null;
-    const left = this.drawing?.leave() === true;
-    this.setting++;
-    try {
-      return await this.change(m);
-    } catch (e) {
-      if (left) this.back();
-      throw e;
-    } finally {
-      this.setting--;
-    }
+  /** Puts scanout 0 in mode `m`, with the framebuffer on it, once it's in the one asked for before. */
+  private set(m: Mode): Promise<Framebuffer | null> {
+    const set = this.settled.then(() => this.change(m));
+    this.settled = set.catch(() => {});
+    return set;
   }
   /** A new resource on the backing (a bigger one if it needs it), the old one let go. */
-  private async change(m: Mode): Promise<Framebuffer> {
+  private async change(m: Mode): Promise<Framebuffer | null> {
+    if (m.bpp !== 32 || m.width < 1 || m.height < 1) return null;
+    if (!this.modes.some((x) => sameSize(x, m))) return null;
     const bytes = m.width * m.height * 4;
     if (this.backing === null || this.backing.size < bytes)
       this.backing = dmaPages(bytes);
     const backing = this.backing;
     const old = this.screen;
-    const id =
-      old !== null && old.id === SCREEN_IDS[0] ? SCREEN_IDS[1] : SCREEN_IDS[0];
-    await this.command(create2d(id, B8G8R8X8, m.width, m.height));
-    await this.command(attach(id, backing.phys, bytes));
-    await this.command(scanout(id, m));
+    do this.lastId = (this.lastId + 1) % OWN;
+    while (this.lastId <= CURSOR_ID || this.lastId === old?.id);
+    const id = this.lastId;
+    this.drawing?.leave();
+    this.setting = true;
+    try {
+      await this.command(create2d(id, B8G8R8X8, m.width, m.height));
+      await this.command(attach(id, backing.phys, bytes));
+      await this.command(scanout(id, m));
+    } catch (e) {
+      // What was on the scanout is again, and what there is of the new one goes.
+      this.back();
+      this.letGo(id);
+      throw e;
+    } finally {
+      this.setting = false;
+    }
     this.screen = { id, width: m.width, height: m.height };
     this.panicScreen();
     this.mode = { ...m };
     this.damage[0] = this.damage[2] = 0;
-    if (old !== null) {
-      await this.command({
-        type: RESOURCE_DETACH_BACKING,
-        bytes: HDR + 8,
-        fill: (v) => v.setUint32(HDR, old.id, true),
-      });
-      await this.command({
-        type: RESOURCE_UNREF,
-        bytes: HDR + 8,
-        fill: (v) => v.setUint32(HDR, old.id, true),
-      });
-    }
+    if (old !== null) this.letGo(old.id);
     return { address: backing.phys, pitch: m.width * 4 };
+  }
+  /** A resource of the screen's isn't used any more. */
+  private letGo(id: number): void {
+    for (const type of [RESOURCE_DETACH_BACKING, RESOURCE_UNREF])
+      this.command({
+        type,
+        bytes: HDR + 8,
+        fill: (v) => v.setUint32(HDR, id, true),
+      }).catch(() => {
+        // (The host has it still, or never had it. Its number isn't used again.)
+      });
   }
 
   /** The screen's resource is on the scanout again, where a client's was, and shown whole. */
@@ -812,8 +829,9 @@ class VirtioGpu {
     v.setUint32(HDR, 0, true);
     v.setUint32(HDR + 4, this.pos[0], true);
     v.setUint32(HDR + 8, this.pos[1], true);
+    // (For a move, too, where it should count for nothing: QEMU takes 0 for a pointer that's hidden.)
+    v.setUint32(HDR + 16, this.cursorShown ? CURSOR_ID : 0, true);
     if (type === UPDATE_CURSOR) {
-      v.setUint32(HDR + 16, this.cursorShown ? CURSOR_ID : 0, true);
       v.setUint32(HDR + 20, this.hot[0], true);
       v.setUint32(HDR + 24, this.hot[1], true);
     }
@@ -850,8 +868,16 @@ class VirtioGpu {
   stop(): void {
     if (this.stopped) return;
     this.stopped = true;
+    if (current === this) current = null;
     if (this.panic !== null) fbPanicKick();
-    this.t.reset();
+    try {
+      this.t.reset();
+    } catch (e) {
+      // It's at no memory any more all the same: that's others' from here on.
+      print(`virtio-gpu ${this.dev.name}: ${(e as Error).message}`);
+      if (this.dev.pci !== null)
+        pciCommand(this.dev.pci, 0, COMMAND_BUS_MASTER);
+    }
     if (this.monitorNode !== null) removeDevice(this.monitorNode);
     this.monitorNode = null;
     const why = this.problem ?? "stopped";
@@ -877,6 +903,9 @@ class VirtioGpu {
   }
 }
 
+/** The one that is the display: there's one screen. */
+let current: VirtioGpu | null = null;
+
 export const virtioGpuDriver: Driver = {
   name: "virtio-gpu",
   matches: [...virtioPciIds(DEVICE_GPU), ...VIRTIO_MMIO_MATCHES],
@@ -888,7 +917,7 @@ export const virtioGpuDriver: Driver = {
   // A virtio-mmio slot is one of ours if a GPU is in it.
   accepts: (dev) => dev.pci !== null || virtioMmioId(dev) === DEVICE_GPU,
   probe(dev): DriverInstance | null {
-    if (!interruptsRunning()) return null;
+    if (!interruptsRunning() || current !== null) return null;
     // Another adapter's screen stays that one's.
     const boot = bootFramebuffer();
     if (
@@ -898,7 +927,7 @@ export const virtioGpuDriver: Driver = {
       boot.owner !== dev.path()
     )
       return null;
-    const g = new VirtioGpu(dev);
+    const g = (current = new VirtioGpu(dev));
     const ready = g.start().catch((err: unknown) => {
       g.problem = `virtio-gpu: ${err instanceof Error ? err.message : String(err)}`;
       print(`virtio-gpu ${dev.name}: ${g.problem}`);

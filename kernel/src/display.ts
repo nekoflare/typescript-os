@@ -19,8 +19,12 @@
 // is too big for the plane or inverts what's under it. (When a GPU
 // composites the screen, nothing of fb.c's shows: the compositor draws it
 // then, followPointer.) An adapter's modes
-// may change (a VM's window was resized): when the display was in the one
-// it preferred, it follows to the new one.
+// may change (a VM's window was resized): the display follows to the one it
+// prefers, unless another was chosen.
+//
+// A driver that takes long to set a mode isn't waited for (SET_MS), but the
+// device is in that mode in the end: when its agent says so, what's drawn is
+// for that.
 import {
   fbAddress,
   fbEdid,
@@ -268,12 +272,13 @@ export function registerDisplayAdapter(
     mode: now,
     size: logical(),
   });
+  follows = isPreferred(now);
   hook(a);
   // (Its driver may be loaded while the desktop is there already.)
   if (fb !== null && pointerNow !== undefined) clampPointer();
 }
 
-/** An adapter's modes are these now, it would rather be in `preferred`, and its monitor is `monitor`: the display follows if it was in the one it preferred before. */
+/** An adapter's modes are these now, it would rather be in `preferred`, and its monitor is `monitor`: the display follows, unless another mode was chosen. */
 export function displayModesChanged(
   a: DisplayAdapter,
   modes: Mode[],
@@ -285,7 +290,6 @@ export function displayModesChanged(
       if (x === a) tell(0, "display.modes", id, modes, preferred, monitor);
     return;
   }
-  const before = a.preferred;
   a.modes = modes;
   a.preferred = preferred;
   a.monitor = monitor;
@@ -299,13 +303,8 @@ export function displayModesChanged(
     remotes.set(key, now);
   }
   useDisplay.setState({ adapter: now, monitor });
-  if (
-    preferred !== undefined &&
-    before !== undefined &&
-    sameMode(mode, before) &&
-    !sameMode(mode, preferred)
-  )
-    setDisplayMode(preferred);
+  if (isPreferred(mode)) follows = true;
+  follow();
 }
 
 // ---------------------------------------------------------------- telling the adapter
@@ -497,14 +496,29 @@ handle("display.move", (_from, id: number, x?: number, y?: number) => {
 });
 
 handle("display.adapter", (from, id: number, r: RemoteAdapter) => {
+  const key = `${from}:${id}`;
   const a: DisplayAdapter = {
     name: r.name,
     file: r.file,
     modes: r.modes,
     preferred: r.preferred,
     monitor: r.monitor,
-    set: (m) =>
-      askNow(from, "display.set", [id, m], SET_MS) as Framebuffer | null,
+    set(m) {
+      const chosen = !isPreferred(m);
+      const late = (fb: unknown): void => {
+        const { adapter } = useDisplay.getState();
+        if (!fb || adapter === null || remoteOf.get(adapter) !== key) return;
+        if (took(m, fb as Framebuffer)) follows = !chosen;
+        follow();
+      };
+      return askNow(
+        from,
+        "display.set",
+        [id, m],
+        SET_MS,
+        late,
+      ) as Framebuffer | null;
+    },
   };
   if (r.flush)
     a.flush = (x0, y0, x1, y1) =>
@@ -519,7 +533,6 @@ handle("display.adapter", (from, id: number, r: RemoteAdapter) => {
           ? tell(from, "display.move", id)
           : tell(from, "display.move", id, x, y)),
     };
-  const key = `${from}:${id}`;
   remotes.set(key, a);
   remoteOf.set(a, key);
   registerDisplayAdapter(a, r.now, r.fb);
@@ -551,25 +564,70 @@ handle(
 export const sameMode = (a: Mode, b: Mode): boolean =>
   a.width === b.width && a.height === b.height && a.bpp === b.bpp;
 
+/** Whether the display is to be in the mode its adapter prefers, whichever that is by now: until another is chosen. */
+let follows = false;
+/** A mode is being set: nothing else is until that's done, though news comes meanwhile. */
+let setting = false;
+
+const isPreferred = (m: Mode): boolean => {
+  const p = current()?.preferred;
+  return p !== undefined && sameMode(m, p);
+};
+
+/** The mode the adapter prefers, if the display follows that. */
+export const followedMode = (): Mode | undefined =>
+  follows ? current()?.preferred : undefined;
+
+/** To the mode the adapter prefers, if the display follows that: another one, where that changed while it was set. */
+function follow(): void {
+  let tried: Mode | undefined;
+  while (!setting) {
+    const p = followedMode();
+    if (p === undefined || sameMode(p, useDisplay.getState().mode)) return;
+    // (It didn't take. If the adapter prefers another, it says so.)
+    if (tried !== undefined && sameMode(p, tried)) return;
+    tried = p;
+    setMode(p);
+  }
+}
+
 /**
  * Puts the display in mode `m`: the driver sets it, fb.ts takes the new
  * screen, the pointer stays on it, and the store says so (the desktop lays
  * itself out again at the new size). False if there is no driver or it
- * couldn't.
+ * couldn't. If it's the mode the adapter prefers, the display follows that
+ * from now on, else no more.
  */
 export function setDisplayMode(m: Mode): boolean {
+  if (setting) return false;
+  const chosen = !isPreferred(m);
+  const set = setMode(m);
+  if (set) follows = !chosen;
+  follow();
+  return set;
+}
+
+function setMode(m: Mode): boolean {
   const { adapter, mode } = useDisplay.getState();
   if (adapter === null) return false;
   if (sameMode(m, mode)) return true;
   let fb: Framebuffer | null = null;
+  setting = true;
   try {
     const r = adapter.set(m);
     // (Only a driver's agent's own may answer later: agent 0's call waits.)
     if (!(r instanceof Promise)) fb = r;
   } catch {
     // (Its agent didn't answer.)
+  } finally {
+    setting = false;
   }
-  if (fb === null || !show(m, fb)) return false;
+  return fb !== null && took(m, fb);
+}
+
+/** The device is in mode `m` now, with its pixels at `fb`. */
+function took(m: Mode, fb: Framebuffer): boolean {
+  if (!show(m, fb)) return false;
   clampPointer();
   useDisplay.setState({ mode: { ...m }, size: logical() });
   if (hwCursor) giveCursor();

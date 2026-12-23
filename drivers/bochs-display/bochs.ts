@@ -9,12 +9,13 @@
 // std VGA) it keeps that mode and takes the screen over; another device's,
 // it declines. Either way it registers with @/display as the adapter that
 // can set modes (Display Properties' Settings): any of SIZES that the
-// device's limits (DISPI's GETCAPS) and video memory allow, at each depth
-// it shows. The std VGA shows them all: 4 bits a pixel (16 colors, in the
-// VGA's planes, through its attribute controller), 8 (256 colors), 15, 16,
-// 24 and 32; for the indexed ones fb.c's fixed palette goes into the DAC,
-// whose and the attribute controller's I/O ports the device also maps into
-// BAR 2, at 0x400 (port 0x3c0 there). bochs-display has no VGA: 16 and 32
+// device's limits (DISPI's GETCAPS, which bochs-display doesn't have) and
+// video memory allow, at each depth it shows. The std VGA shows them all:
+// 4 bits a pixel (16 colors, in the VGA's planes, through its attribute
+// controller), 8 (256 colors), 15, 16, 24 and 32; for the indexed ones
+// fb.c's fixed palette goes into the DAC, whose and the attribute
+// controller's I/O ports the device also maps into BAR 2, at 0x400 (port
+// 0x3c0 there). bochs-display has no VGA: 16 and 32
 // bits only (QEMU won't show anything else). The monitor's EDID (QEMU's
 // made-up one, with `edid=on`, the default) is the first 1 KiB of BAR 2:
 // its name and size go with the adapter, it's put in the tree, and its
@@ -40,9 +41,21 @@ const INDEX_VIRT_WIDTH = 6;
 const INDEX_VIRT_HEIGHT = 7;
 const INDEX_X_OFFSET = 8;
 const INDEX_Y_OFFSET = 9;
+/** What makes a mode, the first three as they have to be read back. */
+const MODE = [
+  INDEX_XRES,
+  INDEX_YRES,
+  INDEX_BPP,
+  INDEX_VIRT_WIDTH,
+  INDEX_VIRT_HEIGHT,
+  INDEX_X_OFFSET,
+  INDEX_Y_OFFSET,
+];
 const ENABLED = 0x01;
 const GETCAPS = 0x02;
 const LFB_ENABLED = 0x40;
+/** What's in video memory stays when it's enabled. */
+const KEEP_MEMORY = 0x80;
 const ID_MIN = 0xb0c0;
 
 const WIDTH = 1280; // limine.conf's
@@ -56,10 +69,13 @@ const DISPLAY_DEPTHS = [16, 32];
 /** VGA port `port`'s place in BAR 2. */
 const VGA_PORTS = (port: number): number => 0x400 + port - 0x3c0;
 const ATTR = 0x3c0; // the attribute controller: an index, then its value
+const MISC_WRITE = 0x3c2;
+const MISC_READ = 0x3cc;
+const MISC_COLOR = 0x01; // the ports are a color display's: STATUS is there
 const DAC_WRITE = 0x3c8;
 const DAC_DATA = 0x3c9;
 const STATUS = 0x3da; // reading it makes ATTR's next write an index
-const ATTR_SCREEN_ON = 0x20; // in ATTR's index: the palette is the display's again
+const ATTR_SCREEN_ON = 0x20; // in ATTR's index: the palette is the display's again (the screen is blank without it)
 
 /** The VGA's planes show only their first 64 KiB each (QEMU wraps there, as a real VGA): 16 colors fit 640x480 and 800x600. */
 const PLANAR_MEMORY = 256 * 1024;
@@ -96,15 +112,19 @@ export const bochsDriver: Driver = {
     const edid = new Uint8Array(128 * blocks);
     for (let i = 0; i < edid.length; i++) edid[i] = regs.u8(i);
     const monitor = parseEdid(edid) ?? undefined;
+    // A VGA (secondary-vga too, whose class isn't one's) has widths of whole characters only, 8 pixels.
+    const ports = regs.u8(VGA_PORTS(MISC_READ)) !== 0xff;
     // The standard sizes and the monitor's (from 640x480 up), smallest first.
     const sizes: [number, number][] = [...SIZES];
-    for (const s of monitor?.sizes ?? [])
+    for (const s of monitor?.sizes ?? []) {
+      const width = ports ? s.width - (s.width % 8) : s.width;
       if (
-        s.width >= 640 &&
+        width >= 640 &&
         s.height >= 480 &&
-        !sizes.some(([w, h]) => w === s.width && h === s.height)
+        !sizes.some(([w, h]) => w === width && h === s.height)
       )
-        sizes.push([s.width, s.height]);
+        sizes.push([width, s.height]);
+    }
     sizes.sort((a, b) => a[0] * a[1] - b[0] * b[1]);
     const id = get(INDEX_ID);
     if (id < ID_MIN)
@@ -112,18 +132,21 @@ export const bochsDriver: Driver = {
     const vga = f.classCode === 0x03 && f.subclass === 0x00;
     const depths = vga ? VGA_DEPTHS : DISPLAY_DEPTHS;
 
-    // The limits: GETCAPS makes XRES, YRES and BPP read as the maximums.
+    // The limits: GETCAPS makes XRES, YRES and BPP read as the maximums. Where
+    // they read as before, it isn't there: the video memory is the limit.
+    const limits = (): number[] => MODE.slice(0, 3).map(get);
     const enable = get(INDEX_ENABLE);
+    const before = limits();
     put(INDEX_ENABLE, enable | GETCAPS);
-    const maxW = get(INDEX_XRES);
-    const maxH = get(INDEX_YRES);
-    const maxBpp = get(INDEX_BPP);
+    const caps = limits();
     put(INDEX_ENABLE, enable);
+    const [maxW, maxH, maxBpp] = caps.some((v, i) => v !== before[i])
+      ? caps
+      : [0xffff, 0xffff, 32];
     const modes: Mode[] = [];
     for (const bpp of depths)
       for (const [w, h] of sizes)
         if (
-          (bpp !== 4 || w % 8 === 0) &&
           w <= maxW &&
           h <= maxH &&
           bpp <= maxBpp &&
@@ -131,6 +154,7 @@ export const bochsDriver: Driver = {
         )
           modes.push({ width: w, height: h, bpp });
 
+    const out = (port: number, v: number): void => regs.w8(VGA_PORTS(port), v);
     /**
      * Loads fb.c's palette for an indexed depth into the DAC (6 bits a
      * channel); at 4 bits, the attribute controller's 16 entries are made
@@ -139,8 +163,6 @@ export const bochsDriver: Driver = {
     const loadPalette = (bpp: number): void => {
       const pal = fbPalette(bpp);
       if (pal === undefined) return;
-      const out = (port: number, v: number): void =>
-        regs.w8(VGA_PORTS(port), v);
       out(DAC_WRITE, 0);
       for (let i = 0; i < pal.length; i++) {
         const c = pal[i];
@@ -160,29 +182,35 @@ export const bochsDriver: Driver = {
       attr(0x12, 0x0f); // all 4 planes
       attr(0x13, 0x00); // no panning
       attr(0x14, 0x00); // color select: the DAC's first 16
+    };
+    /** Shows the picture, which only a VGA's BIOS has done otherwise. */
+    const unblank = (): void => {
+      regs.u8(VGA_PORTS(STATUS));
       out(ATTR, ATTR_SCREEN_ON);
     };
 
     let now: Mode;
-    const set = (m: Mode): Framebuffer | null => {
+    const program = (values: number[], enable: number): void => {
       put(INDEX_ENABLE, 0);
-      put(INDEX_XRES, m.width);
-      put(INDEX_YRES, m.height);
-      put(INDEX_BPP, m.bpp);
-      put(INDEX_VIRT_WIDTH, m.width);
-      put(INDEX_VIRT_HEIGHT, m.height);
-      put(INDEX_X_OFFSET, 0);
-      put(INDEX_Y_OFFSET, 0);
-      put(INDEX_ENABLE, ENABLED | LFB_ENABLED);
-      if (
-        get(INDEX_XRES) !== m.width ||
-        get(INDEX_YRES) !== m.height ||
-        get(INDEX_BPP) !== m.bpp
-      )
+      MODE.forEach((index, i) => put(index, values[i]));
+      put(INDEX_ENABLE, enable);
+    };
+    const set = (m: Mode): Framebuffer | null => {
+      // Tried with the picture kept: where it doesn't take, the mode before is there again, as it was.
+      const old = MODE.map(get);
+      const enabled = get(INDEX_ENABLE);
+      const mode = [m.width, m.height, m.bpp, m.width, m.height, 0, 0];
+      program(mode, ENABLED | LFB_ENABLED | KEEP_MEMORY);
+      if (limits().some((v, i) => v !== mode[i])) {
+        program(old, enabled | KEEP_MEMORY);
         return null;
+      }
+      program(mode, ENABLED | LFB_ENABLED);
       // VIRT_WIDTH may come back wider (the device rounds it up).
       const pitch = rowBytes(get(INDEX_VIRT_WIDTH), m.bpp);
+      if (ports) out(MISC_WRITE, regs.u8(VGA_PORTS(MISC_READ)) | MISC_COLOR);
       if (vga) loadPalette(m.bpp);
+      if (ports) unblank();
       now = { ...m };
       return { address: fb.address, pitch };
     };

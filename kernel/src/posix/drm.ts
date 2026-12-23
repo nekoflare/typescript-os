@@ -616,7 +616,9 @@ class CardOpen extends OpenFile {
         const commands = new Uint32Array(
           t.readBytes(u64(8), size).slice().buffer,
         );
-        renderer.execute(this.drawn(t, renderer), commands, this.memories);
+        const context = this.drawn(t, renderer);
+        // (None: only what it says of the buffers counts. A GPU can't be given nothing.)
+        if (size > 0) renderer.execute(context, commands, this.memories);
         const ends = buffers
           .filter((b) => renderer.direct || b.desc.bind === BIND_CUSTOM)
           .map((b) => b.begin());
