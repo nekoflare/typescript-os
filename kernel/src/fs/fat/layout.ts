@@ -91,6 +91,8 @@ export function parseBoot(
   const fatBytes = fatSectors * bps;
   clusters = Math.min(clusters, Math.floor((fatBytes * 8) / kind) - 2);
   if (kind === 32 && clusters > 0x0ffffff5) clusters = 0x0ffffff5;
+  // (More than FAT16 has numbers for: some would be "bad" or "the end".)
+  if (kind === 16 && clusters > 65524) return `${clusters} clusters in a FAT16`;
   if (clusters < 1) return "no clusters";
   const ext = is32 ? 64 : 36;
   const hasExt = b[ext + 2] === 0x29 || b[ext + 2] === 0x28;
@@ -143,8 +145,9 @@ export const DELETED = 0xe5;
 /** A directory entry as parsed: its name and where its slots are. */
 export type Entry = {
   name: string;
-  /** The 8.3 name's 11 bytes ("README  TXT"). */
+  /** The 8.3 name's 11 bytes ("README  TXT"), and as it's typed ("README.TXT"). */
   short: string;
+  alias: string;
   /** Its first slot (a long name's, else the 8.3 entry's) and its 8.3 entry's slot. */
   first: number;
   slot: number;
@@ -164,13 +167,30 @@ export function checksum(name11: Uint8Array): number {
 /** Where a long name slot keeps its 13 UTF-16 units. */
 const LFN_UNITS = [1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30];
 
+/** An 8.3 name of a volume that may be damaged, as a name that can be shown and asked for. */
+const shown = (name: string): string => name.replace(/[\0-\x1f/]/g, "_") || "_";
+
+/** The cluster an entry leads to: only FAT32's has an upper half (what's there in FAT12's and 16's is others', OS/2's). */
+export const clusterAt = (b: Uint8Array, at: number, kind: FatKind): number =>
+  kind === 32
+    ? (((u16(b, at + 20) & 0x0fff) << 16) | u16(b, at + 26)) >>> 0
+    : u16(b, at + 26);
+export function setCluster(
+  b: Uint8Array,
+  at: number,
+  kind: FatKind,
+  c: number,
+): void {
+  if (kind === 32) put16(b, at + 20, c >>> 16);
+  put16(b, at + 26, c & 0xffff);
+}
+
 /**
  * The entries of a directory's bytes, up to the end marker: long names
- * checked (order, count, checksum; a broken one falls back to the 8.3
- * name), volume labels and "." / ".." left out (but "." and ".." are
- * given back through `dots` when asked for).
+ * checked (order, count, checksum, and that it can be a name; a broken one
+ * falls back to the 8.3 name), volume labels and "." / ".." left out.
  */
-export function parseDir(raw: Uint8Array, dots?: Entry[]): Entry[] {
+export function parseDir(raw: Uint8Array, kind: FatKind): Entry[] {
   const out: Entry[] = [];
   let lfn: number[][] = [];
   let lfnFirst = -1;
@@ -214,29 +234,26 @@ export function parseDir(raw: Uint8Array, dots?: Entry[]): Entry[] {
     lfnOk = false;
     if (attr & ATTR_VOLUME && !(attr & ATTR_DIR)) continue;
     const short = String.fromCharCode(...raw.subarray(at, at + 11));
-    const cluster = u16(raw, at + 26) | (u16(raw, at + 20) << 16);
-    const e: Entry = {
-      name: "",
+    if (short === ".          " || short === "..         ") continue;
+    const n11 = raw.subarray(at, at + 11);
+    let name = "";
+    if (units !== null) {
+      let end = units.indexOf(0);
+      if (end < 0) end = units.length;
+      while (end > 0 && units[end - 1] === 0xffff) end--;
+      name = String.fromCharCode(...units.slice(0, end));
+      if (name === "." || name === ".." || name.includes("/")) name = "";
+    }
+    out.push({
+      name: name || shown(decodeShort(n11, raw[at + 12], false)),
       short,
+      alias: shown(decodeShort(n11, 0, false)),
       first,
       slot: i,
       attr,
-      cluster,
+      cluster: clusterAt(raw, at, kind),
       size: u32(raw, at + 28),
-    };
-    if (short === ".          " || short === "..         ") {
-      dots?.push({ ...e, name: short.trim() });
-      continue;
-    }
-    if (units !== null) {
-      const end = units.indexOf(0);
-      e.name = String.fromCharCode(
-        ...(end < 0 ? units : units.slice(0, end)).filter((u) => u !== 0xffff),
-      );
-    }
-    if (e.name === "")
-      e.name = decodeShort(raw.subarray(at, at + 11), raw[at + 12], false);
-    out.push(e);
+    });
   }
   return out;
 }
@@ -264,12 +281,12 @@ export function decodeShort(b: Uint8Array, nt: number, label: boolean): string {
   return ext ? `${base}.${ext}` : base;
 }
 
-/** Uppercase per UTF-16 unit, as Windows' upcase table compares names (no "ß" to "SS"). */
+/** Uppercase per UTF-16 unit, as Windows' upcase table compares names (no "ß" to "SS", and nothing to an ASCII letter that isn't one: not "ı" to "I"). */
 export function upper(s: string): string {
   let out = "";
   for (const c of s) {
     const u = c.toUpperCase();
-    out += u.length === c.length ? u : c;
+    out += u.length === c.length && (u > "\x7f" || c <= "\x7f") ? u : c;
   }
   return out;
 }
@@ -288,7 +305,9 @@ export function checkName(
   if (n.length > 255) return { code: "ENAMETOOLONG" };
   for (let i = 0; i < n.length; i++) {
     const c = n.charCodeAt(i);
-    if (c < 0x20 || '"*/:<>?\\|'.includes(n[i])) return { code: "EINVAL" };
+    // (U+FFFF is what fills a long name's last slot.)
+    if (c < 0x20 || c === 0xffff || '"*/:<>?\\|'.includes(n[i]))
+      return { code: "EINVAL" };
   }
   return n;
 }
@@ -298,27 +317,30 @@ const SHORT_OK = "$%'-_@~`!(){}^#&";
 const shortChar = (c: string): boolean =>
   (c >= "A" && c <= "Z") || (c >= "0" && c <= "9") || SHORT_OK.includes(c);
 
-/** The 8.3 form of a name that is one already ("readme.txt": "README  TXT", lowercase bits), or null. */
-export function exact83(name: string): { short: string; nt: number } | null {
+/** The 8.3 form of a name that is one already ("readme.txt": "README  TXT", lowercase bits), or is but for its case being mixed (it needs a long name too: `lfn`), or null. */
+export function exact83(
+  name: string,
+): { short: string; nt: number; lfn: boolean } | null {
   const m = /^([^.]{1,8})(?:\.([^.]{1,3}))?$/.exec(name);
   if (m === null) return null;
   const base = m[1];
   const ext = m[2] ?? "";
   let nt = 0;
+  let lfn = false;
   for (const [part, bit] of [
     [base, LOWER_BASE],
     [ext, LOWER_EXT],
   ] as const) {
-    const up = part.toUpperCase();
+    const up = upper(part);
     if (![...up].every(shortChar)) return null;
     if (part === up) continue;
-    if (part !== part.toLowerCase()) return null; // mixed case needs a long name
+    if (part !== part.toLowerCase()) lfn = true;
     nt |= bit;
   }
-  if (base[0] === " ") return null;
   return {
-    short: base.toUpperCase().padEnd(8) + ext.toUpperCase().padEnd(3),
-    nt,
+    short: upper(base).padEnd(8) + upper(ext).padEnd(3),
+    nt: lfn ? 0 : nt,
+    lfn,
   };
 }
 
@@ -424,9 +446,9 @@ export function toFat(ms: number): {
   };
 }
 
-/** FAT's date and time as milliseconds (date 0: never, so 0). */
+/** FAT's date and time as milliseconds (date 0, of what has none: the first day there is). */
 export function fromFat(date: number, time: number, tenth = 0): number {
-  if (date === 0) return 0;
+  if (date === 0) return FAT_EPOCH;
   const days = daysFromCivil(
     (date >> 9) + 1980,
     (date >> 5) & 15 || 1,
@@ -437,6 +459,12 @@ export function fromFat(date: number, time: number, tenth = 0): number {
     ((time >> 11) * 3600 + ((time >> 5) & 63) * 60 + (time & 31) * 2) * 1000 +
     Math.min(tenth, 199) * 10
   );
+}
+
+/** A time as it's kept: to 2 s (when something was changed), or only its day (when it was read). */
+export function kept(ms: number, day = false): number {
+  const f = toFat(ms);
+  return fromFat(f.date, day ? 0 : f.time);
 }
 
 /** A volume's ID, for a new filesystem: at random, as it names it (FATID=). */

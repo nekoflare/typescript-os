@@ -122,6 +122,8 @@ export abstract class FileSystem {
   abstract readonly root: Directory;
   /** It wasn't unmounted as it should be, the last time. */
   readonly unclean: boolean = false;
+  /** The longest a name can be, in bytes. */
+  readonly nameMax: number = 255;
   /** What it calls itself. */
   get label(): string {
     return "";
@@ -385,6 +387,10 @@ export abstract class Directory extends Vnode {
   abstract create(name: string, what: New, who: Credentials): Vnode;
   /** Another name for a node of this filesystem. */
   abstract link(name: string, node: Vnode, who: Credentials): void;
+  /** Whether renaming a node of its to a name it's found by already changes anything: where case doesn't matter, how it's written. */
+  respells(_node: Vnode, _name: string): boolean {
+    return false;
+  }
   /** Takes an entry away (a directory's is empty), and one of its node's links. */
   abstract unlink(name: string, node: Vnode): void;
   /** Moves an entry, in place of the one there (which goes as by unlink) if there is one. */

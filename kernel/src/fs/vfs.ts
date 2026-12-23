@@ -14,7 +14,6 @@ import {
 } from "./vnode";
 import type { Credentials, FileSystem, New, Vnode } from "./vnode";
 
-const NAME_MAX = 255;
 const PATH_MAX = 4096;
 const LINKS_MAX = 40;
 /** How long writing what's left to a filesystem may take as the power's about to go (ms). */
@@ -276,7 +275,7 @@ export function walk(
     const name = parts[i++];
     const last = i === parts.length;
     dir.check(w.who, X_OK);
-    if (name.length > NAME_MAX) fail("ENAMETOOLONG");
+    if (name.length > dir.fs.nameMax) fail("ENAMETOOLONG");
     let node: Vnode | undefined;
     if (name === "..") node = dir === w.root ? dir : parentOf(dir);
     else if (dir.portal !== null)
@@ -407,9 +406,12 @@ export function rename(
   if (a.dir.fs !== b.dir.fs) fail("EXDEV");
   checkRemoval(w.who, a.dir, node);
   mayAdd(w.who, b.dir);
-  const old = find(b.dir, toName);
+  let old = find(b.dir, toName);
+  if (old === node) {
+    if (a.dir !== b.dir || !a.dir.respells(node, toName)) return null;
+    old = undefined;
+  }
   if (old !== undefined) {
-    if (old === node) return null;
     checkRemoval(w.who, b.dir, old);
     if (node instanceof Directory) {
       if (!(old instanceof Directory)) fail("ENOTDIR");

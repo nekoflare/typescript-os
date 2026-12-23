@@ -303,15 +303,22 @@ const NAMES = [
   "123456789.1234",
   "verylongnamewithoutanydotsatallbutquitelong",
   "é",
+  "straße.txt",
+  "yazı.txt",
+  "yazi.txt",
+  "Ab~1.txt",
 ];
-// Windows drops trailing dots and spaces, and case doesn't matter; to Unix names are bytes.
+// Windows drops trailing dots and spaces, and case doesn't matter (but "ı" isn't "I"); to Unix names are bytes.
 let unix = false;
 let old = false;
 const fold = (n) =>
   unix
     ? n
     : [...n.replace(/[. ]+$/, "")]
-        .map((c) => (c.toUpperCase().length === c.length ? c.toUpperCase() : c))
+        .map((c) => {
+          const u = c.toUpperCase();
+          return u.length === c.length && (u > "\x7f" || c <= "\x7f") ? u : c;
+        })
         .join("");
 const stored = (n) => (unix ? n : n.replace(/[. ]+$/, ""));
 
@@ -594,9 +601,8 @@ async function step(M, log) {
       const target = d.dir.get(fold(name));
       const src = parentOf(p);
       const same_ = src === d && fold(base(p)) === fold(name);
-      // (The same entry, whatever its case: the VFS finds it there already, and leaves it.)
-      if (same_) return;
-      if (target) {
+      if (same_ && unix) return;
+      if (target && !same_) {
         if (!!target.dir !== !!e.dir) return;
         if (target.dir && target.dir.size) return;
         // (Two names of one file: nothing happens.)
@@ -741,6 +747,449 @@ async function fullRename(M) {
   same(await api.readFile(`${M}/ReadMe.txt`), a, "ReadMe.txt, renamed from a");
   for (const f of fillers) await api.unlink(f);
   await api.unlink(`${M}/ReadMe.txt`);
+}
+
+/** What a disk has, had the power gone in the middle of `log` (its writes and flushes): after each sector, and, as a disk may write in any order what no flush is between, with one of those only, or all but one. */
+function* cuts(before, log) {
+  const steps = [[]];
+  for (const w of log)
+    if (w === "flush") steps.push([]);
+    else
+      for (let i = 0; i < w[1].length; i += 512)
+        steps.at(-1).push([w[0] * 512 + i, w[1].subarray(i, i + 512)]);
+  const had = before.slice();
+  const having = (list) => {
+    const b = had.slice();
+    for (const [at, d] of list) b.set(d, at);
+    return b;
+  };
+  for (const s of steps) {
+    for (let i = 0; i < s.length; i++) yield having(s.slice(0, i));
+    if (s.length > 2)
+      for (const one of s) {
+        yield having([one]);
+        yield having(s.filter((x) => x !== one));
+      }
+    for (const [at, d] of s) had.set(d, at);
+  }
+  yield had;
+}
+
+/** FAT volumes that are damaged or strange, or whose disk is; and what's left when the power goes. */
+async function fatCases() {
+  const M = "/mnt/fat";
+  await api.mkdir(M);
+  const text = (s) => new TextEncoder().encode(s);
+  const filled = (n, v) => new Uint8Array(n).fill(v);
+  const failure = async (p) => {
+    try {
+      await p;
+      return "";
+    } catch (e) {
+      return k.codeOf(e);
+    }
+  };
+  const is = (got, want, what) => {
+    if (JSON.stringify(got) !== JSON.stringify(want))
+      fail(`${what}: ${JSON.stringify(got)}, not ${JSON.stringify(want)}`);
+  };
+  const make = (kib, ...args) => {
+    const f = path.join(tmp, "fat");
+    fs.writeFileSync(f, "");
+    fs.truncateSync(f, kib << 10);
+    execFileSync("mkfs.fat", [...args, f], { stdio: "ignore" });
+    return new Uint8Array(fs.readFileSync(f));
+  };
+  const fat16 = () => make(16384, "-F", "16", "-s", "4");
+  const fat32 = () => make(40960, "-F", "32", "-s", "1");
+  const fsck = (b, what) => {
+    const f = path.join(tmp, "fat");
+    fs.writeFileSync(f, b);
+    const r = spawnSync("fsck.fat", ["-n", f], { encoding: "utf8" });
+    if (r.status !== 0) fail(`${what}: fsck.fat says:\n${r.stdout}`);
+  };
+  const mount = (options = {}) => at("mount", M, "vfat", "img", options);
+  const names = async (d = "") => (await api.readdir(M + d)).sort();
+  /** Its disk is these bytes; `on` hears of what's read and written, and may throw. */
+  const use = (b, on = {}) => {
+    const d = diskOf(b);
+    device = {
+      ...d,
+      read: async (...x) => (on.read?.(...x), d.read(...x)),
+      write: async (...x) => {
+        await d.write(...x);
+        on.write?.(...x);
+      },
+      flush: async () => void on.flush?.(),
+    };
+    return b;
+  };
+  const u16 = (b, i) => b[i] | (b[i + 1] << 8);
+  /** Where things are in a FAT16: cluster 2, and the root's entry of an 8.3 name. */
+  const places = (b) => {
+    const fat = u16(b, 14) * 512;
+    const size = u16(b, 22) * 512;
+    const root = fat + b[16] * size;
+    return {
+      fat,
+      size,
+      at: (c) => root + u16(b, 17) * 32 + (c - 2) * b[13] * 512,
+      entry: (name) => {
+        for (let e = root; ; e += 32)
+          if (String.fromCharCode(...b.subarray(e, e + 11)) === name) return e;
+      },
+      link: (c, to) => {
+        for (const at of [fat, fat + size])
+          b.set([to & 255, to >> 8], at + 2 * c);
+      },
+    };
+  };
+  const cases = {
+    async names() {
+      const b = use(fat16());
+      await mount();
+      for (const n of [
+        "großhand.txt",
+        "ﬁ.txt",
+        "kız",
+        "yazı dosya.txt",
+        "yazi dosya.txt",
+        "я".repeat(200),
+      ]) {
+        await api.writeFile(`${M}/${n}`, text(n));
+        await api.writeFile(`${M}/${n}`, text(n));
+        same(await api.readFile(`${M}/${n}`), text(n), n);
+        if (!(await names()).includes(n)) fail(`${n} isn't listed`);
+      }
+      is(
+        await failure(api.writeFile(`${M}/a\uffffb`, text("x"))),
+        "EINVAL",
+        "U+FFFF",
+      );
+      // A name that could be another's 8.3 one.
+      await api.writeFile(`${M}/a long name.txt`, text("1"));
+      await api.writeFile(`${M}/Ab~1.txt`, text("2"));
+      await api.unlink(`${M}/a long name.txt`);
+      await api.writeFile(`${M}/a b.txt`, text("3"));
+      same(await api.readFile(`${M}/Ab~1.txt`), text("2"), "Ab~1.txt");
+      await api.unlink(`${M}/Ab~1.txt`);
+      same(await api.readFile(`${M}/a b.txt`), text("3"), "a b.txt");
+      await api.rename(`${M}/a b.txt`, `${M}/A B.txt`);
+      if (!(await names()).includes("A B.txt")) fail("only its case changed");
+      await api.umount(M);
+      fsck(b, "names");
+    },
+    async "a mkdir without room"() {
+      const b = use(fat16());
+      await mount();
+      await api.writeFile(`${M}/A`, filled(2048, 1));
+      for (let n = 0; ; n++)
+        if (await failure(api.writeFile(`${M}/F${n}`, filled(0, 0)))) break;
+      is(await failure(api.mkdir(`${M}/D`)), "ENOSPC", "mkdir");
+      await api.appendFile(`${M}/A`, filled(2048, 1));
+      await api.umount(M);
+      fsck(b, "a mkdir without room");
+      await mount();
+      same(await api.readFile(`${M}/A`), filled(4096, 1), "A");
+      await api.umount(M);
+    },
+    async "the power goes"() {
+      // [what's there, what's done, what one of these has to have in it then (or no such file)]
+      const doc = filled(5000, 2);
+      const was = filled(3000, 1);
+      const many = async () => {
+        for (let i = 0; i < 20; i++)
+          await api.writeFile(`${M}/F${i}`, filled(10, i));
+        await api.mkdir(`${M}/SUB`);
+      };
+      const moves = [
+        ["new.tmp", "My document.txt", false],
+        ["new.tmp", "My document.txt", true],
+        ["new.tmp", "SUB/My document.txt", false],
+        ["new.tmp", "SUB/My document.txt", true],
+      ].map(([from, to, over]) => ({
+        what: `${from} to ${to}${over ? ", which is there" : ""}`,
+        before: async () => {
+          await api.writeFile(`${M}/${from}`, doc);
+          await many();
+          if (over) await api.writeFile(`${M}/${to}`, was);
+        },
+        then: () => api.rename(`${M}/${from}`, `${M}/${to}`),
+        check: async () => {
+          for (const p of [from, to]) {
+            const d = await api.readFile(`${M}/${p}`).catch(() => []);
+            if (d.length === (d[0] === 1 ? 3000 : 5000)) return;
+          }
+          fail("neither is there");
+        },
+      }));
+      const more = [
+        {
+          what: "clusters used again",
+          before: () => api.writeFile(`${M}/OLD`, filled(9 << 20, 1)),
+          then: async () => {
+            await api.unlink(`${M}/OLD`);
+            await api.writeFile(`${M}/NEW`, filled(9 << 20, 2));
+          },
+          check: async () => {
+            if (!(await names()).includes("OLD")) return;
+            const d = await api.readFile(`${M}/OLD`);
+            if (!d.every((x) => x === 1)) fail("OLD has what NEW has");
+          },
+        },
+        {
+          what: "a directory made, another grown",
+          before: async () => {
+            await api.mkdir(`${M}/P`);
+            for (let i = 0; i < 62; i++)
+              await api.writeFile(`${M}/P/F${i}`, filled(0, 0));
+          },
+          then: async () => {
+            await api.mkdir(`${M}/Q`);
+            await api.writeFile(`${M}/P/LAST`, filled(0, 0));
+          },
+          check: async () => {
+            const l = await names("/P");
+            if (l.length < 62) fail(`${l.length} of 62 names`);
+            if ((await names()).includes("Q")) is(await names("/Q"), [], "Q");
+          },
+        },
+      ];
+      for (const { what, before, then, check } of [...moves, ...more]) {
+        const b = fat16();
+        // (What was in free clusters is no directory's.)
+        b.fill(0x41, places(b).at(3));
+        const log = [];
+        use(b, {
+          write: (block, data) => log.push([block, data.slice()]),
+          flush: () => log.push("flush"),
+        });
+        await mount();
+        await before();
+        await call("sync");
+        const had = b.slice();
+        log.length = 0;
+        await then();
+        await call("sync");
+        const wrote = log.slice();
+        await api.umount(M);
+        // (Of what's big, a few are enough.)
+        const big = wrote.some((w) => w[1].length > 1 << 18);
+        const at = big
+          ? wrote.map((_, i) => {
+              const c = had.slice();
+              for (const w of wrote.slice(0, i + 1))
+                if (w !== "flush") c.set(w[1], w[0] * 512);
+              return c;
+            })
+          : cuts(had, wrote);
+        let n = 0;
+        for (const c of at) {
+          n++;
+          use(c);
+          await mount({ ro: "" });
+          try {
+            await check();
+          } catch (e) {
+            fail(`${what}, at point ${n}: ${e.message}`);
+          }
+          await api.umount(M);
+        }
+      }
+    },
+    async "damaged chains"() {
+      const b = use(fat16());
+      await mount();
+      await api.writeFile(`${M}/SHORT`, filled(20000, 1));
+      await api.writeFile(`${M}/LOOP`, filled(5000, 2));
+      await api.mkdir(`${M}/DIR`);
+      await api.mkdir(`${M}/NONE`);
+      await api.umount(M);
+      const p = places(b);
+      const first = (n) => u16(b, p.entry(n.padEnd(11)) + 26);
+      p.link(first("SHORT") + 2, 0xffff);
+      p.link(first("LOOP") + 1, first("LOOP"));
+      b.set([0xf0, 0xff], p.entry("DIR        ") + 26);
+      b.set([0, 0], p.entry("NONE       ") + 26);
+      await mount();
+      is(await names(), ["DIR", "LOOP", "NONE", "SHORT"], "the root");
+      const { data } = await at("load", `${M}/SHORT`, 0, 20000);
+      same(data, filled(4096, 1), "what there is of SHORT");
+      for (const at of [8192, 20000])
+        is(
+          await failure(api.pwrite(`${M}/SHORT`, at, filled(9000, 3))),
+          "EIO",
+          "written where it has no clusters",
+        );
+      for (const d of ["DIR", "NONE"]) {
+        is(await failure(api.writeFile(`${M}/${d}/x`, data)), "EIO", d);
+        await api.rmdir(`${M}/${d}`);
+      }
+      await api.truncate(`${M}/SHORT`, 100);
+      await api.appendFile(`${M}/SHORT`, filled(9900, 1));
+      same(await api.readFile(`${M}/SHORT`), filled(10000, 1), "SHORT, mended");
+      await api.unlink(`${M}/LOOP`);
+      await api.umount(M);
+      // (What SHORT lost is lost.)
+      await mount();
+      is(await names(), ["SHORT"], "the root");
+      await api.umount(M);
+    },
+    async "a directory that says what can't be"() {
+      const b = use(fat16());
+      await mount();
+      for (const n of ["AAA.TXT", "BBB.TXT", "Cccc cccc", "keep"])
+        await api.writeFile(`${M}/${n}`, text(n));
+      await api.mkdir(`${M}/RO`);
+      await api.umount(M);
+      const p = places(b);
+      b.set(text("A/A"), p.entry("AAA     TXT"));
+      // Bytes 20 and 21 aren't the cluster's.
+      const e = p.entry("BBB     TXT");
+      b.set([0x34, 0x12], e + 20);
+      // It has no dates, nor the archive attribute.
+      b.fill(0, e + 14, e + 20);
+      b.fill(0, e + 22, e + 26);
+      b[e + 11] = 0;
+      b[p.entry("RO         ") + 11] |= 1;
+      // A long name that has half a character in it.
+      const long = p.entry("CCCCCC~1   ") - 32;
+      b.set([0x3d, 0xd8], long + 1);
+      await mount({ uid: "1000", gid: "1000" });
+      const l = await names();
+      if (l.some((n) => n.includes("/"))) fail("a name with a slash");
+      for (const n of l.filter((n) => n !== "RO"))
+        await api.readFile(`${M}/${n}`);
+      await api.unlink(`${M}/${l.find((n) => n.endsWith("ccc cccc"))}`);
+      is((await api.stat(`${M}/BBB.TXT`)).mtime, Date.UTC(1980, 0), "no date");
+      const user = { uid: 1000, gid: 1000, groups: [] };
+      await call(
+        "save",
+        0,
+        0,
+        `${M}/RO/x`,
+        user,
+        0,
+        text("x"),
+        OPEN_CREATE,
+        0o644,
+      );
+      await api.pwrite(`${M}/BBB.TXT`, 0, text("b"));
+      await at("utimes", `${M}/keep`, true, 1700000001500, 1700000001500);
+      const { mtime } = await api.stat(`${M}/keep`);
+      await api.umount(M);
+      is(
+        [b[e + 11], b[e + 20], b[p.entry("RO         ") + 11]],
+        [32, 0x34, 17],
+        "BBB.TXT and RO",
+      );
+      await mount({ umask: "0222" });
+      is((await api.stat(`${M}/keep`)).mtime, mtime, "a time");
+      await api.pwrite(`${M}/keep`, 0, text("K"));
+      await api.umount(M);
+      is(b[p.entry("KEEP       ") + 11], 32, "an attribute nobody asked for");
+    },
+    async "a disk that fails"() {
+      let bad = -1;
+      const read = (at, n) => {
+        if (bad >= at && bad < at + n) throw new Error("a bad sector");
+      };
+      for (const [make, sector] of [
+        [fat32, 1],
+        [fat16, 6],
+      ]) {
+        bad = -1;
+        const b = use(make(), { read });
+        await mount();
+        await api.writeFile(`${M}/a`, text("a"));
+        await api.umount(M);
+        bad = sector;
+        await mount();
+        same(await api.readFile(`${M}/a`), text("a"), "a");
+        await api.umount(M);
+        fsck(b, "a disk that fails");
+      }
+      // Zeros that can't be written keep nothing else from being so.
+      const b = use(fat16(), {
+        write: (at, data) => read(at, data.length / 512),
+      });
+      bad = -1;
+      await mount();
+      await api.writeFile(`${M}/GROWN`, filled(2048, 1));
+      await call("sync");
+      const p = places(b);
+      bad = p.at(u16(b, p.entry("GROWN      ") + 26) + 2) / 512;
+      await api.truncate(`${M}/GROWN`, 20000);
+      await api.writeFile(`${M}/OTHER`, filled(9000, 7));
+      is(await failure(call("sync")), "EIO", "sync");
+      is(await failure(api.umount(M)), "EIO", "umount");
+      await mount({ ro: "" });
+      same(await api.readFile(`${M}/OTHER`), filled(9000, 7), "OTHER");
+      await api.umount(M);
+    },
+    async "only looked at"() {
+      const b = fat32();
+      b.fill(255, 512 + 488, 512 + 492);
+      let writes = 0;
+      use(b, { write: () => writes++ });
+      for (const o of [{}, { ro: "" }]) {
+        await mount(o);
+        await names();
+        await call("sync");
+        await api.umount(M);
+      }
+      is(writes, 0, "writes");
+      await mount();
+      await api.writeFile(`${M}/a`, text("a"));
+      await call("sync");
+      use(b.slice());
+      await api.umount(M);
+      await mount();
+      const { fs: f } = server.mounts.mounts.at(-1);
+      is(f.unclean, true, "one that wasn't unmounted");
+      await api.umount(M);
+    },
+    async "a big directory"() {
+      const b = use(make(65536, "-F", "32", "-s", "8"));
+      await mount();
+      await api.mkdir(`${M}/BIG`);
+      await api.umount(M);
+      // 2 MiB of slots, all of which were deleted.
+      const fat = u16(b, 14) * 512;
+      const size = (b[36] | (b[37] << 8) | (b[38] << 16)) * 512;
+      const at_ = (c) => fat + 2 * size + (c - 2) * 4096;
+      for (let i = 0, c = 3; i < 512; i++) {
+        const next = i === 511 ? 0x0fffffff : 1000 + i;
+        for (const f of [fat, fat + size])
+          for (let k = 0; k < 4; k++)
+            b[f + 4 * c + k] = (next >>> (8 * k)) & 255;
+        b.fill(0xe5, at_(c) + (i === 0 ? 64 : 0), at_(c) + 4096);
+        c = next;
+      }
+      let reads = 0;
+      use(b, { read: () => reads++ });
+      await mount();
+      for (let i = 0; i < 3; i++) await api.mkdir(`${M}/N${i}`);
+      is(await names("/BIG"), [], "BIG");
+      if (reads > 100) fail(`${reads} reads`);
+      await api.umount(M);
+    },
+  };
+  let failures = 0;
+  for (const [what, f] of Object.entries(cases))
+    try {
+      await f();
+    } catch (e) {
+      failures++;
+      console.log(`FAT, ${what}: FAILED: ${e.stack ?? e}`);
+      device = diskOf(new Uint8Array(0));
+      await api.umount(M).catch(() => {});
+    }
+  if (failures > 0) return false;
+  console.log(
+    `FAT that's damaged or strange, and when the power goes: ${Object.keys(cases).length} cases`,
+  );
+  return true;
 }
 
 // ---------------------------------------------------------------- runs
@@ -1437,6 +1886,25 @@ const CASES = {
       if (whole) is(checked(d.image, "ext2"), "", "fsck");
     }
   },
+  async "a full disk that can't say it's in use has no room, and says so"(
+    kind,
+  ) {
+    const d = slowDisk(await made(kind, 40));
+    let s = await on(d, kind);
+    await s.write("/m/f", fill(20 * MIB, 1));
+    await s.umount("/m");
+    s = await on(d, kind);
+    // (The boot sector, or the block with the superblock.)
+    d.fail = (op, b) => op === "write" && b < 8;
+    await s.unlink("/m/f");
+    const why = await outcome(s.write("/m/g", fill(38 * MIB, 2)));
+    if (why !== "EIO" && why !== "ENOSPC") fail(why);
+    d.fail = null;
+    await s.sync().catch(() => {});
+    await s.write("/m/g", fill(MIB, 3));
+    await s.umount("/m").catch(() => {});
+    is(checked(d.image, kind), "", "fsck");
+  },
   async "a bad sector fails its own page only"(kind) {
     const d = slowDisk(await made(kind, 40));
     const s = await on(d, kind);
@@ -1803,6 +2271,8 @@ if ("the disk a browser keeps".includes(WHICH))
     failed = true;
     console.log(`the disk a browser keeps: FAILED: ${e.stack ?? e}`);
   }
+if ("FAT that's damaged".includes(WHICH))
+  if (!(await fatCases())) failed = true;
 for (const [i, img] of images.entries()) {
   if (!img.what.includes(WHICH)) continue;
   unix = img.mke2fs !== undefined || img.ext2 === true;

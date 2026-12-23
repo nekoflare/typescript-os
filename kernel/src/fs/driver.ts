@@ -40,8 +40,12 @@ export interface Driver {
     options: Options,
     frames: Frames,
   ): FileSystem;
-  /** Whether what begins like that (IDENTIFY_BYTES, at the most), on a device of so many bytes, is its kind: what it calls itself then. */
-  identify?(head: Uint8Array, bytes: number): Identity | null;
+  /** Whether what begins like that (IDENTIFY_BYTES, at the most), on a device of so many bytes, is its kind: what it calls itself then. `read` gives what else of it that takes. */
+  identify?(
+    head: Uint8Array,
+    bytes: number,
+    read: (at: number, length: number) => Promise<Uint8Array>,
+  ): Identity | null | Promise<Identity | null>;
 }
 /**
  * What a filesystem calls itself: its label, and its ID, of its kind: UUID, a
@@ -62,13 +66,19 @@ export function registerDriver(d: Driver): void {
 
 /** What's on a device (null: nothing that's known). */
 export async function identify(device: BlockDevice): Promise<Contents | null> {
-  const bytes = device.blocks * device.blockSize;
+  const bs = device.blockSize;
+  const bytes = device.blocks * bs;
+  const read = async (at: number, length: number): Promise<Uint8Array> => {
+    const first = Math.floor(at / bs);
+    const b = await device.read(first, Math.ceil((at + length) / bs) - first);
+    return b.slice(at - first * bs, at - first * bs + length);
+  };
   const head = await device.read(
     0,
-    Math.ceil(Math.min(IDENTIFY_BYTES, bytes) / device.blockSize),
+    Math.ceil(Math.min(IDENTIFY_BYTES, bytes) / bs),
   );
   for (const d of drivers.values()) {
-    const found = d.identify?.(head, bytes) ?? null;
+    const found = (await d.identify?.(head, bytes, read)) ?? null;
     if (found !== null)
       return { type: d.name, ownerless: d.ownerless === true, ...found };
   }
