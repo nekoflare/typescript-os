@@ -31,7 +31,9 @@ export interface NativeClient {
   readonly facts: NativeFacts;
   /** Why it's of no use any more; everything not done yet fails with that. */
   readonly lost: string | null;
-  /** The GPU reaches nothing any more by then: pages that were adopted are the client's alone. Not after close(). */
+  /** Whether the GPU reaches nothing of the client's any more, as its driver said: pages that were adopted are the client's alone then. A driver whose agent just ended says nothing. */
+  readonly off: boolean;
+  /** Not after close(). */
   onLost: (why: string) => void;
 
   /** An address space: its number. With `scratch`, what isn't bound reads as 0. */
@@ -98,13 +100,14 @@ function listen(): void {
   handle("native.banned", (from, n: number, queue: number, why: string) =>
     to(from, n)?.onBanned(queue, why),
   );
-  handle("native.lost", (from, n: number, why: string) =>
-    to(from, n)?.lose(why),
+  handle("native.lost", (from, n: number, why: string, off: boolean) =>
+    to(from, n)?.lose(why, off),
   );
 }
 
 class Connection implements NativeClient {
   lost: string | null = null;
+  off = false;
   onLost: (why: string) => void = () => {};
   onBanned: (queue: number, why: string) => void = () => {};
   private batch: NativeOp[] = [];
@@ -129,7 +132,7 @@ class Connection implements NativeClient {
     const batch = this.batch;
     this.batch = [];
     if (!tell(this.agent, "native.do", this.client, batch))
-      this.lose("its driver is gone");
+      this.lose("its driver is gone", false);
   }
   /** One that's told what became of it: later, if it's lost already. */
   private token(done: Done): Token {
@@ -149,8 +152,9 @@ class Connection implements NativeClient {
       done?.(error);
     }
   }
-  lose(why: string): void {
+  lose(why: string, off: boolean): void {
     const closed = this.lost !== null;
+    this.off = off;
     this.lost ??= why;
     connections.delete(`${this.agent}:${this.client}`);
     const all = [...this.waiting.values()];
@@ -163,7 +167,8 @@ class Connection implements NativeClient {
     this.flush();
     this.lost = "closed";
     // Whoever waits is told once the GPU is done with all it had.
-    if (!tell(this.agent, "native.close", this.client)) this.lose("closed");
+    if (!tell(this.agent, "native.close", this.client))
+      this.lose("closed", false);
   }
 
   space(scratch: boolean): number {

@@ -150,6 +150,8 @@ class Client {
   readonly memory = new Map<number, Piece>();
   /** It's said no more, but the device isn't done with what it had: its number is taken until then. */
   ended = false;
+  /** Whoever is to hear when the device is done with it. */
+  readonly over: (() => void)[] = [];
   constructor(
     readonly agent: number,
     readonly gpu: Gpu,
@@ -223,6 +225,14 @@ function serve(): void {
   handle("gpu.close", (from, n: number) => {
     if (clients.get(n)?.agent === from) end(n);
   });
+  // (Agent 0's ended.ts.)
+  handle("gpu.ended", async (from, agent: number) => {
+    if (from !== 0) throw new Error("that's agent 0's to say");
+    const its = [...clients].filter(([, c]) => c.agent === agent);
+    const over = its.map(([, c]) => new Promise<void>((r) => c.over.push(r)));
+    for (const [n] of its) end(n);
+    await Promise.all(over);
+  });
   handle("gpu.memory", (from, n: number, bytes: number) => {
     const c = clientOf(from, n);
     const p = (memory ??= new Memory()).take(bytes);
@@ -274,6 +284,7 @@ function finish(n: number, c: Client, why: string | null): void {
     for (const p of c.memory.values()) memory!.give(p);
     clients.delete(n);
     if (why !== null) tell(c.agent, "gpu.lost", n, why);
+    for (const f of c.over) f();
   });
 }
 
@@ -386,6 +397,8 @@ function carryOut(n: number, c: Client, op: Op): string | null {
 // ----------------------------------------------------------------- agent 0
 
 const there: GpuInfo[] = [];
+/** Those, and all there were: what was drawn with one may not have ended. */
+export const announced: GpuInfo[] = [];
 const listeners: (() => void)[] = [];
 /** Agent 0: calls `f` whenever there's another GPU. */
 export function onGpu(f: () => void): void {
@@ -401,7 +414,9 @@ handle(
     screen: boolean,
     kind: GpuKind,
   ) => {
-    there.push({ kind, agent, gpu, path, pci, screen });
+    const g = { kind, agent, gpu, path, pci, screen };
+    there.push(g);
+    announced.push(g);
     for (const f of listeners) f();
   },
 );

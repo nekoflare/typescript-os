@@ -140,6 +140,9 @@ class Client {
   /** What was done since the last word of it. */
   private finished: [Token, string | null][] = [];
   ended = false;
+  private settle!: (why: string | null) => void;
+  /** Resolves when it has ended: with null if the GPU reaches nothing of its any more, or why nobody knows. */
+  readonly over = new Promise<string | null>((r) => (this.settle = r));
 
   constructor(
     readonly n: number,
@@ -428,17 +431,20 @@ class Client {
   async end(why: string): Promise<void> {
     if (this.ended) return;
     this.ended = true;
+    let unknown: string | null = null;
     try {
       await Promise.all([...this.spaces.values()].map((s) => this.endSpace(s)));
       await Promise.all([...this.buffers.values()].map((b) => this.free(b)));
       await Promise.all(this.ending);
     } catch (e) {
-      // The GPU is lost: gone() tells it.
-      if (this.gpu.gone === null) why = message(e);
+      unknown = message(e);
     }
+    // (If the GPU was lost, gone() told it.)
     if (clients.get(this.n) !== this) return;
-    clients.delete(this.n);
-    tell(this.agent, "native.lost", this.n, why);
+    // Something of it didn't end: it stays, with its memory, until the GPU's gone.
+    if (unknown === null) clients.delete(this.n);
+    tell(this.agent, "native.lost", this.n, unknown ?? why, unknown === null);
+    this.settle(unknown);
   }
   /** The GPU is lost, and reaches nothing of the machine's memory any more. */
   gone(why: string): void {
@@ -446,7 +452,8 @@ class Client {
     clients.delete(this.n);
     for (const b of this.buffers.values())
       for (const p of b.ended ? [] : b.memory) memory!.give(p);
-    tell(this.agent, "native.lost", this.n, why);
+    tell(this.agent, "native.lost", this.n, why, true);
+    this.settle(null);
   }
 }
 
@@ -492,6 +499,16 @@ function serve(): void {
     const c = clients.get(n);
     if (c?.agent === from) void c.end("closed");
   });
+  // (Agent 0's ../ended.ts.)
+  handle("native.ended", async (from, agent: number) => {
+    if (from !== 0) throw new Error("that's agent 0's to say");
+    const its = [...clients.values()].filter((c) => c.agent === agent);
+    for (const c of its) void c.end("its agent ended");
+    for (const c of its) {
+      const why = await c.over;
+      if (why !== null) throw new Error(why);
+    }
+  });
   handle(
     "native.make",
     (from, n: number, buffer: number, size: number, where: "vram" | "system") =>
@@ -502,7 +519,7 @@ function serve(): void {
     const c = clients.get(n);
     // (One that didn't hear that it's lost, or it would wait for ever.)
     if (c === undefined || c.agent !== from)
-      return void tell(from, "native.lost", n, "it was let go of");
+      return void tell(from, "native.lost", n, "it was let go of", true);
     if (c.ended) return;
     for (const op of batch)
       try {

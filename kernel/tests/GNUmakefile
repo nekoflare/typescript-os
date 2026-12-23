@@ -20,7 +20,7 @@
 #   make test-ps2   ps2test
 #   make test-aero  aerotest
 #   make test-gpu   gputest
-#   make test-drm   spacetest and drmtest
+#   make test-drm   spacetest, drmtest and endtest
 #   make test-arc   arctest: minutes, so it's no part of make test
 #   make test-font  text (src/font) on the host: metrics, shaping and glyphs
 #                   against recorded ones (fonttest.mjs)
@@ -74,7 +74,8 @@
 #   make drmtest    programs' DRM for Intel's GPUs (posix/drm/xe.ts) and its
 #                   sync objects on the host, called as Mesa does, against a
 #                   simulated GPU (SEED=n ROUNDS=n); and programs' address
-#                   spaces (posix/space.ts), against a model
+#                   spaces (posix/space.ts), against a model; and whose their
+#                   memory is when the POSIX kernel ends while a GPU draws
 #   make arctest    the driver of Intel's Arc B580 (drivers/arc) on the host,
 #                   against a simulated card made after Linux's driver, which
 #                   says what's done wrong (CASE="words of its name": those
@@ -256,6 +257,7 @@ test-drm:
 	$(call host_test,spacetest,1 1500)
 	mkdir -p "$(RESULTS)/arc"
 	$(call host_test,arc/drmtest,1 3000)
+	$(call host_test,arc/endtest)
 test-arc:
 	mkdir -p "$(RESULTS)/arc"
 	$(call host_test,arc/coretest)
@@ -312,6 +314,7 @@ gputest:
 drmtest:
 	cd .. && node tests/spacetest.mjs $(or $(SEED),1) $(or $(ROUNDS),3000)
 	cd .. && node tests/arc/drmtest.mjs $(or $(SEED),1) $(or $(ROUNDS),6000) $(if $(V),-v)
+	cd .. && node tests/arc/endtest.mjs $(if $(V),-v)
 arctest:
 ifndef CASE
 	cd .. && node tests/arc/coretest.mjs

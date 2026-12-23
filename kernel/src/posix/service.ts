@@ -5,6 +5,7 @@ import { cardNodes } from "@/devnodes";
 import { print } from "jsos:intrinsics";
 import { attach, detach, filesAgent } from "@/fs/client";
 import { startFilesystem } from "@/fs/service";
+import { gpusLetGo } from "@/gpu/ended";
 import { onGpu } from "@/gpu/gpu";
 import { Worker } from "@/globals";
 import { NetService } from "./netservice";
@@ -51,6 +52,17 @@ let onShutdown: ((restart: boolean) => void) | null = null;
 export function whenShutdown(f: (restart: boolean) => void): void {
   onShutdown = f;
 }
+/** How long GPUs' drivers have to say so (ms): with what programs have to end (kernel.ts), less than shutdown.ts waits. */
+const GPU_MS = 2500;
+/** What the agent, which has ended, had of files and memory is given back; but not before GPUs are done with that memory, which they may be writing still: it'd be files' next. */
+async function giveBack(agent: number): Promise<void> {
+  const why = await gpusLetGo(agent, GPU_MS);
+  if (why === null) detach(agent);
+  else
+    print(
+      `posix: what memory programs had stays taken: a GPU may write there still (${why})`,
+    );
+}
 let stopped: (() => void) | null = null;
 /** Every program ends, and what they had of files is given back. */
 export async function stopPrograms(): Promise<void> {
@@ -62,7 +74,7 @@ export async function stopPrograms(): Promise<void> {
   });
   worker = null;
   w.terminate();
-  detach(w.agent);
+  await giveBack(w.agent);
 }
 
 function post(m: ToPosix): void {
@@ -124,7 +136,7 @@ function start(): void {
   const failed = (why: string, missing: boolean): void => {
     print(`posix: ${why}`);
     w.terminate();
-    detach(w.agent);
+    void giveBack(w.agent);
     if (worker === w) worker = null;
     net?.stop();
     sound?.stop();

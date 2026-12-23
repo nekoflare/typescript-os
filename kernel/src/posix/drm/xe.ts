@@ -256,10 +256,6 @@ export class XeCard implements CardDriver {
   get lost(): boolean {
     return this.client.lost !== null;
   }
-  /** It's lost, and off the bus, as its driver said. A driver whose agent just ended (client.ts lose()) says nothing. */
-  get off(): boolean {
-    return this.lost && this.client.lost !== "its driver is gone";
-  }
   open(sync: SyncObjects | null): DriverOpen {
     return new XeOpen(this, sync!);
   }
@@ -336,7 +332,7 @@ class Lent {
     const { card, frames } = this;
     card.free(this.number, (error) => {
       // (The card may write there for ever, for all that's known.)
-      if (error !== null && !card.off)
+      if (error !== null && !card.client.off)
         return card.say(`memory the GPU had isn't given back: ${error}`);
       card.has.system -= frames.length * PAGE;
       for (const f of frames) card.pool.unref(f);
