@@ -12,7 +12,9 @@
 // the compiler's options.
 //
 // Every thread is run a second time with something else in the registers that
-// nobody wrote to: that has to change nothing.
+// nobody wrote to: that has to change nothing. And some a third time by a math
+// unit whose results are off in the last place now and then, as a GPU's may
+// be: what comes of that has to be right, too.
 import { counting, load } from "./load.mjs";
 
 const g = await load(
@@ -37,6 +39,8 @@ const {
 } = process.env;
 
 let unwritten = "";
+/** Threads that such a math unit made a difference to. */
+let others = 0;
 for (const s of g.shaders()) {
   if (names.length > 0 && !names.some((n) => s.name.includes(n))) continue;
   const name = `${s.name} (${s.samples})`;
@@ -52,6 +56,7 @@ for (const s of g.shaders()) {
     continue;
   }
   const told = { lanes: 0, alive: 0, hanging: 0, worst: 0, steps: 0 };
+  const shaken = { lanes: 0, hanging: 0 };
   const early = new Set();
   const seen = new Uint32Array(shader.code.length / 4);
   const turns = [];
@@ -87,6 +92,17 @@ for (const s of g.shaders()) {
             `${name}, ${of}: instruction ${f.at}, line ${f.line}: ${f.what}`,
           );
         for (const w of c.wrong) ok(false, `${name}, ${of}: ${w}`);
+        // (Of each draw the first thread.)
+        if (at === 0) {
+          const shaky = seed * 977 + frames;
+          const off = g.compared(s, world, some, (o) => run(o, { shaky }));
+          for (const w of off.wrong)
+            ok(false, `${name}, ${of}, by a math unit that's a bit off: ${w}`);
+          shaken.lanes += off.lanes;
+          shaken.hanging += off.hanging;
+          if (JSON.stringify(off.ran.results) !== JSON.stringify(c.ran.results))
+            others++;
+        }
         ok(
           JSON.stringify(again.results) === JSON.stringify(c.ran.results),
           `${name}, ${of}: it comes to what was left in the registers`,
@@ -108,7 +124,15 @@ for (const s of g.shaders()) {
     told.hanging <= Math.max(3, told.lanes / 50),
     `${name}: ${told.hanging} of ${told.lanes} lanes hang on rounding`,
   );
+  // (Of these more do: a texture that begins again is one of the things it's for.)
+  ok(
+    shaken.hanging <= Math.max(8, shaken.lanes / 5),
+    `${name}, by a math unit that's a bit off: ${shaken.hanging} of ${shaken.lanes} lanes hang on rounding`,
+  );
   if (SHOW) {
+    console.log(
+      `${name}, a bit off: ${shaken.hanging} of ${shaken.lanes} lanes hang on rounding`,
+    );
     console.log(
       `${name}: ${shader.code.length / 4} instructions, ${shader.statistics.registers} registers, ${shader.statistics.spilled} spilled; ${told.lanes} lanes, ${told.alive} alive, ${told.hanging} hang on rounding, ${told.worst.toExponential(1)} apart at most, ${told.steps} instructions done`,
     );
@@ -124,5 +148,7 @@ for (const s of g.shaders()) {
     }
   }
 }
+if (names.length === 0)
+  ok(others > 0, "a math unit that's a bit off gives the same everywhere");
 if (unwritten !== "") console.log(`(So far: ${unwritten})`);
 done();

@@ -19,6 +19,7 @@ const t = await load(`
   export { factsOf } from "./src/gfx/xe2/messages/payload";
   export { allocate } from "./src/gfx/xe2/registers";
   export { addWaits } from "./src/gfx/xe2/waits";
+  export { avoidFaults } from "./src/gfx/xe2/workarounds";
   export { encode, refuses, text } from "./src/gfx/xe2/encode";
   export { program, world, given } from "./tests/xe2/optimize/random";
   export { runThread } from "./tests/xe2/eu";
@@ -51,13 +52,14 @@ function asVertex(p) {
   return p;
 }
 /** What compile.ts does, for a program that no text was of. */
-function compiled(program) {
-  const code = t.select(program);
+function compiled(program, turns = null) {
+  const code = t.select(program, turns);
   for (const i of code.insts) {
     const why = t.refuses(i);
     if (why !== null) throw new Error(`line ${i.line}, ${i.op}: ${why}`);
   }
   const statistics = t.allocate(code, 128, true);
+  t.avoidFaults(code);
   t.addWaits(code, "needed");
   const words = t.encode(code.insts);
   const real = code.insts.filter((i) => i.op !== "do");
@@ -105,7 +107,8 @@ for (let seed = first; seed < first + many; seed++)
       let shader = null;
       let wrong = null;
       try {
-        shader = compiled(p);
+        // (Half of them count their turns.)
+        shader = compiled(p, seed % 2 === 0 ? 1e6 : null);
         instructions += shader.lines.length;
         const ran = t.runThread(shader, p.outputs, around, given);
         const [fault] = [...ran.faults, ...ran.hazards];

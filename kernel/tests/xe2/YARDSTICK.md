@@ -154,6 +154,14 @@ Vulkan driver under it isn't something to do on this machine.
 **Not before the user has said when.** The card draws their desktop, and a
 shader that hangs can end the session.
 
+Our compiler's shaders count their loops' turns and end after so many
+(`turns` in `src/gfx/xe2/compile.ts`, which `createDevice()` takes, too): for
+the first runs some thousands are enough, for small pictures. It mustn't be
+`null` there. Mesa's code for our shaders doesn't count: what has a loop that
+goes by a buffer (`trace()`) isn't to be run until the state is known to be
+right. Before a shader divides integers by a variable, `math.inv` has to be
+measured for whole divisors up to 2^24.
+
 `$B/executor/executor` is built and has never been run. It opens the first
 Intel GPU as an ordinary user, by xe's interface, even for `-d list`, and runs
 compute shaders in gentool's text from a Lua script:

@@ -40,6 +40,16 @@ export type Options = {
   waits: "needed" | "all";
   /** False: a program is taken as front/ made it, and all its values are each lane's. */
   optimize: boolean;
+  /**
+   * How many turns a thread may do, of all its loops together: then it leaves
+   * whatever loop it's in, and every other at once, and comes to its end with
+   * whatever it has. A shader that walks through a buffer only ends if what's
+   * in there is right, and one that doesn't end hangs the GPU. No picture that
+   * is right needs so many. For what may be wrong (the first runs on a card),
+   * some thousands do. Null: nobody counts, which saves three instructions a
+   * turn.
+   */
+  turns: number | null;
   /** How many registers there are to give: fewer, to try spilling. */
   registers: number;
   /** Looks at what each part has made, and throws a CompilerError if it can't be. */
@@ -53,6 +63,7 @@ export const OPTIONS: Options = {
   samples: 1,
   waits: "needed",
   optimize: true,
+  turns: 65536,
   registers: 128,
   check: false,
   text: false,
@@ -79,7 +90,7 @@ export function compileShader(
     uniformity(program);
     o.watch?.("optimize", program);
   }
-  const code = select(program);
+  const code = select(program, o.turns);
   o.watch?.("select", code);
   const used = allocate(code, o.registers, o.check);
   o.watch?.("registers", code);

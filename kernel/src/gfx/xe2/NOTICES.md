@@ -71,6 +71,8 @@ isn't the one above is named with its own. Paths are of `src/intel/`.
 - `compiler/brw/brw_workaround.cpp`
   (`brw_workaround_emit_dummy_mov_mulmac`): which instructions can't follow
   each other.
+- `compiler/brw/brw_to_binary.cpp` (`BRW_OPCODE_WHILE`),
+  `compiler/jay/jay_to_binary.c`: the `nop` before a `while`.
 
 ## optimize/divide.ts
 
@@ -87,6 +89,8 @@ isn't the one above is named with its own. Paths are of `src/intel/`.
 - `gallium/drivers/iris/iris_state.c` (not of `src/intel/`; Copyright © 2017
   Intel Corporation, the same license): what a batch begins with, what's
   written back and forgotten when, and what a pipeline's commands say.
+- `gallium/drivers/iris/iris_pipe_control.c` (the same): what's written back
+  is only there once a write after it is.
 - `vulkan/genX_shader.c`, `genX_gfx_state.c`, `genX_cmd_buffer.c`: system
   values, triangles' rasterization, times, and flushes.
 - `isl/isl_surface_state.c`, `isl_emit_depth_stencil.c`, `isl_gfx20.c`,
@@ -104,5 +108,5 @@ isn't the one above is named with its own. Paths are of `src/intel/`.
   `start.ts`, and what a target's message has in it.
 - `compiler/brw/brw_eu.h`, `brw_sampler.c`, `compiler/gen/gen_enums.h`,
   `gen_encoding.cpp`: `units.ts`, the bits of descriptors.
-- `compiler/brw/brw_workaround.cpp`: `index.ts`, the same fault as
-  `workarounds.ts`.
+- `compiler/brw/brw_workaround.cpp`, `brw_to_binary.cpp`: `index.ts`, the
+  same faults as `workarounds.ts`.

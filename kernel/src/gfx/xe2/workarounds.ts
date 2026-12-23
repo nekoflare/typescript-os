@@ -1,7 +1,8 @@
 // What Xe2 gets wrong by itself, and has to be kept from. Of the faults that
-// Mesa's compilers go round on this chip (their numbers are Intel's), one can
-// happen to our code; the others are of messages and types that we don't have
-// (ray tracing, mesh shaders, 16-bit floats in the math unit).
+// Mesa's compilers go round on this chip (their numbers are Intel's), two can
+// happen to our code: the multiplier's and that of a loop's end. The others
+// that were found there are of messages and types that we don't have (ray
+// tracing, mesh shaders, 16-bit floats in the math unit).
 import { instruction } from "./emit";
 import { imm, nothing } from "./machine";
 import type { Code, Inst, Operand } from "./machine";
@@ -9,6 +10,11 @@ import { pipeOf } from "./waits";
 
 const PRODUCTS = new Set(["mul", "mac"]);
 const HALVES = new Set(["mach", "macl"]);
+
+/** What jumps, or is jumped to. ("do" is nothing in memory, but a loop with nothing in it has its end after its end.) */
+const CONTROL = new Set(
+  "do if else endif while break cont halt goto join jmpi".split(" "),
+);
 
 /** Its values are next to each other. (A lone value for all lanes isn't that, nor is every second word.) */
 const isFlat = (o: Operand): boolean =>
@@ -20,6 +26,10 @@ const isFlatAs = (o: Operand, dst: Operand | null): boolean =>
   isFlat(o) && o.byte === (dst?.byte ?? 0);
 
 /**
+ * 22020521218, 16026360541: a `while` right after another instruction of
+ * control flow may be predicted wrong, which gives wrong pictures or hangs the
+ * GPU. A nop goes between them, as both of Mesa's compilers have it.
+ *
  * Wa_18035690555: the multiplier keeps its second factor from one instruction
  * to the next, and takes it for the same if it's of the same register, though
  * it's read otherwise. So between
@@ -35,7 +45,12 @@ const isFlatAs = (o: Operand, dst: Operand | null): boolean =>
 export function avoidFaults(code: Code): void {
   const out: Inst[] = [];
   let last: Inst | null = null;
+  /** The one before, a "do", too. */
+  let before: Inst | null = null;
   for (const i of code.insts) {
+    if (i.op === "while" && before !== null && CONTROL.has(before.op))
+      out.push(instruction("nop", null, [], { line: i.line }));
+    before = i;
     if (last !== null && isMistaken(last, i))
       out.push(
         instruction("mov", nothing(), [imm("ud", 0)], {

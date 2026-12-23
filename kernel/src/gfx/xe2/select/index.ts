@@ -2,7 +2,7 @@
 import { surfacesOf, samplersOf } from "../compiled";
 import { Emitter, instruction, ONE } from "../emit";
 import type { More } from "../emit";
-import { CompilerError } from "../ir";
+import { CompilerError, each } from "../ir";
 import type {
   Binding,
   Block,
@@ -158,8 +158,10 @@ const LOGIC: Partial<Record<OpName, Op>> = {
  *   before the outermost loop.
  * - Everything that isn't arithmetic or control flow is messages/'s
  *   functions' to make, called in the order of the program's nodes.
+ * - `turns`: how many turns of loops a thread may do in all (compile.ts). One
+ *   number for the whole thread, not one for each lane, is counted down.
  */
-export function select(program: Program): Code {
+export function select(program: Program, turns: number | null = null): Code {
   // (There's none left if it's optimized.)
   divide(program);
   const e = new Emitter();
@@ -513,6 +515,27 @@ export function select(program: Program): Code {
     if (!isLeave(n)) forget();
   }
 
+  /** The turns that are left, if there are loops and somebody counts. */
+  let left: Operand | null = null;
+  function countTurns(most: number): void {
+    let line = -1;
+    each(program.body, (n) => {
+      if (n.k === "loop" && line < 0) line = n.line;
+    });
+    if (line < 0) return;
+    e.line = line;
+    left = packed(e.packed("turns"), "d");
+    e.emit("mov", to(left), [imm("d", most)], ONE);
+  }
+  /** At the beginning of a turn: all lanes leave if there were too many. */
+  function turn(): void {
+    if (left === null) return;
+    e.emit("add", to(left), [left, imm("d", -1 >>> 0)], ONE);
+    const over: More = { ...ALL, condition: "l", flag: FREE };
+    e.emit("cmp", nothing("d"), [left, imm("d", 0)], over);
+    flow("break", { flag: FREE, inverse: false, how: "normal" });
+  }
+
   /** If its body ends with a break for some, only the others go on: that's one instruction. */
   function loop(body: Block): void {
     const outermost = before === null;
@@ -520,6 +543,7 @@ export function select(program: Program): Code {
     if (outermost)
       before = { insts: [], constants: constants[constants.length - 1] };
     flow("do");
+    turn();
     const last = body[body.length - 1];
     let predicate: Predicate | null = null;
     if (last?.k === "if" && last.then.length + last.else.length === 1) {
@@ -641,6 +665,7 @@ export function select(program: Program): Code {
     e.emit("mov", dst, [as(from, "ud")], how(x));
   };
 
+  if (turns !== null) countTurns(turns);
   program.body.forEach(node);
   return {
     program,

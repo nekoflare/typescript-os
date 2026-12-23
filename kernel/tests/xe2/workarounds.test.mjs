@@ -73,4 +73,36 @@ tried(
   [i("mach", grf(8, "d"), [grf(2, "d"), scalar(grf(4, "d"))]), high],
   1,
 );
+
+/** Where there's a nop then: before which instructions. */
+function nops(what, ops, wanted) {
+  const code = {
+    insts: ops
+      .split(" ")
+      .map((op) =>
+        op === "mov"
+          ? i("mov", f(8), [f(7)])
+          : g.instruction(op, null, [], { line: 7 }),
+      ),
+  };
+  g.avoidFaults(code);
+  const got = code.insts.map((x) => x.op).join(" ");
+  ok(got === wanted, `${what}: ${got}`);
+}
+nops("endif", "do if mov endif while", "do if mov endif nop while");
+nops("break", "do mov break while", "do mov break nop while");
+nops("cont", "do mov cont while", "do mov cont nop while");
+nops("else", "do if mov else endif while", "do if mov else endif nop while");
+nops("an inner loop", "do do mov while while", "do do mov while nop while");
+nops("nothing in it", "mov do while", "mov do nop while");
+nops(
+  "something between",
+  "do if mov endif mov while",
+  "do if mov endif mov while",
+);
+nops(
+  "not a loop's end",
+  "do mov while if mov endif",
+  "do mov while if mov endif",
+);
 done();

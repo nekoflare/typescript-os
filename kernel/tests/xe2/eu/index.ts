@@ -59,6 +59,7 @@ export type Ran = {
    * - lanes that are left behind by a jump;
    * - a second factor that the multiplier takes for the last one's
    *   (Wa_18035690555);
+   * - a loop's end right after control flow (22020521218);
    * - an instruction the hardware doesn't have, or this doesn't know.
    */
   faults: Fault[];
@@ -86,6 +87,8 @@ export type RunOptions = {
   trusted?: boolean;
   /** One for each instruction: how many lanes it ran for is added. */
   seen?: Uint32Array;
+  /** A seed: the math unit's results are the other float next to what they'd be now and then, where that's rounded. */
+  shaky?: number;
   /** What each byte of the registers is before anything's written to it: what the thread before left. */
   left?: (byte: number) => number;
 };
@@ -206,6 +209,7 @@ class Thread {
     brw: boolean,
     private readonly trusted: boolean,
     private readonly seen: Uint32Array | null,
+    private shaky: number,
   ) {
     this.board = new Board(brw);
     const known = read.get(shader.code) ?? this.read(shader.code);
@@ -456,6 +460,17 @@ class Thread {
     }
   }
 
+  /** A number as the math unit has it. */
+  private rounded(x: number): number {
+    const near = Math.fround(x);
+    if (this.shaky === 0 || near === x || !Number.isFinite(near) || near === 0)
+      return x;
+    this.shaky = (Math.imul(this.shaky, 1664525) + 1013904223) | 0;
+    if (this.shaky >= 0) return x;
+    // (Bits go up with how big it is.)
+    return toFloat(toBits(near) + (Math.abs(x) > Math.abs(near) ? 1 : -1));
+  }
+
   /** Does one, and says where it goes on; null at the end. */
   private step(s: Step, byte: number, next: number): number | null {
     const { i } = s;
@@ -485,6 +500,12 @@ class Thread {
       i.exec === 32 ? lanes >>> 0 : (lanes & ((1 << i.exec) - 1)) >>> 0;
     if (i.predicate !== null && i.op !== "sel" && i.op !== "csel")
       mask = (mask & this.predicate(i)) >>> 0;
+    if (
+      i.op === "while" &&
+      this.now > 0 &&
+      this.branches(this.code[this.now - 1].i.op)
+    )
+      this.fault("a loop's end right after control flow");
     if (this.branches(i.op)) return this.flow(s, byte, next, running, mask);
     for (let l = 0; l < 16; l++) if (running & (1 << l)) this.pc[l] = next;
     if (i.op === "nop") return next;
@@ -979,23 +1000,24 @@ class Thread {
   ): [number, number] {
     if (src.some((r) => r.type !== "f")) this.fault("math is of floats");
     const a = real(0);
+    const give = (v: number): [number, number] => put(this.rounded(v));
     switch (i.math) {
       case "inv":
-        return put(1 / a);
+        return give(1 / a);
       case "log":
-        return put(Math.log2(Math.abs(a)));
+        return give(Math.log2(Math.abs(a)));
       case "exp":
-        return put(2 ** a);
+        return give(2 ** a);
       case "sqrt":
-        return put(Math.sqrt(a));
+        return give(Math.sqrt(a));
       case "rsq":
-        return put(1 / Math.sqrt(a));
+        return give(1 / Math.sqrt(a));
       case "sin":
-        return put(Math.sin(a));
+        return give(Math.sin(a));
       case "cos":
-        return put(Math.cos(a));
+        return give(Math.cos(a));
       case "pow":
-        return put(Math.abs(a) ** real(1));
+        return give(Math.abs(a) ** real(1));
     }
     // (Integers it doesn't divide any more.)
     throw new Stop(`math.${i.math} isn't known here`);
@@ -1079,13 +1101,14 @@ export function runThread(
     exact = false,
     brw = false,
     trusted = false,
+    shaky = 0,
     seen,
     left,
   }: RunOptions = {},
 ): Ran {
   if (given.length > 16) throw new Error("a thread has 16 lanes");
   const units = new Units(shader, world, samples > 1, exact);
-  const t = new Thread(shader, units, brw, trusted, seen ?? null);
+  const t = new Thread(shader, units, brw, trusted, seen ?? null, shaky);
   t.start(given, left);
   t.run(most);
   const vertex = shader.stage === "vertex";
