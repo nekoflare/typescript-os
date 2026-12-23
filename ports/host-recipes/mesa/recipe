@@ -33,6 +33,8 @@ configure() {
         -Dinstall-mesa-clc=true \
         -Dmesa-clc-bundle-headers=enabled \
         -Dvideo-codecs= \
+        -Dexpat=disabled \
+        -Dxmlconfig=disabled \
         -Dzstd=disabled \
         -Dvalgrind=disabled \
         -Dlibunwind=disabled \
