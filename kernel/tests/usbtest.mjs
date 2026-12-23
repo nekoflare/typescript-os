@@ -1061,6 +1061,11 @@ class StickModel extends Model {
     // A failed command's data that won't come (or go): its pipe stalls (BOT 6.7.2, 6.7.3).
     if (status === 1 && length > 0 && this.data === null && this.out === null)
       this.halted.add(b[12] & 0x80 ? 0x81 : 0x02);
+    // (Or its status comes at once, in place of its data.)
+    if (fault === "csw-for-data") {
+      check(3, 0x11);
+      this.data = null;
+    }
     this.csw = { tag, length, done: 0, status, fault };
     if (fault === "stall-data" && (this.data || this.out))
       this.halted.add(this.data ? 0x81 : 0x02);
@@ -1161,10 +1166,13 @@ class UasModel extends Model {
     /** Task management functions, as they came: { fn, target, lun }. */
     this.tasks = [];
     this.commands = [];
+    this.luns = new Set();
+    this.full = 0;
     this.resets = 0;
     this.queues();
   }
   queues() {
+    this.running = new Set();
     // By stream (0: none): status IUs, data to send, writes waited for.
     this.status = new Map();
     this.dataIn = new Map();
@@ -1206,10 +1214,18 @@ class UasModel extends Model {
     }
     const c = b.subarray(16);
     this.commands.push(c[0]);
+    this.luns.add((b[8] << 8) | b[9]);
     const lba = (c[2] << 24) | (c[3] << 16) | (c[4] << 8) | c[5];
     const count = (c[7] << 8) | c[8];
     const fault = this.faults.shift() ?? null;
     if (fault === "hang") return;
+    // More commands than it has room for (`room`): TASK SET FULL.
+    if (this.running.size >= (this.o.room ?? Infinity)) {
+      this.full++;
+      status.push(this.senseIu(tag, 0x28));
+      return;
+    }
+    this.running.add(tag);
     const good = this.senseIu(tag, 0);
     const send = (data) => {
       if (!ss) status.push(bytes(0x06, 0, tag >> 8, tag & 0xff));
@@ -1256,9 +1272,24 @@ class UasModel extends Model {
       case 0x1a:
         send(bytes(3, 0, 0, 0));
         break;
-      case 0xa0:
-        send(bytes(0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0));
+      case 0xa0: {
+        const luns = this.o.luns ?? [[0]];
+        if (this.o.attention) {
+          this.o.attention = false;
+          const sense = new Uint8Array(18);
+          sense[0] = 0x70;
+          sense[2] = 6;
+          sense[7] = 10;
+          sense[12] = 0x29;
+          status.push(this.senseIu(tag, 2, sense));
+          break;
+        }
+        const list = new Uint8Array(8 + 8 * luns.length);
+        list[3] = 8 * luns.length;
+        luns.forEach((l, i) => list.set(l, 8 + 8 * i));
+        send(list);
         break;
+      }
       case 0x28:
         send(this.media.slice(lba * 512, (lba + count) * 512));
         break;
@@ -1282,9 +1313,15 @@ class UasModel extends Model {
       this.iu(data);
       return Promise.resolve(new Uint8Array(0));
     }
-    if (ep === 0x82) return this.queue(this.status, s).take();
+    if (ep === 0x82)
+      return this.waiting(this.queue(this.status, s).take(), (iu) => {
+        if (iu[0] === 3 && iu[6] !== 0x28)
+          this.running.delete((iu[2] << 8) | iu[3]);
+        return iu;
+      });
     if (ep === 0x83)
-      return this.waiting(this.queue(this.dataIn, s).take(), (d) => {
+      return this.waiting(this.queue(this.dataIn, s).take(), async (d) => {
+        if (this.o.room) await sleep(20);
         d.status.push(d.after);
         return d.data.slice(0, data);
       });
@@ -3296,6 +3333,13 @@ const keyEvents = () =>
       fault === "io",
       String(fault),
     );
+    s.faults.push("csw-for-data");
+    await disk.read(3, 1, new Uint8Array(512)).catch((e) => (fault = e.fault));
+    check(
+      "a CSW in place of the data: it's the command's status, and nothing's reset",
+      fault === "media" && s.resets === 0,
+      `${fault}, ${s.resets}`,
+    );
     const b = new Uint8Array(512);
     let ok = true;
     s.faults.push({ check: [1, 0x17, 1] });
@@ -3583,6 +3627,52 @@ const keyEvents = () =>
         JSON.stringify(u.tasks),
       );
     }
+    await unplug(6);
+    // One that takes three commands at once, whichever unit they're for.
+    const f = new UasModel({ product: "UAS Few", speed: "super", room: 3 });
+    const [few] = await plug(6, f);
+    if (few) {
+      const bs = Array.from({ length: 24 }, () => new Uint8Array(512));
+      const t0 = performance.now();
+      const done = await Promise.all(
+        bs.map((b, i) =>
+          few.read(20 + i, 1, b).then(
+            () => b[0] === (((20 + i) * 512 * 3) & 0xff),
+            () => false,
+          ),
+        ),
+      );
+      const ms = (performance.now() - t0) * SPEED;
+      check(
+        "a unit whose task set is full is given fewer commands at once, and they all go",
+        done.every((x) => x) && f.full > 0 && f.full < 40 && ms < 3000,
+        `${done.filter((x) => x).length} of 24, ${f.full} refused, ${Math.round(ms)} ms`,
+      );
+    }
+    await unplug(6);
+    // Its units: 0, 2 and 300 (flat space addressing); the others can't be reached, or are there twice.
+    const many = new UasModel({
+      product: "UAS Many",
+      speed: "super",
+      attention: true,
+      luns: [
+        [0],
+        [0, 2],
+        [0x41, 0x2c],
+        [0, 2],
+        [1, 5],
+        [0, 1, 0, 3],
+        [0xc1, 1],
+      ],
+    });
+    const units = await plug(6, many);
+    check(
+      "REPORT LUNS, asked again after a unit attention: the units a command can name, as it names them",
+      units.length === 3 &&
+        [...many.luns].sort((a, b) => a - b).join() === "0,2,16684" &&
+        units.some((x) => x.describe().includes("unit 300")),
+      `${units.length}: ${[...many.luns].join()}`,
+    );
     await unplug(6);
     const h = new UasModel({ product: "UAS HS" });
     const [hs] = await plug(7, h);

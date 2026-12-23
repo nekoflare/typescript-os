@@ -17,7 +17,8 @@
 // it has to be started (NOT READY, 04h/02h: a disk that spun down) is sent
 // START STOP UNIT first. A unit attention, an aborted command or one that
 // couldn't be carried is tried again a few times; the rest fail, a request
-// to a unit that's gone as "gone".
+// to a unit that's gone as "gone". A unit that hangs on being asked whether
+// it's write protected is only asked that once.
 import type { Device } from "@/hw/device";
 import { sleep } from "@/hw/wait";
 import { BlockError, addDisk, diskLog, formatSize, removeDisk } from "./disk";
@@ -206,6 +207,8 @@ export class ScsiDrive {
   private sectorSize = 512;
   private readOnly = false;
   private cached = true;
+  /** It has mode parameters to ask for, as far as is known. */
+  private modes = true;
   private state = "starting";
 
   constructor(
@@ -284,11 +287,11 @@ export class ScsiDrive {
   /**
    * Runs `op`, again where that may help: a few times where the device only
    * had something to say first (a unit attention, but a medium changed),
-   * aborted it, or it couldn't be carried; every 100 ms, for up to
-   * READY_MS, while it's busy or not ready yet, once started if it says it
-   * has to be.
+   * aborted it, or it couldn't be carried (unless `carried`: it's one that
+   * devices hang on); every 100 ms, for up to READY_MS, while it's busy or
+   * not ready yet, once started if it says it has to be.
    */
-  private async retried<T>(op: () => Promise<T>): Promise<T> {
+  private async retried<T>(op: () => Promise<T>, carried = false): Promise<T> {
     let started = false;
     for (let attempt = 0, waited = 0; ;) {
       try {
@@ -306,7 +309,8 @@ export class ScsiDrive {
           }
           continue;
         }
-        if (++attempt > RETRIES) throw e;
+        if (++attempt > RETRIES || (carried && !(e instanceof SenseError)))
+          throw e;
         if (
           e instanceof SenseError &&
           e.key !== SENSE_ABORTED_COMMAND &&
@@ -440,6 +444,7 @@ export class ScsiDrive {
 
   /** Whether the mode parameters' header says so (what doesn't have them can be written): MODE SENSE(6), or (10) where that isn't there (UFI's floppies). */
   private async writeProtected(): Promise<boolean> {
+    if (!this.modes) return false;
     const b = new Uint8Array(192);
     const c = new Uint8Array(6);
     c[0] = MODE_SENSE_6;
@@ -447,8 +452,10 @@ export class ScsiDrive {
     c[4] = b.length;
     try {
       return (
-        (await this.retried(() => this.t.command(c, "in", b, COMMAND_MS))) >=
-          4 && (b[2] & 0x80) !== 0
+        (await this.retried(
+          () => this.t.command(c, "in", b, COMMAND_MS),
+          true,
+        )) >= 4 && (b[2] & 0x80) !== 0
       );
     } catch {
       // (Not there: the ten-byte one.)
@@ -460,10 +467,16 @@ export class ScsiDrive {
     c10[8] = b.length;
     try {
       return (
-        (await this.retried(() => this.t.command(c10, "in", b, COMMAND_MS))) >=
-          8 && (b[3] & 0x80) !== 0
+        (await this.retried(
+          () => this.t.command(c10, "in", b, COMMAND_MS),
+          true,
+        )) >= 8 && (b[3] & 0x80) !== 0
       );
-    } catch {
+    } catch (e) {
+      // (A medium that changed meanwhile says nothing of the device.)
+      this.modes =
+        e instanceof BusyError ||
+        (e instanceof SenseError && e.key !== SENSE_ILLEGAL_REQUEST);
       return false;
     }
   }

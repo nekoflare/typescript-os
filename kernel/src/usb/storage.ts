@@ -8,17 +8,18 @@
 //   bulk IN one, whose residue says how much of the data didn't count (no
 //   more counts than came); a device has one command under way at a time,
 //   whichever of its logical units it's for (GET MAX LUN says how many).
-//   Where the two disagree an endpoint is stalled, and cleared; what can't
-//   go on otherwise gets a reset recovery (the class's reset, both
-//   endpoints cleared), and if even that fails, the device's port is reset
-//   (core.ts UsbDevice.reset).
+//   Where the two disagree an endpoint is stalled, and cleared, or the
+//   status comes in place of the data; what can't go on otherwise gets a
+//   reset recovery (the class's reset, both endpoints cleared), and if even
+//   that fails, the device's port is reset (core.ts UsbDevice.reset).
 // - UAS (USB Attached SCSI, protocol 0x62, often a device's alternate
 //   setting 1, with BOT in 0): four pipes, which pipe usage descriptors
 //   say: commands (a Command IU), status (a Sense IU per command), data
 //   in and out. On USB 3 the status and data pipes have streams, one per
 //   command tag and one for task management, and several commands are
-//   under way at once; at high speed there are none, and a command's data
-//   waits for the device's Read or Write Ready IU. A check condition calls
+//   under way at once (fewer on a unit that says its task set is full); at
+//   high speed there are none, and a command's data waits for the device's
+//   Read or Write Ready IU. A check condition calls
 //   off what's left of the data. A command that fails as a transfer (it
 //   times out) is aborted (ABORT TASK); if that doesn't do, its logical
 //   unit is reset (LOGICAL UNIT RESET), and if that doesn't either, the
@@ -74,7 +75,14 @@ import {
 } from "./core";
 import type { UsbDevice } from "./core";
 import type { Interface } from "./descriptors";
-import { MAX_TRANSFER, UsbError, XFER_BULK, XFER_INTERRUPT } from "./hcd";
+import {
+  HALTS,
+  MAX_TRANSFER,
+  UsbError,
+  XFER_BULK,
+  XFER_INTERRUPT,
+} from "./hcd";
+import type { TransferOptions } from "./hcd";
 import { quirksOf } from "./quirks";
 import { STORAGE_QUIRKS, STORAGE_QUIRK_NAMES } from "./storagequirks";
 import type { StorageQuirk } from "./storagequirks";
@@ -208,7 +216,7 @@ interface Transport {
   /** Whether a unit may be asked for vital product data (Bulk-Only and CB devices often can't take it, as Linux has it). */
   readonly vpd: boolean;
   readonly maxBytes: number;
-  /** Its logical units. */
+  /** Its logical units, as commands are to name them. */
   units(): Promise<number[]>;
   /** Runs a command; what kept it from being carried is thrown. */
   run(c: Command): Promise<Result>;
@@ -234,6 +242,13 @@ const STATUS_FAILED = 1;
 
 /** A Bulk-Only command's outcome: whether its CSW said it passed, and how many bytes of its data counted. */
 type Outcome = { passed: boolean; done: number };
+
+/** Whether what came is command `tag`'s status: some devices send it in place of data they don't have. */
+function isCswOf(b: Uint8Array, tag: number): boolean {
+  if (b.length !== CSW_BYTES) return false;
+  const v = new DataView(b.buffer, b.byteOffset, b.length);
+  return v.getUint32(0, true) === CSW_SIGNATURE && v.getUint32(4, true) === tag;
+}
 
 class BulkOnly implements Transport {
   readonly name = "Bulk-Only";
@@ -332,13 +347,17 @@ class BulkOnly implements Transport {
     await this.usb.transfer(this.endpointOut, cbw, { ms: CBW_MS });
     // What of the data came or went (null: not known, as the stage stalled).
     let came: number | null = 0;
+    let csw: Uint8Array | null = null;
     if (c.data !== null && length > 0) {
       const endpoint = c.dir === "in" ? this.endpointIn : this.endpointOut;
       try {
         if (c.dir === "in") {
           const got = await this.usb.transfer(endpoint, length, { ms: c.ms });
-          c.data.set(got);
-          came = got.length;
+          if (length > CSW_BYTES && isCswOf(got, tag)) csw = got;
+          else {
+            c.data.set(got);
+            came = got.length;
+          }
         } else {
           await this.usb.transfer(endpoint, c.data, { ms: c.ms });
           came = length;
@@ -350,7 +369,7 @@ class BulkOnly implements Transport {
         came = null;
       }
     }
-    const csw = await this.status(c.ms);
+    csw ??= await this.status(c.ms);
     const s = new DataView(csw.buffer, csw.byteOffset, csw.length);
     const signature = csw.length >= 4 ? s.getUint32(0, true) : 0;
     const signed =
@@ -434,8 +453,22 @@ const UAS_DEPTH = 32;
 /** How long task management may take (ms). */
 const TASK_MS = 5000;
 
+/** How often REPORT LUNS is asked again of a unit that has something to say first, or is busy. */
+const LUNS_TRIES = 5;
+
 /** A command the device is done with (its status came) that failed all the same: there's nothing to abort. */
 class Finished extends Error {}
+
+/** A command its unit has no room for: it has as many under way as it takes. */
+class FullError extends BusyError {}
+
+/** How many commands a unit is given at once: how many that is now, how many it has, how many went since that last changed, and who waits for their turn. */
+type Share = {
+  limit: number;
+  running: number;
+  went: number;
+  waiting: (() => void)[];
+};
 
 /** A command under way: its logical unit, and whether it was called off by a reset (of its unit or the device), which it isn't to abort again. */
 type InFlight = { lun: number; reset: boolean };
@@ -446,9 +479,9 @@ function pipeOf(e: Interface["endpoints"][number]): number {
   return d === undefined || e.type !== XFER_BULK ? 0 : d[2];
 }
 
-/** Bytes 8-15 of a Command or Task Management IU: the LUN, with peripheral device addressing for the first 256, flat above. */
+/** Bytes 8-15 of a Command or Task Management IU: the LUN, the first two of its bytes as the device gave it (Uas.units). */
 function putLun(iu: Uint8Array, lun: number): void {
-  iu[8] = lun < 256 ? 0 : 0x40 | (lun >> 8);
+  iu[8] = lun >> 8;
   iu[9] = lun;
 }
 
@@ -472,6 +505,8 @@ class Uas implements Transport {
   private managing: Promise<unknown> = Promise.resolve();
   /** Tag -> the command under way with it. */
   private readonly inFlight = new Map<number, InFlight>();
+  /** Each unit's share of the tags. */
+  private readonly shares = new Map<number, Share>();
   /** A reset going on: commands wait for it. */
   private recovering: Promise<void> | null = null;
   private stopped = false;
@@ -526,18 +561,29 @@ class Uas implements Transport {
     return [this.status, this.dataIn, this.dataOut];
   }
 
-  /** REPORT LUNS: its logical units (0 alone if it won't say). */
+  /**
+   * REPORT LUNS: its logical units (0 alone if it won't say), each as the
+   * first two bytes of its LUN. Those are all there is to it of one with a
+   * single level, by the peripheral device (on bus 0) or the flat space
+   * addressing method, and others can't be reached.
+   */
   async units(): Promise<number[]> {
     const b = new Uint8Array(8 + 8 * 16);
     const c = new Uint8Array(12);
     c[0] = REPORT_LUNS;
     new DataView(c.buffer).setUint32(6, b.length);
-    let r: Result;
-    try {
-      r = await this.run({ lun: 0, cdb: c, dir: "in", data: b, ms: 10000 });
-    } catch (e) {
-      if (this.usb.gone) throw e;
-      return [0];
+    let r: Result | null = null;
+    for (let tries = 0; r === null; tries++) {
+      try {
+        r = await this.run({ lun: 0, cdb: c, dir: "in", data: b, ms: 10000 });
+        // (It was reset, or the like: it only says so once.)
+        const key = r.sense === null ? null : senseOf(r.sense)?.key;
+        if (key === SENSE_UNIT_ATTENTION && tries < LUNS_TRIES) r = null;
+      } catch (e) {
+        if (this.usb.gone) throw e;
+        if (!(e instanceof BusyError) || tries >= LUNS_TRIES) return [0];
+        await sleep(100);
+      }
     }
     if (r.sense !== null || r.done < 8) return [0];
     const n = Math.min(
@@ -548,8 +594,13 @@ class Uas implements Transport {
     const out: number[] = [];
     for (let i = 0; i < n; i++) {
       const at = 8 + i * 8;
-      // (Peripheral and flat addressing: the number is in the first two bytes.)
-      out.push(((b[at] & 0x3f) << 8) | b[at + 1]);
+      const lun = (b[at] << 8) | b[at + 1];
+      if (
+        (b[at] === 0 || b[at] >> 6 === 1) &&
+        b.subarray(at + 2, at + 8).every((x) => x === 0) &&
+        !out.includes(lun)
+      )
+        out.push(lun);
     }
     return out.length ? out.sort((x, y) => x - y) : [0];
   }
@@ -560,11 +611,49 @@ class Uas implements Transport {
 
   async run(c: Command): Promise<Result> {
     while (this.recovering !== null) await this.recovering;
-    if (this.streams > 0) return this.tagged(c);
+    if (this.streams > 0) return this.shared(c);
     const go = (): Promise<Result> => this.tagged(c);
     const next = this.busy.then(go, go);
     this.busy = next.catch(() => undefined);
     return next;
+  }
+
+  /**
+   * A command among others of its unit. One that says its task set is full
+   * has as many as it takes: from then on it's given no more than that
+   * (and one more, after that many went without it saying so again), and
+   * the command goes again once another is done.
+   */
+  private async shared(c: Command): Promise<Result> {
+    let s = this.shares.get(c.lun);
+    if (s === undefined) {
+      s = { limit: this.tags, running: 0, went: 0, waiting: [] };
+      this.shares.set(c.lun, s);
+    }
+    for (;;) {
+      while (s.running >= s.limit) {
+        const { waiting } = s;
+        await new Promise<void>((resolve) => waiting.push(resolve));
+      }
+      while (this.recovering !== null) await this.recovering;
+      s.running++;
+      try {
+        const r = await this.tagged(c);
+        if (s.limit < this.tags && ++s.went >= s.limit) {
+          s.limit++;
+          s.went = 0;
+          s.waiting.shift()?.();
+        }
+        return r;
+      } catch (e) {
+        if (!(e instanceof FullError) || s.running === 1) throw e;
+        s.limit = s.running - 1;
+        s.went = 0;
+      } finally {
+        s.running--;
+        s.waiting.shift()?.();
+      }
+    }
   }
 
   private async tagged(c: Command): Promise<Result> {
@@ -606,14 +695,26 @@ class Uas implements Transport {
     return iu;
   }
 
+  /** A transfer on one of its pipes. Without streams, one that halts its pipe clears it too: whatever comes next, task management too, is to go there. */
+  private async pipe(
+    endpoint: number,
+    data: number | Uint8Array,
+    options: TransferOptions,
+  ): Promise<Uint8Array> {
+    try {
+      return await this.usb.transfer(endpoint, data, options);
+    } catch (e) {
+      if (this.streams === 0 && e instanceof UsbError && HALTS.has(e.status))
+        await this.usb.clearHalt(endpoint).catch(() => {});
+      throw e;
+    }
+  }
+
   /** The status IU (or Response IU) for `tag`, on its stream if there are streams; late ones of commands called off are passed over. */
   private async statusOf(tag: number, ms: number): Promise<Uint8Array> {
     const stream = this.streams > 0 ? tag : undefined;
     for (let late = 0; ; late++) {
-      const iu = await this.usb.transfer(this.status, SENSE_IU_BYTES, {
-        ms,
-        stream,
-      });
+      const iu = await this.pipe(this.status, SENSE_IU_BYTES, { ms, stream });
       if (iu.length >= 4 && ((iu[2] << 8) | iu[3]) === tag) return iu;
       if (late === this.tags)
         throw new Error(
@@ -631,16 +732,16 @@ class Uas implements Transport {
       if (c.data === null || length === 0) return 0;
       try {
         if (c.dir === "in") {
-          const got = await usb.transfer(pipe, length, { ms: c.ms, stream });
+          const got = await this.pipe(pipe, length, { ms: c.ms, stream });
           c.data.set(got);
           return got.length;
         }
-        await usb.transfer(pipe, c.data, { ms: c.ms, stream });
+        await this.pipe(pipe, c.data, { ms: c.ms, stream });
         return length;
       } catch (e) {
         // A stall ends the data early: the status still comes, once the pipe's cleared.
         if (!(e instanceof UsbError && e.status === "stall")) throw e;
-        await usb.clearHalt(pipe);
+        if (stream !== undefined) await usb.clearHalt(pipe);
         return 0;
       }
     };
@@ -651,7 +752,7 @@ class Uas implements Transport {
     // (Their failures are seen below; neither is left unhandled meanwhile.)
     moved?.catch(() => {});
     status.catch(() => {});
-    await usb.transfer(this.command, this.commandIu(tag, c), { ms: c.ms });
+    await this.pipe(this.command, this.commandIu(tag, c), { ms: c.ms });
     let iu = await status;
     while (iu[0] === IU_READ_READY || iu[0] === IU_WRITE_READY) {
       // Without streams the device says when the data can go (with them it needn't, and it's passed over).
@@ -691,10 +792,9 @@ class Uas implements Transport {
       const n = Math.min((iu[14] << 8) | iu[15], iu.length - 16);
       return { done, sense: iu.slice(16, 16 + Math.max(0, n)) };
     }
-    if (scsi === STATUS_BUSY || scsi === STATUS_TASK_SET_FULL)
-      throw new BusyError(
-        scsi === STATUS_BUSY ? "it's busy" : "its task set is full",
-      );
+    if (scsi === STATUS_BUSY) throw new BusyError();
+    if (scsi === STATUS_TASK_SET_FULL)
+      throw new FullError("its task set is full");
     throw new Finished(`SCSI status ${hex(scsi, 2)}`);
   }
 
@@ -746,7 +846,7 @@ class Uas implements Transport {
       const response = this.statusOf(tag, TASK_MS);
       response.catch(() => {});
       try {
-        await this.usb.transfer(this.command, iu, { ms: TASK_MS });
+        await this.pipe(this.command, iu, { ms: TASK_MS });
         const r = await response;
         return (
           r[0] === IU_RESPONSE &&
@@ -942,7 +1042,7 @@ class Cbi implements Transport {
     return { status, done };
   }
 
-  /** The command block reset (CBI 2.2: SEND DIAGNOSTIC's), and both bulk endpoints cleared; a port reset if that fails. */
+  /** The command block reset (CBI 2.2: SEND DIAGNOSTIC's), and its endpoints cleared (a lost packet halts CBI's interrupt one, too); a port reset if that fails. */
   private async recover(why: string): Promise<void> {
     print(`usb-storage ${this.usb.name}: ${why}: a command block reset`);
     try {
@@ -958,6 +1058,8 @@ class Cbi implements Transport {
       );
       await this.usb.clearHalt(this.endpointIn);
       await this.usb.clearHalt(this.endpointOut);
+      if (this.endpointIntr !== null)
+        await this.usb.clearHalt(this.endpointIntr);
     } catch (e) {
       if (this.usb.gone) return;
       print(
@@ -988,7 +1090,8 @@ class Unit implements ScsiTransport {
     private readonly quirks: Quirks,
     private readonly lun: number,
   ) {
-    this.where = `USB ${usb.name}${lun > 0 ? ` unit ${lun}` : ""}, ${t.name}`;
+    // (Its number: a LUN's top bits say how it's addressed.)
+    this.where = `USB ${usb.name}${lun > 0 ? ` unit ${lun & 0x3fff}` : ""}, ${t.name}`;
     this.maxBytes = t.maxBytes;
     this.depth = t.depth;
     this.vpd = t.vpd && !quirks.has("noinquiry");
