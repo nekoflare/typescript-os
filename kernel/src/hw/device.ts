@@ -89,6 +89,13 @@ export interface DriverInstance {
   /** Lets go of the device (its interrupts are freed after). */
   remove?(): void;
   /**
+   * A part of a device (a USB interface): the device was reset, which
+   * another part's driver asked for, and is configured as it was. Sets this
+   * part up again. A driver without this can't go on after that, and the
+   * device is found anew.
+   */
+  reset?(): void;
+  /**
    * For a driver that finishes starting asynchronously (resetting a
    * controller, enumerating what's behind it): settles when it's done.
    * The boot waits for these (settleDevices) before the desktop starts.

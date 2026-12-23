@@ -15,19 +15,23 @@
 // What fails is tried twice more, from the port's reset (and a low or full
 // speed device's transaction translator cleared); then the port is
 // disabled and the device left as an unknown one, with its problem, until
-// it's unplugged. Devices that don't do as they should are known by their
-// IDs (quirks.ts): strings that hang them, the configuration to use, power
-// they don't have, a mode to switch out of. Each device becomes a node in
-// device.ts's tree under its controller ("1-5": bus 1, root port 5), with
-// a node per interface under it ("1-5:1.0": configuration 1, interface 0).
-// Drivers match interfaces
+// it's unplugged. So is one that keeps getting lost. A SuperSpeed device
+// connects again then, to the USB 2.0 port that's its port's pair, and
+// works as a USB 2.0 one (USB 3.2 7.5.1); its SuperSpeed port looks for a
+// device again once that one's gone. Devices that don't do as they should
+// are known by their IDs (quirks.ts): strings that hang them, the
+// configuration to use, power they don't have, a mode to switch out of.
+// Each device becomes a node in device.ts's tree under its controller
+// ("1-5": bus 1, root port 5), with a node per interface under it
+// ("1-5:1.0": configuration 1, interface 0). Drivers match interfaces
 // ({ usb: { class: 3 } }) and talk to the device through `dev.usb.device`:
 // control requests, transfers (any number queued per endpoint, which can be
 // called off), isochronous transfers, alternate settings (setInterface), a
 // reset that keeps its configuration (reset). A disconnect unbinds and
 // removes them. A low or full speed device behind a high speed hub whose
 // control or bulk transfer fails has the hub's transaction translator
-// buffer cleared (USB 2.0 11.17.5), as it may hold what was in flight.
+// buffer cleared (USB 2.0 11.17.5), as it may hold what was in flight; its
+// transfers wait for that, as they do for a reset.
 //
 // Hubs are walked the same way whatever they are: a Hub is a set of ports
 // (HubPorts) and what's on them. A controller's root hub gets its ports
@@ -78,6 +82,7 @@ import type {
   IsoOptions,
   IsoResult,
   PortState,
+  Setup,
   TransferOptions,
   UsbRoute,
   UsbSpeed,
@@ -103,6 +108,7 @@ export const REQ_SET_ADDRESS = 5;
 export const REQ_GET_DESCRIPTOR = 6;
 export const REQ_SET_CONFIGURATION = 9;
 export const REQ_SET_INTERFACE = 11;
+const REQ_SET_ISOCH_DELAY = 49;
 const FEATURE_ENDPOINT_HALT = 0;
 const FEATURE_DEVICE_REMOTE_WAKEUP = 1;
 /** USB 3.2 9.4.1: an interface's (a function's) FUNCTION_SUSPEND, with its options in wIndex's high byte. */
@@ -121,8 +127,12 @@ export interface HubPorts {
   portState(port: number): Promise<PortState>;
   /** Resets the port and enables it: the speed of what's there, or null. */
   resetPort(port: number): Promise<UsbSpeed | null>;
-  /** Disables it: what's on it is left alone until it's plugged in again. */
+  /** Disables it: what's on it is left alone until it's plugged in again; a SuperSpeed port stays as it is until detectPort. */
   disablePort(port: number): Promise<void>;
+  /** Whether `port` is a SuperSpeed one, with a USB 2.0 port of its own number (a root port's: some number) that's its pair. */
+  superSpeedPort(port: number): boolean;
+  /** A SuperSpeed port that was disabled looks for a device again. */
+  detectPort?(port: number): Promise<void>;
   suspendPort(port: number): Promise<void>;
   resumePort(port: number): Promise<void>;
   /** The current a device on it may draw (mA). */
@@ -134,16 +144,19 @@ export interface HubPorts {
   /**
    * A high speed hub's transaction translator for `port`: CLEAR_TT_BUFFER
    * with this wValue (USB 2.0 Table 11-18: endpoint, address, type,
-   * direction), or RESET_TT; queued, and sent one at a time.
+   * direction), or RESET_TT; queued, and sent one at a time. Settles when
+   * that's done, however it went.
    */
-  clearTT?(port: number, value: number): void;
-  resetTT?(port: number): void;
+  clearTT?(port: number, value: number): Promise<void>;
+  resetTT?(port: number): Promise<void>;
   /** It's self-powered: what's below it may be a bus-powered hub. */
   readonly selfPowered?: boolean;
+  /** A SuperSpeed hub's: how long it takes to pass a packet on (wHubDelay, ns). */
+  readonly delay?: number;
 }
 
 /** USB 2.0 11.1: the 5 tiers of hubs a route string has room for. */
-const MAX_HUB_DEPTH = 5;
+export const MAX_HUB_DEPTH = 5;
 
 /** A hub as the core sees it: its ports and what's on them. */
 export class Hub {
@@ -151,8 +164,10 @@ export class Hub {
   readonly children: (UsbDevice | null)[] = [];
   /** Port -> the node of a device whose enumeration failed. */
   readonly failed: (Device | null)[] = [];
-  /** Port -> how many times the device on it was lost (its port disabled) and enumerated again, since it was plugged in. */
-  readonly restarts: number[] = [];
+  /** Port -> how many times the device on it was lost (its port disabled) and enumerated again since it was plugged in, each within RESTART_WINDOW of the one before, and when it last was. */
+  readonly restarts: { count: number; at: number }[] = [];
+  /** SuperSpeed ports that were disabled, for what's on them to connect to their pairs. */
+  readonly disabled: boolean[] = [];
   /** Unplugged or unbound: what's queued for it does nothing. */
   gone = false;
 
@@ -167,7 +182,8 @@ export class Hub {
     for (let p = 0; p <= ports.ports; p++) {
       this.children.push(null);
       this.failed.push(null);
-      this.restarts.push(0);
+      this.restarts.push({ count: 0, at: 0 });
+      this.disabled.push(false);
     }
   }
 
@@ -247,6 +263,8 @@ function rootPorts(hc: HostController): HubPorts {
     portState: async (p) => hc.portState(p),
     resetPort: (p) => hc.resetPort(p),
     disablePort: (p) => hc.disablePort(p),
+    superSpeedPort: (p) => hc.superSpeedPort?.(p) ?? false,
+    detectPort: async (p) => hc.detectPort?.(p),
     suspendPort: (p) => hc.suspendPort(p),
     resumePort: (p) => hc.resumePort(p),
     portPower: (p) => hc.portPower(p),
@@ -263,8 +281,9 @@ const SPEED_NAMES: Record<UsbSpeed, string> = {
   "super++": "SuperSpeedPlus Gen 2x2 (20 Gb/s)",
 };
 
-/** How long a device nobody uses stays awake (ms). */
+/** How long a device nobody uses stays awake (ms): twice as long after each time it couldn't be suspended, up to 2^IDLE_BACKOFF times. */
 const IDLE_MS = 2000;
+const IDLE_BACKOFF = 6;
 
 export class UsbDevice {
   address = 0;
@@ -292,16 +311,25 @@ export class UsbDevice {
   private language = 0;
   /** Being resumed (by us: its port's change isn't a wakeup of its own). */
   private resuming = false;
+  /** Being suspended: what's asked of it now waits, and wakes it up again. */
+  private suspending = false;
   /** Suspending and resuming, one after the other. */
   private power: Promise<void> = Promise.resolve();
-  /** When it was last talked to (timeNow ms), for suspending what's idle. */
+  /** When it was last talked to (timeNow ms), and how many requests and transfers are under way: for suspending what's idle. */
   private lastUse = 0;
+  private inUse = 0;
+  /** It's being watched for that (watchIdle). */
+  watched = false;
   /** Its remote wakeup is armed (or its functions suspended) for the suspend it's in. */
   private armed = false;
   /** Endpoints whose transfers their driver called off (cancel()), for interruptIn to end. */
   private readonly calledOff = new Set<number>();
   /** The reset under way, if there is one. */
   private resetting: Promise<void> | null = null;
+  /** What requests and transfers wait for: a reset, or its transaction translator being cleared. */
+  private held: Promise<void> | null = null;
+  /** Endpoints whose halt is being cleared: their transfers wait for it. */
+  private readonly clearing = new Map<number, Promise<void>>();
   /** Interface number -> the endpoint descriptors' types (for which transfers clear a TT). */
   private readonly endpointTypes = new Map<number, number>();
   /** It's a hub with a transaction translator per port (hub.ts says). */
@@ -351,15 +379,35 @@ export class UsbDevice {
     return this.host.hc.frameNumber();
   }
 
-  /** It's there (else a "gone" UsbError), and awake. */
+  /** It's there (else a "gone" UsbError), awake, and nothing's to be waited for. */
   private async ready(): Promise<void> {
+    while (this.held !== null) await this.held;
     if (this.gone) throw new UsbError("gone", `${this.name} is unplugged`);
-    this.lastUse = timeNow();
-    if (this.suspended) await this.resume();
+    if (this.suspended || this.suspending) await this.resume();
+  }
+
+  /** What's asked of it waits for `p` (which doesn't fail). */
+  private hold(p: Promise<void>): void {
+    const held = Promise.all([this.held, p]).then(() => {
+      if (this.held === held) this.held = null;
+    });
+    this.held = held;
+  }
+
+  /** Does `f`, a request or a transfer, once it's ready for it. */
+  private async use<T>(f: () => Promise<T>): Promise<T> {
+    this.inUse++;
+    try {
+      await this.ready();
+      return await f();
+    } finally {
+      this.inUse--;
+      this.lastUse = timeNow();
+    }
   }
 
   /** A control transfer from the device: what came back (up to `length` bytes). */
-  async controlIn(
+  controlIn(
     requestType: number,
     request: number,
     value: number,
@@ -367,14 +415,17 @@ export class UsbDevice {
     length: number,
     ms?: number,
   ): Promise<Uint8Array> {
-    await this.ready();
-    return this.hc
-      .control(
-        { requestType: requestType | DIR_IN, request, value, index, length },
-        undefined,
-        ms,
-      )
-      .catch((e: unknown) => this.failed(e, 0x80, XFER_CONTROL));
+    return this.use(() =>
+      this.hc
+        .control(
+          { requestType: requestType | DIR_IN, request, value, index, length },
+          undefined,
+          ms,
+        )
+        .catch((e: unknown) =>
+          this.failed(e, length > 0 ? DIR_IN : 0, XFER_CONTROL),
+        ),
+    );
   }
 
   /** A control transfer to the device, with `data` if there's any. */
@@ -386,26 +437,29 @@ export class UsbDevice {
     data?: Uint8Array,
     ms?: number,
   ): Promise<void> {
-    await this.ready();
-    await this.hc
-      .control(
-        {
-          requestType: requestType & ~DIR_IN,
-          request,
-          value,
-          index,
-          length: data === undefined ? 0 : data.length,
-        },
-        data,
-        ms,
-      )
-      .catch((e: unknown) => this.failed(e, 0, XFER_CONTROL));
+    await this.use(() =>
+      this.hc
+        .control(
+          {
+            requestType: requestType & ~DIR_IN,
+            request,
+            value,
+            index,
+            length: data === undefined ? 0 : data.length,
+          },
+          data,
+          ms,
+        )
+        .catch((e: unknown) => this.failed(e, 0, XFER_CONTROL)),
+    );
   }
 
   /**
    * A control or bulk transfer that failed as one does when its packets are
    * lost: a low or full speed device's transaction translator may hold what
-   * was in flight, and is cleared (USB 2.0 11.17.5). Rethrows.
+   * was in flight, and is cleared (USB 2.0 11.17.5) before anything else is
+   * sent to the device. `endpoint` is its number, with DIR_IN for the
+   * direction the data went. Rethrows.
    */
   private failed(e: unknown, endpoint: number, type: number): never {
     if (
@@ -416,13 +470,14 @@ export class UsbDevice {
       this.route.tt !== null
     ) {
       const t = this.hub.translator(this.port);
-      t?.hub.ports.clearTT?.(
+      const cleared = t?.hub.ports.clearTT?.(
         t.port,
         (endpoint & 0xf) |
           ((this.address & 0x7f) << 4) |
           ((type & 3) << 11) |
-          ((endpoint & 0x80) !== 0 && type !== XFER_CONTROL ? 1 << 15 : 0),
+          ((endpoint & DIR_IN) !== 0 ? 1 << 15 : 0),
       );
+      if (cleared !== undefined) this.hold(cleared);
     }
     throw e;
   }
@@ -444,14 +499,14 @@ export class UsbDevice {
     );
   }
 
-  /** String descriptor `index` in its language ("" for 0, or if it fails: strings are optional). */
+  /** String descriptor `index` in its language (US English, if it says none), "" for 0, or if it fails: strings are optional. */
   async string(index: number): Promise<string> {
-    if (index === 0 || this.language === 0 || this.quirks.has("nostrings"))
-      return "";
+    if (index === 0 || this.quirks.has("nostrings")) return "";
+    const language = this.language || LANG_EN_US;
     try {
       return (
         parseString(
-          await this.getDescriptor(DESC_STRING, index, 255, this.language),
+          await this.getDescriptor(DESC_STRING, index, 255, language),
           this.quirks.has("swapunicode"),
         ) ?? ""
       ).trim();
@@ -532,14 +587,11 @@ export class UsbDevice {
         number,
       );
     } catch (e) {
-      // (A device with one setting may stall the request for it: that's it in it.)
-      const single =
-        cfg !== null &&
-        cfg.interfaces.filter((i) => i.number === number).length === 1;
+      // (An interface with one setting may stall the request for it: that's it in it, USB 2.0 9.4.10.)
       if (!(
         e instanceof UsbError &&
         e.status === "stall" &&
-        (alternate === 0 || single)
+        this.singleSetting(number)
       )) {
         this.alternates.set(number, was);
         await this.hc.configure(this.endpoints()).catch(() => {});
@@ -561,6 +613,12 @@ export class UsbDevice {
     if (node !== null && node.usb !== null)
       node.usb = { device: this, interface: iface };
     return iface;
+  }
+
+  /** Whether interface `number` has one setting only. */
+  private singleSetting(number: number): boolean {
+    const all = this.configuration?.interfaces ?? [];
+    return all.filter((i) => i.number === number).length === 1;
   }
 
   /** Interface `number`'s node in the device tree. */
@@ -586,6 +644,9 @@ export class UsbDevice {
         : (this.configurations.find((c) => c.value === value) ?? null);
     if (value !== 0 && config === null)
       throw new UsbError("error", `${this.name} has no configuration ${value}`);
+    const power = this.hub.ports.portPower(this.port);
+    if (config !== null && config.maxPowerMa > power)
+      throw new UsbError("error", `${this.name}: ${needs(config, power)}`);
     const node = this.node;
     if (node !== null)
       for (const c of [...node.children])
@@ -596,31 +657,32 @@ export class UsbDevice {
   }
 
   /** A bulk or interrupt transfer: IN reads up to `data` bytes, OUT writes `data`; any number may be queued on an endpoint. */
-  async transfer(
+  transfer(
     endpoint: number,
     data: number | Uint8Array,
     options?: TransferOptions,
   ): Promise<Uint8Array> {
-    await this.ready();
-    return this.hc
-      .transfer(endpoint, data, options)
-      .catch((e: unknown) =>
-        this.failed(
-          e,
-          endpoint,
-          this.endpointTypes.get(endpoint) ?? XFER_INTERRUPT,
-        ),
-      );
+    return this.use(async () => {
+      await this.clearing.get(endpoint);
+      return this.hc
+        .transfer(endpoint, data, options)
+        .catch((e: unknown) =>
+          this.failed(
+            e,
+            endpoint,
+            this.endpointTypes.get(endpoint) ?? XFER_INTERRUPT,
+          ),
+        );
+    });
   }
 
   /** An isochronous transfer: a packet a service interval (hcd.ts HcDevice.isochronous). */
-  async isochronous(
+  isochronous(
     endpoint: number,
     packets: number[] | Uint8Array[],
     options?: IsoOptions,
   ): Promise<IsoResult> {
-    await this.ready();
-    return this.hc.isochronous(endpoint, packets, options);
+    return this.use(() => this.hc.isochronous(endpoint, packets, options));
   }
 
   /** Calls off the transfer in flight on an endpoint (a stream of it): it fails with "cancelled". */
@@ -677,12 +739,9 @@ export class UsbDevice {
             `usb ${this.name}: endpoint ${hex(endpoint)} keeps failing (${what}); trying on`,
           );
         try {
-          if (e instanceof UsbError && e.status === "stall")
-            await this.clearHalt(endpoint);
-          else {
+          if (!(e instanceof UsbError && e.status === "stall"))
             await sleep(options.pause ?? 10 * Math.min(errors, 10));
-            await this.hc.resetEndpoint(endpoint);
-          }
+          await this.clearHalt(endpoint);
         } catch (again) {
           if (this.gone || errors > most) return;
           if (!(again instanceof UsbError)) throw again;
@@ -701,30 +760,56 @@ export class UsbDevice {
     await this.hc.setHub(info);
   }
 
-  /** Clears an endpoint (a stall halts it), at the controller and the device. */
-  async clearHalt(endpoint: number): Promise<void> {
-    await this.ready();
-    await this.hc.resetEndpoint(endpoint);
-    await this.controlOut(
-      TYPE_STANDARD | RECIPIENT_ENDPOINT,
-      REQ_CLEAR_FEATURE,
-      FEATURE_ENDPOINT_HALT,
-      endpoint,
-    );
+  /**
+   * Clears an endpoint (a stall or another error halts it), at the device,
+   * then at the controller, whose toggle only starts over if the device's
+   * did; one that fails may be tried again. What's queued on it meanwhile
+   * waits.
+   */
+  clearHalt(endpoint: number): Promise<void> {
+    const run = async (): Promise<void> => {
+      await this.controlOut(
+        TYPE_STANDARD | RECIPIENT_ENDPOINT,
+        REQ_CLEAR_FEATURE,
+        FEATURE_ENDPOINT_HALT,
+        endpoint,
+      );
+      await this.hc.resetEndpoint(endpoint);
+    };
+    const done = (this.clearing.get(endpoint) ?? Promise.resolve()).then(run);
+    const over = (): void => {
+      if (this.clearing.get(endpoint) === gate) this.clearing.delete(endpoint);
+    };
+    const gate = done.then(over, over);
+    this.clearing.set(endpoint, gate);
+    return done;
   }
 
   /**
    * Its port reset, as the last thing that may make it answer again: it's
    * addressed anew, has to be the same device (its device descriptor and
    * serial), and is put back in its configuration and alternate settings.
-   * What was in flight fails. One that can't be is taken away and
-   * enumerated anew. Waits for the bus (other enumerations).
+   * What was in flight fails; what's asked of it meanwhile waits. Drivers
+   * of its interfaces but `by`, whose driver asks for this, set theirs up
+   * again (DriverInstance.reset). A device that didn't come back as it was,
+   * or that a driver can't go on with, is taken away and enumerated anew.
+   * Waits for the bus (other enumerations).
    */
-  reset(): Promise<void> {
+  reset(by: number): Promise<void> {
+    const drivers = (): Device[] =>
+      (this.node?.children ?? []).filter(
+        (c) => c.driver !== null && c.usb?.interface?.number !== by,
+      );
     const done = exclusive(this.host, async () => {
       if (this.gone) throw new UsbError("gone", `${this.name} is unplugged`);
       print(`usb ${this.name}: resetting it`);
+      let release: () => void = () => {};
+      this.hold(new Promise<void>((resolve) => (release = resolve)));
       try {
+        // (Its endpoints first: nothing's in flight as its port is reset.)
+        await this.hc.configure([]);
+        await this.hc.cancel(0);
+        await clearTranslator(this.hub, this.port, this.speed, this.address);
         const speed = await this.hub.ports.resetPort(this.port);
         if (speed !== this.speed)
           throw new Error(
@@ -747,6 +832,7 @@ export class UsbDevice {
             length: 18,
           }),
         );
+        await this.sayIsochDelay((s) => this.hc.control(s));
         const was = this.descriptor;
         if (
           was === null ||
@@ -756,11 +842,20 @@ export class UsbDevice {
           d.configurations !== was.configurations
         )
           throw new Error("it's another device now");
-        if (
-          this.serial !== "" &&
-          (await this.string(this.descriptor?.serialIndex ?? 0)) !== this.serial
-        )
-          throw new Error("its serial number changed");
+        if (this.serial !== "") {
+          const serial = parseString(
+            await this.hc.control({
+              requestType: DIR_IN,
+              request: REQ_GET_DESCRIPTOR,
+              value: (DESC_STRING << 8) | was.serialIndex,
+              index: this.language,
+              length: 255,
+            }),
+            this.quirks.has("swapunicode"),
+          );
+          if (serial?.trim() !== this.serial)
+            throw new Error("its serial number changed");
+        }
         const cfg = this.configuration;
         if (cfg === null) return;
         await this.hc.configure(this.endpoints());
@@ -773,13 +868,25 @@ export class UsbDevice {
         });
         for (const [n, alt] of this.alternates)
           if (alt !== 0)
-            await this.hc.control({
-              requestType: RECIPIENT_INTERFACE,
-              request: REQ_SET_INTERFACE,
-              value: alt,
-              index: n,
-              length: 0,
-            });
+            await this.hc
+              .control({
+                requestType: RECIPIENT_INTERFACE,
+                request: REQ_SET_INTERFACE,
+                value: alt,
+                index: n,
+                length: 0,
+              })
+              .catch((e: unknown) => {
+                if (!(
+                  e instanceof UsbError &&
+                  e.status === "stall" &&
+                  this.singleSetting(n)
+                ))
+                  throw e;
+              });
+        for (const c of drivers())
+          if (c.instance?.reset === undefined)
+            throw new Error(`${c.name}'s driver can't go on with it`);
       } catch (e) {
         print(
           `usb ${this.name}: after its reset: ${e instanceof Error ? e.message : String(e)}; enumerating it again`,
@@ -790,7 +897,10 @@ export class UsbDevice {
           "gone",
           `${this.name} was taken away after its reset`,
         );
+      } finally {
+        release();
       }
+      for (const c of drivers()) c.instance?.reset?.();
     });
     this.resetting = done;
     const clear = (): void => {
@@ -854,16 +964,26 @@ export class UsbDevice {
     this.armed = on;
   }
 
-  /** Its port's link in U3: it draws next to no power until it's resumed. */
+  /** Its port's link in U3: it draws next to no power until it's resumed. (It stays awake if it's talked to meanwhile.) */
   suspend(): Promise<void> {
     const run = async (): Promise<void> => {
       if (this.gone || this.suspended) return;
-      // (Woken by what it does itself, if it can: a keyboard's key.)
-      await this.wakeup(true);
-      await this.hub.ports.suspendPort(this.port);
-      this.suspended = true;
-      // USB 2.0 7.1.7.6: it's suspended once its bus has been idle for 10 ms (and EHCI wants those before a resume).
-      await sleep(SUSPEND_SETTLE);
+      this.suspending = true;
+      try {
+        // (Woken by what it does itself, if it can: a keyboard's key.)
+        await this.wakeup(true);
+        await this.hc.suspend?.();
+        if (this.inUse === 0) {
+          await this.hub.ports.suspendPort(this.port);
+          this.suspended = true;
+          // USB 2.0 7.1.7.6: it's suspended once its bus has been idle for 10 ms (and EHCI wants those before a resume).
+          await sleep(SUSPEND_SETTLE);
+        }
+      } finally {
+        if (!this.suspended && this.armed && !this.gone)
+          await this.wakeup(false);
+        this.suspending = false;
+      }
     };
     this.power = this.power.then(run, run);
     return this.power;
@@ -908,7 +1028,32 @@ export class UsbDevice {
 
   /** Whether it's been left alone for `ms`. */
   idleFor(ms: number): boolean {
-    return timeNow() - this.lastUse >= ms;
+    return this.inUse === 0 && timeNow() - this.lastUse >= ms;
+  }
+
+  /**
+   * Tells a SuperSpeed device how long what the host sends takes to reach
+   * it, for isochronous timestamps (USB 3.2 9.4.11): each hub's delay on
+   * the way, and each link's. One that refuses is used all the same.
+   */
+  private async sayIsochDelay(
+    send: (setup: Setup) => Promise<unknown>,
+  ): Promise<void> {
+    if (!this.superSpeed) return;
+    let delay = LINK_DELAY;
+    for (let h = this.hub; h.device !== null; h = h.device.hub)
+      delay += (h.ports.delay ?? 0) + LINK_DELAY;
+    try {
+      await send({
+        requestType: TYPE_STANDARD | RECIPIENT_DEVICE,
+        request: REQ_SET_ISOCH_DELAY,
+        value: Math.min(delay, 0xffff),
+        index: 0,
+        length: 0,
+      });
+    } catch (e) {
+      if (!(e instanceof UsbError) || e.status === "gone") throw e;
+    }
   }
 
   /** Reads its descriptors and strings, and chooses a configuration. */
@@ -935,6 +1080,9 @@ export class UsbDevice {
     );
     if (this.quirks.size > 0)
       print(`usb ${this.name}: ${this.ids}: ${[...this.quirks].join(", ")}`);
+    await this.sayIsochDelay((s) =>
+      this.controlOut(s.requestType, s.request, s.value, s.index),
+    );
     // Its configurations (the first MAX_CONFIGS); one that's malformed is left out.
     for (let i = 0; i < Math.min(d.configurations, MAX_CONFIGS); i++) {
       const first = await this.getDescriptor(DESC_CONFIGURATION, i, 9);
@@ -982,9 +1130,12 @@ export class UsbDevice {
         if (!(e instanceof UsbError) || e.status === "gone") throw e;
       }
     }
-    this.manufacturer = await this.string(d.manufacturerIndex);
-    this.product = await this.string(d.productIndex);
-    this.serial = await this.string(d.serialIndex);
+    // (One that lists no language, or can't, is only asked for a string that's needed.)
+    if (this.language !== 0) {
+      this.manufacturer = await this.string(d.manufacturerIndex);
+      this.product = await this.string(d.productIndex);
+      this.serial = await this.string(d.serialIndex);
+    }
     const chosen = chooseConfiguration(this);
     if (typeof chosen === "string") this.unconfigured = chosen;
     else await this.setConfiguration(chosen);
@@ -1041,6 +1192,10 @@ export class UsbDevice {
   }
 }
 
+/** Why a device isn't put in configuration `c`: its port has too little power. */
+const needs = (c: Configuration, power: number): string =>
+  `it needs ${c.maxPowerMa} mA, and its port has ${power} mA`;
+
 /**
  * The configuration to put a device in (USB 2.0 9.4.7, as Linux chooses):
  * the one its quirks say if they do; else of those the port has the power
@@ -1060,14 +1215,13 @@ function chooseConfiguration(d: UsbDevice): Configuration | string | null {
       : -1;
   const forced = d.configurations.find((c) => c.index === index);
   if (forced !== undefined)
-    return forced.maxPowerMa <= power
-      ? forced
-      : `it needs ${forced.maxPowerMa} mA, and its port has ${power} mA`;
+    return forced.maxPowerMa <= power ? forced : needs(forced, power);
   const fits = d.configurations.filter((c) => c.maxPowerMa <= power);
-  if (fits.length === 0) {
-    const least = Math.min(...d.configurations.map((c) => c.maxPowerMa));
-    return `it needs ${least} mA, and its port has ${power} mA`;
-  }
+  if (fits.length === 0)
+    return needs(
+      d.configurations.reduce((a, c) => (c.maxPowerMa < a.maxPowerMa ? c : a)),
+      power,
+    );
   return (
     fits.find((c) => c.interfaces.some((i) => i.class !== 0xff)) ?? fits[0]
   );
@@ -1088,8 +1242,11 @@ const DEBOUNCE_TIMEOUT = 1500;
 const RESET_RECOVERY = 20;
 /** After SET_ADDRESS, before the device is spoken to at its address. */
 const SET_ADDRESS_SETTLE = 10;
-/** How many times a device that's lost (its port disabled) is enumerated again before it's left. */
+/** USB 3.2 Table 8-35's tTPTransmissionDelay, a link's (ns). */
+const LINK_DELAY = 40;
+/** How many times a device that's lost (its port disabled) is enumerated again before it's left, each time within RESTART_WINDOW ms of the one before. */
 const MAX_RESTARTS = 5;
+const RESTART_WINDOW = 10 * 60000;
 /** Before resuming a port, and after (USB 2.0 7.1.7.7: 20 ms of resume signalling, then TRSMRCY's 10 ms; the port waited for those). */
 const RESUME_DELAY = 20;
 const RESUME_RECOVERY = 30;
@@ -1132,6 +1289,29 @@ export class Repowers {
     if (r !== undefined) r.at = timeNow();
   }
 }
+
+/** How long a controller's frame number may stand still while something waits for frames to go by (ms). */
+const FRAMES_MS = 100;
+
+/**
+ * Whether a controller's frame number, looked at over and over, still
+ * counts: one that stands still has stopped without a word (it lost its
+ * power, or was reset), and what waits for a frame would wait for good.
+ */
+export class FrameWatch {
+  private last = -1;
+  private since = 0;
+
+  /** It's in frame `frame` now: whether it has been for FRAMES_MS. */
+  stopped(frame: number): boolean {
+    if (frame !== this.last) {
+      this.last = frame;
+      this.since = timeNow();
+    }
+    return timeNow() - this.since >= FRAMES_MS;
+  }
+}
+
 /** Enumerations a device gets before it's given up on. */
 const ATTEMPTS = 3;
 /** Configurations of a device that are read. */
@@ -1194,23 +1374,28 @@ function bound(d: UsbDevice): boolean {
   );
 }
 
-/** Suspends `d` once it's been idle for IDLE_MS with no driver. */
+/** Suspends `d` once it's been idle for IDLE_MS with no driver (longer each time that fails). */
 function watchIdle(d: UsbDevice): void {
+  if (d.watched) return;
+  d.watched = true;
   void (async () => {
-    await sleep(IDLE_MS);
-    while (!d.gone && !d.suspended && !bound(d) && d.downstream === null) {
-      if (d.idleFor(IDLE_MS)) {
-        await d
-          .suspend()
-          .catch((e: unknown) =>
-            print(
-              `usb ${d.name}: suspending it: ${e instanceof Error ? e.message : String(e)}`,
-            ),
-          );
-        return;
+    for (let failures = 0; ;) {
+      const idle = IDLE_MS * 2 ** Math.min(failures, IDLE_BACKOFF);
+      await sleep(idle);
+      if (d.gone || d.suspended || bound(d) || d.downstream !== null) break;
+      if (!d.idleFor(idle)) continue;
+      try {
+        await d.suspend();
+        if (d.suspended) break;
+      } catch (e) {
+        if (d.gone) break;
+        failures++;
+        print(
+          `usb ${d.name}: suspending it: ${e instanceof Error ? e.message : String(e)}`,
+        );
       }
-      await sleep(IDLE_MS);
     }
+    d.watched = false;
   })();
 }
 
@@ -1279,24 +1464,24 @@ async function enumerateOnce(
   } catch (e) {
     d.gone = true;
     await d.hc.release().catch(() => {});
-    clearTranslator(hub, port, speed, d.address);
+    await clearTranslator(hub, port, speed, d.address);
     throw e;
   }
   return d;
 }
 
 /**
- * A low or full speed device behind a high speed hub failed to enumerate:
- * the hub's transaction translator may hold what was in flight. The whole
- * TT is reset when the device is the only low or full speed one on that
- * hub, else its default pipe's buffer is cleared.
+ * A low or full speed device behind a high speed hub failed to enumerate,
+ * or is about to be reset: the hub's transaction translator may hold what
+ * was in flight. The whole TT is reset when the device is the only low or
+ * full speed one on that hub, else its default pipe's buffer is cleared.
  */
-function clearTranslator(
+async function clearTranslator(
   hub: Hub,
   port: number,
   speed: UsbSpeed,
   address: number,
-): void {
+): Promise<void> {
   if (speed !== "low" && speed !== "full") return;
   const t = hub.translator(port);
   if (t === null) return;
@@ -1309,8 +1494,52 @@ function clearTranslator(
             (c.speed === "low" || c.speed === "full"),
         ).length
       : 1;
-  if (hub === t.hub && slow === 0) t.hub.ports.resetTT?.(t.port);
-  else t.hub.ports.clearTT?.(t.port, (address & 0x7f) << 4);
+  if (hub === t.hub && slow === 0) await t.hub.ports.resetTT?.(t.port);
+  else await t.hub.ports.clearTT?.(t.port, (address & 0x7f) << 4);
+}
+
+/**
+ * What's on `port` is given up on: its port is disabled (and lit amber)
+ * until it's unplugged, and it shows as an unknown device, with its
+ * problem. On a SuperSpeed port it's gone then, to connect to the USB 2.0
+ * port that's its pair.
+ */
+async function giveUp(hub: Hub, port: number, problem: string): Promise<void> {
+  await hub.ports.disablePort(port).catch(() => {});
+  if (hub.ports.superSpeedPort(port)) hub.disabled[port] = true;
+  await hub.ports.indicate?.(port, "error").catch(() => {});
+  const node = new Device("usb", hub.portName(port), "Unknown USB device");
+  node.problem = problem;
+  hub.failed[port] = node;
+  addDevice(hub.node, node);
+}
+
+/**
+ * A USB 2.0 port lost its device, which may have been on it because its
+ * SuperSpeed pair was given up on: that looks for devices again. A hub's
+ * is the port of that number of the SuperSpeed hub at the same place;
+ * which root port is whose isn't known, so it's any of them.
+ */
+async function lookAgain(hub: Hub, port: number): Promise<void> {
+  const again = async (h: Hub, p: number): Promise<void> => {
+    if (h.disabled[p] !== true) return;
+    h.disabled[p] = false;
+    await h.ports.detectPort?.(p).catch(() => {});
+  };
+  const d = hub.device;
+  if (d === null) {
+    for (let p = 1; p < hub.disabled.length; p++) await again(hub, p);
+    return;
+  }
+  const path = d.route.hubPorts.join(".");
+  for (const o of usbDevices())
+    if (
+      o.host === hub.host &&
+      o.superSpeed &&
+      o.downstream !== null &&
+      o.route.hubPorts.join(".") === path
+    )
+      await again(o.downstream, port);
 }
 
 async function connect(hub: Hub, port: number): Promise<void> {
@@ -1337,14 +1566,8 @@ async function connect(hub: Hub, port: number): Promise<void> {
       }
     }
   }
-  // Given up on: its port is disabled (and lit amber) until it's unplugged; it shows as an unknown device.
   print(`usb ${name}: enumeration failed: ${error}; port disabled`);
-  await hub.ports.disablePort(port).catch(() => {});
-  await hub.ports.indicate?.(port, "error").catch(() => {});
-  const node = new Device("usb", name, "Unknown USB device");
-  node.problem = `its enumeration failed: ${error}`;
-  hub.failed[port] = node;
-  addDevice(hub.node, node);
+  await giveUp(hub, port, `its enumeration failed: ${error}`);
 }
 
 /** Brings what the core knows of a hub's port in line with what's there. */
@@ -1353,34 +1576,34 @@ async function checkPort(hub: Hub, port: number): Promise<void> {
   const st = await hub.ports.portState(port);
   const d = hub.children[port];
   // A disconnect disables the port: a device whose port isn't enabled is gone (or was replaced).
-  if (
+  const left =
     (d !== null && !(st.connected && st.enabled)) ||
-    (hub.failed[port] !== null && (!st.connected || st.changed))
-  ) {
+    (hub.failed[port] !== null && (!st.connected || st.changed));
+  if (left) {
     await detach(hub, port);
     if (hub.failed[port] === null)
       await hub.ports.indicate?.(port, "auto").catch(() => {});
     // Still there, its port disabled under it (an error on the bus): enumerated again, but not forever.
     if (d !== null && st.connected && !st.changed) {
-      if (++hub.restarts[port] > MAX_RESTARTS) {
+      const r = hub.restarts[port];
+      if (timeNow() - r.at > RESTART_WINDOW) r.count = 0;
+      r.at = timeNow();
+      if (++r.count > MAX_RESTARTS) {
         print(
           `usb ${hub.portName(port)}: lost ${MAX_RESTARTS} times; left alone until it's plugged in again`,
         );
-        const node = new Device(
-          "usb",
-          hub.portName(port),
-          "Unknown USB device",
-        );
-        node.problem = `it was lost ${MAX_RESTARTS} times`;
-        hub.failed[port] = node;
-        addDevice(hub.node, node);
+        await giveUp(hub, port, `it was lost ${MAX_RESTARTS} times`);
         return;
       }
     }
   }
-  if (!st.connected || st.changed) hub.restarts[port] = 0;
+  if (!st.connected || st.changed) hub.restarts[port].count = 0;
+  if (!st.connected && (left || st.changed) && !hub.ports.superSpeedPort(port))
+    await lookAgain(hub, port);
   if (d !== null && !d.gone && d.suspended && !st.suspended && st.enabled)
     d.woke();
+  // (A port that was without power isn't disabled any more.)
+  if (st.connected || st.overCurrent) hub.disabled[port] = false;
   if (st.overCurrent) return; // (it has no power: its hub gives it back once that's over)
   if (
     st.connected &&

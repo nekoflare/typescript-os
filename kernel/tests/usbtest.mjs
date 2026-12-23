@@ -468,6 +468,8 @@ class HubModel extends Model {
     this.changes = new Queue();
     this.pending = 0;
     this.depth = -1;
+    this.status = 0;
+    this.change = 0;
   }
   powerBit() {
     return this.ss ? 1 << 9 : 1 << 8;
@@ -476,6 +478,8 @@ class HubModel extends Model {
     const port = this.ports[p];
     port.child = child;
     port.stuck = stuck;
+    // (In eSS.Disabled it sees nothing.)
+    if (this.ss && ((port.status >> 5) & 0xf) === 4) return;
     if (port.status & this.powerBit()) {
       port.status |= 1;
       if (this.ss)
@@ -499,6 +503,14 @@ class HubModel extends Model {
     port.change |= 8;
     this.notify(p);
   }
+  /** Too much current from all its ports together: they lose their power (USB 2.0 11.12.5). */
+  hubOverCurrent(on) {
+    this.status = on ? 2 : 0;
+    this.change = 2;
+    for (const port of this.ports.slice(1))
+      if (on) port.status &= ~(this.powerBit() | 1 | 2);
+    this.notify(0);
+  }
   notify(p) {
     this.pending |= 1 << p;
     if (this.changes.waiters.length) {
@@ -518,7 +530,18 @@ class HubModel extends Model {
       if (type !== (this.ss ? SS_HUB_DESC : HUB_DESC)) throw stall();
       const chars = (this.o.indicators ? 0x80 : 0) | 0x01; // individual power switching
       const d = this.ss
-        ? bytes(12, SS_HUB_DESC, this.n, le16(chars), 50, 0, 0, 0, 0, 0, 0)
+        ? bytes(
+            12,
+            SS_HUB_DESC,
+            this.n,
+            le16(chars),
+            50,
+            0,
+            0,
+            le16(this.o.delay ?? 0),
+            0,
+            0,
+          )
         : bytes(9, HUB_DESC, this.n, le16(chars), 50, 0, 0, 0xff);
       return d.slice(0, s.length);
     }
@@ -526,7 +549,12 @@ class HubModel extends Model {
       this.depth = s.value;
       return new Uint8Array(0);
     }
-    if (s.request === 0 && recipient === 0) return bytes(0, 0, 0, 0);
+    if (s.request === 0 && recipient === 0)
+      return bytes(le16(this.status), le16(this.change));
+    if (s.request === 1 && recipient === 0) {
+      this.change &= ~(1 << s.value);
+      return new Uint8Array(0);
+    }
     if (s.request === 0 && recipient === 3) {
       if (port === undefined) throw stall();
       return bytes(le16(port.status), le16(port.change)).slice(0, s.length);
@@ -599,7 +627,12 @@ class HubModel extends Model {
     }
     if (f === 5 && set) {
       port.status = (port.status & ~(0xf << 5)) | (selector << 5);
-      if (selector === 4) port.status &= ~2;
+      if (selector === 4) {
+        port.status &= ~3;
+        port.change |= 1;
+        setTimeout(() => this.notify(p), 1);
+      }
+      if (selector === 5 && port.child) this.plug(p, port.child);
       return new Uint8Array(0);
     }
     if (f === 1 && !set) {
@@ -3542,6 +3575,194 @@ const keyEvents = () =>
     JSON.stringify(clear),
   );
   hc.unplug(7);
+  await settled();
+}
+
+// --- The core: what waits for what, and what devices are told.
+{
+  // A control transfer that's lost behind a TT: its buffer cleared (the data stage went IN), and the device's next request waits for that.
+  const hs = new HubModel({
+    speed: "high",
+    ports: 4,
+    selfPowered: true,
+    product: "Slow TT",
+  });
+  const m = new VendorModel({ product: "Behind It", speed: "full" });
+  hc.plug(7, hs);
+  await settled();
+  hs.plug(2, m);
+  await settled();
+  const d = device("1-7.2");
+  const order = [];
+  const { classRequest } = hs;
+  let cleared = null;
+  hs.classRequest = async (s, data) => {
+    if (s.request !== 8) return classRequest.call(hs, s, data);
+    cleared = s.value;
+    order.push("clearing");
+    await sleep(100);
+    order.push("cleared");
+    return new Uint8Array(0);
+  };
+  m.classRequest = async (s) => {
+    order.push(s.request === 1 ? "lost" : "next");
+    if (s.request === 1) throw new k.UsbError("transaction", "lost");
+    return bytes(1);
+  };
+  const lost = d.controlIn(0x40, 1, 0, 0, 1).catch((e) => e.status);
+  await lost;
+  await d.controlIn(0x40, 2, 0, 0, 1);
+  check(
+    "a lost control transfer's TT buffer is cleared (the default pipe's, IN), and the device's next request waits for it",
+    order.join() === "lost,clearing,cleared,next" &&
+      cleared === ((d.address << 4) | (1 << 15)),
+    `${order.join()} ${cleared}`,
+  );
+  hc.unplug(7);
+  await settled();
+}
+{
+  // Clearing a halt: the device first, then the controller, transfers waiting.
+  const m = new VendorModel({ product: "Halting" });
+  hc.plug(3, m);
+  await settled();
+  const d = device("1-3");
+  const order = [];
+  let refuse = false;
+  const { control } = m;
+  m.control = async (s, data) => {
+    if (s.request === 1 && s.requestType === 2) {
+      order.push("device");
+      await sleep(20);
+      if (refuse) throw stall();
+      return new Uint8Array(0);
+    }
+    return control.call(m, s, data);
+  };
+  m.transfer = async () => {
+    order.push("transfer");
+    return bytes(1);
+  };
+  m.slot.resetEndpoint = async () => void order.push("controller");
+  const clear = d.clearHalt(0x81);
+  const t = d.transfer(0x81, 1);
+  await Promise.all([clear, t]);
+  refuse = true;
+  const failed = await d.clearHalt(0x81).catch((e) => e.status);
+  check(
+    "clearHalt: CLEAR_FEATURE, then the controller's side, then what was queued meanwhile; refused, the controller's stays as it is",
+    order.join() === "device,controller,transfer,device" && failed === "stall",
+    `${order.join()} ${failed}`,
+  );
+
+  // A request as it's being suspended: it waits, and the device is woken for it; one that comes in time calls the suspend off.
+  const { suspendPort } = hc;
+  let suspends = 0;
+  hc.suspendPort = async (p) => {
+    suspends++;
+    await sleep(100);
+    return suspendPort.call(hc, p);
+  };
+  refuse = false;
+  const going = d.suspend();
+  await sleep(50);
+  const got = await d.controlIn(0, 0, 0, 0, 2).catch((e) => e.status);
+  await going;
+  const woken = got.length === 2 && !d.suspended && suspends === 1;
+  const slow = m.control;
+  m.control = async (s, data) => {
+    if (s.request === 3) await sleep(50); // (arming its remote wakeup)
+    return slow.call(m, s, data);
+  };
+  const off = d.suspend();
+  await sleep(20);
+  const other = d.controlIn(0, 0, 0, 0, 2);
+  await Promise.all([off, other]);
+  check(
+    "a request while its port is being suspended wakes it after; one before that keeps it awake",
+    woken && !d.suspended && suspends === 1,
+    `${got} ${d.suspended} ${suspends}`,
+  );
+  // A port that can't be suspended isn't asked at every turn.
+  suspends = 0;
+  hc.suspendPort = async () => {
+    suspends++;
+    throw new k.UsbError("error", "it won't");
+  };
+  await sleep(20000);
+  check(
+    "a suspend that keeps failing is tried again later and later",
+    suspends >= 2 && suspends <= 4,
+    String(suspends),
+  );
+  hc.suspendPort = suspendPort;
+  hc.unplug(3);
+  await settled();
+}
+{
+  // SET_ISOCH_DELAY: each link's 40 ns, and the hub's own delay.
+  const ssh = new HubModel({
+    speed: "super",
+    ports: 2,
+    selfPowered: true,
+    product: "SS Hub",
+    delay: 360,
+  });
+  const ss = new VendorModel({ product: "SS", speed: "super" });
+  hc.plug(7, ssh);
+  await settled();
+  ssh.plug(1, ss);
+  await settled();
+  const delays = [ssh, ss].map(
+    (x) => x.requests.find((r) => r.request === 49)?.value,
+  );
+  check(
+    "SuperSpeed devices are told how long packets take to them; one that refuses is used all the same",
+    delays.join() === "40,440" && device("1-7.1") !== null,
+    delays.join(),
+  );
+  hc.unplug(7);
+  await settled();
+
+  // One that lists no languages: no strings asked for as it's enumerated, US English's when one's needed; and a second configuration its port has too little power for.
+  const iface = {
+    number: 0,
+    cls: 0xff,
+    endpoints: [{ addr: 0x81, type: 2, mps: 512 }],
+  };
+  const m = new Model({
+    product: "Wordless",
+    configs: [
+      { interfaces: [iface], maxPower: 100 },
+      { interfaces: [iface], maxPower: 510 },
+    ],
+  });
+  const { control } = m;
+  const asked = [];
+  m.control = async (s, data) => {
+    if (s.request === 6 && s.value >> 8 === 3) {
+      asked.push([s.value & 0xff, s.index]);
+      if ((s.value & 0xff) === 0) return bytes(2, 3);
+    }
+    return control.call(m, s, data);
+  };
+  hc.plug(3, m);
+  await settled();
+  const d = device("1-3");
+  const during = asked.length;
+  const name = await d.string(2);
+  check(
+    "a device that lists no languages is asked for a string in US English, and only when it's needed",
+    during === 1 && name === "Wordless" && asked.at(-1).join() === "2,1033",
+    JSON.stringify(asked),
+  );
+  const no = await d.chooseConfiguration(2).catch((e) => e.message);
+  check(
+    "a configuration its port has too little power for isn't set",
+    /needs 510 mA, and its port has 500 mA/.test(no) && m.config === 1,
+    String(no),
+  );
+  hc.unplug(3);
   await settled();
 }
 
@@ -8237,7 +8458,7 @@ for (const d of [
   });
   hc.plug(7, rk);
   await settled();
-  await device("1-7").reset();
+  await device("1-7").reset(0);
   await settled();
   // (The transfer the reset called off still waits on the model's queue, and takes its next report.)
   rk.send(0, 0, 0, 0, 0, 0, 0, 0);
@@ -8253,13 +8474,20 @@ for (const d of [
   hc.unplug(7);
   await settled();
 
-  // A SuperSpeed hub's port isn't put in eSS.Disabled when its device is given up on (a replug wouldn't be seen).
+  // A SuperSpeed hub's port whose device is given up on is put in eSS.Disabled, for the device to come up at the USB 2.0 hub beside it, and out of that once that's gone.
   const ssh = new HubModel({
     speed: "super",
     ports: 2,
     selfPowered: true,
     product: "SS Hub",
   });
+  const pair = new HubModel({
+    speed: "high",
+    ports: 2,
+    selfPowered: true,
+    product: "Its Other Half",
+  });
+  hc.plug(3, pair);
   hc.plug(7, ssh);
   await settled();
   const bad = new VendorModel({
@@ -8270,24 +8498,46 @@ for (const d of [
   ssh.plug(1, bad);
   await settled();
   await settled();
+  const link = (state) =>
+    ssh.requests.some(
+      (r) => r.request === 3 && r.value === 5 && r.index === ((state << 8) | 1),
+    );
   check(
-    "a SuperSpeed hub's port: its device given up on, its link left as it is (no eSS.Disabled)",
+    "a SuperSpeed hub's port whose device is given up on: its link in eSS.Disabled, the device gone from there",
     logged(/1-7\.1: enumeration failed: .*port disabled/) &&
-      !ssh.requests.some(
-        (r) => r.request === 3 && r.value === 5 && r.index >> 8 === 4,
-      ),
+      link(4) &&
+      !link(5) &&
+      node("1-7.1") === null,
     json(ssh.requests.filter((r) => r.request === 3)),
   );
-  ssh.unplug(1);
+  pair.plug(1, new VendorModel({ product: "Bad, Slowly" }));
   await settled();
-  const good = new VendorModel({ product: "Good", speed: "super" });
-  ssh.plug(1, good);
+  check("it's found on the USB 2.0 hub's port", device("1-3.1") !== null);
+  ssh.ports[1].child = new VendorModel({ product: "Good", speed: "super" });
+  pair.unplug(1);
   await settled();
   check(
-    "and what's plugged in there next is enumerated",
-    device("1-7.1") !== null,
+    "once it's unplugged there, the SuperSpeed port looks for devices again (Rx.Detect)",
+    link(5) && device("1-7.1")?.product === "Good",
   );
   hc.unplug(7);
+  await settled();
+
+  // Too much current from all a hub's ports together.
+  pair.plug(2, new VendorModel({ product: "Hungry" }));
+  await settled();
+  const hungry = device("1-3.2") !== null;
+  pair.hubOverCurrent(true);
+  await settled();
+  const without = device("1-3.2") === null;
+  pair.hubOverCurrent(false);
+  await settled();
+  check(
+    "a hub's over-current: what's on its ports goes, and is back as they get their power back",
+    hungry && without && device("1-3.2") !== null,
+    `${hungry} ${without}`,
+  );
+  hc.unplug(3);
   await settled();
 
   // Over-currents that keep coming: the port's power back at once three times, then after a while.

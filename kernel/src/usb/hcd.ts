@@ -155,6 +155,16 @@ export type UsbStatus =
   | "overrun"
   | "error";
 
+/** Why a transfer failed where that leaves its endpoint halted: until it's cleared, whatever's next on it fails. */
+export const HALTS: ReadonlySet<UsbStatus> = new Set<UsbStatus>([
+  "stall",
+  "babble",
+  "transaction",
+  "data buffer",
+  "overrun",
+  "error",
+]);
+
 /** The most a bulk or interrupt transfer may move. */
 export const MAX_TRANSFER = 1 << 20;
 
@@ -181,8 +191,12 @@ export interface HostController {
   portProtocol(port: number): string;
   /** Resets port `port` and enables it: the speed of what's on it, or null if nothing is (or it didn't come up). A USB 3 port whose link is stuck gets a warm reset. */
   resetPort(port: number): Promise<UsbSpeed | null>;
-  /** Disables the port (what's on it is ignored until it's plugged in again). */
+  /** Disables the port: what's on it is ignored until it's plugged in again. A SuperSpeed port stays disabled until detectPort, whatever's plugged in. */
   disablePort(port: number): Promise<void>;
+  /** Whether it's a SuperSpeed port (none, if there's no such function). */
+  superSpeedPort?(port: number): boolean;
+  /** A SuperSpeed port that was disabled looks for a device again. */
+  detectPort?(port: number): Promise<void>;
   /** Puts the port's link in U3 (suspend), and takes it out again. */
   suspendPort(port: number): Promise<void>;
   resumePort(port: number): Promise<void>;
@@ -257,8 +271,10 @@ export interface HcDevice {
     packets: number[] | Uint8Array[],
     options?: IsoOptions,
   ): Promise<IsoResult>;
-  /** Calls off what's in flight on the endpoint (and stream, if it's given): it fails with "cancelled". */
+  /** Calls off what's in flight on the endpoint (and stream, if it's given): it fails with "cancelled". 0 is the default pipe. */
   cancel(endpoint: number, stream?: number): Promise<void>;
+  /** Its port is about to be suspended: for a controller that wants its endpoints stopped first. */
+  suspend?(): Promise<void>;
   /** The controller's side of clearing an endpoint, halted or not: its toggle or sequence starts anew (the core sends CLEAR_FEATURE(ENDPOINT_HALT) too). */
   resetEndpoint(endpoint: number): Promise<void>;
   /** It's gone, or nobody wants it: frees what the controller had for it. Transfers in flight fail with "gone". */

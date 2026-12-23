@@ -397,7 +397,7 @@ class BulkOnly implements Transport {
       print(
         `usb-storage ${this.usb.name}: the reset recovery failed (${message(e)})`,
       );
-      await this.usb.reset().catch(() => {});
+      await this.usb.reset(this.iface.number).catch(() => {});
     }
   }
 }
@@ -772,7 +772,7 @@ class Uas implements Transport {
         try {
           for (const ep of [...this.streamed(), this.command])
             await this.usb.cancel(ep).catch(() => {});
-          await this.usb.reset();
+          await this.usb.reset(this.iface.number);
           if (
             this.streams > 0 &&
             (await this.usb.setStreams(this.streamed(), this.streams)) <
@@ -963,7 +963,7 @@ class Cbi implements Transport {
       print(
         `usb-storage ${this.usb.name}: the command block reset failed (${message(e)})`,
       );
-      await this.usb.reset().catch(() => {});
+      await this.usb.reset(this.iface.number).catch(() => {});
     }
   }
 }
