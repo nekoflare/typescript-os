@@ -336,6 +336,17 @@ override LDFLAGS += \
 override LDFLAGS += \
     $(call TCH_LINKER_HAS_FLAG,-no-pie)
 
+# With ThinLTO, LLD compiles every module when it links. It keeps what it
+# made of each, and takes that again for what hasn't changed: the same
+# kernel, in seconds rather than minutes. The oldest go when it's over 2 GB.
+ifeq ($(TCH_CC_LTO),1)
+    ifneq ($(call TCH_LINKER_HAS_FLAG,--thinlto-cache-dir),)
+        override LDFLAGS += \
+            -Wl,--thinlto-cache-dir=obj-$(ARCH)/ltocache \
+            -Wl,--thinlto-cache-policy=cache_size_bytes=2g
+    endif
+endif
+
 # Check that the linker links correctly, now that the flags are final.
 ifneq ($(BUILD_GOALS),)
     include gmake-toolchain-helper/link.mk
