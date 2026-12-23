@@ -359,6 +359,16 @@ export const _3DSTATE_BINDING_TABLE_POINTERS_DS = {
     PointertoDSBindingTable: [37, 52, ADDRESS],
   },
 } as const;
+export const _3DSTATE_BINDING_TABLE_POOL_ALLOC = {
+  name: "3DSTATE_BINDING_TABLE_POOL_ALLOC",
+  first: [0x79190002, 0, 0, 0],
+  fields: {
+    DWordLength: [0, 7, UINT],
+    MOCS: [32, 38, UINT, 0, null, true],
+    BindingTablePoolBaseAddress: [44, 95, ADDRESS],
+    BindingTablePoolBufferSize: [108, 127, UINT, 0, { "No Valid Data": 0 }],
+  },
+} as const;
 export const _3DSTATE_BINDING_TABLE_POINTERS_GS = {
   name: "3DSTATE_BINDING_TABLE_POINTERS_GS",
   first: [0x78290000, 0],

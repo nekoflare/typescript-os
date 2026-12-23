@@ -52,9 +52,23 @@ export function parse(text) {
   return commands;
 }
 
-/** What has to have been said before anything's drawn: a context may come from anywhere. */
+/**
+ * What has to have been said before anything's drawn: a context may come from
+ * anywhere. Mesa's decoder doesn't miss what isn't there, so this list is made
+ * by what Mesa's drivers send (iris_state.c, anv's genX_*.c). Of that, ours
+ * leaves out on purpose:
+ *
+ * - 3DSTATE_CPS_POINTERS: only anv sends it; no pixels are shaded coarsely
+ *   (3DSTATE_PS_EXTRA doesn't say so).
+ * - 3DSTATE_BTD, STATE_COMPUTE_MODE: ray tracing's and compute shaders'.
+ * - CS_DEBUG_MODE2 (a register): how constants that are pushed are addressed;
+ *   nothing's pushed.
+ * - 3DSTATE_POLY_STIPPLE_PATTERN, 3DSTATE_LINE_STIPPLE: nothing's stippled
+ *   (3DSTATE_WM, which is needed, says so).
+ */
 const NEEDED = `
-  STATE_BASE_ADDRESS STATE_SYSTEM_MEM_FENCE_ADDRESS 3DSTATE_3D_MODE
+  STATE_BASE_ADDRESS 3DSTATE_BINDING_TABLE_POOL_ALLOC
+  STATE_SYSTEM_MEM_FENCE_ADDRESS 3DSTATE_3D_MODE
   3DSTATE_DRAWING_RECTANGLE_FAST 3DSTATE_SAMPLE_PATTERN
   3DSTATE_AA_LINE_PARAMETERS 3DSTATE_WM_CHROMAKEY 3DSTATE_WM_HZ_OP
   3DSTATE_POLY_STIPPLE_OFFSET 3DSTATE_MESH_CONTROL 3DSTATE_TASK_CONTROL
@@ -131,12 +145,15 @@ export function judge(commands, gpu, shaders) {
     now.set(c.name, c);
     if (c.name === "PIPE_CONTROL") {
       const f = known(c);
+      // (One command that does both forgets first.)
+      if (f["Texture Cache Invalidation Enable"] && !dirty) drawnTo.clear();
+      // It's in memory only once something that's written after it is.
       if (
         f["Render Target Cache Flush Enable"] &&
-        f["Command Streamer Stall Enable"]
+        f["Command Streamer Stall Enable"] &&
+        f["Post Sync Operation"] === "Write Immediate Data"
       )
         dirty = false;
-      if (f["Texture Cache Invalidation Enable"] && !dirty) drawnTo.clear();
       if (f["Post Sync Operation"] !== "No Write")
         covered(f.Address, 8, "a pipe control's write");
       continue;
@@ -151,9 +168,13 @@ export function judge(commands, gpu, shaders) {
     const dynamic = base["Dynamic State Base Address"];
     const surfaces = base["Surface State Base Address"];
     const instructions = base["Instruction Base Address"];
+    const pool = get("3DSTATE_BINDING_TABLE_POOL_ALLOC");
+    const tables = pool["Binding Table Pool Base Address"];
+    const room = pool["Binding Table Pool Buffer Size"] * 4096;
     for (const [address, what] of [
       [dynamic, "dynamic state"],
       [surfaces, "surfaces"],
+      [tables, "binding tables"],
       [instructions, "instructions"],
     ])
       if (address % 4096 !== 0 || gpu.at(address) === null)
@@ -292,8 +313,10 @@ export function judge(commands, gpu, shaders) {
         const pointer = get(`3DSTATE_BINDING_TABLE_POINTERS_${stage}`)[
           `Pointer to ${stage} Binding Table`
         ];
-        covered(surfaces + pointer, s.surfaces.length * 4, "a binding table");
-        const table = gpu.at(surfaces + pointer);
+        const size = s.surfaces.length * 4;
+        if (pointer + size > room) no("a binding table beyond the pool");
+        covered(tables + pointer, size, "a binding table");
+        const table = gpu.at(tables + pointer);
         s.surfaces.forEach((use, i) => {
           const offset = table.readUInt32LE(i * 4);
           if (offset === 0 || offset % 64 !== 0)

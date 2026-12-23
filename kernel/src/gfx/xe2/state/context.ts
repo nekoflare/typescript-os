@@ -69,6 +69,13 @@ function begin(b: Words, p: Places): void {
     BindlessSurfaceStateSize: p.surfacesSize / 64 - 1,
     BindlessSamplerStateBaseAddressModifyEnable: true,
   });
+  // (Binding tables' pointers count from here, not from the surfaces' base;
+  // what's in the tables does from that.)
+  b.emit(P._3DSTATE_BINDING_TABLE_POOL_ALLOC, {
+    MOCS,
+    BindingTablePoolBaseAddress: p.surfaces,
+    BindingTablePoolBufferSize: p.surfacesSize / PAGE,
+  });
   b.emit(P.PIPE_CONTROL, {
     CommandStreamerStallEnable: true,
     TextureCacheInvalidationEnable: true,
@@ -168,13 +175,17 @@ export function prologue(b: Words, p: Places, limits: Limits): void {
 }
 
 /** Before another pass: what the ones before it drew can be read, and drawn onto. */
-export function betweenPasses(b: Words): void {
+export function betweenPasses(b: Words, odds: number): void {
+  // (Caches that are written back are only certain to be once something that's
+  // written after them is; the next command forgets at once.)
   b.emit(P.PIPE_CONTROL, {
     CommandStreamerStallEnable: true,
     RenderTargetCacheFlushEnable: true,
     DepthCacheFlushEnable: true,
     // (Which goes with other targets at the same places of binding tables.)
     StallAtPixelScoreboard: true,
+    PostSyncOperation: "Write Immediate Data",
+    Address: odds,
   });
   b.emit(P.PIPE_CONTROL, { TextureCacheInvalidationEnable: true });
 }

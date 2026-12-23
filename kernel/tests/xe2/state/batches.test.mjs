@@ -186,6 +186,17 @@ await scene("flat", [
     ["3DSTATE_BINDING_TABLE_POINTERS_PS", "Pointer to PS Binding Table", 4096],
     ["3DSTATE_VERTEX_BUFFERS", "Buffer Size", -4000],
     ["STATE_BASE_ADDRESS", "Surface State Base Address", 4096],
+    [
+      ...[
+        "3DSTATE_BINDING_TABLE_POOL_ALLOC",
+        "Binding Table Pool Base Address",
+      ],
+      4096,
+    ],
+    [
+      ...["3DSTATE_BINDING_TABLE_POOL_ALLOC", "Binding Table Pool Buffer Size"],
+      -1000,
+    ],
     ["3DPRIMITIVE", "Vertex Count Per Instance", 100000],
   ]) {
     const other = last.map((c) => {
@@ -196,6 +207,14 @@ await scene("flat", [
     ok(refused(other), `${name}'s ${field} may be anything`);
   }
 }
+// Nor one where what was drawn is read, and nothing's written after it was
+// written back (between passes): that needs one with several passes.
+const unwritten = (batch) =>
+  batch.map((c) =>
+    c.name === "PIPE_CONTROL" && c.fields["Stall At Pixel Scoreboard"]
+      ? { ...c, fields: { ...c.fields, "Post Sync Operation": "No Write" } }
+      : c,
+  );
 const [small, large] = [picture(16, 9), picture(200, 150)];
 const stretch = (c) => {
   c.Clear(0x202020);
@@ -309,6 +328,18 @@ for (const SampleCount of [1, 4])
 await scene("a part", [
   traced({ SampleCount: 4, Dest: { x0: 40, y0: 30, x1: 280, y1: 190 } }),
 ]);
+{
+  const batch = unwritten(d.last);
+  const passes = batch.filter((c, i) => c !== d.last[i]).length;
+  ok(passes > 0, "nothing's written back between passes");
+  let why = "";
+  try {
+    judge(batch, d.gpu, d.shaders);
+  } catch (e) {
+    why = e.message;
+  }
+  ok(/caches weren't written back/.test(why), `without a write: "${why}"`);
+}
 
 // ---------------------------------------------------------------- the compositor
 

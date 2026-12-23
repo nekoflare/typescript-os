@@ -100,8 +100,8 @@ const DYNAMIC_MOST = 64 * 1024 * 1024;
 /** Scratch memory's states are first there: for threads of 2 KiB, 4 KiB and so on, up to 256 KiB. */
 const SCRATCH_LEAST = 2048;
 const SCRATCH_KINDS = 8;
-/** Copies' source: uncached (PAT). */
-const COPY_PAT = 12;
+/** Copies' source (PAT): written back, as it's drawn to. (12, for what may be compressed, isn't for this: nothing of ours is, and Wa_18038669374 wants neither 10 nor 12 used.) */
+const COPY_PAT = 0;
 /** The clock's times have so many bits. */
 const TIME_BITS = 36;
 /** A pipeline's shaders are 0 and 1. */
@@ -366,7 +366,7 @@ class Pass implements gpu.GPURenderPassEncoder {
   ): void {
     const { device, r } = this;
     const { commands: c } = r;
-    if (this.passes++ > 0) betweenPasses(c);
+    if (this.passes++ > 0) betweenPasses(c, device.odds.address);
     if (times !== null) {
       device.uses(times.block);
       timeBefore(c, times.block.address);
