@@ -40,7 +40,10 @@ for (const s of shaders()) {
   // (Immediates of 16 bits we write twice, and Mesa's assembler once.)
   const again = assembled(made.text);
   const short = (n) =>
-    n % 4 === 3 && insts[n >> 2].src.some((o) => o.file === "imm");
+    n % 4 === 3 &&
+    insts[n >> 2].src.some(
+      (o) => o.file === "imm" && ["w", "uw", "hf"].includes(o.type),
+    );
   const other = made.code.findIndex((w, n) =>
     short(n) ? (w ^ again[n]) << 16 !== 0 : w !== again[n],
   );
