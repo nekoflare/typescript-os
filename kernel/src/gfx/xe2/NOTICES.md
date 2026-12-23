@@ -37,6 +37,18 @@ isn't the one above is named with its own. Paths are of `src/intel/`.
 - `compiler/gen/gen_enums.h`, `gen_types.h`: the instruction's fields, types,
   message units.
 
+## messages/
+
+- `compiler/gen/gen_helpers.h` (`lsc_msg_desc`), `gen_encoding.cpp` (extended
+  descriptors), `compiler/brw/brw_eu.h` (`brw_sampler_desc`,
+  `brw_fb_write_desc`): `send.ts`.
+- `compiler/brw/brw_sampler.c`: the sampler's parameters and their order.
+- `compiler/brw/brw_thread_payload.cpp`, `compiler/jay/jay_from_nir.c`: what a
+  thread begins with, pixels' places, and render target writes.
+- `compiler/brw/brw_lower_fill_spill.cpp`: how scratch memory is reached.
+- `blorp/blorp_clear.c` (`get_mcs_ambiguate_pixel`): which slice has which
+  sample.
+
 ## waits/
 
 - `compiler/jay/jay_lower_scoreboard.c`: the rules.
