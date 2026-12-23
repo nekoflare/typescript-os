@@ -2282,6 +2282,141 @@ const keyEvents = () =>
   await settled();
 }
 {
+  // A pen and a touchscreen in one interface, the screen's fingers one a
+  // report, with no count; X and Y in a physical collection of their own;
+  // the pen's Device Mode has it say it's a pen, not several inputs.
+  const bit = (...usages) => [
+    H.page(0x0d),
+    ...usages.map((u) => H.usage(u)),
+    H.min(0),
+    H.max(1),
+    H.size(1),
+    H.count(usages.length),
+    H.input(DATA_VAR),
+    H.count(8 - usages.length),
+    H.input(CONST),
+  ];
+  const xy = [
+    H.page(1),
+    H.collection(0),
+    H.usage(0x30),
+    H.usage(0x31),
+    H.min(0),
+    H.max(4095),
+    H.size(16),
+    H.count(2),
+    H.input(DATA_VAR | 0x40), // with a null state
+    H.end(),
+  ];
+  const screen = [
+    H.page(0x0d),
+    H.usage(4),
+    H.collection(1),
+    H.id(1),
+    H.usage(0x22),
+    H.collection(2),
+    ...bit(0x42),
+    H.usage(0x51),
+    H.max(255),
+    H.size(8),
+    H.count(1),
+    H.input(DATA_VAR),
+    ...xy,
+    H.end(),
+    H.end(),
+  ];
+  const mode = (id) => [
+    H.page(0x0d),
+    H.usage(0x0e),
+    H.collection(1),
+    H.id(id),
+    H.usage(0x52),
+    H.usage(0x53),
+    H.min(0),
+    H.max(3),
+    H.size(8),
+    H.count(2),
+    H.feature(DATA_VAR),
+    H.end(),
+  ];
+  const stylus = [
+    H.page(0x0d),
+    H.usage(2),
+    H.collection(1),
+    H.id(2),
+    H.usage(0x20),
+    H.collection(0),
+    ...bit(0x42, 0x44, 0x5a, 0x45, 0x32),
+    ...xy,
+    H.end(),
+    H.end(),
+  ];
+  const both = new HidModel({
+    product: "Pen and Touch",
+    report: [...screen, ...stylus],
+  });
+  hc.plug(7, both);
+  await settled();
+  const said = async (f) => {
+    T.input.length = 0;
+    f();
+    await sleep(30);
+    return T.input
+      .filter((e) => e.type === "position")
+      .map(
+        (e) =>
+          `${Math.round(e.x * 4096)},${Math.round(e.y * 4096)}:${e.buttons}`,
+      )
+      .join(" ");
+  };
+  const finger = (tip, id, x, y) => both.send(1, tip, id, le16(x), le16(y));
+  const pen = (bits, x, y) => both.send(2, bits, le16(x), le16(y));
+  let got = await said(() => {
+    finger(1, 1, 100, 100);
+    finger(1, 2, 3000, 3000); // another finger: the first stays the pointer
+    finger(1, 1, 110, 100);
+    finger(0, 2, 3000, 3000);
+    finger(0, 1, 110, 100);
+  });
+  check(
+    "a touchscreen that reports a finger at a time: the pointer stays the first one's",
+    got === "100,100:1 100,100:1 110,100:1 110,100:1 110,100:0",
+    got,
+  );
+  got = await said(() => {
+    pen(0b10000, 500, 500); // in range
+    finger(1, 1, 2000, 2000); // the palm
+    pen(0b10001, 510, 500);
+    finger(0, 1, 2000, 2000);
+    pen(0b10100, 520, 500); // its second barrel button
+    pen(0b11000, 530, 500); // its eraser
+    pen(0, 0xffff, 0xffff); // gone: no position (null)
+  });
+  check(
+    "a palm on the screen while the pen's there moves nothing; the pen's tip, second barrel button and eraser, and it gone without a position",
+    got === "500,500:0 510,500:1 520,500:4 530,500:1 530,500:0",
+    got,
+  );
+  hc.unplug(7);
+  await settled();
+  for (const [name, report, want] of [
+    ["Pen", [...stylus, ...mode(3)], 1],
+    ["Fingers", [...screen, ...mode(3)], 2],
+  ]) {
+    const m = new HidModel({ product: name, report });
+    hc.plug(7, m);
+    await settled();
+    const set = m.sets.find((s) => s.request === 0x09 && s.value === 0x303);
+    check(
+      `Device Mode for ${name === "Pen" ? "a pen: a single input" : "what tells its contacts apart: several"}`,
+      set?.data[1] === want && set.data[2] === 0,
+      JSON.stringify(set),
+    );
+    hc.unplug(7);
+    await settled();
+  }
+}
+{
   // A touchpad: one finger moves, two scroll, its button clicks.
   const finger = [
     H.page(0x0d),
@@ -2653,8 +2788,8 @@ const keyEvents = () =>
   await settled();
   const mode = ts.sets.find((s) => s.request === 0x09 && s.value === 0x302);
   check(
-    "Input Mode set, the rest of its report as GET_REPORT said",
-    mode !== undefined && [...mode.data].join(",") === "2,2,90",
+    "Device Mode set, the rest of its report as GET_REPORT said",
+    mode !== undefined && [...mode.data].join(",") === "2,1,90",
     JSON.stringify(mode),
   );
   hc.unplug(7);
@@ -3771,6 +3906,45 @@ const keyEvents = () =>
     "a configuration its port has too little power for isn't set",
     /needs 510 mA, and its port has 500 mA/.test(no) && m.config === 1,
     String(no),
+  );
+  hc.unplug(3);
+  await settled();
+}
+{
+  // A reset another part's driver asks for: a keyboard is set up again, what it held let go of; a driver that can't go on has the device found anew.
+  const kb = new HidModel({
+    product: "Part of More",
+    boot: 1,
+    report: bootKeyboard(),
+  });
+  hc.plug(3, kb);
+  await settled();
+  const n = node("1-3:1.0");
+  T.input.length = 0;
+  kb.send(0, 0, 5, 0, 0, 0, 0, 0);
+  await until(() => T.input.length > 0);
+  const setUps = () => kb.sets.filter((s) => s.request === 0x0b).length;
+  const before = setUps();
+  await device("1-3").reset(7);
+  await settled();
+  check(
+    "a keyboard whose device was reset for another part of it: set up again, its keys let go of",
+    node("1-3:1.0") === n &&
+      setUps() === before + 1 &&
+      T.input
+        .filter((e) => e.type === "key")
+        .map((e) => e.code + (e.down ? "+" : "-"))
+        .join(" ") === "KeyB+ KeyB-",
+    `${setUps() - before} ${JSON.stringify(T.input)}`,
+  );
+  delete n.instance.reset;
+  const was = device("1-3");
+  const gone = await was.reset(7).catch((e) => e.status);
+  await settled();
+  check(
+    "a driver that can't go on after that: the device is taken away and found anew",
+    gone === "gone" && was.gone && device("1-3") !== null,
+    String(gone),
   );
   hc.unplug(3);
   await settled();

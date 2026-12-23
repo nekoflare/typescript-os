@@ -18,9 +18,9 @@
 // - digitizers (page 13): a pen's tip and barrel are buttons where it
 //   points; a touchscreen's first finger down is the pointer, with the
 //   left button held; a touchpad's moves it, two fingers scroll. Reports
-//   of several fingers each, and fingers spread over reports (hybrid mode),
-//   are gathered into frames; a multi-touch device is asked for them
-//   (Input Mode) rather than its mouse emulation;
+//   of several fingers each, fingers spread over reports (hybrid mode), and
+//   a finger a report are gathered into frames; a digitizer is asked for
+//   its contacts (Device Mode) rather than its mouse emulation;
 // and lights a keyboard's LEDs (page 8: the locks, Compose and Kana) when
 // they change (hw/input/inputdev.ts), with output reports: on its
 // interrupt OUT endpoint if it has one, else by SET_REPORT (HID 1.11 4.4).
@@ -32,7 +32,7 @@
 // where its HID descriptor says, which may come before the endpoints' or
 // after them), SET_PROTOCOL on boot interfaces (the report protocol: the
 // firmware may have left the boot one), SET_IDLE(0) (reports only when
-// something changes), then a digitizer's Input Mode. A device that gets
+// something changes), then a digitizer's Device Mode. A device that gets
 // any but the first wrong is used even so. A boot keyboard or mouse whose
 // report descriptor can't be read, or won't parse, is run in the boot
 // protocol, with its layout. An interface without an interrupt IN
@@ -46,7 +46,7 @@
 // It talks to the device only through the core (core.ts): control
 // requests and its interrupt pipes, whatever the host controller. Parts
 // are derived from FreeBSD's (BSD-2-Clause: ./NOTICES.md).
-import { print } from "jsos:intrinsics";
+import { print, timeNow } from "jsos:intrinsics";
 import type { Driver, DriverInstance } from "@/hw/device";
 import { powerButton } from "@/hw/acpi/events";
 import { emitInput, watchLeds } from "@/hw/input/inputdev";
@@ -118,21 +118,30 @@ const LED_KANA = usage(PAGE_LED, 5);
 const DIG_TOUCHSCREEN = usage(PAGE_DIGITIZER, 0x04);
 const DIG_TOUCHPAD = usage(PAGE_DIGITIZER, 0x05);
 const DIG_CONFIGURATION = usage(PAGE_DIGITIZER, 0x0e);
+const DIG_STYLUS = usage(PAGE_DIGITIZER, 0x20);
+const DIG_PUCK = usage(PAGE_DIGITIZER, 0x21);
+const DIG_FINGER = usage(PAGE_DIGITIZER, 0x22);
 const DIG_IN_RANGE = usage(PAGE_DIGITIZER, 0x32);
-const DIG_INVERT = usage(PAGE_DIGITIZER, 0x3c);
+const DIG_TOUCH = usage(PAGE_DIGITIZER, 0x33); // what a pen's tip is, of a touchpad's finger
 const DIG_TIP = usage(PAGE_DIGITIZER, 0x42);
 const DIG_BARREL = usage(PAGE_DIGITIZER, 0x44);
 const DIG_ERASER = usage(PAGE_DIGITIZER, 0x45);
 const DIG_CONFIDENCE = usage(PAGE_DIGITIZER, 0x47);
 const DIG_CONTACT_ID = usage(PAGE_DIGITIZER, 0x51);
-const DIG_INPUT_MODE = usage(PAGE_DIGITIZER, 0x52);
+const DIG_DEVICE_MODE = usage(PAGE_DIGITIZER, 0x52);
+const DIG_DEVICE_ID = usage(PAGE_DIGITIZER, 0x53);
 const DIG_CONTACT_COUNT = usage(PAGE_DIGITIZER, 0x54);
 const DIG_SURFACE_SWITCH = usage(PAGE_DIGITIZER, 0x57);
 const DIG_BUTTON_SWITCH = usage(PAGE_DIGITIZER, 0x58);
 const DIG_SECONDARY_BARREL = usage(PAGE_DIGITIZER, 0x5a);
-/** Input Mode's values: what a touchscreen (multi-input) and a touchpad (precision touchpad) are asked for. */
+/** Device Mode's values (HID Usage Tables 16.7): a pen's (one input), a touchscreen's (several, each with its Contact Identifier), and a precision touchpad's. */
+const MODE_SINGLE_INPUT = 1;
 const MODE_MULTI_INPUT = 2;
 const MODE_TOUCHPAD = 3;
+/** The most contacts a frame may have, whatever a device says. */
+const MAX_CONTACTS = 256;
+/** A contact that isn't in what its digitizer reports for this long is gone: its last report was lost (ms). */
+const CONTACT_GONE = 250;
 
 // The keyboard page's usages (HID Usage Tables 10) as KeyboardEvent.code;
 // those it has no code for (International6-9, Lang6-9, the mainframes'
@@ -530,16 +539,29 @@ function capabilities(r: ReportDescriptor): Capabilities {
 /** A digitizer's contact (a finger, or the pen), as one report says it. */
 type Contact = {
   id: number;
+  /** Its Contact Identifier said which it is. */
+  identified: boolean;
+  /** Touching (a pen's tip, or its eraser). */
   tip: boolean;
   inRange: boolean;
-  barrel: boolean;
-  eraser: boolean;
+  /** The buttons of its barrel, as the pointer's. */
+  barrel: number;
   confident: boolean;
   x: number;
   y: number;
   hasX: boolean;
   hasY: boolean;
 };
+
+/** The transducer (a finger, a stylus, a puck) a field is of: the innermost such collection it's in (0: none, HID Usage Tables 16.2). */
+function transducer(f: HidField): number {
+  for (let i = f.within.length - 1; i >= 0; i--) {
+    const u = f.within[i].usage;
+    if (u === DIG_FINGER || u === DIG_STYLUS || u === DIG_PUCK)
+      return f.within[i].id;
+  }
+  return 0;
+}
 
 /** Which keys a report says anything of: every key usage its fields have, and those its variable fields have. */
 type Coverage = { all: Set<number>; variable: Set<number> };
@@ -556,20 +578,28 @@ class HidDevice {
   private y = 0;
   private stopped = false;
   private stopLeds: (() => void) | null = null;
-  /** The LEDs to light once the report on its way is done (null: none), and whether one is. */
+  /** The LEDs that are lit, those to light once the report on its way is done (null: none), and whether one is. */
+  private leds: Leds | null = null;
   private ledsNext: Leds | null = null;
   private lighting = false;
   /** Reading its interrupt IN endpoint. */
   private reading = false;
   readonly kind: string;
-  // A multi-touch frame being gathered (hybrid mode: over several reports), and what the last one did.
+  // A multi-touch frame being gathered (hybrid mode: over several reports), how many contacts of it are still to come, and what the last one did.
   private frame: Contact[] = [];
-  private expected = 0;
+  private frameButtons = 0;
+  private toCome = 0;
+  /** The contacts there are, of digitizers that report one at a time. */
+  private tracked: { app: number; contact: Contact; at: number }[] = [];
+  /** The digitizer whose contact is the pointer, and when it last said so. */
+  private pointing: { app: number; at: number } | null = null;
   private primary = -1;
   private lastX = 0;
   private lastY = 0;
   private scroll = 0;
   private touching = false;
+  private penX = 0;
+  private penY = 0;
   private penButtons = 0;
 
   constructor(
@@ -625,8 +655,20 @@ class HidDevice {
     );
   }
 
-  /** SET_PROTOCOL on boot interfaces; SET_IDLE(0): reports only when something changes; a digitizer's Input Mode; the LEDs. */
   async setUp(): Promise<void> {
+    await this.configure();
+    if (this.caps.leds > 0) this.stopLeds = watchLeds((l) => this.light(l));
+  }
+
+  /** Its device was reset, and is as it was when it started: nothing's held any more, and it's set up again. */
+  async setUpAgain(): Promise<void> {
+    this.letGo();
+    await this.configure();
+    if (this.leds !== null) this.light(this.leds);
+  }
+
+  /** SET_PROTOCOL on boot interfaces; SET_IDLE(0): reports only when something changes; a digitizer's Device Mode. */
+  private async configure(): Promise<void> {
     const n = this.iface.number;
     // What the device gets wrong of these is gone on from: it works without them.
     const optional = async (f: () => Promise<void>): Promise<void> => {
@@ -649,8 +691,7 @@ class HidDevice {
       await optional(() =>
         this.usb.controlOut(TYPE_CLASS | RECIPIENT_INTERFACE, SET_IDLE, 0, n),
       );
-    await optional(() => this.inputMode());
-    if (this.caps.leds > 0) this.stopLeds = watchLeds((l) => this.light(l));
+    await optional(() => this.deviceMode());
   }
 
   /** GET_REPORT (HID 1.11 7.2.1): a report as the device has it now, `length` bytes, its ID byte first if reports are numbered. */
@@ -693,30 +734,50 @@ class HidDevice {
     );
   }
 
+  /** What usage `u` of a digitizer's feature field is set to, if it's one that has it report its contacts; null for any other, or a mode the field has no value for. */
+  private digitizerSetting(f: HidField, u: number): number | null {
+    // (Device Identifier 0: all the digitizers of the device.)
+    if (u === DIG_DEVICE_ID) return 0;
+    if (u === DIG_SURFACE_SWITCH || u === DIG_BUTTON_SWITCH) return 1;
+    if (u !== DIG_DEVICE_MODE) return null;
+    const several = this.descriptor.reports.some(
+      (r) =>
+        r.kind === "input" &&
+        r.fields.some((x) => x.usages.includes(DIG_CONTACT_ID)),
+    );
+    const mode = !several
+      ? MODE_SINGLE_INPUT
+      : this.caps.touchpad && f.logicalMax >= MODE_TOUCHPAD
+        ? MODE_TOUCHPAD
+        : MODE_MULTI_INPUT;
+    return mode >= f.logicalMin && mode <= f.logicalMax ? mode : null;
+  }
+
   /**
-   * A multi-touch device starts as a mouse (or single-touch): its feature
-   * reports' Input Mode asks for contacts. What else such a report holds
-   * (a device index, a latency mode) keeps the device's values, if it
-   * says them.
+   * A digitizer starts as a mouse: its feature reports' Device Mode asks
+   * for contacts, and a touchpad's Surface Switch and Button Switch have
+   * it say them. What else such a report holds (a latency mode) keeps the
+   * device's values, if it says them.
    */
-  private async inputMode(): Promise<void> {
+  private async deviceMode(): Promise<void> {
     const d = this.descriptor;
-    const mode = this.caps.touchpad ? MODE_TOUCHPAD : MODE_MULTI_INPUT;
-    const ours = (u: number): boolean =>
-      u === DIG_INPUT_MODE ||
-      u === DIG_SURFACE_SWITCH ||
-      u === DIG_BUTTON_SWITCH;
     for (const r of d.reports) {
       if (r.kind !== "feature") continue;
-      const fields = r.fields.filter(
-        (f) => !f.constant && f.variable && f.usages.some(ours),
+      const usages = (f: HidField): number[] => f.usages.slice(0, f.count);
+      const filled = r.fields.filter((f) => !f.constant);
+      const fields = filled.filter((f) => f.variable);
+      // (A Device Identifier alone sets nothing.)
+      const sets = fields.some((f) =>
+        usages(f).some(
+          (u) => u !== DIG_DEVICE_ID && this.digitizerSetting(f, u) !== null,
+        ),
       );
-      if (fields.length === 0) continue;
+      if (!sets) continue;
       const length = reportBytes(d, r);
-      const others = r.fields.some(
+      const others = filled.some(
         (f) =>
-          !f.constant &&
-          (!f.variable || f.usages.slice(0, f.count).some((u) => !ours(u))),
+          !f.variable ||
+          usages(f).some((u) => this.digitizerSetting(f, u) === null),
       );
       const data = others
         ? await this.getReport("feature", r.id, length).catch(
@@ -727,10 +788,11 @@ class HidDevice {
       if (d.numbered) data[0] = r.id;
       for (const f of fields) {
         for (let i = 0; i < f.count; i++) {
-          const u = f.usages[Math.min(i, f.usages.length - 1)];
-          if (u === DIG_INPUT_MODE) setFieldValue(body, f, i, mode);
-          else if (u === DIG_SURFACE_SWITCH || u === DIG_BUTTON_SWITCH)
-            setFieldValue(body, f, i, 1);
+          const v = this.digitizerSetting(
+            f,
+            f.usages[Math.min(i, f.usages.length - 1)],
+          );
+          if (v !== null) setFieldValue(body, f, i, v);
         }
       }
       await this.setReport("feature", r.id, data);
@@ -904,7 +966,7 @@ class HidDevice {
     else out.push({ type: "move", dx, dy, buttons, wheel, pan });
   }
 
-  /** A digitizer's report: its contacts, and the buttons of a touchpad. */
+  /** A digitizer's report: its contacts, and its own buttons (a touchpad's). */
   private digitizer(r: HidReport, body: Uint8Array, out: InputEvent[]): void {
     const contacts = new Map<number, Contact>();
     let count = -1;
@@ -914,51 +976,57 @@ class HidDevice {
     let width = 0;
     let height = 0;
     for (const f of r.fields) {
-      if (
-        f.constant ||
-        !f.variable ||
-        usagePage(f.application) !== PAGE_DIGITIZER
-      )
-        continue;
+      if (f.constant || usagePage(f.application) !== PAGE_DIGITIZER) continue;
       app = f.application;
-      let c = contacts.get(f.collection);
+      if (!f.variable) {
+        for (let i = 0; i < f.count; i++) {
+          const u = arrayUsage(f, fieldValue(body, f, i));
+          if (u !== undefined) buttons = withButton(buttons, this.button(u));
+        }
+        continue;
+      }
+      const of = transducer(f);
+      let c = contacts.get(of);
       for (let i = 0; i < f.count; i++) {
         const u = f.usages[Math.min(i, f.usages.length - 1)];
         if (u === undefined) continue;
         const v = fieldValue(body, f, i);
+        if (isNull(f, v)) continue;
         if (u === DIG_CONTACT_COUNT) {
-          count = v;
+          const most = f.logicalMax > 0 ? f.logicalMax : MAX_CONTACTS;
+          count = Math.max(0, Math.min(v, most, MAX_CONTACTS));
           continue;
         }
-        if (usagePage(u) === PAGE_BUTTON) {
-          if (v && usageId(u) >= 1 && usageId(u) <= 3)
-            buttons |= 1 << (usageId(u) - 1);
+        const b = this.button(u);
+        if (b !== null) {
+          if (v !== 0) buttons = withButton(buttons, b);
           continue;
         }
         if (c === undefined) {
           c = {
-            id: f.collection,
+            id: of,
+            identified: false,
             tip: false,
             inRange: false,
-            barrel: false,
-            eraser: false,
+            barrel: 0,
             confident: true,
             x: 0,
             y: 0,
             hasX: false,
             hasY: false,
           };
-          contacts.set(f.collection, c);
+          contacts.set(of, c);
         }
-        if (u === DIG_TIP) c.tip = v !== 0;
+        if (u === DIG_TIP || u === DIG_TOUCH || u === DIG_ERASER)
+          c.tip = c.tip || v !== 0;
         else if (u === DIG_IN_RANGE) c.inRange = v !== 0;
-        else if (u === DIG_BARREL || u === DIG_SECONDARY_BARREL)
-          c.barrel = c.barrel || v !== 0;
-        else if (u === DIG_ERASER || u === DIG_INVERT)
-          c.eraser = c.eraser || v !== 0;
+        else if (u === DIG_BARREL) c.barrel |= v !== 0 ? 2 : 0;
+        else if (u === DIG_SECONDARY_BARREL) c.barrel |= v !== 0 ? 4 : 0;
         else if (u === DIG_CONFIDENCE) c.confident = v !== 0;
-        else if (u === DIG_CONTACT_ID) c.id = v;
-        else if (u === DESKTOP_X) {
+        else if (u === DIG_CONTACT_ID) {
+          c.id = v;
+          c.identified = true;
+        } else if (u === DESKTOP_X) {
           c.x = fraction(f, v);
           c.hasX = true;
           width = extent(f);
@@ -973,31 +1041,73 @@ class HidDevice {
     const aspect = width > 0 && height > 0 ? height / width : 1;
     const list = [...contacts.values()].filter((c) => c.hasX && c.hasY);
     if (app === DIG_TOUCHSCREEN || app === DIG_TOUCHPAD) {
-      // A frame: this report's fingers (as many as its count says, if it says), or the rest of one that came in pieces.
-      if (count > 0) {
+      let frame = list;
+      if (count >= 0) {
+        // A count starts a frame of that many contacts, which reports with a
+        // count of 0 go on with where one doesn't hold them all; with nothing
+        // to go on with, 0 is a frame of none.
+        if (count > 0) {
+          this.frame = [];
+          this.frameButtons = 0;
+          this.toCome = count;
+        }
+        const more = list.slice(0, this.toCome);
+        this.frame.push(...more);
+        this.frameButtons |= buttons;
+        this.toCome -= more.length;
+        if (this.toCome > 0) return;
+        frame = this.frame;
+        buttons = this.frameButtons;
         this.frame = [];
-        this.expected = count;
-      } else if (count < 0) this.expected = list.length;
-      const room = Math.max(0, this.expected - this.frame.length);
-      this.frame.push(...list.slice(0, room));
-      if (this.frame.length < this.expected) return;
-      const frame = this.frame;
-      this.frame = [];
-      if (app === DIG_TOUCHSCREEN) this.touchscreen(frame, out);
+        this.frameButtons = 0;
+      } else if (list.length === 1 && list[0].identified)
+        frame = this.track(app, list[0]);
+      if (app === DIG_TOUCHSCREEN) this.touchscreen(frame, buttons, out);
       else this.touchpad(frame, buttons, aspect, out);
       return;
     }
-    // A pen: where it is while it's in range (or touching), its tip (or eraser) the left button, its barrel the right.
+    // A pen: where it is while it's in range (or touching), its tip (or eraser) the left button, its barrel's the right and the middle.
     const pen = list[0];
-    if (pen === undefined) return;
-    if (pen.inRange || pen.tip) {
-      const b = (pen.tip ? 1 : 0) | (pen.barrel ? 2 : 0);
-      this.penButtons = b;
-      out.push({ type: "position", x: pen.x, y: pen.y, buttons: b, wheel: 0 });
-    } else if (this.penButtons !== 0) {
-      this.penButtons = 0;
-      out.push({ type: "position", x: pen.x, y: pen.y, buttons: 0, wheel: 0 });
-    }
+    const here = pen !== undefined && (pen.inRange || pen.tip);
+    if (!this.points(app, here)) return;
+    if (here) {
+      this.penX = pen.x;
+      this.penY = pen.y;
+      this.penButtons = (pen.tip ? 1 : 0) | pen.barrel | buttons;
+    } else if (this.penButtons === 0) return;
+    else this.penButtons = 0;
+    out.push({
+      type: "position",
+      x: this.penX,
+      y: this.penY,
+      buttons: this.penButtons,
+      wheel: 0,
+    });
+  }
+
+  /** The contacts there are now that `c` was reported, by a digitizer that reports one at a time, with no count: those it reported before are still there until it says they left. */
+  private track(app: number, c: Contact): Contact[] {
+    const now = timeNow();
+    this.tracked = this.tracked.filter(
+      (t) =>
+        t.app !== app || (t.contact.id !== c.id && now - t.at < CONTACT_GONE),
+    );
+    const others = this.tracked.filter((t) => t.app === app);
+    if (c.tip || c.inRange) this.tracked.push({ app, contact: c, at: now });
+    return [...others.map((t) => t.contact), c];
+  }
+
+  /**
+   * Whether digitizer `app`, which has a contact on it or not (`here`), is
+   * the one the pointer follows: another that has one keeps it until that
+   * leaves (a palm on the screen moves nothing while the pen's there).
+   */
+  private points(app: number, here: boolean): boolean {
+    const now = timeNow();
+    const p = this.pointing;
+    if (p !== null && p.app !== app && now - p.at < CONTACT_GONE) return false;
+    this.pointing = here ? { app, at: now } : null;
+    return true;
   }
 
   /** Which finger is the pointer: the one that was, while it's down, else the first. */
@@ -1005,15 +1115,26 @@ class HidDevice {
     return down.find((c) => c.id === this.primary) ?? down[0];
   }
 
-  private touchscreen(frame: Contact[], out: InputEvent[]): void {
+  private touchscreen(
+    frame: Contact[],
+    buttons: number,
+    out: InputEvent[],
+  ): void {
     const down = frame.filter((c) => c.tip && c.confident);
     const p = this.primaryOf(down);
+    if (!this.points(DIG_TOUCHSCREEN, p !== undefined)) return;
     if (p !== undefined) {
       this.primary = p.id;
       this.lastX = p.x;
       this.lastY = p.y;
       this.touching = true;
-      out.push({ type: "position", x: p.x, y: p.y, buttons: 1, wheel: 0 });
+      out.push({
+        type: "position",
+        x: p.x,
+        y: p.y,
+        buttons: 1 | buttons,
+        wheel: 0,
+      });
     } else if (this.touching) {
       this.touching = false;
       this.primary = -1;
@@ -1066,6 +1187,7 @@ class HidDevice {
 
   /** The LEDs, from now on: lit by the report after the one on its way, if one is (what changes meanwhile comes to one report). */
   private light(l: Leds): void {
+    this.leds = l;
     this.ledsNext = l;
     if (this.lighting) return;
     this.lighting = true;
@@ -1118,6 +1240,11 @@ class HidDevice {
     this.stopped = true;
     if (this.reading) void this.usb.cancel(this.input.address);
     if (this.stopLeds !== null) this.stopLeds();
+    this.letGo();
+  }
+
+  /** Nothing's held any more: keys, buttons, contacts. */
+  private letGo(): void {
     const out: InputEvent[] = [];
     for (const k of this.keys) {
       const code = keyName(k);
@@ -1127,7 +1254,14 @@ class HidDevice {
     if (this.buttons !== 0 || this.touching || this.penButtons !== 0) {
       out.push({ type: "move", dx: 0, dy: 0, buttons: 0, wheel: 0 });
       this.buttons = 0;
+      this.penButtons = 0;
+      this.touching = false;
     }
+    this.primary = -1;
+    this.frame = [];
+    this.toCome = 0;
+    this.tracked = [];
+    this.pointing = null;
     if (out.length) emitInput(out);
   }
 }
@@ -1277,6 +1411,14 @@ export const hidDriver: Driver = {
       remove: () => {
         if (hid !== null) (hid as HidDevice).stop();
       },
+      reset: () =>
+        void (hid as HidDevice | null)
+          ?.setUpAgain()
+          .catch((e: unknown) =>
+            print(
+              `usbhid ${dev.name}: after its reset: ${e instanceof Error ? e.message : String(e)}`,
+            ),
+          ),
       ready,
     };
   },

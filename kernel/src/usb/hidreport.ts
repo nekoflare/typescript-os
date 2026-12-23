@@ -8,14 +8,15 @@
 // in saying what it's part of (a keyboard, a mouse, a gamepad).
 //
 // parseReportDescriptor turns it into reports and their fields, with bit
-// offsets and the collection each is in (a touchscreen's fingers are a
+// offsets and the collections each is in (a touchscreen's fingers are a
 // logical collection each); fieldValue reads a field's elements out of a
 // report as it comes. Descriptors that get things wrong in ways devices
 // commonly do are read as they meant: a logical or physical maximum that
-// only makes sense unsigned, a usage range given backwards, a usage page
-// given after the usages it's for, a field too big to be one. One that
-// can't be read (a data field's range backwards, report ID 0, a report
-// longer than 64 KiB, no reports at all) throws.
+// only makes sense unsigned, a usage range given backwards or with a
+// usage page of its own for its end, a usage page given after the usages
+// it's for, a field too big to be one. One that can't be read (a data
+// field's range backwards, report ID 0, a report longer than 64 KiB, no
+// reports with anything in them) throws.
 
 export type ReportKind = "input" | "output" | "feature";
 
@@ -49,9 +50,8 @@ export type HidField = {
   usages: number[];
   /** The innermost Application collection's usage (0 if none). */
   application: number;
-  /** The innermost collection it's in: a number for each one the descriptor opens (0: none), and its usage. */
-  collection: number;
-  collectionUsage: number;
+  /** The collections it's in, the outermost first: a number for each one the descriptor opens, and its usage. */
+  within: readonly { id: number; usage: number }[];
 };
 
 export type HidReport = {
@@ -151,8 +151,9 @@ export function parseReportDescriptor(d: Uint8Array): ReportDescriptor {
     }
     let a = lo.usage;
     let b = hi.usage;
-    if (b < a) [a, b] = [b, a];
     const extended = lo.extended || hi.extended;
+    if (!extended) a = usage(usagePage(b), usageId(a));
+    if (b < a) [a, b] = [b, a];
     for (let x = a; x <= b && usages.length < MAX_USAGES; x++)
       usages.push({ usage: x, extended });
   };
@@ -277,9 +278,6 @@ export function parseReportDescriptor(d: Uint8Array): ReportDescriptor {
           physicalMin = g.logicalMin;
           physicalMax = logicalMax;
         }
-        const inner = collections.length
-          ? collections[collections.length - 1]
-          : { usage: 0, id: 0 };
         const field: HidField = {
           kind,
           reportId: g.reportId,
@@ -299,8 +297,7 @@ export function parseReportDescriptor(d: Uint8Array): ReportDescriptor {
           nullState: (u & 0x40) !== 0,
           usages: resolved,
           application: application(),
-          collection: inner.id,
-          collectionUsage: inner.usage,
+          within: collections.slice(),
         };
         r.bits += bits;
         if (r.bits > MAX_REPORT_BITS)
@@ -326,7 +323,8 @@ export function parseReportDescriptor(d: Uint8Array): ReportDescriptor {
       delimited = false;
     }
   }
-  if (reports.length === 0) throw new Error("it describes no reports");
+  if (!reports.some((r) => r.bits > 0))
+    throw new Error("it describes no reports");
   return { reports, numbered, applications };
 }
 
