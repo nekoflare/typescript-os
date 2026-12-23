@@ -543,10 +543,16 @@ export function registerDriver(d: Driver): void {
 
 /** Adds `dev` under `parent` and, once binding has started, finds it a driver. */
 export function addDevice(parent: Device, dev: Device): Device {
-  parent.add(dev);
-  if (watcher !== null) eachDevice((x) => watcher!.added(x), dev);
-  if (started) eachDevice((x) => void tryBind(x), dev);
+  addDevices(parent, [dev]);
   return dev;
+}
+
+/** Adds several at once: a driver that's probed with one of them finds the others there (a USB function's interfaces). */
+export function addDevices(parent: Device, devs: Device[]): void {
+  for (const dev of devs) parent.add(dev);
+  for (const dev of devs)
+    if (watcher !== null) eachDevice((x) => watcher!.added(x), dev);
+  if (started) for (const dev of devs) eachDevice((x) => void tryBind(x), dev);
 }
 
 /** Binds every device to the first driver that takes it; from then on, new devices and drivers bind as they come. */

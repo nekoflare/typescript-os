@@ -10531,6 +10531,15 @@ for (const d of [
     refused === "stall",
     String(refused),
   );
+  acm.o.refuse = null;
+  await device("1-3").chooseConfiguration(1);
+  await settled();
+  check(
+    "configured anew, its interfaces come together: it's a port again",
+    k.findSerial("ttyACM0") !== null &&
+      node("1-3:1.1")?.driver?.name === "cdc-acm",
+    T.log.slice(-4).join(" | "),
+  );
   hc.unplug(3);
   await settled();
   check(

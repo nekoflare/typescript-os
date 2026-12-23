@@ -49,7 +49,7 @@
 // Some timings and rules are derived from FreeBSD's (BSD-2-Clause:
 // ./NOTICES.md).
 import { print, timeNow } from "jsos:intrinsics";
-import { Device, addDevice, removeDevice } from "@/hw/device";
+import { Device, addDevice, addDevices, removeDevice } from "@/hw/device";
 import { hex } from "@/hw/io";
 import { askDriverAgents, handle, isDriverAgent } from "@/hw/link";
 import { sleep } from "@/hw/wait";
@@ -679,7 +679,7 @@ export class UsbDevice {
         if (c.usb !== null && c.usb.interface !== null) removeDevice(c);
     await this.setConfiguration(config);
     this.unconfigured = config === null ? "unconfigured" : "";
-    if (node !== null) for (const c of interfaceNodes(this)) addDevice(node, c);
+    if (node !== null) addDevices(node, interfaceNodes(this));
   }
 
   /** A bulk or interrupt transfer: IN reads up to `data` bytes, OUT writes `data`; any number may be queued on an endpoint. */
