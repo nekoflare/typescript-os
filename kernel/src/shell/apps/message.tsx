@@ -3,7 +3,7 @@
 import { useControlColors, useSeven } from "@/shell/aero/controls";
 import { useEffect, useRef } from "react";
 import { Text, View } from "@/react-fb";
-import type { AppProps } from "@/shell/apps";
+import type { AppProps } from "@/shell/app-list";
 import { systemSound } from "@/aud/sounds";
 import { sessionTheme } from "@/shell/settings";
 import { useWM } from "@/shell/wm";

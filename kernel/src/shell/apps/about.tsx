@@ -3,7 +3,7 @@ import { machineInfo } from "jsos:intrinsics";
 import { version as reactVersion } from "react";
 import { Text, View } from "@/react-fb";
 import { screen } from "@/fb";
-import type { AppProps } from "@/shell/apps";
+import type { AppProps } from "@/shell/app-list";
 import { accentText, useTheme, useColors } from "@/shell/theme";
 import { Row, bytes } from "@/shell/ui";
 import { ARCH_NAME } from "@/archname";

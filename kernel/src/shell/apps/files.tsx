@@ -39,7 +39,7 @@ import { thumbOf } from "@/shell/desktop-folder";
 import { currentUser, sessionFiles } from "@/session";
 import type { Group7, Place7 } from "@/shell/aero/controls-explorer";
 import { useGlassTop } from "@/shell/aero/windows";
-import type { AppProps } from "@/shell/apps";
+import type { AppProps } from "@/shell/app-list";
 import {
   DISC,
   DISK,

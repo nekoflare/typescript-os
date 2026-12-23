@@ -18,7 +18,7 @@ import {
   usePages,
 } from "@/shell/aero/controls-pages";
 import { useGlassTop } from "@/shell/aero/windows";
-import type { AppProps } from "@/shell/apps";
+import type { AppProps } from "@/shell/app-list";
 import { APPEARANCE, USERS } from "@/shell/art";
 import { formatTime } from "@/shell/clock";
 import { log } from "@/shell/log";

@@ -40,7 +40,8 @@ import {
 } from "./aero/switcher";
 import { AeroTaskbar } from "./aero/taskbar";
 import { keepPicture, toggleDesktop } from "./aero/windows";
-import { MENU_APPS, SHOWN_APPS, app, switchApp, titleIn } from "./apps";
+import "./apps";
+import { MENU_APPS, SHOWN_APPS, app, switchApp, titleIn } from "./app-list";
 import { formatDate, formatTime } from "./clock";
 import { log } from "./log";
 import {

@@ -21,7 +21,7 @@ import type { FontFamily, Surface } from "@/fb";
 import { Text, View, redraw } from "@/react-fb";
 import type { KeyEvent, PointerEvent } from "@/react-fb";
 import { clearInterval, setInterval } from "@/globals";
-import type { AppProps } from "@/shell/apps";
+import type { AppProps } from "@/shell/app-list";
 import { log } from "@/shell/log";
 import { useTheme } from "@/shell/theme";
 import { useWM } from "@/shell/wm";

@@ -26,7 +26,7 @@ import { FsError } from "@/fs/client";
 import { Text, View } from "@/react-fb";
 import type { KeyEvent } from "@/react-fb";
 import { currentUser, sessionFiles, useSession } from "@/session";
-import type { AppProps } from "@/shell/apps";
+import type { AppProps } from "@/shell/app-list";
 import { KEYS, USERS } from "@/shell/art";
 import { FormView, ListBox, TextInput, useForm } from "@/shell/form";
 import { log } from "@/shell/log";

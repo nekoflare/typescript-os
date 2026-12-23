@@ -12,7 +12,8 @@ import {
   findByTestId,
   textByTestId,
 } from "@/react-fb";
-import { APPS } from "./apps";
+import "./apps";
+import { APPS } from "./app-list";
 import { log } from "./log";
 import { blockerOf, isShown, wmReducer } from "./wm";
 import { defaultMixer, systemSession } from "@/aud/mixer";

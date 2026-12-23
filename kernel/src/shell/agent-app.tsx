@@ -26,7 +26,7 @@ import { FrontBuffer, frontOf, newBuffers } from "./flip";
 import type { Flip } from "./flip";
 import { View, addRemoteTestIds, findByTestId, redraw } from "@/react-fb";
 import type { KeyEvent, PointerEvent, RemoteTestId } from "@/react-fb";
-import { app } from "./apps";
+import { app } from "./app-list";
 import { showError } from "./apps/message";
 import type { FromApp, ToApp } from "./app-protocol";
 import { useTheme } from "./theme";

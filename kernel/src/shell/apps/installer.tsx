@@ -20,7 +20,7 @@ import {
 import type { Choice } from "@/installer/install";
 import { Text, View } from "@/react-fb";
 import { currentUser } from "@/session";
-import type { AppProps } from "@/shell/apps";
+import type { AppProps } from "@/shell/app-list";
 import { FormView, ListBox, TextInput, useForm } from "@/shell/form";
 import { AppIcon } from "@/shell/ui";
 import { Unlock } from "@/shell/unlock";

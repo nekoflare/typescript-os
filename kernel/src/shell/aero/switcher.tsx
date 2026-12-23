@@ -10,7 +10,7 @@ import { create } from "zustand";
 import { Text, View } from "@/react-fb";
 import { clearTimeout, setTimeout } from "@/globals";
 import { easeOut, hasCompositor, useMotion } from "@/motion";
-import { app } from "../apps";
+import { app } from "../app-list";
 import { useTheme } from "../theme";
 import { AppIcon } from "../ui";
 import type { WM, WMState, Win } from "../wm";

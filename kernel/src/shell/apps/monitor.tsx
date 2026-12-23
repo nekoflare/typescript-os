@@ -9,7 +9,7 @@ import { Ground, SEVEN_TEXT, useSeven } from "@/shell/aero/controls";
 import { StatusBar } from "@/shell/aero/controls-pages";
 import { Group, PushButton } from "./paint/widgets";
 import { BLUE_7, Graph, GREEN } from "./taskmgr";
-import type { AppProps } from "@/shell/apps";
+import type { AppProps } from "@/shell/app-list";
 import { formatDuration } from "@/shell/clock";
 import { renderStats } from "@/shell/stats";
 import { useClassic, useTheme, useColors } from "@/shell/theme";

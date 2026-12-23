@@ -9,7 +9,7 @@ import { SwapChain } from "@/gfx";
 import type { AdapterDesc, DeviceContext, FrameStatistics } from "@/gfx";
 import { Text, View } from "@/react-fb";
 import type { KeyEvent, PointerEvent } from "@/react-fb";
-import type { AppProps } from "@/shell/apps";
+import type { AppProps } from "@/shell/app-list";
 import {
   BLACK,
   FACE,

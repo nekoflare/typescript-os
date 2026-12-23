@@ -15,7 +15,7 @@ import {
 } from "react";
 import { Text, View, nudge } from "@/react-fb";
 import type { PointerEvent } from "@/react-fb";
-import { app } from "./apps";
+import { app } from "./app-list";
 import { AppIcon, Button } from "./ui";
 import {
   AgentApp,

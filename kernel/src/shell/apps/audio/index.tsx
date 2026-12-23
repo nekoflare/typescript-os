@@ -9,7 +9,7 @@ import { MediaLibrary } from "@/shell/aero/library";
 import { useEffect, useMemo, useState } from "react";
 import { Text, View } from "@/react-fb";
 import type { KeyEvent, PointerEvent } from "@/react-fb";
-import type { AppProps } from "@/shell/apps";
+import type { AppProps } from "@/shell/app-list";
 import { useAudioSession } from "@/shell/agent-app";
 import { ALL_FILES, FileDialog, homeFolder } from "@/shell/file-dialog";
 import { SOUND_ENDINGS } from "@/shell/filetypes";

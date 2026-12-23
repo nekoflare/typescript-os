@@ -5,7 +5,7 @@
 // page scrolls when the window is too short for it. In the aero look it's
 // Windows 7's Control Panel instead (./control-panel.tsx).
 import { Text, View } from "@/react-fb";
-import type { AppProps } from "@/shell/apps";
+import type { AppProps } from "@/shell/app-list";
 import { ControlPanel } from "./control-panel";
 import { log } from "@/shell/log";
 import { useSystem } from "@/store";

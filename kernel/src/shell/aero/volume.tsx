@@ -17,7 +17,7 @@ import {
 import type { AudioSession, Mixer } from "@/aud/mixer";
 import { systemSound } from "@/aud/sounds";
 import { ScrollBar } from "../apps/paint/widgets";
-import { app, SHOWN_APPS } from "../apps";
+import { app, SHOWN_APPS } from "../app-list";
 import { AppIcon } from "../ui";
 import { useWM } from "../wm";
 import type { WM } from "../wm";

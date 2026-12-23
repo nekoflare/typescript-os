@@ -17,7 +17,7 @@ import {
 } from "@/globals";
 import { useSystem } from "@/store";
 import { askToClose } from "../agent-app";
-import { app } from "../apps";
+import { app } from "../app-list";
 import type { MenuItem } from "../apps/paint/widgets";
 import { civil, formatDate, formatTime } from "../clock";
 import { useTheme } from "../theme";

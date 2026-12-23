@@ -2,7 +2,7 @@
 // it's Windows 7's Fonts folder (./font-folder.tsx).
 import type { ReactNode } from "react";
 import { Text, View } from "@/react-fb";
-import type { AppProps } from "@/shell/apps";
+import type { AppProps } from "@/shell/app-list";
 import { accentText, useTheme, useColors } from "@/shell/theme";
 import { FILL } from "@/shell/ui";
 import { useSeven } from "@/shell/aero/controls";

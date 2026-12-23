@@ -3,7 +3,7 @@
 // does: open busyloop in the terminal). Hidden from the menus.
 import { useState } from "react";
 import { Text, View } from "@/react-fb";
-import type { AppProps } from "@/shell/apps";
+import type { AppProps } from "@/shell/app-list";
 import { useColors } from "@/shell/theme";
 import { Button } from "@/shell/ui";
 

@@ -27,7 +27,7 @@ import {
   useDialUp,
 } from "@/net/dialup";
 import type { Connection, DialState } from "@/net/dialup";
-import type { AppProps } from "@/shell/apps";
+import type { AppProps } from "@/shell/app-list";
 import { FormView, TextInput, useForm } from "@/shell/form";
 import { OwnedWindow } from "@/shell/owned-window";
 import { AppIcon, bytes } from "@/shell/ui";

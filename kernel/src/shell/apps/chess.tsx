@@ -11,7 +11,7 @@ import type { KeyEvent } from "@/react-fb";
 import type { Reply, Request } from "./chess-engine";
 import { SEVEN_TEXT, useSeven } from "@/shell/aero/controls";
 import { StatusBar } from "@/shell/aero/controls-pages";
-import type { AppProps } from "@/shell/apps";
+import type { AppProps } from "@/shell/app-list";
 import { log } from "@/shell/log";
 import { mix, useClassic, useColors, useTheme } from "@/shell/theme";
 import { Button, FILL } from "@/shell/ui";

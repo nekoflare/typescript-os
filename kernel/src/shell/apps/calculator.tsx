@@ -3,7 +3,7 @@
 import { useEffect, useReducer, useState } from "react";
 import { Text, View } from "@/react-fb";
 import type { KeyEvent, Style } from "@/react-fb";
-import type { AppProps } from "@/shell/apps";
+import type { AppProps } from "@/shell/app-list";
 import { log } from "@/shell/log";
 import { useTheme, useColors } from "@/shell/theme";
 import { useWM } from "@/shell/wm";

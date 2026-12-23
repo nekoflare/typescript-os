@@ -14,7 +14,7 @@ import type { Surface } from "@/fb";
 import { Text, View } from "@/react-fb";
 import type { KeyEvent, PointerEvent, Rect } from "@/react-fb";
 import { clearInterval, setInterval, setTimeout } from "@/globals";
-import type { AppProps } from "@/shell/apps";
+import type { AppProps } from "@/shell/app-list";
 import { onDesktop, useWM } from "@/shell/wm";
 import { shortcutOnDesktop } from "@/shell/internet-shortcut";
 import { shapeCursor } from "@/shell/cursors";

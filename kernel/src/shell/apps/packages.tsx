@@ -13,7 +13,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Surface } from "@/fb";
 import { Text, View } from "@/react-fb";
 import type { KeyEvent, Style } from "@/react-fb";
-import type { AppProps } from "@/shell/apps";
+import type { AppProps } from "@/shell/app-list";
 import { useWM } from "@/shell/wm";
 import { Programs } from "./programs";
 import {

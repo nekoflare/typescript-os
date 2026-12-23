@@ -15,7 +15,7 @@ import { font, lineHeight, textWidth } from "@/fb";
 import { Text, View } from "@/react-fb";
 import type { KeyEvent, PointerEvent } from "@/react-fb";
 import { clearInterval, setInterval } from "@/globals";
-import type { AppProps } from "@/shell/apps";
+import type { AppProps } from "@/shell/app-list";
 import { civil } from "@/shell/clock";
 import { log } from "@/shell/log";
 import { useWM } from "@/shell/wm";

@@ -25,7 +25,7 @@ import { formatUrl, get } from "@/net/http";
 import type { TcpSocket } from "@/net/socket";
 import { useSeven } from "@/shell/aero/controls";
 import { NowPlaying } from "@/shell/aero/playing";
-import type { AppProps } from "@/shell/apps";
+import type { AppProps } from "@/shell/app-list";
 import { basename } from "@/fs/client";
 import { sessionFiles } from "@/session";
 import { ALL_FILES, FileDialog, homeFolder } from "@/shell/file-dialog";

@@ -21,7 +21,7 @@ import { bindDrivers, eachDevice, root, unbind } from "@/hw/device";
 import type { Device } from "@/hw/device";
 import type { Resource } from "@/hw/resource";
 import { deviceName, vendorName } from "@/hw/pci/pci";
-import type { AppProps } from "@/shell/apps";
+import type { AppProps } from "@/shell/app-list";
 import { useWM } from "@/shell/wm";
 import { clearInterval, setInterval } from "@/globals";
 import {

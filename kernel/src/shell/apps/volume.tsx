@@ -17,7 +17,7 @@ import {
   systemSession,
 } from "@/aud/mixer";
 import { systemSound } from "@/aud/sounds";
-import type { AppProps } from "@/shell/apps";
+import type { AppProps } from "@/shell/app-list";
 import { useWM } from "@/shell/wm";
 import {
   BLACK,

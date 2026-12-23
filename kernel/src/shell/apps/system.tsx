@@ -22,7 +22,7 @@ import {
   StatusBar,
 } from "@/shell/aero/controls-pages";
 import { useGlassTop } from "@/shell/aero/windows";
-import type { AppProps } from "@/shell/apps";
+import type { AppProps } from "@/shell/app-list";
 import { formatDuration } from "@/shell/clock";
 import { AppIcon, ScrollView } from "@/shell/ui";
 import { useWM } from "@/shell/wm";

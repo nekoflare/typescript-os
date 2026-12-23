@@ -26,7 +26,7 @@ import {
   rgb,
 } from "@/term/vt";
 import type { Row } from "@/term/vt";
-import type { AppProps } from "@/shell/apps";
+import type { AppProps } from "@/shell/app-list";
 import { useAccounts } from "@/accounts";
 import { useAero, useClassic, useTerminalColors } from "@/shell/theme";
 import { Unlock } from "@/shell/unlock";

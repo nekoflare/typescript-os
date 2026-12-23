@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import { Text, View } from "@/react-fb";
 import { lookForComputers, mountShare, sharesOf, useShares } from "@/shares";
 import type { Share } from "@/shares";
-import type { AppProps } from "@/shell/apps";
+import type { AppProps } from "@/shell/app-list";
 import { FOLDER } from "@/shell/art";
 import type { Art } from "@/shell/art";
 import { FormView, TextInput, useForm } from "@/shell/form";

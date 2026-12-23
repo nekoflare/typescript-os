@@ -13,7 +13,7 @@ import { PICTURES } from "@/pictures";
 import { sessionFiles } from "@/session";
 import { useSeven } from "@/shell/aero/controls";
 import { PhotoViewer } from "@/shell/aero/photo";
-import type { AppProps } from "@/shell/apps";
+import type { AppProps } from "@/shell/app-list";
 import { ALL_FILES, FileDialog, homeFolder } from "@/shell/file-dialog";
 import { PICTURE_ENDINGS } from "@/shell/filetypes";
 import { useColors } from "@/shell/theme";

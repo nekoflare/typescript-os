@@ -12,7 +12,7 @@ import { allIfaces } from "@/net/stack";
 import { Text, View } from "@/react-fb";
 import type { KeyEvent, PointerEvent } from "@/react-fb";
 import { systemSound } from "@/aud/sounds";
-import type { AppProps } from "@/shell/apps";
+import type { AppProps } from "@/shell/app-list";
 import { useWM } from "@/shell/wm";
 import {
   BLACK,

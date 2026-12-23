@@ -15,7 +15,7 @@ import type { AdapterDesc, DeviceContext, FrameStatistics } from "@/gfx";
 import { clearInterval, setInterval } from "@/globals";
 import { fitSurface, loadImage } from "@/image";
 import { Text, View } from "@/react-fb";
-import type { AppProps } from "@/shell/apps";
+import type { AppProps } from "@/shell/app-list";
 import { ComboBox } from "@/shell/apps/display/controls";
 import {
   BLACK,

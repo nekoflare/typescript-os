@@ -22,8 +22,8 @@ import {
 } from "@/globals";
 import { currentUser, sessionFiles, useSession } from "@/session";
 import { findAccount } from "@/accounts";
-import { MENU_APPS } from "../apps";
-import type { App } from "../apps";
+import { MENU_APPS } from "../app-list";
+import type { App } from "../app-list";
 import type { MenuItem } from "../apps/paint/widgets";
 import { artOf } from "../filetypes";
 import { log } from "../log";

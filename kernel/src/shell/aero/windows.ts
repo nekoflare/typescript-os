@@ -8,7 +8,7 @@ import { useLayoutEffect } from "react";
 import { create } from "zustand";
 import type { Rect, Style } from "@/react-fb";
 import type { Surface } from "@/fb";
-import { app } from "../apps";
+import { app } from "../app-list";
 import { useAero } from "../theme";
 import { rootOf, useWM } from "../wm";
 import type { WM, Win, WinLook, WMState } from "../wm";

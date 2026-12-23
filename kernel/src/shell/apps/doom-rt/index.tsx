@@ -14,7 +14,7 @@ import {
   tickHost,
 } from "@/doom/launcher/gameHost";
 import type { GameHost } from "@/doom/launcher/gameHost";
-import type { AppProps } from "@/shell/apps";
+import type { AppProps } from "@/shell/app-list";
 import {
   GAME_KEYS,
   WEAPON_KEYS,
