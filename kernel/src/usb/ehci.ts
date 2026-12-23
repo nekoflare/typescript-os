@@ -58,8 +58,9 @@ import { interruptsRunning } from "@/hw/irq/irq";
 import { ask } from "@/hw/link";
 import { describeVectors, pciVectors } from "@/hw/pci/msi";
 import type { PciVectors } from "@/hw/pci/msi";
+import { COMMAND_BUS_MASTER, pciCommand } from "@/hw/pci/pci";
 import { sleep, timer } from "@/hw/wait";
-import { Repowers, usbAddHost, usbDropHost } from "./core";
+import { FrameWatch, Repowers, usbAddHost, usbDropHost } from "./core";
 import {
   CONTROL_MS,
   MAX_TRANSFER,
@@ -234,6 +235,8 @@ const LEVELS = 9;
  * 188 full speed bytes each (USB 2.0 11.18.4); interrupt ones start after.
  */
 const FS_ISO_UFRAMES = 4;
+/** The microframes start-splits go in, from the frame's first. */
+const SPLIT_UFRAMES = 6;
 const FS_BYTES_PER_UFRAME = 188;
 
 /** What's off about controllers, by their PCI vendor and device IDs. */
@@ -616,6 +619,17 @@ class Queue {
     return { actual, short, error: null };
   }
 
+  /** The qTD the controller is to go on with in `t`, which it has begun or not: the first it still has, a control transfer's status stage after a short packet. */
+  private goesOn(t: Transfer): DmaBuffer {
+    const last = t.qtds[t.qtds.length - 1].mem;
+    for (const d of t.qtds) {
+      const token = d.mem.r32(TD_TOKEN);
+      if (token & TOKEN_ACTIVE) return d.mem;
+      if (d.pid === PID_IN && ((token >>> 16) & 0x7fff) !== 0) return last;
+    }
+    return last;
+  }
+
   /** What the controller finished, oldest first, settles; one that failed halts the queue. */
   scan(): void {
     while (this.list.length > 0) {
@@ -690,8 +704,9 @@ class Queue {
   /**
    * With the QH off the schedule: what finished settles, what was called
    * off is taken out (and fails), the rest are chained again, and the
-   * overlay made to agree: started again at the first that's left, unless
-   * the controller is part way through that one.
+   * overlay made to agree: where the controller is part way through a qTD
+   * of the first that's left, it leads on from there; else it starts again
+   * at the first qTD of that one that's still to go.
    */
   private sweep(): void {
     this.scan();
@@ -699,14 +714,12 @@ class Queue {
     const qh = this.qh;
     const current = (qh.r32(QH_CURRENT) & ~0x1f) >>> 0;
     const token = qh.r32(QH_TOKEN);
-    let restart = (token & TOKEN_ACTIVE) === 0;
     const keep: Transfer[] = [];
     for (const t of this.list) {
       if (t.doom === null) {
         keep.push(t);
         continue;
       }
-      if (t.qtds.some((d) => d.mem.phys === current)) restart = true;
       this.free(t);
       t.done = true;
       t.reject(t.doom);
@@ -726,11 +739,11 @@ class Queue {
       head === undefined
         ? -1
         : head.qtds.findIndex((d) => d.mem.phys === current);
-    if (restart || k < 0) {
+    if (k < 0 || (token & TOKEN_ACTIVE) === 0) {
       qh.w32(QH_CURRENT, 0);
       qh.w32(
         QH_NEXT,
-        (head === undefined ? this.spare : head.qtds[0].mem).phys,
+        (head === undefined ? this.spare : this.goesOn(head)).phys,
       );
       qh.w32(QH_ALT, T);
       qh.w32(QH_TOKEN, (token & TOKEN_DT) >>> 0);
@@ -1025,8 +1038,12 @@ class IsoStream {
     const mem = this.hc.takeSitd();
     const len = t.sizes[n];
     let start = this.hc.splitStart(frame, load);
-    const dropped = start >= FS_ISO_UFRAMES;
-    if (dropped) start = FS_ISO_UFRAMES - 1;
+    const splits = t.dirIn
+      ? 1
+      : Math.max(1, Math.ceil(len / FS_BYTES_PER_UFRAME));
+    // (Start-splits go in microframes 0 to 5: EHCI 3.4.2, 4.12.3.)
+    const dropped = start >= FS_ISO_UFRAMES || start + splits > SPLIT_UFRAMES;
+    if (dropped) start = Math.min(start, FS_ISO_UFRAMES - 1);
     const at = t.buf.phys + t.offsets[n];
     const page1 =
       len > 0 && Math.floor((at + len - 1) / PAGE) > Math.floor(at / PAGE)
@@ -1047,7 +1064,6 @@ class IsoStream {
       const cmask = (0x100 - (0x04 << start)) & 0xfe;
       mem.w32(SITD_SCHEDULE, smask | (cmask << 8));
     } else {
-      const splits = Math.max(1, Math.ceil(len / FS_BYTES_PER_UFRAME));
       const end = start + splits >= 8 ? 0 : 1 << (start + splits);
       mem.w32(SITD_SCHEDULE, (end - (1 << start)) & 0x3f);
       // Transaction position: all of it in one split, else it begins here; and how many.
@@ -1580,15 +1596,13 @@ export class Ehci implements HostController {
     for (const f of done) f();
   }
 
-  /** Settles once `n` frames have gone by (the periodic schedule's let go of then), or at once if it isn't running. */
+  /** Settles once `n` frames have gone by (the periodic schedule's let go of then), or at once if it isn't running. One whose frame number stands still is started again. */
   private async framesPass(n: number): Promise<void> {
     const from = this.frameNumber();
-    for (
-      let waited = 0;
-      waited < 10 * n && !this.dead && this.running;
-      waited++
-    ) {
-      if (ahead(this.frameNumber(), from) >= n) return;
+    for (const watch = new FrameWatch(); !this.dead && this.running;) {
+      const now = this.frameNumber();
+      if (ahead(now, from) >= n) return;
+      if (watch.stopped(now)) return void this.restart("its frames stopped");
       await sleep(1);
     }
   }
@@ -1596,8 +1610,8 @@ export class Ehci implements HostController {
   /**
    * Where an interrupt endpoint is polled (or a high speed isochronous one
    * served): its level in the tree by its interval, and the microframes
-   * with the least load: any for high speed, one after the first four for
-   * a split transaction, by its TT's load, its complete-splits from two
+   * with the least load: any for high speed, one of the first six for a
+   * split transaction, by its TT's load, its complete-splits from two
    * microframes later to the frame's end.
    */
   schedule(d: EhciDevice, info: EndpointInfo): Periodic {
@@ -1619,7 +1633,7 @@ export class Ehci implements HostController {
       const tt = this.ttLoadOf(d.route);
       // (Low speed bytes take eight times as long.)
       const bytes = info.bytesPerInterval * (d.speed === "low" ? 8 : 1);
-      const slot = bestSlot(tt ?? this.load, FS_ISO_UFRAMES, 6, 1);
+      const slot = bestSlot(tt ?? this.load, 0, SPLIT_UFRAMES, 1);
       p = {
         level,
         slot,
@@ -1701,9 +1715,12 @@ export class Ehci implements HostController {
     if (this.isoWatching) return;
     this.isoWatching = true;
     void (async () => {
+      const watch = new FrameWatch();
       while (this.isoActive.length > 0 && !this.dead) {
         await sleep(2);
         this.scanIso();
+        if (this.isoActive.length > 0 && watch.stopped(this.frameNumber()))
+          void this.restart("its frames stopped");
       }
       this.isoWatching = false;
     })();
@@ -2050,11 +2067,16 @@ export class Ehci implements HostController {
     this.running = false;
     this.setOp(USBINTR, 0);
     this.setOp(USBCMD, this.op(USBCMD) & ~CMD_RUN);
-    if (!spin(20, () => (this.op(USBSTS) & STS_HALTED) !== 0))
+    if (spin(20, () => (this.op(USBSTS) & STS_HALTED) !== 0)) {
+      this.setOp(USBCMD, CMD_RESET);
+      if (!spin(TIMEOUT, () => (this.op(USBCMD) & CMD_RESET) === 0))
+        print(`${this.name}: its reset didn't end`);
+    } else {
+      // (It isn't to be reset while it runs, EHCI 2.3.1: it loses the bus, and with it our memory.)
       print(`${this.name}: it didn't halt`);
-    this.setOp(USBCMD, CMD_RESET);
-    if (!spin(TIMEOUT, () => (this.op(USBCMD) & CMD_RESET) === 0))
-      print(`${this.name}: its reset didn't end`);
+      if (this.dev.pci !== null)
+        pciCommand(this.dev.pci, 0, COMMAND_BUS_MASTER);
+    }
     this.setOp(CONFIGFLAG, 0);
   }
 
@@ -2068,7 +2090,8 @@ export class Ehci implements HostController {
       this.starting = true;
       try {
         await this.start();
-        this.starting = false;
+        // (From here on, what goes wrong starts it again, while its devices are enumerated too.)
+        this.starting = this.restarting = false;
         print(`${this.name}: ${this.describe()}`);
         this.runningSince = timeNow();
         await usbAddHost(this, this.dev);
@@ -2077,8 +2100,10 @@ export class Ehci implements HostController {
         this.starting = false;
         if (this.dead) throw e;
         const why = e instanceof Error ? e.message : String(e);
-        this.haltAndReset();
+        const absent = this.op(USBSTS) === 0xffffffff;
+        if (!absent) this.haltAndReset();
         this.forget(why);
+        if (absent) throw new Error(why);
         if (++this.restarts > RESTARTS)
           throw new Error(`${why} (${RESTARTS} times)`);
         print(`${this.name}: ${why}: starting it again`);
@@ -2107,8 +2132,6 @@ export class Ehci implements HostController {
       this.stop();
       this.state = `failed: ${e instanceof Error ? e.message : String(e)}`;
       print(`${this.name}: ${this.state}`);
-    } finally {
-      this.restarting = false;
     }
   }
 
@@ -2173,8 +2196,11 @@ export class EhciDevice implements HcDevice {
         length: 0,
       });
     } catch (e) {
-      this.hc.giveAddress(a);
-      throw e;
+      // (Some devices take the address before the status stage, and lose that: whether it did shows as it's spoken to there.)
+      if (this.released || !(e instanceof UsbError) || e.status === "gone") {
+        if (!this.released) this.hc.giveAddress(a);
+        throw e;
+      }
     }
     const was = this.address;
     await this.ep0.offSchedule(() => {

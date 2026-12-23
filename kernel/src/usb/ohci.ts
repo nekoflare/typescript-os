@@ -52,7 +52,7 @@ import { interruptsRunning } from "@/hw/irq/irq";
 import { describeVectors, pciVectors } from "@/hw/pci/msi";
 import type { PciVectors } from "@/hw/pci/msi";
 import { sleep, timer } from "@/hw/wait";
-import { Repowers, usbAddHost, usbDropHost } from "./core";
+import { FrameWatch, Repowers, usbAddHost, usbDropHost } from "./core";
 import { ehciFirst } from "./ehci";
 import {
   CONTROL_MS,
@@ -139,6 +139,8 @@ const INT_OURS = INT_WDH | INT_RHSC | INT_UE | INT_FNO;
 // HcFmInterval.
 const FI_MASK = 0x3fff;
 const FI_DEFAULT = 11999; // 12000 full speed bit times a frame
+/** The shortest frame with room for the largest full speed packet (1023 bytes, bit stuffed): one shorter is no frame interval. */
+const FI_MIN = 210 + Math.floor((1023 * 8 * 7) / 6);
 const FM_FIT = 1 << 31;
 /** OHCI 5.4: bit times of a transaction's overhead and the end of the frame, taken off before the 6/7 for bit stuffing. */
 const MAX_OVERHEAD = 210;
@@ -288,10 +290,10 @@ const HANDOFF_MS = 5000;
 /** The bus held in reset before the controller is (FreeBSD's 100 ms; USB 2.0 7.1.7.5 asks for 50 at a root port), and resume signalled for a bus the BIOS left suspended (TDRSMDN). */
 const BUS_RESET_MS = 100;
 const RESUME_MS = 20;
-/** A root port's reset: the controller signals it for 10 ms; the device is left alone until this long after it began (FreeBSD's). */
+/** A root port's reset lasts 50 ms at least (USB 2.0 7.1.7.5, TDRSTR), of which the controller signals 10 at a time (OHCI 7.4.4); the device is left alone until ROOT_RESET_MS after it began (FreeBSD's). */
+const TDRSTR_MS = 50;
+const PORT_RESET_MS = 10;
 const ROOT_RESET_MS = 200;
-/** How long two frames may take to begin before the controller is taken to have stopped counting them (ms). */
-const FRAMES_MS = 50;
 /** How many times a controller that failed is started again. */
 const RESTARTS = 3;
 /** A controller that ran this long since it was started gets its RESTARTS again (ms). */
@@ -597,7 +599,8 @@ export class Ohci implements HostController {
         kinds: this.quirks.has("intx") ? ["intx"] : undefined,
       });
     await this.fromFirmware();
-    const fi = this.r(FM_INTERVAL) & FI_MASK || FI_DEFAULT;
+    let fi = this.r(FM_INTERVAL) & FI_MASK;
+    if (fi < FI_MIN) fi = FI_DEFAULT;
     const hcca = this.schedule();
     this.removing = { control: 0, bulk: 0 };
     dmaBarrier();
@@ -678,11 +681,13 @@ export class Ohci implements HostController {
     return (this.frameBase + f) % TWO_32;
   }
 
-  /** Until `n` frames have begun: after that the controller isn't on an ED it may have been on (unless it's stopped, which it's taken to be once FRAMES_MS go by without a frame). */
+  /** Until `n` frames have begun: after that the controller isn't on an ED it may have been on. One whose frame number stands still has stopped without a word (it was reset, or lost its power), and is started again: its endpoints are forgotten then. */
   async frames(n = 2): Promise<void> {
     const from = this.frameNumber();
-    for (let waited = 0; waited < FRAMES_MS; waited++) {
-      if (this.dead || framesUntil(from, this.frameNumber()) >= n) return;
+    for (const watch = new FrameWatch(); ;) {
+      const now = this.frameNumber();
+      if (this.dead || framesUntil(from, now) >= n) return;
+      if (watch.stopped(now)) return void this.restart("its frames stopped");
       await sleep(1);
     }
   }
@@ -701,6 +706,10 @@ export class Ohci implements HostController {
     this.interruptCount++;
     // (Cleared first: what's done after this is said again.)
     this.w(INTR_STATUS, now);
+    if ((this.r(CONTROL) & CTL_HCFS) !== HCFS_OPERATIONAL && !this.starting) {
+      void this.restart("it was reset");
+      return;
+    }
     if (now & INT_UE) {
       print(`${this.name}: unrecoverable error`);
       void this.restart("unrecoverable error");
@@ -811,14 +820,14 @@ export class Ohci implements HostController {
   async resetPort(port: number): Promise<UsbSpeed | null> {
     if ((this.portStatus(port) & PS_CCS) === 0) return null;
     const began = timeNow();
-    this.portWrite(port, PS_PRS);
-    for (let waited = 0; ; waited++) {
-      const v = this.portStatus(port);
-      if ((v & PS_CCS) === 0) return null;
-      if ((v & PS_PRS) === 0 && (v & PS_PES) !== 0) break;
-      if (waited >= 500) return null;
-      await sleep(1);
-    }
+    // One reset of the controller's after another: the gaps between them are to be shorter than 3 ms, so the end of each is spun for.
+    do {
+      this.portWrite(port, PS_PRS);
+      await sleep(PORT_RESET_MS - 2);
+      if (!spin(PORT_RESET_MS, () => (this.portStatus(port) & PS_PRS) === 0))
+        return null;
+      if ((this.portStatus(port) & PS_CCS) === 0) return null;
+    } while (timeNow() - began < TDRSTR_MS);
     this.portWrite(port, PS_PRSC);
     await sleep(ROOT_RESET_MS - (timeNow() - began));
     const v = this.portStatus(port);
@@ -1375,10 +1384,10 @@ export class Ohci implements HostController {
     this.addresses.clear();
   }
 
-  /** Stops it: no interrupts, the bus in reset (no lists walked, no memory touched). */
+  /** Stops it: no interrupts, the bus in reset (no lists walked, no memory touched). (RemoteWakeupConnected is the firmware's to say, and stays.) */
   private resetBus(): void {
     this.w(INTR_DISABLE, INT_ALL | INT_MIE);
-    this.w(CONTROL, HCFS_RESET);
+    this.w(CONTROL, (this.r(CONTROL) & CTL_RWC) | HCFS_RESET);
   }
 
   /** Starts it, and has the core enumerate what's on it: a start that fails is tried again, RESTARTS times in all (with the restarts after errors later). Throws when it gives up. */
@@ -1387,7 +1396,8 @@ export class Ohci implements HostController {
       this.starting = true;
       try {
         await this.start();
-        this.starting = false;
+        // (From here on, what goes wrong starts it again, while its devices are enumerated too.)
+        this.starting = this.restarting = false;
         print(`${this.name}: ${this.describe()}`);
         await ehciFirst(this.dev);
         this.runningSince = timeNow();
@@ -1397,8 +1407,9 @@ export class Ohci implements HostController {
         this.starting = false;
         if (this.dead) throw e;
         const why = e instanceof Error ? e.message : String(e);
-        this.forget(why);
         this.resetBus();
+        this.forget(why);
+        if (this.r(REVISION) === 0xffffffff) throw new Error(why);
         if (++this.restarts > RESTARTS)
           throw new Error(`${why} (${RESTARTS} times)`);
         print(`${this.name}: ${why}: starting it again`);
@@ -1412,8 +1423,8 @@ export class Ohci implements HostController {
     this.restarting = true;
     try {
       this.state = why;
-      this.forget(`the controller is restarting (${why})`);
       this.resetBus();
+      this.forget(`the controller is restarting (${why})`);
       if (timeNow() - this.runningSince >= RESTART_WINDOW) this.restarts = 0;
       if (++this.restarts > RESTARTS) {
         this.stop();
@@ -1427,18 +1438,16 @@ export class Ohci implements HostController {
       this.stop();
       this.state = `failed: ${e instanceof Error ? e.message : String(e)}`;
       print(`${this.name}: ${this.state}`);
-    } finally {
-      this.restarting = false;
     }
   }
 
   /** Its driver lets go: its devices go, and it's stopped (its interrupt is freed after, by device.ts); one that doesn't answer (`why`) is left as it is. */
   stop(why?: string): void {
     if (this.dead) return;
+    if (why === undefined) this.resetBus();
     this.forget(why ?? "the controller was removed");
     this.dead = true;
     this.onPortChange = null;
-    if (why === undefined) this.resetBus();
     this.state = why === undefined ? "stopped" : `stopped: ${why}`;
   }
 }
@@ -1506,8 +1515,11 @@ export class OhciDevice implements HcDevice {
           CONTROL_MS,
         );
       } catch (e) {
-        if (!this.lost) this.hc.giveAddress(a);
-        throw e;
+        // (Some devices take the address before the status stage, and lose that: whether it did shows as it's spoken to there.)
+        if (this.lost || !(e instanceof UsbError) || e.status === "gone") {
+          if (!this.lost) this.hc.giveAddress(a);
+          throw e;
+        }
       }
       if (this.lost) throw this.gone();
       this.dropAddress();

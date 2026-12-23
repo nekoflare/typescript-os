@@ -5036,6 +5036,7 @@ const keyEvents = () =>
         this.intr = 0;
         this.sts = 0;
         this.frnum = 0;
+        this.stuck = false;
         this.sof = 0x40;
         this.cmd = v & ~3;
         return;
@@ -5121,7 +5122,7 @@ const keyEvents = () =>
       return out[0] ?? null;
     }
     catchUp() {
-      if (!this.running) return;
+      if (!this.running || this.stuck) return;
       const now = this.now();
       for (let n = 0; this.running && now >= this.nextAt && n < 200; n++) {
         this.frame();
@@ -5202,7 +5203,8 @@ const keyEvents = () =>
         );
       if (r.nak) return { cost, deeper: false };
       const len = r.len ?? 0;
-      let s = (status & 0x3f000000) | ((len - 1) & 0x7ff);
+      // (`lies`: more came than the TD was for, it says.)
+      let s = (status & 0x3f000000) | ((len + (this.lies ?? 0) - 1) & 0x7ff);
       if (r.stall) s |= U_STALLED;
       if (r.error) s |= U_STALLED | r.error;
       w32(td + 4, s);
@@ -5705,6 +5707,41 @@ const keyEvents = () =>
       sim.running,
     T.log.slice(-6).join(" | "),
   );
+  // One that says more came than was asked for; one that halts, or whose frames stop, without a word.
+  {
+    const x = device("2-1");
+    sim.lies = 3;
+    const got = await x.getDescriptor(1, 0, 18);
+    sim.lies = 0;
+    check(
+      "a TD that says it moved more than it was for moved what it was for",
+      got.length === 18,
+      String(got.length),
+    );
+    sim.cmd &= ~1;
+    check(
+      "it halts without an error (its power was lost): it's started again",
+      (await until(
+        () => logged(/uhci 00:1d\.0: it halted: starting it again/),
+        2000,
+      )) &&
+        (await appears("2-1"), true) &&
+        device("2-1") !== null &&
+        sim.running,
+      T.log.slice(-4).join(" | "),
+    );
+    sim.stuck = true;
+    check(
+      "its frames stop, though it says it runs: it's started again",
+      (await until(
+        () => logged(/uhci 00:1d\.0: its frames stopped: starting it again/),
+        2000,
+      )) &&
+        (await appears("2-1"), true) &&
+        device("2-1") !== null,
+      T.log.slice(-4).join(" | "),
+    );
+  }
   check(
     "nothing the simulated controller took amiss",
     sim.faults.length === 0,
@@ -5856,14 +5893,15 @@ const keyEvents = () =>
           change: 0,
           suspends: 0,
         });
-      this.control = opts.smm ? IR : 0;
+      this.control = (opts.smm ? IR : 0) | (1 << 9); // (a remote wakeup is wired, the firmware says)
       this.cmd = 0;
       this.status = 0;
       this.enable = 0;
       this.hcca = 0;
       this.ctrlHead = this.ctrlCur = this.bulkHead = this.bulkCur = 0;
-      this.fmInterval = 11999;
+      this.fmInterval = opts.interval ?? 11999;
       this.periodicStart = 0;
+      this.stuck = null;
       this.descA = PSM | (1 << 11) | (1 << 24) | n;
       this.rhStatus = 0;
       this.frame0 = null;
@@ -5885,6 +5923,7 @@ const keyEvents = () =>
       return ((this.control >>> 6) & 3) === 2 && this.frame0 !== null;
     }
     frame() {
+      if (this.stuck !== null) return this.stuck;
       return this.frame0 === null ? 0 : Math.floor(kNow()) - this.frame0;
     }
     u32(off) {
@@ -5992,7 +6031,8 @@ const keyEvents = () =>
     }
     hcReset() {
       this.resets++;
-      this.control = (this.control & IR) | (3 << 6);
+      this.control = (this.control & (IR | (1 << 9))) | (3 << 6);
+      this.stuck = null;
       this.enable = this.status = this.hcca = this.cmd = 0;
       this.ctrlHead = this.ctrlCur = this.bulkHead = this.bulkCur = 0;
       this.fmInterval = 11999;
@@ -6064,6 +6104,7 @@ const keyEvents = () =>
       if (v & 16) {
         if (!this.connected(p)) this.portChange(p, 1);
         else {
+          port.resets = (port.resets ?? 0) + 1;
           port.prs = true;
           setTimeout(() => {
             port.prs = false;
@@ -6570,7 +6611,7 @@ const keyEvents = () =>
   const said = (re) => T.log.slice(from).some((l) => re.test(l));
   for (const d of [o.hubDriver, o.hidDriver]) o.registerDriver(d);
   o.bindDrivers();
-  const sim = new FakeOhci(3, { smm: true });
+  const sim = new FakeOhci(3, { smm: true, interval: 1000 });
   const node = o.addDevice(o.root, new o.Device("pci", "00:04.0", "fake OHCI"));
   node.memBar = () => sim;
   node.pciEnable = () => {};
@@ -6602,6 +6643,11 @@ const keyEvents = () =>
   sim.plug(1, loop);
   await quiet("1-1");
   const d = ohciDevice("1-1");
+  check(
+    "OHCI: its port reset for 50 ms, 10 at a time",
+    sim.ports[1].resets >= 5 && sim.ports[1].resets <= 8,
+    String(sim.ports[1].resets),
+  );
   check(
     "OHCI: a full speed device on a root port, enumerated (address 1, configured)",
     d !== null &&
@@ -6938,12 +6984,34 @@ const keyEvents = () =>
       ohciDevice("1-2.1") !== null,
     `${sim.resets} resets`,
   );
+  // Its frames stop without a word: seen as something waits for them.
+  sim.stuck = sim.frame();
+  void d3?.cancel(0x81);
+  void d3?.transfer(0x81, 64, { ms: 50 }).catch(() => {});
+  check(
+    "OHCI: its frames stop: it's started again, its devices enumerated anew",
+    (await until(
+      () => said(/^ohci 00:04\.0: its frames stopped: starting it again$/),
+      3000,
+    )) &&
+      (await until(
+        () => ohciDevice("1-1") !== d3 && ohciDevice("1-1") !== null,
+        5000,
+      )),
+    `${sim.resets} resets`,
+  );
+  await quiet("1-2.1");
   check(
     "OHCI: nothing done the controller couldn't take",
     sim.violations.length === 0,
     sim.violations.slice(0, 5).join("; "),
   );
   ohci.stop();
+  check(
+    "OHCI: stopped, what the firmware said of its remote wakeup is as it was",
+    (sim.control & (1 << 9)) !== 0 && ((sim.control >>> 6) & 3) === 0,
+    sim.control.toString(16),
+  );
   clearInterval(sim.timer);
 }
 
@@ -7021,6 +7089,7 @@ const keyEvents = () =>
       this.plb = 0;
       this.async = 0;
       this.iaa = false;
+      this.stuck = null;
       for (const op of this.pending?.values() ?? []) op.abandoned = true;
       this.pending?.clear();
       for (const p of this.ports) {
@@ -7044,7 +7113,7 @@ const keyEvents = () =>
       return performance.now() * SPEED;
     }
     frindex() {
-      return Math.floor(this.now() * 8) & 0x3fff;
+      return this.stuck ?? Math.floor(this.now() * 8) & 0x3fff;
     }
     /** Its PCI configuration space. */
     config() {
@@ -7926,6 +7995,50 @@ const keyEvents = () =>
     "an over-current is said, and the port gets its power back after",
     logged(/port 4: over-current$/) && em.ports[4].pp === 1,
   );
+
+  // Between two qTDs of a transfer as another of its queue is called off: it goes on with the second.
+  {
+    const x = device("2-1");
+    gadget.hang = true;
+    const long = x.transfer(0x81, 30000).catch((err) => err.status);
+    const other = x.transfer(0x81, 64).catch((err) => err.status);
+    await sleep(20);
+    const q = x.hc.endpoints.get(0x81);
+    const [t0, t1] = q.list;
+    const [first, second] = t0.qtds.map((y) => y.mem);
+    first.w32(8, first.r32(8) & 0x8000ff7f); // retired, all of it moved
+    q.qh.w32(0x0c, first.phys);
+    q.qh.w32(0x18, 0x80000000); // the overlay as it was left: the next is DATA1
+    await q.callOff([t1], new k.UsbError("cancelled", "called off"));
+    check(
+      "a queue taken up between two qTDs of a transfer goes on with the second",
+      (await other) === "cancelled" &&
+        second !== undefined &&
+        q.qh.r32(0x10) === second.phys &&
+        q.qh.r32(0x18) === 0x80000000,
+      `${q.qh.r32(0x10).toString(16)}, not ${second?.phys.toString(16)}`,
+    );
+    await x.cancel(0x81);
+    await long;
+    gadget.hang = false;
+  }
+
+  // Its frames stop without a word, as an isochronous transfer waits for them.
+  {
+    const x = device("2-1");
+    em.stuck = em.frindex();
+    const iso = x.isochronous(0x84, [100, 100]).catch((err) => err.status);
+    check(
+      "its frames stop: it's started again, and what waited for them fails",
+      (await until(
+        () => logged(/ehci 00:1d\.7: its frames stopped: starting it again/),
+        3000,
+      )) && (await iso) === "gone",
+      T.log.slice(-4).join(" | "),
+    );
+    await until(() => device("2-3.2") !== null, 8000);
+    await settled();
+  }
 
   // A host system error: reset, started again, enumerated again.
   em.hostSystemError();

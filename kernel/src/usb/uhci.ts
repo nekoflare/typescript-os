@@ -58,7 +58,7 @@ import { interruptsRunning } from "@/hw/irq/irq";
 import { describeVectors, pciVectors } from "@/hw/pci/msi";
 import type { PciVectors } from "@/hw/pci/msi";
 import { sleep, timer } from "@/hw/wait";
-import { usbAddHost, usbDropHost } from "./core";
+import { FrameWatch, usbAddHost, usbDropHost } from "./core";
 import { ehciFirst } from "./ehci";
 import {
   CONTROL_MS,
@@ -229,6 +229,9 @@ function token(
 /** What a TD's token says it may move, and what its status says it did (both n - 1, 0x7ff for none). */
 const maxLength = (tok: number): number => ((tok >>> 21) + 1) & 0x7ff;
 const actualLength = (status: number): number => (status + 1) & 0x7ff;
+/** What a TD moved: no more than it was to, whatever the controller says. */
+const moved = (status: number, tok: number): number =>
+  Math.min(actualLength(status), maxLength(tok));
 const toggleOf = (tok: number): number => (tok >>> 19) & 1;
 
 /** An inactive TD that ends a queue's chain (it's the next transfer's first): a valid token, should the controller look. */
@@ -394,6 +397,8 @@ export class Uhci implements HostController {
   private readonly resumes = new Map<number, Promise<void>>();
   /** The port watch's: a new one each start, which ends the one before. */
   private generation = 0;
+  /** The SOF timing the firmware set, as it was at first (null: not looked at yet). */
+  private sof: number | null = null;
   private state = "starting";
   private restarts = 0;
   private restarting = false;
@@ -478,8 +483,8 @@ export class Uhci implements HostController {
     this.regs.out16(USBINTR, 0);
     this.regs.out16(USBCMD, 0);
     await this.until(USBSTS, STS_HALTED, STS_HALTED, "the controller to halt");
-    // The resets lose the SOF timing the firmware set (UHCI 1.1 2.1.6): it's put back after.
-    const sof = this.regs.in8(SOFMOD);
+    // The resets lose the SOF timing the firmware set (UHCI 1.1 2.1.6), as a loss of power does: it's put back after.
+    this.sof ??= this.regs.in8(SOFMOD) & 0x7f;
     // A global reset (UHCI 1.1 2.1.1: at least 10 ms), then the controller's.
     this.regs.out16(USBCMD, CMD_GRESET);
     await sleep(GLOBAL_RESET_MS);
@@ -487,7 +492,7 @@ export class Uhci implements HostController {
     await sleep(10);
     this.regs.out16(USBCMD, CMD_HCRESET);
     await this.until(USBCMD, CMD_HCRESET, 0, "the reset");
-    this.regs.out8(SOFMOD, sof);
+    this.regs.out8(SOFMOD, this.sof);
     this.portCount = this.countPorts();
     this.connectChanges = [];
     this.connectSeen = [];
@@ -551,11 +556,13 @@ export class Uhci implements HostController {
     return !this.dead && (this.regs.in16(USBSTS) & STS_HALTED) === 0;
   }
 
-  /** Waits until `n` frames have begun (the controller can't still be on what was taken off the schedule before them); not if it isn't running. */
+  /** Waits until `n` frames have begun (the controller can't still be on what was taken off the schedule before them); not if it isn't running. One whose frame number stands still has stopped without a word, and is started again. */
   async frames(n: number): Promise<void> {
     const from = this.frameNumber();
-    for (let waited = 0; waited < n + 10 && this.isRunning(); waited++) {
-      if (((this.frameNumber() - from) | 0) >= n) return;
+    for (const watch = new FrameWatch(); this.isRunning();) {
+      const now = this.frameNumber();
+      if (((now - from) | 0) >= n) return;
+      if (watch.stopped(now)) return void this.restart("its frames stopped");
       await sleep(1);
     }
   }
@@ -826,9 +833,8 @@ export class Uhci implements HostController {
       const s = td.r32(TD_STATUS);
       if ((s & TD_ACTIVE) !== 0) return false;
       const tok = td.r32(TD_TOKEN);
-      const moved = actualLength(s);
       const data = !t.control || (k !== 0 && k !== last);
-      if (data) bytes += moved;
+      if (data) bytes += moved(s, tok);
       if ((s & TD_ERRORS) !== 0) {
         if (!t.control) {
           this.halt(q, t, tdError(s));
@@ -839,7 +845,7 @@ export class Uhci implements HostController {
         this.settle(q, t, tdError(s));
         return true;
       }
-      if (data && (tok & 0xff) === PID_IN && moved < maxLength(tok)) {
+      if (data && (tok & 0xff) === PID_IN && moved(s, tok) < maxLength(tok)) {
         // A short packet: the rest of the data stage won't come, and the controller left the queue on it.
         if (t.shortAt === null) {
           t.shortAt = k;
@@ -1135,17 +1141,20 @@ export class Uhci implements HostController {
     if (changed) this.onPortChange?.(port);
   }
 
-  /** Every PORT_POLL_MS while it runs: the ports, the frame count, and completions an interrupt may have been lost for. */
+  /** Every PORT_POLL_MS while it runs: the ports, the frame count, completions an interrupt may have been lost for, and whether it still runs (it stops without a word where it lost its power). */
   private async watch(generation: number): Promise<void> {
-    for (;;) {
+    for (const frames = new FrameWatch(); ;) {
       await sleep(PORT_POLL_MS);
       if (this.dead || generation !== this.generation) return;
-      if (this.regs.in16(USBSTS) === 0xffff) {
+      const sts = this.regs.in16(USBSTS);
+      if (sts === 0xffff) {
         print(`${this.name}: it doesn't answer: removed?`);
         this.stop("it doesn't answer");
         return;
       }
-      this.frameNumber();
+      const still = frames.stopped(this.frameNumber());
+      if ((sts & STS_HALTED) !== 0) return void this.restart("it halted");
+      if (still) return void this.restart("its frames stopped");
       this.scanAll();
       for (let p = 1; p <= this.portCount; p++) this.checkPort(p);
     }
@@ -1193,12 +1202,14 @@ export class Uhci implements HostController {
     this.addresses.clear();
   }
 
-  /** Stops it (spinning: there's nothing to wait with). It isn't reset: a start does that. */
+  /** Stops it (spinning: there's nothing to wait with): it's done with what's in memory. One that doesn't halt is reset; else a start does that. */
   private stopRunning(): void {
     this.regs.out16(USBINTR, 0);
     this.regs.out16(USBCMD, 0);
-    if (!spin(20, () => (this.regs.in16(USBSTS) & STS_HALTED) !== 0))
-      print(`${this.name}: it didn't halt`);
+    if (spin(20, () => (this.regs.in16(USBSTS) & STS_HALTED) !== 0)) return;
+    print(`${this.name}: it didn't halt: resetting it`);
+    this.regs.out16(USBCMD, CMD_HCRESET);
+    spin(10, () => (this.regs.in16(USBCMD) & CMD_HCRESET) === 0);
   }
 
   /**
@@ -1211,7 +1222,8 @@ export class Uhci implements HostController {
       this.starting = true;
       try {
         await this.start();
-        this.starting = false;
+        // (From here on, what goes wrong starts it again, while its devices are enumerated too.)
+        this.starting = this.restarting = false;
         print(`${this.name}: ${this.describe()}`);
         void this.watch(++this.generation);
         await ehciFirst(this.dev);
@@ -1222,8 +1234,9 @@ export class Uhci implements HostController {
         this.starting = false;
         if (this.dead) throw e;
         const why = e instanceof Error ? e.message : String(e);
-        this.forget(why);
         this.stopRunning();
+        this.forget(why);
+        if (this.regs.in16(USBSTS) === 0xffff) throw new Error(why);
         if (++this.restarts > RESTARTS)
           throw new Error(`${why} (${RESTARTS} times)`);
         print(`${this.name}: ${why}: starting it again`);
@@ -1237,8 +1250,8 @@ export class Uhci implements HostController {
     this.restarting = true;
     try {
       this.state = why;
-      this.forget(`the controller is restarting (${why})`);
       this.stopRunning();
+      this.forget(`the controller is restarting (${why})`);
       if (timeNow() - this.runningSince >= RESTART_WINDOW) this.restarts = 0;
       if (++this.restarts > RESTARTS) {
         this.stop();
@@ -1252,18 +1265,16 @@ export class Uhci implements HostController {
       this.stop();
       this.state = `failed: ${e instanceof Error ? e.message : String(e)}`;
       print(`${this.name}: ${this.state}`);
-    } finally {
-      this.restarting = false;
     }
   }
 
   /** Its driver lets go: its devices go, and it's stopped (its interrupt is freed after, by device.ts); one that doesn't answer (`why`) is left as it is. */
   stop(why?: string): void {
     if (this.dead) return;
+    if (why === undefined) this.stopRunning();
     this.forget(why ?? "the controller was removed");
     this.dead = true;
     this.onPortChange = null;
-    if (why === undefined) this.stopRunning();
     this.state = why === undefined ? "stopped" : `stopped: ${why}`;
   }
 }
@@ -1315,8 +1326,11 @@ export class UhciDevice implements HcDevice {
         length: 0,
       });
     } catch (e) {
-      this.hc.addresses.delete(a);
-      throw e;
+      // (Some devices take the address before the status stage, and lose that: whether it did shows as it's spoken to there.)
+      if (this.released || !(e instanceof UsbError) || e.status === "gone") {
+        if (!this.released) this.hc.addresses.delete(a);
+        throw e;
+      }
     }
     this.address = a;
     return a;
