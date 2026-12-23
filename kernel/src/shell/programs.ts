@@ -5,7 +5,7 @@ import { create } from "zustand";
 import type { Surface } from "@/fb";
 import { Files, FsError, join } from "@/fs/client";
 import { ROOT } from "@/fs/vnode";
-import { decodeImage } from "@/image";
+import { readImage } from "@/image";
 import { launch } from "@/posix/service";
 import { currentUser } from "@/session";
 
@@ -71,7 +71,7 @@ async function iconOf(name: string): Promise<Surface | null> {
     : SIZES.map((size) => `${ICONS}/${size}/apps/${name}.png`)) {
     if ((await files.find(path)) === null) continue;
     try {
-      return decodeImage(await files.readFile(path, ICON_MAX));
+      return await readImage(await files.readFile(path, ICON_MAX));
     } catch (e) {
       print(`icon ${path}: ${String(e)}`);
     }

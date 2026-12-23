@@ -10,6 +10,7 @@ import { onWayland, toWayland } from "@/posix/service";
 import { systemSound } from "@/aud/sounds";
 import type { FromApp, ToApp } from "./app-protocol";
 import type { Desk } from "./agent-app";
+import { showError } from "./apps/message";
 import { shapeCursor } from "./cursors";
 import { usePrograms } from "./programs";
 import { rootOf } from "./wm";
@@ -67,6 +68,7 @@ export function attachWayland(wm: WM): () => void {
         roots.delete(r.number);
         if (r.id !== null) wm.close(r.id);
       }
+      if (m.missing !== undefined) showError(wm, "System32", m.missing);
       return;
     }
     if (m.type === "wl-open") {

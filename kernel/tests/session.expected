@@ -33,7 +33,6 @@ interrupts: self-IPI delivered and dispatched
 agents: the main program ran while a worker computed
 agents: a structured clone came back intact
 agents: a worker wrote into shared memory
-agents: a worker rendered React into shared memory (frame 0,0,200,30)
 agents: a worker's exception reached its creator: Uncaught Error: thrown on purpose
 agents: terminated a worker stuck in a loop
 acpi events: SCI on ISA IRQ 9 (GSI 9), fixed power button, GPEs _E02 _E01
@@ -51,6 +50,8 @@ hub 1-7: 8 ports, USB 1.1, self-powered
 usb 1-7.1: QEMU USB Mouse (QEMU, 0627:0001), full speed, address 4, 1 interface
 usbhid 1-7.1:1.0: mouse (5 buttons, wheel)
 filesystem: the root is /dev/sda2 (ext2)
+system: /System32 is loaded
+agents: a worker rendered React into shared memory (frame 0,0,200,30)
 drivers: loaded /boot/drivers/bochs-display.sys
 bochs-display 00:01.0: 1280x800 at 0xfd000000, 16 MiB, QEMU Monitor (the bootloader's)
 drivers: loaded /boot/drivers/e1000.sys
@@ -64,8 +65,8 @@ hda 00:04.0: HDA 1.0, 4 output streams, codec 0: QEMU hda-output (1af4:0012), MS
 hw0: QEMU hda-output, Line Out (green jack)
 nvme0n1: NVMe QEMU NVMe Ctrl, 64 MiB (131072 sectors of 512 bytes), write cache on, nvme0
 nvme0n1: MBR: nvme0n1p1 (62 MiB, HPFS/NTFS/exFAT)
-sda: ATA QEMU HARDDISK, 322 MiB (659456 sectors of 512 bytes), LBA48, UDMA/100, write cache on, TRIM, AHCI port 0
-sda: MBR: sda1 (256 MiB, EFI (FAT-12/16/32)), sda2 (64 MiB, Linux)
+sda: ATA QEMU HARDDISK, 514 MiB (1052672 sectors of 512 bytes), LBA48, UDMA/100, write cache on, TRIM, AHCI port 0
+sda: MBR: sda1 (256 MiB, EFI (FAT-12/16/32)), sda2 (256 MiB, Linux)
 sr0: ATAPI QEMU DVD-ROM, CD/DVD, a medium is in, AHCI port 2
 ram0: MBR: ram0p1 (1 MiB, FAT32 (LBA)), ram0p5 (993 KiB, Linux), ram0p6 (993 KiB, HPFS/NTFS/exFAT)
 nvme0n1: wrote, flushed and read back 300 sectors (2 requests of at most 256)
@@ -599,9 +600,9 @@ terminal: $ lsblk
 terminal: NAME           SIZE RO TYPE DESCRIPTION
 terminal: nvme0n1      64 MiB  0 disk NVMe QEMU NVMe Ctrl, nvme0 namespace 1
 terminal: `-nvme0n1p1  62 MiB  0 part HPFS/NTFS/exFAT, partition 1 of nvme0n1
-terminal: sda         322 MiB  0 disk ATA QEMU HARDDISK, AHCI port 0
+terminal: sda         514 MiB  0 disk ATA QEMU HARDDISK, AHCI port 0
 terminal: |-sda1      256 MiB  0 part EFI (FAT-12/16/32), partition 1 of sda
-terminal: `-sda2       64 MiB  0 part Linux, partition 2 of sda
+terminal: `-sda2      256 MiB  0 part Linux, partition 2 of sda
 terminal: sr0           1 MiB  1 rom  ATAPI QEMU DVD-ROM, AHCI port 2
 terminal: user@tsos:/tmp/two$ echo kept on the root > /home/user/note.txt
 terminal: $ echo kept on the root > /home/user/note.txt

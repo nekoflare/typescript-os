@@ -58,13 +58,15 @@ rm -rf kernel/install
 make -C "${source_dir}"/.. ARCH="${ARCH}" install-kernel DESTDIR="${build_dir}"/kernel/install PREFIX=/usr/local
 new=kernel/install/usr/local/share/jsos/jsos-"${ARCH}"
 new_drivers=kernel/install/usr/local/share/jsos/drivers-"${ARCH}"
-mkdir -p "${new_drivers}" kernel/drivers
-if cmp -s "${new}" kernel/jsos && diff -r "${new_drivers}" kernel/drivers >/dev/null && [ -n "$(find pkgs -maxdepth 1 -name 'tsos-kernel-*.xbps' 2>/dev/null)" ]; then
+new_dlls=kernel/install/usr/local/share/jsos/System32-"${ARCH}"
+mkdir -p "${new_drivers}" "${new_dlls}" kernel/drivers kernel/System32
+if cmp -s "${new}" kernel/jsos && diff -r "${new_drivers}" kernel/drivers >/dev/null && diff -r "${new_dlls}" kernel/System32 >/dev/null && [ -n "$(find pkgs -maxdepth 1 -name 'tsos-kernel-*.xbps' 2>/dev/null)" ]; then
     :
 else
     cp "${new}" kernel/jsos
-    rm -rf kernel/drivers
+    rm -rf kernel/drivers kernel/System32
     cp -r "${new_drivers}" kernel/drivers
+    cp -r "${new_dlls}" kernel/System32
     "${source_dir}"/jinx rebuild tsos-kernel
 fi
 rm -rf kernel/install

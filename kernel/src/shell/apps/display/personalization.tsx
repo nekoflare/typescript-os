@@ -29,6 +29,7 @@ import {
   usePages,
 } from "@/shell/aero/controls-pages";
 import { APPEARANCE } from "@/shell/art";
+import { useDecoders } from "@/shell/decoders";
 import { log } from "@/shell/log";
 import { themeIn } from "@/shell/settings";
 import {
@@ -619,13 +620,14 @@ function Background() {
   const { theme, setTheme } = useTheme();
   const now = theme.wallpaper;
   const [first] = wallpapersFor("aero");
+  const ready = useDecoders();
   const pictures = useMemo(
     () =>
       IMAGE_FILES.flatMap((name): Wallpaper[] => {
         const image = loadImage(name);
         return image === null ? [] : [{ name, colors: first.colors, image }];
       }),
-    [],
+    [ready],
   );
   // The wallpaper that's one's own (a picture Paint or Files made it of) is there while it's on.
   const own =

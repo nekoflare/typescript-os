@@ -21,5 +21,100 @@
     "cp210x": {},
     "acm": {},
     "cdcnet": {}
+  },
+  "system32": {
+    "aerocore": {
+      "modules": ["compositor/", "shell/aero/"]
+    },
+    "codecs": {
+      "modules": [
+        "bmp",
+        "image",
+        "npm/color-name/",
+        "npm/color-string/",
+        "npm/entities/",
+        "npm/fast-png/",
+        "npm/fflate/",
+        "npm/iobuffer/",
+        "npm/jpeg-js/",
+        "npm/omggif/",
+        "npm/parse5/",
+        "svg"
+      ]
+    },
+    "crypt32": {
+      "modules": [
+        "npm/@noble/ciphers/",
+        "npm/@noble/curves/",
+        "npm/@noble/hashes/hkdf",
+        "npm/@noble/hashes/hmac",
+        "npm/@noble/hashes/legacy",
+        "npm/@noble/hashes/sha3",
+        "npm/micro-rsa-dsa-dh/"
+      ]
+    },
+    "fontcore": {
+      "modules": ["font/", "text"]
+    },
+    "gfxcore": {
+      "modules": ["gfx/", "gpu/client", "gpu/hal", "posix/gpu"]
+    },
+    "mediacore": {
+      "modules": ["media/"],
+      "except": ["media/error", "media/later"],
+      "load": "used"
+    },
+    "mshtml": {
+      "modules": ["npm/tldts/", "shell/apps/ie/cookies", "shell/apps/ie/html/"]
+    },
+    "netcore": {
+      "modules": [
+        "net/der",
+        "net/dhcp",
+        "net/dns",
+        "net/echo",
+        "net/http",
+        "net/iface",
+        "net/ip6",
+        "net/packets",
+        "net/socket",
+        "net/stack",
+        "net/tcp",
+        "net/tls",
+        "net/websocket"
+      ]
+    },
+    "netsmb": {
+      "modules": ["fs/smb/", "net/smb/"]
+    },
+    "psxcore": {
+      "modules": ["posix/agent"],
+      "load": "used"
+    },
+    "raytrc64": {
+      "modules": [
+        "gfx/hal-rays",
+        "gfx/hal-triangles",
+        "gfx/hel-rays",
+        "gfx/hel-triangles"
+      ],
+      "load": "used"
+    },
+    "reactfb": {
+      "modules": [
+        "flexbox/",
+        "layout",
+        "npm/react/",
+        "npm/react-reconciler/",
+        "npm/scheduler/",
+        "react-fb",
+        "react-host"
+      ]
+    },
+    "webp": {
+      "modules": ["webp/", "npm/@stacksjs/ts-webp/"],
+      "except": ["webp/later"],
+      "load": "used"
+    }
   }
 }

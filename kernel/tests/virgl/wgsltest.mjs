@@ -28,6 +28,7 @@ await esbuild.build({
       export { parseWgsl, compileShader, WgslError } from "./src/gfx/virgl/wgsl";
       export { openVtest } from "./tests/virgl/vtest";
       export * as hal from "./src/gfx/hal";
+      export * as rays from "./src/gfx/hal-rays";
       export * as triangles from "./src/gfx/hal-triangles";`,
     resolveDir: process.cwd(),
     loader: "ts",
@@ -46,9 +47,10 @@ await esbuild.build({
         // (They needn't be exported there.)
         const names = {
           "hal.ts": ["SHADER"],
+          "hal-rays.ts": ["SHADER"],
           "hal-triangles.ts": ["shade", "SHOW"],
         };
-        b.onLoad({ filter: /src\/gfx\/hal(-triangles)?\.ts$/ }, (a) => {
+        b.onLoad({ filter: /src\/gfx\/hal(-rays|-triangles)?\.ts$/ }, (a) => {
           let contents = fs.readFileSync(a.path, "utf8");
           for (const name of names[path.basename(a.path)])
             if (!contents.includes(`export const ${name} `))
@@ -59,7 +61,7 @@ await esbuild.build({
     },
   ],
 });
-const { parseWgsl, compileShader, WgslError, openVtest, hal, triangles } =
+const { parseWgsl, compileShader, WgslError, openVtest, hal, rays, triangles } =
   await import(out);
 fs.unlinkSync(out);
 
@@ -1942,6 +1944,12 @@ const one = {
 await takes(
   "hal.ts",
   hal.SHADER,
+  (f) => one[f],
+  () => 0,
+);
+await takes(
+  "hal-rays.ts",
+  rays.SHADER,
   (f) => one[f],
   () => 0,
 );

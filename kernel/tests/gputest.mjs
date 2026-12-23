@@ -83,9 +83,9 @@ const contents = {
     export const awaitPeer = (...a) => M.awaitPeer(me, ...a);`,
   "@/clone": `export const deserialize = (x) => x;`,
   // (The tests have the driver's adapter itself, too.)
-  "@/display": `
-    import * as display from "./src/display";
-    export * from "./src/display";
+  "@/display-adapter": `
+    import * as display from "./src/display-adapter";
+    export * from "./src/display-adapter";
     const { machine: M } = globalThis.__gputest;
     export const registerDisplayAdapter = (a, ...more) => {
       M.display = a;
@@ -135,7 +135,7 @@ const shims = {
     b.onResolve(
       { filter: /^\.\/(fb|input|hw\/device|hw\/driver-agent)$/ },
       (a) =>
-        a.importer.endsWith("/src/display.ts")
+        /\/src\/display(-adapter)?\.ts$/.test(a.importer)
           ? {
               path: a.path === "./hw/device" ? "@/hw/device" : a.path,
               namespace: "shim",

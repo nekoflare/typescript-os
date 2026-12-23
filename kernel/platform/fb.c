@@ -2,7 +2,7 @@
 // with Limine, limine.conf picks the mode; on a Qualcomm phone, its splash
 // screen: aarch64/qcom_fb.c), or the one a TypeScript display
 // driver set up and attached (fbAttach: QEMU's ramfb, src/hw/display/ramfb.ts) or
-// set a mode on (fbSetMode: the Bochs display, src/hw/display/bochs.ts),
+// set a mode on (fbSetMode: the Bochs display, drivers/bochs-display/bochs.ts),
 // drawn through a back buffer. The jsos_intrinsic_fb* functions are
 // kernel internals for the kernel's own TypeScript (kernel/src/fb.ts wraps
 // them). All drawing is fb.ts's, into the back buffer (fbBackBuffer shows it
@@ -739,20 +739,53 @@ static void panic_text(int x, int y, const char *s, uint32_t n, uint32_t color, 
   }
 }
 
-void jsos_fb_panic(const char *title, const char *details) {
-  if (!screen) return;
+// The panic screen's background and heading; where what's below it goes.
+static int panic_heading(int x, const char *heading, uint32_t n, uint32_t background, uint32_t color) {
   cursor_shown = 0;
   // The panic screen is laid out for the screen's own pixels.
   if (scale_pct != 100) {
     scale_pct = 100;
     layout();
   }
-  panic_fill(0, 0, width, height, 0x2a0e18);
-  panic_fill(0, 0, width, 6, 0xf38ba8);
-  int x = 48, y = 48;
+  panic_fill(0, 0, width, height, background);
+  panic_fill(0, 0, width, 6, color);
+  panic_text(x, 48, heading, n, color, 32, 1);
+  return 48 + 56;
+}
+
+// fbMessage(heading, text): such a screen with other words, and not in red,
+// before there's anything else to draw with, or in place of what there is. A
+// line that's too long goes on in the next one, at a space.
+jsval jsos_intrinsic_fbMessage(jsval vheading, jsval vtext) {
+  char line[256];
   uint32_t n = 0;
-  panic_text(x, y, "TypeScriptOS stopped", 20, 0xf38ba8, 32, 1);
-  y += 56;
+  if (!screen || !js_is_string(vheading) || !js_is_string(vtext)) return JS_UNDEFINED;
+  for (; n < sizeof line && n < jsos_string_length(vheading); n++) line[n] = (char)jsos_string_at(vheading, n);
+  int x = 48, y = panic_heading(x, line, n, 0x1e1e2e, 0x89b4fa);
+  uint32_t room = width > 2 * x + 160 ? (uint32_t)(width - 2 * x) / 9 : 16, end = jsos_string_length(vtext);
+  if (room > sizeof line) room = sizeof line;
+  for (uint32_t at = 0; at < end && y < height;) {
+    uint32_t space = 0;
+    for (n = 0; n < room && at + n < end && jsos_string_at(vtext, at + n) != '\n'; n++) {
+      uint32_t c = jsos_string_at(vtext, at + n);
+      if (c == ' ') space = n;
+      line[n] = (char)(c < 256 ? c : '?');
+    }
+    if (n == room && space && at + n < end && jsos_string_at(vtext, at + n) != '\n') n = space;
+    panic_text(x, y, line, n, 0xcdd6f4, 18, 0);
+    y += 26;
+    at += n;
+    if (at < end && (jsos_string_at(vtext, at) == '\n' || jsos_string_at(vtext, at) == ' ')) at++;
+  }
+  present_rect(0, 0, width, height);
+  panic_kicks();
+  return JS_UNDEFINED;
+}
+
+void jsos_fb_panic(const char *title, const char *details) {
+  if (!screen) return;
+  int x = 48, y = panic_heading(x, "TypeScriptOS stopped", 20, 0x2a0e18, 0xf38ba8);
+  uint32_t n = 0;
   while (title[n]) n++;
   panic_text(x, y, title, n, 0xcdd6f4, 18, 0);
   y += 40;

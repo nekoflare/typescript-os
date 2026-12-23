@@ -40,7 +40,7 @@ void jsos_arch_guard_page(void *at);
 // it's mapped (jsos_arch_map_tls: 0 if it can't be), until the agent ends
 // (jsos_arch_unmap_tls, which gives back the room's memory, not the block's).
 #if defined(__x86_64__)
-#define JSOS_LIBRARY_TLS ((size_t)16 << 20)
+#define JSOS_LIBRARY_TLS ((size_t)32 << 20)
 void *jsos_arch_map_tls(void *memory, size_t bytes);
 void jsos_arch_unmap_tls(void *at);
 int jsos_arch_tls_room(void *at, size_t bytes);

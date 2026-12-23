@@ -12,6 +12,7 @@ import esbuild from "esbuild";
 import fs from "fs";
 import os from "os";
 import path from "path";
+import { execFileSync } from "child_process";
 
 const seed = Number(process.argv[2] ?? 1);
 const ROUNDS = Number(process.argv[3] ?? 3000);
@@ -19,14 +20,17 @@ const real = process.argv[4];
 
 const out = path.join(os.tmpdir(), `jsos-loadertest-${process.pid}.mjs`);
 await esbuild.build({
-  entryPoints: ["src/loader/elf.ts"],
+  stdin: {
+    contents: `export * from "./elf"; export * from "./seal";`,
+    resolveDir: "src/loader",
+  },
   bundle: true,
   format: "esm",
   platform: "node",
   outfile: out,
   logLevel: "error",
 });
-const { link, LibraryError } = await import(out);
+const { link, LibraryError, unsealed } = await import(out);
 fs.unlinkSync(out);
 
 let failures = 0;
@@ -452,6 +456,93 @@ function sane(l, k) {
   same("namespaces", l.namespaces[1] - l.namespaces[0], 24);
   same("IDs", l.ids.join(), "drivers/x");
   same("those for import()", l.dynamic.join(), "drivers/x");
+}
+
+// A DLL's inline caches, first of its thread-local variables; and a literal
+// that's too long to be a name, whose text isn't asked for.
+{
+  const o = good();
+  o.sections.splice(
+    o.sections.findIndex((x) => x.name === ".tdata"),
+    0,
+    {
+      name: ".jsos_ics",
+      type: PROGBITS,
+      flags: A | W | T,
+      align: 64,
+      bytes: new Array(128).fill(7),
+    },
+  );
+  const long = cell("x".repeat(65));
+  const data = o.sections.find((s) => s.name === ".data").bytes;
+  while (data.length % 16) data.push(0);
+  const at = data.length;
+  data.push(...long);
+  o.symbols.push({
+    name: "jsstr_65_cc",
+    bind: WEAK,
+    type: OBJECT,
+    section: ".data",
+    value: at,
+    size: long.length,
+  });
+  o.sections
+    .find((s) => s.name === ".rodata")
+    .relocs.push({ at: 24, type: R64, symbol: "jsstr_65_cc" });
+  o.sections.find((s) => s.name === "jsos_namespaces").relocs[1] = {
+    at: 8,
+    type: R64,
+    symbol: "table",
+    addend: 0,
+  };
+  const asked = [];
+  const l = link(object(o).file, {
+    ...kernel(),
+    literal: (symbol, s) => (asked.push(`${symbol} ${s}`), null),
+  });
+  same("caches", l.tls.caches, 128);
+  same("the variables after them", l.tls.dataSize, 144);
+  same("alignment", l.tls.offset % 64, 0);
+  same(
+    "literals asked for",
+    asked.sort().join(),
+    "jsstr_4_aa next,jsstr_5_bb e1000,jsstr_65_cc null",
+  );
+}
+
+// The sum at a DLL's end (tools/libraries.mjs seal).
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jsos-loadertest-"));
+  const file = path.join(dir, "x.dll");
+  for (const n of [0, 1, 4, 4099]) {
+    const b = Buffer.from(Array.from({ length: n }, (_, i) => (i * 31) & 255));
+    fs.writeFileSync(file, b);
+    execFileSync("node", ["tools/libraries.mjs", "seal", file]);
+    const sealed = new Uint8Array(fs.readFileSync(file));
+    same(
+      `sealed ${n}`,
+      Buffer.from(unsealed(sealed)).subarray(0, n).equals(b),
+      true,
+    );
+    // (Wherever it is in memory.)
+    const moved = new Uint8Array(sealed.length + 1);
+    moved.set(sealed, 1);
+    same("moved", unsealed(moved.subarray(1)).length, sealed.length - 12);
+    for (const bad of [
+      sealed.subarray(0, sealed.length - 4),
+      sealed.subarray(4),
+      sealed.map((x, i) => (i === n >> 1 ? x ^ 4 : x)),
+    ]) {
+      let why = "taken";
+      try {
+        unsealed(bad);
+      } catch (e) {
+        why = e instanceof LibraryError ? e.message.slice(0, 7) : String(e);
+      }
+      same(`damaged ${n}`, why, "damaged");
+    }
+  }
+  fs.rmSync(dir, { recursive: true });
 }
 
 // ---------------------------------------------------------------- damage, by name

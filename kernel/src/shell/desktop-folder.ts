@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import type { Entry } from "@/fs/client";
 import { join } from "@/fs/names";
 import type { Surface } from "@/fb";
-import { decodeImage, fitSurface } from "@/image";
+import { fitSurface, readImage } from "@/image";
 import { currentUser, sessionFiles } from "@/session";
 import { kindOf } from "./filetypes";
 import { framedThumbnail } from "./aero/thumbnail";
@@ -47,7 +47,7 @@ export async function thumbOf(
   let thumb: Surface | null = null;
   if (e.stat.size <= THUMB_MAX)
     try {
-      const picture = decodeImage(
+      const picture = await readImage(
         await sessionFiles().readFile(path, THUMB_MAX),
       );
       thumb = framed

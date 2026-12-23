@@ -14,6 +14,8 @@ declare module "jsos:intrinsics" {
   export function fbHeight(): number;
   /** The screen's own width in pixels, 0 if there is no framebuffer. */
   export function fbScreenWidth(): number;
+  /** Fills the screen with a heading and lines (Latin-1), by the panic screen's glyphs: for what has to be said when there's nothing else to say it with. */
+  export function fbMessage(heading: string, text: string): void;
   /** The screen's own height in pixels, 0 if there is no framebuffer. */
   export function fbScreenHeight(): number;
   /** Sets the UI scale (screen pixels a logical one, in percent, 100 to 400; the back buffer is cleared and resized, fb.ts's refreshScreen picks it up); returns the scale now. */
@@ -209,11 +211,12 @@ declare module "jsos:intrinsics" {
   export function runMicrotasks(): void;
   /** The reasons of rejected promises that still have no handler, oldest first; forgets them. */
   export function takeUnhandledRejections(): unknown[];
-  /** Who says what `import(specifier)` means where the build doesn't (it resolves a literal that names a module of the kernel's): `hook` gives the ID of a module that's there by then, the kernel's or a library's (runtime/src/library.h), or a promise of one. What it throws, or rejects with, is the `cause` of the TypeError ("Cannot find module ...") that import() rejects with, as it does without a hook. One for each agent; undefined takes it away. */
+  /** Who says what `import(specifier)` means where the build doesn't (it resolves a literal that names a module of the kernel's): `hook` gives the ID of a module that's there by then, the kernel's or a library's (runtime/src/library.h), or a promise of one. Of a module the build does know, in a library that isn't loaded, `specifier` is that's file, and `module` its ID. What it throws, or rejects with, is the `cause` of the TypeError ("Cannot find module ...") that import() rejects with, as it does without a hook. One for each agent; undefined takes it away. */
   export function setImportHook(
     hook:
       | ((
           specifier: string,
+          module?: string,
         ) => string | undefined | PromiseLike<string | undefined>)
       | undefined,
   ): void;
@@ -250,7 +253,7 @@ declare module "jsos:intrinsics" {
     bytes: number,
     kind: 0 | 1 | 2,
   ): void;
-  /** A library that's in its place now is every agent's to use: where its modules and its namespaces are (from, to), its thread-local variables' image, that's size, theirs, and their offset (struct jsos_library). False: there are too many, or one of its modules is there already. */
+  /** A library that's in its place now is every agent's to use: where its modules and its namespaces are (from, to), its thread-local variables' image, that's size, theirs, their offset, and how many bytes of them are inline caches (struct jsos_library). False: there are too many, or one of its modules is there already. */
   export function libraryRegister(name: string, where: Float64Array): boolean;
   // aarch64's GIC (kernel/platform/aarch64/gic.c): INTIDs are the vectors.
   /** [version (2 or 3), INTIDs the distributor has, the controller's phandle (0 if none)], or undefined without a GIC. */

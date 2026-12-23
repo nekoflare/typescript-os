@@ -207,12 +207,14 @@ function terminalColors(theme: Theme): TerminalColors {
  * bits black), and maybe a picture over that (Paint's Set As Wallpaper,
  * Display Properties' Background), tiled or centered. One with `art` is made
  * for the size of the screen, by that name (./aero/wallpaper.ts), and its
- * colors stand for it where it's small, or not made yet.
+ * colors stand for it where it's small, or not made yet. `unread` is the picture
+ * the settings name, where it couldn't be read this time: they go on naming it.
  */
 export type Wallpaper = {
   name: string;
   colors: [number, number];
   image?: Surface;
+  unread?: string;
   tile?: boolean;
   pattern?: { name: string; bits: number[] };
   art?: ArtName;

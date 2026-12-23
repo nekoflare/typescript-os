@@ -54,8 +54,8 @@ export type FromWayland =
   /** The pointer over a window is one of cursor-shape-v1's shapes. */
   | { type: "wl-shape"; root: number; win: number; shape: number }
   | { type: "wl-bell" }
-  /** (posix/service.ts's:) the server is gone, and with it all windows. */
-  | { type: "wl-reset" };
+  /** (posix/service.ts's:) the server is gone, and with it all windows; `missing`: it was never there, why, if nothing else shows that. */
+  | { type: "wl-reset"; missing?: string };
 
 export type ToWayland =
   /** How big the desktop is, and what of it windows have. */

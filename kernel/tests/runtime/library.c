@@ -162,7 +162,7 @@ void jsos_main(void) {
   CHECK(js_as_double(jsos_get(o, JSOS_STR(l_heap))) == 1);
   CHECK(!jsos_is_interned(JSOS_STR(l_shared)) && !jsos_is_interned(JSOS_STR(l_heap)) && !jsos_is_interned(JSOS_STR(l_own)));
   CHECK(jsos_interned(JSOS_STR(l_shared)) == JSOS_STR(p_shared));
-  CHECK(jsos_interned(str("onlyTheLibrarys")) == JSOS_STR(l_own));
+  CHECK(jsos_interned(str("onlyTheLibrarys")) == 0);  // nothing has a property of that name yet
   static jsval ic[6], ic2[6];
   for (int i = 0; i < 3; i++) {
     CHECK(js_as_double(jsos_get_ic(o, JSOS_STR(l_heap), ic)) == 1);
@@ -171,6 +171,7 @@ void jsos_main(void) {
   jsos_set(o, JSOS_STR(l_shared), js_from_double(3));
   CHECK(js_as_double(jsos_get(o, JSOS_STR(p_shared))) == 3);
   jsos_set(o, JSOS_STR(l_own), js_from_double(4));
+  CHECK(jsos_interned(str("onlyTheLibrarys")) == JSOS_STR(l_own));
   CHECK(js_as_double(jsos_get(o, str("onlyTheLibrarys"))) == 4);
   CHECK(jsos_prop_count(o) == 3);
   CHECK(jsos_strict_eq(JSOS_STR(l_shared), JSOS_STR(p_shared)) == JS_TRUE);

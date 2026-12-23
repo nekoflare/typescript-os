@@ -14,7 +14,16 @@
 //    and before the first of them: jsos_library_attach, which makes the
 //    agent's copy of the library's thread-local variables and its modules'
 //    functions. (`import()` of a library's module attaches it by itself; an
-//    agent whose entry is a library's module, whoever starts it.)
+//    agent whose entry is a library's module, whoever starts it; and what
+//    imports one of its modules from outside it, below.)
+//
+// Late binding. The program may import a library's modules as it does its
+// own (compiler/src/late.ts): it has a `struct jsos_late` for each, which
+// jsos_library_register fills in, and the variables of what they export, in
+// its own thread-local block, HOLE until the library is attached in the
+// agent and the module evaluated. An importer calls jsos_library_evaluate
+// where it would call the module's init function: so an agent attaches the
+// libraries its modules need as they're evaluated, and no others.
 //
 // String literals. Compiled code names properties by a literal's cell,
 // `jsstr_LENGTH_HASH`, and objects find them by the address of the one
@@ -33,8 +42,8 @@
 //    are never flagged JSOS_CELL_INTERNED once a second agent has started
 //    (jsos_intern_freeze), since the flag would hold in all agents at once,
 //    and one of them may have a string of its heap that's canonical there.
-//    jsos_library_attach puts them in the agent's own table instead, where
-//    a string of the heap may have come first.
+//    Nor does jsos_library_attach put them in the agent's own table: that's
+//    a hash of each one's text, and what looks a property up interns it.
 //  - So a literal's cell needn't be the canonical one, in a library, and
 //    nothing may take it to be: what looks properties up goes through
 //    stored_key (object.c), and === compares contents unless both strings
@@ -76,14 +85,26 @@ struct jsos_library {
   const struct jsos_namespace *namespaces_start, *namespaces_stop;
   // Its thread-local variables: an image (.tdata) of tls_data_size bytes,
   // relocated, then zeros (.tbss) up to tls_size, alignment included.
+  // The first tls_caches of them are inline caches (.tdata.jsos_ics), which
+  // the collector scans only where they were written.
   const void *tls_data;
-  size_t tls_data_size, tls_size;
+  size_t tls_data_size, tls_size, tls_caches;
   // Where they are in each agent: from the thread pointer to the first byte
   // (negative on x86-64), the same for all. Aligned as the image needs, a
   // multiple of 8 at least, within the room every agent has for them, and
   // nobody else's. There's memory there in the agents that have the library
   // (platform.h, jsos_platform_tls_room).
   intptr_t tls_offset;
+};
+
+// The program's record of a library's module that something outside that
+// library imports, in the section `jsos_late` (compiler/src/late.ts writes them).
+struct jsos_late {
+  const char *id;
+  const char *file;  // where the library is, for messages and the import hook
+  // Of the library's module, once it's registered; init is written last.
+  const struct jsos_library *library;
+  void (*init)(void);
 };
 
 // As many as there can be.

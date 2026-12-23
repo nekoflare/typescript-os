@@ -200,7 +200,7 @@ const shims = {
       "@/text": `
         export const metrics = (_, size) => ({ face: 0, drawn: size, baseline: size, lineHeight: Math.round(size * 1.2), pixel: false });`,
       "@/shell/apps/paint/widgets": `export const FONT = 11;`,
-      "@/image": `export const decodeImage = () => null;`,
+      "@/image": `export const readImage = async () => null;`,
       "@/net/http": `
         export * from ${JSON.stringify(path.resolve("src/net/http.ts"))};
         import { HttpResponse, formatUrl, parseUrl, resolveUrl } from ${JSON.stringify(path.resolve("src/net/http.ts"))};

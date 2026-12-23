@@ -387,7 +387,7 @@ proto.exprAt = function (cx, e) {
       const init = name === null ? null : this.dynamicImport(name);
       const specifier = init === null ? this.expr(cx, e.source) : null;
       const options = e.options ? this.expr(cx, e.options) : "JS_UNDEFINED";
-      return fb.value("jsval", init !== null ? `jsos_import_module(${init}, ${options})` : `jsos_import(${specifier}, ${options})`);
+      return fb.value("jsval", init !== null ? `${init}${options})` : `jsos_import(${specifier}, ${options})`);
     }
     case "YieldExpression": {
       const v = e.argument ? this.expr(cx, e.argument) : "JS_UNDEFINED";

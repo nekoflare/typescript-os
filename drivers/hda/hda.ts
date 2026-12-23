@@ -37,8 +37,7 @@ import { interruptsRunning } from "@/hw/irq/irq";
 import { describeVectors, pciVectors } from "@/hw/pci/msi";
 import type { PciVectors } from "@/hw/pci/msi";
 import { sleep } from "@/hw/wait";
-import { audioLog } from "@/aud/mixer";
-import { addPcm, removePcm } from "@/aud/pcm";
+import { addPcm, audioLog, removePcm } from "@/aud/pcm";
 import type { Pcm, PcmFormat } from "@/aud/pcm";
 
 // Controller registers.

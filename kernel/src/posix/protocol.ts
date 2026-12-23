@@ -70,6 +70,8 @@ export type FromPosix =
   | { type: "hostname"; name: string }
   /** So many GPUs have a device now (drm.ts). */
   | { type: "gpus"; count: number }
+  /** (start.ts's:) the POSIX kernel couldn't be loaded: there's nobody here. */
+  | { type: "missing"; why: string }
   | FromWayland
   | ToNet
   | ToSound

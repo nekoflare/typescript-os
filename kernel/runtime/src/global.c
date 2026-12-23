@@ -122,6 +122,8 @@ extern const struct jsos_module __start_jsos_modules[] __attribute__((weak));
 extern const struct jsos_module __stop_jsos_modules[] __attribute__((weak));
 extern const struct jsos_namespace __start_jsos_namespaces[] __attribute__((weak));
 extern const struct jsos_namespace __stop_jsos_namespaces[] __attribute__((weak));
+extern struct jsos_late __start_jsos_late[] __attribute__((weak));
+extern struct jsos_late __stop_jsos_late[] __attribute__((weak));
 
 // Every agent's: only agent 0 adds to them, and one that's there stays, so
 // the others may read while it does.
@@ -198,6 +200,16 @@ int jsos_library_register(const struct jsos_library *lib) {
   }
   libraries[n] = lib;
   __atomic_store_n(&library_count, n + 1, __ATOMIC_RELEASE);
+  // Other agents may look at a record any time: what it says last is that the module's there.
+  for (struct jsos_late *l = __start_jsos_late; l < __stop_jsos_late; l++) {
+    size_t len = 0;
+    while (l->id[len]) len++;
+    for (const struct jsos_module *m = lib->modules_start; m < lib->modules_stop; m++)
+      if (same_id(m->id, l->id, len)) {
+        l->library = lib;
+        __atomic_store_n(&l->init, m->init, __ATOMIC_RELEASE);
+      }
+  }
   return 1;
 }
 
@@ -211,8 +223,8 @@ int jsos_library_attach(const struct jsos_library *lib) {
   attached[i] = 1;
   if (lib->tls_data_size) __builtin_memcpy(vars, lib->tls_data, lib->tls_data_size);
   if (lib->tls_size > lib->tls_data_size) __builtin_memset(vars + lib->tls_data_size, 0, lib->tls_size - lib->tls_data_size);
-  if (lib->tls_size) jsos_gc_add_range(vars, vars + lib->tls_size);
-  for (const struct jsos_module *m = lib->modules_start; m < lib->modules_stop; m++) jsos_intern_literals(m->literals);
+  if (lib->tls_caches) jsos_gc_add_caches(vars, vars + lib->tls_caches);
+  if (lib->tls_size > lib->tls_caches) jsos_gc_add_range(vars + lib->tls_caches, vars + lib->tls_size);
   for (const struct jsos_module *m = lib->modules_start; m < lib->modules_stop; m++) m->instantiate();
   return 1;
 }
@@ -268,6 +280,15 @@ void jsos_module_evaluate(struct jsos_evaluation *e, void (*const *imports)(void
   importer = from;
   if (e->cycle == e->index) evaluated(e, EVALUATED, JS_UNDEFINED);
   else if (from && from->cycle > e->cycle) from->cycle = e->cycle;
+}
+
+static void (*late_init(const struct jsos_late *l))(void) { return __atomic_load_n(&l->init, __ATOMIC_ACQUIRE); }
+
+void jsos_library_evaluate(const struct jsos_late *l) {
+  void (*init)(void) = late_init(l);
+  if (!init) jsos_throw_with("Error: ", jsos_string_latin1((const uint8_t *)l->file, (uint32_t)__builtin_strlen(l->file)), " isn't loaded");
+  jsos_library_attach(l->library);
+  init();
 }
 
 // ---------------------------------------------------------------- import()
@@ -405,7 +426,9 @@ jsval jsos_import_module(void (*init)(void), jsval options) {
   return p;
 }
 
-jsval jsos_import(jsval specifier, jsval options) {
+// What the hook makes of `specifier`, imported: of a library's module that's
+// asked for by its ID (or undefined), too, which it gets as its second argument.
+static jsval import_by_hook(jsval specifier, jsval options, jsval module) {
   jsval p = jsos_promise_new();
   volatile jsval name = JS_UNDEFINED;
   jsos_handler h;
@@ -418,9 +441,19 @@ jsval jsos_import(jsval specifier, jsval options) {
   jsval s = jsos_to_string(specifier);
   import_options(options);
   name = s;
-  jsval id = js_is_function(import_hook) ? jsos_call(import_hook, JS_UNDEFINED, 1, &s) : JS_UNDEFINED;
+  jsval args[] = {s, module};
+  jsval id = js_is_function(import_hook) ? jsos_call(import_hook, JS_UNDEFINED, module == JS_UNDEFINED ? 1 : 2, args) : JS_UNDEFINED;
   jsval answer = import_closure(&import_answer_desc, p, s), refused = import_closure(&import_refused_desc, p, s);
   jsos_promise_then_native(jsos_promise_resolve(id), answer, refused);
   JSOS_TRY_END(&h);
   return p;
+}
+
+jsval jsos_import(jsval specifier, jsval options) { return import_by_hook(specifier, options, JS_UNDEFINED); }
+
+jsval jsos_import_late(const struct jsos_late *l, jsval options) {
+  void (*init)(void) = late_init(l);
+  if (init) return jsos_import_module(init, options);
+  jsval file = jsos_string_latin1((const uint8_t *)l->file, (uint32_t)__builtin_strlen(l->file));
+  return import_by_hook(file, options, jsos_string_latin1((const uint8_t *)l->id, (uint32_t)__builtin_strlen(l->id)));
 }

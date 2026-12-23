@@ -8,8 +8,9 @@
 //
 // The driver programs the device and says where the framebuffer is; what
 // draws to it (fb.c's mode) is agent 0's, set here. Drivers run in agents
-// of their own (hw/agent.ts): there, an adapter registered is registered
-// in agent 0, whose modes are set by calls to the driver's agent.
+// of their own (hw/agent.ts), whose side of this is display-adapter.ts: an
+// adapter registered there is registered here, and its modes are set by calls
+// to that agent.
 //
 // An adapter whose device doesn't see writes to its framebuffer (virtio-
 // gpu's, whose framebuffer is RAM the host copies from when told) is told
@@ -39,84 +40,19 @@ import {
 import { create } from "zustand";
 import { ARROW, refreshScreen, screen, setDisplayHooks } from "./fb";
 import type { Cursor } from "./fb";
+import type {
+  DisplayAdapter,
+  Framebuffer,
+  Mode,
+  RemoteAdapter,
+} from "./display-adapter";
 import { addMonitor, monitorName, parseEdid } from "./hw/display/edid";
 import type { Monitor } from "./hw/display/edid";
 import { memoryOwner, root } from "./hw/device";
-import { bootScreen } from "./hw/driver-agent";
-import { askNow, handle, isDriverAgent, tell } from "./hw/link";
+import { askNow, handle, tell } from "./hw/link";
 import { clampPointer } from "./input";
 
-/** A mode: so many pixels across and down, `bpp` bits a pixel (32, 24, 16, 15, or indexed: 8 or 4). */
-export type Mode = { width: number; height: number; bpp: number };
-
-/** Where a mode's pixels are: a framebuffer at `address`, `pitch` bytes a row. */
-export type Framebuffer = { address: number; pitch: number };
-
-export type DisplayAdapter = {
-  /** What Windows would call it ("Standard VGA (Bochs display)"). */
-  name: string;
-  /** Its driver's source, for Display Properties ("drivers/bochs-display/bochs.ts"). */
-  file: string;
-  /** The modes it can set, smallest first. */
-  modes: Mode[];
-  /** The mode it would rather be in (its monitor's, a VM's window's), if it says. */
-  preferred?: Mode;
-  /** The monitor on it, as its EDID says, if it does. */
-  monitor?: Monitor;
-  /** Puts the device in one: where its pixels are, or null if it didn't take (in a driver's agent, maybe later). */
-  set(m: Mode): Framebuffer | null | Promise<Framebuffer | null>;
-  /** Screen pixels [x0, x1) x [y0, y1) were written: for a device that has to be told. */
-  flush?(x0: number, y0: number, x1: number, y1: number): void;
-  /** A pointer it draws itself. */
-  cursor?: HardwareCursor;
-};
-
-/** A pointer a display adapter draws (a cursor plane), in screen pixels. */
-export type HardwareCursor = {
-  /** The biggest image it takes, pixels a side. */
-  size: number;
-  /** The pointer looks like this: w x h straight-alpha 0xAARRGGBB pixels, the hot spot at (hx, hy). */
-  image(
-    pixels: Uint32Array,
-    w: number,
-    h: number,
-    hx: number,
-    hy: number,
-  ): void;
-  /** The hot spot is at (x, y), shown; with no arguments, hidden. */
-  move(x?: number, y?: number): void;
-};
-
-/** The screen the bootloader left (where a display adapter takes over), or null; in a driver's agent, also whose memory it's in (a PCI function's path; null: RAM's). */
-export function bootFramebuffer(): {
-  address: number;
-  width: number;
-  height: number;
-  owner?: string | null;
-} | null {
-  if (isDriverAgent()) return bootScreen();
-  return screen() !== null
-    ? { address: fbAddress(), width: fbScreenWidth(), height: fbScreenHeight() }
-    : null;
-}
-
-/** The desktop areas display adapters offer (Windows 95's steps, and a few wide ones), where they fit. */
-export const STANDARD_SIZES: [number, number][] = [
-  [640, 480],
-  [800, 600],
-  [1024, 768],
-  [1152, 864],
-  [1280, 720],
-  [1280, 800],
-  [1280, 960],
-  [1280, 1024],
-  [1440, 900],
-  [1600, 900],
-  [1600, 1200],
-  [1680, 1050],
-  [1920, 1080],
-  [1920, 1200],
-];
+export type { Mode } from "./display-adapter";
 
 export type DisplayState = {
   /** The screen's size and depth now. */
@@ -242,26 +178,11 @@ export function screenAttached(): void {
  * A driver that can set modes, in mode `now`: `fb` if it just set it (the
  * screen is that from now on), null if it's the bootloader's.
  */
-export function registerDisplayAdapter(
+function registerAdapter(
   a: DisplayAdapter,
   now: Mode,
   fb: Framebuffer | null,
 ): void {
-  if (isDriverAgent()) {
-    adapters.set(++lastRemote, a);
-    tell(0, "display.adapter", lastRemote, {
-      name: a.name,
-      file: a.file,
-      modes: a.modes,
-      preferred: a.preferred,
-      monitor: a.monitor,
-      flush: a.flush !== undefined,
-      cursor: a.cursor?.size ?? 0,
-      now,
-      fb,
-    } satisfies RemoteAdapter);
-    return;
-  }
   if (fb !== null && !show(now, fb))
     throw new Error(
       `fb.c won't take ${now.width}x${now.height} at ${now.bpp} bits`,
@@ -279,17 +200,12 @@ export function registerDisplayAdapter(
 }
 
 /** An adapter's modes are these now, it would rather be in `preferred`, and its monitor is `monitor`: the display follows, unless another mode was chosen. */
-export function displayModesChanged(
+function modesChanged(
   a: DisplayAdapter,
   modes: Mode[],
   preferred: Mode | undefined,
   monitor: Monitor | undefined,
 ): void {
-  if (isDriverAgent()) {
-    for (const [id, x] of adapters)
-      if (x === a) tell(0, "display.modes", id, modes, preferred, monitor);
-    return;
-  }
   a.modes = modes;
   a.preferred = preferred;
   a.monitor = monitor;
@@ -443,57 +359,10 @@ function show(m: Mode, fb: Framebuffer): boolean {
   return true;
 }
 
-let lastRemote = 0;
-/** In a driver's agent: its adapters, by their numbers. */
-const adapters = new Map<number, DisplayAdapter>();
-/** In agent 0: the adapters of drivers' agents, by agent and number, and which each is. */
+/** The adapters of drivers' agents, by agent and number, and which each is. */
 const remotes = new Map<string, DisplayAdapter>();
 const remoteOf = new WeakMap<DisplayAdapter, string>();
 const SET_MS = 2000;
-
-/** An adapter as a driver's agent describes it to agent 0. */
-type RemoteAdapter = {
-  name: string;
-  file: string;
-  modes: Mode[];
-  preferred: Mode | undefined;
-  monitor: Monitor | undefined;
-  /** Whether it's told what was written. */
-  flush: boolean;
-  /** Its cursor plane's size, 0 without one. */
-  cursor: number;
-  now: Mode;
-  fb: Framebuffer | null;
-};
-
-handle("display.set", (_from, id: number, m: Mode) => {
-  const a = adapters.get(id);
-  if (a === undefined) throw new Error(`no display adapter ${id} here`);
-  return a.set(m);
-});
-handle("display.flush", (_from, id: number, r: number[]) => {
-  adapters.get(id)?.flush?.(r[0], r[1], r[2], r[3]);
-});
-handle(
-  "display.cursor",
-  (
-    _from,
-    id: number,
-    px: Uint32Array,
-    w: number,
-    h: number,
-    hx: number,
-    hy: number,
-  ) => {
-    adapters.get(id)?.cursor?.image(px, w, h, hx, hy);
-  },
-);
-handle("display.move", (_from, id: number, x?: number, y?: number) => {
-  const c = adapters.get(id)?.cursor;
-  if (c === undefined) return;
-  if (x === undefined) c.move();
-  else c.move(x, y);
-});
 
 handle("display.adapter", (from, id: number, r: RemoteAdapter) => {
   const key = `${from}:${id}`;
@@ -535,7 +404,7 @@ handle("display.adapter", (from, id: number, r: RemoteAdapter) => {
     };
   remotes.set(key, a);
   remoteOf.set(a, key);
-  registerDisplayAdapter(a, r.now, r.fb);
+  registerAdapter(a, r.now, r.fb);
 });
 handle(
   "display.modes",
@@ -549,7 +418,7 @@ handle(
     const a = useDisplay.getState().adapter;
     const key = `${from}:${id}`;
     if (a !== null && remoteOf.get(a) === key)
-      displayModesChanged(a, modes, preferred, monitor);
+      modesChanged(a, modes, preferred, monitor);
     else {
       const r = remotes.get(key);
       if (r !== undefined) {

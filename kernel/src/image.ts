@@ -1,16 +1,17 @@
 // Pictures: the image files the kernel carries (platform/images.c), decoded
 // in JavaScript into surfaces fb.ts can draw: PNG by fast-png, JPEG by
-// jpeg-js, GIF by omggif, WebP by @stacksjs/ts-webp (npm packages, compiled
-// by jsosc like the rest), SVG by ./svg.
+// jpeg-js, GIF by omggif (npm packages, compiled by jsosc like the rest), SVG
+// by ./svg, WebP by ./webp, which may have to be loaded first: readImage does.
 import { decode, convertIndexedToRgb } from "fast-png";
 import jpeg from "jpeg-js";
 import { GifReader } from "omggif";
-import { decode as decodeWebpRgba } from "@stacksjs/ts-webp";
 import { imageFile, print } from "jsos:intrinsics";
 import { decodeBmp } from "./bmp";
 import { decodeSvg, isSvg } from "./svg";
 import type { Surface } from "./fb";
 import { IMAGE_FILES } from "./pictures";
+import { later, now } from "./webp/later";
+import type { Webp } from "./webp/later";
 
 export { fitSurface } from "./scale";
 
@@ -143,28 +144,6 @@ export function decodeJpeg(bytes: Uint8Array): Surface {
   return { pixels: out, width, height };
 }
 
-/**
- * A still WebP (lossy, lossless, or lossy with an ALPH chunk) as a surface:
- * premultiplied 0xAARRGGBB. Throws (ts-webp's errors) on a file it can't read.
- */
-export function decodeWebp(bytes: Uint8Array): Surface {
-  const { width, height, data } = decodeWebpRgba(bytes, { format: "rgba" });
-  const out = new Uint32Array(width * height);
-  for (let i = 0, j = 0; i < out.length; i++, j += 4) {
-    const a = data[j + 3];
-    let r = data[j];
-    let g = data[j + 1];
-    let b = data[j + 2];
-    if (a !== 255) {
-      r = ((r * a + 127) / 255) | 0;
-      g = ((g * a + 127) / 255) | 0;
-      b = ((b * a + 127) / 255) | 0;
-    }
-    out[i] = ((a << 24) | (r << 16) | (g << 8) | b) >>> 0;
-  }
-  return { pixels: out, width, height };
-}
-
 /** "RIFF", a size, then "WEBP". */
 const isWebp = (b: Uint8Array) =>
   b.length >= 12 &&
@@ -252,15 +231,37 @@ export class Gif {
   }
 }
 
-/** The picture in `bytes`, whichever format (by its magic number); a GIF gives its first frame. */
+/** WebP's decoder: null until it's been asked for, where it's loaded when it's needed. */
+let webp: Webp | null = now;
+
+/** Whether every kind of picture can be decoded at once, the system's own ones too (loadImage). */
+export const canDecodeAll = (): boolean => webp !== null;
+/** Loads what that takes. */
+export async function loadDecoders(): Promise<void> {
+  webp ??= await later();
+}
+
+/**
+ * The picture in `bytes`, whichever format (by its magic number); a GIF gives
+ * its first frame. Throws at a WebP unless canDecodeAll().
+ */
 export function decodeImage(bytes: Uint8Array): Surface {
   if (isGif(bytes)) return new Gif(bytes).frame(0);
-  if (isWebp(bytes)) return decodeWebp(bytes);
+  if (isWebp(bytes)) {
+    if (webp === null) throw new Error("WebP's decoder isn't loaded");
+    return webp.decodeWebp(bytes);
+  }
   if (bytes[0] === 0x42 && bytes[1] === 0x4d) return decodeBmp(bytes);
   if (isSvg(bytes)) return decodeSvg(bytes);
   return bytes[0] === 0xff && bytes[1] === 0xd8
     ? decodeJpeg(bytes)
     : decodePng(bytes);
+}
+
+/** decodeImage(), of any kind: what it takes is loaded first. */
+export async function readImage(bytes: Uint8Array): Promise<Surface> {
+  if (webp === null && isWebp(bytes)) await loadDecoders();
+  return decodeImage(bytes);
 }
 
 /** 1, 2 or 4-bit gray (rows padded to whole bytes) as one 0-255 byte a pixel. */
@@ -292,18 +293,20 @@ export function decodeAnimation(bytes: Uint8Array): Gif | null {
 
 const decoded = new Map<string, Surface | null>();
 
-/** Image file `name` decoded (once; later calls share the surface), or null if it is missing or unreadable. */
+/** Image file `name` decoded (once; later calls share the surface), or null if it is missing or unreadable (or a WebP, before canDecodeAll()). */
 export function loadImage(name: string): Surface | null {
   let s = decoded.get(name);
   if (s === undefined) {
     const bytes = imageBytes(name);
     s = null;
-    if (bytes !== undefined)
+    if (bytes !== undefined) {
+      if (webp === null && isWebp(bytes)) return null; // (not kept: it may be loaded yet)
       try {
         s = decodeImage(bytes);
       } catch (e) {
         print(`image: ${name}: ${e instanceof Error ? e.message : String(e)}`);
       }
+    }
     decoded.set(name, s);
   }
   return s;

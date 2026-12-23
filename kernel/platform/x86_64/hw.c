@@ -139,19 +139,29 @@ int jsos_arch_tls_room(void *at, size_t bytes) {
   uint64_t end = (uint64_t)at + bytes;
   int all = 1;
   uint64_t flags = jsos_irq_save();
-  for (uint64_t virt = (uint64_t)at & ~4095ull; all && virt < end; virt += 4096) {
+  for (uint64_t virt = (uint64_t)at & ~4095ull; all && virt < end;) {
     volatile uint64_t *large = &tls_slot_entries((virt - TLS_BASE) / TLS_SLOT)[virt % TLS_SLOT / LARGE];
     if (*large & PTE_PRESENT) {
-      if (table_at(*large & PTE_ADDR)[virt >> 12 & 511] & PTE_PRESENT) continue;
+      if (table_at(*large & PTE_ADDR)[virt >> 12 & 511] & PTE_PRESENT) {
+        virt += 4096;
+        continue;
+      }
     } else {
       // (Not map_page's to make: without memory for it, only this agent ends.)
       uint64_t *t = jsos_platform_alloc(4096, 4096);
       if (!t) all = 0;
       else *large = ((uint64_t)t - jsos_boot.hhdm) | PTE_PRESENT | PTE_WRITE;
     }
-    void *page = all ? jsos_platform_alloc(4096, 4096) : 0;
-    if (page) map_page(virt, (uint64_t)page - jsos_boot.hhdm, PTE_WRITE | nx);
-    else all = 0;
+    if (!all) break;
+    // As many as aren't there yet of this large page's, at once if there's a piece that big.
+    volatile uint64_t *t = table_at(*large & PTE_ADDR);
+    uint64_t n = 1;
+    while (virt + n * 4096 < end && (virt >> 12 & 511) + n < 512 && !(t[(virt >> 12 & 511) + n] & PTE_PRESENT)) n++;
+    void *pages = jsos_platform_alloc(n * 4096, 4096);
+    if (!pages && n > 1) pages = jsos_platform_alloc((n = 1) * 4096, 4096);
+    if (!pages) all = 0;
+    else
+      for (uint64_t i = 0; i < n; i++, virt += 4096) map_page(virt, (uint64_t)pages + i * 4096 - jsos_boot.hhdm, PTE_WRITE | nx);
   }
   jsos_irq_restore(flags);
   return all;

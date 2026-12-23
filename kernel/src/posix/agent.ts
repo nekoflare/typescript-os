@@ -1,6 +1,7 @@
 // The POSIX agent: the kernel of userland's programs (kernel.ts), in an
 // agent of its own, so that it neither delays the desktop nor is delayed by
-// its collections. Started by service.ts when the first terminal opens.
+// its collections. Started by service.ts when the first terminal opens (and
+// imported by start.ts, but on the web).
 import {
   agentMail,
   gc,

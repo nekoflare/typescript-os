@@ -41,8 +41,8 @@ import { clock as tsc, span } from "./profile";
 
 // import() of a path: a driver's file, which agent 0 loads.
 if (__JSOS_ARCH__ === "x86_64")
-  setImportHook((specifier: string) =>
-    import("./loader/imports").then((m) => m.moduleFor(specifier)),
+  setImportHook((specifier: string, module?: string) =>
+    import("./loader/imports").then((m) => m.moduleFor(specifier, module)),
   );
 
 type Timer = {

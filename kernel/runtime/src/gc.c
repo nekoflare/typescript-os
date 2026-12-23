@@ -44,8 +44,8 @@
 //    and __jsos_ics_end) a minor collection scans only the 64-byte cards of
 //    them written since the last collection (jsos_gc_cache_written);
 //  - slots registered with jsos_gc_add_root, and ranges with
-//    jsos_gc_add_range (libraries' thread-local variables), scanned whole,
-//    their inline caches too: there are few.
+//    jsos_gc_add_range (libraries' thread-local variables), scanned whole;
+//    libraries' inline caches (jsos_gc_add_caches) by their cards, too.
 // The intern table (jsstring.c) and the shape transitions (object.c) are
 // weak: after marking, jsos_intern_sweep and jsos_shape_sweep drop what
 // nothing else reached (in a minor collection, what's old counts as reached).
@@ -104,10 +104,11 @@ typedef struct block {
 static JSOS_AGENT uintptr_t stack_base;
 static JSOS_AGENT uintptr_t roots_lo, roots_hi;  // the agent's TLS block
 // The inline caches in it, if the linker put them together (else ics_lo ==
-// ics_hi), and a byte per 64-byte card of them: written since the last
-// collection. Those cards are also listed in dirty_cards.
+// ics_hi), and a byte per 64-byte card from cards_lo to ics_hi: written since
+// the last collection. Those cards are also listed in dirty_cards. Libraries'
+// caches (cache_ranges) are below the block's, and cards_lo with them.
 #define CARD_SHIFT 6
-static JSOS_AGENT uintptr_t ics_lo, ics_hi;
+static JSOS_AGENT uintptr_t ics_lo, ics_hi, cards_lo;
 static JSOS_AGENT uint8_t *cards;
 static JSOS_AGENT size_t cards_bytes;
 static uint32_t class_size[NUM_CLASSES];
@@ -133,23 +134,34 @@ typedef struct {
   size_t len, cap;
 } ptr_vec;
 
+// An agent may be ended at any interrupt, and what it has is freed then
+// (jsos_gc_teardown): the variables say what that is at every moment. So one
+// that's replaced is 0 while its size changes, and is freed when nothing
+// says it's there any more; the stores have to stay in that order.
+#define IN_ORDER() __asm__ volatile("" ::: "memory")
+
 static void vec_push(ptr_vec *v, void *x) {
   if (v->len == v->cap) {
     size_t cap = v->cap ? v->cap * 2 : 4096 / sizeof(void *);
     void **items = jsos_platform_alloc(cap * sizeof(void *), 4096);
     if (!items) jsos_out_of_memory("out of memory (GC bookkeeping)");
-    if (v->items) {
-      __builtin_memcpy(items, v->items, v->len * sizeof(void *));
-      jsos_platform_free(v->items, v->cap * sizeof(void *));
-    }
-    v->items = items;
+    void **old = v->items;
+    size_t old_cap = v->cap;
+    if (old) __builtin_memcpy(items, old, v->len * sizeof(void *));
+    v->items = 0;
+    IN_ORDER();
     v->cap = cap;
+    IN_ORDER();
+    v->items = items;
+    IN_ORDER();
+    if (old) jsos_platform_free(old, old_cap * sizeof(void *));
   }
   v->items[v->len++] = x;
 }
 
 static JSOS_AGENT ptr_vec mark_stack, extra_roots;
 static JSOS_AGENT ptr_vec root_ranges;  // lo, hi, lo, hi, ...
+static JSOS_AGENT ptr_vec cache_ranges;  // likewise: libraries' inline caches
 // Old cells stored into since the last collection (JSOS_CELL_OLD cleared).
 static JSOS_AGENT ptr_vec remembered;
 // Every coroutine frame there is: minor collections rescan the old ones.
@@ -187,12 +199,18 @@ static void map_put(uintptr_t key, block *b) {
     while (cap < (map_live + 1) * 4) cap *= 2;
     map_entry *old = map;
     size_t old_cap = map_cap;
-    map = jsos_platform_alloc(cap * sizeof(map_entry), 4096);
-    if (!map) jsos_out_of_memory("out of memory (GC bookkeeping)");
+    map_entry *all = jsos_platform_alloc(cap * sizeof(map_entry), 4096);
+    if (!all) jsos_out_of_memory("out of memory (GC bookkeeping)");
+    map = 0;
+    IN_ORDER();
     map_cap = cap;
     map_used = map_live = 0;
+    IN_ORDER();
+    map = all;
+    IN_ORDER();
     for (size_t i = 0; i < old_cap; i++)
       if (old[i].key > MAP_TOMB) map_put_raw(old[i].key, old[i].b);
+    IN_ORDER();
     if (old) jsos_platform_free(old, old_cap * sizeof(map_entry));
   }
   map_put_raw(key, b);
@@ -301,6 +319,7 @@ void jsos_gc_init(void *base, void *tls_lo, void *tls_hi) {
     ics_lo = roots_lo + (size_t)(__jsos_ics_start - __tdata_start);
     ics_hi = roots_lo + (size_t)(__jsos_ics_end - __tdata_start);
     if (ics_lo < roots_lo || ics_hi > roots_hi) jsos_trap("jsos_gc_init: the inline caches aren't in the TLS block");
+    cards_lo = ics_lo;
     cards_bytes = (((ics_hi - ics_lo) >> CARD_SHIFT) + 1 + 4095) & ~(size_t)4095;
     cards = jsos_platform_alloc(cards_bytes, 4096);
     if (!cards) jsos_out_of_memory("out of memory (GC bookkeeping)");
@@ -309,12 +328,43 @@ void jsos_gc_init(void *base, void *tls_lo, void *tls_hi) {
 
 void jsos_gc_cache_written(void *p, size_t bytes) {
   uintptr_t a = (uintptr_t)p;
-  if (a < ics_lo || a + bytes > ics_hi || !bytes) return;  // scanned whole anyway
-  for (size_t c = (a - ics_lo) >> CARD_SHIFT; c <= (a + bytes - 1 - ics_lo) >> CARD_SHIFT; c++)
+  if (a < cards_lo || a + bytes > ics_hi || !bytes) return;  // scanned whole anyway
+  for (size_t c = (a - cards_lo) >> CARD_SHIFT; c <= (a + bytes - 1 - cards_lo) >> CARD_SHIFT; c++)
     if (!cards[c]) {
       cards[c] = 1;
       vec_push(&dirty_cards, (void *)c);
     }
+}
+
+// A page of cards covers this much.
+#define CARDS_PAGE ((uintptr_t)4096 << CARD_SHIFT)
+
+void jsos_gc_add_caches(void *lo, void *hi) {
+  uintptr_t from = (uintptr_t)lo;
+  if (ics_lo == ics_hi || (uintptr_t)hi > ics_lo) {  // nothing has cards here
+    jsos_gc_add_range(lo, hi);
+    return;
+  }
+  if (from < cards_lo) {
+    // The cards there are go behind those for what's below.
+    size_t more = (cards_lo - from + CARDS_PAGE - 1) / CARDS_PAGE * 4096;
+    uint8_t *all = jsos_platform_alloc(more + cards_bytes, 4096);
+    if (!all) jsos_out_of_memory("out of memory (GC bookkeeping)");
+    uint8_t *old = cards;
+    size_t old_bytes = cards_bytes;
+    __builtin_memcpy(all + more, old, old_bytes);
+    cards = 0;
+    IN_ORDER();
+    cards_bytes = old_bytes + more;
+    cards_lo -= more << CARD_SHIFT;
+    for (size_t i = 0; i < dirty_cards.len; i++) dirty_cards.items[i] = (void *)((uintptr_t)dirty_cards.items[i] + more);
+    IN_ORDER();
+    cards = all;
+    IN_ORDER();
+    jsos_platform_free(old, old_bytes);
+  }
+  vec_push(&cache_ranges, lo);
+  vec_push(&cache_ranges, hi);
 }
 
 static size_t sweep_small_block(block *b);
@@ -578,15 +628,20 @@ static void verify_cell(jsos_cell *c) {
   }
 }
 
-static void verify(void) {
-  // Inline caches outside the dirty cards hold nothing young.
-  for (uintptr_t p = ics_lo; p + 8 <= ics_hi; p += 8) {
-    if (cards[(p - ics_lo) >> CARD_SHIFT]) continue;
+// Inline caches outside the dirty cards hold nothing young.
+static void verify_caches(uintptr_t lo, uintptr_t hi) {
+  for (uintptr_t p = lo; p + 8 <= hi; p += 8) {
+    if (cards[(p - cards_lo) >> CARD_SHIFT]) continue;
     uintptr_t w = *(uintptr_t *)p;
     jsos_cell *c = find_cell(w);
     if (!c) c = find_cell((uintptr_t)((int64_t)(w << 16) >> 16));
     if (c && !jsos_gc_marked(c)) jsos_trap("GC verify: an inline cache written without jsos_gc_cache_written holds a young cell");
   }
+}
+
+static void verify(void) {
+  verify_caches(ics_lo, ics_hi);
+  for (size_t i = 0; i < cache_ranges.len; i += 2) verify_caches((uintptr_t)cache_ranges.items[i], (uintptr_t)cache_ranges.items[i + 1]);
   for (uint32_t cls = 0; cls < NUM_CLASSES; cls++)
     for (block *b = class_blocks[cls]; b; b = b->next)
       for (uint32_t i = 0; i < b->cell_count; i++)
@@ -730,13 +785,14 @@ __attribute__((noinline)) static void collect_from(uintptr_t *stack_lo, int full
   scan_range((uintptr_t)stack_lo, stack_base);
   if (full || ics_lo == ics_hi) {
     scan_range(roots_lo, roots_hi);
+    for (size_t i = 0; i < cache_ranges.len; i += 2) scan_range((uintptr_t)cache_ranges.items[i], (uintptr_t)cache_ranges.items[i + 1]);
   } else {
     // The inline caches not written since the last collection hold only
     // what that one marked (or what's static).
     scan_range(roots_lo, ics_lo);
     scan_range(ics_hi, roots_hi);
     for (size_t i = 0; i < dirty_cards.len; i++) {
-      uintptr_t lo = ics_lo + ((uintptr_t)dirty_cards.items[i] << CARD_SHIFT), hi = lo + ((uintptr_t)1 << CARD_SHIFT);
+      uintptr_t lo = cards_lo + ((uintptr_t)dirty_cards.items[i] << CARD_SHIFT), hi = lo + ((uintptr_t)1 << CARD_SHIFT);
       scan_range(lo, hi < ics_hi ? hi : ics_hi);
     }
   }
@@ -808,8 +864,8 @@ void jsos_gc_teardown(void) {
   map_cap = map_used = map_live = 0;
   if (cards) jsos_platform_free(cards, cards_bytes);
   cards = 0;
-  ics_lo = ics_hi = 0;
-  ptr_vec *vecs[] = {&mark_stack, &extra_roots, &root_ranges, &remembered, &frames, &dirty_cards};
+  ics_lo = ics_hi = cards_lo = 0;
+  ptr_vec *vecs[] = {&mark_stack, &extra_roots, &root_ranges, &cache_ranges, &remembered, &frames, &dirty_cards};
   for (size_t i = 0; i < sizeof vecs / sizeof vecs[0]; i++) {
     if (vecs[i]->items) jsos_platform_free(vecs[i]->items, vecs[i]->cap * sizeof(void *));
     *vecs[i] = (ptr_vec){0};

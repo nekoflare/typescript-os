@@ -17,7 +17,10 @@
 //   each `.js` file in it compiled on its own with `--module-id` (its path
 //   without `.js`; `main.js` is the `--entry`), linked together; stdout
 //   must match `NAME/expected`. Natively and on aarch64 (modules-aarch64).
-//   Where one uses import(), all are compiled with `--dynamic`.
+//   Where one uses import(), all are compiled with `--dynamic`. Those in a
+//   directory NAME.dll are a library, which the program links in while it
+//   runs (compiler/src/late.ts): here it's in the program's file, and there
+//   once libraryRegister says so.
 // - split: the modules again, natively, each compiled with `--split 1` (a
 //   file for each function) and its files made one object (`ld -r`, then
 //   `objcopy --localize-hidden`), as main.ts says a split module is built.
@@ -51,6 +54,7 @@ import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { type Links, linksLine, programSide } from "../src/late.ts";
 
 const REPO = path.resolve(import.meta.dirname, "../..");
 const JSOSC = path.join(REPO, "compiler/src/main.ts");
@@ -303,8 +307,15 @@ async function splitModule(t: Target, args: string[], c: string): Promise<string
 async function modulesOn(t: Target, dir: string, outDir: string, split = false): Promise<string | null> {
   const build = path.join(outDir, path.basename(dir));
   fs.mkdirSync(build, { recursive: true });
+  const expected = fs.readFileSync(path.join(dir, "expected"), "utf8");
   const cs: string[] = [];
   const files = jsFilesUnder(dir);
+  const libraries = [...new Set(files.map(libraryOf).filter((l) => l !== null))];
+  if (libraries.length) {
+    if (split) return null;
+    cs.push(linkLate(dir, files, libraries, build));
+    dir = path.join(build, "src");
+  }
   const dynamic = files.some((m) => /\bimport\s*\(/.test(fs.readFileSync(path.join(dir, m), "utf8")));
   for (const m of files) {
     const id = m.replace(/\.js$/, "");
@@ -320,16 +331,73 @@ async function modulesOn(t: Target, dir: string, outDir: string, split = false):
     }
     const r = await jsosc([...args, "-o", c]);
     if (r.code !== 0) return `jsosc failed on ${id}:\n${r.stderr}`;
-    cs.push(c);
+    const l = libraries.indexOf(libraryOf(m) ?? "");
+    if (l < 0) {
+      cs.push(c);
+      continue;
+    }
+    // A library's module isn't one of the program's: its records are elsewhere.
+    const o = c.replace(/\.c$/, ".o");
+    const cr = await run(cc(t), [...cflags(t), "-c", c, "-o", o]);
+    if (cr.code !== 0) return `${cc(t)} failed on ${c}:\n${cr.stderr}`;
+    const renamed = ["modules", "namespaces"].flatMap((n) => ["--rename-section", `jsos_${n}=library${l}_${n}`]);
+    const or = await run(toolchain === "llvm" ? "llvm-objcopy" : t.native ? "objcopy" : `${t.arch}-linux-gnu-objcopy`, [...renamed, o]);
+    if (or.code !== 0) return `objcopy failed:\n${or.stderr}`;
+    cs.push(o);
   }
   const exe = path.join(build, "program");
   const l = await link(t, cs, exe);
   if (l) return l;
   const out = await runExe(t, exe);
   if (out.code !== 0) return `exit status ${out.code ?? out.signal}; stderr:\n${out.stderr}`;
-  const expected = fs.readFileSync(path.join(dir, "expected"), "utf8");
   if (out.stdout !== expected) return `stdout mismatch\n--- expected\n${expected}--- actual\n${out.stdout}`;
   return null;
+}
+
+/** The library a module's in ("a.dll/x.js": a.dll), or null. */
+const libraryOf = (file: string): string | null => /^(\w+\.dll)\//.exec(file)?.[1] ?? null;
+
+/**
+ * What kernel/tools/modules.mjs does for the kernel: the modules, in
+ * build/src/, say what's late of their imports. Gives the C of the
+ * program's side, and libraryRegister(FILE), which has a library there.
+ */
+function linkLate(dir: string, files: string[], libraries: string[], build: string): string {
+  const links = new Map<string, Links>(files.map((f) => [f, { late: [], outward: [] }]));
+  const texts = new Map(files.map((f) => [f, fs.readFileSync(path.join(dir, f), "utf8")]));
+  for (const [file, text] of texts)
+    for (const [, names, a, b] of text.matchAll(/^import (?:\{([^}]*)\} from )?"(\.[^"]*)";|\bimport\("(\.[^"]*)"\)/gm)) {
+      const to = path.join(path.dirname(file), a ?? b);
+      if (libraryOf(to) === null || libraryOf(to) === libraryOf(file)) continue;
+      const late = links.get(file)!.late;
+      if (!late.includes(to.replace(/\.js$/, ""))) late.push(to.replace(/\.js$/, ""));
+      const outward = links.get(to)!.outward;
+      for (const n of (names ?? "").split(",").map((n) => n.trim().split(" as ")[0])) if (n && !outward.includes(n)) outward.push(n);
+    }
+  for (const [file, text] of texts) {
+    const to = path.join(build, "src", file);
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.writeFileSync(to, text + linksLine(links.get(file)!));
+  }
+  const imported = new Set([...links.values()].flatMap((l) => l.late));
+  const modules = [...imported].map((id) => ({ id, file: `/libraries/${libraryOf(id)}`, outward: links.get(`${id}.js`)!.outward }));
+  const c = path.join(build, "late.c");
+  const kinds = ["module", "namespace"];
+  fs.writeFileSync(
+    c,
+    `${programSide(modules)}
+${libraries.flatMap((_, i) => kinds.map((k) => `extern const struct jsos_${k} __start_library${i}_${k}s[], __stop_library${i}_${k}s[];`)).join("\n")}
+static const struct jsos_library libraries[] = {
+${libraries.map((l, i) => `  {"/libraries/${l}", ${kinds.map((k) => `__start_library${i}_${k}s, __stop_library${i}_${k}s`).join(", ")}, 0, 0, 0, 0, 0},\n`).join("")}};
+jsval jsos_intrinsic_libraryRegister(jsval name, jsval where) {
+  for (int i = 0; i < ${libraries.length}; i++)
+    if (jsos_string_eq(name, jsos_string_latin1((const uint8_t *)libraries[i].name, (uint32_t)__builtin_strlen(libraries[i].name))))
+      return js_bool(jsos_library_register(&libraries[i]));
+  return js_bool(0);
+}
+`,
+  );
+  return c;
 }
 
 async function modules(t: Target, filter: string | null, split = false): Promise<void> {

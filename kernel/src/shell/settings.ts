@@ -4,7 +4,7 @@
 // and their keyboard layouts (./layouts.ts), which the logon screen keeps typing with after.
 import { bootOption, print } from "jsos:intrinsics";
 import { clearTimeout, setTimeout } from "@/globals";
-import { IMAGE_FILES, loadImage } from "@/image";
+import { IMAGE_FILES, loadDecoders, loadImage } from "@/image";
 import { currentUser, onSession, sessionFiles } from "@/session";
 import type { SaverKind } from "@/store";
 import { useSystem } from "@/store";
@@ -219,7 +219,12 @@ async function lookFrom(
   const wallpaper: Wallpaper = {
     name: w.name,
     colors: [w.colors[0], w.colors[1]],
-    ...(image === null ? {} : { image, tile: w.tile === true }),
+    ...(typeof w.picture !== "string"
+      ? {}
+      : {
+          ...(image === null ? { unread: w.picture } : { image }),
+          tile: w.tile === true,
+        }),
     ...(bits === undefined ? {} : { pattern: bits }),
     ...(art === undefined ? {} : { art }),
   };
@@ -234,8 +239,11 @@ async function picture(
   home: string,
   name: string,
 ): Promise<ReturnType<typeof loadImage>> {
-  if ((IMAGE_FILES as readonly string[]).includes(name)) return loadImage(name);
   try {
+    if ((IMAGE_FILES as readonly string[]).includes(name)) {
+      if (name.endsWith(".webp")) await loadDecoders();
+      return loadImage(name);
+    }
     return decodeBmp(
       await files.readFile(
         join(
@@ -267,7 +275,9 @@ function saved({
   intensity,
   opaque,
 }: Theme): SavedLook {
-  const { name, colors, image, tile, pattern, art } = wallpaper;
+  const { name, colors, image, unread, tile, pattern, art } = wallpaper;
+  const picture =
+    image === undefined ? unread : isOwn(wallpaper) ? pictureFile(look) : name;
   return {
     accent,
     ...(intensity === undefined ? {} : { intensity }),
@@ -275,12 +285,7 @@ function saved({
     wallpaper: {
       name,
       colors,
-      ...(image === undefined
-        ? {}
-        : {
-            picture: isOwn(wallpaper) ? pictureFile(look) : name,
-            tile: tile === true,
-          }),
+      ...(picture === undefined ? {} : { picture, tile: tile === true }),
       ...(pattern === undefined ? {} : { pattern }),
       ...(art === undefined ? {} : { art }),
     },

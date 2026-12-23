@@ -125,6 +125,9 @@ function layout(): void {
 
 export const fbWidth = (): number => width;
 export const fbHeight = (): number => height;
+/** (What's said this way is of what the kernel loads from files, which the web's doesn't.) */
+export const fbMessage = (heading: string, text: string): void =>
+  print(`${heading}: ${text}`);
 export const fbScreenWidth = (): number => screen?.width ?? 0;
 export const fbScreenHeight = (): number => screen?.height ?? 0;
 
@@ -382,7 +385,9 @@ export function irqWait(until: number): void {
 export const runMicrotasks = (): void => drainJobs();
 export const takeUnhandledRejections = (): unknown[] => takeRejections();
 /** import() is the engine's here, which has no hook: what the build doesn't resolve isn't found. */
-export const setImportHook = (_f?: (specifier: string) => unknown): void => {};
+export const setImportHook = (
+  _f?: (specifier: string, module?: string) => unknown,
+): void => {};
 
 // ---------------------------------------------------------------- agents
 
@@ -430,6 +435,16 @@ const CONTEXT_BYTES = 1344;
 export function nudge(): void {
   onArrival?.();
 }
+
+/**
+ * A promise of ours for one of the browser's, which only move while the
+ * agent's event loop has returned. (What import() gives is one, too: the
+ * build has the kernel's go through this, vite.config.ts.)
+ */
+export const given = <T>(p: PromiseLike<T>): Promise<T> =>
+  new Promise((resolve, reject) => {
+    p.then(resolve, reject).then(nudge);
+  });
 
 /** agent.ts: the page gave this agent buffers. */
 export function give(handles: [number, SharedArrayBuffer][]): void {

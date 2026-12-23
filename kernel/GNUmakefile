@@ -13,7 +13,10 @@
 #                  and on x86_64 the drivers libraries.json lists, which the
 #                  kernel loads while it runs, in bin-$(ARCH)/drivers/:
 #                  NAME.sys (its debug information in NAME.sys.debug), and
-#                  NAME.inf, which says what it is and what devices it's for
+#                  NAME.inf, which says what it is and what devices it's for;
+#                  and the parts of the kernel that are DLLs, which it loads
+#                  from /System32, in bin-$(ARCH)/System32/ (NAME.dll, and
+#                  NAME.dll.debug)
 #   make image     aarch64, loongarch64, riscv64: bin-$(ARCH)/Image, for the
 #                  Linux boot protocol (a bootloader, or QEMU's -kernel, loads
 #                  it and jumps to its start)
@@ -30,6 +33,7 @@
 #                  the host's tests (tests/GNUmakefile says what they are)
 #   make install   the kernel as $(DESTDIR)$(PREFIX)/share/jsos/jsos-$(ARCH),
 #                  and its libraries in $(DESTDIR)$(PREFIX)/share/jsos/drivers-$(ARCH)/
+#                  and System32-$(ARCH)/
 #
 # riscv64 doesn't build yet (the platform layer's #errors say what it needs).
 #
@@ -402,16 +406,21 @@ override MOD_OBJ := $(MODULES:%=obj-$(ARCH)/mods/%.c.o)
 # compiled TypeScript.
 override OBJ := $(BASE_OBJ) $(call obj,$(FONTDATA)) obj-$(ARCH)/panicfont.c.o $(MOD_OBJ)
 
-# The libraries (the drivers libraries.json lists, whose sources are in
-# ../drivers/, where they're files): modules the kernel loads while it runs, by
-# relocating them (LIBRARY_NAME, in mods.mk, lists each one's). They're
+# The libraries (libraries.json lists them: drivers, whose sources are in
+# ../drivers/, and DLLs, parts of src/ and npm packages, where they're files):
+# modules the kernel loads while it runs, by relocating them. LIBRARIES, in
+# mods.mk, are their paths in bin-$(ARCH)/, drivers/NAME.sys and
+# System32/NAME.dll, and LIBRARY_PATH each one's modules. They're
 # linked by themselves, and to the kernel by exports.S: the kernel's symbols
-# they use (tools/libraries.mjs). So editing a library's module links that
+# they may use (tools/libraries.mjs). So editing a library's module links that
 # library again, and the kernel only when the library uses something new of it.
+# late.c is what the kernel has of DLLs' modules that others import.
 override LIBRARY_OBJ := $(foreach l,$(LIBRARIES),$(LIBRARY_$(l):%=obj-$(ARCH)/libraries/%.c.o))
-override LIBRARY_FILES := $(foreach l,$(LIBRARIES),bin-$(ARCH)/drivers/$(l).sys bin-$(ARCH)/drivers/$(l).inf)
+override DRIVER_FILES := $(filter drivers/%,$(LIBRARIES))
+override DLL_FILES := $(filter System32/%,$(LIBRARIES))
+override LIBRARY_FILES := $(LIBRARIES:%=bin-$(ARCH)/%) $(DRIVER_FILES:%.sys=bin-$(ARCH)/%.inf)
 ifneq ($(LIBRARIES),)
-    override OBJ += obj-$(ARCH)/abi.S.o obj-$(ARCH)/exports.S.o
+    override OBJ += $(addprefix obj-$(ARCH)/,abi.S.o exports.S.o late.c.o)
 endif
 
 override HEADER_DEPS := $(patsubst %.o,%.d,$(filter %.c.o %.S.o,$(OBJ) $(IMAGE_OBJ) $(LIBRARY_OBJ)))
@@ -480,7 +489,8 @@ obj-$(ARCH)/packages.json: $(JS)/kernel/src/main.js tools/packages.mjs tools/bun
 #
 # Rewritten whenever the bundle's inputs change; mods.mk only when the list
 # of modules does (and each ID.js only when its code does).
-obj-$(ARCH)/mods.mk: $(JS)/kernel/src/main.js package-lock.json obj-$(ARCH)/packages.json tools/modules.mjs tools/drivers.mjs tools/bundle.mjs libraries.json
+obj-$(ARCH)/mods.mk: $(JS)/kernel/src/main.js package-lock.json obj-$(ARCH)/packages.json tools/modules.mjs tools/graph.mjs tools/drivers.mjs tools/system32.mjs tools/bundle.mjs \
+		../compiler/src/late.ts libraries.json
 	mkdir -p obj-$(ARCH)/mods
 	node tools/modules.mjs obj-$(ARCH)/mods $(ARCH) obj-$(ARCH)/packages.json $(JS)
 	touch $@
@@ -518,10 +528,11 @@ obj-$(ARCH)/mods/%.c.o: obj-$(ARCH)/mods/%.c GNUmakefile obj-$(ARCH)/CC obj-$(AR
 # The libraries' modules: the same, but machine code whatever CFLAGS says of
 # LTO, as nothing compiles them later, and the kernel's thread-local
 # variables at their offsets, without a GOT: a kernel's link has the linker
-# take that out, but `ld -r` leaves it in.
+# take that out, but `ld -r` leaves it in. In sections of the module's, so that
+# the assembler, not the kernel's loader, resolves what's between its functions.
 obj-$(ARCH)/libraries/%.c.o: obj-$(ARCH)/mods/%.c GNUmakefile obj-$(ARCH)/CC obj-$(ARCH)/CFLAGS obj-$(ARCH)/CPPFLAGS
 	mkdir -p "$(dir $@)"
-	$(CC) $(MOD_CFLAGS) -fno-lto -ftls-model=local-exec -c $< -o $@
+	$(CC) $(MOD_CFLAGS) -fno-lto -ftls-model=local-exec -fno-function-sections -fno-data-sections -c $< -o $@
 
 ifneq ($(LIBRARIES),)
 # jsos_abi: what's hashed is what decides whether a library compiled now
@@ -529,54 +540,66 @@ ifneq ($(LIBRARIES),)
 # are only written when they change, so what's made of them stays: the
 # .stamp files say when they were last looked at.
 override ABI_DEPS := $(JSOSC_DEPS) $(wildcard runtime/src/*.h) \
-    $(addprefix obj-$(ARCH)/,CC CFLAGS CPPFLAGS) \
+    $(addprefix obj-$(ARCH)/,CC CFLAGS CPPFLAGS late.c) \
     $(foreach l,$(LIBRARIES),$(LIBRARY_IMPORTS_$(l):%=obj-$(ARCH)/mods/%.jsi))
 obj-$(ARCH)/abi.stamp: $(ABI_DEPS) tools/libraries.mjs GNUmakefile obj-$(ARCH)/mods.mk
 	node tools/libraries.mjs abi obj-$(ARCH)/abi.S $(ARCH) $(ABI_DEPS)
 	touch $@
 obj-$(ARCH)/abi.S: obj-$(ARCH)/abi.stamp ;
 
-obj-$(ARCH)/exports.stamp: $(LIBRARIES:%=bin-$(ARCH)/drivers/%.sys) tools/libraries.mjs obj-$(ARCH)/mods.mk
-	node tools/libraries.mjs exports obj-$(ARCH)/exports.S $(LIBRARIES:%=bin-$(ARCH)/drivers/%.sys)
+# (exports.list, late.c: modules.mjs writes them, only when they change.)
+obj-$(ARCH)/exports.list obj-$(ARCH)/late.c: obj-$(ARCH)/mods.mk ;
+obj-$(ARCH)/exports.stamp: $(LIBRARIES:%=bin-$(ARCH)/%) tools/libraries.mjs runtime/src/compiled.h obj-$(ARCH)/exports.list obj-$(ARCH)/late.c \
+		$(foreach l,$(LIBRARIES),$(LIBRARY_IMPORTS_$(l):%=obj-$(ARCH)/mods/%.jsi)) obj-$(ARCH)/mods.mk
+	node tools/libraries.mjs exports obj-$(ARCH)/exports.S obj-$(ARCH)/exports.list obj-$(ARCH)/mods obj-$(ARCH)/late.c $(LIBRARIES:%=bin-$(ARCH)/%)
+	rm -f $(filter-out $(foreach l,$(DLL_FILES),bin-$(ARCH)/$(l) bin-$(ARCH)/$(l).debug),$(wildcard bin-$(ARCH)/System32/*))
 	touch $@
 obj-$(ARCH)/exports.S: obj-$(ARCH)/exports.stamp ;
 
 obj-$(ARCH)/abi.S.o obj-$(ARCH)/exports.S.o: obj-$(ARCH)/%.S.o: obj-$(ARCH)/%.S GNUmakefile obj-$(ARCH)/CC obj-$(ARCH)/CFLAGS obj-$(ARCH)/CPPFLAGS
 	$(CC) $(CFLAGS) $(CPPFLAGS) -fno-lto -c $< -o $@
+obj-$(ARCH)/late.c.o: obj-$(ARCH)/late.c GNUmakefile obj-$(ARCH)/CC obj-$(ARCH)/CFLAGS obj-$(ARCH)/CPPFLAGS
+	$(CC) $(MOD_CFLAGS) -fno-lto -c $< -o $@
 obj-$(ARCH)/libraries/abi.S.o: obj-$(ARCH)/abi.S GNUmakefile obj-$(ARCH)/CC obj-$(ARCH)/CFLAGS obj-$(ARCH)/CPPFLAGS
 	mkdir -p "$(dir $@)"
 	$(CC) $(CFLAGS) $(CPPFLAGS) -DJSOS_LIBRARY -fno-lto -c $< -o $@
 
-# $(call library,NAME): a library's link, into one relocatable object (with
+# $(call library,PATH): a library's link, into one relocatable object (with
 # the linker LDFLAGS picks, but none of the flags of a program's link), and
 # that without its debug information, as `link` (below) does it. (GNU as
 # leaves _GLOBAL_OFFSET_TABLE_ undefined in what calls functions, though
-# nothing needs it.)
+# nothing needs it.) A DLL has a sum at its end, which the loader checks; a
+# driver's is in its .inf.
 define library
-obj-$(ARCH)/libraries/$(1).sys: $$(LIBRARY_$(1):%=obj-$(ARCH)/libraries/%.c.o) obj-$(ARCH)/libraries/abi.S.o \
-		linker-scripts/library.lds GNUmakefile obj-$(ARCH)/mods.mk obj-$(ARCH)/CC obj-$(ARCH)/CFLAGS obj-$(ARCH)/LDFLAGS
+obj-$(ARCH)/libraries/$(1).list: obj-$(ARCH)/mods.mk ;
+obj-$(ARCH)/libraries/$(1): $$(LIBRARY_$(1):%=obj-$(ARCH)/libraries/%.c.o) obj-$(ARCH)/libraries/abi.S.o \
+		linker-scripts/library.lds GNUmakefile obj-$(ARCH)/libraries/$(1).list obj-$(ARCH)/CC obj-$(ARCH)/CFLAGS obj-$(ARCH)/LDFLAGS
 	$$(CC) $$(CFLAGS) -fno-lto $$(filter -fuse-ld=% --ld-path=% -Wl$$(comma)-m$$(comma)% -Wno-%,$$(LDFLAGS)) -nostdlib -r \
 		-Wl,--build-id=none -Wl,-T,linker-scripts/library.lds $$(filter %.o,$$^) -o $$@
-bin-$(ARCH)/drivers/$(1).sys: obj-$(ARCH)/libraries/$(1).sys obj-$(ARCH)/OBJCOPY
+bin-$(ARCH)/$(1): obj-$(ARCH)/libraries/$(1) obj-$(ARCH)/OBJCOPY tools/libraries.mjs
 	mkdir -p "$$(dir $$@)"
 	$$(OBJCOPY) --only-keep-debug $$< $$@.debug
 	$$(OBJCOPY) --strip-debug --strip-unneeded-symbol=_GLOBAL_OFFSET_TABLE_ --add-gnu-debuglink=$$@.debug $$< $$@
+	$(if $(filter System32/%,$(1)),node tools/libraries.mjs seal $$@)
 endef
 override comma := ,
 $(foreach l,$(LIBRARIES),$(eval $(call library,$(l))))
 
 # Their .infs, all at once, which are only written when they change, too:
 # whenever the library does, as each has its hash.
-obj-$(ARCH)/inf.stamp: $(LIBRARIES:%=bin-$(ARCH)/drivers/%.sys) obj-$(ARCH)/abi.S $(JS)/kernel/src/main.js libraries.json tools/libraries.mjs tools/drivers.mjs tools/bundle.mjs GNUmakefile
+obj-$(ARCH)/inf.stamp: $(DRIVER_FILES:%=bin-$(ARCH)/%) obj-$(ARCH)/abi.S $(JS)/kernel/src/main.js libraries.json tools/libraries.mjs tools/drivers.mjs tools/bundle.mjs GNUmakefile
 	node tools/libraries.mjs inf bin-$(ARCH)/drivers obj-$(ARCH)/abi.S $(JS) $(ARCH)
 	touch $@
-$(LIBRARIES:%=bin-$(ARCH)/drivers/%.inf): obj-$(ARCH)/inf.stamp ;
+$(DRIVER_FILES:%.sys=bin-$(ARCH)/%.inf): obj-$(ARCH)/inf.stamp ;
 endif
 
-# The panic screen's glyphs, rendered by src/font (tools/panicfont.mjs).
-obj-$(ARCH)/panicfont.c: tools/panicfont.mjs tools/fontmodules.mjs platform/fonts.h $(wildcard src/font/*.ts fonts/*.ttf) package-lock.json
+# The panic screen's glyphs, rendered by src/font (tools/panicfont.mjs). That's a
+# DLL's, too: an edit there that changes no glyph doesn't have the kernel linked.
+obj-$(ARCH)/panicfont.stamp: tools/panicfont.mjs tools/fontmodules.mjs platform/fonts.h $(wildcard src/font/*.ts fonts/*.ttf) package-lock.json
 	mkdir -p "$(dir $@)"
-	node tools/panicfont.mjs $@
+	node tools/panicfont.mjs obj-$(ARCH)/panicfont.c
+	touch $@
+obj-$(ARCH)/panicfont.c: obj-$(ARCH)/panicfont.stamp ;
 
 obj-$(ARCH)/panicfont.c.o: obj-$(ARCH)/panicfont.c GNUmakefile obj-$(ARCH)/CC obj-$(ARCH)/CFLAGS obj-$(ARCH)/CPPFLAGS
 	$(CC) $(CFLAGS) $(CPPFLAGS) -c $< -o $@
@@ -734,15 +757,21 @@ install: all
 	cp bin-$(ARCH)/$(OUTPUT) "$(DESTDIR)$(PREFIX)/share/$(OUTPUT)/$(OUTPUT)-$(ARCH)"
 	chmod 644 "$(DESTDIR)$(PREFIX)/share/$(OUTPUT)/$(OUTPUT)-$(ARCH)"
 	rm -rf "$(DESTDIR)$(PREFIX)/share/$(OUTPUT)/drivers-$(ARCH)"
-ifneq ($(LIBRARIES),)
+ifneq ($(DRIVER_FILES),)
 	mkdir "$(DESTDIR)$(PREFIX)/share/$(OUTPUT)/drivers-$(ARCH)"
-	cp $(LIBRARY_FILES) "$(DESTDIR)$(PREFIX)/share/$(OUTPUT)/drivers-$(ARCH)"
+	cp $(filter bin-$(ARCH)/drivers/%,$(LIBRARY_FILES)) "$(DESTDIR)$(PREFIX)/share/$(OUTPUT)/drivers-$(ARCH)"
 	chmod 644 "$(DESTDIR)$(PREFIX)/share/$(OUTPUT)/drivers-$(ARCH)"/*
+endif
+	rm -rf "$(DESTDIR)$(PREFIX)/share/$(OUTPUT)/System32-$(ARCH)"
+ifneq ($(DLL_FILES),)
+	mkdir "$(DESTDIR)$(PREFIX)/share/$(OUTPUT)/System32-$(ARCH)"
+	cp $(DLL_FILES:%=bin-$(ARCH)/%) "$(DESTDIR)$(PREFIX)/share/$(OUTPUT)/System32-$(ARCH)"
+	chmod 644 "$(DESTDIR)$(PREFIX)/share/$(OUTPUT)/System32-$(ARCH)"/*
 endif
 
 # Try to undo whatever the "install" target did.
 .PHONY: uninstall
 uninstall:
 	rm -f "$(DESTDIR)$(PREFIX)/share/$(OUTPUT)/$(OUTPUT)-$(ARCH)"
-	rm -rf "$(DESTDIR)$(PREFIX)/share/$(OUTPUT)/drivers-$(ARCH)"
+	rm -rf "$(DESTDIR)$(PREFIX)/share/$(OUTPUT)/drivers-$(ARCH)" "$(DESTDIR)$(PREFIX)/share/$(OUTPUT)/System32-$(ARCH)"
 	rmdir "$(DESTDIR)$(PREFIX)/share/$(OUTPUT)" 2>/dev/null || :

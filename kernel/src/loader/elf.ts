@@ -32,8 +32,8 @@ export interface Kernel {
   tlsAlign: number;
   /** A symbol it has for libraries: its address, or its offset from the thread pointer; null if there's none. */
   find(name: string): { value: number; tls: boolean } | null;
-  /** The cell that's there for a string literal already, in every agent, or null. */
-  literal(symbol: string, text: string): number | null;
+  /** The cell that's there for a string literal already, in every agent, or null. (Long ones' texts aren't said, `null`: nothing is looked up by them.) */
+  literal(symbol: string, text: string | null): number | null;
 }
 
 export type SegmentKind = "text" | "rodata" | "data";
@@ -55,8 +55,14 @@ export type Linked = {
   /** Its modules' IDs, and those of them that import() can give (they have a namespace). */
   ids: string[];
   dynamic: string[];
-  /** Its thread-local variables: where their image is, its size, and that with the zeros after it; where they are from the thread pointer. */
-  tls: { data: number; dataSize: number; size: number; offset: number };
+  /** Its thread-local variables: where their image is, its size, and that with the zeros after it; where they are from the thread pointer; and how many bytes of them, the first, are inline caches. */
+  tls: {
+    data: number;
+    dataSize: number;
+    size: number;
+    offset: number;
+    caches: number;
+  };
   /** The string literals only it has: symbol, address. */
   literals: Map<string, number>;
 };
@@ -115,6 +121,8 @@ const CELL_HEADER = 8;
 const CELL_STR8 = 3;
 const CELL_STR16 = 4;
 const CELL_STATIC = 1;
+/** Literals longer than this (functions' source texts, mostly) aren't property names. */
+const LONG = 64;
 
 type Section = {
   index: number;
@@ -140,6 +148,9 @@ type Building = {
 };
 type Symbol = { value: number; tls: boolean };
 
+/** (Of bytes that are ASCII: names of symbols, and most string literals.) */
+const ASCII = new TextDecoder();
+
 const up = (x: number, align: number): number => Math.ceil(x / align) * align;
 const hex = (x: number): string =>
   x < 0 ? `-0x${(-x).toString(16)}` : `0x${x.toString(16)}`;
@@ -157,8 +168,16 @@ class Linker {
   private readonly data: Building = this.building("data");
   private symbols!: Section;
   private names!: Section;
-  private readonly tls = { data: 0, dataSize: 0, size: 0, offset: 0 };
-  private readonly found = new Map<number, Symbol>();
+  private readonly tls = {
+    data: 0,
+    dataSize: 0,
+    size: 0,
+    offset: 0,
+    caches: 0,
+  };
+  /** What each symbol is, once it's been found: its value (NaN before), and whether it's thread-local. */
+  private values = new Float64Array(0);
+  private locals = new Uint8Array(0);
   private readonly literals = new Map<string, number>();
   /** The cells of literals the kernel has, which this one's tables name too. */
   private readonly shared = new Set<number>();
@@ -217,15 +236,12 @@ class Linker {
     end: number,
     what: string,
   ): string {
-    let to = from;
-    while (to < end && bytes[to] !== 0) to++;
-    if (to === end)
+    const to = bytes.indexOf(0, from);
+    if (to < 0 || to >= end)
       throw new LibraryError(`damaged: ${what}'s name doesn't end`);
     if (to - from > 1024)
       throw new LibraryError(`damaged: ${what}'s name is too long`);
-    let s = "";
-    for (let i = from; i < to; i++) s += String.fromCharCode(bytes[i]);
-    return s;
+    return ASCII.decode(bytes.subarray(from, to));
   }
 
   private header(): void {
@@ -361,6 +377,7 @@ class Linker {
       s.tlsAt = up(size, s.align);
       size = s.tlsAt + s.size;
       if (s.type === SHT_PROGBITS) this.tls.dataSize = size;
+      if (s.name === ".jsos_ics" && s.tlsAt === 0) this.tls.caches = s.size;
     }
     if (align > this.k.tlsAlign)
       throw new LibraryError(
@@ -432,16 +449,40 @@ class Linker {
     if (names === undefined || names.type !== SHT_STRTAB)
       throw new LibraryError("damaged: its symbols have no names");
     this.names = names;
+    const count = this.symbols.size / SYM;
+    this.values = new Float64Array(count).fill(NaN);
+    this.locals = new Uint8Array(count);
   }
 
   /** What symbol `i` is, found once. */
   private symbol(i: number): Symbol {
-    let s = this.found.get(i);
-    if (s === undefined) {
-      s = this.resolve(i);
-      this.found.set(i, s);
-    }
+    if (i < this.values.length && !Number.isNaN(this.values[i]))
+      return { value: this.values[i], tls: this.locals[i] === 1 };
+    const s = this.resolve(i);
+    this.values[i] = s.value;
+    this.locals[i] = s.tls ? 1 : 0;
     return s;
+  }
+
+  /** A symbol that's the library's own, as most are, with nothing to look up its name for; null: it isn't, or something's wrong with it. */
+  private plain(at: number): Symbol | null {
+    const { view } = this;
+    const s = this.sections[view.getUint16(at + 6, true)];
+    if (
+      s === undefined ||
+      s.segment === null ||
+      this.file[at + 4] >> 4 === STB_WEAK ||
+      view.getUint32(at + 12, true) !== 0 ||
+      view.getUint32(at + 20, true) !== 0 ||
+      view.getUint32(at, true) >= this.names.size
+    )
+      return null;
+    const value = view.getUint32(at + 8, true);
+    if (value > s.size || view.getUint32(at + 16, true) > s.size - value)
+      return null;
+    return s.flags & SHF_TLS
+      ? { value: this.tls.offset + s.tlsAt + value, tls: true }
+      : { value: s.segment.address + s.at + value, tls: false };
   }
 
   private resolve(i: number): Symbol {
@@ -449,6 +490,8 @@ class Linker {
     if (i === 0 || i >= this.symbols.size / SYM)
       throw new LibraryError(`damaged: there's no symbol ${i}`);
     const at = this.symbols.offset + i * SYM;
+    const place = this.plain(at);
+    if (place !== null) return place;
     const name = this.string(
       this.names,
       view.getUint32(at, true),
@@ -503,8 +546,13 @@ class Linker {
     return { value: own, tls: false };
   }
 
-  /** The text of a string literal: a static cell. */
-  private literal(s: Section, at: number, size: number, what: string): string {
+  /** The text of a string literal, a static cell; null if it's long. */
+  private literal(
+    s: Section,
+    at: number,
+    size: number,
+    what: string,
+  ): string | null {
     const { view } = s.segment!;
     const from = s.at + at;
     const bad = (): never => {
@@ -520,19 +568,17 @@ class Linker {
       count > (size - CELL_HEADER) / unit
     )
       bad();
-    const parts: string[] = [];
-    let part = "";
+    if (count > LONG) return null;
+    const units = new Array<number>(count);
+    let ascii = unit === 1;
     for (let i = 0; i < count; i++) {
       const p = from + CELL_HEADER + i * unit;
-      part += String.fromCharCode(
-        unit === 2 ? view.getUint16(p, true) : view.getUint8(p),
-      );
-      if (part.length === 1024) {
-        parts.push(part);
-        part = "";
-      }
+      units[i] = unit === 2 ? view.getUint16(p, true) : view.getUint8(p);
+      if (units[i] > 0x7f) ascii = false;
     }
-    return parts.join("") + part;
+    if (!ascii) return String.fromCharCode(...units);
+    const at8 = from + CELL_HEADER;
+    return ASCII.decode(s.segment!.bytes.subarray(at8, at8 + count));
   }
 
   // ------------------------------------------------------------ relocating
@@ -561,8 +607,72 @@ class Linker {
         throw new LibraryError(`damaged: ${r.name} is for what has no bytes`);
       if (this.sections[r.link] !== this.symbols)
         throw new LibraryError(`damaged: ${r.name} has other symbols`);
-      for (let at = r.offset; at < r.offset + r.size; at += RELA)
-        this.apply(target, at);
+      this.applyAll(r, target, target.segment);
+    }
+  }
+
+  /**
+   * All of a section's relocations. A big library has hundreds of thousands,
+   * so those of the usual kinds with nothing unusual about them are done
+   * here, in one loop on typed arrays; the rest, and all that's wrong, by
+   * `apply`.
+   */
+  private applyAll(r: Section, target: Section, segment: Building): void {
+    const { file, values, locals } = this;
+    const start = file.byteOffset + r.offset;
+    const words =
+      start % 4 === 0
+        ? new Int32Array(file.buffer, start, r.size / 4)
+        : new Int32Array(file.slice(r.offset, r.offset + r.size).buffer);
+    const out = segment.bytes;
+    const base = target.at;
+    const limit = target.size;
+    const from = segment.address + base;
+    for (let i = 0; i < words.length; i += 6) {
+      const offset = words[i];
+      const type = words[i + 2];
+      const symbol = words[i + 3];
+      const tls = type === 23 ? 1 : 0;
+      const hi = words[i + 5];
+      if (
+        (type === 2 ||
+          type === 4 ||
+          type === 11 ||
+          type === 23 ||
+          type === 1) &&
+        words[i + 1] === 0 &&
+        offset >= 0 &&
+        offset <= limit - (type === 1 ? 8 : 4) &&
+        symbol > 0 &&
+        symbol < values.length &&
+        (hi === 0 || hi === -1)
+      ) {
+        let value = values[symbol];
+        if (value !== value) value = this.symbol(symbol).value;
+        value += hi * 4294967296 + (words[i + 4] >>> 0);
+        if (type === 2 || type === 4) value -= from + offset;
+        if (
+          locals[symbol] === tls &&
+          value >= -2147483648 &&
+          value <= 2147483647
+        ) {
+          const v = value | 0;
+          const at = base + offset;
+          out[at] = v;
+          out[at + 1] = v >> 8;
+          out[at + 2] = v >> 16;
+          out[at + 3] = v >> 24;
+          if (type === 1) {
+            const sign = v < 0 ? 255 : 0;
+            out[at + 4] = sign;
+            out[at + 5] = sign;
+            out[at + 6] = sign;
+            out[at + 7] = sign;
+          }
+          continue;
+        }
+      }
+      this.apply(target, r.offset + i * 4);
     }
   }
 

@@ -18,6 +18,7 @@
 // is added in agent 0 too (which names it), whose start, position, stop and
 // volume are calls to the driver's agent; the ring is shared memory there
 // (dmaPages' `shared`), and elapsed periods come as news.
+import { print } from "jsos:intrinsics";
 import { deviceAt, root } from "@/hw/device";
 import type { Device } from "@/hw/device";
 import { askNow, handle, isDriverAgent, tell } from "@/hw/link";
@@ -307,3 +308,29 @@ handle("pcm.remove", (from, id: number) => {
   fromAgents.delete(`${from}:${id}`);
   if (pcm !== undefined) removePcm(pcm);
 });
+
+// ---------------------------------------------------------------- log
+
+// Held until the boot settles (flushAudioLog), as the network's lines are:
+// drivers start concurrently, and the boot log is compared line by line.
+let held: { name: string; text: string }[] | null = [];
+
+/** Prints "hw0: ..." (held back while the boot settles). */
+export function audioLog(name: string, text: string): void {
+  if (isDriverAgent()) return void tell(0, "audio.log", name, text);
+  if (held !== null) held.push({ name, text });
+  else print(`${name}: ${text}`);
+}
+
+handle("audio.log", (_from, name: string, text: string) =>
+  audioLog(name, text),
+);
+
+export function flushAudioLog(): void {
+  if (held === null) return;
+  const lines = held;
+  held = null;
+  const names = [...new Set(lines.map((l) => l.name))].sort();
+  for (const n of names)
+    for (const l of lines) if (l.name === n) print(`${l.name}: ${l.text}`);
+}

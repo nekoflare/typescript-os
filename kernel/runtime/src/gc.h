@@ -107,6 +107,9 @@ void jsos_gc_add_root(jsval *slot);
 // Scan [lo, hi), outside the heap, as the agent's thread-local block is: a
 // library's thread-local variables (library.h).
 void jsos_gc_add_range(void *lo, void *hi);
+// The same of a library's inline caches, below the block: like the block's
+// own, a minor collection looks only at those written (jsos_gc_cache_written).
+void jsos_gc_add_caches(void *lo, void *hi);
 
 // `bytes` at p, in the agent's thread-local block, were written: the
 // runtime calls this after filling an inline cache (object.c), which a

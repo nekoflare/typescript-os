@@ -287,20 +287,24 @@ $(CASES:%=kernel/tests/bin-$(ARCH)/cases/%): kernel ;
 # the images have in the boot partition's /drivers. (Those there are when make
 # starts: when there's another, the kernel has changed too.)
 override DRIVERS := $(wildcard kernel/bin-$(ARCH)/drivers/*.sys kernel/bin-$(ARCH)/drivers/*.inf)
-$(DRIVERS): kernel ;
+# And the parts of it that are DLLs, which are in the root's /System32.
+override DLLS := $(wildcard kernel/bin-$(ARCH)/System32/*.dll)
+$(DRIVERS) $(DLLS): kernel ;
 
-# $(call make_hdd,IMAGE,KERNEL,MIB,ROOT,ROOTFS,DRIVERS): a disk image of so
-# many MiB with the kernel, what's in the directory DRIVERS of its libraries,
-# if it's given and there, and, if ROOT isn't empty, a root partition with what's in
+# $(call make_hdd,IMAGE,KERNEL,MIB,ROOT,ROOTFS,LIBRARIES): a disk image of so
+# many MiB with the kernel, its drivers, which are in the directory
+# LIBRARIES/drivers, if it's given and there, and, if ROOT isn't empty, a root partition with what's in
 # an archive, if one is given (else empty: the kernel makes what every system
-# has), whose UUID, new each time, its limine.conf names the root by. The
+# has), whose UUID, new each time, its limine.conf names the root by, and with
+# the kernel's DLLs, LIBRARIES/System32/*.dll, in /System32, root's, in place
+# of those the archive has. The
 # archive's /etc/fstab gets the boot partition's line, by the FAT volume's
 # ID, new each time too. On x86-64, Limine's BIOS side, which `bios-install`
 # puts between the MBR and the first partition, and a signature for the MBR
 # (sgdisk leaves it 0).
 define make_hdd
 	mkdir -p "$(dir $(1))"
-	rm -f $(1) $(1).limine.conf $(1).fat-id $(1).fstab
+	rm -f $(1) $(1).limine.conf $(1).fat-id $(1).fstab $(1).dlls
 	dd if=/dev/null bs=1024k seek=$(3) of=$(1)
 	PATH=$$PATH:/usr/sbin:/sbin sgdisk $(1) \
 		-n 1:$(HDD_PART_START):$(if $(4),$$(( $(ROOT_START) - 1 )),$$(( ($(3) - 1) * $(HDD_CYLINDER_SECTORS) - 1 ))) -t 1:ef00 \
@@ -314,8 +318,8 @@ define make_hdd
 		-h $(HDD_HEADS) -s $(HDD_SECTORS_PER_TRACK) -F -H $(HDD_PART_START) -v TSOS_BOOT -N $$(cat $(1).fat-id) ::
 	mmd -i $(1)@@$(HDD_PART_OFFSET) ::/EFI ::/EFI/BOOT ::/limine
 	mcopy -i $(1)@@$(HDD_PART_OFFSET) $(2) ::/jsos
-	$(if $(6),if [ -d $(6) ]; then \
-		mmd -i $(1)@@$(HDD_PART_OFFSET) ::/drivers && mcopy -i $(1)@@$(HDD_PART_OFFSET) $(6)/*.sys $(6)/*.inf ::/drivers; fi)
+	$(if $(6),if [ -d $(6)/drivers ]; then \
+		mmd -i $(1)@@$(HDD_PART_OFFSET) ::/drivers && mcopy -i $(1)@@$(HDD_PART_OFFSET) $(6)/drivers/*.sys $(6)/drivers/*.inf ::/drivers; fi)
 	mcopy -i $(1)@@$(HDD_PART_OFFSET) $(1).limine.conf ::/limine/limine.conf
 	$(if $(filter x86_64,$(ARCH)),mcopy -i $(1)@@$(HDD_PART_OFFSET) limine-binary/limine-bios.sys ::/limine)
 	mcopy -i $(1)@@$(HDD_PART_OFFSET) $(addprefix limine-binary/,$(LIMINE_EFI)) ::/EFI/BOOT
@@ -328,7 +332,12 @@ define make_hdd
 	$(if $(4),$(if $(5),printf '%s\n' 'rm /etc/fstab' 'write $(1).fstab /etc/fstab' 'sif /etc/fstab uid 0' 'sif /etc/fstab gid 0' \
 		'sif /etc/fstab mode 0100644' | debugfs -w -f - '$(1)?offset=$(ROOT_OFFSET)' > /dev/null))
 	$(if $(4),$(if $(5),debugfs -R 'cat /etc/fstab' '$(1)?offset=$(ROOT_OFFSET)' 2> /dev/null | cmp -s - $(1).fstab))
-	rm -f $(1).limine.conf $(1).fat-id $(1).fstab
+	$(if $(4),$(if $(6),printf '%s\n' 'mkdir /System32' 'sif /System32 uid 0' 'sif /System32 gid 0' > $(1).dlls; for f in $(6)/System32/*.dll; do [ -f "$$f" ] || continue; n=/System32/$${f##*/}; \
+		printf '%s\n' "rm $$n" "write $$f $$n" "sif $$n uid 0" "sif $$n gid 0" "sif $$n mode 0100644" >> $(1).dlls; done; \
+		if grep -q write $(1).dlls; then debugfs -w -f $(1).dlls '$(1)?offset=$(ROOT_OFFSET)' > /dev/null 2>&1; fi; \
+		for f in $(6)/System32/*.dll; do [ ! -f "$$f" ] || \
+			debugfs -R "cat /System32/$${f##*/}" '$(1)?offset=$(ROOT_OFFSET)' 2> /dev/null | cmp -s - "$$f" || exit 1; done))
+	rm -f $(1).limine.conf $(1).fat-id $(1).fstab $(1).dlls
 endef
 
 # The root= an image's limine.conf names, as $(call image_root,IMAGE) in a
@@ -336,8 +345,8 @@ endef
 override image_root = $$(mtype -i $(1)@@$(HDD_PART_OFFSET) ::/limine/limine.conf | sed -n 's/^[ \t]*cmdline:.*\(root=[^ ]*\).*/\1/p')
 
 # The image, made anew whenever what's in it changes.
-$(IMAGE_NAME).hdd: limine-binary/limine kernel/bin-$(ARCH)/jsos $(DRIVERS) limine.conf $(ROOTFS)
-	$(call make_hdd,$@,kernel/bin-$(ARCH)/jsos,$(HDD_SIZE),yes,$(ROOTFS),kernel/bin-$(ARCH)/drivers)
+$(IMAGE_NAME).hdd: limine-binary/limine kernel/bin-$(ARCH)/jsos $(DRIVERS) $(DLLS) limine.conf $(ROOTFS)
+	$(call make_hdd,$@,kernel/bin-$(ARCH)/jsos,$(HDD_SIZE),yes,$(ROOTFS),kernel/bin-$(ARCH))
 
 # VM=N (1-9): another machine, with a disk of its own (a copy of the image,
 # named vmN), and its own MAC and tap (NET=tap: tapN), so that two can run at
@@ -471,9 +480,9 @@ endif
 # unpartitioned MiB. And a disc in a CD drive: all it has is a volume
 # descriptor.
 override TEST_DISKS := $(T)/test.hdd $(T)/test-disk.hdd $(T)/test.iso
-override TEST_HDD_SIZE := $(shell echo $$(( 2 + $(BOOT_SIZE) + 64 )))
+override TEST_HDD_SIZE := $(shell echo $$(( 2 + $(BOOT_SIZE) + 256 )))
 $(T)/test.hdd: FORCE limine-binary/limine kernel/bin-$(ARCH)/jsos limine.conf
-	$(call make_hdd,$@,kernel/bin-$(ARCH)/jsos,$(TEST_HDD_SIZE),yes,,kernel/bin-$(ARCH)/drivers)
+	$(call make_hdd,$@,kernel/bin-$(ARCH)/jsos,$(TEST_HDD_SIZE),yes,,kernel/bin-$(ARCH))
 $(T)/test-disk.hdd: FORCE
 	mkdir -p "$(dir $@)"
 	rm -f $@
@@ -565,7 +574,8 @@ perf: $(TEST_DISKS) $(QEMU_TEST_FW_FILES)
 		status=$$?; [ $$status -eq 1 ] || { echo "QEMU exited with $$status"; cat $(T)/perf.txt; exit 1; }
 	grep '^perf:' $(T)/perf.txt
 hot: perf
-	python3 kernel/tools/hot.py $(T)/profile.txt kernel/bin-$(ARCH)/jsos > kernel/hot.txt
+	python3 kernel/tools/hot.py $(T)/profile.txt kernel/bin-$(ARCH)/jsos > $(T)/hot.txt
+	mv $(T)/hot.txt kernel/hot.txt
 
 # Test cases: each a kernel of its own (kernel/tests/GNUmakefile), booted
 # from an image of its own. A timeout writes no status, so it is retried.

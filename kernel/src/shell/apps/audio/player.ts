@@ -8,11 +8,11 @@ import type { AudioSession } from "@/aud/mixer";
 import { AudioStream } from "@/aud/stream";
 import { basename, dirname, join } from "@/fs/client";
 import { clearInterval, setInterval, setTimeout } from "@/globals";
-import { AudioDecoder, AudioError } from "@/media/audio";
-import type { Pcm } from "@/media/audio";
+import type { AudioDecoder, Pcm } from "@/media/audio";
+import { AudioError } from "@/media/error";
 import type { Tags } from "@/media/id3";
-import { IcySplitter } from "@/media/icy";
-import { parsePlaylist, pickVariant } from "@/media/playlist";
+import { later, now } from "@/media/later";
+import type { Media } from "@/media/later";
 import type { Playlist } from "@/media/playlist";
 import { formatUrl, get, parseUrl, resolveUrl } from "@/net/http";
 import type { HttpResponse } from "@/net/http";
@@ -181,6 +181,9 @@ class ByteQueue {
 const sleep = (ms: number) =>
   new Promise<void>((r) => setTimeout(() => r(), ms));
 
+/** The decoders: null until the first time something's played, where they're loaded then. */
+let codecs: Media | null = now;
+
 export class Player {
   phase: Phase = "stopped";
   error = "";
@@ -204,7 +207,8 @@ export class Player {
   private closed = false;
   private sockets = new Set<TcpSocket>();
   private queue = new ByteQueue();
-  private dec = new AudioDecoder();
+  /** Null until the decoders are there. */
+  private dec: AudioDecoder | null = null;
   private stream: AudioStream | null = null;
   /** Seconds heard before the current stream started (an earlier one's, or where a seek went to). */
   private base = 0;
@@ -295,6 +299,7 @@ export class Player {
     if (
       !this.seekable ||
       this.size === null ||
+      this.dec === null ||
       this.closed ||
       this.phase === "error"
     )
@@ -355,8 +360,7 @@ export class Player {
     this.steady = this.settling = this.settled = 0;
     this.drift = 0;
     if (from === null) {
-      this.dec = new AudioDecoder();
-      this.tags = this.dec.tags;
+      this.dec = null;
       this.codec = "";
       this.base = 0;
       this.bytes = 0;
@@ -368,6 +372,17 @@ export class Player {
     this.error = "";
     this.ticker = setInterval(() => this.tick(), TICK * 1000);
     this.onChange();
+    try {
+      codecs ??= await later();
+    } catch (e) {
+      if (alive()) this.fail(e);
+      return;
+    }
+    if (!alive()) return;
+    if (this.dec === null) {
+      this.dec = new codecs.AudioDecoder();
+      this.tags = this.dec.tags;
+    }
     const load = this.load(gen, from?.offset ?? 0).catch((e: unknown) => {
       if (alive()) this.fail(e);
     });
@@ -384,6 +399,7 @@ export class Player {
     const s = this.stream;
     if (
       s !== null &&
+      this.dec !== null &&
       this.phase === "playing" &&
       !this.queue.ended &&
       s.buffered <= 0.02
@@ -402,7 +418,8 @@ export class Player {
     }
     this.resume();
     this.follow();
-    if (this.size !== null) this.duration = this.dec.duration(this.size);
+    if (this.size !== null && this.dec !== null)
+      this.duration = this.dec.duration(this.size);
     this.onChange();
   }
 
@@ -472,7 +489,7 @@ export class Player {
     text: string,
     gen: number,
   ): Promise<string | null> {
-    const pl = parsePlaylist(text);
+    const pl = codecs!.parsePlaylist(text);
     if (pl.kind === "list") {
       const e = pl.entries[0];
       if (e.title !== "" && this.title === "") this.name = e.title;
@@ -579,7 +596,7 @@ export class Player {
     const metaint = Number(res.header("icy-metaint") ?? "0");
     const icy =
       Number.isInteger(metaint) && metaint > 0 && metaint <= 1 << 20
-        ? new IcySplitter(metaint)
+        ? new codecs!.IcySplitter(metaint)
         : null;
     const station = res.header("icy-name");
     if (station !== null && station.trim() !== "") this.name = station.trim();
@@ -605,13 +622,13 @@ export class Player {
     const alive = () => gen === this.gen && !this.closed;
     let pl = first;
     if (pl.kind === "variants") {
-      const v = pickVariant(pl.variants);
+      const v = codecs!.pickVariant(pl.variants);
       uri = resolve(uri, v.uri);
       log(
         "audio",
         `HLS: ${pl.variants.length} variants, playing ${v.bandwidth} b/s ${v.codecs}`,
       );
-      pl = parsePlaylist(
+      pl = codecs!.parsePlaylist(
         new TextDecoder().decode(await this.fetch(uri, PLAYLIST_MAX, gen)),
       );
     }
@@ -660,7 +677,7 @@ export class Player {
       await sleep(Math.max(0, loadedAt + wait - timeNow()));
       if (!alive()) return;
       loadedAt = timeNow();
-      const again = parsePlaylist(
+      const again = codecs!.parsePlaylist(
         new TextDecoder().decode(await this.fetchAgain(uri, PLAYLIST_MAX, gen)),
       );
       if (again.kind !== "media")
@@ -676,6 +693,8 @@ export class Player {
 
   private async pump(gen: number): Promise<void> {
     const alive = () => gen === this.gen && !this.closed;
+    const { dec } = this;
+    if (dec === null) return;
     for (;;) {
       await this.queue.wait(alive);
       if (!alive()) return;
@@ -685,14 +704,14 @@ export class Player {
         this.setStreamTitle(b.title);
         continue;
       }
-      for (const p of this.dec.push(b)) {
+      for (const p of dec.push(b)) {
         if (!alive()) return;
         await this.write(p, gen);
       }
       // The event loop's turn (the mixer's fills, the desktop), even when the stream had room for all of it.
       await sleep(0);
     }
-    for (const p of this.dec.end()) await this.write(p, gen);
+    for (const p of dec.end()) await this.write(p, gen);
     if (!alive()) return;
     if (this.stream === null) throw new AudioError("there's no sound in it");
     // What's left of it, heard.
@@ -748,6 +767,7 @@ export class Player {
     if (
       s === null ||
       !this.live ||
+      this.dec === null ||
       this.phase !== "playing" ||
       this.dec.bytes === 0 ||
       this.dec.seconds === 0

@@ -43,6 +43,7 @@ import {
   setTimeout,
 } from "@/globals";
 import type { AppProps } from "@/shell/app-list";
+import { useDecoders } from "@/shell/decoders";
 import { log } from "@/shell/log";
 import { saveSettings } from "@/shell/settings";
 import { PATTERNS, patternSurface } from "@/shell/patterns";
@@ -224,6 +225,7 @@ function DesktopPreview({
     [s.pattern, s.desktop],
   );
   const { theme } = useTheme();
+  const ready = useDecoders();
   const picture = useMemo(() => {
     if (s.wallpaper === null) return null;
     const img =
@@ -238,7 +240,7 @@ function DesktopPreview({
           Math.max(1, Math.round(img.width * k)),
           Math.max(1, Math.round(img.height * k)),
         );
-  }, [s.wallpaper, k]);
+  }, [s.wallpaper, k, ready]);
   // One that's made in code, as long as its colors are the desktop's.
   const { art } = theme.wallpaper;
   return (

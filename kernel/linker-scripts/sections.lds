@@ -56,6 +56,11 @@
     jsos_namespaces : {
         KEEP(*(jsos_namespaces))
     } :data
+    /* And one for each in a library that the kernel's modules, or other
+       libraries, import (struct jsos_late there). */
+    jsos_late : {
+        KEEP(*(jsos_late))
+    } :data
 
     /* Last in :data so its zeros aren't stored in the file. */
     /* 16-byte aligned at both ends: entry code zeroes it 16 bytes at a time. */

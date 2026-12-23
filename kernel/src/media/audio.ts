@@ -11,14 +11,13 @@
 import { WavReader } from "@/aud/wav";
 import { AacDecoder, AacError, AdtsReader, id3Length } from "./aac";
 import type { AdtsFrame } from "./aac";
+import { AudioError } from "./error";
 import { readId3 } from "./id3";
 import type { Tags } from "./id3";
 import { TsDemuxer } from "./mpegts";
 import { OggReader, vorbisComments } from "./ogg";
 import type { OggPacket } from "./ogg";
 import { VorbisDecoder, vorbisToStereo } from "./vorbis";
-
-export class AudioError extends Error {}
 
 /** Samples, interleaved (1 or 2 channels; a WAV's may be more), at a rate; and what they're of, as it was said when they were decoded (a chained Ogg's next song, a station's next title). */
 export type Pcm = {

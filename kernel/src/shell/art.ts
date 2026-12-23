@@ -1,6 +1,7 @@
 // Pictures of files, places and people: Windows 95's icons (and Windows 98's where 95 had
 // none), from kernel/icons (see fb.ts's ICONS), as surfaces for AppIcon; and the aero look's for the
 // same things (./aero/icons.ts), which it shows instead while that look is on.
+import type { Account } from "@/accounts";
 import { iconImage } from "@/fb";
 import type { IconName, Surface } from "@/fb";
 import { aeroIcon, blend } from "./aero/icons";
@@ -183,6 +184,9 @@ export const DISABLED_USER: Art = {
   small: over(USER.small, half(NO.small), 8, 8),
   aero: badged(USER, (size) => aeroIcon("no", size >> 1), 16, 16),
 };
+/** The picture of whom an account is for. */
+export const pictureOf = (a: Account): Art =>
+  a.password === "disabled" ? DISABLED_USER : a.uid === 0 ? ADMIN : USER;
 export const USERS = ico("users");
 export const KEYS = ico("keys");
 

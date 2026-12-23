@@ -11,8 +11,7 @@ import { hostname } from "@/config";
 import { Text, View, setSquareCorners } from "@/react-fb";
 import type { KeyEvent } from "@/react-fb";
 import { logOn } from "@/session";
-import { ADMIN, DISABLED_USER, KEYS, USER } from "./art";
-import type { Art } from "./art";
+import { KEYS, pictureOf } from "./art";
 import { FormView, ListBox, TextInput, useForm } from "./form";
 import type { FieldLook } from "./form";
 import {
@@ -35,9 +34,6 @@ import type { Theme } from "./theme";
 import { AppIcon, Button } from "./ui";
 import { AeroEnd } from "./aero/end";
 import { AeroLogon } from "./aero/logon";
-
-export const pictureOf = (a: Account): Art =>
-  a.password === "disabled" ? DISABLED_USER : a.uid === 0 ? ADMIN : USER;
 
 type Props = {
   width: number;

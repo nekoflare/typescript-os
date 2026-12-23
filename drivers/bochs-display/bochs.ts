@@ -25,8 +25,8 @@ import {
   STANDARD_SIZES,
   bootFramebuffer,
   registerDisplayAdapter,
-} from "@/display";
-import type { Framebuffer, Mode } from "@/display";
+} from "@/display-adapter";
+import type { Framebuffer, Mode } from "@/display-adapter";
 import type { Device, Driver, DriverInstance } from "@/hw/device";
 import { pciBar } from "@/hw/pci/pci";
 import { addMonitor, monitorName, parseEdid } from "@/hw/display/edid";

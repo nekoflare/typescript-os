@@ -5,10 +5,13 @@
 # has at least MIN samples in (on its own, inlined into another, or in a
 # fast path it called), by its name in the source (debug information has its
 # C name, which jsnames.py reads) and the base name of its file, `NAME|FILE`.
+# The profile's names are the kernel's own functions only: what hot.txt has of
+# files that are in libraries (DLLs, drivers' .sys) stays as it is.
 # Run from kernel/ after make perf (make hot does both):
 #   python3 tools/hot.py [PROFILE] [ELF] [MIN] > hot.txt
 import bisect
 import collections
+import json
 import os
 import subprocess
 import sys
@@ -17,6 +20,18 @@ from jsnames import js_name
 
 KERNEL_BASE = 0xFFFFFFFF80000000
 SOURCES = (".ts", ".tsx", ".js", ".mjs", ".cjs")
+
+
+def in_libraries(elf):
+    """The files of the libraries' modules, by their base names: mods.mk lists the modules, their source maps the files."""
+    obj = os.path.join(os.path.dirname(elf), "..", os.path.basename(os.path.dirname(elf)).replace("bin-", "obj-", 1))
+    files = set()
+    for line in open(os.path.join(obj, "mods.mk")):
+        if line.startswith("LIBRARY_") and not line.startswith("LIBRARY_IMPORTS_"):
+            for module in line.split(":=")[1].split():
+                with open(os.path.join(obj, "mods", module + ".js.map")) as f:
+                    files |= {os.path.basename(s) for s in json.load(f)["sources"]}
+    return files
 
 
 def main():
@@ -59,8 +74,12 @@ def main():
             here = js(frames.get(ret, ()))
         for f in here:
             samples[f] += 1
-    hot = sorted(f for f, n in samples.items() if n >= minimum)
-    print(f"# Made by tools/hot.py from make perf's profile ({len(rips)} samples): functions with {minimum} or more.")
+    libraries = in_libraries(elf)
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../hot.txt")) as f:
+        before = [tuple(line.strip().split("|")) for line in f if "|" in line and not line.startswith("#")]
+    kept = {f for f in before if f[1] in libraries}
+    hot = sorted({f for f, n in samples.items() if n >= minimum} | kept)
+    print(f"# Made by tools/hot.py from make perf's profile ({len(rips)} samples): functions with {minimum} or more, and those of libraries' files ({len(kept)}) as they were before.")
     for name, file in hot:
         print(f"{name}|{file}")
 

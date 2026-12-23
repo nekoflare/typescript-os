@@ -36,7 +36,8 @@ everything. `IMAGE` is the name of the archive, so that there can be several:
     make -C ../.. run ROOTFS=ports/build-x86_64/small.tar
 
 The kernel is a package as well, `tsos-kernel`, which `base` has: `mkrootfs.sh`
-has `kernel/GNUmakefile` build and install it (and its `drivers/`) first,
+has `kernel/GNUmakefile` build and install it (with its `drivers/`, for `/boot/drivers`,
+and its DLLs, for `/System32`) first,
 through the top-level `GNUmakefile` (`make install-kernel`, with its toolchain
 and flags), so it needs what that needs.
 The archive has every package built (`pkgs/`) as a repository,

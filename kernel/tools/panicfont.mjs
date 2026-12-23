@@ -3,6 +3,10 @@
 // at build time, with their advances (in 64ths of a pixel), as C.
 //
 //   node tools/panicfont.mjs OUT.c     (from kernel/; GNUmakefile runs it)
+//
+// A file that's right already is left alone, its time too: src/font is a DLL's
+// (libraries.json), and an edit there that changes no glyph here mustn't have
+// the kernel linked.
 import fs from "fs";
 import { loadFontModules } from "./fontmodules.mjs";
 
@@ -93,4 +97,7 @@ fonts.forEach((font, k) =>
   ),
 );
 lines.push("};", "");
-fs.writeFileSync(process.argv[2], lines.join("\n"));
+const [, , file] = process.argv;
+const text = lines.join("\n");
+if (!fs.existsSync(file) || fs.readFileSync(file, "utf8") !== text)
+  fs.writeFileSync(file, text);

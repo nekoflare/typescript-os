@@ -7,7 +7,7 @@ import { Text, View } from "@/react-fb";
 import { clearTimeout, setTimeout } from "@/globals";
 import type { Surface } from "@/fb";
 import { basename, dirname, join } from "@/fs/client";
-import { decodeAnimation, decodeImage, fitSurface } from "@/image";
+import { decodeAnimation, fitSurface, readImage } from "@/image";
 import type { Gif } from "@/image";
 import { PICTURES } from "@/pictures";
 import { sessionFiles } from "@/session";
@@ -58,7 +58,7 @@ export function ImageViewer({ id, arg: given, width, height }: AppProps) {
       }
       const b = await sessionFiles().readFile(arg, FILE_MAX);
       const a = decodeAnimation(b);
-      const first = a === null ? decodeImage(b) : a.frame(0);
+      const first = a === null ? await readImage(b) : a.frame(0);
       if (gone) return;
       setAnim(a);
       setImg(first);

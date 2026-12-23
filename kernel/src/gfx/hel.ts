@@ -6,13 +6,11 @@
 // 1 / distance; triangles are filled a row at a time, the pixels whose
 // centers are inside, so that triangles that share an edge neither miss a
 // pixel of it nor draw one twice.
-import { machineInfo } from "jsos:intrinsics";
+import { machineInfo, print } from "jsos:intrinsics";
 import type { Surface } from "@/fb";
 import { COLOR, FLAT_STRIDE, HALFWAY, LIGHT } from "./context";
 import type { DeviceContext, Mesh, Rect, Texture } from "./context";
 import type { AdapterDesc, Device, PresentResult } from "./device";
-import { dispatchRays } from "./hel-rays";
-import { dispatchTriangleRays } from "./hel-triangles";
 import type { PixelTexture } from "./triangles";
 
 export const HEL: AdapterDesc = {
@@ -36,6 +34,17 @@ const POINT = 6;
 /** And before that, for a mesh's: clip space's x, y, w, and the colors. */
 const CLIP = 6;
 
+/**
+ * Ray tracing, loaded (raytrc64.dll) when there's any to draw: most apps have
+ * none. Null: it can't be had, and what it'd draw is left out.
+ */
+let capsules: typeof import("./hel-rays") | null | undefined;
+let triangles: typeof import("./hel-triangles") | null | undefined;
+const missing = (e: unknown): null => {
+  print(`gfx: no ray tracing: ${e}`);
+  return null;
+};
+
 const byte = (v: number): number => (v < 0 ? 0 : v > 255 ? 255 : v | 0);
 
 export class HelDevice implements Device {
@@ -51,6 +60,11 @@ export class HelDevice implements Device {
     context: DeviceContext,
     target: Surface,
   ): Promise<PresentResult> {
+    for (const c of context.Commands)
+      if (c.Type === "RAYS" && capsules === undefined)
+        capsules = await import("./hel-rays").catch(missing);
+      else if (c.Type === "TRIANGLES" && triangles === undefined)
+        triangles = await import("./hel-triangles").catch(missing);
     const n = target.width * target.height;
     const another = this.pixels !== target.pixels;
     this.width = target.width;
@@ -68,7 +82,7 @@ export class HelDevice implements Device {
         this.indexed(c.Mesh, c.Constants);
       } else if (c.Type === "FLAT") this.flat(c.Vertices);
       else if (c.Type === "RAYS")
-        dispatchRays(
+        capsules?.dispatchRays(
           c.Scene,
           c.Constants,
           this.pixels,
@@ -76,7 +90,7 @@ export class HelDevice implements Device {
           this.height,
         );
       else if (c.Type === "TRIANGLES")
-        dispatchTriangleRays(
+        triangles?.dispatchTriangleRays(
           c.Level,
           c.Things,
           c.Textures,

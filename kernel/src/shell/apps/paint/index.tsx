@@ -39,7 +39,7 @@ import {
 } from "./dialogs";
 import { encodeBmp } from "@/bmp";
 import { basename, dirname } from "@/fs/client";
-import { decodeImage } from "@/image";
+import { readImage } from "@/image";
 import { sessionFiles } from "@/session";
 import { ALL_FILES, FileDialog, homeFolder } from "@/shell/file-dialog";
 import { PICTURE_ENDINGS } from "@/shell/filetypes";
@@ -1693,8 +1693,9 @@ export function Paint({ id, arg, width, height }: AppProps) {
   const openPicture = (path: string) => {
     sessionFiles()
       .readFile(path, FILE_MAX)
-      .then((b) => {
-        const p = onWhite(decodeImage(b));
+      .then(readImage)
+      .then((s) => {
+        const p = onWhite(s);
         setSel(null);
         setTextBox(null);
         d.img = p;

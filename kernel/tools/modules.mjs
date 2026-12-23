@@ -9,6 +9,12 @@
 // rather than by a hash of their contents, so a change to one module
 // changes only the files that import what changed.
 //
+// What a chunk evaluates before itself is what the module's source imports,
+// in that order. (esbuild has it say only what it uses names of, and leaves
+// the rest to a list of everything in each entry point, which would change
+// with whatever module anywhere comes or goes. The order of what's left is
+// that of all entry points, too: it's put in the order of the paths, `tidied`.)
+//
 // Workers: `new Worker(new URL("./w.js", import.meta.url), ...)` (the
 // URL's string a literal, relative to the file; ".ts" means the ".js" tsc
 // made of it) makes w.js an entry point too, and becomes
@@ -16,11 +22,19 @@
 // with (globals.ts Worker, agentSpawn). A worker's entry imports globals.js
 // first, whatever it references: that gives it its event loop.
 //
-// Libraries: the drivers libraries.json lists that are files for ARCH, which
-// the kernel loads while it runs (/boot/drivers); the others it lists are put
-// in the kernel (drivers.mjs, both). A library has the modules only it needs; what
-// the kernel needs too, or another library, is the kernel's. Nothing in the
-// kernel may need an entry itself: a `new Worker` of one doesn't count.
+// Libraries: what libraries.json lists that's in files for ARCH, which the
+// kernel loads while it runs: drivers (/boot/drivers, drivers.mjs), whose
+// entries nothing in the kernel may import, but for a `new Worker` of one,
+// and DLLs (/System32, system32.mjs), whose modules are imported as any
+// others. A library has besides the modules only it needs; what the kernel
+// needs too, or another library, is the kernel's (graph.mjs).
+//
+// A DLL's module that something outside the DLL imports is bound late
+// (compiler/src/late.ts): the last line of an importer says which of its
+// imports are, that of the module which of its exports they use, and the
+// kernel has these exports' variables, and a record of the module, in
+// OUT_DIR/../late.c. The kernel's first stage, which brings the root up, may
+// import nothing of a DLL.
 //
 // `import("./x")` (a literal) stays one, of the ID of a module that exports
 // what x does: x's own output, or, where other modules share x's chunk
@@ -33,140 +47,48 @@
 // drivers/NAME/FILE; the entry is "main"), only when its contents change (make goes by mtimes),
 // removes modules that are gone, and writes OUT_DIR.mk with MODULES := IDs,
 // the kernel's; DYNAMIC_MODULES := those of all that import() can evaluate;
-// LIBRARIES := NAMES, and for each LIBRARY_NAME := IDs, its
-// modules, and LIBRARY_IMPORTS_NAME := IDs, the kernel's that they import
-// names from.
+// LIBRARIES := their files' paths in bin-ARCH/ (drivers/NAME.sys,
+// System32/NAME.dll), and for each LIBRARY_PATH := IDs, its
+// modules, and LIBRARY_IMPORTS_PATH := IDs, the kernel's that they import.
+// Those modules' exports are in OUT_DIR/../exports.list, a line for each: its
+// ID, and its exports' names (libraries.mjs has the kernel export them all,
+// so that a library may use another without the kernel being linked again).
+// OUT_DIR/../libraries/PATH.list is a library's modules, a line each: it's
+// linked again when these change.
 //
 // Each module's source map goes next to it (ID.js.map), through tsc's to
 // the TypeScript: jsosc -g reads it for the debug information's lines. Its
-// sources are relative to the kernel's directory (its sourceRoot). Nothing
-// here moves code from one line to another, so the lines stay right.
+// sources are relative to the kernel's directory (its sourceRoot). The code
+// stays on its lines, but for those taken out before it, which the map is told.
 import esbuild from "esbuild";
 import fs from "fs";
 import path from "path";
-import { bundleOptions, kernelDir } from "./bundle.mjs";
-import { builtInModules, listedDrivers } from "./drivers.mjs";
+import { linksLine, programSide } from "../../compiler/src/late.ts";
+import { eagerUses, firstChain, moduleGraph } from "./graph.mjs";
+import { SYSTEM32, listedDlls } from "./system32.mjs";
 
 const [outDir, arch, packagesFile, jsDir] = process.argv.slice(2);
-const ALL = path.join(jsDir, "/");
-const JS = kernelDir(jsDir) + "/";
-const ENTRY = JS + "main.js";
-const LIBRARIES = listedDrivers(arch)
-  .filter((d) => d.file)
-  .map(({ name, main }) => ({
-    name,
-    entry: `${ALL}${main}.js`,
-    modules: [],
-  }));
-const libraryEntries = LIBRARIES.map((l) => l.entry);
 
 const packages = fs.readFileSync(packagesFile, "utf8").trim();
-const options = bundleOptions(jsDir, arch, packages);
+const graph = await moduleGraph(jsDir, arch, packages, listedDlls(arch));
+const { options, inputs, importsOf, idOf } = graph;
+const { entries, libraryEntries, libraries: LIBRARIES } = graph;
+const ENTRY = graph.entry;
 
-const builtIn = await builtInModules(jsDir, arch);
-/** What a file of tsc's is, or what's in its place. */
-const textOf = (file) => builtIn.get(file) ?? fs.readFileSync(file, "utf8");
-
-/** A string as it reads in a regular expression. */
-const escape = (s) => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
-
-const WORKER =
-  /new\s+Worker\s*\(\s*new\s+URL\s*\(\s*(["'])([^"'\n]+)\1\s*,\s*import\.meta\.url\s*\)/g;
-
-/** The worker entry a `new URL(spec, import.meta.url)` in `file` names (a path like the inputs'). */
-function workerFile(file, spec) {
-  if (!spec.startsWith("."))
-    throw new Error(`${file}: a worker's URL must be relative: ${spec}`);
-  const p = path
-    .relative(".", path.resolve(path.dirname(file), spec))
-    .replace(/\.ts$/, ".js");
-  if (!fs.existsSync(p))
-    throw new Error(`${file}: no worker module ${spec} (${p})`);
-  return p;
+// What the first stage may not have.
+for (const [f] of graph.first) {
+  const l = graph.libraryOf.get(f);
+  if (l !== undefined)
+    throw new Error(
+      `the kernel's first stage, which brings the root up, needs ${idOf(f)}, which is in ${l.file}: ${firstChain(graph, f).join(" > ")}`,
+    );
 }
-
-// Rewrites the URLs to module IDs as esbuild loads the kernel's files.
-const workers = {
-  name: "workers",
-  setup(build) {
-    build.onLoad({ filter: new RegExp(`${escape(ALL)}.*\\.js$`) }, (args) => {
-      const file = path.relative(".", args.path);
-      let contents = textOf(file).replace(
-        WORKER,
-        (_, _q, spec) =>
-          `new Worker(${JSON.stringify(idOf(workerFile(file, spec)))}`,
-      );
-      if (
-        file !== ENTRY &&
-        (entries.includes(file) || libraryEntries.includes(file))
-      ) {
-        let rel = path.relative(path.dirname(file), JS + "globals.js");
-        if (!rel.startsWith(".")) rel = "./" + rel;
-        // (On the first line, which keeps the lines tsc's source map has.)
-        contents = `import ${JSON.stringify(rel)}; ` + contents;
-      }
-      return { contents, loader: "js" };
-    });
-  },
-};
-options.plugins = [workers];
-
-// Every module the entry reaches, and the workers' entries, and what they reach.
-const entries = [ENTRY];
-let graph;
-let inputs;
-/** What these entries reach. (Large defines show up as virtual inputs, "<define:NAME>".) */
-async function reach(entryPoints) {
-  const probe = await esbuild.build({
-    ...options,
-    entryPoints,
-    outdir: "/probe",
-    write: false,
-    metafile: true,
-  });
-  graph = probe.metafile.inputs;
-  return Object.keys(graph).filter((f) => !f.startsWith("<"));
-}
-for (;;) {
-  inputs = await reach(entries);
-  const found = new Set();
-  for (const f of inputs) {
-    if (!f.startsWith(ALL)) continue;
-    for (const m of textOf(f).matchAll(WORKER)) found.add(workerFile(f, m[2]));
-  }
-  const added = [...found].filter(
-    (w) => !entries.includes(w) && !libraryEntries.includes(w),
-  );
-  if (!added.length) break;
-  entries.push(...added);
-}
-
-// The libraries' modules: what one of them needs and nothing else does.
-const kernelInputs = new Set(inputs);
-if (LIBRARIES.length) {
-  for (const l of LIBRARIES)
-    if (kernelInputs.has(l.entry))
+for (const l of LIBRARIES)
+  if (l.dll?.used)
+    for (const [by, f] of eagerUses(graph, l))
       throw new Error(
-        `${l.entry} is a library's (libraries.json), but the kernel imports it`,
+        `${l.file} is loaded when it's used, but ${idOf(by)} imports ${idOf(f)} otherwise than by import()`,
       );
-  inputs = await reach([...entries, ...libraryEntries]);
-  const users = new Map();
-  for (const l of LIBRARIES) {
-    const seen = new Set();
-    const visit = (f) => {
-      if (seen.has(f) || kernelInputs.has(f) || graph[f] === undefined) return;
-      seen.add(f);
-      users.set(f, [...(users.get(f) ?? []), l]);
-      for (const i of graph[f].imports) if (!i.external) visit(i.path);
-    };
-    visit(l.entry);
-  }
-  for (const [f, by] of users) {
-    if (f.startsWith("<")) continue;
-    if (by.length > 1) kernelInputs.add(f);
-    else by[0].modules.push(f);
-  }
-}
 
 const split = await esbuild.build({
   ...options,
@@ -179,16 +101,6 @@ const split = await esbuild.build({
   write: false,
   metafile: true,
 });
-
-/** "JS_DIR/kernel/src/shell/ui.js" -> "shell/ui", "JS_DIR/drivers/ftdi/main.js" -> "drivers/ftdi/main", "node_modules/react/index.js" -> "npm/react/index" */
-function idOf(input) {
-  const noExt = input.replace(/\.[cm]?js$/, "");
-  if (noExt.startsWith(JS)) return noExt.slice(JS.length);
-  if (noExt.startsWith(ALL)) return noExt.slice(ALL.length);
-  const i = noExt.lastIndexOf("node_modules/");
-  if (i >= 0) return "npm/" + noExt.slice(i + "node_modules/".length);
-  return "other/" + noExt.replace(/^(\.\.\/)+/, "");
-}
 
 // Output path -> module ID. Chunks hold the code; the entry points other
 // than main are only re-exports of chunks, which nothing imports, except a
@@ -233,15 +145,36 @@ for (const [out, info] of outputs) {
   ids.set(abs, taken.has(id) ? "import/" + id : id);
 }
 
-// The library each module is in; the kernel's have none.
+// Which module's output has each input's code, and the library each module
+// is in; the kernel's have none.
+const outputOf = new Map();
 const libraryOf = new Map();
-for (const l of LIBRARIES) {
-  const own = new Set(l.modules);
-  for (const [out, info] of outputs) {
-    const id = ids.get(path.resolve(out));
-    const from = [info.entryPoint, ...Object.keys(info.inputs)];
-    if (id !== undefined && from.some((f) => own.has(f))) libraryOf.set(id, l);
-  }
+for (const [out, info] of outputs) {
+  const id = ids.get(path.resolve(out));
+  if (id === undefined) continue;
+  const own = Object.keys(info.inputs).filter((f) => !f.startsWith("<"));
+  for (const f of own)
+    if (!outputOf.has(f) || info.inputs[f].bytesInOutput > 0)
+      outputOf.set(f, id);
+  // (An entry point that only exports a chunk's again goes with its module.)
+  const from = own.length ? own : [info.entryPoint].filter(Boolean);
+  const [l, ...others] = new Set(from.map((f) => graph.libraryOf.get(f)));
+  if (others.length)
+    throw new Error(
+      `modules that import each other in a circle are compiled as one, and these are in different libraries: ${from
+        .map((f) => `${idOf(f)} (${graph.libraryOf.get(f)?.file ?? "kernel"})`)
+        .join(", ")}`,
+    );
+  if (l !== undefined) libraryOf.set(id, l);
+}
+
+/** The modules that have the code of what `f` imports, in that order; through those that have none (which only export others' again). */
+function evaluatedBy(f, seen = new Set()) {
+  if (seen.has(f)) return [];
+  seen.add(f);
+  return importsOf(f)
+    .filter((i) => i.kind !== "dynamic-import")
+    .flatMap((i) => outputOf.get(i.path) ?? evaluatedBy(i.path, seen));
 }
 
 // What import() can evaluate: those, and what they import; and all there is
@@ -257,27 +190,68 @@ const evaluates = (abs) => {
 importedOutputs.forEach(evaluates);
 for (const id of libraryOf.keys()) dynamic.add(id);
 
-// Rewrite each module's imports to the IDs' paths and write what changed.
-const wanted = new Set();
+// Each module's imports, by the IDs' paths, and what's late of them.
+const NAMED = /\bimport\s*\{([^}]*)\}\s*from\s*"([^"]+)"/g;
+const infoOf = new Map(outputs.map(([out, info]) => [path.resolve(out), info]));
+const links = new Map(
+  [...ids.values()].map((id) => [id, { late: new Set(), outward: new Set() }]),
+);
 const imports = new Map();
+const texts = new Map();
+/**
+ * A chunk whose imports of others, which come first (esbuild's, not the
+ * source's: no line of theirs is in the map), are in the order of what `pathOf`
+ * says, without those that only have something evaluated; and how many lines
+ * that took out.
+ */
+function tidied(text, pathOf) {
+  const statement = /import\s*(?:\{[^}]*\}\s*from\s*)?"(\.[^"]*)";\n/y;
+  const kept = [];
+  let end = 0;
+  let lines = 0;
+  for (let m; (m = statement.exec(text)) !== null; end = statement.lastIndex)
+    if (m[0].startsWith('import "')) lines++;
+    else kept.push([pathOf(m[1]), m[0]]);
+  kept.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return [kept.map(([, s]) => s).join("") + text.slice(end), lines];
+}
 for (const [abs, id] of ids) {
-  const imported = [];
-  imports.set(id, imported);
-  let text = files.get(abs);
+  const own = libraryOf.get(id);
+  const needed = new Set();
+  imports.set(id, needed);
+  const needs = (target) => {
+    needed.add(target);
+    const owner = libraryOf.get(target);
+    if (owner === undefined || owner === own) return false;
+    if (owner.dll === null)
+      throw new Error(`${id}: imports ${target}, driver ${owner.name}'s`);
+    links.get(id).late.add(target);
+    return true;
+  };
+  const targetOf = (spec) => {
+    const target = ids.get(path.resolve(path.dirname(abs), spec));
+    if (target === undefined)
+      throw new Error(`${id}: imports ${spec}, which isn't a module`);
+    return target;
+  };
+  const byPath = (target) => {
+    const rel = path.relative(path.dirname(id), target);
+    return `"${rel.startsWith(".") ? "" : "./"}${rel}.js"`;
+  };
+  let [text, dropped] = tidied(files.get(abs), targetOf);
+  for (const [, names, spec] of text.matchAll(NAMED)) {
+    if (!spec.startsWith(".")) continue;
+    const target = targetOf(spec);
+    if (needs(target))
+      for (const n of names.split(",").map((n) => n.trim()))
+        if (n) links.get(target).outward.add(n.split(/\s+as\s+/)[0]);
+  }
   text = text.replace(
-    /(\bfrom\s*|\bimport\s*|\bimport\s*\(\s*)"([^"]+)"/g,
-    (whole, kw, spec) => {
-      if (!spec.startsWith(".")) return whole;
-      const target = ids.get(path.resolve(path.dirname(abs), spec));
-      if (target === undefined)
-        throw new Error(`${id}: imports ${spec}, which isn't a module`);
-      const owner = libraryOf.get(target);
-      if (owner !== undefined && owner !== libraryOf.get(id))
-        throw new Error(`${id}: imports ${target}, library ${owner.name}'s`);
-      if (kw.startsWith("from")) imported.push(target);
-      let rel = path.relative(path.dirname(id), target);
-      if (!rel.startsWith(".")) rel = "./" + rel;
-      return `${kw}"${rel}.js"`;
+    /(\bfrom\s*|\bimport\s*\(\s*)"(\.[^"]+)"/g,
+    (_, kw, spec) => {
+      const target = targetOf(spec);
+      needs(target);
+      return kw + byPath(target);
     },
   );
   // The entry point of a CommonJS module, which jsosc has no syntax for.
@@ -285,11 +259,47 @@ for (const [abs, id] of ids) {
     /^export default (require_\w+\(\));$/m,
     (_, call) => `var cjs = ${call}; export { cjs as default };`,
   );
+  const { inputs: held, entryPoint } = infoOf.get(abs);
+  const sources = Object.keys(held).filter((f) => outputOf.get(f) === id);
+  const before = sources.length
+    ? sources.flatMap((f) => evaluatedBy(f))
+    : entryPoint !== undefined
+      ? [outputOf.get(entryPoint) ?? evaluatedBy(entryPoint)].flat()
+      : [];
+  const evaluated = [...new Set(before)].filter((d) => d !== id);
+  evaluated.forEach(needs);
+  // (On the first line, as ever.)
+  texts.set(id, [
+    abs,
+    evaluated.map((d) => `import ${byPath(d)}; `).join("") + text,
+    dropped,
+  ]);
+}
+
+const wanted = new Set();
+for (const [id, [abs, text, dropped]] of texts) {
+  const { late, outward } = links.get(id);
   const file = path.join(outDir, id + ".js");
   wanted.add(path.resolve(file));
-  writeIfChanged(file, text);
-  writeIfChanged(file + ".map", sourceMap(abs + ".map"));
+  const line = linksLine({ late: [...late], outward: [...outward] });
+  writeIfChanged(
+    file,
+    line && !text.endsWith("\n") ? `${text}\n${line}` : text + line,
+  );
+  writeIfChanged(file + ".map", sourceMap(abs + ".map", dropped));
 }
+
+const isLate = new Set([...links.values()].flatMap((l) => [...l.late]));
+writeIfChanged(
+  path.join(outDir, "../late.c"),
+  `// By tools/modules.mjs: what the kernel has of its libraries' modules (compiler/src/late.ts).\n${programSide(
+    [...isLate].map((id) => ({
+      id,
+      file: `${SYSTEM32}/${libraryOf.get(id).name}.dll`,
+      outward: [...links.get(id).outward],
+    })),
+  )}`,
+);
 
 function writeIfChanged(file, text) {
   if (!fs.existsSync(file) || fs.readFileSync(file, "utf8") !== text) {
@@ -298,8 +308,8 @@ function writeIfChanged(file, text) {
   }
 }
 
-/** esbuild's map for an output (at /split/PATH), its sources relative to the kernel's directory. */
-function sourceMap(out) {
+/** esbuild's map for an output (at /split/PATH), its sources relative to the kernel's directory, without its first `dropped` lines. */
+function sourceMap(out, dropped) {
   const text = files.get(out);
   if (text === undefined)
     return JSON.stringify({ version: 3, sources: [], mappings: "" });
@@ -308,6 +318,9 @@ function sourceMap(out) {
     path.relative(".", path.resolve(path.dirname(out), s)),
   );
   map.sourceRoot = path.resolve(".");
+  if (!/^;*$/.test(map.mappings.slice(0, dropped)))
+    throw new Error(`${out}: a line that was taken out is in it`);
+  map.mappings = map.mappings.slice(dropped);
   return JSON.stringify(map);
 }
 
@@ -360,16 +373,30 @@ const all = [...ids.values()].sort();
 const inLibrary = (l) => all.filter((id) => libraryOf.get(id) === l);
 let mk = `MODULES := ${inLibrary(undefined).join(" ")}\n`;
 mk += `DYNAMIC_MODULES := ${[...dynamic].sort().join(" ")}\n`;
-mk += `LIBRARIES := ${LIBRARIES.map((l) => l.name).join(" ")}\n`;
+mk += `LIBRARIES := ${LIBRARIES.map((l) => l.file).join(" ")}\n`;
+const exporting = new Set();
 for (const l of LIBRARIES) {
   const own = inLibrary(l);
-  const others = new Set(own.flatMap((id) => imports.get(id)));
-  mk += `LIBRARY_${l.name} := ${own.join(" ")}\n`;
-  mk += `LIBRARY_IMPORTS_${l.name} := ${[...others]
-    .filter((id) => !libraryOf.has(id))
-    .sort()
-    .join(" ")}\n`;
+  const others = new Set(own.flatMap((id) => [...imports.get(id)]));
+  const theirs = [...others].filter((id) => !libraryOf.has(id)).sort();
+  theirs.forEach((id) => exporting.add(id));
+  mk += `LIBRARY_${l.file} := ${own.join(" ")}\n`;
+  mk += `LIBRARY_IMPORTS_${l.file} := ${theirs.join(" ")}\n`;
+  writeIfChanged(
+    path.join(outDir, `../libraries/${l.file}.list`),
+    own.map((id) => `${id}\n`).join(""),
+  );
 }
+const exportsOf = new Map(
+  [...ids].map(([abs, id]) => [id, infoOf.get(abs).exports]),
+);
+writeIfChanged(
+  path.join(outDir, "../exports.list"),
+  [...exporting]
+    .sort()
+    .map((id) => `${[id, ...exportsOf.get(id)].join(" ")}\n`)
+    .join(""),
+);
 const mkFile = outDir.replace(/\/$/, "") + ".mk";
 
 // A module that import() can evaluate now, or no longer, is compiled again.

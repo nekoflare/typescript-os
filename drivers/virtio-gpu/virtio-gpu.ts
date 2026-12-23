@@ -67,8 +67,8 @@ import {
   bootFramebuffer,
   displayModesChanged,
   registerDisplayAdapter,
-} from "@/display";
-import type { DisplayAdapter, Framebuffer, Mode } from "@/display";
+} from "@/display-adapter";
+import type { DisplayAdapter, Framebuffer, Mode } from "@/display-adapter";
 import { queueMicrotask } from "@/globals";
 import { removeDevice } from "@/hw/device";
 import type { Device, Driver, DriverInstance } from "@/hw/device";

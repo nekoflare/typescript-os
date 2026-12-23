@@ -5,12 +5,20 @@
 //     OUT.S: `jsos_abi`, a string that's another whenever the code compiled
 //     for the one may not fit the other: a hash of FILEs (the compiler, the
 //     runtime's headers, the flags, the interfaces of the kernel's modules
-//     that libraries call). In the kernel a symbol, and in each library,
-//     assembled with -DJSOS_LIBRARY, its section .jsos_abi.
-//   node tools/libraries.mjs exports OUT.S LIBRARY...
-//     The kernel's symbols the libraries use: records of a name, an address
-//     (or an offset from the thread pointer) and which of those it is, sorted
-//     by name, in the section jsos_exports.
+//     that libraries call, what it has of DLLs' modules). In the kernel a
+//     symbol, and in each library, assembled with -DJSOS_LIBRARY, its
+//     section .jsos_abi.
+//   node tools/libraries.mjs exports OUT.S EXPORTS.LIST MODULES LATE.C LIBRARY...
+//     The kernel's symbols that libraries may use: records of a name, an
+//     address (or an offset from the thread pointer) and which of those it
+//     is, sorted by name, in the section jsos_exports. That's what the
+//     libraries use, and besides, so that an edit of one seldom has the
+//     kernel linked again: all the runtime has for compiled code, all
+//     intrinsics, what the kernel's modules that a library imports export
+//     (EXPORTS.LIST, by modules.mjs, and the interfaces, MODULES/ID.jsi), and
+//     what LATE.C has (compiler/src/late.ts).
+//   node tools/libraries.mjs seal FILE
+//     Puts a sum at the end of a DLL (loader/seal.ts reads it).
 //   node tools/libraries.mjs inf OUT_DIR ABI.S JS_DIR ARCH
 //     OUT_DIR/NAME.inf for each NAME.sys there: what the library is and what
 //     devices its drivers are for (kernel/src/loader/inf.ts reads it). It's
@@ -22,6 +30,8 @@
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
+import { mangle } from "../../compiler/src/cbuild.ts";
+import { BUILTIN_GLOBALS, INTRINSICS } from "../../compiler/src/codegen.ts";
 import { areUsb, listedDrivers, servedBy } from "./drivers.mjs";
 
 function writeIfChanged(file, text) {
@@ -92,9 +102,62 @@ function symbols(file) {
   return out;
 }
 
-function exportsOf(out, ...libraries) {
-  /** Name -> whether it's thread-local. */
+/** What the runtime's headers declare for compiled code, and what else a C compiler makes calls of: weak, as a kernel may not have it all. */
+function runtimeSymbols() {
+  const dir = "runtime/src/";
+  const compiled = fs.readFileSync(dir + "compiled.h", "utf8");
+  const headers = [...compiled.matchAll(/^#include "(\w+\.h)"/gm)].map(
+    ([, f]) => fs.readFileSync(dir + f, "utf8"),
+  );
+  const functions = [compiled, ...headers].flatMap((text) =>
+    [
+      ...text.matchAll(
+        /^(?!static|typedef|#|\s)[\w \t]*[ *](js(?:os)?_\w+)\([^;{]*\)[^;{]*;/gm,
+      ),
+    ].map(([, name]) => name),
+  );
+  const variables = [compiled, ...headers].flatMap((text) =>
+    [...text.matchAll(/^extern JSOS_AGENT \w+ \*?([\w\s,]+);/gm)].flatMap(
+      ([, names]) => names.split(",").map((n) => n.trim()),
+    ),
+  );
+  return {
+    functions: [
+      ...functions,
+      ...[...INTRINSICS.keys()].map((name) => `jsos_intrinsic_${name}`),
+      ...["ceil", "floor", "trunc", "roundeven", "sqrt"],
+      ...["memcpy", "memmove", "memset", "memcmp"],
+    ],
+    variables: [
+      ...variables,
+      ...[...BUILTIN_GLOBALS].map((name) => `jsos_global_${name}`),
+    ],
+  };
+}
+
+function exportsOf(out, list, modules, late, ...libraries) {
+  /** Name -> whether it's thread-local, and whether the kernel may not have it. */
   const wanted = new Map();
+  const has = (name, tls = false, weak = false) =>
+    wanted.set(name, { tls, weak });
+  const runtime = runtimeSymbols();
+  for (const name of runtime.functions) has(name, false, true);
+  for (const name of runtime.variables) has(name, true);
+  for (const line of fs
+    .readFileSync(list, "utf8")
+    .split("\n")
+    .filter(Boolean)) {
+    const [id, ...names] = line.split(" ");
+    has(mangle("jsinit", id));
+    for (const name of names) has(mangle("jsx", id, name), true);
+    const functions = fs.readFileSync(path.join(modules, `${id}.jsi`), "utf8");
+    for (const f of functions.split("\n").filter(Boolean))
+      has(mangle("jsf", id, f.split("\t")[1]));
+  }
+  const ours = fs.readFileSync(late, "utf8");
+  for (const [, name] of ours.matchAll(/^struct jsos_late (\w+)/gm)) has(name);
+  for (const [, name] of ours.matchAll(/^_Thread_local jsval (\w+)/gm))
+    has(name, true);
   for (const file of libraries) {
     for (const s of symbols(file)) {
       // String literals are weak: the loader finds the kernel's by contents.
@@ -103,13 +166,15 @@ function exportsOf(out, ...libraries) {
           throw new Error(`${file}: ${s.name} is weak: is it the kernel's?`);
         continue;
       }
-      if (s.name) wanted.set(s.name, s.type === STT_TLS);
+      // (What's there already stays as it is: the file only changes for what's new.)
+      if (s.name && !wanted.has(s.name)) has(s.name, s.type === STT_TLS);
     }
   }
   let text = "";
   let strings = "";
   [...wanted.keys()].sort().forEach((name, i) => {
-    const tls = wanted.get(name);
+    const { tls, weak } = wanted.get(name);
+    if (weak) text += `    .weak ${name}\n`;
     text += `    .quad .Ln${i}, ${name}${tls ? "@tpoff" : ""}\n    .long ${tls ? 1 : 0}, 0\n`;
     strings += `.Ln${i}: .asciz "${name}"\n`;
   });
@@ -123,6 +188,19 @@ ${strings}
     .section .note.GNU-stack, "", %progbits
 `,
   );
+}
+
+// ----------------------------------------------------------------- seal
+
+function seal(file) {
+  const b = fs.readFileSync(file);
+  const padded = Buffer.concat([b, Buffer.alloc(-b.length & 3)]);
+  const words = new Int32Array(new Uint8Array(padded).buffer);
+  let sum = 0x811c9dc5 | 0;
+  for (const w of words) sum = Math.imul(sum ^ w, 0x01000193);
+  const end = Buffer.from("JSOSSUM1????");
+  end.writeInt32LE(sum, 8);
+  fs.writeFileSync(file, Buffer.concat([padded, end]));
 }
 
 // ------------------------------------------------------------------ inf
@@ -273,4 +351,4 @@ async function inf(dir, abiFile, js, arch) {
 }
 
 const [command, ...args] = process.argv.slice(2);
-await { abi, exports: exportsOf, inf }[command](...args);
+await { abi, exports: exportsOf, seal, inf }[command](...args);

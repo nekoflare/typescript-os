@@ -44,7 +44,14 @@ import {
   TELL,
   TRY,
 } from "./protocol";
-import type { Answer, Attach, BlockAnswer, DiskInfo, Notice } from "./protocol";
+import type {
+  Answer,
+  Attach,
+  BlockAnswer,
+  DiskInfo,
+  Notice,
+  Started,
+} from "./protocol";
 import { perform } from "./server";
 import type { Client, FileServer } from "./server";
 import { IMAGE_FILES, PICTURES } from "@/pictures";
@@ -52,12 +59,17 @@ import { layoutFiles } from "@/layout-files";
 import { AtPortal } from "./vfs";
 import { Wait } from "./vnode";
 import type { Mount } from "./vnode";
-import { connect } from "./smb/net";
-import { useNetwork } from "./smb/smbfs";
+import { registerLater } from "./driver";
 import type { Streamed } from "./streamed";
 
-// Shares of other computers reach them through agent 0's network.
-useNetwork(connect);
+// Shares of other computers. On x86-64 this is in a DLL (netsmb.dll) on the root, which
+// isn't there yet, so it's imported when the first is mounted; and they're reached through
+// agent 0's network.
+registerLater("smbfs", async () => {
+  const { connect } = await import("./smb/net");
+  const { useNetwork } = await import("./smb/smbfs");
+  useNetwork(connect);
+});
 
 const MIB = 1 << 20;
 /** What's kept elsewhere is written there so long after it changed (ms): soon on the web, where a page is closed without a word. */
@@ -156,8 +168,9 @@ async function boot(root: string | null): Promise<void> {
   };
   const found = root === null ? null : await startDisk(root);
   const device = found === null ? null : diskDevice(found.name);
-  if (root !== null && device === null)
-    print(`filesystem: the root, ${root}, isn't there: files are in memory`);
+  let why: string | null = null;
+  if (root === null) why = "there's no root= that says what the root is on";
+  else if (device === null) why = `the root, ${root}, isn't there`;
   if (found !== null && device !== null) {
     const source = `/dev/${found.name}`;
     try {
@@ -167,11 +180,11 @@ async function boot(root: string | null): Promise<void> {
       });
       print(`filesystem: the root is ${source} (${found.type})`);
     } catch (e) {
-      print(
-        `filesystem: ${source} can't be the root: ${e instanceof Error ? e.message : String(e)}: files are in memory`,
-      );
+      why = `${source} can't be the root: ${e instanceof Error ? e.message : String(e)}`;
     }
   }
+  if (root !== null && why !== null)
+    print(`filesystem: ${why}: files are in memory`);
   server ??= await startFiles({ ...common, root: null });
   warn();
   server.devfs!.onWritten = rewritten;
@@ -186,11 +199,13 @@ async function boot(root: string | null): Promise<void> {
   waiting = null;
   for (const m of early) hear(...m);
   // Where the block is, for who maps files.
-  postMessage(
-    block === null || block === undefined
-      ? null
-      : { lo: block.lo, hi: block.hi, bytes: block.bytes.length },
-  );
+  postMessage({
+    memory:
+      block === null || block === undefined
+        ? null
+        : { lo: block.lo, hi: block.hi, bytes: block.bytes.length },
+    why,
+  } satisfies Started);
 }
 const warned = new Set<object>();
 /** What's mounted and wasn't unmounted as it should be, the last time, is told of. */

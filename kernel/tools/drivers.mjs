@@ -8,7 +8,8 @@
 //       "e1000": {},                    ../drivers/e1000/, whose main.ts is the
 //                                       entry of its agent
 //       "x": { "arch": ["x86_64"] }     one there's only for some architectures
-//     }
+//     },
+//     "system32": ...                   DLLs (system32.mjs)
 //   }
 //
 // The kernel's own list of those that are in it (src/drivers/builtin.ts, and
@@ -18,6 +19,11 @@ import esbuild from "esbuild";
 import fs from "fs";
 import path from "path";
 import { bundleOptions, kernelDir } from "./bundle.mjs";
+import { listedDlls } from "./system32.mjs";
+
+/** Whether `arch` has files that the kernel loads. */
+const filesFor = (arch) =>
+  JSON.parse(fs.readFileSync("libraries.json", "utf8")).files.includes(arch);
 
 /** `arch`'s: each one's name, its entry's path without .js from what tsc made of the repository, and whether it's a file. */
 export function listedDrivers(arch) {
@@ -109,5 +115,38 @@ export async function builtInModules(js, arch) {
       `import { Worker } from "../globals.js";\nexport const builtIn = [\n${own.join("")}];\n`,
     ],
     [path.join(dir, "builtin-usb.js"), usb.join("") || "export {};\n"],
+    ...laterModules(js, arch),
   ]);
+}
+
+/**
+ * Where there are files, what src/later.ts and src/loader/system32.ts are:
+ * the kernel's second stage is evaluated once the libraries it needs are
+ * there, which are these. And what each directory's later.ts is
+ * (src/webp/later.ts): its index.ts is import()ed when it's needed, which
+ * loads its DLL; what's wrong with that is what `later` rejects with.
+ */
+function laterModules(js, arch) {
+  if (!filesFor(arch)) return [];
+  const dlls = listedDlls(arch).map(({ name, used }) => ({
+    file: `${name}.dll`,
+    used,
+  }));
+  const parts = fs
+    .globSync("*/**/later.js", { cwd: kernelDir(js) })
+    .map((f) => [
+      path.join(kernelDir(js), f),
+      `export const now = null;\nexport const later = () => import("./index.js").catch((e) => { throw e?.cause ?? e; });\n`,
+    ]);
+  return [
+    ...parts,
+    [
+      path.join(kernelDir(js), "later.js"),
+      `export const system = null;\nexport const later = () => import("./system.js");\n`,
+    ],
+    [
+      path.join(kernelDir(js), "loader/system32.js"),
+      `export const libraries = ${JSON.stringify(dlls)};\n`,
+    ],
+  ];
 }

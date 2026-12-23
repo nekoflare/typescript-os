@@ -8,7 +8,7 @@
 // no X.509 yet).
 import { parse } from "parse5";
 import type { DefaultTreeAdapterTypes } from "parse5";
-import { decodeImage } from "@/image";
+import { readImage } from "@/image";
 import type { Surface } from "@/fb";
 import { formatUrl, parseUrl, resolveUrl } from "@/net/http";
 import type { Header, HttpResponse } from "@/net/http";
@@ -537,7 +537,7 @@ export async function loadPicture(
   who: Asker,
 ): Promise<Surface> {
   const t0 = now();
-  if (/^data:/i.test(url)) return decodeImage(dataBytes(url));
+  if (/^data:/i.test(url)) return readImage(dataBytes(url));
   const opts = {
     headers: HEADERS,
     insecure: true,
@@ -551,7 +551,7 @@ export async function loadPicture(
   }
   const bytes = await readAll(res.body, MAX_PICTURE, dl);
   const t1 = now();
-  const s = decodeImage(bytes);
+  const s = await readImage(bytes);
   note(
     `picture ${url}: ${bytes.length} bytes, ${s.width}x${s.height}; got in ${round(t1 - t0)} ms, decoded in ${round(now() - t1)} ms`,
   );

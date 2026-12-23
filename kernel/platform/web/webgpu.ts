@@ -10,13 +10,8 @@ import type * as gfx from "../../src/gfx/gpu";
 import { parseRenderer, sameVendor } from "../../src/gfx/gpu-name";
 import type { GpuName } from "../../src/gfx/gpu-name";
 import { FORMAT, HalDevice } from "../../src/gfx/hal";
-import { nudge } from "./intrinsics";
+import { given, nudge } from "./intrinsics";
 import { createRenderer } from "./virgl/renderer";
-
-const given = <T>(p: PromiseLike<T>): Promise<T> =>
-  new Promise((resolve, reject) => {
-    p.then(resolve, reject).then(nudge);
-  });
 
 const POWER = ["high-performance", "low-power"] as const;
 type Power = (typeof POWER)[number];

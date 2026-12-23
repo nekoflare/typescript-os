@@ -3,15 +3,31 @@ import { print } from "jsos:intrinsics";
 import { serveDisks } from "@/block/serve";
 import { deserialize } from "@/clone";
 import { Worker, onPeer, postPeer } from "@/globals";
-import { NetService } from "@/posix/netservice";
-import type { ToNet } from "@/posix/protocol";
+import { ENETUNREACH } from "@/posix/errno";
+import type { FromNet, ToNet } from "@/posix/protocol";
 import { connect } from "./client";
 import { BOOT, NET, NET_NEWS } from "./protocol";
+import type { FileMemory, Started } from "./protocol";
 
-export type FileMemory = { lo: number; hi: number; bytes: number };
+export type { FileMemory };
+
+/** What filesystems on the network reach it by (posix/netservice.ts). */
+type Net = { receive(m: ToNet): void };
+let makeNet: ((post: (m: FromNet) => void) => Net) | null = null;
+/**
+ * The network is there from now on, for filesystems on it: `make` gives what
+ * they ask, and it answers with `post`. (The filesystem comes first: the
+ * network stack may be read from it.)
+ */
+export function serveNetwork(make: (post: (m: FromNet) => void) => Net): void {
+  makeNet = make;
+}
 
 let memory: Promise<FileMemory | null> | null = null;
 let userland = false;
+/** Why the root can't be used, or null; once that's known. */
+let settle!: (why: string | null) => void;
+const settled = new Promise<string | null>((resolve) => (settle = resolve));
 
 /**
  * Starts it, the root being on what `root` says (null: in memory): the block of memory
@@ -27,21 +43,28 @@ export function startFilesystem(
   });
   connect(w.agent);
   memory = new Promise((resolve) => {
-    w.onmessage = (e: MessageEvent<FileMemory | null>) => {
-      userland = e.data !== null;
-      resolve(e.data);
+    w.onmessage = (e: MessageEvent<Started>) => {
+      const { memory: block, why } = e.data;
+      userland = block !== null;
+      settle(why);
+      resolve(block);
     };
   });
   w.onerror = (e) => {
     print(`filesystem: ${e.message}`);
+    settle(`the filesystem failed: ${e.message}`);
     e.preventDefault();
   };
   // Filesystems on the network reach it through ours.
-  let net: NetService | null = null;
+  let net: Net | null = null;
+  const post = (m: FromNet): void => void postPeer(w.agent, NET_NEWS, m);
   onPeer((from, kind, data) => {
     if (from !== w.agent || kind !== NET) return;
-    net ??= new NetService((m) => void postPeer(w.agent, NET_NEWS, m));
-    net.receive(deserialize(data) as ToNet);
+    const m = deserialize(data) as ToNet;
+    net ??= makeNet?.(post) ?? null;
+    if (net !== null) net.receive(m);
+    else if (m.type === "tcp-connect")
+      post({ type: "tcp-gone", id: m.id, errno: ENETUNREACH });
   });
   // (It knows of the disks there are before it looks for its root.)
   serveDisks();
@@ -50,3 +73,5 @@ export function startFilesystem(
 }
 /** Whether there are programs to run: the root has a userland. */
 export const hasUserland = (): boolean => userland;
+/** Once the filesystem has started, or failed to: why there's no root on a disk (null: there is). */
+export const rootSettled = (): Promise<string | null> => settled;

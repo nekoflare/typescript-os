@@ -107,6 +107,7 @@ import { mountDrive, unmountDrive, useDrives } from "@/drives";
 import type { Device } from "@/fs/protocol";
 import { runArg } from "./apps/bash";
 import { askQuestion, showError } from "./apps/message";
+import { showProblems } from "./problems";
 import { binFiles, binnable, emptyBin, recycle, useBinFull } from "./recycle";
 import { fileClipboard } from "./file-clipboard";
 import { basename, dirname, join } from "@/fs/client";
@@ -1440,6 +1441,11 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
   const [tray, setTray] = useState<string | null>(null);
   // Windows 98's startup sound, once the desktop is up.
   useEffect(() => systemSound("startup"), []);
+  // Parts of the system that couldn't be loaded, each once.
+  useEffect(
+    () => showProblems((p) => showError(wm, "System32", p.join("\n"))),
+    [],
+  );
   // The selected icons; the one with the focus (the last pressed: its label's dotted rectangle), and where a Shift+click's range starts.
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [focusIcon, setFocusIcon] = useState<string | null>(null);

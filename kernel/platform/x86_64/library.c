@@ -95,6 +95,7 @@ jsval jsos_intrinsic_libraryImport(jsval vname) {
     while (name[i] && name[i] == e->name[i]) i++;
     int d = (int)(uint8_t)name[i] - (int)(uint8_t)e->name[i];
     if (d == 0) {
+      if (e->kind == 0 && e->value == 0) return JS_NULL;  // (a weak one that this kernel hasn't)
       jsval o = jsos_object_new();
       jsos_define(o, JSOS_STR(s_value), signed_number(e->value), JSOS_ATTR_DEFAULT);
       jsos_define(o, JSOS_STR(s_tls), js_bool(e->kind == 1), JSOS_ATTR_DEFAULT);
@@ -143,7 +144,7 @@ jsval jsos_intrinsic_libraryMap(jsval vaddress, jsval vphys, jsval vbytes, jsval
 // jsos_library's fields after its name. False if it can't be.
 jsval jsos_intrinsic_libraryRegister(jsval vname, jsval vwhere) {
   if (jsos_agent_id() != 0 || !js_is_string(vname) || !jsos_is_typed_array(vwhere) ||
-      jsos_slots(vwhere)[TA_KIND] != JSOS_TA_FLOAT64 || jsos_ta_length(vwhere) != 8)
+      jsos_slots(vwhere)[TA_KIND] != JSOS_TA_FLOAT64 || jsos_ta_length(vwhere) != 9)
     jsos_trap("libraryRegister: bad arguments");
   const double *w = jsos_ta_data(vwhere);
   size_t n = jsos_string_to_utf8(vname, 0);
@@ -163,6 +164,7 @@ jsval jsos_intrinsic_libraryRegister(jsval vname, jsval vwhere) {
       .tls_data_size = (size_t)w[5],
       .tls_size = (size_t)w[6],
       .tls_offset = (intptr_t)w[7],
+      .tls_caches = (size_t)w[8],
   };
   if (jsos_library_register(lib)) return js_bool(1);
   free(lib);

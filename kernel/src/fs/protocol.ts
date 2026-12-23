@@ -142,6 +142,11 @@ export const NOTICE = 21;
 export const ATTACH = 22;
 export const DETACH = 23;
 
+/** The block of memory files and programs are in. */
+export type FileMemory = { lo: number; hi: number; bytes: number };
+/** What the agent says once it has started: that block (null: there's none, nor programs), and why the root is in memory (null: it's on a disk). */
+export type Started = { memory: FileMemory | null; why: string | null };
+
 export type Attach = { agent: number; who: Credentials | null };
 
 /** An answer: what it gave, what it failed with, or that the path went on at the client; to a TRY, also the number of a READY to come. */

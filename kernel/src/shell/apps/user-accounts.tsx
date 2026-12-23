@@ -16,9 +16,8 @@ import {
 } from "@/shell/aero/controls-pages";
 import { HOT } from "@/shell/aero/glass";
 import { UserTile } from "@/shell/aero/user-tile";
-import { USERS } from "@/shell/art";
+import { USERS, pictureOf } from "@/shell/art";
 import type { Art } from "@/shell/art";
-import { pictureOf } from "@/shell/logon";
 import { AppIcon, ScrollView } from "@/shell/ui";
 import { useWM } from "@/shell/wm";
 import type { DialogKind } from "./users";

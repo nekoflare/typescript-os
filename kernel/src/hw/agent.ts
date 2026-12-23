@@ -28,7 +28,6 @@ import {
   print,
 } from "jsos:intrinsics";
 import type { Worker } from "@/globals";
-import { screen } from "@/fb";
 import {
   Device,
   deviceAt,
@@ -238,7 +237,7 @@ function describe(dev: Device): DeviceInfo {
     pci: dev.pci !== null ? pciInfo(dev.pci) : null,
     interrupts: interruptsRunning(),
     screen:
-      screen() !== null
+      fbScreenWidth() > 0
         ? {
             address: fbAddress(),
             width: fbScreenWidth(),

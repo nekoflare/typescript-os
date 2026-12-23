@@ -1,0 +1,21 @@
+log evaluated
+/libraries/a.dll isn't loaded
+/libraries/a.dll isn't loaded
+register: true true, again false
+b.dll/twice evaluated
+a.dll/own evaluated
+a.dll/values evaluated
+user: 3 xx! 2,4 set later
+0 1 1
+40 50 true add 2
+500 2,3,4 4
+TypeError: Assignment to constant variable.
+undefined, ReferenceError: Cannot access 'l' before initialization, f; v l f
+used
+hook: /libraries/c.dll, c.dll/lazy
+c.dll/lazy evaluated
+lazy 42 lazy
+lazy 42
+hook: /libraries/d.dll, d.dll/none
+Cannot find module '/libraries/d.dll' (/libraries/d.dll: there's no such file)
+done

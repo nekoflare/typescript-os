@@ -29,6 +29,7 @@ import { FN_PARAMS, FunctionBuilder, ModuleBuilder, P_ARGC, P_ARGV, P_CALLEE, P_
 import type { Loc, Locator } from "./debug.ts";
 import type { MethodCandidate } from "./inline.ts";
 import { type Interface, ofProgram, ofSource } from "./interface.ts";
+import { type Links, lateRecord, linksOf } from "./late.ts";
 import { type Sym, Symbols, patternIds } from "./scope.ts";
 import { HOLE, UNDEFINED, bits } from "./value.ts";
 
@@ -61,6 +62,7 @@ export const INTRINSICS: ReadonlyMap<string, number> = new Map([
   ["fbEdid", 0],
   ["fbPalette", 1],
   ["fbScreenWidth", 0],
+  ["fbMessage", 2],
   ["fbScreenHeight", 0],
   ["fbScale", 1],
   ["fbCursor", 2],
@@ -906,6 +908,8 @@ export class Compiler {
   exports = new Map<string, string[]>();
   /** Modules this one imports, in the order it imports them. */
   deps: string[] = [];
+  /** The variables of outward bindings (`links`) that are `undefined` before the module runs. */
+  outwardVars: string[] = [];
   /** Imported bindings' globals declared so far. */
   importedGlobals = new Set<string>();
   /** Where the program's modules are (`ID.js` each), for their interfaces. */
@@ -913,6 +917,8 @@ export class Compiler {
   /** This module's interface, and those of the modules it imports. */
   interface: Interface = new Map();
   depInterfaces = new Map<string, Interface>();
+  /** What's in other libraries of the modules it imports, and what others import of it from outside its own (late.ts). */
+  links: Links = { late: [], outward: [] };
   /** Debug information (`-g`): where the input's offsets came from. */
   debug: Locator | null = null;
   /** The functions a profile found hot (`--hot`). */
@@ -991,6 +997,7 @@ export class Compiler {
     this.dynamic = dynamic;
     this.entry = entry;
     this.moduleRoot = root;
+    this.links = linksOf(this.source);
     return this;
   }
 
@@ -1178,6 +1185,11 @@ export class Compiler {
   //   where their bindings are, for its namespace object. An import it
   //   exports again is one of them too (the bundler's entry points are made
   //   of those); modules can't import that from it by name.
+  //
+  // Modules in a library that's linked in later, and their importers outside
+  // it, are late.ts's: an exporter's variables are defined elsewhere then,
+  // and an importer has it evaluated through its record, and calls its
+  // functions by their values.
 
   /** The exported names of each local binding: `export { a, b as c }` and `export` declarations. */
   collectExports(program: Node): void {
@@ -1213,6 +1225,8 @@ export class Compiler {
     const id = this.moduleId!;
     const inst = mangle("jsinst", id);
     let f = `static void ${inst}(void) {\n`;
+    // (Where the program has them, they start as HOLE, a `let`'s or `const`'s value.)
+    for (const global of this.outwardVars) f += `  ${global} = JS_UNDEFINED;\n`;
     for (const [global, desc] of startup) f += `  ${global} = jsos_closure_new(&${desc}, JS_UNDEFINED);\n`;
     if (this.dynamic) {
       // An exported intrinsic is there from the start, not from its first use.
@@ -1227,8 +1241,8 @@ export class Compiler {
     const done = mangle("jsinitdone", id);
     const init = mangle("jsinit", id);
     const body = mangle("jsbody", id);
-    const deps = this.deps.filter((dep) => dep !== id).map((dep) => mangle("jsinit", dep));
-    for (const dep of deps) this.module.prototype(`void ${dep}(void);`);
+    const deps = this.deps.filter((dep) => dep !== id).map((dep) => (this.links.late.includes(dep) ? this.lateInit(dep) : mangle("jsinit", dep)));
+    for (const dep of deps) this.module.prototype(`${dep.startsWith("jslateinit") ? "static " : ""}void ${dep}(void);`);
     if (this.dynamic) {
       this.module.addGlobal(`static _Thread_local struct jsos_evaluation ${done} JSOSC_TLS;`);
       f = `void ${init}(void) {\n`;
@@ -1278,13 +1292,31 @@ export class Compiler {
     ];
   }
 
-  /** The jsinit of the module `import(specifier)` names, declared, or null: no module of this program (there's no file). */
+  /** The call that `import(specifier)` of a module of this program is, or null: it names none (there's no file). */
   dynamicImport(specifier: string): string | null {
     const dep = this.moduleId === null ? null : resolveModule(this.moduleId, specifier);
     if (dep === null || !fs.existsSync(path.join(this.moduleRoot, `${dep}.js`))) return null;
+    if (this.links.late.includes(dep)) return `jsos_import_late(&${this.lateRecord(dep)}, `;
     const init = mangle("jsinit", dep);
     this.module.prototype(`void ${init}(void);`);
-    return init;
+    return `jsos_import_module(${init}, `;
+  }
+
+  /** The record of another library's module, declared. */
+  lateRecord(dep: string): string {
+    const record = lateRecord(dep);
+    if (!this.importedGlobals.has(record)) {
+      this.importedGlobals.add(record);
+      this.module.prototype(`extern struct jsos_late ${record};`);
+    }
+    return record;
+  }
+
+  /** A function that evaluates another library's module, as its jsinit does the program's. */
+  lateInit(dep: string): string {
+    const f = mangle("jslateinit", dep);
+    this.module.addFunction(`static void ${f}(void) { jsos_library_evaluate(&${this.lateRecord(dep)}); }`);
+    return f;
   }
 
   /** Global storage for a top-level name. */
@@ -1293,6 +1325,12 @@ export class Compiler {
     if (names) {
       const g = mangle("jsx", this.moduleId!, names[0]);
       this.module.prototype(`extern _Thread_local jsval ${g} JSOSC_TLS;`);
+      if (names.some((n) => this.links.outward.includes(n))) {
+        // The program has it, for those outside the library.
+        if (names.length > 1) err(this.program, `export \`${names[0]}\`: more than one name for what other libraries import is unsupported`);
+        if (value !== HOLE) this.outwardVars.push(g);
+        return g;
+      }
       this.module.addGlobal(`_Thread_local jsval ${g} JSOSC_TLS __attribute__((aligned(8))) = ${bits(value)};`);
       for (const extra of names.slice(1)) {
         this.module.addGlobal(`extern _Thread_local jsval ${mangle("jsx", this.moduleId!, extra)} JSOSC_TLS __attribute__((alias("${g}")));`);
@@ -1357,7 +1395,8 @@ export class Compiler {
       // A function the exporter never reassigns: called directly, and there
       // before any module runs. Anything else is `HOLE` until the
       // exporter's declaration has run (an import cycle).
-      const f = this.depInterface(dep).get(imported);
+      // (Of another library's nothing is known here, and it isn't asked.)
+      const f = this.links.late.includes(dep) ? undefined : this.depInterface(dep).get(imported);
       let direct: Direct | null = null;
       let init: Init = "unknown";
       if (f !== undefined) {

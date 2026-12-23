@@ -89,6 +89,12 @@ void jsos_module_evaluate(struct jsos_evaluation *e, void (*const *imports)(void
 // function, or of whatever setImportHook's function makes of it.
 jsval jsos_import_module(void (*init)(void), jsval options);
 jsval jsos_import(jsval specifier, jsval options);
+// The same of a module in a library that's linked in later, by its record
+// (library.h): evaluates it, which attaches the library; and `import()`s it,
+// which may load the library first (the hook's to do).
+struct jsos_late;
+void jsos_library_evaluate(const struct jsos_late *m);
+jsval jsos_import_late(const struct jsos_late *m, jsval options);
 void jsos_iterator_init(void);  // iterator.c
 void jsos_typed_array_init(void);  // typedarray.c, after jsos_iterator_init
 void jsos_promise_init(void);  // promise.c, after the symbols and errors

@@ -96,17 +96,47 @@ const isWayland = (m: FromPosix): m is FromWayland => m.type.startsWith("wl-");
 const isSound = (m: FromPosix): m is ToSound => m.type.startsWith("sound-");
 const isSerial = (m: FromPosix): m is ToSerial => m.type.startsWith("serial-");
 
+/** Why it couldn't be loaded the last time. */
+let told = "";
+
 function start(): void {
   if (worker !== null) return;
-  const w = new Worker(new URL("./agent.ts", import.meta.url));
+  // (The web has all there is from the start.)
+  const w =
+    __JSOS_ARCH__ === "web"
+      ? new Worker(new URL("./agent.ts", import.meta.url))
+      : new Worker(new URL("./start.ts", import.meta.url));
   worker = w;
   waiting = [];
   let net: NetService | null = null;
   let sound: SoundService | null = null;
   let serial: SerialService | null = null;
+  /** It has ended, `why`; or `missing`: it couldn't be loaded. The next to need it starts another. */
+  const failed = (why: string, missing: boolean): void => {
+    print(`posix: ${why}`);
+    w.terminate();
+    detach(w.agent);
+    if (worker === w) worker = null;
+    net?.stop();
+    sound?.stop();
+    serial?.stop();
+    const lost = [...sessions.values()];
+    sessions.clear();
+    for (const s of lost)
+      s.onExit(missing ? why : `the POSIX kernel failed: ${why}`);
+    // (The first time the desktop says it by itself: loader.ts.)
+    wayland?.({
+      type: "wl-reset",
+      missing: missing && lost.length === 0 && why === told ? why : undefined,
+    });
+    if (missing) told = why;
+    // (Whoever waits for its programs' end.)
+    stopped?.();
+  };
   w.onmessage = (e: MessageEvent<FromPosix>) => {
     const m = e.data;
-    if (m.type === "log") print(`posix: ${m.line}`);
+    if (m.type === "missing") failed(m.why, true);
+    else if (m.type === "log") print(`posix: ${m.line}`);
     else if (m.type === "shutdown") onShutdown?.(m.restart);
     else if (m.type === "stopped") stopped?.();
     else if (m.type === "hostname") onHostname?.((hostname = m.name));
@@ -119,19 +149,9 @@ function start(): void {
     else net?.receive(m as ToNet);
   };
   w.onerror = (e) => {
-    print(`posix: ${e.message}`);
     e.preventDefault();
-    // What a program does to it ends that program (process.ts): this is the end of all of it. The next to need it starts another.
-    w.terminate();
-    detach(w.agent);
-    if (worker === w) worker = null;
-    net?.stop();
-    sound?.stop();
-    serial?.stop();
-    const lost = [...sessions.values()];
-    sessions.clear();
-    for (const s of lost) s.onExit(`the POSIX kernel failed: ${e.message}`);
-    wayland?.({ type: "wl-reset" });
+    // What a program does to it ends that program (process.ts): this is the end of all of it.
+    failed(e.message, false);
   };
   void startFilesystem().then((memory) => {
     if (worker !== w || memory === null) return;

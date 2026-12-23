@@ -13,11 +13,11 @@ import type { AdapterDesc, Texture } from "@/gfx";
 import { Text, View } from "@/react-fb";
 import type { KeyEvent } from "@/react-fb";
 import { clearTimeout, setTimeout } from "@/globals";
-import { WebmDemuxer } from "@/media/webm";
-import type { WebmPacket, WebmTrack } from "@/media/webm";
-import { Vp8Decoder, vp8Texture } from "@/media/vp8";
-import type { VpxImage } from "@/media/vp8";
-import { VorbisDecoder, vorbisToStereo } from "@/media/vorbis";
+import { later, now } from "@/media/later";
+import type { Media } from "@/media/later";
+import type { WebmDemuxer, WebmPacket, WebmTrack } from "@/media/webm";
+import type { Vp8Decoder, VpxImage } from "@/media/vp8";
+import type { VorbisDecoder } from "@/media/vorbis";
 import { AudioStream } from "@/aud/stream";
 import type { AudioSession } from "@/aud/mixer";
 import { useAudioSession } from "@/shell/agent-app";
@@ -59,6 +59,9 @@ type Status = {
   loaded: number;
 };
 
+/** The decoders: null until the first time something's played, where they're loaded then. */
+let codecs: Media | null = now;
+
 /**
  * The playback itself, outside React: the packets so far, the decoder, the
  * clock. `onStatus` is told what changed, `present` gets each picture.
@@ -90,7 +93,8 @@ class Player {
   /** Whether it's another than `made` is of (the decoder may use the same object). */
   private changed = false;
   private made: Texture | null = null;
-  private dec = new Vp8Decoder();
+  /** Null until the decoders are there. */
+  private dec: Vp8Decoder | null = null;
   private next = 0;
   /** timeNow() at which the stream's time 0 is (moves on when paused or starved). */
   private origin = 0;
@@ -115,8 +119,11 @@ class Player {
   ) {}
 
   async load(): Promise<void> {
-    const demux = new WebmDemuxer();
     try {
+      codecs ??= await later();
+      if (this.closed) return;
+      this.dec = new codecs.Vp8Decoder();
+      const demux = new codecs.WebmDemuxer();
       if (this.url.startsWith("/")) return await this.read(demux);
       const res = await get(this.url, {
         timeout: 10000,
@@ -217,7 +224,7 @@ class Player {
     }
     try {
       if (t.codecPrivate === null) throw new Error("the track has no headers");
-      this.vorbis = VorbisDecoder.fromXiphLaced(t.codecPrivate);
+      this.vorbis = codecs!.VorbisDecoder.fromXiphLaced(t.codecPrivate);
       const ch = this.vorbis.channels;
       this.soundNote = `Vorbis ${Math.round(this.vorbis.rate / 100) / 10} kHz${ch === 1 ? " mono" : ch === 2 ? "" : ` ${ch} ch`}`;
     } catch (e) {
@@ -266,7 +273,7 @@ class Player {
         if (p === undefined) break;
         if (this.audioNext === this.audioFrom) this.audioBase = p.time;
         this.audioNext++;
-        const pcm = vorbisToStereo(
+        const pcm = codecs!.vorbisToStereo(
           this.vorbis.decode(p.data),
           this.vorbis.channels,
         );
@@ -349,7 +356,7 @@ class Player {
       let img: VpxImage | null;
       try {
         // (The decoder keeps its place in what it's given, so a packet that's decoded again needs a new view.)
-        img = this.dec.decode(p.data.subarray());
+        img = this.dec!.decode(p.data.subarray());
       } catch (e) {
         return this.fail(
           `frame ${this.next - 1}: ${e instanceof Error ? e.message : String(e)}`,
@@ -380,7 +387,7 @@ class Player {
   /** The last picture, to draw. */
   get texture(): Texture | null {
     if (this.img !== null && this.changed) {
-      this.made = vp8Texture(this.img, this.made);
+      this.made = codecs!.vp8Texture(this.img, this.made);
       this.changed = false;
     }
     return this.made;
@@ -413,7 +420,7 @@ class Player {
     )
       return;
     clearTimeout(this.timer);
-    this.dec = new Vp8Decoder();
+    this.dec = new codecs!.Vp8Decoder();
     this.next = 0;
     this.dropped = 0;
     this.shown = 0;
@@ -436,7 +443,7 @@ class Player {
       if (p.keyframe && p.time <= time) from = i;
     });
     clearTimeout(this.timer);
-    this.dec = new Vp8Decoder();
+    this.dec = new codecs!.Vp8Decoder();
     this.next = from;
     this.time = time;
     this.shown = 0;

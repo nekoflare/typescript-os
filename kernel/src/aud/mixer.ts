@@ -18,10 +18,9 @@
 //
 // The output runs only while it has streams (and a second after the last
 // one closes), so an idle machine takes no audio interrupts.
-import { print, timeNow } from "jsos:intrinsics";
+import { timeNow } from "jsos:intrinsics";
 import { realTime, setTimeout } from "@/globals";
-import { handle, isDriverAgent, tell } from "@/hw/link";
-import { onPcm } from "./pcm";
+import { audioLog, onPcm } from "./pcm";
 import type { Pcm, PcmFormat } from "./pcm";
 
 /** Ring and latency: interrupts every ~10 ms, data kept ~60 ms ahead of the hardware, a ring of ~170 ms. */
@@ -581,32 +580,6 @@ export function describeMixer(m: Mixer): string {
     : "idle";
   const vol = `volume ${Math.round(m.volume * 100)}%${m.muted ? " (muted)" : ""}${m.pcm.hasVolume ? "" : " (software)"}`;
   return `${m.name}: ${m.pcm.describe()}; ${f.rate} Hz ${f.channels === 1 ? "mono" : f.channels === 2 ? "stereo" : `${f.channels} channels`}, ${state}, ${vol}; ${m.stats.underruns} underruns`;
-}
-
-// ---------------------------------------------------------------- log
-
-// Held until the boot settles (flushAudioLog), as the network's lines are:
-// drivers start concurrently, and the boot log is compared line by line.
-let held: { name: string; text: string }[] | null = [];
-
-/** Prints "hw0: ..." (held back while the boot settles). */
-export function audioLog(name: string, text: string): void {
-  if (isDriverAgent()) return void tell(0, "audio.log", name, text);
-  if (held !== null) held.push({ name, text });
-  else print(`${name}: ${text}`);
-}
-
-handle("audio.log", (_from, name: string, text: string) =>
-  audioLog(name, text),
-);
-
-export function flushAudioLog(): void {
-  if (held === null) return;
-  const lines = held;
-  held = null;
-  const names = [...new Set(lines.map((l) => l.name))].sort();
-  for (const n of names)
-    for (const l of lines) if (l.name === n) print(`${l.name}: ${l.text}`);
 }
 
 /** Makes a mixer for every output that comes (and ends its streams when one goes). */

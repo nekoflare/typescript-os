@@ -1,3 +1,8 @@
+// The kernel's libraries, and the drivers among them. The others are the parts
+// of the kernel that are DLLs in /System32 (system32.ts), on the root, which
+// are loaded as soon as that's there: the kernel's modules import theirs as
+// any others, and are evaluated after that (main.ts).
+//
 // Drivers that are files: /boot/drivers has two of each, NAME.inf, which
 // says what it's for (inf.ts), and NAME.sys, its code: a library, compiled
 // as the kernel is but linked only when it's needed (elf.ts). Agent 0 reads
@@ -9,9 +14,13 @@
 // devices it's for, which say why, and nothing else.
 //
 // Only agent 0 loads code, and only from there: another agent's
-// import("/boot/drivers/NAME.sys") asks it (imports.ts). A library is
-// loaded once, for all agents, and stays.
+// import("/boot/drivers/NAME.sys") asks it (imports.ts), and its import() of a
+// module in a DLL that's loaded only when it's used. A library is loaded once,
+// for all agents, and stays; an agent has it attached, with variables of its
+// own, once it evaluates a module of it (runtime/src/library.h).
 import {
+  bootOption,
+  gc,
   libraryArea,
   libraryImport,
   libraryMap,
@@ -19,6 +28,7 @@ import {
   libraryString,
   print,
   rawMemory,
+  timeNow,
 } from "jsos:intrinsics";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
@@ -27,11 +37,14 @@ import { ROOT } from "@/fs/vnode";
 import { Worker } from "@/globals";
 import { registerAgentDrivers, registerJoiningDrivers } from "@/hw/agent";
 import { handle } from "@/hw/link";
+import { noteProblems } from "@/shell/problems";
 import { LibraryError, link } from "./elf";
 import type { Kernel, Linked, SegmentKind } from "./elf";
-import { DRIVERS, LOAD } from "./imports";
+import { DRIVERS, LOAD, LOAD_DLL, SYSTEM32 } from "./imports";
 import { InfError, MAX_INF, isDriverFile, parseInf } from "./inf";
 import type { InfDriver } from "./inf";
+import { unsealed } from "./seal";
+import { libraries as system32 } from "./system32";
 
 const MAX_FILES = 1024;
 const MAX_LIBRARY = 64 << 20;
@@ -53,7 +66,7 @@ type Library = {
 
 /** What the .inf files said of each file, by its name in lower case. */
 const known = new Map<string, InfDriver>();
-/** Those loaded, or being loaded, by their names in lower case. */
+/** Those loaded, or being loaded, by their paths (a driver's in lower case). */
 const libraries = new Map<string, Promise<Library>>();
 /** The one that was asked for last. */
 let last: Promise<unknown> = Promise.resolve();
@@ -71,8 +84,10 @@ function linked(file: Uint8Array): [Linked, Room] {
   if (__JSOS_ARCH__ !== "x86_64")
     throw new LibraryError("only x86-64 has drivers that are files");
   const room = left ?? libraryArea();
-  const literal = (symbol: string, text: string): number | null =>
-    libraryString(text) ?? literals.get(symbol) ?? null;
+  const literal = (symbol: string, text: string | null): number | null =>
+    (text !== null ? libraryString(text) : null) ??
+    literals.get(symbol) ??
+    null;
   return [link(file, { ...room, find: libraryImport, literal }), room];
 }
 
@@ -104,6 +119,7 @@ function place(name: string, lib: Linked, room: Room): void {
     lib.tls.dataSize,
     lib.tls.size,
     lib.tls.offset,
+    lib.tls.caches,
   );
   if (!libraryRegister(name, where))
     throw new LibraryError("one of its modules is there already");
@@ -120,14 +136,67 @@ async function named(name: string): Promise<string> {
   return entry.name;
 }
 
-async function read(name: string): Promise<Library> {
+/** Bytes read at once. */
+const CHUNK = 256 * 1024;
+/** Where the DLLs are read, one after another, as the system starts: not a new array for each, of megabytes. */
+let buffer: Uint8Array | null = null;
+/** The file that's being read, and how far that is, for who waits for it. */
+let reading: { path: string; done: number; size: number } | null = null;
+
+/** What's in a file: good until the next one is read. */
+async function contents(path: string): Promise<Uint8Array> {
+  reading = { path, done: 0, size: 0 };
+  try {
+    let bytes: Uint8Array | null = null;
+    for (let done = 0; ;) {
+      const { data, size } = await files.read(path, done, CHUNK);
+      if (size > MAX_LIBRARY) throw new LibraryError("too big");
+      if (bytes === null) {
+        if (buffer !== null && buffer.length < size)
+          buffer = new Uint8Array(size);
+        bytes = buffer ?? new Uint8Array(size);
+      }
+      const n = Math.min(data.length, bytes.length - done);
+      bytes.set(n < data.length ? data.subarray(0, n) : data, done);
+      done += n;
+      reading = { path, done, size };
+      if (n === 0 || done >= size) return bytes.subarray(0, done);
+    }
+  } finally {
+    reading = null;
+  }
+}
+/** What's being read now, for people (null: nothing is). */
+export function whatIsRead(): string | null {
+  if (reading === null) return null;
+  const { path, done, size } = reading;
+  const mb = (n: number): string => (n / 1e6).toFixed(1);
+  return size === 0 ? path : `${path}, ${mb(done)} of ${mb(size)} MB`;
+}
+
+async function readDll(name: string): Promise<Library> {
+  const path = `${SYSTEM32}/${name}`;
+  const start = timeNow();
+  try {
+    const file = await contents(path);
+    const read = timeNow();
+    const [lib, room] = linked(unsealed(file));
+    place(name, lib, room);
+    // (Not in the scripted session's log, which is compared: timings vary, and so do the DLLs there are.)
+    if (bootOption("script") === undefined)
+      print(
+        `system: loaded ${path} at 0xffffffff${(room.at + 2 ** 32).toString(16)} (${lib.ids.length} modules, ${(file.length / 1e6).toFixed(1)} MB; read in ${(read - start).toFixed(0)} ms, linked in ${(timeNow() - read).toFixed(0)})`,
+      );
+    return { ids: lib.ids, dynamic: lib.dynamic };
+  } catch (e) {
+    throw new Error(failure(path, e));
+  }
+}
+
+async function readDriver(name: string): Promise<Library> {
   const path = `${DRIVERS}/${name}`;
   try {
-    const bytes = await files.readFile(
-      `${DRIVERS}/${await named(name)}`,
-      MAX_LIBRARY + 1,
-    );
-    if (bytes.length > MAX_LIBRARY) throw new LibraryError("too big");
+    const bytes = await contents(`${DRIVERS}/${await named(name)}`);
     const [lib, room] = linked(bytes);
     // (After linking, which says more of a file that's cut off or another
     // kernel's than that its sum isn't right; nothing of it has run.)
@@ -142,16 +211,22 @@ async function read(name: string): Promise<Library> {
   }
 }
 
+/** Loads a file of /boot/drivers, once. */
+const load = (name: string): Promise<Library> =>
+  once(`${DRIVERS}/${name.toLowerCase()}`, () => readDriver(name));
+/** A DLL of /System32, once. */
+const loadDll = (name: string): Promise<Library> =>
+  once(`${SYSTEM32}/${name}`, () => readDll(name));
+
 /**
- * Loads a file of /boot/drivers, once. They're loaded one after another, as
+ * What `read` loads, once. They're loaded one after another, as
  * they're asked for: so devices get their drivers in the tree's order, and
  * have the same names each time (eth0, eth1), whichever file is bigger.
  */
-function load(name: string): Promise<Library> {
-  const key = name.toLowerCase();
+function once(key: string, read: () => Promise<Library>): Promise<Library> {
   let l = libraries.get(key);
   if (l === undefined) {
-    l = last.then(() => read(name));
+    l = last.then(read);
     libraries.set(key, l);
     // (It may be another file the next time.)
     last = l.catch(() => libraries.delete(key));
@@ -175,6 +250,46 @@ async function moduleOf(name: string): Promise<string> {
   if (id !== undefined && lib.dynamic.includes(id)) return id;
   if (lib.dynamic.length === 1) return lib.dynamic[0];
   throw new Error(`${DRIVERS}/${name}: it has no module for import()`);
+}
+
+/** What was wrong with DLLs that were wanted since the start. */
+const said = new Set<string>();
+
+/**
+ * Loads the DLLs that the kernel is made with, but for those that are loaded
+ * when they're used; what's wrong with each that can't be had, to be shown.
+ */
+export async function startLibraries(): Promise<string[]> {
+  handle(LOAD_DLL, async (_from, name: unknown) => {
+    if (!system32.some((l) => l.file === name))
+      throw new Error(`${String(name)}: not a part of this kernel`);
+    try {
+      await loadDll(name as string);
+    } catch (e) {
+      // Whoever wanted it may have no way to say so: the desktop does, once.
+      const why = e instanceof Error ? e.message : String(e);
+      print(`system: ${why}`);
+      if (!said.has(why)) noteProblems([why]);
+      said.add(why);
+      throw e;
+    }
+  });
+  const problems: string[] = [];
+  buffer = new Uint8Array(0);
+  for (const l of system32) {
+    if (l.used) continue;
+    try {
+      await loadDll(l.file);
+    } catch (e) {
+      problems.push(e instanceof Error ? e.message : String(e));
+    }
+  }
+  buffer = null;
+  // (What linking left is megabytes, which nothing else would have collected for long.)
+  gc();
+  if (system32.length > 0 && problems.length === 0)
+    print(`system: ${SYSTEM32} is loaded`);
+  return problems;
 }
 
 /** Reads the .inf files, and registers the drivers they list: their devices look for them from then on. */

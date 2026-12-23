@@ -186,6 +186,26 @@ function entries(): Plugin {
   };
 }
 
+const IMPORT = /\bimport\(\s*(["']\.[^"'\n]*["'])\s*\)/g;
+
+/** The kernel's own import()s, whose promises are the browser's: ours are made of them (intrinsics.ts, given). */
+function imports(): Plugin {
+  return {
+    name: "jsos-imports",
+    // (After TypeScript's types are gone, which can have import() too.)
+    transform(code, file) {
+      if (!file.startsWith(path.join(kernel, "src"))) return;
+      const out = code.replace(IMPORT, "__given(import($1))");
+      return out === code
+        ? undefined
+        : {
+            code: `${out}\nimport { given as __given } from "jsos:intrinsics";\n`,
+            map: null,
+          };
+    },
+  };
+}
+
 /**
  * What a web page's scripts run in (page-world.ts), as the text of one
  * script: where it runs nothing can be loaded. Its promises are the
@@ -329,7 +349,7 @@ function classicAgent(): Plugin {
         root: here,
         logLevel: "error",
         ...kernelCode,
-        plugins: [entries()],
+        plugins: [entries(), imports()],
         build: {
           write: false,
           target: "es2016",
@@ -418,6 +438,7 @@ export default defineConfig({
   plugins: [
     embedded(),
     entries(),
+    imports(),
     pageWorld(),
     classicAgent(),
     sizes(),
@@ -449,5 +470,8 @@ export default defineConfig({
   },
   preview: { headers: isolated },
   build: { outDir: "dist", emptyOutDir: true, target: "es2016" },
-  worker: { format: "es", plugins: () => [entries(), workerSizes()] },
+  worker: {
+    format: "es",
+    plugins: () => [entries(), imports(), workerSizes()],
+  },
 });

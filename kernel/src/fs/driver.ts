@@ -1,6 +1,7 @@
 // The filesystems there are: a driver says how it's called, and makes a FileSystem
 // when one is mounted. vnode.ts says what that is made of. To add one: write its file,
-// and import it in drivers.ts.
+// and import it in drivers.ts. (One in a DLL, which isn't there yet as the filesystem's
+// agent starts, is import()ed once it's wanted: registerLater.)
 import { fail } from "./errors";
 import type { Frames } from "./frames";
 import { Wait } from "./vnode";
@@ -62,6 +63,49 @@ const drivers = new Map<string, Driver>();
 
 export function registerDriver(d: Driver): void {
   drivers.set(d.name, d);
+}
+
+/** Those that aren't there until they're wanted. */
+type Later = {
+  load: () => Promise<unknown>;
+  loading: Promise<void> | null;
+  /** Why it couldn't be had, until somebody hears of it. */
+  why: Error | null;
+};
+const later = new Map<string, Later>();
+
+/**
+ * A driver that `load` import()s, and which registers itself then, when a
+ * filesystem of its kind is first mounted. (It isn't asked what's on a disk.)
+ */
+export function registerLater(name: string, load: Later["load"]): void {
+  later.set(name, { load, loading: null, why: null });
+}
+/** The driver of that name; throws a Wait while it's being had. */
+function driverOf(name: string): Driver {
+  const d = drivers.get(name);
+  if (d !== undefined) return d;
+  const l = later.get(name) ?? fail("ENODEV");
+  if (l.why !== null) {
+    // (It's tried again the next time.)
+    const { why } = l;
+    l.why = null;
+    throw why;
+  }
+  l.loading ??= l
+    .load()
+    .then(
+      () => {
+        if (!drivers.has(name)) l.why = new Error(`no driver for ${name}`);
+      },
+      (e: unknown) => {
+        l.why = e instanceof Error ? e : new Error(String(e));
+      },
+    )
+    .then(() => {
+      l.loading = null;
+    });
+  throw new Wait(l.loading);
 }
 
 /** What's on a device (null: nothing that's known). */
@@ -126,11 +170,7 @@ export function makeFileSystem(
   options: Options,
   frames: Frames,
 ): FileSystem {
-  const fs = (drivers.get(type) ?? fail("ENODEV")).mount(
-    device,
-    options,
-    frames,
-  );
+  const fs = driverOf(type).mount(device, options, frames);
   fs.dev = device?.number ?? fs.dev;
   return fs;
 }
