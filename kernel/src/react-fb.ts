@@ -19,7 +19,15 @@
 // A box with the `layer` prop (a window) is composited: it and what is inside
 // it are painted into a surface of their own, with their own damage, and the
 // screen blends that surface in where the box is drawn. Moving or raising it
-// repaints nothing inside it.
+// repaints nothing inside it. It may have glass under it: what's behind it
+// then shows blurred through what isn't opaque of it (./glass).
+//
+// With a compositor (setCompositor: the machine's GPU; ./scene) the
+// framebuffer's root isn't composited here. Its boxes are painted as ever,
+// but the screen's own pixels have only what's under every layer, and what's
+// drawn after a layer and isn't in one gets a layer too: the taskbar, a
+// menu, a veil. A frame then ends with the scene, all layers in the order
+// they're over each other and what changed in each.
 //
 // Boxes take mouse and keyboard handlers as props (onClick, onMouseDown,
 // onKeyDown, ...): `dispatchPointer` and `dispatchKey` deliver input to the
@@ -40,19 +48,28 @@ import Reconciler from "react-reconciler";
 import {
   DEFAULT_FONT,
   DEFAULT_FONT_SIZE,
+  backdrop,
   clip,
   compare,
+  copyFrom,
+  cutOut,
+  discard,
   fill,
   font,
   frame,
+  glow,
+  isFramebuffer,
   isRtl,
   lineHeight,
+  panel,
+  premultiplied,
   present,
   roundRect,
   currentScreen,
   resizeScreen,
   setScreen,
   snapshot,
+  textGlow,
   textLine,
   textWidth,
 } from "./fb";
@@ -60,7 +77,10 @@ import type {
   Cursor,
   FontFamily,
   FrameTile,
+  GlassArea,
+  GradientStop,
   IconName,
+  Radii,
   Screen,
   Surface,
 } from "./fb";
@@ -81,6 +101,7 @@ import {
   shadow,
   target,
 } from "./fb";
+import { glassReach } from "./glass";
 import { performance, queueMicrotask, setTimeout } from "./globals";
 import { clock, span } from "./profile";
 import { baseHostConfig, renderRoot } from "./react-host";
@@ -97,6 +118,7 @@ import {
   setStyle,
 } from "./layout";
 import type { Edges, LayoutNode, LayoutStyle } from "./layout";
+import type { Compositor, Glass, Motion, Scene, SceneLayer } from "./scene";
 
 /**
  * A box's style. Layout (sizes, flex, padding, margins, positions: see
@@ -105,12 +127,16 @@ import type { Edges, LayoutNode, LayoutStyle } from "./layout";
  */
 export type Style = LayoutStyle & {
   backgroundColor?: number;
-  /** How opaque backgroundColor is, 0-255 (default 255): below 255 it washes over what is behind (a veil over a window). Square corners only. */
+  /** How opaque backgroundColor is, 0-255 (default 255): below 255 it washes over what is behind (a veil over a window). */
   backgroundAlpha?: number;
   /** Defaults to the text color. */
   borderColor?: number;
-  /** Rounds the corners of the background and border (radius in pixels). */
-  borderRadius?: number;
+  /** How opaque the border is, 0-255 (default 255): below 255 what is behind the box shows through it (the background ends where the border begins). */
+  borderAlpha?: number;
+  /** A line one pixel wide just inside the border, over the background, following its corners: the light edge of a glass button. alpha: 0-255. */
+  innerBorder?: { color: number; alpha: number };
+  /** Rounds the corners of the background and border (radius in pixels): all alike, or [top left, top right, bottom right, bottom left]. */
+  borderRadius?: number | Radii;
   /**
    * A classic 3D edge instead of a border, light from the top left: "raised"
    * (a button), "window" (a window's frame), "pressed" (a pushed button),
@@ -122,12 +148,37 @@ export type Style = LayoutStyle & {
   color?: number;
   /** A vertical gradient instead of backgroundColor: [top, bottom] (corners rounded by borderRadius). */
   backgroundGradient?: [number, number];
+  /**
+   * A vertical gradient with any number of stops instead of backgroundColor
+   * (and of backgroundGradient): `at` goes from 0 (the top) to 1 (the
+   * bottom), in order, `alpha` from 0 to 255. Two stops at the same place are
+   * an edge (glass's shine, that ends halfway down). Corners rounded by
+   * borderRadius.
+   */
+  gradient?: readonly GradientStop[];
+  /**
+   * A soft light in the box, over its background and inside its border: an
+   * ellipse as high as `radius` says (pixels) and as much wider as the box is
+   * wider than high, its middle at (x, y) from the box's top left (default:
+   * the middle of the bottom edge), brightest there (`alpha`, 0-255). `flat`:
+   * it stays nearly as bright for half of the way.
+   */
+  glow?: {
+    color: number;
+    alpha: number;
+    radius: number;
+    x?: number;
+    y?: number;
+    flat?: boolean;
+  };
   /** A checkerboard of two colors instead of backgroundColor, as Windows 95 paints a scroll bar's track. Square corners only. */
   dither?: [number, number];
   /** Inverts every other pixel under the box, after its background (Windows' dotted focus and rubber-band rectangles, as 1-pixel-thin boxes). */
   invertDots?: boolean;
   /** A soft shadow this many pixels deep below and around the box (which should be opaque: the shadow skips what it covers). */
   shadow?: number;
+  /** What the shadow is like, if not as they usually are: it fades out over `depth` pixels, falls `y` down (and `x` to the right) and has that much black (0-255) where it's darkest. `shadow` is how far it may reach, so it's at least `depth`, and `depth` + `y` - 2. */
+  shadowLook?: { depth: number; x?: number; y: number; alpha: number };
   /**
    * A window's edge from a measured corner (./fb's frameApply): what is
    * inside is cut to the corners, and a translucent border drawn over the
@@ -146,6 +197,16 @@ export type Style = LayoutStyle & {
   fontWeight?: "normal" | "bold" | number;
   /** ...upright or italic. */
   fontStyle?: "normal" | "italic";
+  /** A soft cloud of this color behind a <Text>'s letters, reaching `radius` pixels from them, so that they can be read on glass (not inherited; it stays inside the box: give it padding). alpha: 0-255. */
+  textGlow?: { color: number; alpha: number; radius: number };
+  /** How opaque a <Text>'s letters are, 0-255 (default 255; not inherited). */
+  textAlpha?: number;
+  /** Glass under a box with the `layer` prop (nothing on any other): what's behind it shows, blurred, where the box and what's in it aren't opaque. */
+  glass?: Glass;
+  /** How opaque a box with the `layer` prop is, 0 to 1 (default 1), with all that's in it, its shadow and its glass. Changing it repaints nothing in it. */
+  opacity?: number;
+  /** How a box with the `layer` prop is shown for now, on its way somewhere: a compositor does it, else it's as if it weren't there. Changing it repaints nothing. */
+  motion?: Motion;
 };
 
 /** What handlers get. Coordinates are screen pixels; `local*` are relative to the box handling it. */
@@ -310,6 +371,14 @@ type Box = {
   pending: boolean;
   /** Its style or text changed since it was last drawn. */
   dirty: boolean;
+  /** Its glass, opacity or motion did, which repaint nothing in it. */
+  recompose: boolean;
+  /** Its opacity and motion until pose() lets go of it, instead of its style's. */
+  posed: Pose | null;
+  /** Its style has what's drawn with soft light: see paintSoft. */
+  soft: boolean;
+  /** What it's painted into for a compositor: see Role. */
+  role: Role;
   /** For <text>: the wrapped lines (wrapped at width `wrapped`), their font size and font (of the line box), and direction. */
   lines: Segment[][];
   wrapped: number;
@@ -320,6 +389,19 @@ type Box = {
   container: Container | null;
 };
 type Node = Raw | Box;
+
+/**
+ * Where a box that's in no other's layer is painted, for a compositor:
+ * SCREEN into the screen's own pixels, under every layer; LAYER into one of
+ * its own, with all that's in it; ALONE into one of its own without what's
+ * in it, as there are layers there. Without a compositor all are SCREEN,
+ * and only the `layer` prop counts.
+ */
+type Role = 0 | 1 | 2;
+const SCREEN = 0;
+const LAYER = 1;
+const ALONE = 2;
+
 type Layer = {
   surface: Surface;
   /** Where the surface is on the screen: the box and its shadow. */
@@ -328,6 +410,15 @@ type Layer = {
   damaged: Rect[];
   /** The root whose screen it is composited onto. */
   owner: Container;
+  /** What changed of what it shows on the screen in this frame, where that's asked (glass, a compositor). */
+  shown: Rect[];
+  /** How opaque it's composited (0-255), and its glass. */
+  opacity: number;
+  glass: Glass | null;
+  /** Of a layer with glass, the biggest part that's known to be opaque, relative to its top left. */
+  core: Rect | null;
+  /** How much of it the rectangle being repainted takes (paintGlassy). */
+  need: Rect;
 };
 type Container = {
   root: Box;
@@ -357,6 +448,12 @@ type Container = {
   portal: boolean;
   /** Laid out at its content's size, not its screen's, which this hears of when it changes (a menu's window). */
   fit: ((w: number, h: number) => void) | null;
+  /** The next frame draws everything anew: nothing drawn before counts. */
+  anew: boolean;
+  /** Its layers, the lowest first (with a compositor, or with glass). */
+  order: Box[];
+  /** The scene the compositor was last given. */
+  scene: Scene | null;
 };
 
 export type FrameStats = {
@@ -415,6 +512,10 @@ function newBox(
     subtreeDirty: true,
     pending: true,
     dirty: true,
+    recompose: false,
+    posed: null,
+    soft: isSoft(style),
+    role: SCREEN,
     lines: [],
     wrapped: -1,
     fontSize: DEFAULT_FONT_SIZE,
@@ -450,9 +551,10 @@ function contains(r: Rect, x: number, y: number): boolean {
 
 /** `r` grown by a shadow `s` deep (it falls down and to the right a little). */
 function withShadow(r: Rect, s: number): Rect {
-  return s > 0
-    ? { x: r.x - s, y: r.y - s + 2, w: r.w + 2 * s, h: r.h + 2 * s }
-    : r;
+  if (s <= 0) return r;
+  // (A shadow a pixel deep doesn't come out above the box: the box's top is where it begins.)
+  const up = Math.max(0, s - 2);
+  return { x: r.x - s, y: r.y - up, w: r.w + 2 * s, h: r.h + s + 2 + up };
 }
 
 function union(a: Rect, b: Rect): Rect {
@@ -531,6 +633,13 @@ function owner(n: Node): Box | null {
   return b;
 }
 
+/** Has b and all that's in it drawn again, where it's drawn now. */
+function drawAgain(b: Box): void {
+  b.dirty = true;
+  markUp(b);
+  for (const k of b.children) if (k.kind !== "raw") drawAgain(k);
+}
+
 /** What `n` draws changed: its box repaints, and a <Text> is measured and wrapped again. */
 function changed(n: Node): void {
   const b = owner(n);
@@ -584,7 +693,7 @@ function screenDamage(n: Node): Rect[] {
 /** The damage list of what `n` draws: its layer's, or the screen's. */
 function damageListOf(n: Node): Rect[] {
   for (let p = n.parent; p !== null; p = p.parent)
-    if (p.layer !== null) return p.layer.damaged;
+    if (p.layer !== null && p.role !== ALONE) return p.layer.damaged;
   return screenDamage(n);
 }
 
@@ -599,10 +708,13 @@ function forget(n: Node): void {
 function undraw(n: Node, list = damageListOf(n)): void {
   if (n.kind === "raw") return;
   if (n.layer !== null) {
-    // The screen under it repaints; its surface goes.
-    damage(n.layer.bounds, screenDamage(n));
+    // The screen under it repaints (a compositor has what's there); its surface goes.
+    if (!isComposited(n.layer.owner)) damage(n.layer.bounds, screenDamage(n));
     dropLayer(n);
-    forget(n);
+    if (n.role === ALONE) {
+      n.drawn = null;
+      for (const k of n.children) undraw(k, list);
+    } else forget(n);
     return;
   }
   if (n.drawn !== null) damage(withShadow(n.drawn, n.drawnShadow), list);
@@ -623,7 +735,11 @@ function dropLayer(b: Box): void {
  * damaged by diff).
  */
 function restacked(child: Node): void {
-  if (child.kind !== "raw" && child.drawn !== null)
+  if (
+    child.kind !== "raw" &&
+    child.drawn !== null &&
+    (child.layer === null || !isComposited(child.layer.owner))
+  )
     damage(withShadow(child.drawn, child.drawnShadow), damageListOf(child));
 }
 
@@ -633,11 +749,52 @@ function remove(parent: Box, child: Node): void {
   detach(child);
 }
 
+/** Styles that are objects components make anew each time: they're the same if what's in them is. */
+const COMPARED = new Set([
+  "borderRadius",
+  "innerBorder",
+  "gradient",
+  "glow",
+  "textGlow",
+  "glass",
+  "motion",
+]);
+
+function sameValue(a: any, b: any): boolean {
+  if (a === b) return true;
+  if (typeof a !== "object" || typeof b !== "object" || !a || !b) return false;
+  const ka = Object.keys(a);
+  if (ka.length !== Object.keys(b).length) return false;
+  for (const k of ka) if (!sameValue(a[k], b[k])) return false;
+  return true;
+}
+
 function sameStyle(a: Style, b: Style): boolean {
   const ka = Object.keys(a);
   if (ka.length !== Object.keys(b).length) return false;
-  for (const k of ka) if ((a as any)[k] !== (b as any)[k]) return false;
+  for (const k of ka) {
+    const x = (a as any)[k];
+    const y = (b as any)[k];
+    if (x !== y && !(COMPARED.has(k) && sameValue(x, y))) return false;
+  }
   return true;
+}
+
+/** What's in a style that only says how a layer is composited, and where it is. */
+const COMPOSITED = ["glass", "opacity", "motion"] as const;
+const PLACED = [...COMPOSITED, "left", "top", "right", "bottom"] as const;
+
+/** Whether styles that differ do so only in `keys`. (With glass or without, a layer is painted otherwise.) */
+function sameBut(a: Style, b: Style, keys: readonly (keyof Style)[]): boolean {
+  if (!keys.some((k) => a[k] !== b[k])) return false;
+  if ((a.glass === undefined) !== (b.glass === undefined)) return false;
+  const inA = { ...a };
+  const inB = { ...b };
+  for (const k of keys) {
+    delete inA[k];
+    delete inB[k];
+  }
+  return sameStyle(inA, inB);
 }
 
 // ---- Text ----
@@ -978,6 +1135,7 @@ function readLayout(
   let changed =
     moved ||
     b.dirty ||
+    b.recompose ||
     (b.props.onLayout !== undefined && b.reported !== b.rel);
   const look = relaid || moved || b.subtreeDirty;
   b.subtreeDirty = false;
@@ -1038,12 +1196,7 @@ function diff(b: Box, L: Layer | null, all = false): void {
   if (!b.pending && !all) return;
   b.pending = false;
   const sh = b.style.shadow ?? 0;
-  const onLayout = b.props.onLayout;
-  if (onLayout !== undefined && !sameRect(b.reported, b.rel)) {
-    const r = b.rel;
-    b.reported = r;
-    layouts.push(() => onLayout(r));
-  }
+  reportLayout(b);
   if (L === null && b.props.layer) {
     diffLayer(b, sh);
     return;
@@ -1057,21 +1210,50 @@ function diff(b: Box, L: Layer | null, all = false): void {
   b.drawn = r;
   b.drawnShadow = sh;
   b.dirty = false;
+  b.recompose = false;
   for (const k of b.children)
     if (k.kind !== "raw" && !k.hidden) diff(k, L, all);
 }
 
-/** diff for a box with a surface: moving it damages the screen, not what is inside it. */
-function diffLayer(b: Box, sh: number): void {
-  const bounds = withShadow(b.rect, sh);
-  if (!sameRect(b.drawn, b.rect) || sh !== b.drawnShadow) {
+/** onLayout hears of b's place, if it's another. */
+function reportLayout(b: Box): void {
+  const onLayout = b.props.onLayout;
+  if (onLayout === undefined || sameRect(b.reported, b.rel)) return;
+  const r = b.rel;
+  b.reported = r;
+  layouts.push(() => onLayout(r));
+}
+
+/** How opaque b's layer is composited, 0 to 255. */
+function opacityOf(b: Box): number {
+  const o = b.posed?.opacity ?? b.style.opacity;
+  return o === undefined ? 255 : Math.round(Math.min(1, Math.max(0, o)) * 255);
+}
+
+/**
+ * diff for a box with a surface: moving it damages the screen, not what is
+ * inside it. For a compositor nothing of the screen is damaged, and `within`
+ * is what the boxes around it let show (null: all of it).
+ */
+function diffLayer(b: Box, sh: number, within: Rect | null = null): void {
+  const composited = isComposited(framing);
+  let bounds = withShadow(b.rect, sh);
+  if (within !== null) bounds = intersect(bounds, within);
+  if (!composited && (!sameRect(b.drawn, b.rect) || sh !== b.drawnShadow)) {
     if (b.drawn !== null)
       damage(withShadow(b.drawn, b.drawnShadow), framing.damaged);
     damage(bounds, framing.damaged);
   }
   let L = b.layer;
   const fresh =
-    L === null || L.bounds.w !== bounds.w || L.bounds.h !== bounds.h;
+    L === null ||
+    L.bounds.w !== bounds.w ||
+    L.bounds.h !== bounds.h ||
+    // Cut elsewhere by what's around it: its pixels are others'.
+    (composited &&
+      b.drawn !== null &&
+      (L.bounds.x - b.drawn.x !== bounds.x - b.rect.x ||
+        L.bounds.y - b.drawn.y !== bounds.y - b.rect.y));
   if (L === null || fresh) {
     // A new surface (or one of a new size): everything in it is painted anew.
     // The old surface stays if the new bounds fit and it isn't much too big:
@@ -1090,19 +1272,41 @@ function diffLayer(b: Box, sh: number): void {
         bounds,
         damaged: [],
         owner: framing,
+        shown: [],
+        opacity: 255,
+        glass: null,
+        core: null,
+        need: bounds,
       };
       b.layer = L;
       layers.add(b);
     } else L.damaged = [];
-    forget(b);
+    if (b.role === ALONE) b.drawn = null;
+    else forget(b);
   }
   L.bounds = bounds;
+  const opacity = opacityOf(b);
+  const glass = b.style.glass ?? null;
+  if (opacity < 255 || glass !== null) translucent = true;
+  if (
+    !composited &&
+    (opacity !== L.opacity || (glass !== L.glass && !sameValue(glass, L.glass)))
+  )
+    damage(bounds, framing.damaged);
+  L.opacity = opacity;
+  L.glass = glass;
+  if (glass !== null) {
+    const core = coreOf(b, b.rect);
+    L.core = core === null ? null : local(core, L);
+  }
   // Its own background, border and shadow are in the surface too.
   if (b.dirty || b.drawn === null)
     damage({ x: 0, y: 0, w: bounds.w, h: bounds.h }, L.damaged);
   b.drawn = b.rect;
   b.drawnShadow = sh;
   b.dirty = false;
+  b.recompose = false;
+  if (b.role === ALONE) return;
   for (const k of b.children)
     if (k.kind !== "raw" && !k.hidden) diff(k, L, fresh);
 }
@@ -1118,12 +1322,35 @@ function paintLayer(b: Box): void {
     const a = intersect({ x: d.x + x, y: d.y + y, w: d.w, h: d.h }, L.bounds);
     if (a.w === 0 || a.h === 0) continue;
     clip(a.x, a.y, a.w, a.h);
-    if (!hides(b, a)) clear(a.x, a.y, a.w, a.h);
-    paint(b, a, color, true);
-    damage(a, L.owner.damaged);
+    paintInto(b, a, color);
+    damage(a, listing ? L.shown : L.owner.damaged);
   }
   L.damaged = [];
   target();
+}
+
+/** Whether what paintLayer repaints is kept by layer (Layer.shown), not as the screen's damage. */
+let listing = false;
+
+/** Paints what's in b's layer anew in `a`, into the target, which is clipped to that. */
+function paintInto(b: Box, a: Rect, color: number): void {
+  if (b.role === ALONE) {
+    clear(a.x, a.y, a.w, a.h);
+    paintSelf(b, a, color);
+    return;
+  }
+  if (!hides(b, a)) clear(a.x, a.y, a.w, a.h);
+  paint(b, a, color, true);
+}
+
+/** Draws b and its shadow without what's in it. */
+function paintSelf(b: Box, area: Rect, color: number): void {
+  const s = b.style;
+  if (s.shadow) paintShadow(b.rect, s.shadow, radiusOf(s), area, s.shadowLook);
+  const a = intersect(area, b.rect);
+  if (a.w === 0 || a.h === 0) return;
+  clip(a.x, a.y, a.w, a.h);
+  paintOwn(b, a, s.color ?? color);
 }
 
 let squareCorners = false;
@@ -1144,8 +1371,21 @@ export function setSquareCorners(on: boolean): void {
       );
 }
 
-const radiusOf = (s: Style): number =>
-  squareCorners ? 0 : (s.borderRadius ?? 0);
+/** The radius of s's roundest corner. */
+const radiusOf = (s: Style): number => {
+  const r = s.borderRadius;
+  if (squareCorners || r === undefined) return 0;
+  return typeof r === "number" ? r : Math.max(r[0], r[1], r[2], r[3]);
+};
+
+const SQUARE: Radii = [0, 0, 0, 0];
+
+/** The radii of s's corners. */
+function radiiOf(s: Style): Radii {
+  const r = s.borderRadius;
+  if (squareCorners || r === undefined) return SQUARE;
+  return typeof r === "number" ? [r, r, r, r] : r;
+}
 
 /** An area with fewer pixels than this is drawn sooner than it's found what's hidden there. */
 const HIDEABLE = 4096;
@@ -1157,10 +1397,12 @@ const HIDEABLE = 4096;
  */
 function hides(b: Box, a: Rect): boolean {
   if (a.w * a.h < HIDEABLE) return false;
+  if (underLayers && b.role !== SCREEN) return false;
+  // (Only in the memory's compositing: painting into it, no is as good.)
+  if (b.layer !== null && b.layer.opacity < 255) return false;
   const r = b.rect;
   const s = b.style;
-  // Its corners may be round, and what's under a frame's edge shows through it.
-  const edge = Math.max(radiusOf(s), s.frame?.size ?? 0);
+  const edge = edgeOf(s);
   if (
     a.x < r.x + edge ||
     a.y < r.y + edge ||
@@ -1168,14 +1410,61 @@ function hides(b: Box, a: Rect): boolean {
     a.y + a.h > r.y + r.h - edge
   )
     return false;
-  if (
-    s.backgroundColor !== undefined &&
-    s.backgroundGradient === undefined &&
-    s.dither === undefined &&
-    (s.backgroundAlpha === undefined || s.backgroundAlpha >= 255)
-  )
-    return true;
+  if (isOpaque(s)) return true;
   return b.kind !== "text" && visible(b).some((k) => hides(k, a));
+}
+
+/** How far into a box what's under it may show at its edges: its corners may be round, and what's under a frame's edge shows through it, or through a translucent border. */
+const edgeOf = (s: Style): number =>
+  Math.max(
+    radiusOf(s),
+    s.frame?.size ?? 0,
+    s.borderAlpha === undefined ? 0 : borderOf(s),
+  );
+
+/** Whether s's background is opaque (inside edgeOf). */
+const isOpaque = (s: Style): boolean =>
+  s.backgroundColor !== undefined &&
+  s.backgroundGradient === undefined &&
+  s.dither === undefined &&
+  s.gradient === undefined &&
+  (s.backgroundAlpha === undefined || s.backgroundAlpha >= 255);
+
+/** The biggest rectangle in `a` that b, or a box in it, has an opaque background all over; null: there's none. */
+function coreOf(b: Box, a: Rect): Rect | null {
+  const s = b.style;
+  const edge = edgeOf(s);
+  const r = b.rect;
+  const seen = intersect(a, r);
+  if (seen.w === 0 || seen.h === 0) return null;
+  if (isOpaque(s)) {
+    const core = intersect(a, {
+      x: r.x + edge,
+      y: r.y + edge,
+      w: r.w - 2 * edge,
+      h: r.h - 2 * edge,
+    });
+    return core.w === 0 || core.h === 0 ? null : core;
+  }
+  // (What a frame's edge is drawn over isn't opaque there.)
+  const inside =
+    s.frame === undefined
+      ? seen
+      : intersect(seen, {
+          x: r.x + edge,
+          y: r.y + edge,
+          w: r.w - 2 * edge,
+          h: r.h - 2 * edge,
+        });
+  let best: Rect | null = null;
+  if (b.kind === "view")
+    for (const k of b.children) {
+      if (k.kind === "raw" || k.hidden) continue;
+      const c = coreOf(k, inside);
+      if (c !== null && (best === null || c.w * c.h > best.w * best.h))
+        best = c;
+    }
+  return best;
 }
 
 /**
@@ -1184,17 +1473,31 @@ function hides(b: Box, a: Rect): boolean {
  * surface, or verifying).
  */
 function paint(b: Box, area: Rect, color: number, direct: boolean): void {
+  if (underLayers && b.role !== SCREEN) return;
   if (b.layer !== null && !direct) {
-    const a = intersect(area, b.layer.bounds);
+    const L = b.layer;
+    let a = intersect(area, L.bounds);
+    if (glassy) a = intersect(a, L.need);
     if (a.w === 0 || a.h === 0) return;
+    if (L.glass !== null && L.opacity > 0) {
+      const at = glassAreas(b, L, a);
+      const r = b.rect;
+      const { w, h } = L.owner.root.rect;
+      if (at.length) backdrop(L.glass, r.x, r.y, r.w, r.h, L.opacity, at, w, h);
+    }
     clip(a.x, a.y, a.w, a.h);
-    compose(b.layer.surface, b.layer.bounds.x, b.layer.bounds.y);
+    compose(L.surface, L.bounds.x, L.bounds.y, L.opacity);
     return;
   }
   const r = b.rect;
   const s = b.style;
   const radius = radiusOf(s);
-  if (s.shadow) paintShadow(r, s.shadow, radius, area);
+  if (s.shadow) {
+    paintShadow(r, s.shadow, radius, area, s.shadowLook);
+    // Through glass its own shadow would show.
+    if (s.glass !== undefined && b.layer !== null)
+      cutOut(r.x, r.y, r.w, r.h, radiiOf(s));
+  }
   const a = intersect(area, r);
   if (a.w === 0 || a.h === 0) return;
   color = s.color ?? color;
@@ -1220,7 +1523,8 @@ function paintOwn(b: Box, a: Rect, color: number): void {
   const r = b.rect;
   const s = b.style;
   const radius = radiusOf(s);
-  if (s.backgroundGradient)
+  if (b.soft) paintSoft(r, s, color);
+  else if (s.backgroundGradient)
     gradient(
       r.x,
       r.y,
@@ -1247,8 +1551,8 @@ function paintOwn(b: Box, a: Rect, color: number): void {
       wash(r.x, r.y, r.w, r.h, s.backgroundColor, s.backgroundAlpha);
     else fill(r.x, r.y, r.w, r.h, s.backgroundColor);
   }
-  if (s.invertDots) invertDots(r.x, r.y, r.w, r.h);
-  if (s.borderWidth && !radius)
+  if (s.invertDots) invertDots(r.x, r.y, r.w, r.h, isComposited(framing));
+  if (s.borderWidth && !radius && !b.soft)
     frame(r.x, r.y, r.w, r.h, s.borderWidth, s.borderColor ?? color);
   if (s.bevel) paintBevel(r, s.bevel);
   const img = b.props.image;
@@ -1282,8 +1586,12 @@ function paintOwn(b: Box, a: Rect, color: number): void {
       h: r.h - ins.top - ins.bottom,
     });
     if (inner.w === 0 || inner.h === 0) return;
-    clip(inner.x, inner.y, inner.w, inner.h);
     const lh = lineHeight(b.fontSize, b.font);
+    // The letters' clouds are under all of them, and go into the padding.
+    if (s.textGlow !== undefined) paintClouds(b, s.textGlow, ins, lh);
+    if (s.textGlow !== undefined || s.textAlpha !== undefined)
+      translucent = true;
+    clip(inner.x, inner.y, inner.w, inner.h);
     b.lines.forEach((line, i) => {
       const y = r.y + ins.top + i * lh;
       if (y >= inner.y + inner.h || y + lh <= inner.y || !line.length) return;
@@ -1297,17 +1605,502 @@ function paintOwn(b: Box, a: Rect, color: number): void {
         b.fontSize,
         b.font,
         b.rtl,
+        s.textAlpha,
       );
     });
   }
 }
 
-/** A soft shadow, `depth` pixels deep, under `r` (whose corners have radius `radius`). */
-function paintShadow(r: Rect, depth: number, radius: number, area: Rect): void {
-  const outer = intersect(area, withShadow(r, depth));
+/** Draws the clouds behind the letters of b, a <Text>. */
+function paintClouds(
+  b: Box,
+  cloud: { color: number; alpha: number; radius: number },
+  ins: Edges,
+  lh: number,
+): void {
+  const r = b.rect;
+  b.lines.forEach((line, i) => {
+    if (!line.length) return;
+    const parts: unknown[] = [];
+    for (const seg of line) parts.push(seg.text, seg.fg, seg.bg, seg.font);
+    textGlow(
+      r.x + ins.left,
+      r.y + ins.top + i * lh,
+      r.w - ins.left - ins.right,
+      parts,
+      b.fontSize,
+      b.font,
+      b.rtl,
+      cloud.color,
+      cloud.alpha,
+      cloud.radius,
+    );
+  });
+}
+
+/** Whether a style has something the plain shapes can't draw. */
+function isSoft(s: Style): boolean {
+  return (
+    s.gradient !== undefined ||
+    s.glow !== undefined ||
+    s.innerBorder !== undefined ||
+    s.borderAlpha !== undefined ||
+    typeof s.borderRadius === "object" ||
+    (s.backgroundAlpha !== undefined &&
+      s.backgroundAlpha < 255 &&
+      s.borderRadius !== undefined &&
+      s.borderRadius !== 0)
+  );
+}
+
+/** Draws a box's background and border as glass has them: what's under them shows through, each corner is as round as it says, and there's light in it. */
+function paintSoft(r: Rect, s: Style, color: number): void {
+  translucent = true;
+  const radii = radiiOf(s);
+  const t = s.borderWidth ?? 0;
+  let background: number | readonly GradientStop[] = 0;
+  if (s.gradient !== undefined) background = s.gradient;
+  else if (s.backgroundGradient !== undefined) {
+    const alpha = s.backgroundAlpha ?? 255;
+    background = [
+      { at: 0, color: s.backgroundGradient[0], alpha },
+      { at: 1, color: s.backgroundGradient[1], alpha },
+    ];
+  } else if (s.dither !== undefined)
+    dither(r.x, r.y, r.w, r.h, s.dither[0], s.dither[1]);
+  else if (s.backgroundColor !== undefined)
+    background = premultiplied(s.backgroundColor, s.backgroundAlpha ?? 255);
+  const line =
+    t > 0 ? premultiplied(s.borderColor ?? color, s.borderAlpha ?? 255) : 0;
+  const lit = s.innerBorder;
+  const inner = lit === undefined ? 0 : premultiplied(lit.color, lit.alpha);
+  panel(r.x, r.y, r.w, r.h, radii, background, t, line, inner);
+  const g = s.glow;
+  if (g !== undefined)
+    glow(
+      r.x,
+      r.y,
+      r.w,
+      r.h,
+      radii,
+      t,
+      r.x + (g.x ?? r.w / 2),
+      r.y + (g.y ?? r.h),
+      g.radius * Math.max(1, r.w / Math.max(1, r.h)),
+      g.radius,
+      g.color,
+      g.alpha,
+      g.flat,
+    );
+}
+
+/** A soft shadow, which reaches `reach` pixels at most, under `r` (whose corners have radius `radius`). */
+function paintShadow(
+  r: Rect,
+  reach: number,
+  radius: number,
+  area: Rect,
+  look: Style["shadowLook"],
+): void {
+  const outer = intersect(area, withShadow(r, reach));
   if (outer.w === 0 || outer.h === 0) return;
   clip(outer.x, outer.y, outer.w, outer.h);
-  shadow(r.x, r.y, r.w, r.h, radius, depth, 2, 130);
+  if (look === undefined) shadow(r.x, r.y, r.w, r.h, radius, reach, 2, 130);
+  else {
+    // (Its corners are round where it shows beside the box, for shadow()
+    // leaves out what's inside of them.)
+    const { depth, x = 0, y, alpha } = look;
+    const round = Math.max(radius, x, y);
+    shadow(r.x + x, r.y, r.w, r.h, round, depth, y, alpha);
+  }
+}
+
+// ---- Glass, composited in memory ----
+
+/** The screen being composited has layers with glass. */
+let glassy = false;
+
+/** The parts of b's glass in `a` that show: all of its box, but for what's opaque in it (Layer.core). */
+function glassAreas(b: Box, L: Layer, a: Rect): GlassArea[] {
+  const r = intersect(a, b.rect);
+  if (r.w === 0 || r.h === 0) return [];
+  const x1 = r.x + r.w;
+  const y1 = r.y + r.h;
+  const core = L.core;
+  if (core !== null) {
+    const k = intersect(r, {
+      x: core.x + L.bounds.x,
+      y: core.y + L.bounds.y,
+      w: core.w,
+      h: core.h,
+    });
+    if (k.w > 0 && k.h > 0) {
+      const kx1 = k.x + k.w;
+      const ky1 = k.y + k.h;
+      return [
+        { x0: r.x, y0: r.y, x1, y1: k.y },
+        { x0: r.x, y0: k.y, x1: k.x, y1: ky1 },
+        { x0: kx1, y0: k.y, x1, y1: ky1 },
+        { x0: r.x, y0: ky1, x1, y1 },
+      ].filter((p) => p.x0 < p.x1 && p.y0 < p.y1);
+    }
+  }
+  return [{ x0: r.x, y0: r.y, x1, y1 }];
+}
+
+/** `r` with n pixels more on each side. */
+const grown = (r: Rect, n: number): Rect => ({
+  x: r.x - n,
+  y: r.y - n,
+  w: r.w + 2 * n,
+  h: r.h + 2 * n,
+});
+
+const rectOf = (a: GlassArea): Rect => ({
+  x: a.x0,
+  y: a.y0,
+  w: a.x1 - a.x0,
+  h: a.y1 - a.y0,
+});
+
+/** The layers in b, a box that isn't in one, the lowest first. */
+function layersIn(b: Box, out: Box[]): Box[] {
+  if (b.layer !== null) out.push(b);
+  else if (b.kind === "view") for (const k of visible(b)) layersIn(k, out);
+  return out;
+}
+
+/**
+ * Adds to what's damaged of c's screen what its layers changed there
+ * (Layer.shown), and what those changes change of the glass over them, as
+ * far as it's blurred. (What isn't in a layer counts as under them all.)
+ */
+function spreadDamage(c: Container): void {
+  const list = c.damaged;
+  for (const b of c.order) {
+    const L = b.layer!;
+    if (L.glass !== null && L.opacity > 0) {
+      const reach = glassReach(L.glass);
+      for (const area of glassAreas(b, L, c.root.rect).map(rectOf))
+        for (const d of list.slice())
+          damage(intersect(grown(d, reach), area), list);
+    }
+    for (const d of L.shown) damage(d, list);
+    L.shown = [];
+  }
+}
+
+/** Something was drawn that lets what's under it through, or a layer was: verify paints as frames do then, as drawing straight onto the screen comes out too differently rounded. */
+let translucent = false;
+
+/** What's drawn aside: pixels for the biggest part of the screen that was. */
+let aside = new Uint32Array(0);
+
+/**
+ * Repaints `a` of c's screen, which has glass: what the glass blurs from
+ * around `a` has to be there without what's over it, so it's painted too,
+ * but aside, and only `a` is copied from there.
+ */
+function paintGlassy(c: Container, a: Rect): void {
+  const root = c.root;
+  let need = a;
+  for (let i = c.order.length - 1; i >= 0; i--) {
+    const b = c.order[i];
+    const L = b.layer!;
+    L.need = need;
+    if (L.glass === null || L.opacity === 0) continue;
+    const reach = glassReach(L.glass);
+    for (const area of glassAreas(b, L, need))
+      need = union(need, intersect(grown(rectOf(area), reach), root.rect));
+  }
+  if (sameRect(need, a)) {
+    paint(root, a, DEFAULT_COLOR, false);
+    return;
+  }
+  if (aside.length < need.w * need.h) aside = new Uint32Array(need.w * need.h);
+  const s = { pixels: aside, width: need.w, height: need.h };
+  target(s, need.x, need.y);
+  paint(root, need, DEFAULT_COLOR, false);
+  target();
+  copyFrom(s, need.x, need.y, a.x, a.y, a.w, a.h);
+}
+
+/** Composites everything in c's tree anew, each layer painted whole into a surface that's new: what the frames before should have come to. */
+function paintWhole(c: Container): void {
+  if (!glassy) c.order = layersIn(c.root, []);
+  const kept = c.order.map((b) => b.layer!.surface);
+  for (const b of c.order) {
+    const L = b.layer!;
+    L.surface = paintedAnew(b, L);
+    L.need = c.root.rect;
+  }
+  paint(c.root, c.root.rect, DEFAULT_COLOR, false);
+  c.order.forEach((b, i) => (b.layer!.surface = kept[i]));
+}
+
+/** What b's layer L should have in it. */
+function paintedAnew(b: Box, L: Layer): Surface {
+  const s = newSurface(L.bounds.w, L.bounds.h);
+  const { x, y, w, h } = L.bounds;
+  target(s, x, y);
+  clip(x, y, w, h);
+  paintInto(
+    b,
+    L.bounds,
+    b.parent === null ? DEFAULT_COLOR : inherited(b.parent).color,
+  );
+  target();
+  return s;
+}
+
+// ---- The scene, for a compositor ----
+
+let compositor: Compositor | null = null;
+const compositorListeners = new Set<() => void>();
+
+/** Whether the framebuffer's screen is shown by a compositor, which can move, fade and turn layers. */
+export function hasCompositor(): boolean {
+  return compositor !== null;
+}
+
+/** Calls `f` whenever hasCompositor changes its answer, until what it returns is called. */
+export function onCompositor(f: () => void): () => void {
+  compositorListeners.add(f);
+  return () => compositorListeners.delete(f);
+}
+
+/** Whether c's screen is the compositor's. */
+function isComposited(c: Container): boolean {
+  return compositor !== null && isFramebuffer(c.screen);
+}
+
+/**
+ * Has `c` show the framebuffer's root from the next frame on; null: it's
+ * composited in memory again. The one before is told to let go (release).
+ */
+export function setCompositor(c: Compositor | null): void {
+  const before = compositor;
+  if (before === c) return;
+  compositor = c;
+  if (before !== null) before.release();
+  // (Letting go may have set another.)
+  if (compositor !== c) return;
+  for (const k of containers) if (isFramebuffer(k.screen)) drawAnew(k);
+  if ((before === null) !== (c === null))
+    for (const f of [...compositorListeners]) f();
+}
+
+/** Has everything on c's screen drawn anew at the next frame, whoever composites it. */
+function drawAnew(c: Container): void {
+  const reset = (b: Box): void => {
+    dropLayer(b);
+    b.role = SCREEN;
+    b.drawn = null;
+    for (const k of b.children) if (k.kind !== "raw") reset(k);
+  };
+  reset(c.root);
+  c.anew = true;
+  c.scene = null;
+  c.order = [];
+  c.damaged = [{ ...c.root.rect }];
+  requestFrame(c);
+}
+
+/** What's painted is only what's under every layer: the screen's own pixels, for a compositor. */
+let underLayers = false;
+
+/** Whether there's a layer in b (which isn't one). */
+function holdsLayer(b: Box): boolean {
+  return (
+    b.kind === "view" &&
+    b.children.some(
+      (k) =>
+        k.kind !== "raw" && !k.hidden && (!!k.props.layer || holdsLayer(k)),
+    )
+  );
+}
+
+/** Whether b draws anything itself. */
+function drawsItself(b: Box): boolean {
+  const s = b.style;
+  return (
+    b.soft ||
+    s.backgroundColor !== undefined ||
+    s.backgroundGradient !== undefined ||
+    s.dither !== undefined ||
+    !!s.borderWidth ||
+    s.bevel !== undefined ||
+    s.invertDots === true ||
+    s.icon !== undefined ||
+    !!s.shadow ||
+    b.props.image !== undefined
+  );
+}
+
+/**
+ * Gives b and what's in it the layers they're painted into for a
+ * compositor, in the order they're drawn (`above`: one was before b), and
+ * diffs them. `within` is what the boxes around b let show, null if that's
+ * the whole screen. Whether there's a layer before what comes after b.
+ */
+function arrange(b: Box, above: boolean, within: Rect | null): boolean {
+  const c = framing;
+  const role =
+    b.props.layer || (above && !holdsLayer(b))
+      ? LAYER
+      : above && drawsItself(b)
+        ? ALONE
+        : SCREEN;
+  let look = b.pending || c.anew || b.drawn === null;
+  if (role !== b.role) {
+    // What it drew where it was goes from there.
+    undraw(b, c.damaged);
+    b.role = role;
+    look = true;
+  }
+  if (role === LAYER) {
+    if (look || b.layer === null) {
+      b.pending = false;
+      reportLayout(b);
+      diffLayer(b, b.style.shadow ?? 0, within);
+    }
+    if (b.layer!.bounds.w > 0 && b.layer!.bounds.h > 0) c.order.push(b);
+    return true;
+  }
+  const sh = b.style.shadow ?? 0;
+  if (look || (role === ALONE && b.layer === null)) {
+    b.pending = false;
+    reportLayout(b);
+    if (role === ALONE) diffLayer(b, sh, within);
+    else {
+      if (b.dirty || !sameRect(b.drawn, b.rect) || sh !== b.drawnShadow) {
+        if (b.drawn !== null)
+          damage(withShadow(b.drawn, b.drawnShadow), c.damaged);
+        damage(withShadow(b.rect, sh), c.damaged);
+      }
+      b.drawn = b.rect;
+      b.drawnShadow = sh;
+      b.dirty = false;
+      b.recompose = false;
+    }
+  }
+  if (role === ALONE) {
+    if (b.layer!.bounds.w > 0 && b.layer!.bounds.h > 0) c.order.push(b);
+  }
+  if (b.kind === "text") return above;
+  const inside = intersect(b.rect, c.root.rect);
+  if (!sameRect(inside, c.root.rect))
+    within = within === null ? b.rect : intersect(within, b.rect);
+  for (const k of visible(b)) above = arrange(k, above, within);
+  return above;
+}
+
+/** The scene c's tree makes: the screen's own pixels, and the layers over them. */
+function sceneOf(c: Container): Scene {
+  const { width, height, pixels } = c.screen;
+  const whole = { x: 0, y: 0, w: width, h: height };
+  const out: SceneLayer[] = [
+    {
+      key: c,
+      surface: { pixels, width, height },
+      rect: whole,
+      box: whole,
+      damage: c.damaged.map((d) => intersect(d, whole)),
+      opaque: true,
+      glass: null,
+      opacity: 1,
+      motion: null,
+    },
+  ];
+  for (const b of c.order) {
+    const L = b.layer!;
+    const r = b.rect;
+    out.push({
+      key: b,
+      surface: L.surface,
+      rect: L.bounds,
+      box: intersect(r, L.bounds),
+      // (After invalidate() a compositor may know nothing of its layers.)
+      damage:
+        c.scene === null
+          ? [{ x: 0, y: 0, w: L.bounds.w, h: L.bounds.h }]
+          : L.shown.map((d) => local(d, L)),
+      opaque: false,
+      glass: L.glass,
+      opacity: L.opacity / 255,
+      motion: (b.posed?.motion ?? b.style.motion) || null,
+    });
+    L.shown = [];
+  }
+  return { width, height, layers: out };
+}
+
+/** Whether `b` looks as `a` did. */
+function sameScene(a: Scene, b: Scene): boolean {
+  if (
+    a.width !== b.width ||
+    a.height !== b.height ||
+    a.layers.length !== b.layers.length
+  )
+    return false;
+  return b.layers.every((l, i) => {
+    const was = a.layers[i];
+    return (
+      l.damage.length === 0 &&
+      l.key === was.key &&
+      l.surface.pixels === was.surface.pixels &&
+      sameRect(l.rect, was.rect) &&
+      sameRect(l.box, was.box) &&
+      l.opacity === was.opacity &&
+      sameValue(l.glass, was.glass) &&
+      sameValue(l.motion, was.motion)
+    );
+  });
+}
+
+/** What a compositor's frame left stale: a layer's pixels (relative to it), or the screen's, that aren't what painting them anew gives. */
+function checkScene(c: Container, report: (p: Problem) => void): void {
+  for (const b of c.order) {
+    const L = b.layer!;
+    const now = L.surface;
+    const s = paintedAnew(b, L);
+    let pixels = 0;
+    let r: Rect | null = null;
+    for (let y = 0; y < s.height; y++)
+      for (let x = 0; x < s.width; x++)
+        if (s.pixels[y * s.width + x] !== now.pixels[y * now.width + x]) {
+          pixels++;
+          const at = { x: L.bounds.x + x, y: L.bounds.y + y, w: 1, h: 1 };
+          r = r === null ? at : union(r, at);
+        }
+    if (r !== null) report({ kind: "stale", ...r, pixels, frame: c.frames });
+  }
+  snapshot();
+  underLayers = true;
+  paint(c.root, c.root.rect, DEFAULT_COLOR, false);
+  underLayers = false;
+  clip();
+  const stale = compare();
+  if (stale !== undefined) report({ kind: "stale", ...stale, frame: c.frames });
+}
+
+/** How a layer is shown for now, instead of as its style says. */
+export type Pose = { opacity?: number; motion?: Motion };
+
+/**
+ * Has a box with the `layer` prop shown so from the next frame on, without
+ * rendering, laying out or repainting anything: for animating it. What isn't
+ * given is its style's; null: all of it is again. `box` is what a ref to it
+ * gets.
+ */
+export function pose(box: unknown, p: Pose | null): void {
+  const b = box as Box;
+  if (b.posed === p || sameValue(b.posed, p)) return;
+  b.posed = p;
+  b.recompose = true;
+  markUp(b);
+  const c = containerOf(b);
+  if (c !== null) requestFrame(c);
 }
 
 /** Boxes already reported as sticking out (verify reports each once). */
@@ -1432,7 +2225,8 @@ export function redraw(
           w: Math.ceil(w as number) + 1,
           h: Math.ceil(h as number) + 1,
         });
-  damage(r, damageListOf(b));
+  if (b.layer !== null) damage(local(r, b.layer), b.layer.damaged);
+  else damage(r, damageListOf(b));
   const c = containerOf(b);
   if (c !== null) requestFrame(c);
 }
@@ -1469,22 +2263,51 @@ function drawOn(c: Container): void {
     const { w, h } = root.rect;
     queueMicrotask(() => fit(w, h));
   }
-  diff(root, null);
+  const scene = isComposited(c);
+  c.order = [];
+  if (scene) arrange(root, false, null);
+  else diff(root, null, c.anew);
+  c.anew = false;
   t = span("frame: diff", t);
+  // Whether some layer has glass.
+  glassy = false;
+  if (!scene)
+    for (const b of layers)
+      if (b.layer !== null && b.layer.owner === c && b.layer.glass !== null)
+        glassy = true;
+  if (glassy) c.order = layersIn(root, []);
+  listing = scene || glassy;
   for (const b of layers)
     if (b.layer !== null && b.layer.owner === c) paintLayer(b);
+  listing = false;
   t = span("frame: paint layers", t);
+  if (glassy) spreadDamage(c);
   let pixels = 0;
   const rects = c.damaged.length;
+  underLayers = scene;
   for (const d of c.damaged) {
     const a = intersect(d, root.rect);
     pixels += a.w * a.h;
-    paint(root, a, DEFAULT_COLOR, false);
+    if (glassy) {
+      if (a.w > 0 && a.h > 0) paintGlassy(c, a);
+    } else paint(root, a, DEFAULT_COLOR, false);
   }
-  c.damaged = [];
+  underLayers = false;
   clip();
-  t = span("frame: paint screen", t);
-  present();
+  if (scene) {
+    const now = sceneOf(c);
+    c.damaged = [];
+    t = span("frame: paint screen", t);
+    // The compositor has the screen: what's in the framebuffer's memory isn't shown.
+    discard();
+    const was = c.scene;
+    c.scene = now;
+    if (was === null || !sameScene(was, now)) compositor!.present(now);
+  } else {
+    c.damaged = [];
+    t = span("frame: paint screen", t);
+    present();
+  }
   t = span("frame: present", t);
   span("frame", t0);
   const ms = performance.now() - start;
@@ -1492,12 +2315,16 @@ function drawOn(c: Container): void {
     // Repaint everything over a copy, straight onto the screen, and compare:
     // what differs, the damage missed or compositing got wrong (blending into
     // a transparent surface rounds twice, so channels may be off by 2).
-    snapshot();
-    paint(root, root.rect, DEFAULT_COLOR, true);
-    clip();
-    const stale = compare(2);
-    if (stale !== undefined)
-      c.verify({ kind: "stale", ...stale, frame: c.frames });
+    if (scene) checkScene(c, c.verify);
+    else {
+      snapshot();
+      if (translucent) paintWhole(c);
+      else paint(root, root.rect, DEFAULT_COLOR, true);
+      clip();
+      const stale = compare(2);
+      if (stale !== undefined)
+        c.verify({ kind: "stale", ...stale, frame: c.frames });
+    }
     checkOverflow(root, "screen", c.frames, c.verify);
   }
   if (c.onFrame !== undefined)
@@ -2034,6 +2861,10 @@ const hostConfig = {
       if (props.hidden) hostConfig.hideInstance(b);
       else hostConfig.unhideInstance(b);
     }
+    if (!!props.layer !== !!old.layer && !b.hidden) {
+      undraw(b);
+      drawAgain(b);
+    }
     if (props.numberOfLines !== old.numberOfLines) changed(b);
     if (
       props.image !== old.image ||
@@ -2046,7 +2877,23 @@ const hostConfig = {
     if (sameStyle(b.style, style)) return;
     const was = b.style;
     b.style = style;
+    if (sameBut(was, style, COMPOSITED)) {
+      b.recompose = true;
+      markUp(b);
+      return;
+    }
+    b.soft = isSoft(style);
     if (b.node !== null) setStyle(b.node, style, borderOf(style), b.hidden);
+    // A compositor moves a layer without its being painted again.
+    if (
+      b.layer !== null &&
+      isComposited(b.layer.owner) &&
+      sameBut(was, style, PLACED)
+    ) {
+      b.recompose = true;
+      markUp(b);
+      return;
+    }
     if (INHERITED.some((k) => was[k] !== style[k])) {
       if (b.kind === "text" && b.node === null)
         changed(b); // a span: its <Text> wraps again
@@ -2122,6 +2969,10 @@ export type Root = {
 
 function resized(c: Container, s: Surface): void {
   resizeScreen(c.screen, s);
+  if (isComposited(c)) {
+    compositor!.invalidate();
+    c.scene = null;
+  }
   const root = c.root;
   if (c.fit !== null) {
     // Its size is its content's: only the screen changed.
@@ -2178,6 +3029,9 @@ function newContainer(
     lastClick: { at: -1e9, x: 0, y: 0, box: null },
     portal,
     fit,
+    anew: false,
+    order: [],
+    scene: null,
   };
   root.container = c;
   containers.add(c);

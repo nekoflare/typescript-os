@@ -3,6 +3,8 @@
 // stretch, flip and paste, text, three levels of undo, the menus with
 // their shortcuts and status bar help, and the dialogs. Pictures are files
 // (a window's `arg` is the one it opens with); one can become the desktop's wallpaper.
+// In the aero look it's Windows 7's: a ribbon (./ribbon) instead of the menus,
+// the tool box and the color box, over the same picture and tools.
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
@@ -23,6 +25,8 @@ import type { AppProps } from "@/shell/apps";
 import { log } from "@/shell/log";
 import { useTheme } from "@/shell/theme";
 import { useWM } from "@/shell/wm";
+import { SEVEN_TEXT, useSeven } from "@/shell/aero/controls";
+import { CloseGlyph } from "@/shell/aero/titlebar";
 import { TOOL_NAMES, paintCursor } from "./art";
 import type { CursorName, Tool } from "./art";
 import {
@@ -50,6 +54,17 @@ import {
   ToolBox,
 } from "./options";
 import type { Options } from "./options";
+import {
+  QUICK_H,
+  QuickAccess,
+  RIBBON_H,
+  Ribbon,
+  STATUS_H,
+  StatusBar7,
+  ZOOM_STEPS,
+  closeDropped,
+} from "./ribbon";
+import type { MainItem, Slot, TabName } from "./ribbon";
 import * as R from "./raster";
 import type { Box, Img } from "./raster";
 import {
@@ -69,10 +84,17 @@ import {
 import type { Menu, MenuItem, MessageSpec } from "./widgets";
 
 /** Where the picture sits in the gray workspace. */
-const MARGIN = 3;
+const MARGIN_95 = 3;
+/** The same in the aero look, on its blue. */
+const MARGIN_7 = 5;
 const DEFAULT_W = 480;
 const DEFAULT_H = 340;
+/** A new picture in the aero look, whose window is bigger. */
+const DEFAULT_7 = { w: 800, h: 400 };
 const HELP = "For Help, click Help Topics on the Help Menu.";
+
+/** Windows 7's blue behind the picture. */
+const WORKSPACE_7: [number, number] = [0xc5cfdf, 0xdbe5f3];
 
 type Sel = {
   x: number;
@@ -102,6 +124,19 @@ const FONTS: [string, FontFamily][] = [
   ["DejaVu Serif", "serif"],
   ["DejaVu Sans Mono", "monospace"],
 ];
+/** Those the aero look has: Windows 7's own font first. */
+const FONTS_7: [string, FontFamily][] = [["Segoe UI", "segoe"], ...FONTS];
+/** The pictures opened and saved here last, latest first. */
+const recent: string[] = [];
+const RECENT_MAX = 9;
+function remember(path: string): void {
+  const at = recent.indexOf(path);
+  if (at >= 0) recent.splice(at, 1);
+  recent.unshift(path);
+  recent.length = Math.min(recent.length, RECENT_MAX);
+}
+/** How many colors Windows 7's palette has room for besides its own. */
+const CUSTOM_MAX = 10;
 const SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72];
 
 /** What the mouse is doing on the canvas, between a press and its release. */
@@ -271,6 +306,32 @@ function StatusBarImpl({ api }: { api: { current: StatusApi | null } }) {
 }
 const StatusBar = memo(StatusBarImpl);
 
+/** The aero look's, which says no help, and has the picture's size and the zoom. */
+function StatusSevenImpl({
+  api,
+  picture,
+  zoom,
+  setZoom,
+}: {
+  api: { current: StatusApi | null };
+  picture: string;
+  zoom: number;
+  setZoom: (z: number) => void;
+}) {
+  const [pos, setPos] = useState("");
+  const [size, setSize] = useState("");
+  api.current = { help: () => {}, pos: setPos, size: setSize };
+  return (
+    <StatusBar7
+      pos={pos === "" ? "" : `${pos.replace(",", ", ")}px`}
+      size={size === "" ? "" : `${size.replace("x", " × ")}px`}
+      picture={picture}
+      zoom={zoom}
+      setZoom={setZoom}
+    />
+  );
+}
+
 /** What follows the pointer over the canvas: the eraser's square, the magnifier's frame. */
 type HoverApi = {
   set(
@@ -359,6 +420,97 @@ function Dotted({
           dither: d,
         }}
       />
+    </>
+  );
+}
+
+/** Windows 7's: blue dashes. */
+const DASH = 0xff3399ff;
+const DASHES = Uint32Array.from({ length: 8 }, (_, i) => (i < 4 ? DASH : 0));
+const DASH_ACROSS: Surface = { pixels: DASHES, width: 8, height: 1 };
+const DASH_DOWN: Surface = { pixels: DASHES, width: 1, height: 8 };
+function Dashed({
+  x,
+  y,
+  w,
+  h,
+}: {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}) {
+  const line = (
+    image: Surface,
+    left: number,
+    top: number,
+    width: number,
+    height: number,
+  ) => (
+    <View
+      image={image}
+      imageTile
+      style={{ position: "absolute", left, top, width, height }}
+    />
+  );
+  return (
+    <>
+      {line(DASH_ACROSS, x, y, w, 1)}
+      {line(DASH_ACROSS, x, y + h - 1, w, 1)}
+      {line(DASH_DOWN, x, y, 1, h)}
+      {line(DASH_DOWN, x + w - 1, y, 1, h)}
+    </>
+  );
+}
+
+/** The shadow of the page on Windows 7's blue: how dark it is, from the page out. */
+const SHADE_N = 9;
+const SHADE = (across: boolean, down: boolean): Surface => {
+  const width = across ? SHADE_N : 1;
+  const height = down ? SHADE_N : 1;
+  const pixels = new Uint32Array(width * height);
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++) {
+      const far = Math.hypot(across ? x : 0, down ? y : 0) / SHADE_N;
+      const a = Math.round(64 * Math.max(0, 1 - far));
+      const ch = (c: number): number => Math.round((c * a) / 255);
+      pixels[y * width + x] =
+        ((a << 24) | (ch(0x57) << 16) | (ch(0x6d) << 8) | ch(0x88)) >>> 0;
+    }
+  return { pixels, width, height };
+};
+const SHADE_RIGHT = SHADE(true, false);
+const SHADE_BELOW = SHADE(false, true);
+const SHADE_CORNER = SHADE(true, true);
+function PageShadow({
+  x,
+  y,
+  w,
+  h,
+}: {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}) {
+  const part = (
+    image: Surface,
+    left: number,
+    top: number,
+    width: number,
+    height: number,
+  ) => (
+    <View
+      image={image}
+      imageTile
+      style={{ position: "absolute", left, top, width, height }}
+    />
+  );
+  return (
+    <>
+      {part(SHADE_RIGHT, x + w, y + SHADE_N, SHADE_N, h - SHADE_N)}
+      {part(SHADE_BELOW, x + SHADE_N, y + h, w - SHADE_N, SHADE_N)}
+      {part(SHADE_CORNER, x + w, y + h, SHADE_N, SHADE_N)}
     </>
   );
 }
@@ -489,12 +641,19 @@ export function Paint({ id, arg, width, height }: AppProps) {
   const wm = useWM();
   const { theme, setTheme } = useTheme();
   const area = { w: width, h: height };
+  const seven = useSeven();
+  const MARGIN = seven ? MARGIN_7 : MARGIN_95;
+  /** The sunken edge around the canvas, which Windows 7's hasn't. */
+  const EDGE = seven ? 0 : 2;
+  const [newW, newH] = seven
+    ? [DEFAULT_7.w, DEFAULT_7.h]
+    : [DEFAULT_W, DEFAULT_H];
 
   // ---- The document ----
   // useState's initializer runs once; useRef's argument would make a new
   // canvas on every render.
   const [docInit] = useState(() => ({
-    img: R.newImage(DEFAULT_W, DEFAULT_H, WHITE),
+    img: R.newImage(newW, newH, WHITE),
     undo: [] as Img[],
     redo: [] as Img[],
     dirty: false,
@@ -505,7 +664,8 @@ export function Paint({ id, arg, width, height }: AppProps) {
   const [, setVer] = useState(0);
   const bump = () => setVer((v) => v + 1);
   const d = doc.current;
-  const name = d.path === null ? "untitled" : basename(d.path);
+  const name =
+    d.path !== null ? basename(d.path) : seven ? "Untitled" : "untitled";
 
   // ---- Tools and colors ----
   const [tool, setToolState] = useState<Tool>("pencil");
@@ -514,9 +674,14 @@ export function Paint({ id, arg, width, height }: AppProps) {
   const [fg, setFg] = useState(BLACK);
   const [bg, setBg] = useState(WHITE);
   const [palette, setPalette] = useState(PALETTE);
+  // What Windows 7's ribbon has besides: the color that's chosen next, and the user's own.
+  const [slot, setSlot] = useState<Slot>("fg");
+  const [custom, setCustom] = useState<number[]>([]);
+  const [tab, setTab] = useState<TabName>("home");
+  const [mainMenu, setMainMenu] = useState(false);
   const [textStyle, setTextStyle] = useState<TextStyle>({
-    family: "pixel",
-    size: 8,
+    family: seven ? "segoe" : "pixel",
+    size: seven ? 11 : 8,
     bold: false,
     italic: false,
     underline: false,
@@ -781,6 +946,9 @@ export function Paint({ id, arg, width, height }: AppProps) {
   const setTool = (t: Tool) => {
     settle();
     if (t === "picker" && tool !== "picker") prevTool.current = tool;
+    // The Text tab comes with the tool, and goes with it.
+    if (t === "text") setTab("text");
+    else if (tab === "text") setTab("home");
     setToolState(t);
     setCursorName(cursorFor(t));
   };
@@ -1484,7 +1652,7 @@ export function Paint({ id, arg, width, height }: AppProps) {
       setTextBox(null);
       curve.current = null;
       poly.current = null;
-      d.img = R.newImage(DEFAULT_W, DEFAULT_H, WHITE);
+      d.img = R.newImage(newW, newH, WHITE);
       d.undo = [];
       d.redo = [];
       d.dirty = false;
@@ -1509,6 +1677,7 @@ export function Paint({ id, arg, width, height }: AppProps) {
       .then(() => {
         d.path = path;
         d.dirty = false;
+        remember(path);
         bump();
         log("paint", `saved ${path} (${d.img.width}x${d.img.height})`);
         const after = pendingAfterSave.current;
@@ -1533,6 +1702,7 @@ export function Paint({ id, arg, width, height }: AppProps) {
         d.redo = [];
         d.dirty = false;
         d.path = path;
+        remember(path);
         setScroll({ x: 0, y: 0 });
         bump();
         log("paint", `opened ${path} (${p.width}x${p.height})`);
@@ -2005,6 +2175,16 @@ export function Paint({ id, arg, width, height }: AppProps) {
       }
     }
     const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    if (seven && e.altKey && key.length === 1) {
+      const there: Record<string, () => void> = {
+        f: () => setMainMenu(true),
+        h: () => setTab("home"),
+        v: () => setTab("view"),
+      };
+      if (there[key] === undefined) return;
+      there[key]();
+      return e.stopPropagation();
+    }
     if (e.altKey && key.length === 1) {
       const m = MENUS.find((x) => accessKey(x.name) === key);
       if (m !== undefined) {
@@ -2016,7 +2196,11 @@ export function Paint({ id, arg, width, height }: AppProps) {
       e.stopPropagation();
       f();
     };
+    if (seven && key === "F11")
+      return run(() => (settle(), setViewBitmap(true)));
     if (key === "Escape") {
+      if (mainMenu) return run(() => setMainMenu(false));
+      if (seven && closeDropped()) return e.stopPropagation();
       if (menu !== null) return run(() => setMenu(null));
       return run(() => {
         const g = gesture.current;
@@ -2055,6 +2239,17 @@ export function Paint({ id, arg, width, height }: AppProps) {
       f: () => (settle(), setViewBitmap(true)),
       PageUp: () => setZoom(1),
       PageDown: () => setZoom(4),
+      // Windows 7's own, where they're others, or there's nothing to show or hide.
+      ...(seven
+        ? {
+            a: selectAll,
+            t: () => {},
+            y: repeat,
+            PageUp: () => setZoom(ZOOM_STEPS.find((z) => z > zoom) ?? zoom),
+            PageDown: () =>
+              setZoom([...ZOOM_STEPS].reverse().find((z) => z < zoom) ?? zoom),
+          }
+        : {}),
     };
     const f = shortcuts[key];
     if (f !== undefined) run(f);
@@ -2089,38 +2284,53 @@ export function Paint({ id, arg, width, height }: AppProps) {
 
   const ox = MARGIN - sx;
   const oy = MARGIN - sy;
-  const handle = (x: number, y: number, key: string) => (
+  const handle = (x: number, y: number, key: string, out = 1) => (
     <View
       key={key}
       style={{
         position: "absolute",
-        left: x,
-        top: y,
-        width: 3,
-        height: 3,
-        backgroundColor: 0x000080,
+        ...(seven
+          ? {
+              left: x - out,
+              top: y - out,
+              width: 5,
+              height: 5,
+              backgroundColor: WHITE,
+              borderWidth: 1,
+              borderColor: 0x555555,
+            }
+          : {
+              left: x,
+              top: y,
+              width: 3,
+              height: 3,
+              backgroundColor: 0x000080,
+            }),
       }}
     />
   );
+  const Marked = seven ? Dashed : Dotted;
 
   const canvas = (
     <View
-      style={{ flexGrow: 1, bevel: "sunken" }}
-      onLayout={(r) =>
-        setFrame((f) =>
-          f.w === r.w - 4 && f.h === r.h - 4 ? f : { w: r.w - 4, h: r.h - 4 },
-        )
-      }
+      style={{ flexGrow: 1, ...(seven ? {} : { bevel: "sunken" }) }}
+      onLayout={(r) => {
+        const w = r.w - 2 * EDGE;
+        const h = r.h - 2 * EDGE;
+        setFrame((f) => (f.w === w && f.h === h ? f : { w, h }));
+      }}
     >
       <View
         testID="paint-canvas"
         style={{
           position: "absolute",
-          left: 2,
-          top: 2,
+          left: EDGE,
+          top: EDGE,
           width: viewW,
           height: viewH,
-          backgroundColor: SHADOW,
+          ...(seven
+            ? { backgroundGradient: WORKSPACE_7 }
+            : { backgroundColor: SHADOW }),
         }}
         cursor={paintCursor(cursor)}
         onMouseDown={onDown}
@@ -2137,6 +2347,7 @@ export function Paint({ id, arg, width, height }: AppProps) {
           setScroll({ x: sx, y: clampInt(sy + e.deltaY, 0, maxY) })
         }
       >
+        {seven ? <PageShadow x={ox} y={oy} w={W * zoom} h={H * zoom} /> : null}
         <View
           ref={(b) => void (canvasBox.current = b)}
           image={d.img}
@@ -2162,9 +2373,9 @@ export function Paint({ id, arg, width, height }: AppProps) {
             }}
           />
         ) : null}
-        {handle(ox + W * zoom, oy + ((H * zoom) >> 1) - 1, "e")}
-        {handle(ox + ((W * zoom) >> 1) - 1, oy + H * zoom, "s")}
-        {handle(ox + W * zoom, oy + H * zoom, "se")}
+        {handle(ox + W * zoom, oy + ((H * zoom) >> 1) - 1, "e", 0)}
+        {handle(ox + ((W * zoom) >> 1) - 1, oy + H * zoom, "s", 0)}
+        {handle(ox + W * zoom, oy + H * zoom, "se", 0)}
         {sel !== null && selLook !== null ? (
           <>
             <View
@@ -2179,7 +2390,7 @@ export function Paint({ id, arg, width, height }: AppProps) {
                 height: sel.img.height * zoom,
               }}
             />
-            <Dotted
+            <Marked
               x={ox + sel.x * zoom - 1}
               y={oy + sel.y * zoom - 1}
               w={sel.img.width * zoom + 2}
@@ -2219,7 +2430,7 @@ export function Paint({ id, arg, width, height }: AppProps) {
                 height: textBox.h * zoom,
               }}
             />
-            <Dotted
+            <Marked
               x={ox + textBox.x * zoom - 1}
               y={oy + textBox.y * zoom - 1}
               w={textBox.w * zoom + 2}
@@ -2228,7 +2439,7 @@ export function Paint({ id, arg, width, height }: AppProps) {
           </>
         ) : null}
         {preview !== null ? (
-          <Dotted
+          <Marked
             x={ox + preview.x * zoom}
             y={oy + preview.y * zoom}
             w={Math.max(1, preview.w * zoom)}
@@ -2241,8 +2452,8 @@ export function Paint({ id, arg, width, height }: AppProps) {
         <View
           style={{
             position: "absolute",
-            left: 2 + viewW,
-            top: 2,
+            left: EDGE + viewW,
+            top: EDGE,
             width: 16,
             height: viewH,
           }}
@@ -2263,8 +2474,8 @@ export function Paint({ id, arg, width, height }: AppProps) {
         <View
           style={{
             position: "absolute",
-            left: 2,
-            top: 2 + viewH,
+            left: EDGE,
+            top: EDGE + viewH,
             width: viewW,
             height: 16,
           }}
@@ -2285,11 +2496,11 @@ export function Paint({ id, arg, width, height }: AppProps) {
         <View
           style={{
             position: "absolute",
-            left: 2 + viewW,
-            top: 2 + viewH,
+            left: EDGE + viewW,
+            top: EDGE + viewH,
             width: 16,
             height: 16,
-            backgroundColor: FACE,
+            backgroundColor: seven ? 0xf0f0f0 : FACE,
           }}
         />
       ) : null}
@@ -2297,7 +2508,7 @@ export function Paint({ id, arg, width, height }: AppProps) {
   );
 
   const fontsBar =
-    tool === "text" && show.text ? (
+    tool === "text" && show.text && !seven ? (
       <FontsBar
         style={textStyle}
         set={setTextStyle}
@@ -2311,19 +2522,64 @@ export function Paint({ id, arg, width, height }: AppProps) {
         style={{
           position: "absolute",
           right: 24,
-          top: 40,
           width: 140,
           height: 120,
-          backgroundColor: FACE,
-          bevel: "window",
-          padding: 1,
+          ...(seven
+            ? {
+                top: RIBBON_H + QUICK_H + 12,
+                backgroundColor: 0xc3d5ea,
+                borderWidth: 1,
+                borderColor: 0x3f5570,
+                borderRadius: 4,
+                innerBorder: { color: 0xffffff, alpha: 170 },
+                paddingX: 5,
+                paddingBottom: 5,
+              }
+            : {
+                top: 40,
+                backgroundColor: FACE,
+                bevel: "window",
+                padding: 1,
+              }),
         }}
       >
-        <TitleBar
-          title=""
-          onClose={() => setShow((s) => ({ ...s, thumb: false }))}
-        />
-        <View style={{ flexGrow: 1, backgroundColor: SHADOW, margin: 1 }}>
+        {seven ? (
+          <View
+            style={{ height: 21, flexDirection: "row", alignItems: "center" }}
+          >
+            <View style={{ flexGrow: 1 }}>
+              <Text>Thumbnail</Text>
+            </View>
+            <View
+              testID="paint-thumb-close"
+              style={{
+                width: 26,
+                height: 15,
+                marginBottom: 4,
+                alignItems: "center",
+                justifyContent: "center",
+                borderRadius: [0, 0, 3, 3],
+                backgroundGradient: [0xd98d7e, 0xb8391f],
+              }}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={() => toggle("thumb")}
+            >
+              <CloseGlyph small />
+            </View>
+          </View>
+        ) : (
+          <TitleBar
+            title=""
+            onClose={() => setShow((s) => ({ ...s, thumb: false }))}
+          />
+        )}
+        <View
+          style={{
+            flexGrow: 1,
+            backgroundColor: seven ? 0xc7d1e0 : SHADOW,
+            margin: seven ? 0 : 1,
+          }}
+        >
           <View
             ref={(b) => void (thumbBox.current = b)}
             image={d.img}
@@ -2406,9 +2662,16 @@ export function Paint({ id, arg, width, height }: AppProps) {
       dlg = (
         <EditColorsDialog
           area={area}
-          color={i >= 0 ? palette[i] : fg}
+          color={i >= 0 ? palette[i] : seven && slot === "bg" ? bg : fg}
           onClose={close}
           onOk={(c) => {
+            if (seven) {
+              // It's the color in use from now on, and has a place in the palette.
+              (slot === "fg" ? setFg : setBg)(c);
+              return setCustom((l) =>
+                l.includes(c) ? l : [...l, c].slice(-CUSTOM_MAX),
+              );
+            }
             if (i >= 0) setPalette(palette.map((v, j) => (j === i ? c : v)));
             setFg(c);
           }}
@@ -2448,6 +2711,164 @@ export function Paint({ id, arg, width, height }: AppProps) {
         />
       );
     else if (k === "about") dlg = <AboutDialog area={area} onClose={close} />;
+  }
+
+  const fullPicture = viewBitmap ? (
+    <View
+      testID="paint-viewbitmap"
+      style={{
+        position: "absolute",
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+        backgroundColor: BLACK,
+      }}
+      onMouseDown={(e) => (e.stopPropagation(), setViewBitmap(false))}
+    >
+      <View image={d.img} style={{ width: W, height: H }} />
+    </View>
+  ) : null;
+  const messageBox =
+    message !== null ? (
+      <MessageBox spec={message} area={area} onClose={() => setMessage(null)} />
+    ) : null;
+
+  if (seven) {
+    const showHelp = () =>
+      setMessage({
+        title: "Paint Help",
+        icon: "info",
+        text: "Pick a tool on the Home tab and draw on the white page.\nLeft button: Color 1. Right button: Color 2.\nChoose Color 1 or Color 2, and then its color; Edit colors makes others.\nDrag the small squares at the page's edges to resize it.",
+        buttons: [{ label: "OK", onClick: () => {} }],
+      });
+    const save = () =>
+      d.path === null ? setDialog({ kind: "save" }) : savePicture(d.path);
+    const main: (MainItem | null)[] = [
+      { label: "New", img: "new", onPick: newPicture, testID: "paint-new" },
+      {
+        label: "Open",
+        img: "open",
+        onPick: () => setDialog({ kind: "open" }),
+        testID: "paint-open",
+      },
+      { label: "Save", img: "save", onPick: save },
+      {
+        label: "Save as",
+        img: "saveAs",
+        onPick: () => setDialog({ kind: "save" }),
+        testID: "paint-saveas",
+      },
+      null,
+      {
+        label: "Set as desktop background",
+        img: "wallpaper",
+        more: [
+          { label: "Tile", img: "tile", onPick: () => setWallpaper(true) },
+          { label: "Center", img: "center", onPick: () => setWallpaper(false) },
+        ],
+      },
+      null,
+      {
+        label: "Properties",
+        img: "properties",
+        onPick: () => setDialog({ kind: "attributes" }),
+      },
+      {
+        label: "About Paint",
+        img: "about",
+        onPick: () => setDialog({ kind: "about" }),
+      },
+      { label: "Exit", img: "exit", onPick: exit, testID: "paint-exit" },
+    ];
+    return (
+      <View
+        testID="paint"
+        style={{ flexGrow: 1, backgroundColor: 0xf0f0f0, ...SEVEN_TEXT }}
+        onKeyDown={onKeyDown}
+      >
+        <Ribbon
+          width={width}
+          tab={tab}
+          setTab={setTab}
+          menu={main}
+          recent={recent}
+          onRecent={(path) => confirmDiscard(() => openPicture(path))}
+          menuOpen={mainMenu}
+          setMenuOpen={setMainMenu}
+          tool={tool}
+          setTool={setTool}
+          opts={opts}
+          setOpts={setOpts}
+          colors={{ fg, bg }}
+          slot={slot}
+          setSlot={setSlot}
+          pick={(c, which) => (which === "fg" ? setFg(c) : setBg(c))}
+          custom={custom}
+          editColors={() => setDialog({ kind: "colors" })}
+          hasSelection={hasSel}
+          canPaste={clipboard !== null}
+          cut={() => (copy(), clearSel())}
+          copy={copy}
+          paste={paste}
+          selectAll={selectAll}
+          clear={clearSel}
+          invert={invertColors}
+          resize={() => setDialog({ kind: "stretch" })}
+          flipRotate={flipRotate}
+          zoom={zoom}
+          setZoom={(z) => setZoom(z)}
+          show={show}
+          toggle={toggle}
+          fullScreen={() => (settle(), setViewBitmap(true))}
+          text={{
+            font: (FONTS_7.find((f) => f[1] === textStyle.family) ??
+              FONTS_7[0])[0],
+            fonts: FONTS_7.map((f) => f[0]),
+            setFont: (i) =>
+              setTextStyle({ ...textStyle, family: FONTS_7[i][1] }),
+            size: textStyle.size,
+            sizes: SIZES,
+            setSize: (i) => setTextStyle({ ...textStyle, size: SIZES[i] }),
+            bold: textStyle.bold,
+            italic: textStyle.italic,
+            underline: textStyle.underline,
+            toggle: (k) => setTextStyle({ ...textStyle, [k]: !textStyle[k] }),
+          }}
+          help={showHelp}
+        />
+        <QuickAccess
+          buttons={[
+            { img: "save", off: false, onClick: save },
+            {
+              img: "undo",
+              off: d.undo.length === 0 && textBox === null,
+              onClick: undo,
+            },
+            { img: "redo", off: d.redo.length === 0, onClick: repeat },
+          ]}
+        />
+        <View
+          style={{
+            height: height - RIBBON_H - QUICK_H - (show.status ? STATUS_H : 0),
+          }}
+        >
+          {canvas}
+        </View>
+        {show.status ? (
+          <StatusSevenImpl
+            api={status}
+            picture={`${W} × ${H}px`}
+            zoom={zoom}
+            setZoom={(z) => setZoom(z)}
+          />
+        ) : null}
+        {thumbnail}
+        {fullPicture}
+        {dlg}
+        {messageBox}
+      </View>
+    );
   }
 
   return (
@@ -2503,22 +2924,7 @@ export function Paint({ id, arg, width, height }: AppProps) {
       {show.status ? <StatusBar api={status} /> : null}
       {fontsBar}
       {thumbnail}
-      {viewBitmap ? (
-        <View
-          testID="paint-viewbitmap"
-          style={{
-            position: "absolute",
-            left: 0,
-            top: 0,
-            right: 0,
-            bottom: 0,
-            backgroundColor: BLACK,
-          }}
-          onMouseDown={(e) => (e.stopPropagation(), setViewBitmap(false))}
-        >
-          <View image={d.img} style={{ width: W, height: H }} />
-        </View>
-      ) : null}
+      {fullPicture}
       {openMenu !== undefined ? (
         <MenuPopup
           menu={openMenu}
@@ -2528,13 +2934,7 @@ export function Paint({ id, arg, width, height }: AppProps) {
         />
       ) : null}
       {dlg}
-      {message !== null ? (
-        <MessageBox
-          spec={message}
-          area={area}
-          onClose={() => setMessage(null)}
-        />
-      ) : null}
+      {messageBox}
     </View>
   );
 }

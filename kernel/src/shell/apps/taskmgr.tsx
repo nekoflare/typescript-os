@@ -3,10 +3,20 @@
 // has the LED meters and the scrolling green-grid history graphs. The
 // numbers are TypeScriptOS's own: CPU load is the share of time the event loop
 // wasn't halted, "memory" is the GC heap, the processes are the kernel and
-// the open windows (one address space, one thread).
+// the open windows (one address space, one thread). In the aero look it's
+// Windows 7's: its menus, its Performance page and its status bar.
+import {
+  Ground,
+  HEADER_TEXT,
+  SevenHeader,
+  VIEW_EDGE,
+  rowStyle,
+  useControlColors,
+  useSeven,
+} from "@/shell/aero/controls";
 import { isNotResponding } from "@/shell/agent-app";
 import { gc, gcStats, machineInfo } from "jsos:intrinsics";
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Text, View } from "@/react-fb";
 import type { Style } from "@/react-fb";
@@ -18,20 +28,29 @@ import { formatIp, maskOf, withoutZone } from "@/net/addr";
 import type { Nic } from "@/net/nic";
 import { interruptStats } from "@/hw/irq/irq";
 import type { AppProps } from "@/shell/apps";
-import { APPS, app } from "@/shell/apps";
+import { APPS, SHOWN_APPS, app } from "@/shell/apps";
 import { formatDuration } from "@/shell/clock";
 import { useClassic, useColors, useTheme } from "@/shell/theme";
 import type { Win } from "@/shell/wm";
 import { useSession } from "@/session";
 import { useWM } from "@/shell/wm";
 import { AppIcon, Button } from "@/shell/ui";
-import { TAB_H, TabFace as ClassicTabFace } from "./paint/widgets";
+import { StatusBar } from "@/shell/aero/controls-pages";
+import {
+  MenuBar,
+  MenuPopup,
+  PushButton,
+  TAB_H,
+  TabFace as ClassicTabFace,
+} from "./paint/widgets";
 
 const HISTORY = 240;
-const GREEN = 0x00ff00;
+export const GREEN = 0x00ff00;
 const DIM_GREEN = 0x008000;
 const GRID = 0x008040;
 const YELLOW = 0xffff00;
+/** The memory's line in Windows 7's. */
+export const BLUE_7 = 0x0080ff;
 const STEP = 3;
 const CELL = 12;
 
@@ -108,8 +127,11 @@ function Group({
   children?: ReactNode;
   style?: Style;
 }) {
+  const { FONT } = useControlColors();
   const C = useColors();
   const classic = useClassic();
+  const seven = useSeven();
+  const ground = useContext(Ground);
   return (
     <View style={{ paddingTop: 16, paddingX: 7, paddingBottom: 7, ...style }}>
       {classic ? (
@@ -146,8 +168,8 @@ function Group({
             right: 0,
             bottom: 0,
             borderWidth: 1,
-            borderColor: C.surface2,
-            borderRadius: 6,
+            borderColor: seven ? 0xd5dfe5 : C.surface2,
+            borderRadius: seven ? 3 : 6,
           }}
         />
       )}
@@ -157,13 +179,37 @@ function Group({
           left: 6,
           top: 0,
           paddingX: 2,
-          backgroundColor: C.base,
+          backgroundColor: seven ? ground : C.base,
         }}
       >
-        <Text style={{ fontSize: 13 }}>{label}</Text>
+        <Text style={{ fontSize: FONT }}>{label}</Text>
       </View>
       {children}
     </View>
+  );
+}
+
+/** The edge around Windows 7's meters and graphs, 2 pixels wide: dark on the top and left, light on the others. */
+function WellEdge7() {
+  const strips: [Style, number][] = [
+    [{ left: 0, top: 0, right: 0, height: 1 }, 0xa0a0a0],
+    [{ left: 0, top: 0, bottom: 0, width: 1 }, 0xa0a0a0],
+    [{ left: 1, top: 1, right: 1, height: 1 }, 0x696969],
+    [{ left: 1, top: 1, bottom: 1, width: 1 }, 0x696969],
+    [{ right: 1, top: 1, bottom: 1, width: 1 }, 0xe3e3e3],
+    [{ left: 1, right: 1, bottom: 1, height: 1 }, 0xe3e3e3],
+    [{ right: 0, top: 0, bottom: 0, width: 1 }, 0xffffff],
+    [{ left: 0, right: 0, bottom: 0, height: 1 }, 0xffffff],
+  ];
+  return (
+    <>
+      {strips.map(([at, color], i) => (
+        <View
+          key={i}
+          style={{ position: "absolute", ...at, backgroundColor: color }}
+        />
+      ))}
+    </>
   );
 }
 
@@ -177,16 +223,23 @@ function Well({
   style?: Style;
   onSize?: (w: number, h: number) => void;
 }) {
+  const { SUNKEN } = useControlColors();
   const classic = useClassic();
+  const seven = useSeven();
   return (
     <View
       style={{
         flexGrow: 1,
-        ...(classic ? { bevel: "sunken" as const } : { borderRadius: 4 }),
+        ...(classic
+          ? { ...SUNKEN }
+          : seven
+            ? { padding: 2 }
+            : { borderRadius: 4 }),
         backgroundColor: 0x000000,
         ...style,
       }}
     >
+      {seven ? <WellEdge7 /> : null}
       <View
         style={{ flexGrow: 1 }}
         onLayout={onSize && ((r) => onSize(r.w, r.h))}
@@ -207,6 +260,13 @@ function Meter({
   label: string;
   testID?: string;
 }) {
+  const { FONT } = useControlColors();
+  const seven = useSeven();
+  /** Windows 7's bars that aren't lit are green on every other pixel. */
+  const dash = (on: boolean): Style =>
+    on || !seven
+      ? { backgroundColor: on ? GREEN : DIM_GREEN }
+      : { dither: [DIM_GREEN, 0x000000] };
   const [h, setH] = useState(0);
   const rows = Math.max(0, Math.floor(h / 3));
   const lit = Math.round(Math.max(0, Math.min(1, fraction)) * rows);
@@ -241,25 +301,13 @@ function Meter({
                   gap: 1,
                 }}
               >
-                <View
-                  style={{
-                    width: 16,
-                    height: 2,
-                    backgroundColor: on ? GREEN : DIM_GREEN,
-                  }}
-                />
-                <View
-                  style={{
-                    width: 16,
-                    height: 2,
-                    backgroundColor: on ? GREEN : DIM_GREEN,
-                  }}
-                />
+                <View style={{ width: 16, height: 2, ...dash(on) }} />
+                <View style={{ width: 16, height: 2, ...dash(on) }} />
               </View>
             );
           })}
         </View>
-        <Text testID={testID} style={{ fontSize: 13, color: GREEN }}>
+        <Text testID={testID} style={{ fontSize: FONT, color: GREEN }}>
           {label}
         </Text>
       </View>
@@ -268,7 +316,7 @@ function Meter({
 }
 
 /** A history graph: a green grid that scrolls left with each sample, and the values as a line. */
-function Graph({
+export function Graph({
   values,
   count,
   max,
@@ -376,10 +424,11 @@ function Figure({
   value: number | string;
   testID?: string;
 }) {
+  const { FONT } = useControlColors();
   return (
     <View style={{ flexDirection: "row", height: 15, alignItems: "center" }}>
-      <Text style={{ fontSize: 13, flexGrow: 1 }}>{label}</Text>
-      <Text testID={testID} style={{ fontSize: 13 }}>
+      <Text style={{ fontSize: FONT, flexGrow: 1 }}>{label}</Text>
+      <Text testID={testID} style={{ fontSize: FONT }}>
         {String(value)}
       </Text>
     </View>
@@ -403,37 +452,59 @@ function ListView({
   onActivate?: (key: string) => void;
   testID?: string;
 }) {
+  const { SUNKEN, RAISED, FONT } = useControlColors();
   const C = useColors();
   const classic = useClassic();
   const { theme } = useTheme();
+  const seven = useSeven();
+  const [hover, setHover] = useState<string | null>(null);
   return (
     <View
       testID={testID}
       style={{
         flexGrow: 1,
         backgroundColor: C.mantle,
-        ...(classic ? { bevel: "sunken" as const } : { borderRadius: 6 }),
+        ...(classic ? { ...SUNKEN } : seven ? VIEW_EDGE : { borderRadius: 6 }),
       }}
     >
-      <View style={{ flexDirection: "row", height: 18 }}>
-        {columns.map((c, i) => (
-          <View
-            key={c.title}
-            style={{
-              width: c.width,
-              ...(i === columns.length - 1 ? { flexGrow: 1 } : {}),
-              justifyContent: "center",
-              paddingX: 5,
-              backgroundColor: C.base,
-              ...(classic ? { bevel: "raised" as const } : {}),
-              alignItems: c.right ? "end" : "start",
-            }}
-          >
-            <Text numberOfLines={1} style={{ fontSize: 13 }}>
-              {c.title}
-            </Text>
-          </View>
-        ))}
+      <View style={{ flexDirection: "row", height: seven ? 22 : 18 }}>
+        {columns.map((c, i) =>
+          seven ? (
+            <SevenHeader
+              key={c.title}
+              style={{
+                width: c.width,
+                ...(i === columns.length - 1 ? { flexGrow: 1 } : {}),
+                paddingX: 6,
+                alignItems: c.right ? "end" : "start",
+              }}
+            >
+              <Text
+                numberOfLines={1}
+                style={{ fontSize: FONT, color: HEADER_TEXT }}
+              >
+                {c.title}
+              </Text>
+            </SevenHeader>
+          ) : (
+            <View
+              key={c.title}
+              style={{
+                width: c.width,
+                ...(i === columns.length - 1 ? { flexGrow: 1 } : {}),
+                justifyContent: "center",
+                paddingX: 5,
+                backgroundColor: C.base,
+                ...(classic ? { ...RAISED } : {}),
+                alignItems: c.right ? "end" : "start",
+              }}
+            >
+              <Text numberOfLines={1} style={{ fontSize: FONT }}>
+                {c.title}
+              </Text>
+            </View>
+          ),
+        )}
       </View>
       {rows.map((r) => {
         const on = r.key === selected;
@@ -443,14 +514,17 @@ function ListView({
             testID={testID && `${testID}-${r.key}`}
             style={{
               flexDirection: "row",
-              height: 17,
+              height: seven ? 20 : 17,
               alignItems: "center",
-              color: on ? 0xffffff : C.text,
+              color: on && !seven ? 0xffffff : C.text,
+              ...(seven ? rowStyle({ on, hover: hover === r.key }) : {}),
             }}
+            onMouseEnter={() => seven && setHover(r.key)}
+            onMouseLeave={() => seven && setHover(null)}
             onMouseDown={() => onSelect(r.key)}
             onDoubleClick={() => onActivate && onActivate(r.key)}
           >
-            {on ? (
+            {on && !seven ? (
               <View
                 style={{
                   position: "absolute",
@@ -477,7 +551,7 @@ function ListView({
                 {typeof r.cells[i] === "object" ? (
                   r.cells[i]
                 ) : (
-                  <Text numberOfLines={1} style={{ fontSize: 13 }}>
+                  <Text numberOfLines={1} style={{ fontSize: FONT }}>
                     {String(r.cells[i])}
                   </Text>
                 )}
@@ -502,7 +576,19 @@ function DialogButton({
   testID?: string;
   disabled?: boolean;
 }) {
+  const { FONT } = useControlColors();
   const C = useColors();
+  const seven = useSeven();
+  if (seven)
+    return (
+      <PushButton
+        label={children}
+        width={children.length > 10 ? 97 : 84}
+        disabled={disabled}
+        onClick={onClick}
+        testID={testID}
+      />
+    );
   return (
     <Button
       testID={testID}
@@ -514,7 +600,7 @@ function DialogButton({
         color: disabled ? 0x808080 : C.text,
       }}
     >
-      <Text style={{ fontSize: 13 }}>{children}</Text>
+      <Text style={{ fontSize: FONT }}>{children}</Text>
     </Button>
   );
 }
@@ -523,17 +609,21 @@ function DialogButton({
 
 /** A label with its access key (the letter after "&") underlined, as Windows draws menu names. */
 function Mnemonic({ label }: { label: string }) {
+  const { FONT } = useControlColors();
   const C = useColors();
+  const seven = useSeven();
   const at = label.indexOf("&");
-  if (at < 0) return <Text style={{ fontSize: 13 }}>{label}</Text>;
+  if (seven)
+    return <Text style={{ fontSize: FONT }}>{label.replace("&", "")}</Text>;
+  if (at < 0) return <Text style={{ fontSize: FONT }}>{label}</Text>;
   const before = label.slice(0, at);
   const key = label[at + 1];
   const after = label.slice(at + 2);
   return (
     <View style={{ flexDirection: "row" }}>
-      {before ? <Text style={{ fontSize: 13 }}>{before}</Text> : null}
+      {before ? <Text style={{ fontSize: FONT }}>{before}</Text> : null}
       <View>
-        <Text style={{ fontSize: 13 }}>{key}</Text>
+        <Text style={{ fontSize: FONT }}>{key}</Text>
         <View
           style={{
             position: "absolute",
@@ -545,7 +635,7 @@ function Mnemonic({ label }: { label: string }) {
           }}
         />
       </View>
-      {after ? <Text style={{ fontSize: 13 }}>{after}</Text> : null}
+      {after ? <Text style={{ fontSize: FONT }}>{after}</Text> : null}
     </View>
   );
 }
@@ -568,9 +658,11 @@ function Dropdown({
   at: Style;
   close: () => void;
 }) {
+  const { FONT } = useControlColors();
   const C = useColors();
   const classic = useClassic();
   const { theme } = useTheme();
+  const seven = useSeven();
   const [hover, setHover] = useState(-1);
   return (
     <View
@@ -582,7 +674,9 @@ function Dropdown({
         padding: 2,
         ...(classic
           ? { bevel: "window" as const }
-          : { borderRadius: 6, borderWidth: 1, borderColor: C.surface2 }),
+          : seven
+            ? { borderWidth: 1, borderColor: 0x979797, shadow: 4 }
+            : { borderRadius: 6, borderWidth: 1, borderColor: C.surface2 }),
       }}
     >
       {items.map((it, i) =>
@@ -591,7 +685,12 @@ function Dropdown({
             key={i}
             style={{ height: 8, justifyContent: "center", paddingX: 1 }}
           >
-            <View style={{ height: 1, backgroundColor: 0x808080 }} />
+            <View
+              style={{
+                height: 1,
+                backgroundColor: seven ? 0xe0e0e0 : 0x808080,
+              }}
+            />
             <View style={{ height: 1, backgroundColor: 0xffffff }} />
           </View>
         ) : (
@@ -599,12 +698,16 @@ function Dropdown({
             key={i}
             testID={it.testID}
             style={{
-              height: 17,
+              height: seven ? 22 : 17,
               flexDirection: "row",
               alignItems: "center",
               paddingRight: 16,
-              backgroundColor: hover === i ? theme.accent : C.base,
-              color: hover === i ? 0xffffff : C.text,
+              ...(seven
+                ? rowStyle({ hover: hover === i })
+                : {
+                    backgroundColor: hover === i ? theme.accent : C.base,
+                    color: hover === i ? 0xffffff : C.text,
+                  }),
             }}
             onMouseEnter={() => setHover(i)}
             onMouseLeave={() => setHover(-1)}
@@ -613,10 +716,10 @@ function Dropdown({
               if (it.onClick) it.onClick();
             }}
           >
-            <View style={{ width: 20, alignItems: "center" }}>
-              {it.checked ? <Text style={{ fontSize: 13 }}>•</Text> : null}
+            <View style={{ width: seven ? 30 : 20, alignItems: "center" }}>
+              {it.checked ? <Text style={{ fontSize: FONT }}>•</Text> : null}
             </View>
-            <Text style={{ fontSize: 13 }}>{it.label}</Text>
+            <Text style={{ fontSize: FONT }}>{it.label}</Text>
           </View>
         ),
       )}
@@ -645,9 +748,11 @@ function TabFace({
   selected: boolean;
   style: Style;
 }) {
+  const { FONT } = useControlColors();
   const C = useColors();
   const classic = useClassic();
-  if (classic)
+  const seven = useSeven();
+  if (classic || seven)
     return <ClassicTabFace label={label} color={C.text} style={style} />;
   return (
     <View
@@ -662,7 +767,7 @@ function TabFace({
     >
       <Text
         numberOfLines={1}
-        style={{ fontSize: 13, marginTop: selected ? -2 : 0 }}
+        style={{ fontSize: FONT, marginTop: selected ? -2 : 0 }}
       >
         {label}
       </Text>
@@ -686,6 +791,7 @@ function TabButton({
   onClick: () => void;
   onPlace: (x: number, w: number) => void;
 }) {
+  const { FONT } = useControlColors();
   return (
     <View
       testID={`tm-tab-${label}`}
@@ -699,7 +805,7 @@ function TabButton({
       onLayout={(r) => onPlace(r.x, r.w)}
     >
       {/* Sizes the tab; a face is drawn over it (the selected one's by the row, over its neighbors). */}
-      <Text numberOfLines={1} style={{ fontSize: 13 }}>
+      <Text numberOfLines={1} style={{ fontSize: FONT }}>
         {label}
       </Text>
       {selected ? null : (
@@ -728,6 +834,7 @@ function Applications({
   self: number;
   newTask: () => void;
 }) {
+  const { FONT } = useControlColors();
   const wm = useWM();
   const [sel, setSel] = useState<string | null>(null);
   const tasks = d.wins.filter((w) => w.id !== self);
@@ -752,7 +859,7 @@ function Applications({
               style={{ flexDirection: "row", gap: 4, alignItems: "center" }}
             >
               <AppIcon icon={w.icon ?? app(w.app).icon} size={16} />
-              <Text numberOfLines={1} style={{ fontSize: 13 }}>
+              <Text numberOfLines={1} style={{ fontSize: FONT }}>
                 {w.title}
               </Text>
             </View>,
@@ -944,6 +1051,82 @@ function Performance({ d }: { d: Data }) {
   );
 }
 
+/** The same as Windows 7's has it: the memory below, by the system's counts, and the way to System Monitor. */
+function Performance7({ d }: { d: Data }) {
+  const wm = useWM();
+  const g = gcStats();
+  const m = machineInfo();
+  const s = d.s;
+  const irqs = interruptStats().reduce((a, b) => a + b.count, 0);
+  const row: Style = { flexDirection: "row", gap: 15 };
+  const meter: Style = { width: 90, flexShrink: 0, paddingX: 9 };
+  const graph: Style = { flexGrow: 1, paddingX: 8 };
+  const half: Style = { flexGrow: 1, flexBasis: 0, maxWidth: 170 };
+  return (
+    <View style={{ flexGrow: 1, gap: 6, padding: 5 }}>
+      <View style={{ ...row, flexGrow: 1, flexBasis: 0, minHeight: 90 }}>
+        <Group label="CPU Usage" style={meter}>
+          <Meter
+            testID="tm-cpu"
+            fraction={d.cpuNow / 100}
+            label={`${Math.round(d.cpuNow)} %`}
+          />
+        </Group>
+        <Group label="CPU Usage History" style={graph}>
+          <Graph values={s.cpu} count={s.count} max={100} color={GREEN} />
+        </Group>
+      </View>
+      <View style={{ ...row, flexGrow: 1, flexBasis: 0, minHeight: 90 }}>
+        <Group label="Heap" style={meter}>
+          <Meter
+            testID="tm-heap"
+            fraction={g.heap ? g.inUse / g.heap : 0}
+            label={`${MB(g.inUse)} MB`}
+          />
+        </Group>
+        <Group label="Heap Usage History" style={graph}>
+          <Graph
+            values={s.heap}
+            count={s.count}
+            max={Math.max(1, g.heap, ...s.heap)}
+            color={BLUE_7}
+          />
+        </Group>
+      </View>
+      <View style={{ ...row, gap: 13, flexShrink: 0 }}>
+        <View style={{ ...half, gap: 6 }}>
+          <Group label="Physical Memory (MB)">
+            <Figure label="Total" value={MB(m.memory)} />
+            <Figure label="Heap" value={MB(g.heap)} />
+            <Figure
+              label="Outside Heap"
+              value={MB(Math.max(0, m.memory - g.heap))}
+            />
+          </Group>
+          <Group label="Heap (MB)">
+            <Figure label="In Use" value={MB(g.inUse)} />
+            <Figure label="Peak" value={MB(s.peak)} />
+          </Group>
+        </View>
+        <View style={{ ...half, gap: 13 }}>
+          <Group label="System">
+            <Figure label="Interrupts" value={irqs} />
+            <Figure label="Processes" value={d.wins.length + 2} />
+            <Figure label="Up Time" value={formatDuration(performance.now())} />
+            <Figure label="Collections" value={g.collections} />
+          </Group>
+          <PushButton
+            label="System Monitor..."
+            width={170}
+            onClick={() => wm.open("monitor")}
+            testID="tm-monitor"
+          />
+        </View>
+      </View>
+    </View>
+  );
+}
+
 /** label | sent | received, the Activity table's row. */
 function ActivityRow({
   label,
@@ -956,8 +1139,9 @@ function ActivityRow({
   received: string;
   head?: boolean;
 }) {
+  const { FONT } = useControlColors();
   const C = useColors();
-  const t: Style = { fontSize: 13, color: head ? C.subtext : C.text };
+  const t: Style = { fontSize: FONT, color: head ? C.subtext : C.text };
   return (
     <View style={{ flexDirection: "row", height: 15, alignItems: "center" }}>
       <Text style={{ ...t, flexGrow: 1 }}>{label}</Text>
@@ -972,6 +1156,7 @@ function ActivityRow({
 }
 
 function Networking({ d }: { d: Data }) {
+  const { FONT } = useControlColors();
   const C = useColors();
   const nics = allNics();
   const [sel, setSel] = useState<string | null>(null);
@@ -980,7 +1165,7 @@ function Networking({ d }: { d: Data }) {
       <View
         style={{ flexGrow: 1, alignItems: "center", justifyContent: "center" }}
       >
-        <Text style={{ fontSize: 13 }}>
+        <Text style={{ fontSize: FONT }}>
           No active network adapters were found.
         </Text>
       </View>
@@ -1173,9 +1358,11 @@ function Users() {
 
 // ---- The window ----
 
-export function TaskManager({ id }: AppProps) {
+export function TaskManager({ id, width, height }: AppProps) {
+  const { STATUS, FONT, RAISED } = useControlColors();
   const C = useColors();
   const classic = useClassic();
+  const seven = useSeven();
   const wm = useWM();
   const [tab, setTab] = useState<Tab>("Performance");
   const [menu, setMenu] = useState<string | null>(null);
@@ -1245,18 +1432,22 @@ export function TaskManager({ id }: AppProps) {
   const d: Data = {
     s: sample.current,
     cpuNow: cpuNow.current,
-    wins: st.wins,
+    // (An open menu is a window too in the aero look, but no task.)
+    wins: seven ? st.wins.filter((w) => w.kind !== "popup") : st.wins,
     focus: st.focus,
   };
   const g = gcStats();
 
-  const newTaskItems: MenuItem[] = APPS.filter((a) => a.id !== "taskmgr").map(
-    (a) => ({
+  // (The aero look has what its Start menu has; the Device Manager's window is that look's.)
+  const newTaskItems: MenuItem[] = (
+    seven ? SHOWN_APPS() : APPS.filter((a) => a.id !== "devmgr")
+  )
+    .filter((a) => a.id !== "taskmgr")
+    .map((a) => ({
       label: a.title,
       onClick: () => wm.open(a.id),
       testID: `tm-run-${a.id}`,
-    }),
-  );
+    }));
   const MENUS: { name: string; items: MenuItem[] }[] = [
     {
       name: "&File",
@@ -1326,6 +1517,28 @@ export function TaskManager({ id }: AppProps) {
     { name: "New Task", items: newTaskItems },
   ];
   const open = MENUS.find((m) => m.name === menu);
+  /** Windows 7's menus, whose speeds are a menu of their own. */
+  const speeds = (["high", "normal", "low", "paused"] as const).map((v) => ({
+    label: v[0].toUpperCase() + v.slice(1),
+    checked: speed === v,
+    onClick: () => setSpeed(v),
+  }));
+  const menus7 = MENUS.filter((m) => /File|Options|View|Help/.test(m.name)).map(
+    (m) => ({
+      ...m,
+      testID: `tm-menu-${m.name.replace("&", "")}`,
+      items:
+        m.name === "&View"
+          ? [
+              m.items[0],
+              { label: "Update Speed", submenu: speeds },
+              { separator: true, label: "" },
+              m.items[m.items.length - 1],
+            ]
+          : m.items,
+    }),
+  );
+  const open7 = menus7.find((m) => m.name === menu);
 
   let page: ReactNode;
   if (tab === "Applications")
@@ -1338,7 +1551,8 @@ export function TaskManager({ id }: AppProps) {
       />
     );
   else if (tab === "Processes") page = <Processes d={d} />;
-  else if (tab === "Performance") page = <Performance d={d} />;
+  else if (tab === "Performance")
+    page = seven ? <Performance7 d={d} /> : <Performance d={d} />;
   else if (tab === "Networking") page = <Networking d={d} />;
   else page = <Users />;
 
@@ -1348,52 +1562,84 @@ export function TaskManager({ id }: AppProps) {
         height: 18,
         justifyContent: "center",
         paddingX: 3,
-        ...(classic ? { bevel: "status" as const } : {}),
+        ...(classic ? { ...STATUS } : {}),
         ...style,
       }}
     >
-      <Text testID={testID} numberOfLines={1} style={{ fontSize: 13 }}>
+      <Text testID={testID} numberOfLines={1} style={{ fontSize: FONT }}>
         {text}
       </Text>
     </View>
   );
 
   return (
-    <View style={{ flexGrow: 1, backgroundColor: C.base, color: C.text }}>
+    <View
+      autoFocus={seven}
+      style={{ flexGrow: 1, backgroundColor: C.base, color: C.text }}
+      onKeyDown={(e) => {
+        if (!seven || e.key !== "Escape" || menu === null) return;
+        e.stopPropagation();
+        setMenu(null);
+      }}
+    >
+      {seven ? (
+        <MenuBar
+          menus={menus7}
+          open={menu}
+          setOpen={setMenu}
+          onPlace={(name, x) =>
+            setMenuX((p) => (p[name] === x ? p : { ...p, [name]: x }))
+          }
+        />
+      ) : null}
       {/* The menu bar. */}
-      <View style={{ flexDirection: "row", height: 19, alignItems: "center" }}>
-        {MENUS.filter((m) => m.name !== "New Task").map((m) => (
-          <View
-            key={m.name}
-            testID={`tm-menu-${m.name.replace("&", "")}`}
-            style={{
-              paddingX: 6,
-              height: 18,
-              justifyContent: "center",
-              // The sunken edge takes a pixel of padding, so the names don't move.
-              ...(menu === m.name
-                ? classic
-                  ? { bevel: "status" as const, paddingX: 5 }
-                  : { backgroundColor: C.surface1, borderRadius: 4 }
-                : {}),
-            }}
-            onMouseDown={(e) => {
-              e.stopPropagation();
-              setMenu(menu === m.name ? null : m.name);
-            }}
-            onMouseEnter={() =>
-              menu !== null && menu !== "New Task" && setMenu(m.name)
-            }
-            onLayout={(r) =>
-              setMenuX((x) => (x[m.name] === r.x ? x : { ...x, [m.name]: r.x }))
-            }
-          >
-            <Mnemonic label={m.name} />
-          </View>
-        ))}
+      <View
+        hidden={seven}
+        style={{ flexDirection: "row", height: 19, alignItems: "center" }}
+      >
+        {(seven ? [] : MENUS)
+          .filter((m) => m.name !== "New Task")
+          .map((m) => (
+            <View
+              key={m.name}
+              testID={`tm-menu-${m.name.replace("&", "")}`}
+              style={{
+                paddingX: 6,
+                height: 18,
+                justifyContent: "center",
+                // The sunken edge takes a pixel of padding, so the names don't move.
+                ...(menu === m.name
+                  ? classic
+                    ? { ...STATUS, paddingX: 5 }
+                    : { backgroundColor: C.surface1, borderRadius: 4 }
+                  : {}),
+              }}
+              onMouseDown={(e) => {
+                e.stopPropagation();
+                setMenu(menu === m.name ? null : m.name);
+              }}
+              onMouseEnter={() =>
+                menu !== null && menu !== "New Task" && setMenu(m.name)
+              }
+              onLayout={(r) =>
+                setMenuX((x) =>
+                  x[m.name] === r.x ? x : { ...x, [m.name]: r.x },
+                )
+              }
+            >
+              <Mnemonic label={m.name} />
+            </View>
+          ))}
       </View>
       {/* The tab control: the page's raised frame, the tabs over its top edge. */}
-      <View style={{ flexGrow: 1, marginX: 6, marginTop: 4, marginBottom: 5 }}>
+      <View
+        style={{
+          flexGrow: 1,
+          ...(seven
+            ? { marginX: 5, marginTop: 6, marginBottom: 6 }
+            : { marginX: 6, marginTop: 4, marginBottom: 5 }),
+        }}
+      >
         <View
           style={{
             position: "absolute",
@@ -1402,13 +1648,17 @@ export function TaskManager({ id }: AppProps) {
             top: TAB_H,
             bottom: 0,
             padding: 10,
-            backgroundColor: C.base,
+            backgroundColor: seven ? 0xffffff : C.base,
             ...(classic
-              ? { bevel: "raised" as const }
-              : { borderRadius: 6, borderWidth: 1, borderColor: C.surface2 }),
+              ? { ...RAISED }
+              : seven
+                ? { borderWidth: 1, borderColor: 0x898c95 }
+                : { borderRadius: 6, borderWidth: 1, borderColor: C.surface2 }),
           }}
         >
-          {page}
+          <Ground.Provider value={seven ? 0xffffff : 0xc0c0c0}>
+            {page}
+          </Ground.Provider>
         </View>
         <View
           style={{
@@ -1444,13 +1694,34 @@ export function TaskManager({ id }: AppProps) {
               left: tabX[tab][0] - 2,
               top: 0,
               width: tabX[tab][1] + 4,
-              height: TAB_H + 2,
+              height: TAB_H + (seven ? 1 : 2),
             }}
           />
         ) : null}
       </View>
       {/* The status bar. */}
+      {seven ? (
+        <StatusBar
+          parts={[
+            {
+              text: `Processes: ${d.wins.length + 2}`,
+              width: 105,
+              testID: "tm-status-procs",
+            },
+            {
+              text: `CPU Usage: ${Math.round(d.cpuNow)}%`,
+              width: 131,
+              testID: "tm-status-cpu",
+            },
+            {
+              text: `Heap: ${g.heap ? Math.round((g.inUse / g.heap) * 100) : 0}%`,
+              testID: "tm-status-heap",
+            },
+          ]}
+        />
+      ) : null}
       <View
+        hidden={seven}
         style={{ flexDirection: "row", gap: 2, paddingX: 2, paddingBottom: 2 }}
       >
         {status(
@@ -1469,7 +1740,23 @@ export function TaskManager({ id }: AppProps) {
           "tm-status-heap",
         )}
       </View>
-      {open ? (
+      {seven && open7 !== undefined ? (
+        <MenuPopup
+          menu={open7}
+          x={menuX[open7.name] ?? 0}
+          onClose={() => setMenu(null)}
+          onHelp={() => {}}
+        />
+      ) : seven && menu === "New Task" ? (
+        // (Beside the button it's of, as high as it needs.)
+        <MenuPopup
+          menu={{ name: "New Task", items: newTaskItems }}
+          x={width - 90}
+          y={Math.max(0, height - 60)}
+          onClose={() => setMenu(null)}
+          onHelp={() => {}}
+        />
+      ) : open && !seven ? (
         <>
           {/* A press anywhere else closes the menu. */}
           <View

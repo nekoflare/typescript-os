@@ -1,7 +1,11 @@
 // Users: who may log on, and what groups they're in, as Windows NT's User Manager had
 // them. The accounts are the system's (accounts.ts: /etc/passwd, /etc/shadow and
 // /etc/group), and so the POSIX programs' too. Whoever isn't the administrator can change
-// their own password, and the rest once they've typed the administrator's.
+// their own password, and the rest once they've typed the administrator's. In the
+// aero look it's Windows 7's User Accounts (./user-accounts.tsx).
+import { useControlColors, useSeven } from "@/shell/aero/controls";
+import { PAGE_BAR_H, WizardPage } from "@/shell/aero/controls-pages";
+import { useGlassTop } from "@/shell/aero/windows";
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import {
@@ -32,6 +36,7 @@ import { AppIcon } from "@/shell/ui";
 import { Unlock } from "@/shell/unlock";
 import { useWM } from "@/shell/wm";
 import { ComboBox } from "./display/controls";
+import { UserAccounts } from "./user-accounts";
 import {
   BLACK,
   CheckBox,
@@ -46,7 +51,7 @@ import {
 } from "./paint/widgets";
 import type { Menu, MessageSpec } from "./paint/widgets";
 
-type DialogKind =
+export type DialogKind =
   | { kind: "new-user" }
   | { kind: "user"; name: string }
   | { kind: "password"; name: string }
@@ -73,6 +78,8 @@ const describe = (a: Account): string =>
           : "Password set";
 
 export function Users({ id, width, height }: AppProps) {
+  const { FACE, BLACK, FAMILY, FONT } = useControlColors();
+  const seven = useSeven();
   const wm = useWM();
   const { users, groups } = useAccounts();
   const me = useSession((s) => s.user);
@@ -128,21 +135,22 @@ export function Users({ id, width, height }: AppProps) {
       setDialog({ kind: "password", name: chosen.name });
     else setDialog({ kind: "unlock" });
   };
+  const askRemoveGroup = (group: string): void =>
+    setMessage({
+      title: "Users",
+      text: `Do you want to delete the group ${group}?`,
+      icon: "warning",
+      buttons: [
+        {
+          label: "&Yes",
+          onClick: () =>
+            void run(`deleted the group ${group}`, () => removeGroup(group)),
+        },
+        { label: "&No", onClick: () => {} },
+      ],
+    });
   const remove = guarded(() => {
-    if (onGroup && group !== null)
-      setMessage({
-        title: "Users",
-        text: `Do you want to delete the group ${group}?`,
-        icon: "warning",
-        buttons: [
-          {
-            label: "&Yes",
-            onClick: () =>
-              void run(`deleted the group ${group}`, () => removeGroup(group)),
-          },
-          { label: "&No", onClick: () => {} },
-        ],
-      });
+    if (onGroup && group !== null) askRemoveGroup(group);
     else if (user !== null) setDialog({ kind: "delete", name: user });
   });
 
@@ -225,6 +233,153 @@ export function Users({ id, width, height }: AppProps) {
     e.stopPropagation();
   };
 
+  const dialogs = (
+    <>
+      {dialog?.kind === "new-user" ? (
+        <NewUser groups={groups} run={run} onClose={close} />
+      ) : null}
+      {dialog?.kind === "user" ? (
+        <UserProperties
+          key={dialog.name}
+          name={dialog.name}
+          run={run}
+          onClose={close}
+          onPassword={() => setDialog({ kind: "password", name: dialog.name })}
+        />
+      ) : null}
+      {dialog?.kind === "password" ? (
+        <Password
+          name={dialog.name}
+          ask={!admin}
+          run={run}
+          onClose={close}
+          onDone={(text) =>
+            setMessage({
+              title: "Users",
+              text,
+              icon: "info",
+              buttons: [{ label: "OK", onClick: () => {} }],
+            })
+          }
+        />
+      ) : null}
+      {dialog?.kind === "rename" ? (
+        <Rename
+          name={dialog.name}
+          group={dialog.group}
+          run={run}
+          onClose={close}
+          onDone={(n) => (dialog.group ? setGroup(n) : setUser(n))}
+        />
+      ) : null}
+      {dialog?.kind === "new-group" ? (
+        <GroupDialog group={null} users={users} run={run} onClose={close} />
+      ) : null}
+      {dialog?.kind === "group" ? (
+        <GroupDialog
+          group={groups.find((g) => g.name === dialog.name) ?? null}
+          users={users}
+          run={run}
+          onClose={close}
+        />
+      ) : null}
+      {dialog?.kind === "delete" ? (
+        <Delete name={dialog.name} run={run} onClose={close} />
+      ) : null}
+      {dialog?.kind === "unlock" ? (
+        <OwnedWindow
+          title="Unlock Users"
+          width={seven ? 460 : 410}
+          height={seven ? 230 : 120}
+          onClose={close}
+          testID="users-unlock-dialog"
+        >
+          <Unlock
+            text={
+              useAccounts.getState().users.find((u) => u.uid === 0)
+                ?.password === "none"
+                ? "The administrator has no password: choose OK. (Give them one, so that nobody else does.)"
+                : "To change accounts, type the administrator's password:"
+            }
+            onCancel={close}
+            onUnlock={() => {
+              setUnlocked(true);
+              close();
+            }}
+          />
+        </OwnedWindow>
+      ) : null}
+      {dialog?.kind === "about" ? (
+        <OwnedWindow
+          title="About Users"
+          width={330}
+          height={110}
+          onClose={close}
+        >
+          <FormView
+            form={form}
+            onEnter={close}
+            onEscape={close}
+            style={{
+              padding: 12,
+              gap: 10,
+              backgroundColor: FACE,
+              fontFamily: FAMILY,
+            }}
+          >
+            <View style={{ flexDirection: "row", gap: 14 }}>
+              <AppIcon icon={USERS} size={32} />
+              <View style={{ flexShrink: 1 }}>
+                <Text style={{ fontSize: FONT }}>Users</Text>
+                <Text style={{ fontSize: FONT }}>
+                  The accounts are in /etc/passwd, /etc/shadow and /etc/group,
+                  for every program on this system.
+                </Text>
+              </View>
+            </View>
+            <View style={{ alignItems: "center" }}>
+              <PushButton label="OK" isDefault onClick={close} />
+            </View>
+          </FormView>
+        </OwnedWindow>
+      ) : null}
+      {message !== null ? (
+        <MessageBox
+          spec={message}
+          area={area}
+          onClose={() => setMessage(null)}
+        />
+      ) : null}
+    </>
+  );
+  useGlassTop(id, PAGE_BAR_H);
+  if (seven)
+    return (
+      <View
+        testID="users"
+        style={{ flexGrow: 1, fontFamily: FAMILY, fontSize: FONT }}
+      >
+        <UserAccounts
+          width={width}
+          users={users}
+          groups={groups}
+          me={me?.name ?? null}
+          admin={admin}
+          busy={busy !== ""}
+          ask={(d) =>
+            setDialog(
+              admin || (d.kind === "password" && d.name === me?.name)
+                ? d
+                : { kind: "unlock" },
+            )
+          }
+          removeGroup={(name) => guarded(() => askRemoveGroup(name))()}
+          members={(g) => membersOf(g, users)}
+        />
+        {dialogs}
+      </View>
+    );
+
   // Two thirds are the users', one the groups'.
   const listW = width - 2 * PAD - 4;
   const rows = Math.max(
@@ -240,7 +395,7 @@ export function Users({ id, width, height }: AppProps) {
         flexGrow: 1,
         backgroundColor: FACE,
         color: BLACK,
-        fontFamily: "pixel",
+        fontFamily: FAMILY,
         fontSize: FONT,
       }}
       onKeyDown={onKeyDown}
@@ -336,121 +491,7 @@ export function Users({ id, width, height }: AppProps) {
           onHelp={() => {}}
         />
       ) : null}
-      {dialog?.kind === "new-user" ? (
-        <NewUser groups={groups} run={run} onClose={close} />
-      ) : null}
-      {dialog?.kind === "user" ? (
-        <UserProperties
-          key={dialog.name}
-          name={dialog.name}
-          run={run}
-          onClose={close}
-          onPassword={() => setDialog({ kind: "password", name: dialog.name })}
-        />
-      ) : null}
-      {dialog?.kind === "password" ? (
-        <Password
-          name={dialog.name}
-          ask={!admin}
-          run={run}
-          onClose={close}
-          onDone={(text) =>
-            setMessage({
-              title: "Users",
-              text,
-              icon: "info",
-              buttons: [{ label: "OK", onClick: () => {} }],
-            })
-          }
-        />
-      ) : null}
-      {dialog?.kind === "rename" ? (
-        <Rename
-          name={dialog.name}
-          group={dialog.group}
-          run={run}
-          onClose={close}
-          onDone={(n) => (dialog.group ? setGroup(n) : setUser(n))}
-        />
-      ) : null}
-      {dialog?.kind === "new-group" ? (
-        <GroupDialog group={null} users={users} run={run} onClose={close} />
-      ) : null}
-      {dialog?.kind === "group" ? (
-        <GroupDialog
-          group={groups.find((g) => g.name === dialog.name) ?? null}
-          users={users}
-          run={run}
-          onClose={close}
-        />
-      ) : null}
-      {dialog?.kind === "delete" ? (
-        <Delete name={dialog.name} run={run} onClose={close} />
-      ) : null}
-      {dialog?.kind === "unlock" ? (
-        <OwnedWindow
-          title="Unlock Users"
-          width={410}
-          height={120}
-          onClose={close}
-          testID="users-unlock-dialog"
-        >
-          <Unlock
-            text={
-              useAccounts.getState().users.find((u) => u.uid === 0)
-                ?.password === "none"
-                ? "The administrator has no password: choose OK. (Give them one, so that nobody else does.)"
-                : "To change accounts, type the administrator's password:"
-            }
-            onCancel={close}
-            onUnlock={() => {
-              setUnlocked(true);
-              close();
-            }}
-          />
-        </OwnedWindow>
-      ) : null}
-      {dialog?.kind === "about" ? (
-        <OwnedWindow
-          title="About Users"
-          width={330}
-          height={110}
-          onClose={close}
-        >
-          <FormView
-            form={form}
-            onEnter={close}
-            onEscape={close}
-            style={{
-              padding: 12,
-              gap: 10,
-              backgroundColor: FACE,
-              fontFamily: "pixel",
-            }}
-          >
-            <View style={{ flexDirection: "row", gap: 14 }}>
-              <AppIcon icon={USERS} size={32} />
-              <View style={{ flexShrink: 1 }}>
-                <Text style={{ fontSize: FONT }}>Users</Text>
-                <Text style={{ fontSize: FONT }}>
-                  The accounts are in /etc/passwd, /etc/shadow and /etc/group,
-                  for every program on this system.
-                </Text>
-              </View>
-            </View>
-            <View style={{ alignItems: "center" }}>
-              <PushButton label="OK" isDefault onClick={close} />
-            </View>
-          </FormView>
-        </OwnedWindow>
-      ) : null}
-      {message !== null ? (
-        <MessageBox
-          spec={message}
-          area={area}
-          onClose={() => setMessage(null)}
-        />
-      ) : null}
+      {dialogs}
     </View>
   );
 }
@@ -518,9 +559,47 @@ function Sheet({
   testID: string;
   busy: boolean;
 }) {
+  const { FACE, FAMILY, BLACK } = useControlColors();
+  const seven = useSeven();
   const ok = (): void => {
     if (!busy) onOk();
   };
+  if (seven)
+    return (
+      <OwnedWindow
+        title={title}
+        width={LABEL_W + FIELD_W + 6 + 2 * 28}
+        height={height + 74}
+        onClose={onClose}
+        testID={testID}
+      >
+        <FormView form={order} onEnter={ok} onEscape={onClose}>
+          <WizardPage
+            title={title}
+            style={{ paddingLeft: 28, paddingBottom: 0 }}
+            buttons={
+              <>
+                {buttons}
+                <PushButton
+                  label={busy ? "Wait..." : okLabel}
+                  isDefault
+                  disabled={busy}
+                  onClick={ok}
+                  testID={`${testID}-ok`}
+                />
+                <PushButton
+                  label="Cancel"
+                  onClick={onClose}
+                  testID={`${testID}-cancel`}
+                />
+              </>
+            }
+          >
+            <View style={{ gap: 7 }}>{children}</View>
+          </WizardPage>
+        </FormView>
+      </OwnedWindow>
+    );
   return (
     <OwnedWindow
       title={title}
@@ -538,7 +617,7 @@ function Sheet({
           padding: 12,
           gap: 12,
           backgroundColor: FACE,
-          fontFamily: "pixel",
+          fontFamily: FAMILY,
           color: BLACK,
         }}
       >
@@ -643,6 +722,7 @@ function NewUser({
   run: Run;
   onClose: () => void;
 }) {
+  const { FONT, BLACK } = useControlColors();
   const form = useForm([
     "name",
     "full",
@@ -782,6 +862,7 @@ function UserProperties({
   onClose: () => void;
   onPassword: () => void;
 }) {
+  const { FONT } = useControlColors();
   const { users, groups } = useAccounts();
   const a = users.find((u) => u.name === name);
   const form = useForm(["full", "home", "groups"]);
@@ -893,6 +974,7 @@ function Password({
   onClose: () => void;
   onDone: (text: string) => void;
 }) {
+  const { FONT, BLACK } = useControlColors();
   const has =
     useAccounts.getState().users.find((u) => u.name === name)?.password ===
     "set";
@@ -1008,6 +1090,7 @@ function Rename({
   onClose: () => void;
   onDone: (n: string) => void;
 }) {
+  const { FONT } = useControlColors();
   const form = useForm(["name"]);
   const [to, setTo] = useState(name);
   const [error, setError] = useState("");
@@ -1066,6 +1149,7 @@ function GroupDialog({
   run: Run;
   onClose: () => void;
 }) {
+  const { FONT, BLACK } = useControlColors();
   const form = useForm(group === null ? ["name", "members"] : ["members"]);
   const [name, setName] = useState(group?.name ?? "");
   const [on, setOn] = useState<ReadonlySet<string>>(
@@ -1164,6 +1248,7 @@ function Delete({
   run: Run;
   onClose: () => void;
 }) {
+  const { FONT } = useControlColors();
   const form = useForm(["ok"]);
   const [home, setHome] = useState(true);
   const [busy, setBusy] = useState(false);

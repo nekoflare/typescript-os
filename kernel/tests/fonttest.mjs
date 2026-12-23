@@ -9,7 +9,8 @@ import fs from "fs";
 import { loadFontModules } from "../tools/fontmodules.mjs";
 
 const verbose = process.argv.includes("-v");
-const f = await loadFontModules();
+// (What's in fonts/windows is by the machine: fonttest.txt was made without.)
+const f = await loadFontModules(/^fonts\/windows\//);
 let failures = 0;
 let checks = 0;
 function fail(msg) {

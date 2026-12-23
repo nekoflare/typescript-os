@@ -1,19 +1,22 @@
 // What a GPU's driver's agent (gpu.ts) and those who draw with it (client.ts)
 // say to each other, and how. It's apart from both as it's all that code
 // shared with the web needs of them: nothing of the hardware's is imported.
+import type { Rect } from "@/gfx/context";
 import type { ResourceDesc, Transfer } from "@/posix/renderer";
 
 /** A stretch of memory, by its physical address. */
 export type Range = { phys: number; length: number };
 /** `error` is what the device said if it couldn't do it. */
 export type Done = (error: string | null) => void;
+export type Size = { width: number; height: number };
 
-/** A GPU as agent 0 says it: the agent that has it, its number there, its device's place in the tree, and on PCI ("0000:00:01.0"; null: it isn't). */
+/** A GPU as agent 0 says it: the agent that has it, its number there, its device's place in the tree, and on PCI ("0000:00:01.0"; null: it isn't), and whether it has the screen, so that what it draws can be shown there. */
 export type GpuInfo = {
   agent: number;
   gpu: number;
   path: string;
   pci: string | null;
+  screen: boolean;
 };
 
 // What clients say in a batch ("gpu.do"), each an array that begins with one
@@ -28,6 +31,8 @@ export const DESTROY = 6; // resource, token
 export const SUBMIT = 7; // context, address, length, token
 export const TRANSFER = 8; // context, resource, Transfer, to the host, token
 export const FREE = 9; // address
+export const SHOW = 10; // resource, size, box, token
+export const HIDE = 11;
 export type Op =
   | [typeof OPEN_CONTEXT | typeof CLOSE_CONTEXT, number]
   | [typeof ATTACH | typeof DETACH, number, number]
@@ -36,7 +41,9 @@ export type Op =
   | [typeof DESTROY, number, number]
   | [typeof SUBMIT, number, number, number, number]
   | [typeof TRANSFER, number, number, Transfer, boolean, number]
-  | [typeof FREE, number];
+  | [typeof FREE, number]
+  | [typeof SHOW, number, Size, Rect, number]
+  | [typeof HIDE];
 
 /** What a client is given when it opens a GPU. */
 export type Opened = {

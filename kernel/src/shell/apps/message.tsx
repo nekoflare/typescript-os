@@ -1,9 +1,11 @@
 // What the desktop itself has to say: a message and OK, or a question and its
 // answers, in a window of its own.
+import { useControlColors, useSeven } from "@/shell/aero/controls";
 import { useEffect, useRef } from "react";
 import { Text, View } from "@/react-fb";
 import type { AppProps } from "@/shell/apps";
 import { systemSound } from "@/aud/sounds";
+import { sessionTheme } from "@/shell/settings";
 import { useWM } from "@/shell/wm";
 import type { WM } from "@/shell/wm";
 import { useForm, FormView } from "@/shell/form";
@@ -14,6 +16,8 @@ import {
   Pixels,
   PushButton,
   messageIcon,
+  SevenMessage,
+  messageHeight,
   messageWidth,
 } from "./paint/widgets";
 
@@ -29,6 +33,11 @@ let asked = 0;
 
 const sizeOf = (text: string, buttons: number): [number, number] => {
   const lines = text.split("\n");
+  if (sessionTheme().look === "aero")
+    return [
+      Math.max(240, messageWidth(lines, true), buttons * 84 + 20),
+      messageHeight(lines.length),
+    ];
   return [
     Math.max(240, messageWidth(lines) - 6 + 4, buttons * 84 + 20),
     78 + lines.length * LINE,
@@ -59,7 +68,9 @@ export function askQuestion(
 }
 
 export function Message({ id, arg }: AppProps) {
+  const { FACE, FAMILY, BLACK, FONT } = useControlColors();
   const wm = useWM();
+  const seven = useSeven();
   const q = questions.get(arg ?? "");
   const text = (arg ?? "").split("\u0000")[0];
   const buttons = q?.buttons ?? ["OK"];
@@ -82,12 +93,34 @@ export function Message({ id, arg }: AppProps) {
       questions.delete(arg ?? "");
     };
   }, []);
+  const idOf = (b: string): string =>
+    q === undefined
+      ? "message-ok"
+      : `message-${b.replace("&", "").toLowerCase()}`;
+  if (seven)
+    return (
+      <FormView
+        form={form}
+        onEnter={() => answer(buttons[0])}
+        onEscape={() => answer(buttons[buttons.length - 1])}
+      >
+        <SevenMessage
+          lines={text.split("\n")}
+          icon={q?.icon ?? "error"}
+          buttons={buttons.map((b) => ({
+            label: b,
+            testID: idOf(b),
+            press: () => answer(b),
+          }))}
+        />
+      </FormView>
+    );
   return (
     <View
       style={{
         flexGrow: 1,
         backgroundColor: FACE,
-        fontFamily: "pixel",
+        fontFamily: FAMILY,
         color: BLACK,
       }}
     >
@@ -123,11 +156,7 @@ export function Message({ id, arg }: AppProps) {
               label={b}
               isDefault={i === 0}
               onClick={() => answer(b)}
-              testID={
-                q === undefined
-                  ? "message-ok"
-                  : `message-${b.replace("&", "").toLowerCase()}`
-              }
+              testID={idOf(b)}
             />
           ))}
         </View>

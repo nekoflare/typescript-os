@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import { authenticate, people, useAccounts } from "@/accounts";
 import type { Account } from "@/accounts";
 import { systemSound } from "@/aud/sounds";
+import { compositeFor } from "@/compositor/use";
 import { hostname } from "@/config";
 import { Text, View, setSquareCorners } from "@/react-fb";
 import type { KeyEvent } from "@/react-fb";
@@ -32,6 +33,8 @@ import {
 } from "./theme";
 import type { Theme } from "./theme";
 import { AppIcon, Button } from "./ui";
+import { AeroEnd } from "./aero/end";
+import { AeroLogon } from "./aero/logon";
 
 export const pictureOf = (a: Account): Art =>
   a.password === "disabled" ? DISABLED_USER : a.uid === 0 ? ADMIN : USER;
@@ -89,6 +92,7 @@ export function Logon(props: Props) {
   const state = themeState(theme, () => {});
   const classic = theme.look === "classic";
   useLayoutEffect(() => setSquareCorners(classic), [classic]);
+  useEffect(() => compositeFor(theme.look), [theme.look]);
   return (
     <ThemeContext.Provider value={state}>
       <View
@@ -100,7 +104,13 @@ export function Logon(props: Props) {
           backgroundGradient: theme.wallpaper.colors,
         }}
       >
-        {classic ? <ClassicLogon {...props} /> : <ModernLogon {...props} />}
+        {classic ? (
+          <ClassicLogon {...props} />
+        ) : theme.look === "aero" ? (
+          <SevenLogon {...props} />
+        ) : (
+          <ModernLogon {...props} />
+        )}
       </View>
     </ThemeContext.Provider>
   );
@@ -201,6 +211,17 @@ function ClassicLogon({ width, height, onShutdown }: Props) {
         </View>
       </FormView>
     </View>
+  );
+}
+
+function SevenLogon({ width, height, onShutdown }: Props) {
+  return (
+    <AeroLogon
+      width={width}
+      height={height}
+      logon={useLogon()}
+      onShutdown={onShutdown}
+    />
   );
 }
 
@@ -407,6 +428,17 @@ export function EndDialog({
     e.stopPropagation();
   };
   const w = classic ? 330 : 380;
+  if (theme.look === "aero")
+    return (
+      <AeroEnd
+        width={width}
+        height={height}
+        what={what}
+        setWhat={setWhat}
+        onDone={() => onDone(what)}
+        onCancel={onCancel}
+      />
+    );
   const body = classic ? (
     <View
       style={{

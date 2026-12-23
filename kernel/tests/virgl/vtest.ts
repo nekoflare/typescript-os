@@ -30,6 +30,9 @@ const GET_CAPS2 = 9;
 
 class Vtest implements Virgl {
   capabilities: Uint8Array = new Uint8Array(0);
+  /** (The server doesn't have our memory.) */
+  readonly copies = false;
+  readonly show = null;
   /** What the server said on its standard error. */
   complaints = "";
   private readonly resources = new Map<
@@ -149,6 +152,9 @@ class Vtest implements Virgl {
     if (r.desc.target !== 0) {
       if (stride === 0) throw new Error("a texture's transfer has a stride");
       bytes = b.d > 1 ? (layerStride || stride * b.h) * b.d : stride * b.h;
+      // (The last row ends where the box does, and not a stride on.)
+      const rest = r.memory.bytes.length - t.offset;
+      if (b.d === 1 && bytes - stride < rest) bytes = Math.min(bytes, rest);
     }
     if (t.offset + bytes > r.memory.bytes.length)
       throw new Error(`resource ${n}: a transfer past its memory's end`);
@@ -175,6 +181,7 @@ class Vtest implements Virgl {
     this.send(RESOURCE_BUSY_WAIT, [0, 1]);
     await this.receive(12);
   }
+  hide(): void {}
   close(): void {
     this.broken = new Error("closed");
     this.socket.destroy();

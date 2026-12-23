@@ -25,6 +25,7 @@ const GET_QUERY_RESULT = 21;
 const SET_UNIFORM_BUFFER = 27;
 const BIND_SHADER = 31;
 const SET_SHADER_BUFFERS = 34;
+const COPY_TRANSFER3D = 45;
 
 /** Kinds of objects, which are made once and then named by a number. */
 export const OBJECT = {
@@ -54,6 +55,10 @@ export const BIND = {
   SHADER_BUFFER: 1 << 14,
   /** The host's memory, where it puts a query's result. */
   CUSTOM: 1 << 17,
+  /** It's on a screen. */
+  SCANOUT: 1 << 18,
+  /** Only the memory it was given, from which commands copy. */
+  STAGING: 1 << 19,
 } as const;
 
 /** Targets (enum pipe_texture_target). */
@@ -337,9 +342,11 @@ export class Commands {
       this.part(resource, box, data, from, w, 0);
     }
   }
-  /** A picture's rows, `pitch` bytes apart, into a texture of `pixel` bytes a pixel. */
+  /** A picture's rows, `pitch` bytes apart, into a box of a texture of `pixel` bytes a pixel. */
   writeTexture(
     resource: number,
+    left: number,
+    top: number,
     data: Uint8Array,
     pitch: number,
     pixel: number,
@@ -353,8 +360,21 @@ export class Commands {
     if (most < 1) throw new Error(`a texture ${width} pixels wide`);
     for (let y = 0; y < height; y += most) {
       const h = Math.min(most, height - y);
-      const box = { x: 0, y, z: 0, w: width, h, d: 1 };
+      const box = { x: left, y: top + y, z: 0, w: width, h, d: 1 };
       this.part(resource, box, data, y * pitch, row, pitch);
     }
+  }
+  /** What's in a staging buffer's memory from `offset` on goes to a box of a texture, rows of `stride` bytes. */
+  copy(
+    resource: number,
+    { x, y, z, w, h, d }: Box,
+    from: number,
+    offset: number,
+    stride: number,
+  ): void {
+    const box = [x, y, z, w, h, d];
+    // (The last: in the order of commands.)
+    const words = [resource, 0, 0, stride, 0, ...box, from, offset, 1];
+    this.say(COPY_TRANSFER3D, 0, ...words);
   }
 }

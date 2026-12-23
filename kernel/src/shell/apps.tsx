@@ -6,7 +6,7 @@ import { BusyLoop } from "./apps/busyloop";
 import { AdminBash, Bash } from "./apps/bash";
 import { Calculator } from "./apps/calculator";
 import { Chess } from "./apps/chess";
-import { Devices } from "./apps/devices";
+import { DeviceManagerWindow, Devices } from "./apps/devices";
 import { DialUpNetworking, DialUpStatus } from "./apps/dialup";
 import { DisplayProperties } from "./apps/display";
 import { VolumeControl } from "./apps/volume";
@@ -23,23 +23,40 @@ import { InternetExplorer } from "./apps/internet-explorer";
 import { Message } from "./apps/message";
 import { Minesweeper } from "./apps/minesweeper";
 import { Mirc } from "./apps/irc";
-import { MIRC_ICON } from "./apps/irc/art";
 import { Monitor } from "./apps/monitor";
 import { NetworkNeighborhood } from "./apps/network";
 import { Notepad } from "./apps/notepad";
 import { Packages } from "./apps/packages";
 import { Paint } from "./apps/paint";
+import { imitating } from "./apps/paint/widgets";
 import { Settings } from "./apps/settings";
 import { TaskManager } from "./apps/taskmgr";
 import { Terminal } from "./apps/terminal";
 import { Users } from "./apps/users";
-import { FOLDER, USERS } from "./art";
+import {
+  ABOUT,
+  APPEARANCE,
+  BASH,
+  CHESS,
+  EXPLORER,
+  MIRC,
+  PERFORMANCE,
+  PICTURES,
+  SOUNDS,
+  SWITCH_TO_AERO,
+  SWITCH_TO_CLASSIC,
+  USERS,
+  VIDEOS,
+} from "./art";
 import { VideoPlayer } from "./apps/video";
 import { AudioPlayer } from "./apps/audio";
 import type { IconName, Surface } from "@/fb";
 import { hasUserland } from "@/fs/service";
 import { usePrograms } from "./programs";
 import type { Program } from "./programs";
+import { otherLook, sessionTheme, switchLook } from "./settings";
+import { aeroName } from "./aero/controls-names";
+import type { Look } from "./theme";
 
 /** `arg` is what the window was opened with (WM's open), if anything. */
 export type AppProps = {
@@ -57,6 +74,10 @@ export type App = {
   /** A Windows 95 icon (../fb's ICONS). */
   icon: IconName | Surface;
   size: [number, number];
+  /** The same in the aero look, if it's another: Windows 7's programs' own sizes. */
+  aeroSize?: [number, number];
+  /** Whether it's `fixed` in the aero look, if that's another. */
+  aeroFixed?: boolean;
   /** One window at most: opening it again focuses that one. */
   single: boolean;
   /** The window fits the app's content (the app sizes it with the WM's `fit`): no grip, no maximize. */
@@ -85,8 +106,9 @@ export const APPS: App[] = [
     id: "files",
     title: "Files",
     blurb: "What's on the system",
-    icon: FOLDER,
+    icon: EXPLORER,
     size: [640, 440],
+    aeroSize: [800, 560],
     single: false,
     component: FileManager,
   },
@@ -103,7 +125,7 @@ export const APPS: App[] = [
     id: "bash",
     title: "Bash",
     blurb: "GNU, in user mode",
-    icon: "msdos",
+    icon: BASH,
     size: [664, 424],
     single: false,
     component: Bash,
@@ -112,7 +134,7 @@ export const APPS: App[] = [
     id: "bash-admin",
     title: "Bash (Administrator)",
     blurb: "As root",
-    icon: "msdos",
+    icon: BASH,
     size: [664, 424],
     single: false,
     component: AdminBash,
@@ -133,6 +155,7 @@ export const APPS: App[] = [
     blurb: "Numbers, as JS does them",
     icon: "calculator",
     size: [282, 406],
+    aeroSize: [228, 323],
     single: true,
     agent: true,
     component: Calculator,
@@ -143,6 +166,7 @@ export const APPS: App[] = [
     blurb: "Draw, as in 1995",
     icon: "paint",
     size: [640, 520],
+    aeroSize: [954, 660],
     single: false,
     agent: true,
     component: Paint,
@@ -151,8 +175,9 @@ export const APPS: App[] = [
     id: "imageview",
     title: "Image Viewer",
     blurb: "Look at pictures",
-    icon: "paint",
+    icon: PICTURES,
     size: [400, 300],
+    aeroSize: [640, 520],
     single: false,
     agent: true,
     component: ImageViewer,
@@ -164,6 +189,8 @@ export const APPS: App[] = [
     blurb: "Browse the Web, as in 2000",
     icon: "ie",
     size: [640, 480],
+    // (Internet Explorer 8's there.)
+    aeroSize: [960, 640],
     single: false,
     component: InternetExplorer,
   },
@@ -171,8 +198,9 @@ export const APPS: App[] = [
     id: "audio",
     title: "Audio Player",
     blurb: "Sounds, internet radio, HLS",
-    icon: "mixer",
+    icon: SOUNDS,
     size: [400, 230],
+    aeroSize: [860, 560],
     single: false,
     component: AudioPlayer,
   },
@@ -180,10 +208,10 @@ export const APPS: App[] = [
     id: "mirc",
     title: "mIRC",
     blurb: "Chat on IRC, as in 1997",
-    icon: MIRC_ICON,
+    icon: MIRC,
     size: [640, 460],
     single: false,
-    component: Mirc,
+    component: imitating(Mirc),
   },
   {
     id: "network",
@@ -191,6 +219,7 @@ export const APPS: App[] = [
     blurb: "Other computers' files",
     icon: "dev_network",
     size: [520, 360],
+    aeroSize: [760, 480],
     single: true,
     component: NetworkNeighborhood,
   },
@@ -201,6 +230,7 @@ export const APPS: App[] = [
     blurb: "Connect to the Internet",
     icon: "dialup",
     size: [420, 300],
+    aeroSize: [760, 460],
     single: true,
     hidden: __JSOS_ARCH__ !== "web",
     component: DialUpNetworking,
@@ -220,7 +250,7 @@ export const APPS: App[] = [
     id: "video",
     title: "Video Player",
     blurb: "WebM, VP8, over HTTP",
-    icon: "dev_cdrom",
+    icon: VIDEOS,
     size: [480, 394],
     single: false,
     component: VideoPlayer,
@@ -231,8 +261,10 @@ export const APPS: App[] = [
     blurb: "Don't click the mines",
     icon: "minesweeper",
     size: [176, 260],
+    aeroSize: [237, 282],
     single: true,
     fixed: true,
+    aeroFixed: false,
     agent: true,
     component: Minesweeper,
   },
@@ -271,8 +303,9 @@ export const APPS: App[] = [
     id: "chess",
     title: "Chess",
     blurb: "Play the js-chess-engine",
-    icon: "programs",
+    icon: CHESS,
     size: [580, 410],
+    aeroSize: [600, 450],
     single: true,
     agent: true,
     component: Chess,
@@ -281,7 +314,7 @@ export const APPS: App[] = [
     id: "monitor",
     title: "System Monitor",
     blurb: "Memory, GC, frames",
-    icon: "sysmon",
+    icon: PERFORMANCE,
     size: [500, 570],
     single: true,
     component: Monitor,
@@ -301,9 +334,24 @@ export const APPS: App[] = [
     blurb: "Device Manager",
     icon: "dev_computer",
     size: [409, 450],
+    aeroSize: [800, 580],
     single: true,
     fixed: true,
+    aeroFixed: false,
     component: Devices,
+  },
+  {
+    id: "devmgr",
+    title: "Device Manager",
+    blurb: "The devices and their drivers",
+    icon: "dev_hid",
+    size: [409, 450],
+    aeroSize: [560, 440],
+    single: true,
+    fixed: true,
+    aeroFixed: false,
+    hidden: true,
+    component: DeviceManagerWindow,
   },
   // In the desktop's agent: the mixer is there. The tray's speaker opens it too.
   {
@@ -334,8 +382,10 @@ export const APPS: App[] = [
     blurb: "Every npm package in TypeScriptOS",
     icon: "package",
     size: [412, 477],
+    aeroSize: [800, 528],
     single: true,
     fixed: true,
+    aeroFixed: false,
     agent: true,
     component: Packages,
   },
@@ -345,6 +395,7 @@ export const APPS: App[] = [
     blurb: "Text in many languages",
     icon: "fonts",
     size: [500, 470],
+    aeroSize: [827, 537],
     single: true,
     agent: true,
     component: Fonts,
@@ -353,10 +404,12 @@ export const APPS: App[] = [
     id: "display",
     title: "Display Properties",
     blurb: "Wallpaper, saver and screen size",
-    icon: "dev_display",
+    icon: APPEARANCE,
     size: [401, 420],
+    aeroSize: [800, 600],
     single: true,
     fixed: true,
+    aeroFixed: false,
     component: DisplayProperties,
   },
   // In the desktop's agent: the accounts are there.
@@ -366,6 +419,7 @@ export const APPS: App[] = [
     blurb: "Who may log on",
     icon: USERS,
     size: [480, 420],
+    aeroSize: [827, 571],
     single: true,
     component: Users,
   },
@@ -376,6 +430,8 @@ export const APPS: App[] = [
     blurb: "Put it on a disk",
     icon: "dev_disk",
     size: [560, 400],
+    aeroSize: [628, 460],
+    aeroFixed: true,
     single: true,
     component: Installer,
   },
@@ -385,6 +441,7 @@ export const APPS: App[] = [
     blurb: "Accent and wallpaper",
     icon: "settings",
     size: [420, 330],
+    aeroSize: [800, 580],
     single: true,
     component: Settings,
   },
@@ -425,13 +482,26 @@ export const APPS: App[] = [
     id: "about",
     title: "About TypeScriptOS",
     blurb: "What this is",
-    icon: "help",
+    icon: ABOUT,
     size: [500, 440],
+    aeroSize: [462, 404],
     single: true,
+    aeroFixed: true,
     agent: true,
     component: About,
   },
 ];
+
+/** The apps as the aero look calls them. */
+const APPS_7 = APPS.map((a) => ({
+  ...a,
+  title: aeroName(a.id, a.title),
+  fixed: a.aeroFixed ?? a.fixed,
+}));
+const named = (look: Look): App[] => (look === "aero" ? APPS_7 : APPS);
+/** What app `id` is called in a look, if it's one of the desktop's own. */
+export const titleIn = (look: Look, id: string): string | undefined =>
+  named(look).find((a) => a.id === id)?.title;
 
 let known: Program[] = [];
 let started: App[] = [];
@@ -454,21 +524,47 @@ function userland(): App[] {
   return started;
 }
 
+/**
+ * What goes to the other look and back, on the desktop and in the menus: its
+ * title says where to, and its icon is that one's.
+ */
+export function switchApp(look: Look): App {
+  const aero = otherLook(look) === "aero";
+  return {
+    id: "switch-look",
+    title: aero ? "Switch to W7" : "Switch to W95",
+    blurb: aero ? "Glass, as in 2009" : "Gray, as in 1995",
+    icon: aero ? SWITCH_TO_AERO : SWITCH_TO_CLASSIC,
+    size: [0, 0],
+    single: true,
+    component: () => null,
+    start: switchLook,
+  };
+}
+
 /** The apps the desktop offers: Bash and the installer only with a userland. */
-export const SHOWN_APPS = (): App[] =>
-  APPS.filter(
+export const SHOWN_APPS = (look = sessionTheme().look): App[] =>
+  named(look).filter(
     (a) =>
       a.hidden !== true &&
       ((a.id !== "bash" && a.id !== "bash-admin" && a.id !== "installer") ||
         hasUserland()),
   );
-/** The apps the menus offer: those, and the userland's. */
-export const MENU_APPS = (): App[] => [...SHOWN_APPS(), ...userland()];
+/** The apps the menus offer: those, the way to the other look, and the userland's. */
+export const MENU_APPS = (): App[] => [
+  ...SHOWN_APPS(),
+  switchApp(sessionTheme().look),
+  ...userland(),
+];
 
 export function app(id: string): App {
   const a =
-    APPS.find((x) => x.id === id) ??
-    (id.startsWith("run:") ? userland().find((x) => x.id === id) : undefined);
+    named(sessionTheme().look).find((x) => x.id === id) ??
+    (id === "switch-look"
+      ? switchApp(sessionTheme().look)
+      : id.startsWith("run:")
+        ? userland().find((x) => x.id === id)
+        : undefined);
   if (a === undefined) throw new Error(`no app ${id}`);
   return a;
 }

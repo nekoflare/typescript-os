@@ -28,11 +28,12 @@ import {
 import type { Row } from "@/term/vt";
 import type { AppProps } from "@/shell/apps";
 import { useAccounts } from "@/accounts";
-import { useClassic, useTerminalColors } from "@/shell/theme";
+import { useAero, useClassic, useTerminalColors } from "@/shell/theme";
 import { Unlock } from "@/shell/unlock";
 import { useWM } from "@/shell/wm";
+import { ScrollBar } from "./paint/widgets";
 
-// The 16 colors: VGA's in the classic look, gentler ones otherwise.
+// The 16 colors: VGA's in the classic and the aero look, gentler ones otherwise.
 const VGA = [
   0x000000, 0xaa0000, 0x00aa00, 0xaa5500, 0x0000aa, 0xaa00aa, 0x00aaaa,
   0xaaaaaa, 0x555555, 0xff5555, 0x55ff55, 0xffff55, 0x5555ff, 0xff55ff,
@@ -164,23 +165,30 @@ export function Bash({
 }: AppProps & { admin?: boolean }) {
   const wm = useWM();
   const colors = useTerminalColors();
-  const classic = useClassic();
+  const seven = useAero();
+  /** A Windows console, of whichever Windows: its font, colors and cursor. */
+  const pixel = useClassic() || seven;
+  const classic = pixel;
   const cells = useMemo(
-    () => (classic ? new Cells("pixel-mono", 15) : new Cells("monospace", 14)),
-    [classic],
+    () => (pixel ? new Cells("pixel-mono", 15) : new Cells("monospace", 14)),
+    [pixel],
   );
-  const cols = Math.max(20, Math.floor((width - 2 * PAD) / cells.width));
+  /** Windows 7's has a scroll bar. */
+  const shownW = width - (seven ? 16 : 0);
+  const cols = Math.max(20, Math.floor((shownW - 2 * PAD) / cells.width));
   const rows = Math.max(4, Math.floor((height - 2 * PAD) / cells.height));
   const [ended, setEnded] = useState<string | null>(null);
   const box = useRef<unknown>(null);
   const session = useRef<Session | null>(null);
   const vt = useRef<Vt | null>(null);
   const scroll = useRef(0);
+  /** What the scroll bar shows: how many rows are above the screen, and how many of them it's scrolled back. */
+  const [bar, setBar] = useState({ back: 0, offset: 0 });
   const blink = useRef(true);
   const drawing = useRef(false);
   const surface = useMemo(
-    () => newSurface(Math.max(1, width), Math.max(1, height)),
-    [width, height],
+    () => newSurface(Math.max(1, shownW), Math.max(1, height)),
+    [shownW, height],
   );
   const theme = classic ? VGA : MOCHA;
   const background = classic ? 0x000000 : colors.background;
@@ -275,6 +283,10 @@ export function Bash({
     }
     v.dirty = false;
     if (all && box.current !== null) redraw(box.current);
+    if (seven)
+      setBar((b) =>
+        b.back === back && b.offset === offset ? b : { back, offset },
+      );
   };
   // What comes in faster than it can be seen is drawn once.
   const later = (): void => {
@@ -410,6 +422,24 @@ export function Bash({
       style={{ width, height, backgroundColor: background }}
       onKeyDown={onKeyDown}
       onWheel={onWheel}
-    />
+    >
+      {seven ? (
+        <View style={{ position: "absolute", right: 0, top: 0 }}>
+          <ScrollBar
+            vertical
+            length={height}
+            view={rows}
+            content={bar.back + rows}
+            pos={bar.back - bar.offset}
+            line={1}
+            onScroll={(p) => {
+              scroll.current = Math.max(0, bar.back - p);
+              draw(true);
+            }}
+            testID="bash-bar"
+          />
+        </View>
+      ) : null}
+    </View>
   );
 }

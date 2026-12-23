@@ -3,7 +3,16 @@
 // saved, the number) dials one, and a window says how far it got. Once it's
 // connected, Connected To (the tray's two computers open it too) says at
 // what speed, for how long and what it moved, and disconnects. The call is
-// net/dialup.ts's.
+// net/dialup.ts's. In the aero look it's Windows 7's Network Connections, a
+// folder of Explorer's, its dialogs as its wizards are, and Connected To the
+// connection's Status.
+import { aeroName } from "@/shell/aero/controls-names";
+import {
+  SEVEN_TEXT,
+  rowStyle,
+  useControlColors,
+  useSeven,
+} from "@/shell/aero/controls";
 import { useEffect, useReducer, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { timeNow } from "jsos:intrinsics";
@@ -36,12 +45,23 @@ import {
   WHITE,
 } from "./paint/widgets";
 import type { MessageSpec } from "./paint/widgets";
+import { Group, TabControl } from "./paint/widgets";
+import {
+  PAGE_BAR_H,
+  PageBar,
+  PageTile,
+  WizardPage,
+} from "@/shell/aero/controls-pages";
+import { CommandBar, DetailsPane } from "@/shell/aero/controls-explorer";
+import type { Command } from "@/shell/aero/controls-explorer";
+import { useGlassTop } from "@/shell/aero/windows";
 
 const TOOL_H = 30;
 const STATUS_H = 22;
 const ICON_W = 78;
 const ICON_H = 74;
 const LABEL_W = 96;
+const LABEL_7 = 116;
 const FIELD_W = 200;
 const NEW = "\u0000new";
 
@@ -56,7 +76,11 @@ const SAYS: Record<DialState, string> = {
 type Sheet =
   { kind: "edit"; was: string | null } | { kind: "connect"; name: string };
 
-export function DialUpNetworking({ width, height }: AppProps) {
+export function DialUpNetworking({ id, width, height }: AppProps) {
+  const { FACE, FAMILY, WHITE, SUNKEN, NAVY, FONT, STATUS } =
+    useControlColors();
+  const seven = useSeven();
+  const folder = useFolderName();
   const wm = useWM();
   const connections = useDialUp((s) => s.connections);
   const state = useDialUp((s) => s.state);
@@ -74,7 +98,7 @@ export function DialUpNetworking({ width, height }: AppProps) {
     if (state === "connected") wm.open("dialup-status");
     else if (state === "idle" && before !== "connected" && error !== "")
       setMessage({
-        title: "Dial-Up Networking",
+        title: folder,
         text: wrap(error),
         icon: "error",
         buttons: [{ label: "OK", onClick: () => {} }],
@@ -83,7 +107,7 @@ export function DialUpNetworking({ width, height }: AppProps) {
 
   const say = (text: string): void =>
     setMessage({
-      title: "Dial-Up Networking",
+      title: folder,
       text: wrap(text),
       icon: "error",
       buttons: [{ label: "OK", onClick: () => {} }],
@@ -125,9 +149,157 @@ export function DialUpNetworking({ width, height }: AppProps) {
   const paneH = Math.max(40, height - TOOL_H - STATUS_H);
   const perLine = Math.max(1, Math.floor((width - 8) / ICON_W));
   const busy = state !== "idle" && state !== "connected";
+  useGlassTop(id, PAGE_BAR_H);
+  const dialogs = (
+    <>
+      {sheet?.kind === "edit" ? (
+        <EditSheet
+          connection={
+            sheet.was === null
+              ? null
+              : (connections.find((c) => c.name === sheet.was) ?? null)
+          }
+          onClose={() => setSheet(null)}
+          onError={say}
+          onDone={setSel}
+        />
+      ) : null}
+      {sheet?.kind === "connect" ? (
+        <ConnectSheet
+          connection={connections.find((c) => c.name === sheet.name) ?? null}
+          onClose={() => setSheet(null)}
+          onError={say}
+        />
+      ) : null}
+      {busy ? <Progress name={calling} state={state} /> : null}
+      {message !== null ? (
+        <MessageBox
+          spec={message}
+          area={{ w: width, h: height }}
+          onClose={() => setMessage(null)}
+        />
+      ) : null}
+    </>
+  );
+  if (seven) {
+    const up =
+      chosen !== undefined && state === "connected" && calling === chosen.name;
+    const about = (name: string): string =>
+      name !== calling || state === "idle"
+        ? "Disconnected"
+        : state === "connected"
+          ? "Connected"
+          : SAYS[state];
+    const commands: Command[] = [
+      {
+        label: "Set up a new connection",
+        onClick: () => open(NEW),
+        testID: "dialup-new",
+      },
+      ...(chosen === undefined
+        ? []
+        : [
+            up
+              ? {
+                  label: "Disconnect this connection",
+                  onClick: hangUp,
+                  testID: "dialup-hangup",
+                }
+              : {
+                  label: "Start this connection",
+                  onClick: () => open(chosen.name),
+                  testID: "dialup-connect",
+                },
+            ...(up
+              ? [
+                  {
+                    label: "View status of this connection",
+                    onClick: () => wm.open("dialup-status"),
+                    testID: "dialup-view",
+                  },
+                ]
+              : [
+                  {
+                    label: "Delete this connection",
+                    onClick: remove,
+                    testID: "dialup-delete",
+                  },
+                ]),
+            {
+              label: "Change settings of this connection",
+              onClick: () => setSheet({ kind: "edit", was: chosen.name }),
+              testID: "dialup-properties",
+            },
+          ]),
+    ];
+    return (
+      <View style={{ width, height, fontFamily: FAMILY, fontSize: FONT }}>
+        <PageBar
+          width={width}
+          icon="dialup"
+          crumbs={[
+            { label: "Control Panel", go: () => wm.open("settings") },
+            { label: folder, go: () => setSel(null) },
+          ]}
+          testID="dialup"
+        />
+        <CommandBar commands={commands} right={[]} />
+        <View
+          testID="dialup-pane"
+          style={{
+            flexGrow: 1,
+            flexShrink: 1,
+            flexDirection: "row",
+            flexWrap: "wrap",
+            alignContent: "flex-start",
+            gap: 4,
+            padding: 7,
+            paddingLeft: 14,
+            backgroundColor: 0xffffff,
+          }}
+          onMouseDown={() => setSel(null)}
+        >
+          {connections.map((c) => (
+            <PageTile
+              key={c.name}
+              icon="dialup_conn"
+              name={c.name}
+              facts={[about(c.name), "Dial-Up Adapter"]}
+              on={c.name === sel}
+              onPick={() => setSel(c.name)}
+              onOpen={() =>
+                state === "connected" && calling === c.name
+                  ? wm.open("dialup-status")
+                  : open(c.name)
+              }
+              testID={`dialup-item-${c.name}`}
+            />
+          ))}
+          {connections.length === 0 ? (
+            <View style={{ paddingTop: 8 }}>
+              <Text style={{ fontSize: FONT, color: 0x6d6d6d }}>
+                There are no connections yet. Set one up to reach the Internet.
+              </Text>
+            </View>
+          ) : null}
+        </View>
+        <DetailsPane
+          icon={chosen === undefined ? "dialup" : "dialup_conn"}
+          title={
+            chosen?.name ??
+            `${connections.length} item${connections.length === 1 ? "" : "s"}`
+          }
+          kind={chosen === undefined ? "" : about(chosen.name)}
+          facts={chosen === undefined ? [] : [["Phone number:", chosen.number]]}
+          testID="dialup-status"
+        />
+        {dialogs}
+      </View>
+    );
+  }
 
   return (
-    <View style={{ width, height, backgroundColor: FACE, fontFamily: "pixel" }}>
+    <View style={{ width, height, backgroundColor: FACE, fontFamily: FAMILY }}>
       <View
         style={{
           height: TOOL_H,
@@ -166,7 +338,7 @@ export function DialUpNetworking({ width, height }: AppProps) {
           width,
           height: paneH,
           backgroundColor: WHITE,
-          bevel: "sunken",
+          ...SUNKEN,
         }}
         onMouseDown={() => setSel(null)}
       >
@@ -184,6 +356,7 @@ export function DialUpNetworking({ width, height }: AppProps) {
                 height: ICON_H,
                 alignItems: "center",
                 gap: 3,
+                ...(seven ? { ...rowStyle({ on }), paddingTop: 3 } : {}),
               }}
               onMouseDown={(e) => {
                 e.stopPropagation();
@@ -197,14 +370,14 @@ export function DialUpNetworking({ width, height }: AppProps) {
               <AppIcon icon={it.icon} size={32} select={on ? 1 : undefined} />
               <View
                 style={{
-                  backgroundColor: on ? NAVY : WHITE,
+                  backgroundColor: seven ? undefined : on ? NAVY : WHITE,
                   paddingX: 2,
                   maxWidth: ICON_W - 4,
                 }}
               >
                 <Text
                   numberOfLines={2}
-                  style={{ fontSize: FONT, color: on ? WHITE : 0 }}
+                  style={{ fontSize: FONT, color: on && !seven ? WHITE : 0 }}
                 >
                   {it.title}
                 </Text>
@@ -227,7 +400,7 @@ export function DialUpNetworking({ width, height }: AppProps) {
             height: 18,
             flexGrow: 1,
             flexShrink: 1,
-            bevel: "status",
+            ...STATUS,
             paddingX: 5,
             justifyContent: "center",
           }}
@@ -243,33 +416,7 @@ export function DialUpNetworking({ width, height }: AppProps) {
           </Text>
         </View>
       </View>
-      {sheet?.kind === "edit" ? (
-        <EditSheet
-          connection={
-            sheet.was === null
-              ? null
-              : (connections.find((c) => c.name === sheet.was) ?? null)
-          }
-          onClose={() => setSheet(null)}
-          onError={say}
-          onDone={setSel}
-        />
-      ) : null}
-      {sheet?.kind === "connect" ? (
-        <ConnectSheet
-          connection={connections.find((c) => c.name === sheet.name) ?? null}
-          onClose={() => setSheet(null)}
-          onError={say}
-        />
-      ) : null}
-      {busy ? <Progress name={calling} state={state} /> : null}
-      {message !== null ? (
-        <MessageBox
-          spec={message}
-          area={{ w: width, h: height }}
-          onClose={() => setMessage(null)}
-        />
-      ) : null}
+      {dialogs}
     </View>
   );
 }
@@ -286,6 +433,7 @@ function EditSheet({
   onError: (why: string) => void;
   onDone: (name: string) => void;
 }) {
+  const seven = useSeven();
   const form = useForm(["name", "number"]);
   const [name, setName] = useState(connection?.name ?? "TypeScriptOS Online");
   const [number, setNumber] = useState(connection?.number ?? defaultNumber());
@@ -307,12 +455,23 @@ function EditSheet({
   };
   return (
     <Sheet
-      title={connection === null ? "Make New Connection" : connection.name}
+      title={
+        connection !== null
+          ? connection.name
+          : seven
+            ? "Set Up a Connection"
+            : "Make New Connection"
+      }
       icon={connection === null ? "dialup_new" : "dialup_conn"}
       intro={
         connection === null
           ? "Type a name for the computer you are dialing, and its number."
           : ""
+      }
+      heading={
+        connection === null
+          ? "Type the information from your Internet service provider"
+          : "Change this connection's name or number"
       }
       form={form}
       okLabel="OK"
@@ -354,6 +513,7 @@ function ConnectSheet({
   onClose: () => void;
   onError: (why: string) => void;
 }) {
+  const seven = useSeven();
   const form = useForm(
     ["user", "password", "number"],
     connection?.user ? "password" : "user",
@@ -379,6 +539,7 @@ function ConnectSheet({
       title="Connect To"
       icon="dialup_conn"
       intro={connection.name}
+      heading={`Connect to ${connection.name}`}
       form={form}
       okLabel="Connect"
       onOk={go}
@@ -406,7 +567,7 @@ function ConnectSheet({
           testID="dialup-password"
         />
       </Row>
-      <View style={{ paddingLeft: LABEL_W + 6 }}>
+      <View style={{ paddingLeft: (seven ? LABEL_7 : LABEL_W) + 6 }}>
         <CheckBox
           label="&Save password"
           on={keep}
@@ -430,6 +591,7 @@ function ConnectSheet({
 
 /** "Connecting to ...": how far the call got, and Cancel. */
 function Progress({ name, state }: { name: string; state: DialState }) {
+  const { FACE, FAMILY, BLACK, FONT } = useControlColors();
   return (
     <OwnedWindow
       title={`Connecting to ${name}`}
@@ -445,7 +607,7 @@ function Progress({ name, state }: { name: string; state: DialState }) {
           padding: 12,
           gap: 12,
           backgroundColor: FACE,
-          fontFamily: "pixel",
+          fontFamily: FAMILY,
           color: BLACK,
         }}
       >
@@ -488,6 +650,7 @@ export function useTicker(on: boolean, ms = 1000): void {
 
 /** What's said of a connection that's up: for Connected To and the tray's flyout. */
 export function ConnectionFacts() {
+  const { FONT } = useControlColors();
   const state = useDialUp((s) => s.state);
   const since = useDialUp((s) => s.since);
   const address = useDialUp((s) => s.address);
@@ -519,22 +682,37 @@ export function ConnectionFacts() {
   );
 }
 
+/** What the folder of connections is called: it's another name in the aero look. */
+function useFolderName(): string {
+  const name = "Dial-Up Networking";
+  return useSeven() ? aeroName("dialup", name) : name;
+}
+
 /** Connected To: the connection that's up, and Disconnect. */
 export function DialUpStatus({ id }: AppProps) {
+  const { FACE, FAMILY, BLACK } = useControlColors();
+  const seven = useSeven();
+  const folder = useFolderName();
   const wm = useWM();
   const state = useDialUp((s) => s.state);
   const name = useDialUp((s) => s.name);
   useEffect(() => {
     wm.setTitle(
       id,
-      state === "connected" ? `Connected to ${name}` : "Dial-Up Networking",
+      state !== "connected"
+        ? folder
+        : seven
+          ? `${name} Status`
+          : `Connected to ${name}`,
     );
-    wm.fit(id, 330, 150);
-  }, [state, name]);
+    if (seven) wm.fit(id, STATUS_7.w, STATUS_7.h);
+    else wm.fit(id, 330, 150);
+  }, [state, name, folder, seven]);
   // It goes when the connection does.
   useEffect(() => {
     if (state === "idle") wm.close(id);
   }, [state]);
+  if (seven) return <Status7 close={() => wm.close(id)} />;
   return (
     <View
       style={{
@@ -544,7 +722,7 @@ export function DialUpStatus({ id }: AppProps) {
         padding: 12,
         gap: 12,
         backgroundColor: FACE,
-        fontFamily: "pixel",
+        fontFamily: FAMILY,
         color: BLACK,
       }}
     >
@@ -571,10 +749,104 @@ export function DialUpStatus({ id }: AppProps) {
   );
 }
 
+/** Windows 7's Status of a connection: what it's like, what it moved, and Disconnect. */
+const STATUS_7 = { w: 347, h: 380 };
+function Status7({ close }: { close: () => void }) {
+  const since = useDialUp((s) => s.since);
+  const address = useDialUp((s) => s.address);
+  const banner = useDialUp((s) => s.banner);
+  const speed = useDialUp((s) => s.speed);
+  useTicker(true);
+  const { received, sent } = dialStats();
+  const fact = (label: string, value: string, id: string): ReactNode => (
+    <View
+      style={{
+        flexDirection: "row",
+        justifyContent: "space-between",
+        height: 18,
+      }}
+    >
+      <Text style={SEVEN_TEXT}>{label}</Text>
+      <Text testID={`dialup-fact-${id}`} style={SEVEN_TEXT}>
+        {value}
+      </Text>
+    </View>
+  );
+  const count = (n: number, id: string): ReactNode => (
+    <View style={{ width: 90, alignItems: "end" }}>
+      <Text testID={`dialup-fact-${id}`} style={SEVEN_TEXT}>
+        {String(n).replace(/\B(?=(\d{3})+$)/g, ",")}
+      </Text>
+    </View>
+  );
+  return (
+    <View
+      style={{
+        flexGrow: 1,
+        padding: 6,
+        gap: 7,
+        backgroundColor: 0xf0f0f0,
+        ...SEVEN_TEXT,
+      }}
+    >
+      <TabControl tabs={["General"]} selected="General" onSelect={() => {}}>
+        <View style={{ flexGrow: 1, padding: 11, gap: 12 }}>
+          <Group label="Connection">
+            {fact("IP address:", address, "address")}
+            {fact("Media State:", "Connected", "state")}
+            {fact("Duration:", duration(timeNow() - since), "duration")}
+            {fact("Speed:", speed, "speed")}
+            {banner === "" ? null : (
+              <Text style={{ ...SEVEN_TEXT, color: 0x6d6d6d }}>{banner}</Text>
+            )}
+          </Group>
+          <Group label="Activity">
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-around",
+                paddingY: 6,
+              }}
+            >
+              <Text style={SEVEN_TEXT}>Sent</Text>
+              <AppIcon icon="dialup_conn" size={48} />
+              <Text style={SEVEN_TEXT}>Received</Text>
+            </View>
+            <View style={{ flexDirection: "row", alignItems: "center" }}>
+              <Text style={{ ...SEVEN_TEXT, width: 60 }}>Bytes:</Text>
+              {count(sent, "sent")}
+              <View style={{ flexGrow: 1 }} />
+              {count(received, "received")}
+            </View>
+          </Group>
+          <View style={{ flexGrow: 1 }} />
+          <View style={{ flexDirection: "row" }}>
+            <PushButton
+              label="Disconnect"
+              onClick={hangUp}
+              testID="dialup-disconnect"
+            />
+          </View>
+        </View>
+      </TabControl>
+      <View style={{ flexDirection: "row", justifyContent: "end" }}>
+        <PushButton
+          label="Close"
+          isDefault
+          onClick={close}
+          testID="dialup-status-ok"
+        />
+      </View>
+    </View>
+  );
+}
+
 function Row({ label, children }: { label: string; children?: ReactNode }) {
+  const seven = useSeven();
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-      <View style={{ width: LABEL_W, flexShrink: 0 }}>
+      <View style={{ width: seven ? LABEL_7 : LABEL_W, flexShrink: 0 }}>
         <Mnemonic label={label} />
       </View>
       {children}
@@ -587,6 +859,7 @@ function Sheet({
   title,
   icon,
   intro,
+  heading,
   form,
   okLabel,
   onOk,
@@ -597,6 +870,8 @@ function Sheet({
   title: string;
   icon: IconName;
   intro: string;
+  /** What the dialog says it's for in the aero look. */
+  heading: string;
   form: ReturnType<typeof useForm>;
   okLabel: string;
   onOk: () => void;
@@ -604,6 +879,44 @@ function Sheet({
   children?: ReactNode;
   testID: string;
 }) {
+  const { FACE, FAMILY, BLACK, FONT } = useControlColors();
+  const seven = useSeven();
+  if (seven)
+    return (
+      <OwnedWindow
+        title={title}
+        width={500}
+        height={270}
+        onClose={onClose}
+        testID={testID}
+      >
+        <FormView form={form} onEnter={onOk} onEscape={onClose}>
+          <WizardPage
+            title={heading}
+            buttons={
+              <>
+                <PushButton
+                  label={okLabel}
+                  isDefault
+                  onClick={onOk}
+                  testID={`${testID}-ok`}
+                />
+                <PushButton
+                  label="Cancel"
+                  onClick={onClose}
+                  testID={`${testID}-cancel`}
+                />
+              </>
+            }
+          >
+            <View style={{ flexDirection: "row", gap: 16 }}>
+              <AppIcon icon={icon} size={48} />
+              <View style={{ gap: 9 }}>{children}</View>
+            </View>
+          </WizardPage>
+        </FormView>
+      </OwnedWindow>
+    );
   // Its size is its content's: the window fits it.
   return (
     <OwnedWindow title={title} onClose={onClose} testID={testID}>
@@ -616,7 +929,7 @@ function Sheet({
           padding: 12,
           gap: 12,
           backgroundColor: FACE,
-          fontFamily: "pixel",
+          fontFamily: FAMILY,
           color: BLACK,
         }}
       >

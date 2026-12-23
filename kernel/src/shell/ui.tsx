@@ -6,7 +6,18 @@ import type { PointerEvent, Props, Style } from "@/react-fb";
 import { clearTimeout, setTimeout } from "@/globals";
 import type { IconName, Surface } from "@/fb";
 import { fitSurface } from "@/scale";
-import { mix, useClassic, useColors, useTheme } from "./theme";
+import { aeroPicture } from "./aero/icons";
+import {
+  BUTTON,
+  SEVEN,
+  ScrollArrow,
+  ScrollThumb,
+  trackImage,
+  VIEW_EDGE,
+  pressOf,
+  useSeven,
+} from "./aero/controls";
+import { PALETTES, mix, useClassic, useColors, useTheme } from "./theme";
 import type { Palette } from "./theme";
 
 type ButtonProps = {
@@ -40,6 +51,8 @@ export function Button({
   const [hover, setHover] = useState(false);
   const [down, setDown] = useState(false);
   const classic = useClassic();
+  const { theme } = useTheme();
+  const seven = useSeven();
   const base = color ?? C.surface0;
   const bg = classic
     ? C.base
@@ -57,6 +70,8 @@ export function Button({
         bevel: down && hover ? "pressed" : "raised",
       }
     : { borderRadius: 6, paddingX: 10, paddingY: 4, ...style };
+  // One with a color of its own that's chosen among others (Settings' looks) is pressed in.
+  const chosen = color !== undefined && color === theme.accent;
   return (
     <View
       testID={testID}
@@ -64,8 +79,19 @@ export function Button({
         alignItems: "center",
         justifyContent: "center",
         ...shape,
-        backgroundColor: bg,
-        color: textColor ?? (style === undefined ? undefined : style.color),
+        ...(seven
+          ? {
+              paddingY: 3,
+              ...style,
+              backgroundColor: undefined,
+              ...BUTTON[pressOf({ hover, down, toggled: chosen })],
+              color: 0x000000,
+            }
+          : {
+              backgroundColor: bg,
+              color:
+                textColor ?? (style === undefined ? undefined : style.color),
+            }),
       }}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => {
@@ -88,8 +114,10 @@ export function Button({
   );
 }
 
-/** A card: a rounded panel (modern) or a sunken white well (classic). */
+/** A card: a rounded panel (modern), a sunken white well (classic) or a white one with a thin line (aero). */
 export function cardStyle(C: Palette, classic: boolean): Style {
+  if (C === PALETTES.aero)
+    return { backgroundColor: C.mantle, borderWidth: 1, borderColor: 0xb8bfca };
   return classic
     ? { backgroundColor: C.mantle, bevel: "sunken" }
     : { backgroundColor: C.mantle, borderRadius: 8 };
@@ -117,7 +145,7 @@ function iconOf(s: Surface & { small?: Surface }, size: number): Surface {
   return out;
 }
 
-/** One of the system's icons, or a picture. */
+/** One of the system's icons, or a picture; the aero look's of it, while that's on. */
 export function AppIcon({
   icon,
   size,
@@ -127,6 +155,10 @@ export function AppIcon({
   size: number;
   select?: number;
 }) {
+  if (useSeven()) {
+    // (What's selected there is seen by what's behind it.)
+    icon = aeroPicture(icon, size) ?? icon;
+  }
   if (typeof icon !== "string")
     return (
       <View
@@ -163,6 +195,10 @@ export function AppIcon({
 /** A heading in an app's content. */
 export function Heading({ children }: { children?: ReactNode }) {
   const { theme } = useTheme();
+  if (theme.look === "aero")
+    return (
+      <Text style={{ color: SEVEN.heading, fontSize: 16 }}>{children}</Text>
+    );
   return (
     <Text style={{ color: theme.accent, fontWeight: "bold" }}>{children}</Text>
   );
@@ -254,7 +290,8 @@ type Hold =
  * It fills its parent (flexGrow). In the classic look it's Windows 95's: a
  * sunken edge with a 16 pixel bar flush inside it, arrow buttons at both
  * ends that repeat while held, a dithered track that pages toward the
- * pointer, and a proportional thumb to drag.
+ * pointer, and a proportional thumb to drag; in the aero look the same in
+ * Windows 7's colors, without the edge.
  */
 export function ScrollView({
   children,
@@ -264,20 +301,23 @@ export function ScrollView({
   testID?: string;
 }) {
   const C = useColors();
+  const seven = useSeven();
   const classic = useClassic();
+  /** A bar with arrows, as Windows' own, not only a thumb over the edge. */
+  const full = classic || seven;
   const [offset, setOffset] = useState(0);
   const [view, setView] = useState(0);
   const [content, setContent] = useState(0);
   const [hold, setHold] = useState<Hold | null>(null);
   const timer = useRef<number | undefined>(undefined);
-  const bar = classic ? SB : 10;
+  const bar = full ? SB : 10;
   const max = Math.max(0, content - view);
   const at = Math.min(offset, max);
   const show = view > 0 && content > view;
   // The track runs between the arrows (classic) or the whole height (modern).
-  const track = classic ? Math.max(0, view - 2 * SB) : view;
+  const track = full ? Math.max(0, view - 2 * SB) : view;
   const rawThumb = show
-    ? Math.max(classic ? MIN_THUMB : 24, Math.round((track * view) / content))
+    ? Math.max(full ? MIN_THUMB : 24, Math.round((track * view) / content))
     : 0;
   // Windows drops the thumb when the track has no room for it.
   const thumb = rawThumb <= track ? rawThumb : 0;
@@ -377,7 +417,7 @@ export function ScrollView({
       >
         {children}
       </View>
-      {show && classic ? (
+      {show && full ? (
         <View
           testID={testID && `${testID}-bar`}
           style={{
@@ -395,7 +435,13 @@ export function ScrollView({
             {...handlers(() => ({ kind: "up", inside: true, target: 0 }))}
           />
           <View
-            style={{ flexGrow: 1, dither: [0xffffff, C.base] }}
+            style={{
+              flexGrow: 1,
+              ...(seven
+                ? {}
+                : { dither: [0xffffff, C.base] as [number, number] }),
+            }}
+            {...(seven ? trackImage(true) : {})}
             {...handlers((e) => {
               // Pages toward the pointer, unless it's on the thumb.
               if (thumb && e.localY >= thumbTop && e.localY < thumbTop + thumb)
@@ -407,7 +453,8 @@ export function ScrollView({
               };
             })}
           >
-            {hold !== null &&
+            {!seven &&
+            hold !== null &&
             hold.kind !== "thumb" &&
             hold.inside &&
             ((hold.kind === "pageUp" && hold.target < thumbTop) ||
@@ -427,7 +474,15 @@ export function ScrollView({
                 }}
               />
             ) : null}
-            {thumb ? (
+            {thumb && seven ? (
+              <ScrollThumb
+                testID={testID && `${testID}-thumb`}
+                vertical
+                length={thumb}
+                held={hold?.kind === "thumb"}
+                style={{ left: 0, top: thumbTop, width: SB, height: thumb }}
+              />
+            ) : thumb ? (
               <View
                 testID={testID && `${testID}-thumb`}
                 style={{
@@ -450,7 +505,7 @@ export function ScrollView({
           />
         </View>
       ) : null}
-      {show && !classic ? (
+      {show && !full ? (
         <View
           style={{
             position: "absolute",
@@ -485,6 +540,16 @@ function ArrowButton({
   "onMouseDown" | "onMouseMove" | "onMouseUp"
 >) {
   const C = useColors();
+  if (useSeven())
+    return (
+      <ScrollArrow
+        testID={testID}
+        way={dir}
+        pressed={pressed}
+        style={{ width: SB, height: SB }}
+        {...handlers}
+      />
+    );
   return (
     <View
       testID={testID}

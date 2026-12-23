@@ -14,6 +14,11 @@
 //   font size (the UI scale); new ones are set together at once and kept
 //   only if the user says so within 15 seconds, as Windows asks. Change
 //   Display Type names the adapter.
+//
+// In the aero look it's Windows 7's Personalization instead (./personalization.tsx).
+import { smallArt, useControlColors, useSeven } from "@/shell/aero/controls";
+import { PAGE_BAR_H } from "@/shell/aero/controls-pages";
+import { useGlassTop } from "@/shell/aero/windows";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { Surface } from "@/fb";
@@ -61,11 +66,13 @@ import {
   Radio,
   SHADOW,
   ScrollBar,
+  imitating,
   TabControl,
   WHITE,
 } from "@/shell/apps/paint/widgets";
 import type { MessageSpec } from "@/shell/apps/paint/widgets";
 import { MONITOR_H, MONITOR_W, SCREEN, monitorImage, paletteBar } from "./art";
+import { Personalization } from "./personalization";
 import {
   ColorButton,
   ComboBox,
@@ -77,6 +84,9 @@ import {
 
 const W = 401;
 const H = 420;
+/** Windows 7's, without its frame. */
+const W_7 = 784;
+const H_7 = 562;
 const TABS = ["Background", "Screen Saver", "Appearance", "Settings"];
 type Area = { w: number; h: number };
 type Popup = ((area: Area) => ReactNode) | null;
@@ -229,8 +239,15 @@ function DesktopPreview({
           Math.max(1, Math.round(img.height * k)),
         );
   }, [s.wallpaper, k]);
+  // One that's made in code, as long as its colors are the desktop's.
+  const { art } = theme.wallpaper;
   return (
     <View
+      image={
+        gradient !== null && art !== undefined && s.wallpaper === null
+          ? smallArt(art, SCREEN.w, SCREEN.h)
+          : undefined
+      }
       style={{
         position: "absolute",
         left: SCREEN.x,
@@ -320,6 +337,70 @@ function Monitor({ children }: { children: ReactNode }) {
   );
 }
 
+/** The flat one Windows 7 has there, around the same screen: a dark frame, its stand below. */
+function Monitor7({ children }: { children: ReactNode }) {
+  const pad = 9;
+  return (
+    <View
+      style={{
+        width: MONITOR_W,
+        height: MONITOR_H,
+        alignSelf: "center",
+        flexShrink: 0,
+      }}
+    >
+      <View
+        style={{
+          position: "absolute",
+          left: MONITOR_W / 2 - 14,
+          top: SCREEN.y + SCREEN.h + pad,
+          width: 28,
+          height: 14,
+          gradient: [
+            { at: 0, color: 0x55595e, alpha: 255 },
+            { at: 1, color: 0xb4b9bf, alpha: 255 },
+          ],
+        }}
+      />
+      <View
+        style={{
+          position: "absolute",
+          left: MONITOR_W / 2 - 40,
+          top: SCREEN.y + SCREEN.h + pad + 13,
+          width: 80,
+          height: 7,
+          borderRadius: [4, 4, 1, 1],
+          borderWidth: 1,
+          borderColor: 0x8b9097,
+          gradient: [
+            { at: 0, color: 0xf2f4f6, alpha: 255 },
+            { at: 1, color: 0xb9bec4, alpha: 255 },
+          ],
+        }}
+      />
+      <View
+        style={{
+          position: "absolute",
+          left: SCREEN.x - pad,
+          top: SCREEN.y - pad,
+          width: SCREEN.w + 2 * pad,
+          height: SCREEN.h + 2 * pad,
+          borderRadius: 4,
+          borderWidth: 1,
+          borderColor: 0x0c0d0e,
+          innerBorder: { color: 0xffffff, alpha: 60 },
+          gradient: [
+            { at: 0, color: 0x4a4e53, alpha: 255 },
+            { at: 0.5, color: 0x24272a, alpha: 255 },
+            { at: 1, color: 0x33373b, alpha: 255 },
+          ],
+        }}
+      />
+      {children}
+    </View>
+  );
+}
+
 // ---------------------------------------------------------------- Background
 
 function PatternEditor({
@@ -333,6 +414,7 @@ function PatternEditor({
   onClose: () => void;
   onChange: (p: Pattern) => void;
 }) {
+  const { FONT, WHITE, SUNKEN, BLACK } = useControlColors();
   const [bits, setBits] = useState(start.bits.slice());
   const [painting, setPainting] = useState<boolean | null>(null);
   const { theme } = useTheme();
@@ -364,7 +446,7 @@ function PatternEditor({
             style={{
               height: 21,
               backgroundColor: WHITE,
-              bevel: "sunken",
+              ...SUNKEN,
               paddingX: 3,
               justifyContent: "center",
             }}
@@ -375,7 +457,7 @@ function PatternEditor({
           <View
             image={sample}
             imageTile
-            style={{ width: 64, height: 64, bevel: "sunken" }}
+            style={{ width: 64, height: 64, ...SUNKEN }}
           />
         </View>
         <View style={{ gap: 6 }}>
@@ -467,6 +549,7 @@ function BackgroundTab({
   gradient: [number, number] | null;
   popup: (p: Popup) => void;
 }) {
+  const { FONT, SHADOW, BLACK } = useControlColors();
   const { theme } = useTheme();
   const pictures = IMAGE_FILES.slice() as string[];
   // The theme's own picture (Paint's) is listed too, while it's the wallpaper.
@@ -584,6 +667,7 @@ function ScreenSaverTab({
   gradient: [number, number] | null;
   popup: (p: Popup) => void;
 }) {
+  const { BLACK, FONT, SHADOW } = useControlColors();
   const previewSaver = useSystem((st) => st.previewSaver);
   // Not kept: there is nothing to check a password against yet (TODO.md).
   const [password, setPassword] = useState(false);
@@ -746,6 +830,7 @@ function MiniCaption({
   width: number;
   close?: boolean;
 }) {
+  const { FACE, SHADOW, FONT, WHITE } = useControlColors();
   const button = (glyph: string) => (
     <View
       style={{ width: 16, height: 14, backgroundColor: FACE, bevel: "window" }}
@@ -785,14 +870,17 @@ function MiniCaption({
   );
 }
 
+/** (Its windows are Windows 95's whatever the desktop's look, as its schemes are.) */
+const SchemePreview = imitating(Schemes);
 /** Windows 95's scheme preview: two windows, a menu bar, window text and a message box, over the desktop color. */
-function SchemePreview({ s }: { s: Settings }) {
+function Schemes({ s }: { s: Settings }) {
+  const { SUNKEN, FACE, FONT, WHITE, SHADOW, NAVY } = useControlColors();
   return (
     <View
       testID="display-scheme-preview"
       style={{
         height: 154,
-        bevel: "sunken",
+        ...SUNKEN,
         backgroundColor: s.desktop,
         overflow: "hidden",
       }}
@@ -872,7 +960,7 @@ function SchemePreview({ s }: { s: Settings }) {
           style={{
             flexGrow: 1,
             flexDirection: "row",
-            bevel: "sunken",
+            ...SUNKEN,
             backgroundColor: WHITE,
             marginX: 1,
             marginBottom: 1,
@@ -931,6 +1019,7 @@ function AppearanceTab({
   set: (p: Partial<Settings>) => void;
   popup: (p: Popup) => void;
 }) {
+  const { FACE, BLACK, FONT, SHADOW } = useControlColors();
   const [item, setItem] = useState(ITEMS.indexOf("Desktop"));
   const name = ITEMS[item];
   const info = ITEM_INFO[name];
@@ -1091,6 +1180,7 @@ function ChangeDisplayType({
   area: Area;
   onClose: () => void;
 }) {
+  const { FONT } = useControlColors();
   const adapter = useDisplay((d) => d.adapter);
   const monitor = useDisplay((d) => d.monitor);
   const field = (k: string, v: string) => (
@@ -1188,6 +1278,7 @@ function SettingsTab({
   gradient: [number, number] | null;
   popup: (p: Popup) => void;
 }) {
+  const { SUNKEN, FONT } = useControlColors();
   const adapter = useDisplay((d) => d.adapter);
   const modes = adapter !== null ? adapter.modes : [s.mode];
   const depths = [...new Set(modes.map((m) => m.bpp))].sort((a, b) => a - b);
@@ -1240,7 +1331,7 @@ function SettingsTab({
             onChange={(i) => pickMode(atDepth(depths[i]))}
           />
           <View style={{ height: 6 }} />
-          <View style={{ width: 166, height: 14, bevel: "sunken", padding: 2 }}>
+          <View style={{ width: 166, height: 14, ...SUNKEN, padding: 2 }}>
             <Pixels img={bar} />
           </View>
         </Group>
@@ -1338,7 +1429,10 @@ function KeepSettings({
   );
 }
 
-export function DisplayProperties({ id }: AppProps) {
+export function DisplayProperties({ id, width }: AppProps) {
+  const seven = useSeven();
+  useGlassTop(id, PAGE_BAR_H);
+  const { FACE, BLACK, FAMILY, FONT } = useControlColors();
   const wm = useWM();
   const { theme, setTheme } = useTheme();
   const saverKind = useSystem((st) => st.saver);
@@ -1349,8 +1443,23 @@ export function DisplayProperties({ id }: AppProps) {
   const [tab, setTab] = useState("Background");
   const [overlay, setOverlay] = useState<Popup>(null);
   const origin = useRef({ x: 0, y: 0 });
-  useLayoutEffect(() => wm.fit(id, W, H), []);
+  // (Windows 7's window has a size of its own, and can be made bigger: only when
+  // the look changes under it is it given that here.)
+  const wasSeven = useRef(seven);
+  useLayoutEffect(() => {
+    if (!seven) wm.fit(id, W, H);
+    else if (!wasSeven.current) wm.fit(id, W_7, H_7);
+    wasSeven.current = seven;
+  }, [seven]);
   const popup = (n: Popup) => setOverlay(() => n);
+  // Windows 7's pages change the theme themselves, another look's too: what the
+  // tabs of that one start from is what's there then, and not what was before.
+  useLayoutEffect(() => {
+    if (seven) return;
+    const now = current();
+    setApplied(now);
+    setS(now);
+  }, [seven]);
 
   // What is in effect, and what the tabs say now.
   const current = (): Settings => {
@@ -1403,22 +1512,25 @@ export function DisplayProperties({ id }: AppProps) {
         : s.wallpaper === wp.name && wp.image !== undefined
           ? wp.image
           : (loadImage(s.wallpaper) ?? undefined);
-    setTheme({
-      ...theme,
-      accent: s.title,
-      wallpaper: {
-        name:
-          s.wallpaper ?? (s.desktop === applied.desktop ? wp.name : "Custom"),
-        colors,
-        image,
-        tile: s.tile,
-        pattern:
-          s.pattern === null
-            ? undefined
-            : { name: s.pattern.name, bits: s.pattern.bits.slice() },
-      },
-    });
-    if (s.saver !== saverKind || s.minutes !== saverMinutes)
+    // (Windows 7's pages change the theme themselves.)
+    if (!seven)
+      setTheme({
+        ...theme,
+        accent: s.title,
+        wallpaper: {
+          name:
+            s.wallpaper ?? (s.desktop === applied.desktop ? wp.name : "Custom"),
+          colors,
+          image,
+          tile: s.tile,
+          art: s.desktop === applied.desktop ? wp.art : undefined,
+          pattern:
+            s.pattern === null
+              ? undefined
+              : { name: s.pattern.name, bits: s.pattern.bits.slice() },
+        },
+      });
+    if (!seven && (s.saver !== saverKind || s.minutes !== saverMinutes))
       setSaver(s.saver, s.minutes);
     log(
       "display",
@@ -1502,6 +1614,52 @@ export function DisplayProperties({ id }: AppProps) {
     ));
   };
 
+  if (seven)
+    return (
+      <OriginContext.Provider value={origin}>
+        <View
+          testID="display-properties"
+          style={{
+            flexGrow: 1,
+            color: BLACK,
+            fontFamily: FAMILY,
+            fontSize: FONT,
+          }}
+          onMouseDownCapture={(e) => {
+            origin.current = { x: e.rect.x, y: e.rect.y };
+          }}
+        >
+          <Personalization
+            width={width}
+            mode={s.mode}
+            scale={s.scale}
+            set={set}
+            changed={!sameMode(s.mode, mode) || s.scale !== scale}
+            reset={() => set({ mode, scale })}
+            apply={apply}
+            preview={(kind) => (
+              <Monitor7>
+                {kind === "pipes" || kind === "pipes-rt" ? (
+                  <PipesPreview rt={kind === "pipes-rt"} />
+                ) : (
+                  <View
+                    style={{
+                      position: "absolute",
+                      left: SCREEN.x,
+                      top: SCREEN.y,
+                      width: SCREEN.w,
+                      height: SCREEN.h,
+                      backgroundColor: BLACK,
+                    }}
+                  />
+                )}
+              </Monitor7>
+            )}
+          />
+          {overlay === null ? null : overlay(wm.state().area)}
+        </View>
+      </OriginContext.Provider>
+    );
   const page =
     tab === "Background" ? (
       <BackgroundTab s={s} set={set} gradient={gradient} popup={popup} />
@@ -1520,18 +1678,16 @@ export function DisplayProperties({ id }: AppProps) {
           flexGrow: 1,
           backgroundColor: FACE,
           color: BLACK,
-          fontFamily: "pixel",
+          fontFamily: FAMILY,
           fontSize: FONT,
           padding: 6,
           paddingBottom: 8,
           gap: 7,
         }}
-        // What popups are placed from: for an app in the desktop's agent, its
-        // window's frame (agent-app.tsx's placement, with no agent box to go by).
+        // What popups are placed from: the window's content, which this box is
+        // (agent-app.tsx's placement).
         onMouseDownCapture={(e) => {
-          const w = wm.state().wins.find((x) => x.id === id);
-          origin.current =
-            w !== undefined ? { x: w.x, y: w.y } : { x: e.rect.x, y: e.rect.y };
+          origin.current = { x: e.rect.x, y: e.rect.y };
         }}
       >
         <TabControl

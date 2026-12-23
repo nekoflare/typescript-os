@@ -2,8 +2,12 @@
 // Edit, Search and Help menus, an edit control in Fixedsys with a blinking
 // caret, selection by mouse and keyboard, a clipboard, one level of undo (as
 // an edit control has: undoing again redoes), Word Wrap, Find, Time/Date,
-// the ".LOG" trick, and the save-changes prompt. Files are the system's
+// the ".LOG" trick, and the save-changes prompt. In the aero look it's Windows
+// 7's: a Format and a View menu, and a status bar. Files are the system's
 // (file-dialog.tsx); a window's `arg` is the one it opens with.
+import { useControlColors, useSeven } from "@/shell/aero/controls";
+import { StatusBar } from "@/shell/aero/controls-pages";
+import { AppIcon } from "@/shell/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { wallClock } from "jsos:intrinsics";
@@ -15,6 +19,8 @@ import type { AppProps } from "@/shell/apps";
 import { civil } from "@/shell/clock";
 import { log } from "@/shell/log";
 import { useWM } from "@/shell/wm";
+import { OwnedWindow } from "@/shell/owned-window";
+import { ABOUT_H, ABOUT_W, AboutBox } from "./about-box";
 import { paintCursor } from "./paint/art";
 import { FsError, basename, dirname } from "@/fs/client";
 import { sessionFiles } from "@/session";
@@ -40,18 +46,30 @@ import {
   WHITE,
   accessKey,
 } from "./paint/widgets";
-import type { Menu, MessageSpec } from "./paint/widgets";
+import type { Menu, MenuItem, MessageSpec } from "./paint/widgets";
 import { ARCH_NAME } from "@/archname";
 
 /** The clipboard, shared by every Notepad window. */
 let clipboard: string | null = null;
 
-const SIZE = 14; // Fixedsys's 8x15 cells
-const MONO = font("pixel-mono", false, false);
-const CW = Math.max(1, Math.round(textWidth("M", SIZE, MONO)));
-const LH = Math.max(1, Math.round(lineHeight(SIZE, MONO)));
+/** What the text is written in: its font, its size, and a character's cell. */
+const cells = (FACE: "pixel-mono" | "monospace", SIZE: number) => {
+  const f = font(FACE, false, false);
+  return {
+    TYPE: FACE,
+    SIZE,
+    CW: Math.max(1, Math.round(textWidth("M", SIZE, f))),
+    LH: Math.max(1, Math.round(lineHeight(SIZE, f))),
+  };
+};
+/** Fixedsys's 8x15 cells; or, in the aero look, a smooth font (Windows 7's Notepad has Lucida Console). */
+const FIXEDSYS = cells("pixel-mono", 14);
+const CONSOLE = cells("monospace", 13);
 const TAB = 8;
-const MARGIN = 1; // the edit control's left margin
+const MARGIN_95 = 1; // the edit control's left margin
+const MARGIN_7 = 5;
+/** Windows 7's edge around a field with the keyboard: darker at the top. */
+const EDGE_7 = { top: 0x3d7bad, side: 0xb5cfe7, bottom: 0xb7d9ed };
 
 /** What's opened and saved; a file longer than that isn't text anybody reads here. */
 const TEXT_FILES = [
@@ -186,6 +204,10 @@ function expand(t: string, s: number, e: number): string {
 type Find = { what: string; matchCase: boolean; up: boolean };
 
 export function Notepad({ id, arg, width, height }: AppProps) {
+  const { WHITE, BLACK, NAVY, FACE, FAMILY, FONT, SUNKEN } = useControlColors();
+  const seven = useSeven();
+  const { TYPE, SIZE, CW, LH } = seven ? CONSOLE : FIXEDSYS;
+  const MARGIN = seven ? MARGIN_7 : MARGIN_95;
   const wm = useWM();
   const area = { w: width, h: height };
 
@@ -206,6 +228,8 @@ export function Notepad({ id, arg, width, height }: AppProps) {
   const bump = () => setVer((v) => v + 1);
 
   const [wrap, setWrap] = useState(false);
+  /** Windows 7's status bar: it's off at first, and while lines are wrapped. */
+  const [status, setStatus] = useState(false);
   const [top, setTop] = useState(0);
   const [sx, setSx] = useState(0);
   const [view, setView] = useState({ w: 0, h: 0 });
@@ -475,6 +499,22 @@ export function Notepad({ id, arg, width, height }: AppProps) {
   const newFile = () => confirmDiscard(() => load(null, ""));
   const openFile = () => confirmDiscard(() => setDialog("open"));
   const exit = () => confirmDiscard(() => wm.close(id));
+  const findItem: MenuItem = {
+    label: "&Find...",
+    onClick: () => setDialog("find"),
+    testID: "notepad-find",
+  };
+  const findNextItem: MenuItem = {
+    label: "Find &Next",
+    shortcut: "F3",
+    onClick: () => findNext(find),
+  };
+  const wrapItem: MenuItem = {
+    label: "&Word Wrap",
+    checked: wrap,
+    onClick: () => (setWrap(!wrap), setSx(0)),
+    testID: "notepad-wrap",
+  };
   const MENUS: Menu[] = [
     {
       name: "&File",
@@ -532,33 +572,51 @@ export function Notepad({ id, arg, width, height }: AppProps) {
         },
         { label: "De&lete", shortcut: "Del", onClick: del, disabled: !hasSel },
         { separator: true, label: "" },
+        ...(seven
+          ? [
+              { ...findItem, shortcut: "Ctrl+F" },
+              findNextItem,
+              { separator: true, label: "" },
+            ]
+          : []),
         {
           label: "Select &All",
+          shortcut: seven ? "Ctrl+A" : undefined,
           onClick: selectAll,
           testID: "notepad-selectall",
         },
         { label: "Time/&Date", shortcut: "F5", onClick: insertTime },
-        { separator: true, label: "" },
-        {
-          label: "&Word Wrap",
-          checked: wrap,
-          onClick: () => (setWrap(!wrap), setSx(0)),
-          testID: "notepad-wrap",
-        },
+        ...(seven ? [] : [{ separator: true, label: "" }, wrapItem]),
       ],
     },
-    {
-      name: "&Search",
-      testID: "notepad-menu-search",
-      items: [
-        {
-          label: "&Find...",
-          onClick: () => setDialog("find"),
-          testID: "notepad-find",
-        },
-        { label: "Find &Next", shortcut: "F3", onClick: () => findNext(find) },
-      ],
-    },
+    ...(seven
+      ? [
+          {
+            name: "F&ormat",
+            testID: "notepad-menu-format",
+            items: [wrapItem],
+          },
+          {
+            name: "&View",
+            testID: "notepad-menu-view",
+            items: [
+              {
+                label: "&Status Bar",
+                checked: status && !wrap,
+                disabled: wrap,
+                onClick: () => setStatus(!status),
+                testID: "notepad-status",
+              },
+            ],
+          },
+        ]
+      : [
+          {
+            name: "&Search",
+            testID: "notepad-menu-search",
+            items: [findItem, findNextItem],
+          },
+        ]),
     {
       name: "&Help",
       testID: "notepad-menu-help",
@@ -569,7 +627,7 @@ export function Notepad({ id, arg, width, height }: AppProps) {
             setMessage({
               title: "Notepad Help",
               icon: "info",
-              text: "Type in the white area; drag or hold Shift with the arrows to select.\nWord Wrap (on the Edit menu) fits lines to the window.\nTime/Date (F5) writes the time; a file starting with .LOG gets it each time it opens.",
+              text: `Type in the white area; drag or hold Shift with the arrows to select.\nWord Wrap (on the ${seven ? "Format" : "Edit"} menu) fits lines to the window.\nTime/Date (F5) writes the time; a file starting with .LOG gets it each time it opens.`,
               buttons: [{ label: "OK", onClick: () => {} }],
             }),
         },
@@ -638,6 +696,8 @@ export function Notepad({ id, arg, width, height }: AppProps) {
       if (lower === "n") return run(newFile);
       if (lower === "o") return run(openFile);
       if (lower === "s") return run(save);
+      if (seven && lower === "f") return run(() => setDialog("find"));
+      if (seven && lower === "a") return run(selectAll);
       if (lower === "z") return run(undo);
       if (lower === "x") return run(cut);
       if (lower === "c" || k === "Insert") return run(copy);
@@ -788,7 +848,7 @@ export function Notepad({ id, arg, width, height }: AppProps) {
         >
           <Text
             style={{
-              fontFamily: "pixel-mono",
+              fontFamily: TYPE,
               fontSize: SIZE,
               color: sel ? WHITE : BLACK,
               ...(sel ? { backgroundColor: NAVY } : {}),
@@ -871,7 +931,7 @@ export function Notepad({ id, arg, width, height }: AppProps) {
         flexGrow: 1,
         backgroundColor: FACE,
         color: BLACK,
-        fontFamily: "pixel",
+        fontFamily: FAMILY,
         fontSize: FONT,
       }}
       onKeyDown={onKeyDown}
@@ -889,10 +949,26 @@ export function Notepad({ id, arg, width, height }: AppProps) {
         style={{
           flexGrow: 1,
           flexShrink: 1,
-          bevel: "sunken",
-          backgroundColor: WHITE,
+          ...(seven
+            ? { padding: 1, marginTop: 1, backgroundColor: EDGE_7.side }
+            : { ...SUNKEN, backgroundColor: WHITE }),
         }}
       >
+        {seven
+          ? (["top", "bottom"] as const).map((side) => (
+              <View
+                key={side}
+                style={{
+                  position: "absolute",
+                  left: 0,
+                  right: 0,
+                  [side]: 0,
+                  height: 1,
+                  backgroundColor: EDGE_7[side],
+                }}
+              />
+            ))
+          : null}
         <View style={{ flexDirection: "row", flexGrow: 1, flexShrink: 1 }}>
           <View
             testID={`notes-${id}`}
@@ -967,6 +1043,17 @@ export function Notepad({ id, arg, width, height }: AppProps) {
           </View>
         )}
       </View>
+      {seven && status && !wrap ? (
+        <StatusBar
+          parts={[
+            { text: "", width: Math.floor(width * 0.75) },
+            {
+              text: `   Ln ${caretRow + 1}, Col ${d.s.caret - rows[caretRow].start + 1}`,
+              testID: "notepad-position",
+            },
+          ]}
+        />
+      ) : null}
       {openMenu !== undefined ? (
         <MenuPopup
           menu={openMenu}
@@ -1011,6 +1098,7 @@ function FindDialog({
   onFind: (f: Find) => void;
   onClose: () => void;
 }) {
+  const seven = useSeven();
   const next = () => onFind(find);
   return (
     <Dialog
@@ -1046,7 +1134,7 @@ function FindDialog({
                 testID="notepad-matchcase"
               />
             </View>
-            <Group label="Direction" style={{ width: 104 }}>
+            <Group label="Direction" style={{ width: seven ? 114 : 104 }}>
               <View style={{ flexDirection: "row", gap: 10 }}>
                 <Radio
                   label="&Up"
@@ -1080,6 +1168,28 @@ function FindDialog({
 // ---- About ----
 
 function AboutNotepad({ onClose }: { onClose: () => void }) {
+  const { FONT } = useControlColors();
+  if (useSeven())
+    return (
+      <OwnedWindow
+        title="About Notepad"
+        width={ABOUT_W}
+        height={ABOUT_H}
+        onClose={onClose}
+        testID="notepad-about"
+      >
+        <AboutBox
+          lines={[
+            ["Notepad", "TypeScriptOS 0.1"],
+            __JSOS_ARCH__ === "web"
+              ? "Written in TypeScript."
+              : `Written in TypeScript, compiled ahead of time to ${ARCH_NAME} by jsosc.`,
+          ]}
+          onClose={onClose}
+          testID="notepad-about-ok"
+        />
+      </OwnedWindow>
+    );
   return (
     <Dialog
       title="About Notepad"
@@ -1091,7 +1201,7 @@ function AboutNotepad({ onClose }: { onClose: () => void }) {
       testID="notepad-about"
     >
       <View style={{ flexDirection: "row", gap: 14, flexGrow: 1 }}>
-        <View style={{ width: 32, height: 32, icon: "notepad" }} />
+        <AppIcon icon="notepad" size={32} />
         <View style={{ gap: 3, flexGrow: 1, flexShrink: 1 }}>
           <Text style={{ fontSize: FONT }}>Notepad</Text>
           <Text style={{ fontSize: FONT }}>TypeScriptOS 0.1</Text>

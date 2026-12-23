@@ -1,6 +1,8 @@
 // Chromeball: a ball, a paddle and bricks, all of it ray traced, 60 times a
 // second, by @/gfx: the GPU where there is one, and else the CPU, coarsely.
-// In Windows 95's chrome, whatever the look, as the games that came with it.
+// In Windows 95's chrome, but in the aero look, whose games have Windows 7's.
+import { useControlColors, useSeven } from "@/shell/aero/controls";
+import { STATUS_H as STATUS_H_7, StatusBar } from "@/shell/aero/controls-pages";
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { Cursor } from "@/fb";
 import { SwapChain } from "@/gfx";
@@ -40,6 +42,9 @@ const NONE: Cursor = {
 let best = 0;
 
 export function Chromeball({ id, width, height }: AppProps) {
+  const { FACE, STATUS, FONT, BLACK } = useControlColors();
+  const seven = useSeven();
+  const statusH = seven ? STATUS_H_7 : STATUS_H;
   const wm = useWM();
   const [game, setGame] = useState(() => new Game());
   const scene = useMemo(() => new Scene(), []);
@@ -56,7 +61,7 @@ export function Chromeball({ id, width, height }: AppProps) {
   const held = useRef({ left: false, right: false });
   const frames = useRef({ since: -1, count: 0, gpu: 0, timed: 0 });
   const W = Math.max(1, Math.floor(width));
-  const H = Math.max(1, Math.floor(height) - MENU_H - STATUS_H);
+  const H = Math.max(1, Math.floor(height) - MENU_H - statusH);
   const stopped = paused || menu !== null || message !== null;
 
   const start = (): void => {
@@ -211,33 +216,42 @@ export function Chromeball({ id, width, height }: AppProps) {
           onPresent={onPresent}
         />
       </View>
-      <View
-        style={{
-          flexDirection: "row",
-          width,
-          height: STATUS_H,
-          padding: 1,
-          gap: 2,
-        }}
-      >
-        {cells.map(([text, wide], i) => (
-          <View
-            key={i}
-            style={{
-              bevel: "status",
-              justifyContent: "center",
-              paddingHorizontal: 4,
-              ...(wide === null
-                ? { flexGrow: 1, flexShrink: 1 }
-                : { width: wide }),
-            }}
-          >
-            <Text numberOfLines={1} style={{ fontSize: FONT, color: BLACK }}>
-              {text}
-            </Text>
-          </View>
-        ))}
-      </View>
+      {seven ? (
+        <StatusBar
+          parts={cells.map(([text, wide]) => ({
+            text,
+            width: wide === null ? undefined : wide + 6,
+          }))}
+        />
+      ) : (
+        <View
+          style={{
+            flexDirection: "row",
+            width,
+            height: STATUS_H,
+            padding: 1,
+            gap: 2,
+          }}
+        >
+          {cells.map(([text, wide], i) => (
+            <View
+              key={i}
+              style={{
+                ...STATUS,
+                justifyContent: "center",
+                paddingHorizontal: 4,
+                ...(wide === null
+                  ? { flexGrow: 1, flexShrink: 1 }
+                  : { width: wide }),
+              }}
+            >
+              <Text numberOfLines={1} style={{ fontSize: FONT, color: BLACK }}>
+                {text}
+              </Text>
+            </View>
+          ))}
+        </View>
+      )}
       {open === undefined ? null : (
         <MenuPopup
           menu={open}

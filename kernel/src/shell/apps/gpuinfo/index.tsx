@@ -6,6 +6,7 @@
 // nothing draws with. The "?" by the bus opens the render test, whose frames
 // the Sensors tab graphs.
 // What nobody says is shown as Unknown, and not guessed.
+import { SevenMark, useControlColors, useSeven } from "@/shell/aero/controls";
 import { timeNow } from "jsos:intrinsics";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
@@ -30,7 +31,7 @@ import {
   TabControl,
   WHITE,
 } from "@/shell/apps/paint/widgets";
-import { bytes } from "@/shell/ui";
+import { AppIcon, bytes } from "@/shell/ui";
 import { useWM } from "@/shell/wm";
 import { badgeOf } from "./badge";
 import type { Card } from "./cards";
@@ -94,6 +95,7 @@ function Field({
   width?: number;
   labelWidth?: number;
 }) {
+  const { FONT, BLACK, STATUS, FACE, WHITE, SHADOW } = useControlColors();
   return (
     <View
       style={{
@@ -114,7 +116,7 @@ function Field({
       <View
         style={{
           height: 17,
-          bevel: "status",
+          ...STATUS,
           backgroundColor: value === null ? FACE : WHITE,
           paddingX: 3,
           justifyContent: "center",
@@ -144,6 +146,8 @@ function Line({ children }: { children?: ReactNode }) {
 
 /** A check box that only says so. */
 function Has({ label, on }: { label: string; on: boolean }) {
+  const { SUNKEN, WHITE, FACE, FONT, BLACK, SHADOW } = useControlColors();
+  const seven = useSeven();
   return (
     <View
       style={{
@@ -154,18 +158,22 @@ function Has({ label, on }: { label: string; on: boolean }) {
         height: 17,
       }}
     >
-      <View
-        style={{
-          width: 13,
-          height: 13,
-          bevel: "sunken",
-          backgroundColor: on ? WHITE : FACE,
-          alignItems: "center",
-          justifyContent: "center",
-        }}
-      >
-        {on ? <Pixels img={CHECK} /> : null}
-      </View>
+      {seven ? (
+        <SevenMark on={on} disabled={!on} />
+      ) : (
+        <View
+          style={{
+            width: 13,
+            height: 13,
+            ...SUNKEN,
+            backgroundColor: on ? WHITE : FACE,
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          {on ? <Pixels img={CHECK} /> : null}
+        </View>
+      )}
       <Text
         numberOfLines={1}
         style={{ fontSize: FONT, color: on ? BLACK : SHADOW }}
@@ -216,13 +224,14 @@ function Badge({ adapter }: { adapter: AdapterDesc }) {
       {logo !== null ? (
         <Pixels img={logo} />
       ) : (
-        <View style={{ icon: "graphics_card", width: 32, height: 32 }} />
+        <AppIcon icon="graphics_card" size={32} />
       )}
     </View>
   );
 }
 
 function CardPage({ entry, onTest }: { entry: Entry; onTest: () => void }) {
+  const { FONT, BLACK } = useControlColors();
   const { adapter: a, card } = entry;
   const limit = (name: string): number | null =>
     a.Limits.find(([k]) => k === name)?.[1] ?? null;
@@ -377,12 +386,22 @@ const SENSORS: {
 ];
 
 /** GPU-Z's graphs, one under another: red bars, a second each, as tall as the greatest. */
-function drawGraphs(context: DeviceContext, history: Sample[]): void {
-  context.Clear(FACE);
+function drawGraphs(
+  context: DeviceContext,
+  history: Sample[],
+  seven: boolean,
+): void {
+  context.Clear(seven ? 0xffffff : FACE);
   SENSORS.forEach((sensor, i) => {
     const y = i * SENSOR_H;
-    context.ColorFill(0, y, GRAPH_W, GRAPH_H, SHADOW);
-    context.ColorFill(1, y + 1, GRAPH_W - 1, GRAPH_H - 1, WHITE);
+    if (seven) {
+      // A field's frame, closed on every side.
+      context.ColorFill(0, y, GRAPH_W, GRAPH_H, 0xabadb3);
+      context.ColorFill(1, y + 1, GRAPH_W - 2, GRAPH_H - 2, WHITE);
+    } else {
+      context.ColorFill(0, y, GRAPH_W, GRAPH_H, SHADOW);
+      context.ColorFill(1, y + 1, GRAPH_W - 1, GRAPH_H - 1, WHITE);
+    }
     const values = history.map(sensor.of);
     const most = Math.max(1e-6, ...values.map((v) => v ?? 0));
     const w = (GRAPH_W - 2) / HISTORY;
@@ -404,6 +423,8 @@ function SensorsPage({
   testing: boolean;
   onTest: () => void;
 }) {
+  const { FONT, BLACK, SHADOW } = useControlColors();
+  const seven = useSeven();
   const last = testing ? history[history.length - 1] : undefined;
   return (
     <View style={{ padding: 8, gap: 8 }} testID="gpuinfo-sensors">
@@ -439,7 +460,7 @@ function SensorsPage({
           width={GRAPH_W}
           height={SENSORS.length * SENSOR_H}
           refreshRate={2}
-          onRender={(context) => drawGraphs(context, history)}
+          onRender={(context) => drawGraphs(context, history, seven)}
         />
       </View>
       <Text style={{ fontSize: FONT, color: BLACK }}>
@@ -464,8 +485,13 @@ function SensorsPage({
 const LIST_ROW = 14;
 const LIST_ROWS = 21;
 const LIST_H = LIST_ROW * LIST_ROWS;
+/** How tall a row is in the aero look, whose font is taller. */
+const LIST_ROW_7 = 16;
 
 function AdvancedPage({ entry }: { entry: Entry }) {
+  const { SUNKEN, WHITE, FONT, BLACK } = useControlColors();
+  const row = useSeven() ? LIST_ROW_7 : LIST_ROW;
+  const fits = Math.floor(LIST_H / row);
   const { adapter: a, card } = entry;
   const [top, setTop] = useState(0);
   const rows = useMemo(
@@ -487,7 +513,7 @@ function AdvancedPage({ entry }: { entry: Entry }) {
     [entry],
   );
   useEffect(() => setTop(0), [entry]);
-  const most = Math.max(0, rows.length - LIST_ROWS);
+  const most = Math.max(0, rows.length - fits);
   const scroll = (to: number): void =>
     setTop(Math.max(0, Math.min(most, Math.round(to))));
   return (
@@ -496,16 +522,16 @@ function AdvancedPage({ entry }: { entry: Entry }) {
         style={{
           flexDirection: "row",
           height: LIST_H + 4,
-          bevel: "sunken",
+          ...SUNKEN,
           backgroundColor: WHITE,
         }}
         onWheel={(e) => scroll(top + Math.sign(e.deltaY) * 3)}
       >
         <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 0 }}>
-          {rows.slice(top, top + LIST_ROWS).map(([k, v]) => (
+          {rows.slice(top, top + fits).map(([k, v]) => (
             <View
               key={k}
-              style={{ flexDirection: "row", height: LIST_ROW, paddingX: 3 }}
+              style={{ flexDirection: "row", height: row, paddingX: 3 }}
             >
               <Text
                 numberOfLines={1}
@@ -531,7 +557,7 @@ function AdvancedPage({ entry }: { entry: Entry }) {
         <ScrollBar
           vertical
           length={LIST_H}
-          view={LIST_ROWS}
+          view={fits}
           content={rows.length}
           pos={top}
           line={1}
@@ -556,6 +582,8 @@ const RACE = 5;
 
 /** Bars of what each adapter that was tried made of the scene, the fastest's full. */
 function Results({ results }: { results: Result[] }) {
+  const { STATUS, WHITE, FONT, BLACK } = useControlColors();
+  const seven = useSeven();
   const most = Math.max(1e-6, ...results.map((r) => r.fps));
   const slowest = Math.min(...results.map((r) => r.fps));
   return (
@@ -566,7 +594,7 @@ function Results({ results }: { results: Result[] }) {
         .map((r) => (
           <View
             key={r.name}
-            style={{ height: 16, bevel: "status", backgroundColor: WHITE }}
+            style={{ height: 16, ...STATUS, backgroundColor: WHITE }}
           >
             <View
               style={{
@@ -583,7 +611,7 @@ function Results({ results }: { results: Result[] }) {
               style={{
                 position: "absolute",
                 left: 3,
-                top: 0,
+                top: seven ? -1 : 0,
                 right: 0,
                 bottom: 0,
               }}
@@ -638,6 +666,7 @@ function RenderTest({
   onPresent: (s: FrameStatistics) => void;
   onClose: () => void;
 }) {
+  const { SUNKEN, FONT, BLACK } = useControlColors();
   const [drawing, setDrawing] = useState<AdapterDesc | null>(null);
   return (
     <Dialog
@@ -649,7 +678,7 @@ function RenderTest({
       testID="gpuinfo-render"
       modeless
     >
-      <View style={{ bevel: "sunken", width: TEST_W + 4, height: TEST_H + 4 }}>
+      <View style={{ ...SUNKEN, width: TEST_W + 4, height: TEST_H + 4 }}>
         <SwapChain
           width={TEST_W}
           height={TEST_H}
@@ -743,6 +772,7 @@ function RenderTest({
 const TABS = ["Graphics Card", "Sensors", "Advanced"];
 
 export function GpuInfo({ id, arg, width, height }: AppProps) {
+  const { FACE, FAMILY, FONT, BLACK } = useControlColors();
   const wm = useWM();
   const [entries, setEntries] = useState<Entry[]>([]);
   const [chosen, setChosen] = useState(0);
@@ -891,7 +921,7 @@ export function GpuInfo({ id, arg, width, height }: AppProps) {
         padding: 6,
         gap: 6,
         backgroundColor: FACE,
-        fontFamily: "pixel",
+        fontFamily: FAMILY,
         fontSize: FONT,
         color: BLACK,
       }}

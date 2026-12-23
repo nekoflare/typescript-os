@@ -5,19 +5,24 @@
 // and the status bar with its zone. The pictures are IE's own (./ie/art),
 // the menus browselc.dll's. Pages come over net/http.ts and are laid out by
 // ./ie/html (parse5 parses them); when there's no getting one, IE's own
-// "The page cannot be displayed".
+// "The page cannot be displayed". In the aero look it's Internet Explorer 8:
+// the same pages in other bars (./ie/seven.tsx), and in tabs.
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { font, textWidth } from "@/fb";
 import type { Surface } from "@/fb";
 import { Text, View } from "@/react-fb";
-import type { KeyEvent, PointerEvent } from "@/react-fb";
+import type { KeyEvent, PointerEvent, Rect } from "@/react-fb";
 import { clearInterval, setInterval, setTimeout } from "@/globals";
 import type { AppProps } from "@/shell/apps";
 import { onDesktop, useWM } from "@/shell/wm";
 import { shortcutOnDesktop } from "@/shell/internet-shortcut";
 import { shapeCursor } from "@/shell/cursors";
 import { OwnedWindow } from "@/shell/owned-window";
+import { SEVEN_FONT, SEVEN_TEXT, useSeven } from "@/shell/aero/controls";
+import { useGlassTop } from "@/shell/aero/windows";
+import { useForm } from "@/shell/form";
+import { AppIcon } from "@/shell/ui";
 import {
   BLACK,
   FACE,
@@ -51,6 +56,23 @@ import {
 } from "./ie/art";
 import type { ButtonArt } from "./ie/art";
 import { PageView, canceled, pageFor } from "./ie/pages";
+import { About8, PageView8, title8 } from "./ie/pages8";
+import {
+  BarButton,
+  FavoritesBar,
+  GLASS_H,
+  GlassBar,
+  EDGE_H,
+  GlassEdge,
+  MENU_H,
+  MENU_PAD,
+  MENU_X,
+  MenuNames,
+  PageEdge,
+  StatusBar8,
+  TabRow,
+} from "./ie/seven";
+import type { TabLook } from "./ie/seven";
 import type { Page } from "./ie/pages";
 import { HtmlView, Pictures, sendFrame } from "./ie/html/view";
 import { Download, Stopped, askerOf, loadPage } from "./ie/html/load";
@@ -76,6 +98,22 @@ function openerOf(url: string): string | null {
 /** View > Text Size: Largest to Smallest. */
 const TEXT_ZOOM = [1.5, 1.25, 1, 0.875, 0.75];
 const APP_NAME = "Microsoft Internet Explorer";
+const APP_NAME_8 = "Windows Internet Explorer";
+
+/** Who Internet Explorer 8's search field asks: what it had on Windows 7. */
+const SEARCH = {
+  name: "Bing",
+  url: (what: string) =>
+    `https://www.bing.com/search?q=${encodeURIComponent(what)}`,
+};
+/** Its favorites. */
+const FAVORITES_8: [string, string][] = [
+  ["Bing", "http://www.bing.com/"],
+  ["MSN.com", "http://www.msn.com/"],
+  ["Microsoft", "http://www.microsoft.com/"],
+];
+const SEGOE = font("segoe", false, false);
+const segoeWidth = (s: string) => Math.ceil(textWidth(s, SEVEN_FONT, SEGOE));
 
 /** The rows of the rebar. */
 const MENU_ROW = 22;
@@ -798,8 +836,84 @@ type Nav = { pages: Page[]; at: number };
 type Loading = { url: string; status: string } | null;
 type Bar = "search" | "favorites" | "history" | null;
 
+/** What a tab knows of the window's others. */
+type Tabs = {
+  list: TabLook[];
+  active: number;
+  pick: (key: number) => void;
+  close: (key: number) => void;
+  /** A new tab, at `url` or at the home page, which is shown. */
+  open: (url?: string) => void;
+  report: (key: number, title: string, busy: boolean) => void;
+};
+
+/** The window: its tabs, of which one is shown. There's only the one but in the aero look. */
 export function InternetExplorer({ id, arg }: AppProps) {
   const wm = useWM();
+  const seven = useSeven();
+  useGlassTop(id, seven ? GLASS_H : 0, { titled: true });
+  const [tabs, setTabs] = useState<{
+    list: (TabLook & { arg?: string })[];
+    active: number;
+    next: number;
+  }>({ list: [{ key: 0, title: "", busy: false, arg }], active: 0, next: 1 });
+  const all: Tabs = {
+    list: tabs.list,
+    active: tabs.active,
+    pick: (key) => setTabs((t) => ({ ...t, active: key })),
+    close: (key) => {
+      if (tabs.list.length === 1) return wm.close(id);
+      setTabs((t) => {
+        const at = t.list.findIndex((x) => x.key === key);
+        const list = t.list.filter((x) => x.key !== key);
+        const active =
+          t.active === key ? list[Math.min(at, list.length - 1)].key : t.active;
+        return { ...t, list, active };
+      });
+    },
+    open: (url) =>
+      setTabs((t) => ({
+        list: [
+          ...t.list,
+          { key: t.next, title: "Blank Page", busy: false, arg: url },
+        ],
+        active: t.next,
+        next: t.next + 1,
+      })),
+    report: (key, title, busy) =>
+      setTabs((t) => ({
+        ...t,
+        list: t.list.map((x) => (x.key === key ? { ...x, title, busy } : x)),
+      })),
+  };
+  return (
+    <>
+      {tabs.list.map((t) => (
+        <Browser key={t.key} id={id} arg={t.arg} tab={t.key} tabs={all} />
+      ))}
+    </>
+  );
+}
+
+/** A tab: a page, where it has been, and the bars around it. One that isn't shown goes on (its page's scripts, a download), but draws nothing. */
+function Browser({
+  id,
+  arg,
+  tab,
+  tabs,
+}: Pick<AppProps, "id" | "arg"> & { tab: number; tabs: Tabs }) {
+  const wm = useWM();
+  const seven = useSeven();
+  const shownTab = tabs.active === tab;
+  const appName = seven ? APP_NAME_8 : APP_NAME;
+  /** Which field on the glass has the keyboard. */
+  const form = useForm(["none", "address", "search"], "none");
+  const [typing, setTyping] = useState("");
+  const [find, setFind] = useState("");
+  const [menuBar, setMenuBar] = useState(false);
+  const [favoritesBar, setFavoritesBar] = useState(true);
+  /** Alt went down and nothing else since: letting it go shows the menu bar, or hides it. */
+  const altAlone = useRef(false);
   const [nav, setNav] = useState<Nav>({ pages: [pageFor(HOME)], at: 0 });
   const page = nav.pages[nav.at];
   const [loading, setLoading] = useState<Loading>(null);
@@ -833,6 +947,7 @@ export function InternetExplorer({ id, arg }: AppProps) {
   const [hoverUrl, setHoverUrl] = useState<string | null>(null);
   const addressText = useRef("");
   const addressBlur = useRef<() => void>(() => {});
+  if (seven) addressBlur.current = () => form.setFocus("none");
   const pageBlur = useRef<() => void>(() => {});
 
   const [scriptStatus, setScriptStatus] = useState("");
@@ -841,7 +956,14 @@ export function InternetExplorer({ id, arg }: AppProps) {
   const alerts = useRef<{ spec: MessageSpec; closed: () => void }[]>([]);
   const doc = page.kind === "html" ? page.doc : null;
 
-  useEffect(() => wm.setTitle(id, `${page.title} - ${APP_NAME}`), [page.title]);
+  const title = seven ? title8(page) : page.title;
+  useEffect(() => {
+    if (shownTab) wm.setTitle(id, `${title} - ${appName}`);
+  }, [title, appName, shownTab]);
+  useEffect(
+    () => tabs.report(tab, title, loading !== null),
+    [title, loading !== null],
+  );
   useEffect(() => {
     setScroll(0);
     setHoverUrl(null);
@@ -1035,7 +1157,8 @@ export function InternetExplorer({ id, arg }: AppProps) {
   /** A window of its own for `url`, which a page of `from`'s wants. */
   const openFrom = (url: string, from: string) => {
     openers.set(url, from);
-    wm.open("ie", url);
+    if (seven) tabs.open(url);
+    else wm.open("ie", url);
   };
   const picture = (url: string, who: Asker) => {
     (pictures.current as Pictures).want([url], who);
@@ -1046,7 +1169,7 @@ export function InternetExplorer({ id, arg }: AppProps) {
     alert: (text, done) =>
       ask(
         {
-          title: APP_NAME,
+          title: seven ? "Message from webpage" : APP_NAME,
           text: text.replace(/[^\n]{60,90}\s|[^\n]{90}/g, "$&\n"),
           icon: "warning",
           buttons: [{ label: "OK", onClick: () => {} }],
@@ -1056,7 +1179,7 @@ export function InternetExplorer({ id, arg }: AppProps) {
     stuck: (answer) =>
       ask(
         {
-          title: APP_NAME,
+          title: appName,
           text: "A script on this page is causing Internet Explorer to run slowly.\nIf it continues to run, your computer may become unresponsive.\n\nDo you want to abort the script?",
           icon: "warning",
           buttons: [
@@ -1113,7 +1236,7 @@ export function InternetExplorer({ id, arg }: AppProps) {
   ) => {
     const failed = (why: string) =>
       setMessage({
-        title: APP_NAME,
+        title: appName,
         text: `The shortcut could not be created.\n${why}`,
         icon: "error",
         buttons: [{ label: "OK", onClick: () => {} }],
@@ -1132,7 +1255,7 @@ export function InternetExplorer({ id, arg }: AppProps) {
   };
   const askCookies = () =>
     setMessage({
-      title: "Delete Cookies",
+      title: seven ? "Delete Browsing History" : "Delete Cookies",
       text: "Delete all cookies? Web sites won't know you, and you'll have to\nlog on to them again.",
       icon: "question",
       buttons: [
@@ -1143,7 +1266,7 @@ export function InternetExplorer({ id, arg }: AppProps) {
   /** Create Shortcut: asked first, as IE asks. */
   const askShortcut = () =>
     setMessage({
-      title: APP_NAME,
+      title: appName,
       text: "The shortcut will be placed on your desktop.",
       icon: "info",
       buttons: [
@@ -1151,6 +1274,38 @@ export function InternetExplorer({ id, arg }: AppProps) {
         { label: "Cancel", onClick: () => {} },
       ],
     });
+  /** The same in Internet Explorer 8: what's there does something. */
+  const contextItems8 = (href: string | null): MenuItem[] =>
+    href !== null
+      ? [
+          {
+            label: "&Open",
+            onClick: () => navigate(href, false, null, doc?.origin),
+          },
+          {
+            label: "Open in New Ta&b",
+            onClick: () => openFrom(href, doc?.origin ?? "null"),
+          },
+          {
+            label: "Open in &New Window",
+            onClick: () => {
+              openers.set(href, doc?.origin ?? "null");
+              wm.open("ie", href);
+            },
+          },
+        ]
+      : [
+          { label: "&Back", disabled: !canBack, onClick: back },
+          { label: "F&orward", disabled: !canForward, onClick: forward },
+          { label: "", separator: true },
+          {
+            label: "Create Shor&tcut",
+            onClick: askShortcut,
+            testID: "ie-create-shortcut",
+          },
+          { label: "", separator: true },
+          { label: "&Refresh", onClick: refresh },
+        ];
   /** The page's menu (or, on a link, the link's), where the right button was let go. */
   const contextMenu = (e: PointerEvent, href: string | null) => {
     addressBlur.current();
@@ -1207,7 +1362,11 @@ export function InternetExplorer({ id, arg }: AppProps) {
           ];
     setMenuName(null);
     setMenu({
-      menu: { name: "context", items, testID: "ie-context-menu" },
+      menu: {
+        name: "context",
+        items: seven ? contextItems8(href) : items,
+        testID: "ie-context-menu",
+      },
       x: e.x - origin.current.x,
       y: e.y - origin.current.y,
     });
@@ -1438,6 +1597,156 @@ export function InternetExplorer({ id, arg }: AppProps) {
     },
   ];
 
+  // Internet Explorer 8's: its menus' items that there are here.
+  const textSizes: MenuItem[] = [
+    "Lar&gest",
+    "&Larger",
+    "&Medium",
+    "&Smaller",
+    "Sm&allest",
+  ].map((label, i) => ({
+    label,
+    checked: textSize === i,
+    onClick: () => setTextSize(i),
+  }));
+  const toolbars8: MenuItem[] = [
+    {
+      label: "&Menu Bar",
+      checked: menuBar,
+      onClick: () => setMenuBar((b) => !b),
+    },
+    {
+      label: "&Favorites Bar",
+      checked: favoritesBar,
+      onClick: () => setFavoritesBar((b) => !b),
+    },
+    {
+      label: "&Status Bar",
+      checked: show.status,
+      onClick: () => setShow((v) => ({ ...v, status: !v.status })),
+    },
+  ];
+  const favorites8: MenuItem[] = FAVORITES_8.map(([label, url]) => ({
+    label,
+    onClick: () => navigate(url),
+  }));
+  const history8: MenuItem = {
+    label: "&Delete Browsing History...",
+    onClick: askCookies,
+    testID: "ie-delete-history",
+  };
+  const about8: MenuItem = {
+    label: "&About Internet Explorer",
+    onClick: () => setAbout(true),
+    testID: "ie-about-item",
+  };
+  const sep8: MenuItem = { label: "", separator: true };
+  const newTab: MenuItem = {
+    label: "New &Tab",
+    shortcut: "Ctrl+T",
+    onClick: () => tabs.open(),
+  };
+  const newWindow8: MenuItem = {
+    label: "&New Window",
+    shortcut: "Ctrl+N",
+    onClick: newWindow,
+  };
+  const desktopShortcut: MenuItem = {
+    label: "&Shortcut to Desktop",
+    onClick: () => shortcut(title, page.url),
+    testID: "ie-send-shortcut",
+  };
+  const MENUS_8: Menu[] = [
+    {
+      name: "&File",
+      testID: "ie-menu-file",
+      items: [
+        newTab,
+        newWindow8,
+        sep8,
+        { label: "S&end", submenu: [desktopShortcut] },
+        sep8,
+        {
+          label: "&Close Tab",
+          shortcut: "Ctrl+W",
+          disabled: tabs.list.length === 1,
+          onClick: () => tabs.close(tab),
+        },
+        { label: "E&xit", onClick: () => wm.close(id) },
+      ],
+    },
+    {
+      name: "&View",
+      testID: "ie-menu-view",
+      items: [
+        { label: "&Toolbars", submenu: toolbars8 },
+        sep8,
+        {
+          label: "G&o To",
+          submenu: [
+            {
+              label: "&Back",
+              shortcut: "Alt+Left Arrow",
+              disabled: !canBack,
+              onClick: back,
+            },
+            {
+              label: "&Forward",
+              shortcut: "Alt+Right Arrow",
+              disabled: !canForward,
+              onClick: forward,
+            },
+            {
+              label: "&Home Page",
+              shortcut: "Alt+Home",
+              onClick: () => navigate(HOME),
+            },
+          ],
+        },
+        { label: "Sto&p", shortcut: "Esc", onClick: stop },
+        { label: "&Refresh", shortcut: "F5", onClick: refresh },
+        sep8,
+        { label: "Te&xt Size", submenu: textSizes },
+      ],
+    },
+    { name: "F&avorites", testID: "ie-menu-favorites", items: favorites8 },
+    { name: "&Tools", testID: "ie-menu-tools", items: [history8] },
+    { name: "&Help", testID: "ie-menu-help", items: [about8] },
+  ];
+  /** The command bar's menus: Page, Safety, Tools and the question mark. */
+  const COMMANDS_8: Menu[] = [
+    {
+      name: "Page",
+      testID: "ie-command-page",
+      items: [
+        newWindow8,
+        sep8,
+        { label: "Te&xt Size", submenu: textSizes },
+        sep8,
+        desktopShortcut,
+      ],
+    },
+    { name: "Safety", testID: "ie-command-safety", items: [history8] },
+    {
+      name: "Tools",
+      testID: "ie-command-tools",
+      items: [{ label: "&Toolbars", submenu: toolbars8 }],
+    },
+    { name: "help", testID: "ie-command-help", items: [about8] },
+  ];
+  /** Where a tab has been, the newest first, the page shown checked. */
+  const travelList = (): Menu => ({
+    name: "travel",
+    items: nav.pages
+      .map((p, i) => ({
+        label: title8(p),
+        checked: i === nav.at,
+        onClick: () => goTo(i),
+      }))
+      .reverse()
+      .slice(0, 10),
+  });
+
   /** Opens `m` under the box `e` happened on. */
   const openMenu = (m: Menu, e: PointerEvent, name: string | null = null) => {
     addressBlur.current();
@@ -1451,6 +1760,17 @@ export function InternetExplorer({ id, arg }: AppProps) {
   /** Menu bar menu `m`, under its name. */
   const openMenuBar = (m: Menu) => {
     addressBlur.current();
+    if (seven) {
+      let x = MENU_X;
+      for (const o of MENUS_8) {
+        if (o === m) break;
+        x += segoeWidth(o.name.replace("&", "")) + 2 * MENU_PAD;
+      }
+      setMenuBar(true);
+      setMenuName(m.name);
+      setMenu({ menu: m, x, y: GLASS_H + EDGE_H + MENU_H - 2 });
+      return;
+    }
     let x = BAND_INDENT;
     for (const o of MENUS) {
       if (o === m) break;
@@ -1520,8 +1840,30 @@ export function InternetExplorer({ id, arg }: AppProps) {
       e.stopPropagation();
       f();
     };
+    if (!e.repeat) altAlone.current = k === "Alt";
+    if (seven && e.ctrlKey && !e.altKey) {
+      const l = k.toLowerCase();
+      if (l === "t") return run(() => tabs.open());
+      if (l === "w") return run(() => tabs.close(tab));
+      if (k === "Tab") {
+        const n = tabs.list.length;
+        const at = tabs.list.findIndex((t) => t.key === tab);
+        const to = (at + (e.shiftKey ? n - 1 : 1)) % n;
+        return run(() => tabs.pick(tabs.list[to].key));
+      }
+      // (There are no Explorer Bars.)
+      if (l === "i" || l === "h") return;
+      if (l === "e") return run(() => form.setFocus("search"));
+    }
+    if (seven && (k === "F6" || k === "F4" || (e.altKey && k === "d")))
+      return run(() => {
+        setTyping(page.url);
+        form.setFocus("address");
+      });
     if (e.altKey && k.length === 1) {
-      const m = MENUS.find((x) => accessKey(x.name) === k.toLowerCase());
+      const m = (seven ? MENUS_8 : MENUS).find(
+        (x) => accessKey(x.name) === k.toLowerCase(),
+      );
       if (m !== undefined) return run(() => openMenuBar(m));
       return;
     }
@@ -1567,6 +1909,285 @@ export function InternetExplorer({ id, arg }: AppProps) {
 
   const brandFrame = brand(loading !== null ? frame : 0);
 
+  if (!shownTab) return null;
+
+  /** The page, and the bar that scrolls it. */
+  const pageArea = (
+    <>
+      <View
+        testID="ie-document"
+        style={{ flexGrow: 1, flexShrink: 1, backgroundColor: WHITE }}
+        onLayout={(r) =>
+          (r.w !== docSize.w || r.h !== docSize.h) &&
+          setDocSize({ w: r.w, h: r.h })
+        }
+        onWheel={(e) => scrollTo(pos + (e.deltaY > 0 ? 57 : -57))}
+      >
+        {page.kind === "html" ? (
+          // Out of the flow: its size is the box's, and mustn't hold the box at it (a restored window's would stay the maximized size).
+          <View style={{ position: "absolute", left: 0, top: 0 }}>
+            <HtmlView
+              doc={page.doc}
+              anchor={page.anchor}
+              width={docSize.w}
+              height={docSize.h}
+              scroll={pos}
+              zoom={TEXT_ZOOM[textSize]}
+              pictures={pictures.current as Pictures}
+              version={pictureVersion}
+              scripts={scripts}
+              revision={revision}
+              shell={{
+                ...host,
+                navigate,
+                open: openFrom,
+                picture,
+                key: onKeyDown,
+              }}
+              above={[]}
+              onHeight={(h) => h !== contentH && setContentH(h)}
+              onScrollTo={(y) =>
+                setScroll(
+                  Math.max(0, Math.min(Math.max(0, contentH - docSize.h), y)),
+                )
+              }
+              onNavigate={(u, target) =>
+                sendFrame(page.doc, page.doc.origin, target, u, null) ||
+                navigate(u, false, null, page.doc.origin)
+              }
+              onSubmit={(s, target) =>
+                sendFrame(page.doc, page.doc.origin, target, s.url, s.post) ||
+                navigate(s.url, false, s.post, page.doc.origin)
+              }
+              onHover={setHoverUrl}
+              blurRef={pageBlur}
+              onContextMenu={contextMenu}
+              onDragLink={(href, x, y) =>
+                canDrop(x, y) && shortcut("", href, { x, y })
+              }
+              canDrop={canDrop}
+            />
+          </View>
+        ) : (
+          <View
+            style={{ position: "absolute", left: 0, top: -pos }}
+            onLayout={(r) => r.h !== contentH && setContentH(r.h)}
+          >
+            {seven ? (
+              <PageView8
+                page={page}
+                width={docSize.w}
+                height={docSize.h}
+                onRefresh={refresh}
+              />
+            ) : (
+              <PageView page={page} onRefresh={refresh} onBack={back} />
+            )}
+          </View>
+        )}
+      </View>
+      <View style={{ width: 16, flexShrink: 0 }}>
+        <View style={{ position: "absolute", left: 0, top: 0 }}>
+          <ScrollBar
+            vertical
+            length={docView}
+            view={docView}
+            content={maxScroll > 0 ? contentH : 0}
+            pos={pos}
+            line={19}
+            onScroll={scrollTo}
+            disabled={maxScroll === 0}
+            testID="ie-vscroll"
+          />
+        </View>
+      </View>
+    </>
+  );
+  /** What's over the window: a menu, a message, About. */
+  const over = (
+    <>
+      {menu !== null ? (
+        <MenuPopup
+          menu={menu.menu}
+          x={menu.x}
+          y={menu.y}
+          onClose={closeMenu}
+          onHelp={setHelp}
+        />
+      ) : null}
+      {message !== null ? (
+        <MessageBox spec={message} area={size} onClose={messageClosed} />
+      ) : null}
+      {about && seven ? (
+        <About8 area={size} onClose={() => setAbout(false)} />
+      ) : about ? (
+        <AboutIE
+          onClose={() => setAbout(false)}
+          onNavigate={(u) => navigate(u)}
+        />
+      ) : null}
+    </>
+  );
+  const windowProps = {
+    onKeyDown: (e: KeyEvent) => {
+      // The page's scripts have a key before it does anything, if they listen; not Alt's, which are the window's.
+      if (
+        scripts === null ||
+        !scripts.live ||
+        scripts.over ||
+        !scripts.keys ||
+        form.focus !== "none" ||
+        e.altKey ||
+        /^F\d/.test(e.key)
+      )
+        return onKeyDown(e);
+      e.stopPropagation();
+      scripts.key(e, null, () => onKeyDown(e));
+    },
+    onKeyUp: (e: KeyEvent) => {
+      if (e.key === "Alt" && altAlone.current && seven) {
+        setMenuBar((b) => !b);
+        closeMenu();
+      }
+      altAlone.current = false;
+      if (scripts?.live && scripts.keys && doc !== null)
+        scripts.key(e, formStateOf(doc.document).focus, () => {});
+    },
+    onLayout: (r: Rect) => {
+      origin.current = { x: r.x, y: r.y };
+      if (r.w !== size.w || r.h !== size.h) setSize({ w: r.w, h: r.h });
+    },
+    onMouseDownCapture: (e: PointerEvent) => {
+      // Where the window is on the screen: menus are placed from it.
+      if (seven) origin.current = { x: e.rect.x, y: e.rect.y };
+      addressBlur.current();
+      pageBlur.current();
+    },
+  };
+
+  if (seven) {
+    const commandsWidth =
+      4 +
+      26 +
+      ["Page", "Safety", "Tools"].reduce((w, n) => w + segoeWidth(n) + 23, 0) +
+      39;
+    return (
+      <View
+        testID="ie-window"
+        autoFocus={!about && form.focus === "none"}
+        style={{ ...SEVEN_TEXT, flexGrow: 1 }}
+        {...windowProps}
+      >
+        <GlassBar
+          width={size.w}
+          form={form}
+          url={loading !== null ? loading.url : page.url}
+          icon={
+            <DragSource
+              canDrop={canDrop}
+              onDrop={(x, y) => shortcut(title, page.url, { x, y })}
+            >
+              <AppIcon icon="aero_ie_page" size={16} />
+            </DragSource>
+          }
+          text={typing}
+          setText={setTyping}
+          go={(u) => {
+            form.setFocus("none");
+            navigate(u);
+          }}
+          back={canBack ? back : null}
+          forward={canForward ? forward : null}
+          onTravelList={
+            nav.pages.length < 2
+              ? null
+              : () => {
+                  if (justDismissed("travel")) return;
+                  setMenuName("travel");
+                  setMenu({ menu: travelList(), x: 3, y: GLASS_H - 3 });
+                }
+          }
+          refresh={refresh}
+          stop={stop}
+          typed={typed}
+          find={find}
+          setFind={setFind}
+          search={(what) => {
+            form.setFocus("none");
+            navigate(SEARCH.url(what));
+          }}
+          provider={SEARCH.name}
+        />
+        <GlassEdge />
+        {menuBar ? (
+          <MenuNames
+            names={MENUS_8.map((m) => ({
+              name: m.name,
+              label: m.name.replace("&", ""),
+              testID: m.testID,
+            }))}
+            open={menuName}
+            onOpen={(name, _x, pressed) => {
+              if (pressed && justDismissed(name)) return;
+              const m = MENUS_8.find((o) => o.name === name);
+              if (m !== undefined) openMenuBar(m);
+            }}
+          />
+        ) : null}
+        {favoritesBar ? (
+          <FavoritesBar
+            open={menuName === "favorites"}
+            onFavorites={(e) => {
+              if (justDismissed("favorites")) return;
+              openMenu(
+                { name: "favorites", items: favorites8 },
+                e,
+                "favorites",
+              );
+            }}
+            links={FAVORITES_8}
+            onGo={(u) => navigate(u)}
+          />
+        ) : null}
+        <TabRow
+          width={size.w}
+          tabs={tabs.list}
+          active={tab}
+          onPick={tabs.pick}
+          onClose={tabs.close}
+          onNew={() => tabs.open()}
+          commandsWidth={commandsWidth}
+          commands={
+            <>
+              <BarButton
+                icon="aero_ie_home"
+                onClick={() => navigate(HOME)}
+                testID="ie-home"
+              />
+              {COMMANDS_8.map((m) => (
+                <BarButton
+                  key={m.name}
+                  {...(m.name === "help"
+                    ? { icon: "aero_help" as const }
+                    : { label: m.name })}
+                  menu
+                  open={menuName === m.name}
+                  onPress={(e) => {
+                    if (!justDismissed(m.name)) openMenu(m, e, m.name);
+                  }}
+                  testID={m.testID}
+                />
+              ))}
+            </>
+          }
+        />
+        <PageEdge>{pageArea}</PageEdge>
+        {show.status ? <StatusBar8 status={status} /> : null}
+        {over}
+      </View>
+    );
+  }
+
   return (
     <View
       testID="ie-window"
@@ -1578,32 +2199,7 @@ export function InternetExplorer({ id, arg }: AppProps) {
         fontSize: FONT,
         color: BLACK,
       }}
-      onKeyDown={(e) => {
-        // The page's scripts have a key before it does anything, if they listen; not Alt's, which are the window's.
-        if (
-          scripts === null ||
-          !scripts.live ||
-          scripts.over ||
-          !scripts.keys ||
-          e.altKey ||
-          /^F\d/.test(e.key)
-        )
-          return onKeyDown(e);
-        e.stopPropagation();
-        scripts.key(e, null, () => onKeyDown(e));
-      }}
-      onKeyUp={(e) => {
-        if (scripts?.live && scripts.keys && doc !== null)
-          scripts.key(e, formStateOf(doc.document).focus, () => {});
-      }}
-      onLayout={(r) => {
-        origin.current = { x: r.x, y: r.y };
-        if (r.w !== size.w || r.h !== size.h) setSize({ w: r.w, h: r.h });
-      }}
-      onMouseDownCapture={() => {
-        addressBlur.current();
-        pageBlur.current();
-      }}
+      {...windowProps}
     >
       {/* The rebar */}
       <Etched />
@@ -1828,92 +2424,7 @@ export function InternetExplorer({ id, arg }: AppProps) {
             flexDirection: "row",
           }}
         >
-          <View
-            testID="ie-document"
-            style={{ flexGrow: 1, flexShrink: 1, backgroundColor: WHITE }}
-            onLayout={(r) =>
-              (r.w !== docSize.w || r.h !== docSize.h) &&
-              setDocSize({ w: r.w, h: r.h })
-            }
-            onWheel={(e) => scrollTo(pos + (e.deltaY > 0 ? 57 : -57))}
-          >
-            {page.kind === "html" ? (
-              // Out of the flow: its size is the box's, and mustn't hold the box at it (a restored window's would stay the maximized size).
-              <View style={{ position: "absolute", left: 0, top: 0 }}>
-                <HtmlView
-                  doc={page.doc}
-                  anchor={page.anchor}
-                  width={docSize.w}
-                  height={docSize.h}
-                  scroll={pos}
-                  zoom={TEXT_ZOOM[textSize]}
-                  pictures={pictures.current as Pictures}
-                  version={pictureVersion}
-                  scripts={scripts}
-                  revision={revision}
-                  shell={{
-                    ...host,
-                    navigate,
-                    open: openFrom,
-                    picture,
-                    key: onKeyDown,
-                  }}
-                  above={[]}
-                  onHeight={(h) => h !== contentH && setContentH(h)}
-                  onScrollTo={(y) =>
-                    setScroll(
-                      Math.max(
-                        0,
-                        Math.min(Math.max(0, contentH - docSize.h), y),
-                      ),
-                    )
-                  }
-                  onNavigate={(u, target) =>
-                    sendFrame(page.doc, page.doc.origin, target, u, null) ||
-                    navigate(u, false, null, page.doc.origin)
-                  }
-                  onSubmit={(s, target) =>
-                    sendFrame(
-                      page.doc,
-                      page.doc.origin,
-                      target,
-                      s.url,
-                      s.post,
-                    ) || navigate(s.url, false, s.post, page.doc.origin)
-                  }
-                  onHover={setHoverUrl}
-                  blurRef={pageBlur}
-                  onContextMenu={contextMenu}
-                  onDragLink={(href, x, y) =>
-                    canDrop(x, y) && shortcut("", href, { x, y })
-                  }
-                  canDrop={canDrop}
-                />
-              </View>
-            ) : (
-              <View
-                style={{ position: "absolute", left: 0, top: -pos }}
-                onLayout={(r) => r.h !== contentH && setContentH(r.h)}
-              >
-                <PageView page={page} onRefresh={refresh} onBack={back} />
-              </View>
-            )}
-          </View>
-          <View style={{ width: 16, flexShrink: 0 }}>
-            <View style={{ position: "absolute", left: 0, top: 0 }}>
-              <ScrollBar
-                vertical
-                length={docView}
-                view={docView}
-                content={maxScroll > 0 ? contentH : 0}
-                pos={pos}
-                line={19}
-                onScroll={scrollTo}
-                disabled={maxScroll === 0}
-                testID="ie-vscroll"
-              />
-            </View>
-          </View>
+          {pageArea}
         </View>
       </View>
       {/* The status bar */}
@@ -1980,24 +2491,7 @@ export function InternetExplorer({ id, arg }: AppProps) {
           </View>
         </View>
       ) : null}
-      {menu !== null ? (
-        <MenuPopup
-          menu={menu.menu}
-          x={menu.x}
-          y={menu.y}
-          onClose={closeMenu}
-          onHelp={setHelp}
-        />
-      ) : null}
-      {message !== null ? (
-        <MessageBox spec={message} area={size} onClose={messageClosed} />
-      ) : null}
-      {about ? (
-        <AboutIE
-          onClose={() => setAbout(false)}
-          onNavigate={(u) => navigate(u)}
-        />
-      ) : null}
+      {over}
     </View>
   );
 }

@@ -5,14 +5,14 @@
 // Faces, in fontdata.c's order: DejaVu Sans, Sans Mono and Serif (regular,
 // bold, italic, bold italic: 0-11), Noto Sans Arabic, Hebrew, Devanagari and
 // Thai (regular and bold: 12-19), the pixel fonts' strikes (MS Sans Serif at
-// 8, 10 and 12 point, then Fixedsys: 20-35) and Segoe UI (36-39, when the
-// build found it). A font number is family * 4 + bold + 2 * italic, families
+// 8, 10 and 12 point, then Fixedsys: 20-35) and Segoe UI (36-39; where the
+// build didn't find it, Selawik, as wide, which has no italics). A font number is family * 4 + bold + 2 * italic, families
 // being 0 sans, 1 monospace, 2 serif, 3 pixel, 4 pixel-mono, 5 segoe. The
 // pixel families draw at the size of a strike on whole pixels, so they stay
 // crisp: pixel at 11 pixels per em for sizes 11-16, 13 for 17-20 and 16 for
 // 21-26; pixel-mono (Fixedsys, 8x15 cells) at 12 for 10-20. At other sizes
-// they are DejaVu Sans and Sans Mono. Segoe UI's family is DejaVu Sans
-// without it.
+// they are DejaVu Sans and Sans Mono. Segoe UI's family is upright where it
+// has no italics, and DejaVu Sans without any of it.
 //
 // A line is split into runs where the direction, the script or the face
 // changes, each grapheme cluster set in the first face of its font's stack
@@ -74,10 +74,11 @@ let drawnSize = 0;
 function faceFor(font: number, size: number): number {
   drawnSize = size;
   if (font < PIXEL_FONT) return font;
-  if (font >= SEGOE_FONT)
-    return face(SEGOE_FIRST + (font & 3)) !== null
-      ? SEGOE_FIRST + (font & 3)
-      : font & 3;
+  if (font >= SEGOE_FONT) {
+    for (const style of [font & 3, font & 1])
+      if (face(SEGOE_FIRST + style) !== null) return SEGOE_FIRST + style;
+    return font & 3;
+  }
   const fam = (font >> 2) - 3;
   for (let s = FAMILY_STRIKES[fam]; s < FAMILY_STRIKES[fam + 1]; s++) {
     if (size < STRIKE_LO[s] || size > STRIKE_HI[s]) continue;

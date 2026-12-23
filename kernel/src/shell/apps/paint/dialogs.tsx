@@ -1,6 +1,10 @@
 // Paint's dialogs, laid out as Windows 95's: Attributes, Flip and Rotate,
-// Stretch and Skew, Custom Zoom, Edit Colors, About.
+// Stretch and Skew, Custom Zoom, Edit Colors, About. In the aero look they
+// have Windows 7's names, and their buttons along the bottom.
 import { useMemo, useState } from "react";
+import type { ReactNode } from "react";
+import { AppIcon } from "@/shell/ui";
+import { useSeven } from "@/shell/aero/controls";
 import { Text, View } from "@/react-fb";
 import type { Surface } from "@/fb";
 import { opaque } from "@/fb";
@@ -44,6 +48,23 @@ function Buttons({
   onCancel: () => void;
   extra?: { label: string; onClick: () => void };
 }) {
+  if (useSeven())
+    return (
+      <View style={{ flexDirection: "row", justifyContent: "end", gap: 8 }}>
+        {extra ? (
+          <>
+            <PushButton label={extra.label} onClick={extra.onClick} />
+            <View style={{ flexGrow: 1 }} />
+          </>
+        ) : null}
+        <PushButton label="OK" isDefault onClick={onOk} testID="paint-dlg-ok" />
+        <PushButton
+          label="Cancel"
+          onClick={onCancel}
+          testID="paint-dlg-cancel"
+        />
+      </View>
+    );
   return (
     <View style={{ gap: 6 }}>
       <PushButton label="OK" isDefault onClick={onOk} testID="paint-dlg-ok" />
@@ -51,6 +72,21 @@ function Buttons({
       {extra ? (
         <PushButton label={extra.label} onClick={extra.onClick} />
       ) : null}
+    </View>
+  );
+}
+
+/** What a dialog has, and its buttons: beside it, or under it as Windows 7's. */
+function Sides({ children }: { children: ReactNode }) {
+  return (
+    <View
+      style={{
+        flexDirection: useSeven() ? "column" : "row",
+        gap: 10,
+        flexGrow: 1,
+      }}
+    >
+      {children}
     </View>
   );
 }
@@ -76,6 +112,7 @@ export function AttributesDialog({
   const [w, setW] = useState(String(width));
   const [h, setH] = useState(String(height));
   const [bw, setBw] = useState(mono);
+  const seven = useSeven();
   const per = (u: string) => (u === "in" ? 96 : u === "cm" ? 96 / 2.54 : 1);
   const show = (px: number, u: string) =>
     u === "px"
@@ -98,15 +135,15 @@ export function AttributesDialog({
   };
   return (
     <Dialog
-      title="Attributes"
+      title={seven ? "Image Properties" : "Attributes"}
       area={area}
-      width={350}
-      height={196}
+      width={seven ? 300 : 350}
+      height={seven ? 224 : 196}
       onClose={onClose}
       onEnter={ok}
       testID="paint-attributes"
     >
-      <View style={{ flexDirection: "row", gap: 10, flexGrow: 1 }}>
+      <Sides>
         <View style={{ flexGrow: 1, gap: 6 }}>
           <View style={{ flexDirection: "row", gap: 6, alignItems: "center" }}>
             <Label width={40}>&Width:</Label>
@@ -135,12 +172,12 @@ export function AttributesDialog({
                 onPick={() => changeUnit("in")}
               />
               <Radio
-                label="C&m"
+                label={seven ? "C&entimeters" : "C&m"}
                 on={unit === "cm"}
                 onPick={() => changeUnit("cm")}
               />
               <Radio
-                label="&Pels"
+                label={seven ? "&Pixels" : "&Pels"}
                 on={unit === "px"}
                 onPick={() => changeUnit("px")}
               />
@@ -168,7 +205,7 @@ export function AttributesDialog({
             },
           }}
         />
-      </View>
+      </Sides>
     </Dialog>
   );
 }
@@ -254,6 +291,7 @@ export function StretchSkewDialog({
   const [sy, setSy] = useState("100");
   const [kx, setKx] = useState("0");
   const [ky, setKy] = useState("0");
+  const seven = useSeven();
   const ok = () => {
     const v = [num(sx), num(sy), num(kx), num(ky)];
     if (!(
@@ -293,27 +331,39 @@ export function StretchSkewDialog({
   );
   return (
     <Dialog
-      title="Stretch and Skew"
+      title={seven ? "Resize and Skew" : "Stretch and Skew"}
       area={area}
-      width={300}
-      height={230}
+      width={seven ? 246 : 300}
+      height={seven ? 252 : 230}
       onClose={onClose}
       onEnter={ok}
       testID="paint-stretchskew"
     >
-      <View style={{ flexDirection: "row", gap: 10, flexGrow: 1 }}>
+      <Sides>
         <View style={{ flexGrow: 1, gap: 4 }}>
-          <Group label="Stretch">
+          <Group label={seven ? "Resize" : "Stretch"}>
             {row("&Horizontal:", sx, setSx, "%", "paint-stretch-x", true)}
             {row("&Vertical:", sy, setSy, "%", "paint-stretch-y")}
           </Group>
-          <Group label="Skew">
-            {row("H&orizontal:", kx, setKx, "Degrees", "paint-skew-x")}
-            {row("V&ertical:", ky, setKy, "Degrees", "paint-skew-y")}
+          <Group label={seven ? "Skew (Degrees)" : "Skew"}>
+            {row(
+              "H&orizontal:",
+              kx,
+              setKx,
+              seven ? "" : "Degrees",
+              "paint-skew-x",
+            )}
+            {row(
+              "V&ertical:",
+              ky,
+              setKy,
+              seven ? "" : "Degrees",
+              "paint-skew-y",
+            )}
           </Group>
         </View>
         <Buttons onOk={ok} onCancel={onClose} />
-      </View>
+      </Sides>
     </Dialog>
   );
 }
@@ -559,7 +609,9 @@ export function EditColorsDialog({
       ))}
     </View>
   );
-  const width = open ? 448 : 228;
+  // (Windows 7's font and buttons need a little more room.)
+  const seven = useSeven();
+  const width = (open ? 448 : 228) + (seven ? 12 : 0);
   return (
     <Dialog
       title="Edit Colors"
@@ -593,7 +645,7 @@ export function EditColorsDialog({
               testID="paint-dlg-ok"
             />
             <PushButton label="Cancel" onClick={onClose} width={64} />
-            <PushButton label="&Help" width={64} disabled />
+            {seven ? null : <PushButton label="&Help" width={64} disabled />}
           </View>
         </View>
         {open ? (
@@ -834,7 +886,7 @@ export function AboutDialog({
       testID="paint-about"
     >
       <View style={{ flexDirection: "row", gap: 14, flexGrow: 1 }}>
-        <View style={{ width: 32, height: 32, icon: "paint" }} />
+        <AppIcon icon="paint" size={32} />
         <View style={{ gap: 3, flexGrow: 1, flexShrink: 1 }}>
           <Text style={{ fontSize: FONT }}>Paint</Text>
           <Text style={{ fontSize: FONT }}>TypeScriptOS 0.1</Text>

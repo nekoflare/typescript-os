@@ -6,7 +6,10 @@
 // as the tree itself is. Properties opens a device's General, Driver and
 // Resources pages (Computer's: every device's resources, by kind); Refresh
 // binds drivers again; Remove unbinds a device's driver and hides it until
-// Refresh; Print has no printer.
+// Refresh; Print has no printer. In the aero look it's Windows 7's System page
+// and, in a window of its own, its Device Manager (./system.tsx).
+import { useControlColors, useSeven } from "@/shell/aero/controls";
+import { AppIcon } from "@/shell/ui";
 import { gcStats, machineInfo } from "jsos:intrinsics";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
@@ -40,6 +43,7 @@ import {
   WHITE,
 } from "./paint/widgets";
 import type { MessageSpec } from "./paint/widgets";
+import { DeviceManager7, System7 } from "./system";
 
 // ---------------------------------------------------------------- device classes
 
@@ -591,8 +595,9 @@ function flatten(top: Node, open: Set<string>): Row[] {
 const ROW_H = 18;
 const INDENT = 19;
 const X0 = 3;
-const iconX = (depth: number) => X0 + INDENT * depth;
-const lineX = (depth: number) => iconX(depth) + 8;
+/** Windows 7's rows begin with room for the first one's triangle. */
+const X0_7 = 21;
+const lineX = (depth: number) => X0 + INDENT * depth + 8;
 
 /** Windows' dotted tree lines: every other pixel gray. */
 const dotted = (s: Style): Style => ({
@@ -614,6 +619,25 @@ const MINUS = bitmap(
     "sssssssss",
   ],
   { s: SHADOW, ".": WHITE, k: BLACK },
+);
+/** Windows 7's: a triangle on its side, dark and turned once it's open. */
+const CLOSED_7 = bitmap(
+  [
+    "a....",
+    "aa...",
+    "a.a..",
+    "a..a.",
+    "a...a",
+    "a..a.",
+    "a.a..",
+    "aa...",
+    "a....",
+  ],
+  { a: 0xa6a6a6 },
+);
+const OPEN_7 = bitmap(
+  [".....a", "....ak", "...akk", "..akkk", ".akkkk", "akkkkk"],
+  { a: 0x7f7f7f, k: 0x404040 },
 );
 const PLUS = bitmap(
   [
@@ -662,7 +686,11 @@ function TreeRow({
   onToggle: () => void;
   onActivate: () => void;
 }) {
+  const { NAVY, FONT, WHITE, BLACK } = useControlColors();
+  const seven = useSeven();
+  const { picked, ink } = useControlColors();
   const { node, depth, last } = row;
+  const iconX = (d: number) => (seven ? X0_7 : X0) + INDENT * d;
   const mid = ROW_H / 2;
   const lines: ReactNode[] = [];
   for (let k = 1; k < depth; k++)
@@ -722,8 +750,28 @@ function TreeRow({
       onMouseDown={onPick}
       onDoubleClick={onActivate}
     >
-      {lines}
-      {depth > 0 && node.children.length ? (
+      {seven ? null : lines}
+      {seven && node.children.length ? (
+        <View
+          testID={`dm-${node.key}-toggle`}
+          style={{
+            position: "absolute",
+            left: iconX(depth) - 16,
+            top: 0,
+            width: 14,
+            height: ROW_H,
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+          onMouseDown={(e) => {
+            e.stopPropagation();
+            if (e.button === 0) onToggle();
+          }}
+        >
+          <Pixels img={open ? OPEN_7 : CLOSED_7} />
+        </View>
+      ) : null}
+      {!seven && depth > 0 && node.children.length ? (
         <View
           testID={`dm-${node.key}-toggle`}
           style={{
@@ -746,10 +794,14 @@ function TreeRow({
           top: 1,
           width: 16,
           height: 16,
-          icon: node.icon,
         }}
       >
-        {node.problem ? (
+        <AppIcon icon={node.icon} size={16} />
+        {node.problem && seven ? (
+          <View style={{ position: "absolute", left: 0, top: 6 }}>
+            <AppIcon icon="aero_warning" size={10} />
+          </View>
+        ) : node.problem ? (
           <Pixels
             img={PROBLEM}
             style={{ position: "absolute", left: -1, top: 8 }}
@@ -760,16 +812,15 @@ function TreeRow({
         style={{
           position: "absolute",
           left: iconX(depth) + 18,
-          top: 1,
-          height: 16,
+          ...(seven ? { top: 0, height: ROW_H } : { top: 1, height: 16 }),
           paddingX: 2,
           justifyContent: "center",
-          ...(selected ? { backgroundColor: NAVY } : {}),
+          ...(selected || seven ? picked(selected) : {}),
         }}
       >
         <Text
           numberOfLines={1}
-          style={{ fontSize: FONT, color: selected ? WHITE : BLACK }}
+          style={{ fontSize: FONT, color: ink(selected) }}
         >
           {node.label}
         </Text>
@@ -779,7 +830,7 @@ function TreeRow({
 }
 
 /** Windows 95's tree view: a sunken white box of rows, a scroll bar when they don't fit, the keyboard as Windows has it. */
-function TreeView({
+export function TreeView({
   top,
   open,
   setOpen,
@@ -796,6 +847,8 @@ function TreeView({
   onActivate: (n: Node) => void;
   testID?: string;
 }) {
+  const { WHITE, SUNKEN } = useControlColors();
+  const seven = useSeven();
   const [box, setBox] = useState({ w: 0, h: 0 });
   const [scroll, setScroll] = useState(0);
   const rows = flatten(top, open);
@@ -852,7 +905,8 @@ function TreeView({
       style={{
         flexGrow: 1,
         backgroundColor: WHITE,
-        bevel: "sunken",
+        // (Windows 7's console has no edge around it.)
+        ...(seven ? { padding: 2 } : SUNKEN),
         flexDirection: "row",
       }}
       onLayout={(r) =>
@@ -911,10 +965,11 @@ function ListBox({
   style?: Style;
   testID?: string;
 }) {
+  const { WHITE, SUNKEN, FACE, RAISED, FONT } = useControlColors();
   return (
     <View
       testID={testID}
-      style={{ backgroundColor: WHITE, bevel: "sunken", ...style }}
+      style={{ backgroundColor: WHITE, ...SUNKEN, ...style }}
     >
       {columns ? (
         <View style={{ flexDirection: "row", height: 17, flexShrink: 0 }}>
@@ -925,7 +980,7 @@ function ListBox({
                 width: i === columns.length - 1 ? undefined : c.width,
                 flexGrow: i === columns.length - 1 ? 1 : 0,
                 backgroundColor: FACE,
-                bevel: "raised",
+                ...RAISED,
                 paddingX: 5,
                 justifyContent: "center",
               }}
@@ -976,11 +1031,12 @@ function ListBox({
 }
 
 const Icon = ({ icon, size }: { icon: IconName; size: number }) => (
-  <View style={{ width: size, height: size, flexShrink: 0, icon }} />
+  <AppIcon icon={icon} size={size} />
 );
 
 /** A small icon and a label, in a list. */
 function Labeled({ icon, text }: { icon: IconName; text: string }) {
+  const { FONT } = useControlColors();
   return (
     <View
       style={{
@@ -1008,6 +1064,7 @@ function Field({
   children: string;
   width?: number;
 }) {
+  const { FONT } = useControlColors();
   return (
     <View style={{ flexDirection: "row", height: 16 }}>
       <View style={{ width: width ?? 104 }}>
@@ -1022,6 +1079,7 @@ function Field({
 
 /** A property page's head: the device's big icon and name, an etched line under them. */
 function Head({ d }: { d: Device }) {
+  const { FONT } = useControlColors();
   return (
     <View style={{ gap: 10 }}>
       <View
@@ -1044,9 +1102,12 @@ function Head({ d }: { d: Device }) {
 
 // ---------------------------------------------------------------- property sheets
 
-type Area = { w: number; h: number };
+export type Area = { w: number; h: number };
 
 function GeneralPage({ d }: { d: Device }) {
+  // (Windows 7 has no hardware profiles for a device to be used in.)
+  const seven = useSeven();
+  const { FACE, SUNKEN, FONT } = useControlColors();
   const cls = classify(d) ?? "system";
   const status =
     d.problem !== null
@@ -1067,7 +1128,7 @@ function GeneralPage({ d }: { d: Device }) {
           style={{
             height: 70,
             backgroundColor: FACE,
-            bevel: "sunken",
+            ...SUNKEN,
             padding: 4,
             gap: 1,
           }}
@@ -1079,18 +1140,21 @@ function GeneralPage({ d }: { d: Device }) {
           ))}
         </View>
       </Group>
-      <Group label="Device usage">
-        <CheckBox
-          label="Original Configuration (Current)"
-          on
-          onToggle={() => {}}
-        />
-      </Group>
+      {seven ? null : (
+        <Group label="Device usage">
+          <CheckBox
+            label="Original Configuration (Current)"
+            on
+            onToggle={() => {}}
+          />
+        </Group>
+      )}
     </View>
   );
 }
 
 function DriverPage({ d }: { d: Device }) {
+  const { FONT } = useControlColors();
   const st = d.instance && d.instance.status ? d.instance.status() : "";
   return (
     <View style={{ flexGrow: 1, gap: 8 }}>
@@ -1124,6 +1188,7 @@ function DriverPage({ d }: { d: Device }) {
 }
 
 function ResourcesPage({ d, hidden }: { d: Device; hidden: Set<Device> }) {
+  const { FONT, FACE, SUNKEN } = useControlColors();
   const settings = d.resources.map(setting).filter((s) => s !== null);
   const clash = conflicts(d, hidden);
   return (
@@ -1153,7 +1218,7 @@ function ResourcesPage({ d, hidden }: { d: Device; hidden: Set<Device> }) {
             style={{
               flexGrow: 1,
               backgroundColor: FACE,
-              bevel: "sunken",
+              ...SUNKEN,
               padding: 4,
             }}
           >
@@ -1372,11 +1437,10 @@ function ComputerProperties({
 
 // ---------------------------------------------------------------- the tabs
 
-function DeviceManager({
-  popup,
-}: {
-  popup: (n: ((area: Area) => ReactNode) | null) => void;
-}) {
+/** The devices as a tree, the one that's chosen, and what can be done with it; `popup` shows a dialog. */
+export function useDevices(
+  popup: (n: ((area: Area) => ReactNode) | null) => void,
+) {
   const [view, setView] = useState<"type" | "connection">("type");
   const [hidden, setHidden] = useState<Set<Device>>(() => new Set());
   const [openType, setOpenType] = useState<Set<string> | null>(null);
@@ -1457,8 +1521,45 @@ function DeviceManager({
     bindDrivers();
     setRefreshes((n) => n + 1);
   };
-  const isDevice = sel.device !== null && sel.device !== root;
+  return {
+    view,
+    show: (v: "type" | "connection") => (setView(v), setSelected("computer")),
+    tree: {
+      top,
+      open,
+      setOpen,
+      selected: sel.key,
+      setSelected,
+      onActivate: properties,
+    },
+    sel,
+    /** It's one of the devices, not Computer or a class of them. */
+    isDevice: sel.device !== null && sel.device !== root,
+    properties,
+    /** Computer's: every device's resources. */
+    resources: () => properties(top),
+    message,
+    remove,
+    refresh,
+  };
+}
 
+function DeviceManager({
+  popup,
+}: {
+  popup: (n: ((area: Area) => ReactNode) | null) => void;
+}) {
+  const {
+    view,
+    show,
+    tree,
+    sel,
+    isDevice,
+    properties,
+    message,
+    remove,
+    refresh,
+  } = useDevices(popup);
   return (
     <View
       style={{ flexGrow: 1, paddingX: 18, paddingTop: 12, paddingBottom: 14 }}
@@ -1468,27 +1569,19 @@ function DeviceManager({
           <Radio
             label="View devices by &type"
             on={view === "type"}
-            onPick={() => (setView("type"), setSelected("computer"))}
+            onPick={() => show("type")}
             testID="dm-bytype"
           />
         </View>
         <Radio
           label="View devices by &connection"
           on={view === "connection"}
-          onPick={() => (setView("connection"), setSelected("computer"))}
+          onPick={() => show("connection")}
           testID="dm-byconnection"
         />
       </View>
       <View style={{ flexGrow: 1, marginTop: 7, flexDirection: "column" }}>
-        <TreeView
-          testID="devices"
-          top={top}
-          open={open}
-          setOpen={setOpen}
-          selected={sel.key}
-          setSelected={setSelected}
-          onActivate={properties}
-        />
+        <TreeView testID="devices" {...tree} />
       </View>
       <View
         style={{ flexDirection: "row", gap: 12, marginTop: 9, marginLeft: 2 }}
@@ -1524,6 +1617,7 @@ function DeviceManager({
 }
 
 function GeneralTab() {
+  const { FONT } = useControlColors();
   const m = machineInfo();
   return (
     <View style={{ flexGrow: 1, flexDirection: "row", padding: 16, gap: 24 }}>
@@ -1555,6 +1649,7 @@ function GeneralTab() {
 }
 
 function HardwareProfilesTab() {
+  const { FONT } = useControlColors();
   return (
     <View style={{ flexGrow: 1, padding: 16, gap: 12 }}>
       <View style={{ flexDirection: "row", gap: 12 }}>
@@ -1578,6 +1673,7 @@ function HardwareProfilesTab() {
 }
 
 function PerformanceTab() {
+  const { WHITE, SUNKEN, FONT } = useControlColors();
   const [, tick] = useState(0);
   useEffect(() => {
     const t = setInterval(() => tick((n) => n + 1), 1000);
@@ -1612,7 +1708,7 @@ function PerformanceTab() {
           style={{
             height: 80,
             backgroundColor: WHITE,
-            bevel: "sunken",
+            ...SUNKEN,
             padding: 4,
           }}
         >
@@ -1638,7 +1734,24 @@ const W = 401;
 const H = 420;
 const TABS = ["General", "Device Manager", "Hardware Profiles", "Performance"];
 
-export function Devices({ id }: AppProps) {
+export function Devices(props: AppProps) {
+  return useSeven() ? (
+    <System7 {...props} />
+  ) : (
+    <SystemProperties id={props.id} />
+  );
+}
+/** The Device Manager by itself, as the aero look has it (in the others it's a tab of System Properties). */
+export function DeviceManagerWindow(props: AppProps) {
+  return useSeven() ? (
+    <DeviceManager7 {...props} />
+  ) : (
+    <SystemProperties id={props.id} />
+  );
+}
+
+function SystemProperties({ id }: { id: number }) {
+  const { FACE, BLACK, FAMILY, FONT } = useControlColors();
   const wm = useWM();
   const [tab, setTab] = useState("Device Manager");
   const [overlay, setOverlay] = useState<((area: Area) => ReactNode) | null>(
@@ -1655,7 +1768,7 @@ export function Devices({ id }: AppProps) {
         flexGrow: 1,
         backgroundColor: FACE,
         color: BLACK,
-        fontFamily: "pixel",
+        fontFamily: FAMILY,
         fontSize: FONT,
         padding: 6,
         paddingBottom: 8,

@@ -14,10 +14,15 @@
 // what it says comes in batches, done in order, and it's told what's done
 // by the numbers it gave (tokens).
 //
+// A GPU may have the screen, too. Agent 0, whose the desktop is, can have a
+// resource it drew shown there instead of the framebuffer, until it says
+// otherwise, or the resource, the client or the mode is gone.
+//
 // The memory that clients and the GPU share is this agent's: DMA memory is
 // never freed, so it's kept for the next who asks. What a client that ended
 // had is let go of, its memory once the device is done with it.
 import { agentAlive, machineInfo } from "jsos:intrinsics";
+import type { Rect } from "@/gfx/context";
 import type { Device } from "@/hw/device";
 import { dmaPages } from "@/hw/dma";
 import { handle, tell } from "@/hw/link";
@@ -32,12 +37,14 @@ import {
   DESTROY,
   DETACH,
   FREE,
+  HIDE,
   OPEN_CONTEXT,
   OWN,
+  SHOW,
   SUBMIT,
   TRANSFER,
 } from "./protocol";
-import type { Done, GpuInfo, Op, Opened, Range } from "./protocol";
+import type { Done, GpuInfo, Op, Opened, Range, Size } from "./protocol";
 
 /** What a driver does for whoever draws. All of it in order; `done` when the device answered. */
 export type GpuOps = {
@@ -65,6 +72,12 @@ export type GpuOps = {
     toHost: boolean,
     done: Done,
   ): void;
+  /** If it has the screen. One that isn't the screen's size (any more) isn't shown; one that's destroyed isn't either from then on. */
+  screen: {
+    show(resource: number, size: Size, box: Rect, done: Done): void;
+    /** The framebuffer again. */
+    hide(): void;
+  } | null;
   /** Calls it when all it was told so far is answered. */
   idle(done: () => void): void;
 };
@@ -136,7 +149,11 @@ class Client {
   }
 }
 
-type Gpu = { ops: GpuOps };
+type Gpu = {
+  ops: GpuOps;
+  /** Whose resource was last put on the screen. */
+  shows: Client | null;
+};
 const here = new Map<number, Gpu>();
 const clients = new Map<number, Client>();
 let memory: Memory | null = null;
@@ -148,10 +165,10 @@ let looking = 0;
 export function addGpu(dev: Device, ops: GpuOps): (why: string) => void {
   if (lastGpu === 0) serve();
   const gpu = ++lastGpu;
-  const g: Gpu = { ops };
+  const g: Gpu = { ops, shows: null };
   here.set(gpu, g);
   const pci = dev.pci === null ? null : address(dev.pci);
-  tell(0, "gpu.there", gpu, dev.path(), pci);
+  tell(0, "gpu.there", gpu, dev.path(), pci, ops.screen !== null);
   return (why) => {
     here.delete(gpu);
     tell(0, "gpu.gone", gpu);
@@ -324,15 +341,36 @@ function carryOut(n: number, c: Client, op: Op): string | null {
       ops.idle(() => memory!.give(p));
       return null;
     }
+    case SHOW:
+    case HIDE:
+      if (ops.screen === null || c.agent !== 0) return "the screen isn't its";
+      if (op[0] === HIDE) {
+        // (Not what another client shows by now.)
+        if (c.gpu.shows === c) ops.screen.hide();
+        return null;
+      }
+      if (!resource(op[1])) return `no resource ${op[1]}`;
+      c.gpu.shows = c;
+      ops.screen.show(op[1], op[2], op[3], done(n, op[4]));
+      return null;
   }
 }
 
 // ----------------------------------------------------------------- agent 0
 
 const there: GpuInfo[] = [];
-handle("gpu.there", (agent, gpu: number, path: string, pci: string | null) => {
-  there.push({ agent, gpu, path, pci });
-});
+const listeners: (() => void)[] = [];
+/** Agent 0: calls `f` whenever there's another GPU. */
+export function onGpu(f: () => void): void {
+  listeners.push(f);
+}
+handle(
+  "gpu.there",
+  (agent, gpu: number, path: string, pci: string | null, screen: boolean) => {
+    there.push({ agent, gpu, path, pci, screen });
+    for (const f of listeners) f();
+  },
+);
 handle("gpu.gone", (agent, gpu: number) => {
   const i = there.findIndex((g) => g.agent === agent && g.gpu === gpu);
   if (i >= 0) there.splice(i, 1);

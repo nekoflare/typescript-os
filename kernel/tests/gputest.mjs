@@ -56,7 +56,12 @@ const contents = {
     export const machineInfo = () => ({ memory: M.memory });
     export const agentAlive = (n) => M.agents.get(n)?.alive === true;
     export const dmaAlloc = (bytes, _low, shared) => M.dmaAlloc(bytes, shared);
-    export const fbPanicKick = () => true;
+    export const fbPanicKick = (avail, size, head) => {
+      if (avail === undefined) M.kicks = [];
+      else if (M.kicks.length === 4) return false;
+      else M.kicks.push({ avail, size, head });
+      return true;
+    };
     export const asm = { volatile() {} };`,
   "@/globals": `
     const { machine: M, agent: me } = globalThis.__gputest;
@@ -153,6 +158,8 @@ class Machine {
   nextPhys = 0x100000;
   dmaLeft = 256 << 20;
   display = null;
+  /** What fb.c was told to do for the panic screen (fbPanicKick). */
+  kicks = [];
 
   constructor(options = {}) {
     this.device = new Device(this, options);
@@ -228,6 +235,20 @@ class Machine {
         return false;
       }
     }
+  }
+  /** The kernel panics: no TypeScript runs any more, and fb.c puts the chains it was told of in their queues. */
+  async panic() {
+    for (const id of this.agents.keys()) this.kill(id);
+    for (const { avail, size, head } of this.kicks) {
+      const b = this.bytes(avail, 4 + 2 * size);
+      const idx = b[2] | (b[3] << 8);
+      const at = 4 + 2 * (idx % size);
+      [b[at], b[at + 1]] = [head & 0xff, head >> 8];
+      [b[2], b[3]] = [(idx + 1) & 0xff, ((idx + 1) >> 8) & 0xff];
+    }
+    this.device.interrupt = () => {};
+    this.device.work();
+    await this.run(100);
   }
   /** Lets what can happen happen until `done()`, for `ms` at most: whether it was. */
   async run(ms = Infinity, done = () => false) {
@@ -344,6 +365,9 @@ class Device {
     this.fenceq = [];
     this.has = new Map();
     this.shown = 0;
+    /** What's on the scanout; and what of each resource was drawn when it was flushed there, by how many submissions there were. */
+    this.scanout = 0;
+    this.frames = [];
     this.submitted = 0;
     this.held = false;
     this.working = false;
@@ -522,17 +546,29 @@ class Device {
           memory: null,
           data: null,
           screen: u32(0) === 0x101,
+          size: u32(0) === 0x101 ? [u32(32), u32(36)] : [u32(40), u32(44)],
+          // (VIRGL_RESOURCE_Y_0_TOP.)
+          turned: u32(0) === 0x204 && (u32(64) & 1) === 1,
         });
         return 0x1100;
       case 0x102:
         if (res === undefined) return 0x1203;
+        if (this.scanout === id) fail("what's on the scanout is destroyed");
         this.resources.delete(id);
         for (const has of this.contexts.values()) has.delete(id);
         return 0x1100;
-      case 0x103:
-        return this.resources.has(u32(44)) ? 0x1100 : 0x1203;
+      case 0x103: {
+        const r = this.resources.get(u32(44));
+        if (r === undefined) return 0x1203;
+        if (r.size[0] !== u32(32) || r.size[1] !== u32(36)) return 0x1202;
+        if (!r.screen && r.turned) fail("a resource is shown upside down");
+        this.scanout = u32(44);
+        return 0x1100;
+      }
       case 0x104:
         this.shown++;
+        if (u32(40) === this.scanout && !this.resources.get(u32(40)).screen)
+          this.frames.push(this.submitted);
         return this.resources.has(u32(40)) ? 0x1100 : 0x1203;
       case 0x105:
         return this.resources.get(u32(48))?.memory ? 0x1100 : 0x1203;
@@ -1145,6 +1181,162 @@ await test("agents that end", async () => {
     );
   }
   await wait(M, b.virgl.finished());
+});
+
+/** Whether the framebuffer is what's shown. */
+const atHome = (M) => M.device.resources.get(M.device.scanout)?.screen === true;
+const SIZE = { width: 800, height: 600 };
+const ALL = { x0: 0, y0: 0, x1: 800, y1: 600 };
+/** Agent 0 draws a frame, and shows it. */
+async function compositor(M) {
+  const v = await wait(M, openZero(M));
+  const flat = { ...desc(2), ...SIZE, target: 2 };
+  const two = [0, 1].map(() => v.create(flat));
+  let n = 0;
+  const frame = (size = SIZE) => {
+    v.submit(commands(10));
+    v.show(two[n++ % 2], size, ALL);
+  };
+  return { v, two, frame };
+}
+async function openZero(M) {
+  const [g] = await M.zero.k.gpus();
+  check("the GPU has the screen", g.screen);
+  return M.zero.k.openVirgl(g);
+}
+
+await test("a client's resource on the screen", async () => {
+  const M = await boot();
+  check("it's the framebuffer at first", atHome(M));
+  const c = await compositor(M);
+  const before = M.device.submitted;
+  for (let i = 0; i < 10; i++) {
+    c.frame();
+    if (i % 3 === 0) await wait(M, c.v.finished());
+  }
+  await wait(M, c.v.finished());
+  check("it's shown", !atHome(M));
+  check(
+    "each frame once it's submitted, and in order",
+    M.device.frames.length === 10 &&
+      M.device.frames.every((n, i) => n >= before + i + 1),
+    M.device.frames.join(),
+  );
+  // Flushes of the framebuffer aren't seen, but do no harm.
+  M.display.flush(0, 0, 10, 10);
+  await M.run(20);
+  check("a flush of the framebuffer doesn't show it", !atHome(M));
+
+  c.v.hide();
+  await M.run(20);
+  check("and it's the framebuffer again", atHome(M));
+
+  // Another mode: what's shown is of the old one's size, and what's still on its way, too.
+  c.frame();
+  await wait(M, c.v.finished());
+  M.device.held = true;
+  c.frame();
+  await M.run(5);
+  const set = M.display.set({ width: 1024, height: 768, bpp: 32 });
+  c.frame();
+  await M.run(5);
+  M.device.held = false;
+  M.device.work();
+  check("a mode is set", (await wait(M, set)) !== null);
+  c.frame();
+  await wait(M, c.v.finished());
+  check("with the framebuffer", atHome(M));
+  await wait(M, M.display.set({ width: 640, height: 480, bpp: 32 }));
+  check("and another", atHome(M));
+  c.v.close();
+  await clean(M);
+});
+
+await test("a client that ends while it's shown", async () => {
+  for (const how of [
+    "closes",
+    "is wrong",
+    "destroys it",
+    "dies",
+    "is behind",
+  ]) {
+    const M = await boot({ manual: how === "is behind" });
+    const c = await compositor(M);
+    c.frame();
+    if (how === "is behind") for (let i = 0; i < 100; i++) c.frame();
+    else await wait(M, c.v.finished());
+    await M.run(20);
+    check(`it's shown (${how})`, !atHome(M));
+    if (how === "destroys it") {
+      for (const r of c.two) c.v.destroy(r);
+      await wait(M, c.v.finished());
+      check("the framebuffer's there when it's gone", atHome(M));
+      c.v.close();
+    } else if (how === "is wrong") {
+      c.v.client.attach(5, 5);
+      c.frame();
+    } else if (how === "dies") M.kill(0);
+    else c.v.close();
+    await M.run(3000);
+    check(`it's the framebuffer then (${how})`, atHome(M));
+    const { shown } = M.device;
+    M.display.flush(0, 0, 10, 10);
+    await M.run(50);
+    check("which is flushed", M.device.shown > shown);
+    M.device.manual = false;
+    M.device.signal(1e9);
+    await clean(M);
+  }
+});
+
+await test("the panic screen", async () => {
+  for (const shows of [false, true]) {
+    const M = await boot();
+    if (shows) {
+      const c = await compositor(M);
+      c.frame();
+      await wait(M, c.v.finished());
+      check("a client's resource is shown", !atHome(M));
+      // (And another's on its way.)
+      M.device.held = true;
+      c.frame();
+      await M.run(5);
+      M.device.held = false;
+    }
+    const { shown } = M.device;
+    await M.panic();
+    check("it's in the framebuffer, which is shown", atHome(M));
+    check("all of it", M.device.shown > shown);
+  }
+});
+
+await test("a client that hasn't got the screen", async () => {
+  const M = await boot();
+  const c = await compositor(M);
+  c.frame();
+  await wait(M, c.v.finished());
+  const { scanout } = M.device;
+  // An app's: it's not for them to say.
+  const a = await app(M);
+  const r = a.virgl.create({ ...desc(2), ...SIZE, target: 2 });
+  a.virgl.show(r, SIZE, ALL);
+  let why = null;
+  await wait(
+    M,
+    a.virgl.finished().catch((e) => void (why = e.message)),
+  );
+  check("it's refused", why !== null);
+  c.v.show(12345, SIZE, ALL);
+  await wait(
+    M,
+    c.v.finished().catch(() => {}),
+  );
+  check("and so is what isn't there", atHome(M) && scanout !== 0);
+  await clean(M);
+  // One with a small queue has no way back when the kernel panics.
+  const S = await boot({ size: 16 });
+  const [g] = await wait(S, S.zero.k.gpus());
+  check("a small queue shows nobody's", !g.screen);
 });
 
 await test("numbers that come round", async () => {

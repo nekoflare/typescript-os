@@ -18,6 +18,9 @@ export const FORMATS: Record<GPUTextureFormat, Format> = {
   rgba32uint: { number: 196, bytes: 16, integers: true },
 };
 
+/** What a screen's pixels are: bgra8unorm, whose alpha is nothing (B8G8R8X8). */
+export const SCREEN_FORMAT = 2;
+
 // Where things are in it, in bytes; and bits' numbers.
 const SAMPLED = 4;
 const RENDERED = 68;
@@ -33,6 +36,7 @@ const VERTEX_ATTRIBUTES = 356;
 const UNIFORM_ALIGNMENT = 384;
 const STORAGE_ALIGNMENT = 388;
 const BITS2 = 392;
+const COPY_TRANSFER = 26;
 const CLIP_HALFZ = 27;
 const STORAGE_FRAGMENT = 432;
 const STORAGE_VERTEX = 436;
@@ -69,6 +73,14 @@ export class Capabilities {
   /** Whether it says how long it takes. */
   get times(): boolean {
     return this.bit(BITS1, TIMER_QUERY);
+  }
+  /** Whether commands copy from resources' memory. */
+  get copies(): boolean {
+    return this.bit(BITS2, COPY_TRANSFER);
+  }
+  /** Whether what's drawn can be on a screen. */
+  get screens(): boolean {
+    return this.bit(RENDERED, SCREEN_FORMAT);
   }
   /** By WebGPU's names. */
   get limits(): [string, number][] {

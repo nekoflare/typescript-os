@@ -13,7 +13,34 @@ import {
 import type { ReactNode } from "react";
 import { Text, View, findByTestId, nudge, setSquareCorners } from "@/react-fb";
 import type { KeyEvent, PointerEvent } from "@/react-fb";
-import { MENU_APPS, SHOWN_APPS, app } from "./apps";
+import { closing } from "./aero/animate";
+import { WallpaperArt } from "./aero/controls";
+import {
+  GLASS_HOT,
+  GLASS_SELECTED,
+  TASKBAR_H as AERO_TASKBAR_H,
+} from "./aero/glass";
+import {
+  AeroMenu,
+  FadeIn,
+  MENU_W as AERO_MENU_W,
+  aeroItemTop,
+  aeroMenuHeight,
+} from "./aero/menu";
+import { DesktopLabel } from "./aero/label";
+import { StartOrb } from "./aero/orb";
+import { Ghosts, PeekPanes, SnapPane } from "./aero/overlays";
+import { AeroStartMenu, startKey } from "./aero/startmenu";
+import {
+  Switcher,
+  startSwitching,
+  stepSwitching,
+  stopSwitching,
+  useSwitching,
+} from "./aero/switcher";
+import { AeroTaskbar } from "./aero/taskbar";
+import { keepPicture, toggleDesktop } from "./aero/windows";
+import { MENU_APPS, SHOWN_APPS, app, switchApp, titleIn } from "./apps";
 import { formatDate, formatTime } from "./clock";
 import { log } from "./log";
 import {
@@ -26,7 +53,7 @@ import {
   useColors,
   useTheme,
 } from "./theme";
-import type { Theme } from "./theme";
+import type { Look, Theme } from "./theme";
 import { EndDialog } from "./logon";
 import type { End } from "./logon";
 import {
@@ -34,6 +61,8 @@ import {
   loadSettings,
   saveSettings,
   sessionTheme,
+  switchLook,
+  themeShown,
 } from "./settings";
 import { usePrograms } from "./programs";
 import { currentUser, useSession } from "@/session";
@@ -46,6 +75,7 @@ import type { Art } from "./art";
 import { Screensaver } from "./screensaver";
 import { useSystem } from "@/store";
 import type { SaverKind } from "@/store";
+import { compositeFor } from "@/compositor/use";
 import { hasUserland } from "@/fs/service";
 import { lastInput } from "@/input";
 import { clearInterval, setInterval } from "@/globals";
@@ -90,8 +120,12 @@ function groupFocused(s: WMState, id: number): boolean {
 
 export const TASKBAR_H = 44;
 const CLASSIC_TASKBAR_H = 30;
-export const taskbarHeight = (classic: boolean): number =>
-  classic ? CLASSIC_TASKBAR_H : TASKBAR_H;
+export const taskbarHeight = (look: Look): number =>
+  look === "classic"
+    ? CLASSIC_TASKBAR_H
+    : look === "aero"
+      ? AERO_TASKBAR_H
+      : TASKBAR_H;
 
 // ---- Desktop icons ----
 
@@ -101,9 +135,23 @@ export const taskbarHeight = (classic: boolean): number =>
 // put across boots and either look. An icon without a cell (new, or off a
 // smaller screen) takes the first free one.
 
-/** The grid: its top left and a cell's size. */
-const gridOf = (classic: boolean) =>
-  classic ? { x0: 4, y0: 6, w: 96, h: 70 } : { x0: 14, y0: 14, w: 94, h: 78 };
+/** The aero look's icons: how wide a label may be, and how high an icon is with two lines under it. */
+const ICON_W = 88;
+const ICON_H = 91;
+
+/**
+ * The grid: its top left and a cell's size, on a desktop that big. Windows 7
+ * has as many columns and rows as cells of 75 x 95 would make, and has them
+ * share all the room there is. Ours are 84 wide at least: names here are
+ * longer than those Windows has there, and would touch each other's.
+ */
+const gridOf = (look: Look, area: { w: number; h: number }) => {
+  if (look === "classic") return { x0: 4, y0: 6, w: 96, h: 70 };
+  if (look !== "aero") return { x0: 14, y0: 14, w: 94, h: 78 };
+  const share = (all: number, least: number): number =>
+    Math.floor(all / Math.max(1, Math.floor(all / least)));
+  return { x0: 0, y0: 0, w: share(area.w, 84), h: share(area.h, 95) };
+};
 type Cell = { c: number; r: number };
 type Layout = Record<string, Cell>;
 type Rect = { x: number; y: number; w: number; h: number };
@@ -207,12 +255,14 @@ type IconEvents = {
   boxes: Map<string, unknown>;
 };
 
-/** `thumb` (at most 32x32) is drawn in place of the icon: an image file's picture. `focused`: the dotted rectangle round its label. */
+/** `thumb` (at most 32x32, or 48x48 in the aero look) is drawn in place of the icon: an image file's picture. `focused`: the dotted rectangle round its label. */
 type IconProps = {
   id: string;
   title: string;
   icon: IconName | Surface;
   thumb?: Surface;
+  /** How wide its place on the grid is. */
+  cellW: number;
   x: number;
   y: number;
   selected: boolean;
@@ -225,6 +275,7 @@ function DesktopIcon({
   title,
   icon,
   thumb,
+  cellW,
   x,
   y,
   selected,
@@ -278,15 +329,19 @@ function DesktopIcon({
     if (b === null) on.boxes.delete(id);
     else on.boxes.set(id, b);
   };
+  /** Under the pointer, which only the aero look shows. */
+  const [hover, setHover] = useState(false);
   const label =
-    title.length > 12 && title.includes(" ") ? title.split(" ")[0] : title;
+    title.length > 12 && title.includes(" ") && id !== "switch-look"
+      ? title.split(" ")[0]
+      : title;
   const picture =
     thumb === undefined ? null : (
       <View
         testID={`icon-${id}-image`}
         style={{
-          width: 32,
-          height: 32,
+          width: theme.look === "aero" ? 48 : 32,
+          height: theme.look === "aero" ? 48 : 32,
           flexShrink: 0,
           alignItems: "center",
           justifyContent: "center",
@@ -298,6 +353,64 @@ function DesktopIcon({
         />
       </View>
     );
+  if (theme.look === "aero") {
+    // Windows 7's: a big icon, a white label with a shadow, in light glass when it's selected.
+    const lit = selected ? GLASS_SELECTED : hover ? GLASS_HOT : null;
+    return (
+      <View
+        testID={`icon-${id}`}
+        ref={ref}
+        style={{
+          position: "absolute",
+          // (A long word's label is wider than its place.)
+          left: x + ((cellW - ICON_W) >> 1),
+          top: y + 1,
+          width: ICON_W,
+          paddingTop: 6,
+          paddingBottom: 2,
+          alignItems: "center",
+        }}
+        onMouseEnter={() => setHover(true)}
+        onMouseLeave={() => setHover(false)}
+        {...handlers}
+      >
+        <View
+          style={{
+            // (In the flow, with no room of its own, so that it's under the rest.)
+            width: cellW - 2,
+            height: ICON_H,
+            marginTop: -6,
+            marginBottom: 6 - ICON_H,
+            flexShrink: 0,
+            borderWidth: 1,
+            borderColor: lit?.edge.color ?? 0,
+            borderAlpha: lit === null ? 0 : focused ? 230 : lit.edge.alpha,
+            borderRadius: 3,
+            innerBorder: lit?.light,
+            gradient: lit?.gradient.map((s) => ({
+              ...s,
+              // (On both, it's lighter.)
+              alpha: selected ? (hover ? 130 : 90) : 60,
+            })),
+          }}
+        />
+        <View
+          testID={`icon-${id}-image`}
+          style={{
+            width: 48,
+            height: 48,
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          {picture ?? <AppIcon icon={icon} size={48} />}
+        </View>
+        <View testID={`icon-${id}-label`}>
+          <DesktopLabel title={title} width={ICON_W} />
+        </View>
+      </View>
+    );
+  }
   if (theme.look === "classic")
     return (
       <View
@@ -436,6 +549,8 @@ function RubberBand({
     setSelected(next);
   };
   const r = band === null ? null : rectOf(band);
+  const { theme } = useTheme();
+  const aero = theme.look === "aero";
   return (
     <>
       <View
@@ -479,9 +594,17 @@ function RubberBand({
             top: r.y - surface.current.y,
             width: r.w,
             height: r.h,
+            ...(aero
+              ? {
+                  borderWidth: 1,
+                  borderColor: 0x3399ff,
+                  backgroundColor: 0x3399ff,
+                  backgroundAlpha: 85,
+                }
+              : {}),
           }}
         >
-          <DottedFrame />
+          {aero ? null : <DottedFrame />}
         </View>
       ) : null}
     </>
@@ -493,6 +616,8 @@ function SnapPreview() {
   const at = useSnap((s) => s.at);
   const { theme } = useTheme();
   if (at === null) return null;
+  if (theme.look === "aero")
+    return <SnapPane key={`${at.x},${at.y},${at.w}`} at={at} />;
   const box = {
     position: "absolute",
     left: at.x,
@@ -1205,6 +1330,47 @@ const driveArt = (d: Device): Art => {
   return d.mounted === null ? art : mounted(art);
 };
 
+/** The aero look's menu at (x, y), with the submenu that's open beside it. */
+function AeroContextMenu({
+  testID,
+  items,
+  x,
+  y,
+  screenW,
+  sub,
+  setSub,
+  onPick,
+}: {
+  testID: string;
+  items: DropItem[];
+  x: number;
+  y: number;
+  screenW: number;
+  sub: number;
+  setSub: (i: number) => void;
+  onPick: (it: DropItem) => void;
+}) {
+  const more = sub >= 0 ? items[sub]?.submenu : undefined;
+  const right = x + 2 * AERO_MENU_W - 4 <= screenW;
+  return (
+    <>
+      <FadeIn testID={testID} left={x} top={y}>
+        <AeroMenu items={items} onPick={onPick} sub={sub} setSub={setSub} />
+      </FadeIn>
+      {more !== undefined ? (
+        <FadeIn
+          key={sub}
+          testID="desk-submenu"
+          left={right ? x + AERO_MENU_W - 4 : x - AERO_MENU_W + 4}
+          top={y + aeroItemTop(items, sub) - 3}
+        >
+          <AeroMenu items={more} onPick={onPick} />
+        </FadeIn>
+      ) : null}
+    </>
+  );
+}
+
 // ---- The shell ----
 
 export type ShellProps = {
@@ -1219,6 +1385,8 @@ export type ShellProps = {
 export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
   const [theme, setTheme] = useState<Theme>(sessionTheme);
   useEffect(() => keepTheme(theme), [theme]);
+  useEffect(() => themeShown(setTheme), []);
+  useEffect(() => compositeFor(theme.look), [theme.look]);
   /** The dialog that asks how to end is open, with that chosen. */
   const [ending, setEnding] = useState<End | null>(null);
   // (The menus have them.)
@@ -1226,6 +1394,7 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
   // Shell provides the theme, so it reads its colors straight from the palette.
   const C = PALETTES[theme.look];
   const classic = theme.look === "classic";
+  const aero = theme.look === "aero";
   // Before the frame that paints the new look.
   useLayoutEffect(() => setSquareCorners(classic), [classic]);
   const [state, dispatch] = useReducer(wmReducer, {
@@ -1243,7 +1412,10 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
       rootOf(state.wins, state.focus)?.id === w.id &&
       !w.minimized,
   );
-  const area = { w: width, h: height - (whole ? 0 : taskbarHeight(classic)) };
+  const area = {
+    w: width,
+    h: height - (whole ? 0 : taskbarHeight(theme.look)),
+  };
   // The taskbar's height changes with the look.
   useLayoutEffect(
     () => dispatch({ type: "area", w: area.w, h: area.h }),
@@ -1273,7 +1445,7 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
   const anchor = useRef<string | null>(null);
   const iconBoxes = useRef(new Map<string, unknown>()).current;
   // What's in the Desktop folder (~/Desktop), as icons; pictures show themselves.
-  const deskFiles = useDesktopFolder();
+  const deskFiles = useDesktopFolder(theme.look === "aero");
   const drives = useDrives((s) => s.drives);
   // Where the desktop's icons are, as saved (once read).
   const [savedIcons, setSavedIcons] = useState<Layout | null>(null);
@@ -1289,6 +1461,22 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
   const [saver, setSaver] = useState<false | Exclude<SaverKind, "none">>(false);
   const look = useRef(theme.look);
   look.current = theme.look;
+  // Windows called as their app is are called as it is in the new look.
+  const lookBefore = useRef(theme.look);
+  useLayoutEffect(() => {
+    const before = lookBefore.current;
+    lookBefore.current = theme.look;
+    for (const w of state.wins) {
+      const title = titleIn(theme.look, w.app);
+      if (
+        w.owner === null &&
+        title !== undefined &&
+        title !== w.title &&
+        w.title === titleIn(before, w.app)
+      )
+        dispatch({ type: "title", id: w.id, title });
+    }
+  }, [theme.look]);
   // Display Properties picks the one idling starts and when (never in the scripted session: saverAfter).
   const saverKind = useSystem((st) => st.saver);
   const saverMinutes = useSystem((st) => st.saverMinutes);
@@ -1336,12 +1524,13 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
         const a = app(id);
         if (a.start !== undefined) return a.start();
         if (currentUser() === null) return;
+        const [w, h] = (look.current === "aero" && a.aeroSize) || a.size;
         send({
           type: "open",
           app: id,
           title: a.title,
-          w: a.size[0],
-          h: a.size[1],
+          w,
+          h,
           single: a.single,
           arg,
         });
@@ -1356,7 +1545,10 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
           arg,
           look: lk,
         }),
-      close: (id) => send({ type: "close", id }),
+      close: (id) => {
+        if (look.current === "aero") closing(id);
+        send({ type: "close", id });
+      },
       focus: (id) => send({ type: "focus", id }),
       move: (id, x, y) => send({ type: "move", id, x, y }),
       resize: (id, w, h) => send({ type: "resize", id, w, h }),
@@ -1370,7 +1562,12 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
             exact: true,
           });
       },
-      minimize: (id) => send({ type: "minimize", id }),
+      minimize: (id) => {
+        const w = rootOf(current.wins, id);
+        if (look.current === "aero" && w !== undefined && !w.minimized)
+          keepPicture(w);
+        send({ type: "minimize", id });
+      },
       maximize: (id) => send({ type: "maximize", id }),
       arrange: (id, to, at) => send({ type: "arrange", id, to, at }),
       setTitle: (id, title) => send({ type: "title", id, title }),
@@ -1426,7 +1623,7 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
     open: () => void;
   };
   const icons: DeskIcon[] = [
-    ...SHOWN_APPS()
+    ...SHOWN_APPS(theme.look)
       .filter(
         (a) =>
           a.id !== "bash-admin" &&
@@ -1478,9 +1675,11 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
       thumb: f.thumb,
       open: () => openDeskFile(wm, f),
     })),
+    // (Last, so that it's in the way of none that were there.)
+    { ...switchApp(theme.look), open: switchLook },
   ];
   const ids = icons.map((i) => i.id);
-  const grid = gridOf(classic);
+  const grid = gridOf(theme.look, area);
   const cols = Math.max(1, Math.floor((area.w - grid.x0) / grid.w));
   const rows = Math.max(1, Math.floor((area.h - grid.y0) / grid.h));
   const byPlace = (l: Layout) =>
@@ -1818,7 +2017,9 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
       onClick: () => wm.open("display"),
     },
   ];
-  const deskH = itemTop(DESK_MENU, DESK_MENU.length) + 3;
+  const deskH = aero
+    ? aeroMenuHeight(DESK_MENU)
+    : itemTop(DESK_MENU, DESK_MENU.length) + 3;
   const deskPick = (it: DropItem) => {
     closeDesk();
     if (it.onClick) it.onClick();
@@ -1911,7 +2112,9 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
                       onClick: () => void closeDrive(wm, drive),
                     },
               ];
-  const driveH = itemTop(DRIVE_MENU, DRIVE_MENU.length) + 3;
+  const driveH = aero
+    ? aeroMenuHeight(DRIVE_MENU)
+    : itemTop(DRIVE_MENU, DRIVE_MENU.length) + 3;
 
   // A keyboard's volume keys: the master volume a step (a twentieth) up or down, or muted.
   const volumeKey = (code: string): void => {
@@ -1949,14 +2152,28 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
   const onKeyDownCapture = (e: KeyEvent) => {
     taken.current.delete(e.code);
     if (saver !== false || ending !== null) return;
+    const switching = aero && useSwitching.getState().now !== null;
     if (e.key === "Meta") metaAlone.current = true;
+    else if (aero && e.key === "Tab" && (e.altKey || e.metaKey)) {
+      // Alt+Tab, and Flip 3D: until Alt or Meta comes up.
+      metaAlone.current = false;
+      setMenuOpen(false);
+      if (switching) stepSwitching(e.shiftKey ? -1 : 1);
+      else startSwitching(state, e.metaKey, e.shiftKey);
+    } else if (switching && e.key === "Escape") stopSwitching(null);
+    else if (switching && e.key.startsWith("Arrow"))
+      stepSwitching(e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 1);
     else if (e.metaKey) {
       metaAlone.current = false;
       if (e.key.startsWith("Arrow")) arrow(e.key);
       else if (e.code === "Space") nextKeyboard();
+      else if (aero && e.code === "KeyD") toggleDesktop(wm);
+      else if (aero && e.code === "KeyE") wm.open("files");
     } else if (e.ctrlKey && e.altKey) {
       if (e.code === "KeyT") wm.open("terminal");
       else if (e.code === "KeyB" && hasUserland()) wm.open("bash");
+    } else if (aero && menuOpen && startKey(e)) {
+      // (The start menu's search field has it.)
     } else if (e.key === "Escape" && menus) {
       setDeskMenu(null);
       setIconMenu(null);
@@ -1966,6 +2183,9 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
     e.stopPropagation();
   };
   const onKeyUpCapture = (e: KeyEvent) => {
+    if ((e.key === "Alt" || e.key === "Meta") && aero) {
+      if (useSwitching.getState().now !== null) stopSwitching(wm);
+    }
     if (!taken.current.delete(e.code)) return;
     if (e.key === "Meta" && metaAlone.current) setMenuOpen((o) => !o);
     if (e.key === "Meta") metaAlone.current = false;
@@ -2021,6 +2241,7 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
                 }}
               />
             ) : null}
+            <WallpaperArt width={width} height={height} />
             {theme.wallpaper.image !== undefined ? (
               theme.wallpaper.tile ? (
                 <View
@@ -2051,7 +2272,7 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
                 />
               )
             ) : null}
-            {classic ? null : (
+            {classic || aero ? null : (
               <View
                 style={{
                   position: "absolute",
@@ -2099,6 +2320,7 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
                       title={ic.title}
                       icon={ic.icon}
                       thumb={ic.thumb}
+                      cellW={grid.w}
                       x={grid.x0 + layout[ic.id].c * grid.w}
                       y={grid.y0 + layout[ic.id].r * grid.h}
                       selected={selected.has(ic.id)}
@@ -2107,6 +2329,8 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
                     />
                   ))}
             </RubberBand>
+            {/* (Under the windows: the one that's peeked at is over the others' outlines.) */}
+            {aero ? <PeekPanes state={state} /> : null}
             {/* Minimized windows stay mounted (hidden), so their apps keep their state. */}
             {state.wins.flatMap((w) => {
               const window = (
@@ -2130,8 +2354,13 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
                 ? [<SnapPreview key="snap" />, window]
                 : [window];
             })}
+            {aero ? <Ghosts /> : null}
           </View>
-          {whole ? null : (
+          {whole ? null : aero ? (
+            <AeroTaskbar state={state} wm={wm} width={width}>
+              <Tray open={tray} setOpen={setTray} wm={wm} />
+            </AeroTaskbar>
+          ) : (
             <Taskbar
               state={state}
               menuOpen={menuOpen}
@@ -2144,16 +2373,50 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
           <TrayFlyout
             open={tray}
             close={() => setTray(null)}
-            bottom={taskbarHeight(classic)}
+            wm={wm}
+            bottom={taskbarHeight(theme.look)}
           />
-          {menuOpen ? (
+          {menuOpen && aero ? (
+            <AeroStartMenu
+              wm={wm}
+              close={() => setMenuOpen(false)}
+              onEnd={(what) => {
+                setMenuOpen(false);
+                onEnd(what);
+              }}
+              openFile={(f) => openDeskFile(wm, f)}
+            />
+          ) : menuOpen ? (
             <StartMenu
               open={(id) => wm.open(id)}
               close={() => setMenuOpen(false)}
               wm={wm}
             />
           ) : null}
-          {deskMenu !== null ? (
+          {aero && !whole ? (
+            <StartOrb open={menuOpen} toggle={() => setMenuOpen((o) => !o)} />
+          ) : null}
+          {aero ? (
+            <Switcher
+              state={state}
+              wm={wm}
+              width={width}
+              height={area.h}
+              screenH={height}
+            />
+          ) : null}
+          {deskMenu !== null && aero ? (
+            <AeroContextMenu
+              testID="desk-menu"
+              items={DESK_MENU}
+              x={Math.min(deskMenu.x, width - AERO_MENU_W)}
+              y={Math.max(0, Math.min(deskMenu.y, height - deskH))}
+              screenW={width}
+              sub={deskSub}
+              setSub={setDeskSub}
+              onPick={deskPick}
+            />
+          ) : deskMenu !== null ? (
             <>
               {(() => {
                 const left = Math.max(
@@ -2204,7 +2467,21 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
               })()}
             </>
           ) : null}
-          {iconMenu !== null && DRIVE_MENU.length > 0 ? (
+          {iconMenu !== null && DRIVE_MENU.length > 0 && aero ? (
+            <AeroContextMenu
+              testID={drive !== undefined ? "drive-menu" : "icon-menu"}
+              items={DRIVE_MENU}
+              x={Math.min(iconMenu.x, width - AERO_MENU_W)}
+              y={Math.max(0, Math.min(iconMenu.y, height - driveH))}
+              screenW={width}
+              sub={-1}
+              setSub={() => {}}
+              onPick={(it) => {
+                setIconMenu(null);
+                it.onClick?.();
+              }}
+            />
+          ) : iconMenu !== null && DRIVE_MENU.length > 0 ? (
             <View
               testID={drive !== undefined ? "drive-menu" : "icon-menu"}
               style={{

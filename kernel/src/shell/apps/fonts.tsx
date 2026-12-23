@@ -1,9 +1,12 @@
-// The fonts and scripts the kernel can draw: TrueType, shaped, bidi.
+// The fonts and scripts the kernel can draw: TrueType, shaped, bidi. In the aero look
+// it's Windows 7's Fonts folder (./font-folder.tsx).
 import type { ReactNode } from "react";
 import { Text, View } from "@/react-fb";
 import type { AppProps } from "@/shell/apps";
-import { useTheme, useColors } from "@/shell/theme";
+import { accentText, useTheme, useColors } from "@/shell/theme";
 import { FILL } from "@/shell/ui";
+import { useSeven } from "@/shell/aero/controls";
+import { FontFolder } from "./font-folder";
 
 function Sample({ label, children }: { label: string; children?: ReactNode }) {
   const C = useColors();
@@ -18,6 +21,10 @@ function Sample({ label, children }: { label: string; children?: ReactNode }) {
 }
 
 export function Fonts(_props: AppProps) {
+  return useSeven() ? <FontFolder /> : <Samples />;
+}
+
+function Samples() {
   const { theme } = useTheme();
   const b = { fontWeight: "bold" } as const;
   const i = { fontStyle: "italic" } as const;
@@ -29,7 +36,9 @@ export function Fonts(_props: AppProps) {
         <Sample key={family} label={family}>
           <Text style={{ fontFamily: family }}>
             regular, <Text style={b}>bold</Text>, <Text style={i}>italic</Text>,{" "}
-            <Text style={{ ...b, ...i, color: theme.accent }}>bold italic</Text>
+            <Text style={{ ...b, ...i, color: accentText(theme) }}>
+              bold italic
+            </Text>
           </Text>
         </Sample>
       ))}
@@ -53,8 +62,8 @@ export function Fonts(_props: AppProps) {
       </Sample>
       <Sample label="mixed">
         <Text>
-          React <Text style={{ color: theme.accent }}>يعمل في النواة</Text> on
-          bare metal
+          React <Text style={{ color: accentText(theme) }}>يعمل في النواة</Text>{" "}
+          on bare metal
         </Text>
       </Sample>
       <Sample label="Devanagari">

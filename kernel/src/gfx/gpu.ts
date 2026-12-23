@@ -190,8 +190,9 @@ export interface GPUCommandEncoder {
 
 export interface GPUQueue {
   writeBuffer(buffer: GPUBuffer, offset: number, data: ArrayBufferView): void;
+  /** (A box of it, from `origin` on: its top left if that isn't given.) */
   writeTexture(
-    destination: { texture: GPUTexture },
+    destination: { texture: GPUTexture; origin?: [number, number] },
     data: ArrayBufferView,
     layout: { offset?: number; bytesPerRow: number },
     size: number[],
@@ -233,6 +234,26 @@ export interface GPUDevice {
   createQuerySet(descriptor: { type: "timestamp"; count: 2 }): GPUQuerySet;
   createCommandEncoder(): GPUCommandEncoder;
   destroy(): void;
+}
+
+/** How what was drawn gets to the screen without coming back: the compositor's way (@/compositor). */
+export interface Presenter {
+  /** A picture that can be shown, rendered into. */
+  CreateScreen(width: number, height: number): GPUTexture;
+  /**
+   * Has the GPU do what was encoded, and then shows `texture`, of which
+   * `box` is another than what was shown before. The promise is kept when
+   * that's drawn, with how long the GPU took by `times` (ms; null if it
+   * doesn't say); it's broken if the GPU was lost.
+   */
+  Show(
+    encoder: GPUCommandEncoder,
+    texture: GPUTexture,
+    box: Rect,
+    times: GPUQuerySet | null,
+  ): Promise<number | null>;
+  /** The screen's memory is shown again. */
+  Hide(): void;
 }
 
 /** How what was drawn gets to the app: the shortest way there is on a platform. */

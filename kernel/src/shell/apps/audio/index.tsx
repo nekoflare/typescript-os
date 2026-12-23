@@ -2,7 +2,10 @@
 // as player.ts plays them. A display of what's playing (the station's or
 // the tags' title, the time, the codec), a bar to seek with (files), and
 // the buttons. File > Open URL takes a station's address: its stream, or
-// the playlist (M3U, PLS, HLS) that says where that is.
+// the playlist (M3U, PLS, HLS) that says where that is. In the aero look it's
+// Windows Media Player's library (../../aero/library.tsx).
+import { useSeven } from "@/shell/aero/controls";
+import { MediaLibrary } from "@/shell/aero/library";
 import { useEffect, useMemo, useState } from "react";
 import { Text, View } from "@/react-fb";
 import type { KeyEvent, PointerEvent } from "@/react-fb";
@@ -48,6 +51,7 @@ const PHASES: Record<Phase, string> = {
 };
 
 export function AudioPlayer({ id, arg, width, height }: AppProps) {
+  const seven = useSeven();
   const C = useColors();
   const wm = useWM();
   const session = useAudioSession();
@@ -180,6 +184,60 @@ export function AudioPlayer({ id, arg, width, height }: AppProps) {
       : [p.artist, p.title !== "" && p.name !== p.title ? p.name : ""]
           .filter((x) => x !== "")
           .join("  ·  ");
+
+  const dialogs = (
+    <>
+      {dialog === "file" ? (
+        <FileDialog
+          mode="open"
+          folder={
+            source !== undefined && source.startsWith("/")
+              ? source.replace(/\/[^/]*$/, "") || "/"
+              : homeFolder()
+          }
+          filters={[
+            { label: "Sounds and Playlists", endings: SOUND_ENDINGS },
+            ALL_FILES,
+          ]}
+          testID="audio-filedlg"
+          onClose={() => setDialog(null)}
+          onOk={open}
+        />
+      ) : null}
+      {dialog === "url" ? (
+        <OpenUrl
+          area={{ w: width, h: height }}
+          initial={
+            source !== undefined && !source.startsWith("/") ? source : MEDIA
+          }
+          onOk={open}
+          onClose={() => setDialog(null)}
+        />
+      ) : null}
+    </>
+  );
+  if (seven)
+    return (
+      <>
+        <MediaLibrary
+          id={id}
+          width={width}
+          height={height}
+          player={p}
+          source={source}
+          setSource={setSource}
+          shown={shown}
+          time={time}
+          duration={p?.live === true ? null : duration}
+          canSeek={canSeek}
+          session={session}
+          openFile={() => setDialog("file")}
+          openUrl={() => setDialog("url")}
+          busy={dialog !== null}
+        />
+        {dialogs}
+      </>
+    );
 
   return (
     <View
@@ -334,33 +392,7 @@ export function AudioPlayer({ id, arg, width, height }: AppProps) {
           onHelp={() => {}}
         />
       ) : null}
-      {dialog === "file" ? (
-        <FileDialog
-          mode="open"
-          folder={
-            source !== undefined && source.startsWith("/")
-              ? source.replace(/\/[^/]*$/, "") || "/"
-              : homeFolder()
-          }
-          filters={[
-            { label: "Sounds and Playlists", endings: SOUND_ENDINGS },
-            ALL_FILES,
-          ]}
-          testID="audio-filedlg"
-          onClose={() => setDialog(null)}
-          onOk={open}
-        />
-      ) : null}
-      {dialog === "url" ? (
-        <OpenUrl
-          area={{ w: width, h: height }}
-          initial={
-            source !== undefined && !source.startsWith("/") ? source : MEDIA
-          }
-          onOk={open}
-          onClose={() => setDialog(null)}
-        />
-      ) : null}
+      {dialogs}
     </View>
   );
 }

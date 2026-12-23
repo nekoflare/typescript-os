@@ -7,6 +7,7 @@ import type { Surface } from "@/fb";
 import { decodeImage, fitSurface } from "@/image";
 import { currentUser, sessionFiles } from "@/session";
 import { kindOf } from "./filetypes";
+import { framedThumbnail } from "./aero/thumbnail";
 import { log } from "./log";
 
 export type DeskFile = {
@@ -19,14 +20,24 @@ export type DeskFile = {
 /** A picture's bytes are read for its thumbnail up to this size. */
 const THUMB_MAX = 16 << 20;
 
-/** Thumbnails by path, with the size and time they were made for. */
+/** Thumbnails by path and what they're like, with the file's size and time they were made for. */
 const thumbs = new Map<
   string,
   { size: number; mtime: number; thumb: Surface | null }
 >();
 
-async function thumbOf(path: string, e: Entry): Promise<Surface | undefined> {
-  const was = thumbs.get(path);
+const keyOf = (path: string, size: number, framed: boolean): string =>
+  `${framed ? "framed " : ""}${size} ${path}`;
+
+/** A picture file's thumbnail, no more than `size` pixels wide and high; `framed`: in a white frame with a shadow, as Windows 7's are (the aero look's). Undefined: it can't be read. */
+export async function thumbOf(
+  path: string,
+  e: Entry,
+  size: number,
+  framed: boolean,
+): Promise<Surface | undefined> {
+  const key = keyOf(path, size, framed);
+  const was = thumbs.get(key);
   if (
     was !== undefined &&
     was.size === e.stat.size &&
@@ -36,18 +47,19 @@ async function thumbOf(path: string, e: Entry): Promise<Surface | undefined> {
   let thumb: Surface | null = null;
   if (e.stat.size <= THUMB_MAX)
     try {
-      thumb = fitSurface(
-        decodeImage(await sessionFiles().readFile(path, THUMB_MAX)),
-        32,
-        32,
+      const picture = decodeImage(
+        await sessionFiles().readFile(path, THUMB_MAX),
       );
+      thumb = framed
+        ? framedThumbnail(picture, size)
+        : fitSurface(picture, size, size);
     } catch (err) {
       log(
         "shell",
         `no thumbnail for ${path}: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
-  thumbs.set(path, { size: e.stat.size, mtime: e.stat.mtime, thumb });
+  thumbs.set(key, { size: e.stat.size, mtime: e.stat.mtime, thumb });
   return thumb ?? undefined;
 }
 
@@ -57,8 +69,9 @@ function desktopFolder(): string | null {
   return user === null ? null : join(user.home, "Desktop");
 }
 
-/** What's in the Desktop folder; empty while it's read, or without one. */
-export function useDesktopFolder(): DeskFile[] {
+/** What's in the Desktop folder, pictures with a thumbnail as big as an icon is in the look; empty while it's read, or without one. */
+export function useDesktopFolder(aero: boolean): DeskFile[] {
+  const size = aero ? 48 : 32;
   const [files, setFiles] = useState<DeskFile[]>([]);
   useEffect(() => {
     let alive = true;
@@ -77,7 +90,7 @@ export function useDesktopFolder(): DeskFile[] {
       }
       // The icons at once (with thumbnails already made), then each picture's as it's made.
       const cached = (path: string, e: Entry) => {
-        const t = thumbs.get(path);
+        const t = thumbs.get(keyOf(path, size, aero));
         return t !== undefined &&
           t.size === e.stat.size &&
           t.mtime === e.stat.mtime
@@ -92,7 +105,7 @@ export function useDesktopFolder(): DeskFile[] {
       setFiles(out);
       for (const f of out) {
         if (f.thumb !== undefined || kindOf(f.entry) !== "picture") continue;
-        const thumb = await thumbOf(f.path, f.entry);
+        const thumb = await thumbOf(f.path, f.entry, size, aero);
         if (!alive || n !== reads) return;
         if (thumb === undefined) continue;
         out = out.map((x) => (x === f ? { ...f, thumb } : x));
@@ -115,6 +128,6 @@ export function useDesktopFolder(): DeskFile[] {
       alive = false;
       stop?.();
     };
-  }, []);
+  }, [aero]);
   return files;
 }

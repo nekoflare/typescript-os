@@ -4,7 +4,8 @@
 // keeping its shape, by @/gfx: by the GPU, smoothly, where there's one. Vorbis sound
 // (src/media/vorbis.ts) plays on the default output, and while it does its
 // clock is the video's: what's been heard says which frame is due. Opus
-// isn't supported yet. Space or a click pauses, R starts over.
+// isn't supported yet. Space or a click pauses, R starts over. In the aero
+// look it's Windows Media Player's Now Playing (../aero/playing.tsx).
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { timeNow } from "jsos:intrinsics";
 import { SwapChain } from "@/gfx";
@@ -22,6 +23,8 @@ import type { AudioSession } from "@/aud/mixer";
 import { useAudioSession } from "@/shell/agent-app";
 import { formatUrl, get } from "@/net/http";
 import type { TcpSocket } from "@/net/socket";
+import { useSeven } from "@/shell/aero/controls";
+import { NowPlaying } from "@/shell/aero/playing";
 import type { AppProps } from "@/shell/apps";
 import { basename } from "@/fs/client";
 import { sessionFiles } from "@/session";
@@ -70,6 +73,8 @@ class Player {
   private vorbis: VorbisDecoder | null = null;
   private sound: AudioStream | null = null;
   private audioNext = 0;
+  /** The packet its stream started with. */
+  private audioFrom = 0;
   private audioBase = 0;
   private pumping = false;
   /** Bumped on a restart, so a pump from before stops. */
@@ -220,8 +225,8 @@ class Player {
     }
   }
 
-  /** A stream for the sound, from its first packet. */
-  private startSound(): void {
+  /** A stream for the sound, from its first packet, or that of the media time `from`. */
+  private startSound(from = 0): void {
     const v = this.vorbis;
     if (v === null) return;
     this.sound?.close();
@@ -239,7 +244,10 @@ class Player {
       return;
     }
     v.reset();
-    this.audioNext = 0;
+    const first = this.audioPackets.findIndex((p) => p.time >= from);
+    this.audioNext =
+      from === 0 ? 0 : first < 0 ? this.audioPackets.length : first;
+    this.audioFrom = this.audioNext;
   }
 
   /** Decodes the sound and writes it to its stream, as far as there are packets (write() waits while it's ~200 ms ahead). */
@@ -256,7 +264,7 @@ class Player {
       ) {
         const p = this.audioPackets[this.audioNext];
         if (p === undefined) break;
-        if (this.audioNext === 0) this.audioBase = p.time;
+        if (this.audioNext === this.audioFrom) this.audioBase = p.time;
         this.audioNext++;
         const pcm = vorbisToStereo(
           this.vorbis.decode(p.data),
@@ -288,7 +296,8 @@ class Player {
   /** While the sound plays, its clock is the video's: the origin follows what's been heard. */
   private followSound(): void {
     const s = this.sound;
-    if (s === null || this.audioNext === 0 || s.buffered <= 0) return;
+    if (s === null || this.audioNext === this.audioFrom || s.buffered <= 0)
+      return;
     this.origin = timeNow() - (this.audioBase + s.position) * 1000;
   }
 
@@ -339,7 +348,8 @@ class Player {
       decoded++;
       let img: VpxImage | null;
       try {
-        img = this.dec.decode(p.data);
+        // (The decoder keeps its place in what it's given, so a packet that's decoded again needs a new view.)
+        img = this.dec.decode(p.data.subarray());
       } catch (e) {
         return this.fail(
           `frame ${this.next - 1}: ${e instanceof Error ? e.message : String(e)}`,
@@ -416,6 +426,42 @@ class Player {
     this.onStatus();
   }
 
+  /** To media time `to`, as far as it's loaded, and on from there: decoded from the keyframe before it, without showing what comes between. */
+  seek(to: number): void {
+    if (this.phase === "error" || this.packets.length === 0) return;
+    const last = this.packets[this.packets.length - 1].time;
+    const time = Math.max(this.packets[0].time, Math.min(to, last));
+    let from = 0;
+    this.packets.forEach((p, i) => {
+      if (p.keyframe && p.time <= time) from = i;
+    });
+    clearTimeout(this.timer);
+    this.dec = new Vp8Decoder();
+    this.next = from;
+    this.time = time;
+    this.shown = 0;
+    this.since = timeNow();
+    this.origin = timeNow() - time * 1000;
+    this.phase = "playing";
+    this.startSound(time);
+    if (this.sound !== null) void this.pump();
+    this.tick();
+    this.onStatus();
+  }
+
+  /** Ends it, as if all of it had been seen. */
+  stop(): void {
+    if (this.phase === "error" || this.packets.length === 0) return;
+    clearTimeout(this.timer);
+    this.generation++;
+    this.sound?.close();
+    this.sound = null;
+    this.phase = "ended";
+    this.time = 0;
+    this.fps = 0;
+    this.onStatus();
+  }
+
   close(): void {
     this.closed = true;
     clearTimeout(this.timer);
@@ -427,30 +473,37 @@ class Player {
 const clock = (s: number) =>
   `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
+/** What there is to say of one that's just been opened. */
+const NOTHING: Status = {
+  phase: "connecting",
+  error: "",
+  time: 0,
+  fps: 0,
+  dropped: 0,
+  loaded: 0,
+};
+
 export function VideoPlayer({ id, arg, width, height }: AppProps) {
   const C = useColors();
   const wm = useWM();
   const audio = useAudioSession();
-  const [status, setStatus] = useState<Status>({
-    phase: "connecting",
-    error: "",
-    time: 0,
-    fps: 0,
-    dropped: 0,
-    loaded: 0,
-  });
+  const [status, setStatus] = useState<Status>(NOTHING);
   const [, setTracks] = useState(0);
   const [opening, setOpening] = useState(false);
+  const seven = useSeven();
+  // (In the aero look another file is shown in the same window, and the buttons are over the picture.)
+  const [source, setSource] = useState(arg);
+  const barH = seven ? 0 : BAR_H;
   const viewW = Math.max(1, width);
-  const viewH = Math.max(1, height - BAR_H);
+  const viewH = Math.max(1, height - barH);
 
   /** Has the last picture drawn (SwapChain's). */
   const present = useRef<(() => void) | null>(null);
   const [drawing, setDrawing] = useState<AdapterDesc | null>(null);
   const player = useMemo(() => {
-    if (arg === undefined) return null;
+    if (source === undefined) return null;
     const p: Player = new Player(
-      arg,
+      source,
       () =>
         setStatus({
           phase: p.phase,
@@ -465,7 +518,7 @@ export function VideoPlayer({ id, arg, width, height }: AppProps) {
       audio,
     );
     return p;
-  }, [arg]);
+  }, [source]);
   const v = player?.track?.video;
   // The picture's size: the video's (its display size) fitted to the view.
   const k =
@@ -477,7 +530,7 @@ export function VideoPlayer({ id, arg, width, height }: AppProps) {
     if (player === null) return;
     wm.setTitle(
       id,
-      `${arg?.startsWith("/") ? basename(arg) : arg} - Video Player`,
+      `${source?.startsWith("/") ? basename(source) : source} - Video Player`,
     );
     void player.load();
     return () => player.close();
@@ -489,14 +542,49 @@ export function VideoPlayer({ id, arg, width, height }: AppProps) {
     const k = Math.min(
       1,
       (area.w - 60) / v.displayWidth,
-      (area.h - 80 - BAR_H) / v.displayHeight,
+      (area.h - 80 - barH) / v.displayHeight,
     );
     wm.fit(
       id,
       Math.max(320, Math.round(v.displayWidth * k)),
-      Math.max(120, Math.round(v.displayHeight * k)) + BAR_H,
+      Math.max(seven ? 240 : 120, Math.round(v.displayHeight * k)) + barH,
     );
   }, [v]);
+
+  const picture =
+    v === undefined || player === null ? null : (
+      <SwapChain
+        width={Math.max(1, Math.round(v.displayWidth * k))}
+        height={Math.max(1, Math.round(v.displayHeight * k))}
+        present={present}
+        onRender={(context) => {
+          const t = player.texture;
+          if (t !== null)
+            context.StretchRect(t, 0, 0, context.Width, context.Height);
+        }}
+        onDevice={setDrawing}
+      />
+    );
+  if (seven)
+    return (
+      <NowPlaying
+        id={id}
+        width={width}
+        height={height}
+        source={source}
+        open={(path) => {
+          setStatus(NOTHING);
+          setSource(path);
+        }}
+        samples={SAMPLES.map((f) => ({ name: f, source: MEDIA + f }))}
+        player={player}
+        phase={status.phase}
+        error={status.error}
+        loaded={status.loaded}
+        session={audio}
+        picture={picture}
+      />
+    );
 
   if (player === null)
     return (
@@ -576,19 +664,7 @@ export function VideoPlayer({ id, arg, width, height }: AppProps) {
         }}
         onClick={() => player.toggle()}
       >
-        {v === undefined ? null : (
-          <SwapChain
-            width={Math.max(1, Math.round(v.displayWidth * k))}
-            height={Math.max(1, Math.round(v.displayHeight * k))}
-            present={present}
-            onRender={(context) => {
-              const t = player.texture;
-              if (t !== null)
-                context.StretchRect(t, 0, 0, context.Width, context.Height);
-            }}
-            onDevice={setDrawing}
-          />
-        )}
+        {picture}
       </View>
       <View
         style={{

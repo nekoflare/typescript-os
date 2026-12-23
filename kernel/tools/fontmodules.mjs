@@ -12,9 +12,9 @@ export function fontFiles() {
   return [...h.matchAll(/X\(\w+, "([^"]+)"\)/g)].map((m) => `fonts/${m[1]}`);
 }
 
-/** src/font's modules: fonts.ts, and segment.ts's firstStrongRtl, sfnt.ts's Face and Outline, raster.ts's rasterize. */
-export async function loadFontModules() {
-  const files = fontFiles();
+/** src/font's modules: fonts.ts, and segment.ts's firstStrongRtl, sfnt.ts's Face and Outline, raster.ts's rasterize. `without`: files as if they weren't there. */
+export async function loadFontModules(without = /^$/) {
+  const files = fontFiles().map((f) => (without.test(f) ? "none" : f));
   const intrinsics = `
     import fs from "fs";
     const files = ${JSON.stringify(files.map((f) => path.resolve(f)))};

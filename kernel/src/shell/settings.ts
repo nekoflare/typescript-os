@@ -12,8 +12,15 @@ import { decodeBmp, encodeBmp } from "@/bmp";
 import { FsError, join } from "@/fs/client";
 import type { Files } from "@/fs/client";
 import { chooseKeyboards, loadLayouts } from "./layouts";
-import { DEFAULT_THEME, themeFor } from "./theme";
-import type { Look, Theme } from "./theme";
+import { log } from "./log";
+import {
+  DEFAULT_THEME,
+  LOOK_NAMES,
+  isLook,
+  themeFor,
+  wallpapersFor,
+} from "./theme";
+import type { ArtName, Look, Theme, Wallpaper } from "./theme";
 
 const FOLDER = ".config/tsos";
 const FILE_MAX = 1 << 16;
@@ -21,16 +28,23 @@ const PICTURE_MAX = 64 << 20;
 /** How long after a change it's written (ms). */
 const DELAY = 800;
 
-type Saved = {
-  look: Look;
+type SavedLook = {
   accent: number;
+  intensity?: number;
+  opaque?: boolean;
   wallpaper: {
     name: string;
     colors: [number, number];
     picture?: string;
     tile?: boolean;
     pattern?: { name: string; bits: number[] };
+    art?: ArtName;
   };
+};
+type Saved = SavedLook & {
+  look: Look;
+  /** What the other looks had when they were last on. */
+  looks?: Partial<Record<Look, SavedLook>>;
   clock24: boolean;
   saver: SaverKind;
   saverMinutes: number;
@@ -40,9 +54,7 @@ type Saved = {
 /** The look the system was told to start in, if it was. */
 function lookAsked(): Look | null {
   const asked = bootOption("look");
-  return asked === "classic" || asked === "original" || asked === "modern"
-    ? asked
-    : null;
+  return isLook(asked) ? asked : null;
 }
 const startTheme = (): Theme => {
   const asked = lookAsked();
@@ -52,6 +64,11 @@ const startTheme = (): Theme => {
 /** The theme of the session that begins, or of the last one: the logon screen has it too. */
 let theme: Theme = startTheme();
 export const sessionTheme = (): Theme => theme;
+/** The themes the looks had when they were last on, in this session or one before. */
+const had = new Map<Look, Theme>();
+/** A look as it was when it was last on: its accent and its wallpaper (its own first ones, if it never was). */
+export const themeIn = (look: Look): Theme =>
+  look === theme.look ? theme : (had.get(look) ?? themeFor(look));
 
 // ------------------------------------------------------------ by name
 
@@ -122,6 +139,7 @@ const isColor = (v: unknown): v is number =>
 async function read(files: Files, home: string): Promise<void> {
   const system = useSystem.getState();
   theme = startTheme();
+  had.clear();
   system.setClock24(true);
   system.setSaver("pipes", 2);
   await loadLayouts(files, home);
@@ -139,44 +157,14 @@ async function read(files: Files, home: string): Promise<void> {
   if (typeof s !== "object" || s === null) return;
   if (typeof s.keyboard === "object" && s.keyboard !== null)
     chooseKeyboards(s.keyboard.layouts, s.keyboard.current);
-  const look = lookAsked() ?? s.look;
-  if (look === "classic" || look === "original" || look === "modern")
-    theme = themeFor(look);
-  // (Another look's colors aren't this one's.)
-  if (look === s.look) {
-    if (isColor(s.accent)) theme = { ...theme, accent: s.accent };
-    const w = s.wallpaper;
-    if (
-      w !== undefined &&
-      w !== null &&
-      typeof w.name === "string" &&
-      Array.isArray(w.colors) &&
-      isColor(w.colors[0]) &&
-      isColor(w.colors[1])
-    ) {
-      const { pattern } = w;
-      const bits =
-        pattern !== undefined &&
-        Array.isArray(pattern.bits) &&
-        pattern.bits.length === 8 &&
-        pattern.bits.every(isNumber)
-          ? { name: String(pattern.name), bits: pattern.bits }
-          : undefined;
-      const image =
-        typeof w.picture === "string"
-          ? await picture(files, home, w.picture)
-          : null;
-      theme = {
-        ...theme,
-        wallpaper: {
-          name: w.name,
-          colors: [w.colors[0], w.colors[1]],
-          ...(image === null ? {} : { image, tile: w.tile === true }),
-          ...(bits === undefined ? {} : { pattern: bits }),
-        },
-      };
-    }
+  const was = isLook(s.look) ? s.look : null;
+  for (const look of LOOK_NAMES) {
+    const l = look === was ? s : s.looks?.[look];
+    if (typeof l === "object" && l !== null)
+      had.set(look, await lookFrom(files, home, look, l));
   }
+  const look = lookAsked() ?? was;
+  if (look !== null) theme = had.get(look) ?? themeFor(look);
   if (typeof s.clock24 === "boolean") system.setClock24(s.clock24);
   if (
     (s.saver === "none" ||
@@ -188,6 +176,58 @@ async function read(files: Files, home: string): Promise<void> {
   )
     system.setSaver(s.saver, s.saverMinutes);
 }
+/** What's kept of a look, as far as it's what it should be. */
+async function lookFrom(
+  files: Files,
+  home: string,
+  look: Look,
+  s: Partial<SavedLook>,
+): Promise<Theme> {
+  const t = themeFor(look);
+  const accent = isColor(s.accent) ? s.accent : t.accent;
+  const glass = {
+    ...(isNumber(s.intensity) && s.intensity >= 0 && s.intensity <= 255
+      ? { intensity: s.intensity }
+      : {}),
+    ...(s.opaque === true ? { opaque: true } : {}),
+  };
+  const w = s.wallpaper;
+  if (
+    typeof w !== "object" ||
+    w === null ||
+    typeof w.name !== "string" ||
+    !Array.isArray(w.colors) ||
+    !isColor(w.colors[0]) ||
+    !isColor(w.colors[1])
+  )
+    return { ...t, accent, ...glass };
+  const { pattern } = w;
+  const bits =
+    typeof pattern === "object" &&
+    pattern !== null &&
+    Array.isArray(pattern.bits) &&
+    pattern.bits.length === 8 &&
+    pattern.bits.every(isNumber)
+      ? { name: String(pattern.name), bits: pattern.bits }
+      : undefined;
+  const image =
+    typeof w.picture === "string"
+      ? await picture(files, home, w.picture)
+      : null;
+  if (image !== null && w.picture === pictureFile(look)) kept.set(look, image);
+  const art = wallpapersFor(look).find((v) => v.art === w.art)?.art;
+  const wallpaper: Wallpaper = {
+    name: w.name,
+    colors: [w.colors[0], w.colors[1]],
+    ...(image === null ? {} : { image, tile: w.tile === true }),
+    ...(bits === undefined ? {} : { pattern: bits }),
+    ...(art === undefined ? {} : { art }),
+  };
+  return { look, accent, wallpaper, ...glass };
+}
+/** The file a look's own picture is kept in. */
+const pictureFile = (look: Look): string =>
+  look === "classic" ? "wallpaper.bmp" : `wallpaper-${look}.bmp`;
 /** A wallpaper: one of the system's, or a picture of somebody's own. */
 async function picture(
   files: Files,
@@ -197,7 +237,13 @@ async function picture(
   if ((IMAGE_FILES as readonly string[]).includes(name)) return loadImage(name);
   try {
     return decodeBmp(
-      await files.readFile(join(home, `${FOLDER}/wallpaper.bmp`), PICTURE_MAX),
+      await files.readFile(
+        join(
+          home,
+          `${FOLDER}/${/^wallpaper-[a-z]+\.bmp$/.test(name) ? name : "wallpaper.bmp"}`,
+        ),
+        PICTURE_MAX,
+      ),
     );
   } catch (e) {
     print(`settings: ${e instanceof Error ? e.message : String(e)}`);
@@ -208,8 +254,38 @@ async function picture(
 // ------------------------------------------------------------ writing
 
 let timer: number | undefined;
-/** The wallpaper that's in the file. */
-let kept: unknown = null;
+/** The wallpapers that are in the looks' files. */
+const kept = new Map<Look, unknown>();
+
+/** A picture that isn't the system's, which has to be kept with the settings. */
+const isOwn = ({ name, image }: Wallpaper): boolean =>
+  image !== undefined && !(IMAGE_FILES as readonly string[]).includes(name);
+function saved({
+  look,
+  accent,
+  wallpaper,
+  intensity,
+  opaque,
+}: Theme): SavedLook {
+  const { name, colors, image, tile, pattern, art } = wallpaper;
+  return {
+    accent,
+    ...(intensity === undefined ? {} : { intensity }),
+    ...(opaque === true ? { opaque } : {}),
+    wallpaper: {
+      name,
+      colors,
+      ...(image === undefined
+        ? {}
+        : {
+            picture: isOwn(wallpaper) ? pictureFile(look) : name,
+            tile: tile === true,
+          }),
+      ...(pattern === undefined ? {} : { pattern }),
+      ...(art === undefined ? {} : { art }),
+    },
+  };
+}
 
 async function write(): Promise<void> {
   const user = currentUser();
@@ -217,30 +293,26 @@ async function write(): Promise<void> {
   const files = sessionFiles();
   const { clock24, saver, saverMinutes, keyboards, keyboard } =
     useSystem.getState();
-  const { name, colors, image, tile, pattern } = theme.wallpaper;
-  const own =
-    image !== undefined && !(IMAGE_FILES as readonly string[]).includes(name);
+  const others = [...had.values()].filter((t) => t.look !== theme.look);
   const s: Saved = {
     look: theme.look,
-    accent: theme.accent,
+    ...saved(theme),
     clock24,
     saver,
     saverMinutes,
     keyboard: { layouts: keyboards, current: keyboard },
-    wallpaper: {
-      name,
-      colors,
-      ...(image === undefined
-        ? {}
-        : { picture: own ? "wallpaper.bmp" : name, tile: tile === true }),
-      ...(pattern === undefined ? {} : { pattern }),
-    },
+    ...(others.length === 0
+      ? {}
+      : { looks: Object.fromEntries(others.map((t) => [t.look, saved(t)])) }),
   };
   try {
     const dir = await folder(files, user.home);
-    if (own && kept !== image) {
-      await files.writeFile(join(dir, "wallpaper.bmp"), encodeBmp(image));
-      kept = image;
+    for (const { look, wallpaper } of [theme, ...others]) {
+      const { image } = wallpaper;
+      if (image === undefined || !isOwn(wallpaper) || kept.get(look) === image)
+        continue;
+      await files.writeFile(join(dir, pictureFile(look)), encodeBmp(image));
+      kept.set(look, image);
     }
     await put(files, dir, "settings.json", `${JSON.stringify(s, null, 2)}\n`);
   } catch (e) {
@@ -257,9 +329,30 @@ function changed(): void {
   }, DELAY);
 }
 
+/** Who shows the theme, and changes it when it's asked to: the desktop, while it's there. */
+let show: ((t: Theme) => void) | null = null;
+export function themeShown(by: (t: Theme) => void): () => void {
+  show = by;
+  return () => {
+    if (show === by) show = null;
+  };
+}
+/** Switch to W7 and Switch to W95: where that goes from the look that's on. */
+export const otherLook = (look: Look): Look =>
+  look === "aero" ? "classic" : "aero";
+/** Goes there, as that look was when it was last on: the whole desktop at once. */
+export function switchLook(): void {
+  const look = otherLook(theme.look);
+  log("shell", `look ${look}`);
+  show?.(themeIn(look));
+}
+
 /** The desktop has that theme now. */
 export function keepTheme(t: Theme): void {
   if (t === theme) return;
+  // (The look that goes keeps what it had.)
+  had.set(theme.look, theme);
+  had.set(t.look, t);
   theme = t;
   changed();
 }
@@ -276,9 +369,8 @@ useSystem.subscribe((s, was) => {
 
 onSession({
   begin: async (user) => {
-    kept = null;
+    kept.clear();
     await read(sessionFiles(), user.home);
-    kept = theme.wallpaper.image ?? null;
   },
   end: async () => {
     if (timer === undefined) return;

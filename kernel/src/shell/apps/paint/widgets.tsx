@@ -1,10 +1,12 @@
 // Windows 95's controls, as Paint needs them, in Windows 95's colors
 // whatever the desktop's look: menus (with shortcuts, check marks and
 // submenus), scroll bars either way, dialogs, push buttons, text fields,
-// radio buttons and check boxes.
+// radio buttons and check boxes. In the aero look they're Windows 7's
+// (../../aero/controls.tsx has how those are drawn), but in apps that
+// imitate a program of Windows 95's.
 import { OwnedWindow } from "@/shell/owned-window";
 import { systemSound } from "@/aud/sounds";
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { bitmap, font, textWidth } from "@/fb";
 import type { Surface } from "@/fb";
@@ -16,6 +18,31 @@ import {
   setInterval,
   setTimeout,
 } from "@/globals";
+
+import {
+  BUTTON,
+  CHANNEL,
+  Ground,
+  Imitation,
+  MENU_BAR,
+  SEGOE,
+  SEVEN,
+  SEVEN_FONT,
+  SEVEN_TEXT,
+  ScrollArrow,
+  ScrollThumb,
+  SevenMark,
+  SevenTab,
+  trackImage,
+  Triangle,
+  fieldStyle,
+  pressOf,
+  rowStyle,
+  useControlColors,
+  useSeven,
+} from "../../aero/controls";
+import { HOT, SELECTED } from "../../aero/glass";
+import { aeroIcon } from "../../aero/icons";
 
 export const FACE = 0xc0c0c0;
 export const WHITE = 0xffffff;
@@ -64,8 +91,22 @@ export function Mnemonic({
   color?: number;
   embossed?: boolean;
 }) {
+  const seven = useSeven();
   const at = label.indexOf("&");
   const text = at < 0 ? label : label.slice(0, at) + label.slice(at + 1);
+  // (Windows 7 doesn't underline access keys until Alt is pressed.)
+  if (seven)
+    return (
+      <Text
+        numberOfLines={1}
+        style={{
+          ...SEVEN_TEXT,
+          color: embossed ? SEVEN.gray : (color ?? BLACK),
+        }}
+      >
+        {text}
+      </Text>
+    );
   const draw = (c: number, dx: number) => (
     <View
       style={{
@@ -155,6 +196,10 @@ const CHECK_W = glyph(
   ["......k", ".....kk", "k...kkk", "kk.kkk.", "kkkkk..", ".kkk...", "..k...."],
   WHITE,
 );
+const CHECK_7 = glyph(
+  ["......k", ".....kk", "k...kkk", "kk.kkk.", "kkkkk..", ".kkk...", "..k...."],
+  0x0c12a1,
+);
 const SUB = glyph(["k...", "kk..", "kkk.", "kkkk", "kkk.", "kk..", "k..."]);
 const SUB_W = glyph(
   ["k...", "kk..", "kkk.", "kkkk", "kkk.", "kk..", "k..."],
@@ -173,6 +218,8 @@ export function MenuBar({
   setOpen: (m: string | null) => void;
   onPlace: (name: string, x: number) => void;
 }) {
+  const seven = useSeven();
+  const [hover, setHover] = useState<string | null>(null);
   return (
     <View
       style={{
@@ -181,6 +228,7 @@ export function MenuBar({
         alignItems: "center",
         paddingLeft: 1,
         flexShrink: 0,
+        ...(seven ? { ...MENU_BAR, paddingLeft: 0 } : {}),
       }}
     >
       {menus.map((m) => (
@@ -192,28 +240,75 @@ export function MenuBar({
             paddingX: 6,
             height: 18,
             justifyContent: "center",
-            ...(open === m.name
-              ? { bevel: "status" as const, paddingX: 5 }
-              : {}),
+            ...(seven
+              ? // (Windows 7 has the names a pixel higher, and further apart.)
+                { paddingX: 7, paddingBottom: 2 }
+              : open === m.name
+                ? { bevel: "status" as const, paddingX: 5 }
+                : {}),
           }}
           onMouseDown={(e) => {
             e.stopPropagation();
             setOpen(open === m.name || justDismissed(m.name) ? null : m.name);
           }}
-          onMouseEnter={() =>
-            open !== null && open !== m.name && setOpen(m.name)
-          }
+          onMouseEnter={() => {
+            if (open !== null && open !== m.name) setOpen(m.name);
+            if (seven) setHover(m.name);
+          }}
+          onMouseLeave={() => {
+            if (seven) setHover(null);
+          }}
           onLayout={(r) => onPlace(m.name, r.x)}
         >
           <Mnemonic label={m.name} />
+          {/* Lit up over that, with the name again where it was: a border around it would move it. */}
+          {seven && (open === m.name || hover === m.name) ? (
+            <>
+              <View
+                style={{
+                  position: "absolute",
+                  left: 0,
+                  top: 0,
+                  right: 0,
+                  bottom: 0,
+                  borderWidth: 1,
+                  borderRadius: 2,
+                  borderColor: open === m.name ? SELECTED.edge : HOT.edge,
+                  gradient: open === m.name ? SELECTED.gradient : HOT.gradient,
+                }}
+              />
+              <View
+                style={{
+                  position: "absolute",
+                  left: 7,
+                  top: 0,
+                  bottom: 2,
+                  justifyContent: "center",
+                }}
+              >
+                <Mnemonic label={m.name} />
+              </View>
+            </>
+          ) : null}
         </View>
       ))}
     </View>
   );
 }
 
-export const itemTop = (items: MenuItem[], i: number) =>
-  items.slice(0, i).reduce((y, it) => y + (it.separator ? SEP_H : ITEM_H), 3);
+export const itemTop = (items: MenuItem[], i: number, seven = false) =>
+  items
+    .slice(0, i)
+    .reduce(
+      (y, it) =>
+        y +
+        (it.separator ? (seven ? SEP_H_7 : SEP_H) : seven ? ITEM_H_7 : ITEM_H),
+      3,
+    );
+/** Windows 7's: higher items, a gutter for check marks with a line along it. */
+const ITEM_H_7 = 22;
+const SEP_H_7 = 7;
+const GUTTER = 28;
 
 export function Dropdown({
   items,
@@ -235,8 +330,129 @@ export function Dropdown({
   setSub?: (i: number) => void;
   onWidth?: (w: number) => void;
 }) {
+  const seven = useSeven();
   const [hover, setHover] = useState(-1);
   const hasKeys = items.some((it) => it.shortcut);
+  if (seven)
+    return (
+      <View
+        style={{
+          ...(left === undefined
+            ? {}
+            : { position: "absolute" as const, left, top }),
+          backgroundColor: SEVEN.face,
+          borderWidth: 1,
+          borderColor: 0x979797,
+          padding: 2,
+          minWidth: 120,
+        }}
+        onLayout={(r) => onWidth && onWidth(r.w)}
+        onMouseDown={(e) => e.stopPropagation()}
+      >
+        <View
+          style={{
+            position: "absolute",
+            left: 2 + GUTTER,
+            top: 1,
+            bottom: 1,
+            width: 1,
+            backgroundColor: 0xe2e3e3,
+          }}
+        />
+        <View
+          style={{
+            position: "absolute",
+            left: 3 + GUTTER,
+            top: 1,
+            bottom: 1,
+            width: 1,
+            backgroundColor: 0xffffff,
+          }}
+        />
+        {items.map((it, i) => {
+          if (it.separator)
+            return (
+              <View
+                key={i}
+                style={{ height: SEP_H_7, paddingTop: 3, paddingLeft: GUTTER }}
+              >
+                <View style={{ height: 1, backgroundColor: 0xe0e0e0 }} />
+                <View style={{ height: 1, backgroundColor: 0xffffff }} />
+              </View>
+            );
+          const lit = hover === i || sub === i;
+          const color = it.disabled ? 0x9a9a9a : BLACK;
+          return (
+            <View
+              key={i}
+              testID={it.testID}
+              style={{
+                height: ITEM_H_7,
+                flexDirection: "row",
+                alignItems: "center",
+                ...rowStyle({ hover: lit && !it.disabled }),
+                ...(lit && it.disabled
+                  ? {
+                      borderAlpha: 255,
+                      borderColor: 0xd8d8d8,
+                      borderRadius: 3,
+                      backgroundColor: 0xe9e9e9,
+                    }
+                  : {}),
+              }}
+              onMouseEnter={() => {
+                setHover(i);
+                onHelp(it.help ?? null);
+                if (setSub) setSub(it.submenu ? i : -1);
+              }}
+              onMouseLeave={() => setHover(-1)}
+              onMouseUp={() => {
+                if (!it.disabled && !it.submenu) onPick(it);
+              }}
+            >
+              <View
+                style={{
+                  width: GUTTER,
+                  height: ITEM_H_7,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                {it.checked ? (
+                  <View
+                    style={{
+                      width: 20,
+                      height: 20,
+                      borderWidth: 1,
+                      borderRadius: 3,
+                      borderColor: HOT.edge,
+                      gradient: SELECTED.gradient,
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
+                    <Pixels img={CHECK_7} />
+                  </View>
+                ) : null}
+              </View>
+              <View style={{ flexGrow: 1, paddingLeft: 5 }}>
+                <Mnemonic label={it.label} color={color} />
+              </View>
+              {hasKeys ? (
+                <View style={{ paddingLeft: 24, minWidth: 74 }}>
+                  <Text numberOfLines={1} style={{ ...SEVEN_TEXT, color }}>
+                    {it.shortcut ?? ""}
+                  </Text>
+                </View>
+              ) : null}
+              <View style={{ width: 20, alignItems: "center" }}>
+                {it.submenu ? <Triangle way="right" color={color} /> : null}
+              </View>
+            </View>
+          );
+        })}
+      </View>
+    );
   return (
     <View
       style={{
@@ -330,6 +546,8 @@ export const MENU_TEXT: Style = {
   fontSize: FONT,
   color: BLACK,
 };
+/** The same in the look that's on. */
+export const useMenuText = (): Style => (useSeven() ? SEVEN_TEXT : MENU_TEXT);
 
 /**
  * The open menu's drop-down (and submenu), at (x, y) in the app's window:
@@ -362,6 +580,8 @@ function MenuWindows({
   onClose: () => void;
   onHelp: (h: string | null) => void;
 }) {
+  const seven = useSeven();
+  const text = useMenuText();
   const top = y ?? 19;
   const [sub, setSub] = useState(-1);
   const [w, setW] = useState(0);
@@ -385,7 +605,7 @@ function MenuWindows({
         onDismiss={dismiss}
         testID={menu.testID === undefined ? undefined : `${menu.testID}-popup`}
       >
-        <View style={MENU_TEXT}>
+        <View style={text}>
           <Dropdown
             items={menu.items}
             onPick={pick}
@@ -401,10 +621,10 @@ function MenuWindows({
           key={sub}
           kind="popup"
           x={x + w - 3}
-          y={top + itemTop(menu.items, sub) - 3}
+          y={top + itemTop(menu.items, sub, seven) - 3}
           onDismiss={dismiss}
         >
-          <View style={MENU_TEXT}>
+          <View style={text}>
             <Dropdown items={s.submenu} onPick={pick} onHelp={onHelp} />
           </View>
         </OwnedWindow>
@@ -475,6 +695,7 @@ export function ScrollBar({
   line: number;
   testID?: string;
 }) {
+  const seven = useSeven();
   const [hold, setHold] = useState<Hold | null>(null);
   const timer = useRef<number | undefined>(undefined);
   const max = Math.max(0, content - view);
@@ -569,6 +790,28 @@ export function ScrollBar({
           ? "left"
           : "right"
     ];
+    if (seven)
+      return (
+        <ScrollArrow
+          testID={testID && `${testID}-${kind}`}
+          way={
+            vertical
+              ? kind === "back"
+                ? "up"
+                : "down"
+              : kind === "back"
+                ? "left"
+                : "right"
+          }
+          pressed={pressed}
+          disabled={disabled}
+          style={{
+            width: vertical ? 16 : arrowLen,
+            height: vertical ? arrowLen : 16,
+          }}
+          {...handlers(() => ({ kind, inside: true, target: 0 }))}
+        />
+      );
     return (
       <View
         testID={testID && `${testID}-${kind}`}
@@ -612,7 +855,7 @@ export function ScrollBar({
         style={{
           width: vertical ? 16 : Math.max(0, length),
           height: vertical ? Math.max(0, length) : 16,
-          backgroundColor: FACE,
+          backgroundColor: seven ? SEVEN.face : FACE,
         }}
       />
     );
@@ -627,7 +870,8 @@ export function ScrollBar({
     >
       {arrow("back")}
       <View
-        style={{ flexGrow: 1, dither: [WHITE, FACE] }}
+        style={{ flexGrow: 1, ...(seven ? {} : { dither: [WHITE, FACE] }) }}
+        {...(seven ? trackImage(vertical) : {})}
         {...handlers((e) => {
           const p = along(e);
           if (thumb && p >= thumbAt && p < thumbAt + thumb)
@@ -639,7 +883,16 @@ export function ScrollBar({
           };
         })}
       >
-        {held && hold !== null ? (
+        {seven && thumb && !disabled ? (
+          <ScrollThumb
+            testID={testID && `${testID}-thumb`}
+            vertical={vertical}
+            length={thumb}
+            held={hold?.kind === "thumb"}
+            style={span(thumbAt, thumb)}
+          />
+        ) : null}
+        {!seven && held && hold !== null ? (
           <View
             style={{
               position: "absolute",
@@ -650,7 +903,7 @@ export function ScrollBar({
             }}
           />
         ) : null}
-        {thumb && !disabled ? (
+        {!seven && thumb && !disabled ? (
           <View
             testID={testID && `${testID}-thumb`}
             style={{
@@ -692,7 +945,31 @@ export function PushButton({
   const [hover, setHover] = useState(false);
   const [down, setDown] = useState(false);
   const pressed = (down && hover) || toggled;
-  const inner = (
+  const seven = useSeven();
+  const inner = seven ? (
+    <View
+      style={{
+        flexGrow: 1,
+        alignItems: "center",
+        justifyContent: "center",
+        ...BUTTON[
+          pressOf({
+            hover,
+            down,
+            disabled,
+            isDefault,
+            toggled,
+          })
+        ],
+      }}
+    >
+      {typeof label === "string" ? (
+        <Mnemonic label={label} embossed={disabled} />
+      ) : (
+        label
+      )}
+    </View>
+  ) : (
     <View
       style={{
         flexGrow: 1,
@@ -720,7 +997,7 @@ export function PushButton({
         width: width ?? 75,
         height: height ?? 23,
         flexShrink: 0,
-        ...(isDefault ? { borderWidth: 1, borderColor: BLACK } : {}),
+        ...(isDefault && !seven ? { borderWidth: 1, borderColor: BLACK } : {}),
       }}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
@@ -767,13 +1044,21 @@ export function Radio({
   onPick: () => void;
   testID?: string;
 }) {
+  const seven = useSeven();
+  const [hover, setHover] = useState(false);
   return (
     <View
       testID={testID}
       style={{ flexDirection: "row", alignItems: "center", gap: 5, height: 18 }}
       onMouseDown={(e) => (e.stopPropagation(), onPick())}
+      onMouseEnter={() => seven && setHover(true)}
+      onMouseLeave={() => seven && setHover(false)}
     >
-      <Pixels img={RADIO[on ? 1 : 0]} />
+      {seven ? (
+        <SevenMark round on={on} hover={hover} />
+      ) : (
+        <Pixels img={RADIO[on ? 1 : 0]} />
+      )}
       <Mnemonic label={label} />
     </View>
   );
@@ -790,24 +1075,32 @@ export function CheckBox({
   onToggle: () => void;
   testID?: string;
 }) {
+  const seven = useSeven();
+  const [hover, setHover] = useState(false);
   return (
     <View
       testID={testID}
       style={{ flexDirection: "row", alignItems: "center", gap: 5, height: 18 }}
       onMouseDown={(e) => (e.stopPropagation(), onToggle())}
+      onMouseEnter={() => seven && setHover(true)}
+      onMouseLeave={() => seven && setHover(false)}
     >
-      <View
-        style={{
-          width: 13,
-          height: 13,
-          backgroundColor: WHITE,
-          bevel: "sunken",
-          alignItems: "center",
-          justifyContent: "center",
-        }}
-      >
-        {on ? <Pixels img={CHECK} /> : null}
-      </View>
+      {seven ? (
+        <SevenMark on={on} hover={hover} />
+      ) : (
+        <View
+          style={{
+            width: 13,
+            height: 13,
+            backgroundColor: WHITE,
+            bevel: "sunken",
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          {on ? <Pixels img={CHECK} /> : null}
+        </View>
+      )}
       <Mnemonic label={label} />
     </View>
   );
@@ -834,6 +1127,9 @@ export function Trackbar({
   length?: number;
   testID?: string;
 }) {
+  const seven = useSeven();
+  const [hover, setHover] = useState(false);
+  const [held, setHeld] = useState(false);
   const THUMB = 11;
   const travel = length - THUMB;
   const clamp = (v: number) => Math.max(0, Math.min(1, v));
@@ -849,12 +1145,18 @@ export function Trackbar({
       style={{ width: 30, height: length }}
       onMouseDown={(e) => {
         e.stopPropagation();
+        if (seven) setHeld(true);
         at(e);
       }}
       onMouseMove={(e) => {
         if (e.buttons & 1) at(e);
       }}
-      onMouseUp={() => onDone?.()}
+      onMouseUp={() => {
+        if (seven) setHeld(false);
+        onDone?.();
+      }}
+      onMouseEnter={() => seven && setHover(true)}
+      onMouseLeave={() => seven && setHover(false)}
       onKeyDown={(e) => {
         const step =
           e.key === "ArrowUp"
@@ -881,8 +1183,9 @@ export function Trackbar({
           top: THUMB / 2 - 2,
           width: 4,
           height: travel + 4,
-          bevel: "sunken",
-          backgroundColor: FACE,
+          ...(seven
+            ? CHANNEL
+            : { bevel: "sunken" as const, backgroundColor: FACE }),
         }}
       />
       {ticks.map((y) => (
@@ -894,7 +1197,7 @@ export function Trackbar({
             top: y,
             width: 4,
             height: 1,
-            backgroundColor: BLACK,
+            backgroundColor: seven ? 0xb6bdc4 : BLACK,
           }}
         />
       ))}
@@ -905,8 +1208,9 @@ export function Trackbar({
           top,
           width: 22,
           height: THUMB,
-          backgroundColor: FACE,
-          bevel: "raised",
+          ...(seven
+            ? BUTTON[held ? "pressed" : hover ? "hover" : "rest"]
+            : { backgroundColor: FACE, bevel: "raised" as const }),
         }}
       />
     </View>
@@ -922,6 +1226,39 @@ export function Group({
   children?: ReactNode;
   style?: Style;
 }) {
+  const seven = useSeven();
+  const ground = useContext(Ground);
+  if (seven)
+    return (
+      <View style={{ paddingTop: 7, ...style }}>
+        <View
+          style={{
+            flexGrow: 1,
+            // (The frame is this box's own: one over it would take what's in it its clicks.)
+            borderWidth: 1,
+            borderColor: 0xd5dfe5,
+            borderRadius: 3,
+            paddingX: 8,
+            paddingTop: 10,
+            paddingBottom: 6,
+            gap: 2,
+          }}
+        >
+          {children}
+        </View>
+        <View
+          style={{
+            position: "absolute",
+            left: 8,
+            top: -1,
+            paddingX: 3,
+            backgroundColor: ground,
+          }}
+        >
+          <Mnemonic label={label} />
+        </View>
+      </View>
+    );
   return (
     <View style={{ paddingTop: 7, ...style }}>
       <View
@@ -1034,6 +1371,12 @@ export function Group({
 
 /** An etched line across a dialog: shadow over white. */
 export function Etched({ style }: { style?: Style }) {
+  if (useSeven())
+    return (
+      <View style={{ height: 2, flexShrink: 0, ...style }}>
+        <View style={{ height: 1, backgroundColor: SEVEN.line }} />
+      </View>
+    );
   return (
     <View style={{ height: 2, flexShrink: 0, ...style }}>
       <View style={{ height: 1, backgroundColor: SHADOW }} />
@@ -1064,6 +1407,10 @@ export function TabFace({
   style: Style;
   color?: number;
 }) {
+  const seven = useSeven();
+  if (seven)
+    // (The one that's shown is the one that stands at the top.)
+    return <SevenTab label={label} on={style.top === 0} style={style} />;
   const line = (s: Style, c: number) => (
     <View style={{ position: "absolute", backgroundColor: c, ...s }} />
   );
@@ -1118,6 +1465,7 @@ export function TabControl({
 }) {
   const [at, setAt] = useState<Record<string, [number, number]>>({});
   const place = at[selected];
+  const seven = useSeven();
   return (
     <View testID={testID} style={{ flexGrow: 1, ...style }}>
       <View
@@ -1127,11 +1475,20 @@ export function TabControl({
           right: 0,
           top: TAB_H,
           bottom: 0,
-          backgroundColor: FACE,
-          bevel: "raised",
+          ...(seven
+            ? {
+                backgroundColor: WHITE,
+                borderWidth: 1,
+                borderColor: 0x898c95,
+                // (The other looks' edge is 2 pixels.)
+                padding: 1,
+              }
+            : { backgroundColor: FACE, bevel: "raised" as const }),
         }}
       >
-        {children}
+        <Ground.Provider value={seven ? WHITE : FACE}>
+          {children}
+        </Ground.Provider>
       </View>
       <View
         style={{
@@ -1182,7 +1539,7 @@ export function TabControl({
             left: place[0],
             top: 0,
             width: place[1] + 4,
-            height: TAB_H + 2,
+            height: TAB_H + (seven ? 1 : 2),
           }}
         />
       ) : null}
@@ -1212,6 +1569,8 @@ export function TextField({
   const [blink, setBlink] = useState(true);
   const [caret, setCaret] = useState(value.length);
   const [all, setAll] = useState(autoFocus === true);
+  const seven = useSeven();
+  const { FONT, NAVY } = useControlColors();
   useEffect(() => {
     if (!focus) return;
     const t = setInterval(() => setBlink((b) => !b), 530);
@@ -1257,9 +1616,13 @@ export function TextField({
       style={{
         width,
         height: 20,
-        backgroundColor: WHITE,
-        bevel: "sunken",
-        paddingX: 2,
+        ...(seven
+          ? { ...fieldStyle({ focus }), paddingX: 3 }
+          : {
+              backgroundColor: WHITE,
+              bevel: "sunken" as const,
+              paddingX: 2,
+            }),
         justifyContent: "center",
         flexShrink: 0,
       }}
@@ -1405,6 +1768,8 @@ export function Dialog({
   /** Over the body's style (padding 10): a property sheet's is narrower. */
   bodyStyle?: Style;
 }) {
+  const text = useMenuText();
+  const { FACE } = useControlColors();
   const keys = (e: KeyEvent) => {
     e.stopPropagation();
     if (e.key === "Escape") onClose();
@@ -1430,7 +1795,7 @@ export function Dialog({
           flexGrow: 1,
           padding: 10,
           backgroundColor: FACE,
-          ...MENU_TEXT,
+          ...text,
           ...bodyStyle,
         }}
         onKeyDown={keys}
@@ -1516,20 +1881,43 @@ export function messageIcon(
   return ICONS[k];
 }
 
+/** The aero look's: Windows 7's own icons for them. */
+export const sevenMessageIcon = (
+  k: "error" | "warning" | "question" | "info",
+): Surface | null =>
+  aeroIcon(
+    (
+      {
+        error: "aero_error",
+        warning: "aero_warning",
+        question: "aero_help",
+        info: "aero_info",
+      } as const
+    )[k],
+    32,
+  );
+
 /**
  * A message box's width for its text's lines: its frame (6), the body's
  * padding (2 x 10), the icon's indent (4), the icon (32) and the gap after it
  * (14), the longest line as it's drawn, and as much again as the indent on
  * the right.
  */
-export const messageWidth = (lines: string[]): number =>
+export const messageWidth = (lines: string[], seven = false): number =>
   6 +
   20 +
   4 +
   32 +
   14 +
-  Math.ceil(Math.max(0, ...lines.map((l) => textWidth(l, FONT, PIXEL)))) +
-  14;
+  Math.ceil(
+    Math.max(
+      0,
+      ...lines.map((l) =>
+        seven ? textWidth(l, SEVEN_FONT, SEGOE) : textWidth(l, FONT, PIXEL),
+      ),
+    ),
+  ) +
+  (seven ? 34 : 14);
 
 export type MessageSpec = {
   title: string;
@@ -1548,13 +1936,16 @@ export function MessageBox({
   area: { w: number; h: number };
   onClose: () => void;
 }) {
+  const seven = useSeven();
   const lines = spec.text.split("\n");
   const width = Math.max(
     240,
-    Math.min(area.w - 20, messageWidth(lines)),
+    Math.min(area.w - 20, messageWidth(lines, seven)),
     spec.buttons.length * 84 + 20,
   );
-  const height = 96 + lines.length * 13;
+  const height = seven
+    ? 24 + messageHeight(lines.length)
+    : 96 + lines.length * 13;
   const press = (b: { onClick: () => void }) => {
     onClose();
     b.onClick();
@@ -1573,30 +1964,135 @@ export function MessageBox({
       onClose={onClose}
       onEnter={() => press(spec.buttons[0])}
       testID="paint-message"
+      bodyStyle={seven ? { padding: 0 } : undefined}
     >
+      {seven ? (
+        <SevenMessage
+          lines={lines}
+          icon={spec.icon}
+          buttons={spec.buttons.map((b) => ({
+            label: b.label,
+            testID: `paint-msg-${b.label.replace("&", "")}`,
+            press: () => press(b),
+          }))}
+        />
+      ) : (
+        <>
+          <View
+            style={{
+              flexDirection: "row",
+              gap: 14,
+              flexGrow: 1,
+              paddingLeft: 4,
+            }}
+          >
+            <Pixels img={messageIcon(spec.icon)} />
+            <View
+              style={{ flexGrow: 1, flexShrink: 1, justifyContent: "center" }}
+            >
+              {lines.map((l, i) => (
+                <Text key={i} style={{ fontSize: FONT }}>
+                  {l || " "}
+                </Text>
+              ))}
+            </View>
+          </View>
+          <View
+            style={{ flexDirection: "row", justifyContent: "center", gap: 6 }}
+          >
+            {spec.buttons.map((b, i) => (
+              <PushButton
+                key={b.label}
+                label={b.label}
+                isDefault={i === 0}
+                onClick={() => press(b)}
+                testID={`paint-msg-${b.label.replace("&", "")}`}
+              />
+            ))}
+          </View>
+        </>
+      )}
+    </Dialog>
+  );
+}
+
+/** What's in a Windows 7 message box of so many lines: how high it is. */
+export const messageHeight = (lines: number): number =>
+  Math.max(32, lines * 16) + 2 * 22 + 41;
+/** Its content: the icon and the text on white, the buttons in a gray strip below, on the right. */
+export function SevenMessage({
+  lines,
+  icon,
+  buttons,
+}: {
+  lines: string[];
+  icon: MessageSpec["icon"];
+  buttons: { label: string; testID: string; press: () => void }[];
+}) {
+  const img = sevenMessageIcon(icon) ?? messageIcon(icon);
+  return (
+    <View style={{ flexGrow: 1, backgroundColor: WHITE }}>
       <View
-        style={{ flexDirection: "row", gap: 14, flexGrow: 1, paddingLeft: 4 }}
+        style={{
+          flexGrow: 1,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 10,
+          paddingX: 20,
+        }}
       >
-        <Pixels img={messageIcon(spec.icon)} />
-        <View style={{ flexGrow: 1, flexShrink: 1, justifyContent: "center" }}>
+        <Pixels img={img} />
+        <View style={{ flexGrow: 1, flexShrink: 1 }}>
           {lines.map((l, i) => (
-            <Text key={i} style={{ fontSize: FONT }}>
-              {l || " "}
-            </Text>
+            <View key={i} style={{ height: 16, justifyContent: "center" }}>
+              <Text style={SEVEN_TEXT}>{l || " "}</Text>
+            </View>
           ))}
         </View>
       </View>
-      <View style={{ flexDirection: "row", justifyContent: "center", gap: 6 }}>
-        {spec.buttons.map((b, i) => (
+      <View
+        style={{
+          height: 41,
+          flexShrink: 0,
+          flexDirection: "row",
+          justifyContent: "flex-end",
+          alignItems: "center",
+          gap: 8,
+          paddingRight: 10,
+          backgroundColor: SEVEN.face,
+        }}
+      >
+        <View
+          style={{
+            position: "absolute",
+            left: 0,
+            right: 0,
+            top: 0,
+            height: 1,
+            backgroundColor: SEVEN.line,
+          }}
+        />
+        {buttons.map((b, i) => (
           <PushButton
             key={b.label}
             label={b.label}
             isDefault={i === 0}
-            onClick={() => press(b)}
-            testID={`paint-msg-${b.label.replace("&", "")}`}
+            onClick={b.press}
+            testID={b.testID}
           />
         ))}
       </View>
-    </Dialog>
+    </View>
+  );
+}
+
+/** An app (or a part of one) that imitates a program of Windows 95's: its controls look so whatever the desktop's look. */
+export function imitating<P extends object>(
+  App: (props: P) => ReactNode,
+): (props: P) => ReactNode {
+  return (props) => (
+    <Imitation.Provider value>
+      <App {...props} />
+    </Imitation.Provider>
   );
 }

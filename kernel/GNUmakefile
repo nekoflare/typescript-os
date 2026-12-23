@@ -20,9 +20,9 @@
 #                  tests/bin-x86_64/posix/jsos, elsewhere
 #                  tests/bin-$(ARCH)/posix/Image
 #   make tests     both
-#   make test-fs, test-usb, test-pwr, test-gpu, test-font, test-flex, test-net,
-#                test-dom, fstest, usbtest, nettest, domtest, pwrtest, gputest,
-#                virgltest, flextest
+#   make test-fs, test-usb, test-pwr, test-aero, test-gpu, test-font, test-flex,
+#                test-net, test-dom, fstest, usbtest, nettest, domtest, pwrtest,
+#                aerotest, gputest, virgltest, flextest
 #                  the host's tests (tests/GNUmakefile says what they are)
 #   make install   the kernel as $(DESTDIR)$(PREFIX)/share/jsos/jsos-$(ARCH)
 #
@@ -117,7 +117,7 @@ WINFONTS := /mnt/c/Windows/Fonts
 # tests/GNUmakefile's goals, made through it (below): the test kernels, made
 # of what's made here, and the host's tests, which need nothing of it.
 override TEST_KERNEL_GOALS := cases posix
-override TEST_HOST_GOALS := test-fs test-usb test-pwr test-gpu test-font test-flex test-net test-dom fstest usbtest nettest domtest pwrtest gputest virgltest flextest
+override TEST_HOST_GOALS := test-fs test-usb test-pwr test-aero test-gpu test-font test-flex test-net test-dom fstest usbtest nettest domtest pwrtest aerotest gputest virgltest flextest
 
 # The goals other than cleaning, uninstalling and the host's tests, which
 # need neither the dependencies nor a toolchain.
@@ -519,17 +519,24 @@ obj-$(ARCH)/panicfont.c: tools/panicfont.mjs tools/fontmodules.mjs platform/font
 obj-$(ARCH)/panicfont.c.o: obj-$(ARCH)/panicfont.c GNUmakefile obj-$(ARCH)/CC obj-$(ARCH)/CFLAGS obj-$(ARCH)/CPPFLAGS
 	$(CC) $(CFLAGS) $(CPPFLAGS) -c $< -o $@
 
-# Segoe UI, copied from WINFONTS when it's there.
+# Segoe UI, copied from WINFONTS when it's there; else Selawik, which
+# Microsoft made as wide as it and lets anybody have (it has no italics).
 override SEGOE_FILES := $(patsubst %,fonts/windows/%.ttf,segoeui seguisb segoeuii seguisbi)
 fonts/windows/%.ttf: FORCE
 	@mkdir -p "$(dir $@)"
 	@if [ -f "$(WINFONTS)/$*.ttf" ]; then cmp -s "$(WINFONTS)/$*.ttf" $@ || cp "$(WINFONTS)/$*.ttf" $@; \
-	elif [ ! -f $@ ]; then echo "$(WINFONTS)/$*.ttf not found: the modern look uses DejaVu Sans"; : > $@; fi
+	elif [ ! -s $@ ]; then \
+		case $* in \
+			segoeui) cp fonts/Selawik-Regular.ttf $@;; \
+			seguisb) cp fonts/Selawik-Semibold.ttf $@;; \
+			*) [ -f $@ ] || : > $@;; \
+		esac; \
+	fi
 
 # What the platform layer embeds (.incbin), which header dependencies leave out.
 obj-$(ARCH)/platform/fontdata.c.o: $(wildcard fonts/*.ttf) $(SEGOE_FILES)
 obj-$(ARCH)/platform/fb.c.o: $(wildcard icons/*.ico)
-obj-$(ARCH)/platform/images.c.o: $(wildcard images/* images/ie/*)
+obj-$(ARCH)/platform/images.c.o: $(wildcard images/* images/*/*)
 obj-$(ARCH)/platform/sounds.c.o: $(wildcard sounds/*.wav)
 obj-$(ARCH)/platform/wad.c.o: $(wildcard wads/*.wad)
 

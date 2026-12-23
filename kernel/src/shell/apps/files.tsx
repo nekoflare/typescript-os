@@ -2,6 +2,28 @@
 // icons, a list or with details, and all that's done with files: opened with what they're
 // for, copied, moved, renamed, removed, linked, described. What's there is what the POSIX
 // programs have (fs/): paths, links, owners and permissions are theirs.
+import {
+  HEADER_TEXT,
+  ProgressBar,
+  rowStyle,
+  SEVEN_FONT,
+  SevenHeader,
+  Triangle,
+  useControlColors,
+  useSeven,
+} from "@/shell/aero/controls";
+import {
+  COMMAND_H,
+  CommandBar,
+  DETAILS_H,
+  DetailsPane,
+  SheetPage,
+  NAV_H,
+  NavBar,
+  NavPane,
+  PAGE,
+  PANE_W,
+} from "@/shell/aero/controls-explorer";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useAccounts } from "@/accounts";
@@ -9,11 +31,25 @@ import { FsError, basename, dirname, join, newJob } from "@/fs/client";
 import type { Entry, Job } from "@/fs/client";
 import type { MountInfo, Stat } from "@/fs/protocol";
 import { Text, View } from "@/react-fb";
-import type { KeyEvent, PointerEvent } from "@/react-fb";
+import type { KeyEvent, PointerEvent, Style } from "@/react-fb";
 import { hasUserland } from "@/fs/service";
+import { mountDrive, useDrives } from "@/drives";
+import type { IconName, Surface } from "@/fb";
+import { thumbOf } from "@/shell/desktop-folder";
 import { currentUser, sessionFiles } from "@/session";
+import type { Group7, Place7 } from "@/shell/aero/controls-explorer";
+import { useGlassTop } from "@/shell/aero/windows";
 import type { AppProps } from "@/shell/apps";
-import { DISK, FILE, FOLDER, FOLDER_OPEN, HOME } from "@/shell/art";
+import {
+  DISC,
+  DISK,
+  FILE,
+  FOLDER,
+  FOLDER_OPEN,
+  HOME,
+  RECYCLE_EMPTY,
+  RECYCLE_FULL,
+} from "@/shell/art";
 import type { Art } from "@/shell/art";
 import { fileTime } from "@/shell/clock";
 import { homeFolder } from "@/shell/file-dialog";
@@ -41,6 +77,7 @@ import {
   CheckBox,
   Etched,
   FACE,
+  justDismissed,
   FONT,
   Group,
   MenuBar,
@@ -72,10 +109,11 @@ const MENU_H = 19;
 const TOOL_H = 30;
 const ADDRESS_H = 26;
 const STATUS_H = 22;
-const ROW = 17;
-const ICON_W = 78;
-const ICON_H = 74;
-const LIST_W = 170;
+/** How big things are: a row, an icon with its name under it, a column of the list, the columns' titles. */
+const SIZES_95 = { ROW: 17, ICON_W: 78, ICON_H: 74, LIST_W: 170, HEAD_H: 18 };
+/** In the aero look the icons are 48 pixels, and the rest has more room, as Windows 7's Explorer. */
+const SIZES_7 = { ROW: 21, ICON_W: 90, ICON_H: 90, LIST_W: 180, HEAD_H: 23 };
+const useSizes = () => (useSeven() ? SIZES_7 : SIZES_95);
 const COLUMNS: { sort: Sort; title: string; width: number }[] = [
   { sort: "name", title: "Name", width: 190 },
   { sort: "size", title: "Size", width: 66 },
@@ -92,6 +130,10 @@ const BIN_COLUMNS: { sort: Sort; title: string; width: number }[] = [
 ];
 
 export function FileManager({ id, arg, width, height }: AppProps) {
+  const { WHITE, SHADOW, BLACK, NAVY, FONT, FACE, FAMILY, SUNKEN, RAISED } =
+    useControlColors();
+  const seven = useSeven();
+  const { ROW, ICON_W, ICON_H, LIST_W, HEAD_H } = useSizes();
   const wm = useWM();
   const users = useAccounts((s) => s.users);
   const groups = useAccounts((s) => s.groups);
@@ -109,16 +151,25 @@ export function FileManager({ id, arg, width, height }: AppProps) {
   });
   const [hidden, setHidden] = useState(false);
   const [showTree, setShowTree] = useState(true);
-  const [treeW, setTreeW] = useState(170);
+  /** The aero look's preview pane, on the right: what's selected, as far as it can be shown. */
+  const [preview, setPreview] = useState(false);
+  const [treeW, setTreeW] = useState(seven ? PANE_W : 170);
+  const [homes, setHomes] = useState<ReadonlySet<string>>(new Set());
+  const drives = useDrives((s) => s.drives);
   const [sel, setSel] = useState<ReadonlySet<string>>(new Set());
   const [cursor, setCursor] = useState<string | null>(null);
   const anchor = useRef<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
-  const address = useForm(["none", "path"], "none");
+  const address = useForm(["none", "path", "find"], "none");
+  /** What's looked for in the folder's names (the aero look has a box for it). */
+  const [find, setFind] = useState("");
+  useEffect(() => setFind(""), [path]);
   const [scroll, setScroll] = useState(0);
   const [free, setFree] = useState("");
   const [mounts, setMounts] = useState<MountInfo[]>([]);
   const [menu, setMenu] = useState<string | null>(null);
+  const [menuBar, setMenuBar] = useState(false);
+  useGlassTop(id, NAV_H);
   const [menuX, setMenuX] = useState<Record<string, number>>({});
   const [context, setContext] = useState<{ x: number; y: number } | null>(null);
   const [message, setMessage] = useState<MessageSpec | null>(null);
@@ -133,6 +184,21 @@ export function FileManager({ id, arg, width, height }: AppProps) {
     job: Job;
   } | null>(null);
   const [, setTick] = useState(0);
+  // The folders of theirs that the aero look's navigation pane has.
+  useEffect(() => {
+    if (!seven) return;
+    sessionFiles()
+      .list(homeFolder())
+      .then((all) => {
+        if (alive.current)
+          setHomes(
+            new Set(
+              all.filter((e) => kindOf(e) === "folder").map((e) => e.name),
+            ),
+          );
+      })
+      .catch(() => {});
+  }, [seven, entries]);
   /** In the Recycle Bin: where each thing was, and when it was deleted (ms), by its name there. */
   const [binInfo, setBinInfo] = useState<
     ReadonlyMap<string, { from: string; when: number }>
@@ -240,7 +306,12 @@ export function FileManager({ id, arg, width, height }: AppProps) {
     bin ? (binInfo.get(e.name)?.when ?? 0) : e.stat.mtime;
   const fromOf = (e: Entry): string => binInfo.get(e.name)?.from ?? "";
   const shown = useMemo(() => {
-    const list = entries.filter((e) => hidden || !e.name.startsWith("."));
+    const sought = seven ? find.trim().toLowerCase() : "";
+    const list = entries.filter(
+      (e) =>
+        (hidden || !e.name.startsWith(".")) &&
+        (sought === "" || e.name.toLowerCase().includes(sought)),
+    );
     const compare: Record<Sort, (a: Entry, b: Entry) => number> = {
       name: byName,
       size: (a, b) => a.stat.size - b.stat.size || byName(a, b),
@@ -259,7 +330,7 @@ export function FileManager({ id, arg, width, height }: AppProps) {
       (a, b) =>
         folder(a) - folder(b) || (sort.down ? -1 : 1) * compare[sort.by](a, b),
     );
-  }, [entries, hidden, sort, binInfo]);
+  }, [entries, hidden, sort, binInfo, seven, find]);
   const chosen = shown.filter((e) => sel.has(e.name));
   const art = (e: Entry): Art =>
     mounts.some((m) => m.path === join(path, e.name)) ? DISK : artOf(e);
@@ -663,7 +734,7 @@ export function FileManager({ id, arg, width, height }: AppProps) {
   const line: MenuItem = { label: "", separator: true };
   const viewItems: MenuItem[] = [
     {
-      label: "Lar&ge Icons",
+      label: seven ? "&Medium Icons" : "Lar&ge Icons",
       checked: view === "icons",
       onClick: () => setViewKind("icons"),
       testID: "files-view-icons",
@@ -694,7 +765,7 @@ export function FileManager({ id, arg, width, height }: AppProps) {
       testID: "files-hidden",
     },
     {
-      label: "&Folder Tree",
+      label: seven ? "&Navigation Pane" : "&Folder Tree",
       checked: showTree,
       onClick: () => setShowTree(!showTree),
     },
@@ -777,19 +848,90 @@ export function FileManager({ id, arg, width, height }: AppProps) {
       ],
     },
   ];
+  /** The aero look's navigation pane: folders of one's own that are there, the disks, and other computers' shares. */
+  const spot = (label: string, to: string, icon: IconName | Art): Place7 => ({
+    key: to,
+    label,
+    icon,
+    on: to === path,
+    open: () => go(to),
+  });
+  const own = (list: [string, IconName][]): Place7[] =>
+    list
+      .filter(([name]) => homes.has(name))
+      .map(([name, icon]) => spot(name, join(home, name), icon));
+  const head = (
+    label: string,
+    icon: IconName,
+    open: (() => void) | null = null,
+  ): Place7 => ({
+    key: label,
+    label,
+    icon,
+    open,
+    on: false,
+  });
+  const libraries = own([
+    ["Documents", "aero_library_documents"],
+    ["Music", "aero_library_music"],
+    ["Pictures", "aero_library_pictures"],
+    ["Videos", "aero_library_videos"],
+  ]);
+  const places: Group7[] = [
+    {
+      head: head("Favorites", "aero_star"),
+      places: [
+        ...own([
+          ["Desktop", "aero_desktop"],
+          ["Downloads", "aero_downloads"],
+        ]),
+        spot(basename(home), home, HOME),
+      ],
+    },
+    ...(libraries.length === 0
+      ? []
+      : [{ head: head("Libraries", "aero_explorer"), places: libraries }]),
+    {
+      head: head("Computer", "aero_computer"),
+      places: [
+        spot("Local Disk (/)", "/", "aero_system_disk"),
+        ...drives.map((d): Place7 => {
+          const name = d.label || d.name;
+          return {
+            key: `drive-${d.name}`,
+            label: d.mounted === null ? name : `${name} (${d.mounted})`,
+            icon: d.name.startsWith("sr") ? DISC : DISK,
+            on: d.mounted === path,
+            open: () => void mountDrive(d).then((p) => go(p), failed),
+          };
+        }),
+      ],
+    },
+    {
+      head: head("Network", "aero_network", () => wm.open("network")),
+      places: mounts
+        .filter((m) => m.path.startsWith("/net/"))
+        .map((m) => spot(m.path.slice(5), m.path, DISK)),
+    },
+  ];
   const selectAll = (): void => setSel(new Set(shown.map((e) => e.name)));
   const openMenu = menus.find((m) => m.name === menu);
 
   // ---- Where things are in the pane
 
-  const paneW = Math.max(40, width - (showTree ? treeW + 4 : 0));
-  const paneH = Math.max(
-    40,
-    height - MENU_H - 2 - TOOL_H - ADDRESS_H - STATUS_H,
-  );
+  const previewW =
+    seven && preview ? Math.min(260, Math.round(width * 0.36)) : 0;
+  const paneW = Math.max(40, width - (showTree ? treeW + 4 : 0) - previewW);
+  /** What's above the folder's things, and below them. */
+  const above = seven
+    ? NAV_H + (menuBar ? MENU_H : 0) + COMMAND_H
+    : MENU_H + 2 + TOOL_H + ADDRESS_H;
+  const paneH = Math.max(40, height - above - (seven ? DETAILS_H : STATUS_H));
   const inW = paneW - 4;
   const inH = paneH - 4;
   const n = shown.length;
+  /** How far the first is from the corner: the aero look leaves some room. */
+  const [fromX, fromY] = seven ? (view === "list" ? [13, 5] : [6, 0]) : [0, 0];
   type Place = { x: number; y: number; w: number; h: number };
   let place: (i: number) => Place;
   let length: number; // along the scroll bar
@@ -798,10 +940,12 @@ export function FileManager({ id, arg, width, height }: AppProps) {
   let perLine: number;
   if (view === "icons") {
     const bar =
-      Math.ceil(n / Math.max(1, Math.floor(inW / ICON_W))) * ICON_H + 4 > inH;
-    perLine = Math.max(1, Math.floor((inW - (bar ? 16 : 0)) / ICON_W));
+      Math.ceil(n / Math.max(1, Math.floor((inW - fromX) / ICON_W))) * ICON_H +
+        4 >
+      inH;
+    perLine = Math.max(1, Math.floor((inW - fromX - (bar ? 16 : 0)) / ICON_W));
     place = (i) => ({
-      x: (i % perLine) * ICON_W,
+      x: fromX + (i % perLine) * ICON_W,
       y: 4 + Math.floor(i / perLine) * ICON_H,
       w: ICON_W,
       h: ICON_H,
@@ -811,19 +955,21 @@ export function FileManager({ id, arg, width, height }: AppProps) {
   } else if (view === "list") {
     across = true;
     const bar =
-      Math.ceil(n / Math.max(1, Math.floor(inH / ROW))) * LIST_W > inW;
-    perLine = Math.max(1, Math.floor((inH - (bar ? 16 : 0)) / ROW));
+      Math.ceil(n / Math.max(1, Math.floor((inH - fromY) / ROW))) * LIST_W +
+        fromX >
+      inW;
+    perLine = Math.max(1, Math.floor((inH - fromY - (bar ? 16 : 0)) / ROW));
     place = (i) => ({
-      x: Math.floor(i / perLine) * LIST_W,
-      y: (i % perLine) * ROW,
+      x: fromX + Math.floor(i / perLine) * LIST_W,
+      y: fromY + (i % perLine) * ROW,
       w: LIST_W,
       h: ROW,
     });
-    length = Math.ceil(n / perLine) * LIST_W;
+    length = fromX + Math.ceil(n / perLine) * LIST_W;
     room = inW;
   } else {
     perLine = 1;
-    room = inH - 18;
+    room = inH - HEAD_H;
     place = (i) => ({
       x: 0,
       y: i * ROW,
@@ -835,7 +981,7 @@ export function FileManager({ id, arg, width, height }: AppProps) {
   const most = Math.max(0, length - room);
   const at = Math.min(scroll, most);
   const bar = most > 0;
-  const top = view === "details" ? 18 : 0;
+  const top = view === "details" ? HEAD_H : 0;
   /** The entry under a point of the pane. */
   const entryAt = (x: number, y: number): Entry | null => {
     const px = x - 2 + (across ? at : 0);
@@ -881,7 +1027,9 @@ export function FileManager({ id, arg, width, height }: AppProps) {
   };
   const modifiers = useRef({ ctrlKey: false, shiftKey: false });
   /** What was pressed for a menu: its items are made of what's selected then. */
-  const contextItems = useRef<"pane" | "item">("pane");
+  const contextItems = useRef<
+    "pane" | "item" | "organize" | "views" | "recent"
+  >("pane");
   const press = (e: PointerEvent): void => {
     setRenaming(null);
     const hit = entryAt(e.localX, e.localY);
@@ -892,7 +1040,7 @@ export function FileManager({ id, arg, width, height }: AppProps) {
       contextItems.current = hit === null ? "pane" : "item";
       setContext({
         x: e.localX + (showTree ? treeW + 4 : 0),
-        y: e.localY + MENU_H + 2 + TOOL_H + ADDRESS_H,
+        y: e.localY + above,
       });
       return;
     }
@@ -903,40 +1051,88 @@ export function FileManager({ id, arg, width, height }: AppProps) {
     }
     select(hit.name, modifiers.current);
   };
+  /** One of the command bar's menus, under its button. */
+  const openFrom = (which: "organize" | "views") => (): void => {
+    if (justDismissed("context")) return;
+    contextItems.current = which;
+    // (The button's place in the window: the bar's is the tree's.)
+    setContext({ x: which === "organize" ? 6 : width - 142, y: above - 4 });
+  };
+  /** Where it has been, the last first. */
+  const wasIn = [
+    ...new Set([
+      ...history.current.forward,
+      path,
+      ...[...history.current.back].reverse(),
+    ]),
+  ].slice(0, 12);
   const contextMenu: MenuItem[] =
-    contextItems.current === "pane"
-      ? bin
-        ? [
-            { label: "&View", submenu: viewItems.slice(0, 3) },
-            line,
-            {
-              label: "Empty Recycle &Bin",
-              onClick: () => void emptyAll(),
-              disabled: entries.length === 0,
-            },
-            line,
-            itemItems[3],
-          ]
-        : [
-            { label: "&View", submenu: viewItems.slice(0, 3) },
-            { label: "&New", submenu: newItems },
-            line,
-            editItems[2],
-            line,
-            itemItems[2],
-            itemItems[3],
-          ]
-      : [...openItems, line, ...editItems.slice(0, 2), line, ...itemItems];
+    contextItems.current === "recent"
+      ? wasIn.map((p): MenuItem => ({
+          label: p,
+          checked: p === path,
+          onClick: () => go(p),
+        }))
+      : contextItems.current === "views"
+        ? viewItems
+        : contextItems.current === "organize"
+          ? [
+              ...editItems,
+              { label: "Select &all", shortcut: "Ctrl+A", onClick: selectAll },
+              line,
+              { label: "Layout", submenu: viewItems.slice(-4, -2) },
+              line,
+              ...itemItems,
+              line,
+              { label: "&Close", onClick: () => wm.close(id) },
+            ]
+          : contextItems.current === "pane"
+            ? bin
+              ? [
+                  { label: "&View", submenu: viewItems.slice(0, 3) },
+                  line,
+                  {
+                    label: "Empty Recycle &Bin",
+                    onClick: () => void emptyAll(),
+                    disabled: entries.length === 0,
+                  },
+                  line,
+                  itemItems[3],
+                ]
+              : [
+                  { label: "&View", submenu: viewItems.slice(0, 3) },
+                  { label: "&New", submenu: newItems },
+                  line,
+                  editItems[2],
+                  line,
+                  itemItems[2],
+                  itemItems[3],
+                ]
+            : [
+                ...openItems,
+                line,
+                ...editItems.slice(0, 2),
+                line,
+                ...itemItems,
+              ];
   const typed = useRef({ text: "", at: 0 });
+  /** Alt went down and nothing else since: letting it go shows the menu bar, or hides it (the aero look's). */
+  const alone = useRef(false);
   const onKeyUp = (e: KeyEvent): void => {
+    if (e.key === "Alt" && alone.current && seven) {
+      setMenuBar((b) => !b);
+      setMenu(null);
+    }
+    alone.current = false;
     modifiers.current = { ctrlKey: e.ctrlKey, shiftKey: e.shiftKey };
   };
   const onKeyDown = (e: KeyEvent): void => {
+    if (!e.repeat) alone.current = e.key === "Alt";
     modifiers.current = {
       ctrlKey: e.ctrlKey || e.key === "Control",
       shiftKey: e.shiftKey || e.key === "Shift",
     };
-    if (renaming !== null || address.focus === "path") return;
+    if (renaming !== null || address.focus !== "none") return;
     const i = shown.findIndex((x) => x.name === cursor);
     const move = (to: number): void => {
       const k = Math.max(0, Math.min(n - 1, i < 0 ? 0 : to));
@@ -961,7 +1157,7 @@ export function FileManager({ id, arg, width, height }: AppProps) {
     if (e.altKey && k === "ArrowLeft") back();
     else if (e.altKey && k === "ArrowRight") forward();
     else if (e.altKey && k === "ArrowUp") up();
-    else if (e.altKey && k === "Enter") itemItems[2].onClick?.();
+    else if (e.altKey && k === "Enter") itemItems[3].onClick?.();
     else if (e.altKey || e.metaKey) return;
     else if (e.ctrlKey && k.toLowerCase() === "a") selectAll();
     else if (e.ctrlKey && k.toLowerCase() === "c") take(false);
@@ -1036,7 +1232,58 @@ export function FileManager({ id, arg, width, height }: AppProps) {
           </Text>
         </View>
       );
+    const cell = (c: Sort): string =>
+      c === "size"
+        ? kindOf(e) === "folder"
+          ? ""
+          : sizeText(e.stat.size)
+        : c === "type"
+          ? mounts.some((m) => m.path === join(path, e.name))
+            ? "Filesystem"
+            : describeKind(e)
+          : c === "from"
+            ? dirname(fromOf(e) || "/")
+            : c === "date"
+              ? whenOf(e) === 0
+                ? ""
+                : fileTime(whenOf(e))
+              : "";
     const tid = `files-item-${e.name}`;
+    if (seven)
+      return (
+        <Item7
+          key={e.name}
+          testID={tid}
+          place={{ x, y, w: view === "details" ? inW - 16 : p.w, h: p.h }}
+          icon={art(e)}
+          picture={
+            view === "icons" && kindOf(e) === "picture"
+              ? { path: join(path, e.name), entry: e }
+              : undefined
+          }
+          on={on}
+          dim={dim(e)}
+          name={e.name}
+          big={view === "icons"}
+          cells={
+            view === "details"
+              ? columns.map((c) => ({
+                  width: c.width,
+                  text: c.sort === "name" ? e.name : cell(c.sort),
+                  right: c.sort === "size",
+                }))
+              : undefined
+          }
+          renaming={
+            renaming === e.name
+              ? {
+                  done: (to) => rename(e.name, to),
+                  cancel: () => setRenaming(null),
+                }
+              : null
+          }
+        />
+      );
     if (view === "icons")
       return (
         <View
@@ -1078,22 +1325,6 @@ export function FileManager({ id, arg, width, height }: AppProps) {
           {label(p.w - 26, 1)}
         </View>
       );
-    const cell = (c: Sort): string =>
-      c === "size"
-        ? kindOf(e) === "folder"
-          ? ""
-          : sizeText(e.stat.size)
-        : c === "type"
-          ? mounts.some((m) => m.path === join(path, e.name))
-            ? "Filesystem"
-            : describeKind(e)
-          : c === "from"
-            ? dirname(fromOf(e) || "/")
-            : c === "date"
-              ? whenOf(e) === 0
-                ? ""
-                : fileTime(whenOf(e))
-              : "";
     return (
       <View
         key={e.name}
@@ -1161,9 +1392,10 @@ export function FileManager({ id, arg, width, height }: AppProps) {
       testID={`files-${id}`}
       style={{
         flexGrow: 1,
-        backgroundColor: FACE,
+        // (In the aero look what's at the top is on the window's glass.)
+        backgroundColor: seven ? undefined : FACE,
         color: BLACK,
-        fontFamily: "pixel",
+        fontFamily: FAMILY,
         fontSize: FONT,
       }}
       onKeyDown={onKeyDown}
@@ -1173,73 +1405,194 @@ export function FileManager({ id, arg, width, height }: AppProps) {
         message === null &&
         props === null &&
         !linking &&
-        address.focus !== "path"
+        address.focus === "none"
       }
       onMouseDown={() => address.setFocus("none")}
     >
-      <MenuBar
-        menus={menus}
-        open={menu}
-        setOpen={setMenu}
-        onPlace={(name, x) =>
-          setMenuX((m) => (m[name] === x ? m : { ...m, [name]: x }))
-        }
-      />
-      <Etched />
-      <View
-        style={{
-          height: TOOL_H,
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 3,
-          paddingX: 4,
-          flexShrink: 0,
-        }}
-      >
-        {tool("Back", "files-back", back, history.current.back.length === 0)}
-        {tool(
-          "Forward",
-          "files-forward",
-          forward,
-          history.current.forward.length === 0,
-        )}
-        {tool("Up", "files-up", up, path === "/")}
-        <View style={{ width: 6 }} />
-        {tool("Cut", "files-tool-cut", () => take(true), none)}
-        {tool("Copy", "files-tool-copy", () => take(false), none)}
-        {tool(
-          "Paste",
-          "files-tool-paste",
-          () => void paste(),
-          fileClipboard.current === null,
-        )}
-        {tool("Delete", "files-tool-delete", () => void remove(), none)}
-        <View style={{ width: 6 }} />
-        {tool("Views", "files-tool-views", () =>
-          setViewKind(
-            view === "icons" ? "list" : view === "list" ? "details" : "icons",
-          ),
-        )}
-      </View>
-      <Address
-        form={address}
-        path={path}
-        width={width}
-        go={go}
-        failed={failed}
-      />
+      {seven ? (
+        <SevenAddress
+          form={address}
+          path={path}
+          go={go}
+          failed={failed}
+          width={width}
+          icon={bin ? RECYCLE_EMPTY : path === home ? HOME : FOLDER}
+          find={find}
+          setFind={setFind}
+          back={history.current.back.length === 0 ? null : back}
+          forward={history.current.forward.length === 0 ? null : forward}
+          refresh={() => load(path)}
+          recent={(x) => {
+            if (justDismissed("context")) return;
+            contextItems.current = "recent";
+            setContext({ x, y: 27 });
+          }}
+        />
+      ) : null}
+      {seven && !menuBar ? null : (
+        <MenuBar
+          menus={menus}
+          open={menu}
+          setOpen={setMenu}
+          onPlace={(name, x) =>
+            setMenuX((m) => (m[name] === x ? m : { ...m, [name]: x }))
+          }
+        />
+      )}
+      {seven ? (
+        <CommandBar
+          commands={[
+            {
+              label: "Organize",
+              menu: true,
+              onClick: openFrom("organize"),
+              testID: "files-organize",
+            },
+            ...(bin
+              ? [
+                  {
+                    label: "Empty the Recycle Bin",
+                    onClick: () => {
+                      if (entries.length > 0) void emptyAll();
+                    },
+                  },
+                  ...(none
+                    ? []
+                    : [
+                        {
+                          label: "Restore this item",
+                          onClick: () => openItems[0].onClick?.(),
+                        },
+                      ]),
+                ]
+              : [
+                  ...(none
+                    ? []
+                    : [
+                        {
+                          label: "Open",
+                          icon: art(chosen[0]),
+                          onClick: () => chosen.forEach((e) => open(e)),
+                          testID: "files-tool-open",
+                        },
+                      ]),
+                  ...(itemItems[2].disabled
+                    ? []
+                    : [
+                        {
+                          label: "Share with",
+                          menu: true,
+                          onClick: () => itemItems[2].onClick?.(),
+                          testID: "files-tool-share",
+                        },
+                      ]),
+                  {
+                    label: "New folder",
+                    onClick: () => newFolder(),
+                    testID: "files-tool-newfolder",
+                  },
+                ]),
+          ]}
+          right={[
+            {
+              label: "",
+              icon:
+                view === "icons"
+                  ? "aero_view_icons"
+                  : view === "list"
+                    ? "aero_view_list"
+                    : "aero_view_details",
+              menu: true,
+              onClick: openFrom("views"),
+              testID: "files-tool-views",
+            },
+            {
+              label: "",
+              icon: "aero_preview_pane",
+              on: preview,
+              onClick: () => setPreview(!preview),
+              testID: "files-tool-preview",
+            },
+            {
+              label: "",
+              icon: "aero_help",
+              onClick: () => wm.open("about"),
+              testID: "files-tool-help",
+            },
+          ]}
+        />
+      ) : (
+        <>
+          <Etched />
+          <View
+            style={{
+              height: TOOL_H,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 3,
+              paddingX: 4,
+              flexShrink: 0,
+            }}
+          >
+            {tool(
+              "Back",
+              "files-back",
+              back,
+              history.current.back.length === 0,
+            )}
+            {tool(
+              "Forward",
+              "files-forward",
+              forward,
+              history.current.forward.length === 0,
+            )}
+            {tool("Up", "files-up", up, path === "/")}
+            <View style={{ width: 6 }} />
+            {tool("Cut", "files-tool-cut", () => take(true), none)}
+            {tool("Copy", "files-tool-copy", () => take(false), none)}
+            {tool(
+              "Paste",
+              "files-tool-paste",
+              () => void paste(),
+              fileClipboard.current === null,
+            )}
+            {tool("Delete", "files-tool-delete", () => void remove(), none)}
+            <View style={{ width: 6 }} />
+            {tool("Views", "files-tool-views", () =>
+              setViewKind(
+                view === "icons"
+                  ? "list"
+                  : view === "list"
+                    ? "details"
+                    : "icons",
+              ),
+            )}
+          </View>
+          <Address
+            form={address}
+            path={path}
+            width={width}
+            go={go}
+            failed={failed}
+          />
+        </>
+      )}
       <View style={{ flexDirection: "row", height: paneH, flexShrink: 0 }}>
         {showTree ? (
           <>
-            <Tree
-              width={treeW}
-              height={paneH}
-              path={path}
-              home={home}
-              mounts={mounts}
-              hidden={hidden}
-              go={go}
-            />
+            {seven ? (
+              <NavPane groups={places} width={treeW} height={paneH} />
+            ) : (
+              <Tree
+                width={treeW}
+                height={paneH}
+                path={path}
+                home={home}
+                mounts={mounts}
+                hidden={hidden}
+                go={go}
+              />
+            )}
             <Splitter
               onMove={(dx) =>
                 setTreeW((w) => Math.max(80, Math.min(width - 160, w + dx)))
@@ -1252,8 +1605,8 @@ export function FileManager({ id, arg, width, height }: AppProps) {
           style={{
             width: paneW,
             height: paneH,
-            backgroundColor: WHITE,
-            bevel: "sunken",
+            backgroundColor: seven ? PAGE : WHITE,
+            ...(seven ? { padding: 2 } : SUNKEN),
           }}
           onMouseDown={press}
           onDoubleClick={(e) => {
@@ -1297,38 +1650,78 @@ export function FileManager({ id, arg, width, height }: AppProps) {
                 position: "absolute",
                 left: 0,
                 top: 0,
-                height: 18,
+                height: HEAD_H,
                 right: 0,
-                backgroundColor: FACE,
+                ...(seven ? HEADERS : { backgroundColor: FACE }),
               }}
             >
-              {columns.map((c, i) => (
-                <View
-                  key={c.sort}
-                  testID={`files-sort-${c.sort}`}
-                  style={{
-                    position: "absolute",
-                    left: columns.slice(0, i).reduce((a, x) => a + x.width, 0),
-                    top: 0,
-                    width: c.width,
-                    height: 18,
-                    bevel: "raised",
-                    paddingX: 5,
-                    justifyContent: "center",
-                  }}
-                  onMouseDown={(e) => {
-                    e.stopPropagation();
-                    setSort({
-                      by: c.sort,
-                      down: sort.by === c.sort && !sort.down,
-                    });
-                  }}
-                >
-                  <Text
-                    style={{ fontSize: FONT }}
-                  >{`${c.title}${sort.by === c.sort ? (sort.down ? " ▾" : " ▴") : ""}`}</Text>
-                </View>
-              ))}
+              {columns.map((c, i) =>
+                seven ? (
+                  <SevenHeader
+                    key={c.sort}
+                    testID={`files-sort-${c.sort}`}
+                    arrow={
+                      sort.by === c.sort
+                        ? sort.down
+                          ? "down"
+                          : "up"
+                        : undefined
+                    }
+                    style={{
+                      position: "absolute",
+                      left: columns
+                        .slice(0, i)
+                        .reduce((a, x) => a + x.width, 0),
+                      top: 0,
+                      width: c.width,
+                      height: HEAD_H,
+                      paddingX: 6,
+                    }}
+                    onMouseDown={(e) => {
+                      e.stopPropagation();
+                      setSort({
+                        by: c.sort,
+                        down: sort.by === c.sort && !sort.down,
+                      });
+                    }}
+                  >
+                    <Text
+                      numberOfLines={1}
+                      style={{ fontSize: FONT, color: HEADER_TEXT }}
+                    >
+                      {c.title}
+                    </Text>
+                  </SevenHeader>
+                ) : (
+                  <View
+                    key={c.sort}
+                    testID={`files-sort-${c.sort}`}
+                    style={{
+                      position: "absolute",
+                      left: columns
+                        .slice(0, i)
+                        .reduce((a, x) => a + x.width, 0),
+                      top: 0,
+                      width: c.width,
+                      height: 18,
+                      ...RAISED,
+                      paddingX: 5,
+                      justifyContent: "center",
+                    }}
+                    onMouseDown={(e) => {
+                      e.stopPropagation();
+                      setSort({
+                        by: c.sort,
+                        down: sort.by === c.sort && !sort.down,
+                      });
+                    }}
+                  >
+                    <Text
+                      style={{ fontSize: FONT }}
+                    >{`${c.title}${sort.by === c.sort ? (sort.down ? " ▾" : " ▴") : ""}`}</Text>
+                  </View>
+                ),
+              )}
             </View>
           ) : null}
           {bar && !across ? (
@@ -1372,41 +1765,98 @@ export function FileManager({ id, arg, width, height }: AppProps) {
             </View>
           ) : null}
         </View>
+        {previewW > 0 ? (
+          <Preview
+            path={one === null ? null : join(path, one.name)}
+            entry={one}
+            width={previewW}
+          />
+        ) : null}
       </View>
-      <View
-        style={{
-          height: STATUS_H,
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 2,
-          paddingX: 2,
-          flexShrink: 0,
-        }}
-      >
-        <Pane
-          grow
+      {seven ? (
+        <DetailsPane
           testID="files-status"
-          text={
-            none
-              ? `${n} item${n === 1 ? "" : "s"}${entries.length > n ? ` (and ${entries.length - n} hidden)` : ""}`
-              : `${chosen.length} selected${bytes > 0 ? `, ${sizeText(bytes)}` : ""}`
+          icon={
+            one !== null
+              ? art(one)
+              : bin
+                ? entries.length > 0
+                  ? RECYCLE_FULL
+                  : RECYCLE_EMPTY
+                : path === home
+                  ? HOME
+                  : none
+                    ? FOLDER_OPEN
+                    : FILE
+          }
+          title={
+            one !== null
+              ? one.name
+              : none
+                ? `${n} item${n === 1 ? "" : "s"}`
+                : `${chosen.length} items selected`
+          }
+          kind={one !== null ? describeKind(one) : none ? free : ""}
+          facts={
+            one !== null
+              ? [
+                  ["Date modified:", fileTime(whenOf(one))],
+                  ...(kindOf(one) === "folder"
+                    ? []
+                    : [["Size:", sizeText(one.stat.size)] as [string, string]]),
+                  [
+                    "Owner:",
+                    String(
+                      users.find((u) => u.uid === one.stat.uid)?.name ??
+                        one.stat.uid,
+                    ),
+                  ],
+                  [
+                    "Permissions:",
+                    typeLetter(one.stat.mode) + modeText(one.stat.mode),
+                  ],
+                ]
+              : none
+                ? []
+                : [["Size:", sizeText(bytes)]]
           }
         />
-        <Pane text={free} width={120} />
-        <Pane
-          text={
-            one === null
-              ? ""
-              : `${typeLetter(one.stat.mode)}${modeText(one.stat.mode)} ${users.find((u) => u.uid === one.stat.uid)?.name ?? one.stat.uid}`
-          }
-          width={140}
-        />
-      </View>
+      ) : (
+        <View
+          style={{
+            height: STATUS_H,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 2,
+            paddingX: 2,
+            flexShrink: 0,
+          }}
+        >
+          <Pane
+            grow
+            testID="files-status"
+            text={
+              none
+                ? `${n} item${n === 1 ? "" : "s"}${entries.length > n ? ` (and ${entries.length - n} hidden)` : ""}`
+                : `${chosen.length} selected${bytes > 0 ? `, ${sizeText(bytes)}` : ""}`
+            }
+          />
+          <Pane text={free} width={120} />
+          <Pane
+            text={
+              one === null
+                ? ""
+                : `${typeLetter(one.stat.mode)}${modeText(one.stat.mode)} ${users.find((u) => u.uid === one.stat.uid)?.name ?? one.stat.uid}`
+            }
+            width={140}
+          />
+        </View>
+      )}
       {openMenu !== undefined ? (
         <MenuPopup
           menu={openMenu}
           x={menuX[openMenu.name] ?? 0}
-          y={MENU_H}
+          y={seven ? NAV_H + MENU_H : MENU_H}
           onClose={() => setMenu(null)}
           onHelp={() => {}}
         />
@@ -1472,6 +1922,233 @@ export function FileManager({ id, arg, width, height }: AppProps) {
 const copyName = (name: string): string =>
   name.startsWith("Copy of ") ? name : `Copy of ${name}`;
 
+const HEADERS: Style = { backgroundColor: 0xffffff };
+
+/** A file or a folder in the aero look: its row or its box lights up under the pointer, and stays lit when it's chosen. */
+/** What an entry's picture looks like, no more than `size` pixels a side: undefined until it's read, and if it can't be. */
+function useThumb(
+  of: { path: string; entry: Entry } | undefined,
+  size: number,
+  framed: boolean,
+): Surface | undefined {
+  const [thumb, setThumb] = useState<Surface | undefined>(undefined);
+  const key =
+    of === undefined ? "" : `${of.path} ${of.entry.stat.mtime} ${size}`;
+  useEffect(() => {
+    let alive = true;
+    setThumb(undefined);
+    if (of !== undefined)
+      void thumbOf(of.path, of.entry, size, framed).then((t) => {
+        if (alive) setThumb(t);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [key]);
+  return thumb;
+}
+
+/** How much of a text the preview pane reads. */
+const PREVIEW_TEXT = 4096;
+/** The preview pane: a picture, or the beginning of a text. */
+function Preview({
+  path,
+  entry,
+  width,
+}: {
+  path: string | null;
+  entry: Entry | null;
+  width: number;
+}) {
+  const kind = entry === null ? null : kindOf(entry);
+  const thumb = useThumb(
+    path !== null && entry !== null && kind === "picture"
+      ? { path, entry }
+      : undefined,
+    width - 24,
+    false,
+  );
+  const [text, setText] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    setText(null);
+    if (path !== null && kind === "text")
+      sessionFiles()
+        .readText(path, PREVIEW_TEXT)
+        .then(
+          (t) => alive && setText(t),
+          () => {},
+        );
+    return () => {
+      alive = false;
+    };
+  }, [path, kind, entry?.stat.mtime]);
+  return (
+    <View
+      testID="files-preview"
+      style={{
+        width,
+        flexShrink: 0,
+        overflow: "hidden",
+        backgroundColor: PAGE,
+        padding: 12,
+        ...(thumb === undefined && text === null
+          ? { alignItems: "center", justifyContent: "center" }
+          : thumb !== undefined
+            ? { alignItems: "center" }
+            : {}),
+      }}
+    >
+      <View
+        style={{
+          position: "absolute",
+          left: 0,
+          top: 0,
+          bottom: 0,
+          width: 1,
+          backgroundColor: 0xd6e5f5,
+        }}
+      />
+      {thumb !== undefined ? (
+        <View
+          image={thumb}
+          style={{ width: thumb.width, height: thumb.height }}
+        />
+      ) : text !== null ? (
+        <Text style={{ fontSize: SEVEN_FONT, color: 0x000000 }}>{text}</Text>
+      ) : (
+        <Text style={{ fontSize: SEVEN_FONT, color: 0x6d6d6d }}>
+          {entry === null
+            ? "Select a file to preview."
+            : "No preview available."}
+        </Text>
+      )}
+    </View>
+  );
+}
+
+function Item7({
+  place,
+  icon,
+  picture,
+  name,
+  on,
+  dim,
+  big,
+  cells,
+  renaming,
+  testID,
+}: {
+  place: { x: number; y: number; w: number; h: number };
+  icon: Art;
+  /** It's a picture file, which is shown itself for its icon. */
+  picture?: { path: string; entry: Entry };
+  name: string;
+  on: boolean;
+  dim: boolean;
+  /** Its name is under its icon, not beside it. */
+  big: boolean;
+  /** The details view's columns, the name first. */
+  cells?: { width: number; text: string; right: boolean }[];
+  renaming: { done: (to: string) => void; cancel: () => void } | null;
+  testID: string;
+}) {
+  const [hover, setHover] = useState(false);
+  const thumb = useThumb(picture, 48, true);
+  const color = dim ? 0x6d6d6d : 0x000000;
+  const label = (w: number, lines: number): ReactNode =>
+    renaming !== null ? (
+      <Rename
+        name={name}
+        width={w}
+        onDone={renaming.done}
+        onCancel={renaming.cancel}
+      />
+    ) : (
+      <Text
+        numberOfLines={lines}
+        style={{
+          fontSize: SEVEN_FONT,
+          color,
+          maxWidth: w,
+          flexShrink: 1,
+        }}
+      >
+        {name}
+      </Text>
+    );
+  const [head, ...rest] = cells ?? [];
+  return (
+    <View
+      testID={testID}
+      style={{
+        position: "absolute",
+        left: place.x,
+        top: place.y,
+        width: place.w,
+        height: place.h,
+        ...(big
+          ? { alignItems: "center", gap: 3, paddingTop: 4 }
+          : {
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 4,
+              paddingLeft: 3,
+            }),
+        ...rowStyle({ on, hover }),
+      }}
+      onMouseEnter={() => setHover(true)}
+      onMouseLeave={() => setHover(false)}
+    >
+      {thumb === undefined ? (
+        <AppIcon icon={icon} size={big ? 48 : 16} />
+      ) : (
+        <View
+          style={{
+            width: 48,
+            height: 48,
+            flexShrink: 0,
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <View
+            image={thumb}
+            style={{ width: thumb.width, height: thumb.height }}
+          />
+        </View>
+      )}
+      {label(
+        big ? place.w - 6 : head === undefined ? place.w - 28 : head.width - 28,
+        big ? 2 : 1,
+      )}
+      {rest.map((c, i) => (
+        <View
+          key={i}
+          style={{
+            position: "absolute",
+            left:
+              head.width + rest.slice(0, i).reduce((a, x) => a + x.width, 0),
+            top: 0,
+            bottom: 0,
+            width: c.width,
+            paddingX: 6,
+            justifyContent: "center",
+            alignItems: c.right ? "end" : "start",
+          }}
+        >
+          <Text
+            numberOfLines={1}
+            style={{ fontSize: SEVEN_FONT, color: 0x6d6d6d }}
+          >
+            {c.text}
+          </Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
 /** A sunken piece of the status bar. */
 function Pane({
   text,
@@ -1484,12 +2161,13 @@ function Pane({
   grow?: boolean;
   testID?: string;
 }) {
+  const { STATUS, FONT } = useControlColors();
   return (
     <View
       style={{
         height: 18,
         ...(grow ? { flexGrow: 1, flexShrink: 1 } : { width, flexShrink: 0 }),
-        bevel: "status",
+        ...STATUS,
         paddingX: 5,
         justifyContent: "center",
       }}
@@ -1502,10 +2180,16 @@ function Pane({
 }
 
 function Splitter({ onMove }: { onMove: (dx: number) => void }) {
+  const { FACE } = useControlColors();
+  const seven = useSeven();
   const from = useRef<number | null>(null);
   return (
     <View
-      style={{ width: 4, backgroundColor: FACE, flexShrink: 0 }}
+      style={{
+        width: 4,
+        flexShrink: 0,
+        ...(seven ? { backgroundColor: PAGE } : { backgroundColor: FACE }),
+      }}
       onMouseDown={(e) => {
         e.stopPropagation();
         from.current = e.x;
@@ -1516,7 +2200,11 @@ function Splitter({ onMove }: { onMove: (dx: number) => void }) {
         from.current = e.x;
       }}
       onMouseUp={() => (from.current = null)}
-    />
+    >
+      {seven ? (
+        <View style={{ width: 1, flexGrow: 1, backgroundColor: 0xd6e5f5 }} />
+      ) : null}
+    </View>
   );
 }
 
@@ -1553,20 +2241,18 @@ function Rename({
   );
 }
 
-/** The folder's path, to be read and typed. */
-function Address({
-  form,
-  path,
-  width,
-  go,
-  failed,
-}: {
-  form: Form;
-  path: string;
-  width: number;
-  go: (p: string) => void;
-  failed: (e: unknown) => void;
-}) {
+/** The folder's path while it's typed, and what Enter and Escape do with it. */
+function useAddress(
+  form: Form,
+  path: string,
+  go: (p: string) => void,
+  failed: (e: unknown) => void,
+): {
+  text: string;
+  setText: (t: string) => void;
+  enter: () => void;
+  escape: () => void;
+} {
   const [text, setText] = useState(path);
   useEffect(() => {
     setText(path);
@@ -1586,15 +2272,81 @@ function Address({
       .catch(failed);
     form.setFocus("none");
   };
+  const escape = (): void => {
+    setText(path);
+    form.setFocus("none");
+  };
+  return { text, setText, enter, escape };
+}
+
+/** The same in the aero look: buttons, until it's pressed beside them, and what's looked for. */
+function SevenAddress({
+  form,
+  path,
+  go,
+  failed,
+  setFind,
+  ...rest
+}: {
+  form: Form;
+  path: string;
+  width: number;
+  icon: Art;
+  go: (p: string) => void;
+  failed: (e: unknown) => void;
+  find: string;
+  setFind: (t: string) => void;
+  back: (() => void) | null;
+  forward: (() => void) | null;
+  refresh: () => void;
+  recent: (x: number) => void;
+}) {
+  const { text, setText, enter, escape } = useAddress(form, path, go, failed);
+  return (
+    <FormView
+      form={form}
+      onEnter={() => (form.focus === "path" ? enter() : form.setFocus("none"))}
+      onEscape={() => {
+        if (form.focus === "find") setFind("");
+        escape();
+      }}
+      style={{ flexGrow: 0, flexShrink: 0 }}
+    >
+      <NavBar
+        form={form}
+        path={path}
+        go={go}
+        text={text}
+        setText={setText}
+        setFind={setFind}
+        {...rest}
+      />
+    </FormView>
+  );
+}
+
+/** The folder's path, to be read and typed. */
+function Address({
+  form,
+  path,
+  width,
+  go,
+  failed,
+}: {
+  form: Form;
+  path: string;
+  width: number;
+  go: (p: string) => void;
+  failed: (e: unknown) => void;
+}) {
+  const { FONT } = useControlColors();
+  const { text, setText, enter, escape } = useAddress(form, path, go, failed);
   return (
     <View style={{ height: ADDRESS_H, paddingX: 6, flexShrink: 0 }}>
       <FormView
         form={form}
         onEnter={enter}
-        onEscape={() => {
-          setText(path);
-          form.setFocus("none");
-        }}
+        onEscape={escape}
         style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
       >
         <Text style={{ fontSize: FONT }}>Address</Text>
@@ -1639,6 +2391,10 @@ function Tree({
   hidden: boolean;
   go: (p: string) => void;
 }) {
+  const { WHITE, SUNKEN, SHADOW, BLACK, NAVY, FONT } = useControlColors();
+  const seven = useSeven();
+  const { ROW } = useSizes();
+  const [hover, setHover] = useState(-1);
   /** Folders in those that are open. */
   const [inside, setInside] = useState<Record<string, string[]>>({});
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set(["/"]));
@@ -1748,7 +2504,7 @@ function Tree({
         width,
         height,
         backgroundColor: WHITE,
-        bevel: "sunken",
+        ...(seven ? { padding: 2 } : SUNKEN),
         flexShrink: 0,
       }}
       testID="files-tree"
@@ -1778,13 +2534,35 @@ function Tree({
                 gap: 3,
                 paddingLeft: 3 + r.depth * 14,
                 flexShrink: 0,
+                ...(seven ? rowStyle({ on, hover: hover === first + i }) : {}),
               }}
               onMouseDown={(e) => {
                 if (e.button === 0) go(r.path);
               }}
               onDoubleClick={() => r.leaf || toggle(r.path)}
+              onMouseEnter={() => seven && setHover(first + i)}
+              onMouseLeave={() => seven && setHover(-1)}
             >
-              {r.leaf ? (
+              {seven && !r.leaf ? (
+                <View
+                  style={{
+                    width: 11,
+                    height: 15,
+                    flexShrink: 0,
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                  onMouseDown={(e) => {
+                    e.stopPropagation();
+                    toggle(r.path);
+                  }}
+                >
+                  <Triangle
+                    way={r.open ? "down" : "right"}
+                    color={r.open ? 0x595959 : 0xa6a6a6}
+                  />
+                </View>
+              ) : r.leaf ? (
                 <View style={{ width: 9, flexShrink: 0 }} />
               ) : (
                 <View
@@ -1828,14 +2606,17 @@ function Tree({
               <AppIcon icon={r.icon} size={16} />
               <View
                 style={{
-                  backgroundColor: on ? NAVY : undefined,
+                  backgroundColor: on && !seven ? NAVY : undefined,
                   paddingX: 2,
                   flexShrink: 1,
                 }}
               >
                 <Text
                   numberOfLines={1}
-                  style={{ fontSize: FONT, color: on ? WHITE : BLACK }}
+                  style={{
+                    fontSize: FONT,
+                    color: on && !seven ? WHITE : BLACK,
+                  }}
                 >
                   {r.name}
                 </Text>
@@ -1876,6 +2657,8 @@ function Working({
   total: number;
   job: Job;
 }) {
+  const { FACE, FAMILY, BLACK, FONT, SUNKEN, WHITE, NAVY } = useControlColors();
+  const seven = useSeven();
   const form = useForm(["cancel"]);
   const part = total > 0 ? Math.min(1, done / total) : 0;
   return (
@@ -1893,32 +2676,36 @@ function Working({
           padding: 12,
           gap: 10,
           backgroundColor: FACE,
-          fontFamily: "pixel",
+          fontFamily: FAMILY,
           color: BLACK,
         }}
       >
         <Text numberOfLines={1} style={{ fontSize: FONT }}>
           {text}
         </Text>
-        <View
-          style={{
-            height: 18,
-            width: 316,
-            bevel: "sunken",
-            backgroundColor: WHITE,
-          }}
-        >
+        {seven ? (
+          <ProgressBar part={part} width={316} />
+        ) : (
           <View
             style={{
-              position: "absolute",
-              left: 0,
-              top: 0,
-              bottom: 0,
-              width: Math.round(312 * part),
-              backgroundColor: NAVY,
+              height: 18,
+              width: 316,
+              ...SUNKEN,
+              backgroundColor: WHITE,
             }}
-          />
-        </View>
+          >
+            <View
+              style={{
+                position: "absolute",
+                left: 0,
+                top: 0,
+                bottom: 0,
+                width: Math.round(312 * part),
+                backgroundColor: NAVY,
+              }}
+            />
+          </View>
+        )}
         <View style={{ alignItems: "end" }}>
           <PushButton
             label="Cancel"
@@ -1938,6 +2725,7 @@ function NewLink({
   onOk: (name: string, to: string) => void;
   onClose: () => void;
 }) {
+  const { FONT, FACE, FAMILY, BLACK } = useControlColors();
   const form = useForm(["name", "to"]);
   const [name, setName] = useState("Link");
   const [to, setTo] = useState("");
@@ -1969,7 +2757,7 @@ function NewLink({
           gap: 12,
           flexDirection: "row",
           backgroundColor: FACE,
-          fontFamily: "pixel",
+          fontFamily: FAMILY,
           color: BLACK,
         }}
       >
@@ -2028,6 +2816,8 @@ function Properties({
   failed: (e: unknown) => void;
   onClose: () => void;
 }) {
+  const { FONT, FACE, FAMILY, BLACK } = useControlColors();
+  const seven = useSeven();
   const files = sessionFiles();
   const path = paths[0];
   const many = paths.length > 1;
@@ -2161,8 +2951,8 @@ function Properties({
           ? `Properties of ${paths.length} items`
           : `Properties of ${basename(path)}`
       }
-      width={356}
-      height={link ? 300 : 398}
+      width={seven ? 367 : 356}
+      height={(link ? 300 : 398) + (seven ? 24 : 0)}
       onClose={onClose}
       testID="files-props"
     >
@@ -2171,115 +2961,117 @@ function Properties({
         onEnter={ok}
         onEscape={onClose}
         style={{
-          padding: 12,
+          padding: seven ? 7 : 12,
           gap: 6,
           backgroundColor: FACE,
-          fontFamily: "pixel",
+          fontFamily: FAMILY,
           color: BLACK,
         }}
       >
-        <View style={{ flexDirection: "row", gap: 14, alignItems: "center" }}>
-          <AppIcon
-            icon={
-              many
-                ? FILE
-                : mount !== undefined
-                  ? DISK
-                  : path === "/"
+        <SheetPage tab="General">
+          <View style={{ flexDirection: "row", gap: 14, alignItems: "center" }}>
+            <AppIcon
+              icon={
+                many
+                  ? FILE
+                  : mount !== undefined
                     ? DISK
-                    : artOf(entry)
-            }
-            size={32}
-          />
-          <Text
-            testID="files-props-name"
-            numberOfLines={1}
-            style={{ fontSize: FONT, flexShrink: 1 }}
-          >
-            {many ? `${paths.length} items` : basename(path)}
-          </Text>
-        </View>
-        <Etched />
-        {many
-          ? null
-          : row(
-              "Type:",
-              mount !== undefined
-                ? `Filesystem (${mount.type})`
-                : describeKind(entry),
-            )}
-        {row("Location:", dirname(path))}
-        {row("Size:", size)}
-        {row("Contains:", inside)}
-        {link ? row("Leads to:", target) : null}
-        {mount !== undefined
-          ? row(
-              "Free:",
-              `${sizeText(mount.available * 4096)} of ${sizeText(mount.total * 4096)}`,
-            )
-          : null}
-        {many ? null : row("Modified:", fileTime(stat.mtime))}
-        {many ? null : row("Accessed:", fileTime(stat.atime))}
-        {many
-          ? null
-          : row(
-              "Owner:",
-              <View
-                style={{ flexDirection: "row", gap: 6, alignItems: "center" }}
-              >
-                <TextInput
-                  form={form}
-                  name="owner"
-                  value={owner}
-                  onChange={setOwner}
-                  width={96}
-                  disabled={me?.uid !== 0 || link}
-                  testID="files-props-owner"
-                />
-                <Text style={{ fontSize: FONT }}>Group:</Text>
-                <TextInput
-                  form={form}
-                  name="group"
-                  value={group}
-                  onChange={setGroup}
-                  width={96}
-                  disabled={!mine || link}
-                  testID="files-props-group"
-                />
-              </View>,
-            )}
-        {link ? null : (
-          <Group label={`Permissions: ${modeText(mode)}`}>
-            {(
-              [
-                ["Owner", 0o100],
-                ["Group", 0o10],
-                ["Others", 0o1],
-              ] as const
-            ).map(([label, x]) => (
-              <View
-                key={label}
-                style={{ flexDirection: "row", alignItems: "center" }}
-              >
-                <View style={{ width: 58 }}>
-                  <Text style={{ fontSize: FONT }}>{label}</Text>
+                    : path === "/"
+                      ? DISK
+                      : artOf(entry)
+              }
+              size={32}
+            />
+            <Text
+              testID="files-props-name"
+              numberOfLines={1}
+              style={{ fontSize: FONT, flexShrink: 1 }}
+            >
+              {many ? `${paths.length} items` : basename(path)}
+            </Text>
+          </View>
+          <Etched />
+          {many
+            ? null
+            : row(
+                "Type:",
+                mount !== undefined
+                  ? `Filesystem (${mount.type})`
+                  : describeKind(entry),
+              )}
+          {row("Location:", dirname(path))}
+          {row("Size:", size)}
+          {row("Contains:", inside)}
+          {link ? row("Leads to:", target) : null}
+          {mount !== undefined
+            ? row(
+                "Free:",
+                `${sizeText(mount.available * 4096)} of ${sizeText(mount.total * 4096)}`,
+              )
+            : null}
+          {many ? null : row("Modified:", fileTime(stat.mtime))}
+          {many ? null : row("Accessed:", fileTime(stat.atime))}
+          {many
+            ? null
+            : row(
+                "Owner:",
+                <View
+                  style={{ flexDirection: "row", gap: 6, alignItems: "center" }}
+                >
+                  <TextInput
+                    form={form}
+                    name="owner"
+                    value={owner}
+                    onChange={setOwner}
+                    width={96}
+                    disabled={me?.uid !== 0 || link}
+                    testID="files-props-owner"
+                  />
+                  <Text style={{ fontSize: FONT }}>Group:</Text>
+                  <TextInput
+                    form={form}
+                    name="group"
+                    value={group}
+                    onChange={setGroup}
+                    width={96}
+                    disabled={!mine || link}
+                    testID="files-props-group"
+                  />
+                </View>,
+              )}
+          {link ? null : (
+            <Group label={`Permissions: ${modeText(mode)}`}>
+              {(
+                [
+                  ["Owner", 0o100],
+                  ["Group", 0o10],
+                  ["Others", 0o1],
+                ] as const
+              ).map(([label, x]) => (
+                <View
+                  key={label}
+                  style={{ flexDirection: "row", alignItems: "center" }}
+                >
+                  <View style={{ width: 58 }}>
+                    <Text style={{ fontSize: FONT }}>{label}</Text>
+                  </View>
+                  {bit(4 * x, "Read")}
+                  {bit(2 * x, "Write")}
+                  {bit(x, kindOf(entry) === "folder" ? "Search" : "Execute")}
                 </View>
-                {bit(4 * x, "Read")}
-                {bit(2 * x, "Write")}
-                {bit(x, kindOf(entry) === "folder" ? "Search" : "Execute")}
+              ))}
+              <View style={{ flexDirection: "row", alignItems: "center" }}>
+                <View style={{ width: 58 }}>
+                  <Text style={{ fontSize: FONT }}>Special</Text>
+                </View>
+                {bit(0o4000, "Set-UID")}
+                {bit(0o2000, "Set-GID")}
+                {bit(0o1000, "Sticky")}
               </View>
-            ))}
-            <View style={{ flexDirection: "row", alignItems: "center" }}>
-              <View style={{ width: 58 }}>
-                <Text style={{ fontSize: FONT }}>Special</Text>
-              </View>
-              {bit(0o4000, "Set-UID")}
-              {bit(0o2000, "Set-GID")}
-              {bit(0o1000, "Sticky")}
-            </View>
-          </Group>
-        )}
-        <View style={{ flexGrow: 1 }} />
+            </Group>
+          )}
+        </SheetPage>
+        {seven ? null : <View style={{ flexGrow: 1 }} />}
         <View style={{ flexDirection: "row", justifyContent: "end", gap: 6 }}>
           <PushButton
             label="OK"

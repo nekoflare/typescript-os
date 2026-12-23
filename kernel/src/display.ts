@@ -16,7 +16,9 @@
 // what fb.c wrote (flush), as news. One that draws the pointer itself (a
 // cursor plane) is given it here, in screen pixels: the image (enlarged
 // by the UI scale) and where it is; fb.c draws it instead when the image
-// is too big for the plane or inverts what's under it. An adapter's modes
+// is too big for the plane or inverts what's under it. (When a GPU
+// composites the screen, nothing of fb.c's shows: the compositor draws it
+// then, followPointer.) An adapter's modes
 // may change (a VM's window was resized): when the display was in the one
 // it preferred, it follows to the new one.
 import {
@@ -311,6 +313,24 @@ let hwCursor = false;
 let cursorNow: Cursor | undefined;
 let pointerNow: { x: number; y: number } | undefined;
 
+/** The pointer where no plane shows it: its image, and where its hot spot is, in logical pixels. */
+export type DrawnPointer = { cursor: Cursor; x: number; y: number };
+let follower: ((p: DrawnPointer | null) => void) | null = null;
+/** Tells `f` (at once, too) of the pointer whenever the display doesn't draw it itself; null: it does, or it's hidden. */
+export function followPointer(
+  f: ((p: DrawnPointer | null) => void) | null,
+): void {
+  follower = f;
+  tellFollower();
+}
+function tellFollower(): void {
+  follower?.(
+    hwCursor || pointerNow === undefined
+      ? null
+      : { cursor: cursorNow ?? ARROW, ...pointerNow },
+  );
+}
+
 /** Has fb.ts tell `a` what it wants to be told. */
 function hook(a: DisplayAdapter): void {
   if (hwCursor) {
@@ -330,6 +350,7 @@ function hook(a: DisplayAdapter): void {
     pointer: (x, y) => {
       pointerNow = x === undefined ? undefined : { x: x, y: y! };
       if (hwCursor) movePointer();
+      else tellFollower();
     },
   });
 }
@@ -347,12 +368,14 @@ function giveCursor(): void {
       hwCursor = false;
       fbHardwareCursor(false);
     }
+    tellFollower();
     return;
   }
   hw!.image(img.pixels, img.width, img.height, img.hotX, img.hotY);
   if (!hwCursor) {
     hwCursor = true;
     fbHardwareCursor(true);
+    tellFollower();
   }
   movePointer();
 }

@@ -1,7 +1,8 @@
 // The pictures the kernel carries (kernel/images/), in .rodata, for the
 // shell to decode in TypeScript (src/image.ts): the ones shown on the
-// desktop, then apps' artwork (images/ie/: Internet Explorer 5.5's own
-// bitmaps; images/gpu/: GPUs' badges, for GPUInfo). The order is src/image.ts's IMAGE_FILES, then ART_FILES.
+// desktop, then apps' artwork (images/ie/ and images/ie8/: Internet
+// Explorer 5.5's own bitmaps, and 8's; images/gpu/: GPUs' badges, for GPUInfo; images/mines/ and
+// images/paint/: Windows 7's Minesweeper and Paint; where each is from is in src/image.ts). The order is src/image.ts's IMAGE_FILES, then ART_FILES.
 #include <stdint.h>
 #include "../runtime/src/object.h"
 
@@ -12,7 +13,18 @@
   X(ie_page, "ie/page.png") X(ie_zone_internet, "ie/zone-internet.png") X(ie_about_logo, "ie/about-logo.png") \
   X(ie_flag, "ie/flag.png") X(ie_pagerror, "ie/pagerror.png") X(ie_refresh, "ie/refresh.png")            \
   X(ie_search, "ie/search.png") X(ie_back, "ie/back.png") X(ie_picture, "ie/picture.png") X(ie_broken, "ie/broken.png") \
-  X(gpu_intel_iris_xe, "gpu/intel-iris-xe.svg") X(gpu_intel_arc, "gpu/intel-arc.png") X(gpu_intel_arc_2, "gpu/intel-arc-2.png")
+  X(gpu_intel_iris_xe, "gpu/intel-iris-xe.svg") X(gpu_intel_arc, "gpu/intel-arc.png") X(gpu_intel_arc_2, "gpu/intel-arc-2.png") \
+  X(mines_board, "mines/board.png") X(mines_mine, "mines/mine.png") X(mines_clock, "mines/clock.png")    \
+  X(mines_trip, "mines/trip.png") X(mines_frame, "mines/frame.png")                    \
+  X(paint_small, "paint/small.png") X(paint_large, "paint/large.png") X(paint_button, "paint/button.png")      \
+  X(ie8_travel_plate, "ie8/travel-plate.png") X(ie8_travel_enabled, "ie8/travel-enabled.png")            \
+  X(ie8_travel_hot, "ie8/travel-hot.png") X(ie8_travel_pressed, "ie8/travel-pressed.png")                \
+  X(ie8_travel_disabled, "ie8/travel-disabled.png") X(ie8_address_rest, "ie8/address-rest.png")          \
+  X(ie8_address_hot, "ie8/address-hot.png") X(ie8_address_pressed, "ie8/address-pressed.png")            \
+  X(ie8_search, "ie8/search.png") X(ie8_busy, "ie8/busy.png") X(ie8_favorites, "ie8/favorites.png") \
+  X(ie8_noconnect, "ie8/noconnect.png") X(ie8_info, "ie8/info.png") X(ie8_bullet, "ie8/bullet.png")      \
+  X(ie8_more, "ie8/more.png") X(ie8_less, "ie8/less.png") X(ie8_logo, "ie8/logo.png")                    \
+  X(ie8_gradient, "ie8/gradient.jpg")
 
 #define IMAGE_FILE(name, file)                \
   __asm__(".section .rodata.image_" #name ",\"a\"\n" \

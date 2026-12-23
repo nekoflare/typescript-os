@@ -29,6 +29,9 @@ import {
   textSize,
 } from "./text";
 import type { Shaped } from "./text";
+import { glassPart, glassRows } from "./glass";
+import type { GlassPart } from "./glass";
+import type { Glass } from "./scene";
 
 /** The font size (pixels per em) text gets by default. */
 export const DEFAULT_FONT_SIZE = 16;
@@ -486,21 +489,43 @@ export function dither(
   touched(rx0, ry0, rx1, ry1);
 }
 
-/** Inverts every other pixel of a rectangle (what is there, XORed in a checkerboard): Windows' DrawFocusRect, for 1-pixel-thin edges. */
-export function invertDots(x: number, y: number, w: number, h: number): void {
+/** Inverts every other pixel of a rectangle (what is there, XORed in a checkerboard): Windows' DrawFocusRect, for 1-pixel-thin edges. With `alone`, what's under them isn't in the target but below it (a layer a compositor puts over others), and where nothing is, they're black. */
+export function invertDots(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  alone = false,
+): void {
   if (!clipped(x, y, w, h)) return;
   const parity = (ox + oy) & 1;
   for (let y = ry0; y < ry1; y++) {
     const row = y * tw;
     for (let x = rx0 + ((rx0 + y + parity) & 1); x < rx1; x += 2)
-      pixels[row + x] ^= 0xffffff;
+      if (alone && pixels[row + x] === 0) pixels[row + x] = OPAQUE;
+      else pixels[row + x] ^= 0xffffff;
   }
   touched(rx0, ry0, rx1, ry1);
 }
 
-/** Blends a surface over the target, its top left at (x, y), clipped (source-over). */
-export function compose(s: Surface, x: number, y: number): void {
-  if (!clipped(x, y, s.width, s.height)) return;
+/** Blends a surface over the target, its top left at (x, y), clipped (source-over), all of it at `opacity` (0-255). */
+export function compose(s: Surface, x: number, y: number, opacity = 255): void {
+  if (opacity <= 0 || !clipped(x, y, s.width, s.height)) return;
+  if (opacity < 255) {
+    const sx = coord(x) - ox;
+    const sy = coord(y) - oy;
+    for (let row = ry0; row < ry1; row++)
+      fadedRow(
+        pixels,
+        row * tw + rx0,
+        s.pixels,
+        (row - sy) * s.width + rx0 - sx,
+        rx1 - rx0,
+        opacity,
+      );
+    touched(rx0, ry0, rx1, ry1);
+    return;
+  }
   composeRows(
     pixels,
     tw,
@@ -568,6 +593,32 @@ function overRow(
       ag = ((ag + ((ag >>> 8) & 0xff00ff)) >>> 8) & 0xff00ff;
       dst[d + i] = c + ((ag << 8) | rb);
     }
+  }
+}
+
+/** Draws n premultiplied pixels over others, at opacity `o` (0-255). */
+function fadedRow(
+  dst: Uint32Array,
+  d: number,
+  src: Uint32Array,
+  s: number,
+  n: number,
+  o: number,
+): void {
+  const f = o & 255;
+  for (let i = 0; i < n; i++) {
+    const q = src[s + i] | 0;
+    let crb = (q & 0xff00ff) * f + 0x800080;
+    let cag = ((q >>> 8) & 0xff00ff) * f + 0x800080;
+    crb = ((crb + ((crb >>> 8) & 0xff00ff)) >>> 8) & 0xff00ff;
+    cag = ((cag + ((cag >>> 8) & 0xff00ff)) >>> 8) & 0xff00ff;
+    const p = dst[d + i] | 0;
+    const k = 255 - (cag >>> 16);
+    let rb = (p & 0xff00ff) * k + 0x800080;
+    let ag = ((p >>> 8) & 0xff00ff) * k + 0x800080;
+    rb = ((rb + ((rb >>> 8) & 0xff00ff)) >>> 8) & 0xff00ff;
+    ag = ((ag + ((ag >>> 8) & 0xff00ff)) >>> 8) & 0xff00ff;
+    dst[d + i] = ((cag + ag) << 8) | (crb + rb) | 0;
   }
 }
 
@@ -807,6 +858,438 @@ function roundRectRows(
   }
 }
 
+// ---------------------------------------------------------------- soft light
+//
+// What glass looks are drawn with: shapes that let what's under them
+// through, on pixels that may do so themselves (a layer's, premultiplied),
+// each corner with a radius of its own.
+
+/** The radii of a box's corners: top left, top right, bottom right, bottom left. */
+export type Radii = readonly [number, number, number, number];
+
+/** 0xRRGGBB at opacity `alpha` (0-255), premultiplied. */
+export function premultiplied(color: number, alpha: number): number {
+  const a = alpha <= 0 ? 0 : alpha >= 255 ? 255 : Math.round(alpha);
+  return scale4((color | OPAQUE) >>> 0, a);
+}
+
+/** Draws one premultiplied color over n pixels. */
+function overRun(px: Uint32Array, from: number, n: number, src: number): void {
+  const c = src | 0;
+  const k = 255 - (c >>> 24);
+  if (k === 0) {
+    for (let i = 0; i < n; i++) px[from + i] = c;
+    return;
+  }
+  if (c === 0) return;
+  for (let i = 0; i < n; i++) {
+    const p = px[from + i] | 0;
+    let rb = (p & 0xff00ff) * k + 0x800080;
+    let ag = ((p >>> 8) & 0xff00ff) * k + 0x800080;
+    rb = ((rb + ((rb >>> 8) & 0xff00ff)) >>> 8) & 0xff00ff;
+    ag = ((ag + ((ag >>> 8) & 0xff00ff)) >>> 8) & 0xff00ff;
+    px[from + i] = (c + (rb | (ag << 8))) | 0;
+  }
+}
+
+/** How much of the pixel at (col, row) a box w x h covers, 0 to 255, both from its top left, that's inset by t in one whose corners are r0 to r3 (Radii). */
+function covered(
+  col: number,
+  row: number,
+  w: number,
+  h: number,
+  t: number,
+  r0: number,
+  r1: number,
+  r2: number,
+  r3: number,
+): number {
+  const left = col * 2 < w;
+  const outer = row * 2 < h ? (left ? r0 : r1) : left ? r3 : r2;
+  const hw = w * 0.5 - t;
+  const hh = h * 0.5 - t;
+  if (hw <= 0 || hh <= 0) return 0;
+  const r = outer > t ? outer - t : 0;
+  return Math.floor(
+    coverage(
+      rrectDistance(col + 0.5 - w * 0.5, row + 0.5 - h * 0.5, hw, hh, r),
+    ) *
+      255 +
+      0.5,
+  );
+}
+
+/** A color for each row of what's drawn, from the clip's first on. */
+let rowColors = new Uint32Array(64);
+
+/** A color of a gradient, how opaque it is there (0-255), and where that is, from 0 to 1. */
+export type GradientStop = {
+  readonly at: number;
+  readonly color: number;
+  readonly alpha: number;
+};
+
+/** The premultiplied color at `t` (0 to 1) of a gradient. */
+function gradientAt(stops: readonly GradientStop[], t: number): number {
+  let k = 0;
+  while (k < stops.length && stops[k].at <= t) k++;
+  if (k === 0) return premultiplied(stops[0].color, stops[0].alpha);
+  const a = stops[k - 1];
+  const from = premultiplied(a.color, a.alpha);
+  if (k === stops.length) return from;
+  const b = stops[k];
+  return mix(
+    from,
+    premultiplied(b.color, b.alpha),
+    Math.round(((t - a.at) / (b.at - a.at)) * 4096),
+    4096,
+  );
+}
+
+/**
+ * A box with everything that may shine through: inside an outline `t` pixels
+ * thick of the premultiplied color `line`, a fill, one premultiplied color
+ * or a gradient over the box's whole height, and on that, along the
+ * outline, a line one pixel wide of the premultiplied color `inner` (0:
+ * none). Each covers its part of a pixel at the corners, beside the others.
+ */
+export function panel(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  radii: Radii,
+  fillWith: number | readonly GradientStop[],
+  t: number,
+  line: number,
+  inner: number,
+): void {
+  const wd = coord(w);
+  const ht = coord(h);
+  if (wd <= 0 || ht <= 0 || !clipped(x, y, wd, ht)) return;
+  const top = coord(y) - oy;
+  const n = ry1 - ry0;
+  if (rowColors.length < n) rowColors = new Uint32Array(n);
+  if (typeof fillWith === "number") rowColors.fill(fillWith, 0, n);
+  else if (fillWith.length === 0) rowColors.fill(0, 0, n);
+  else
+    for (let i = 0; i < n; i++)
+      rowColors[i] = gradientAt(
+        fillWith,
+        (ry0 + i - top) / (ht > 1 ? ht - 1 : 1),
+      );
+  panelRows(
+    pixels,
+    tw,
+    rx0,
+    ry0,
+    rx1,
+    ry1,
+    coord(x) - ox,
+    top,
+    wd,
+    ht,
+    radius(coord(radii[0]), wd, ht),
+    radius(coord(radii[1]), wd, ht),
+    radius(coord(radii[2]), wd, ht),
+    radius(coord(radii[3]), wd, ht),
+    Math.max(0, coord(t)),
+    rowColors,
+    line >>> 0,
+    inner >>> 0,
+  );
+  touched(rx0, ry0, rx1, ry1);
+}
+
+function panelRows(
+  px: Uint32Array,
+  stride: number,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r0: number,
+  r1: number,
+  r2: number,
+  r3: number,
+  t: number,
+  colors: Uint32Array,
+  line: number,
+  inner: number,
+): void {
+  const rim = inner === 0 ? t : t + 1;
+  const innerAlpha = inner >>> 24;
+  for (let row = y0; row < y1; row++) {
+    const base = row * stride;
+    const ry = row - y;
+    const fill = colors[row - y0] >>> 0;
+    // The columns at the row's ends that aren't as those between them.
+    const l = ry < r0 ? r0 : ry >= h - r3 ? r3 : 0;
+    const r = ry < r1 ? r1 : ry >= h - r2 ? r2 : 0;
+    let from = x + (l > rim ? l : rim);
+    let to = x + w - (r > rim ? r : rim);
+    if (from > x1) from = x1;
+    if (from < x0) from = x0;
+    if (to > x1) to = x1;
+    if (to < from) to = from;
+    let between = fill;
+    if (ry < t || ry >= h - t) between = line;
+    else if (ry < rim || ry >= h - rim)
+      between = (inner + scale4(fill, 255 - innerAlpha)) >>> 0;
+    if (to > from) overRun(px, base + from, to - from, between);
+    for (let col = x0; col < x1; col++) {
+      if (col === from) {
+        col = to;
+        if (col >= x1) break;
+      }
+      const rx = col - x;
+      const co = covered(rx, ry, w, h, 0, r0, r1, r2, r3);
+      if (co === 0) continue;
+      const ci = t === 0 ? co : covered(rx, ry, w, h, t, r0, r1, r2, r3);
+      const cf = rim === t ? ci : covered(rx, ry, w, h, rim, r0, r1, r2, r3);
+      // Of 255: the outline, the line inside it, and the fill, also where that line lets it through.
+      const edge = ci < co ? co - ci : 0;
+      const lit = cf < ci ? ci - cf : 0;
+      const c =
+        scale4(line, edge) +
+        scale4(inner, lit) +
+        scale4(fill, ci - Math.floor((lit * innerAlpha + 127) / 255));
+      px[base + col] = c + scale4(px[base + col], 255 - (c >>> 24));
+    }
+  }
+}
+
+/**
+ * A soft light in the box at (x, y), w x h, inset by `t` from one with the
+ * corners `radii`: an ellipse around (cx, cy), rx and ry from its middle to
+ * its edge, `alpha` (0-255) of `color` there and fading out smoothly; `flat`:
+ * nearly as bright over half of the way, and only then fading.
+ */
+export function glow(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  radii: Radii,
+  t: number,
+  cx: number,
+  cy: number,
+  rx: number,
+  ry: number,
+  color: number,
+  alpha: number,
+  flat = false,
+): void {
+  const wd = coord(w);
+  const ht = coord(h);
+  const T = Math.max(0, coord(t));
+  if (rx <= 0 || ry <= 0 || alpha <= 0) return;
+  if (!clipped(coord(x) + T, coord(y) + T, wd - 2 * T, ht - 2 * T)) return;
+  glowRows(
+    pixels,
+    tw,
+    rx0,
+    ry0,
+    rx1,
+    ry1,
+    coord(x) - ox,
+    coord(y) - oy,
+    wd,
+    ht,
+    radius(coord(radii[0]), wd, ht),
+    radius(coord(radii[1]), wd, ht),
+    radius(coord(radii[2]), wd, ht),
+    radius(coord(radii[3]), wd, ht),
+    T,
+    cx - ox,
+    cy - oy,
+    rx,
+    ry,
+    (color | OPAQUE) >>> 0,
+    Math.min(255, alpha),
+    flat ? 1 : 0,
+  );
+  touched(rx0, ry0, rx1, ry1);
+}
+
+function glowRows(
+  px: Uint32Array,
+  stride: number,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r0: number,
+  r1: number,
+  r2: number,
+  r3: number,
+  t: number,
+  cx: number,
+  cy: number,
+  rx: number,
+  ry: number,
+  color: number,
+  alpha: number,
+  flat: number,
+): void {
+  for (let row = y0; row < y1; row++) {
+    const v = (row + 0.5 - cy) / ry;
+    const above = 1 - v * v;
+    if (above <= 0) continue;
+    const reach = rx * Math.sqrt(above);
+    const from = Math.max(x0, Math.floor(cx - reach));
+    const to = Math.min(x1, Math.ceil(cx + reach));
+    const line = row - y;
+    const l = line < r0 ? r0 : line >= h - r3 ? r3 : 0;
+    const r = line < r1 ? r1 : line >= h - r2 ? r2 : 0;
+    const base = row * stride;
+    for (let col = from; col < to; col++) {
+      const u = (col + 0.5 - cx) / rx;
+      const inside = above - u * u;
+      if (inside <= 0) continue;
+      const f = flat === 1 ? inside * (2 - inside) : inside;
+      let a = Math.floor(f * f * alpha + 0.5);
+      if (col < x + l || col >= x + w - r)
+        a = Math.floor(
+          (a * covered(col - x, line, w, h, t, r0, r1, r2, r3) + 127) / 255,
+        );
+      if (a === 0) continue;
+      px[base + col] = scale4(color, a) + scale4(px[base + col], 255 - a);
+    }
+  }
+}
+
+/** Makes what the box covers transparent again, its corners cut as they're rounded: glass is there, and not the shadow it casts. */
+export function cutOut(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  radii: Radii,
+): void {
+  const wd = coord(w);
+  const ht = coord(h);
+  if (wd <= 0 || ht <= 0 || !clipped(x, y, wd, ht)) return;
+  const X = coord(x) - ox;
+  const Y = coord(y) - oy;
+  const [r0, r1, r2, r3] = radii.map((r) => radius(coord(r), wd, ht));
+  for (let row = ry0; row < ry1; row++) {
+    const line = row - Y;
+    const l = line < r0 ? r0 : line >= ht - r3 ? r3 : 0;
+    const r = line < r1 ? r1 : line >= ht - r2 ? r2 : 0;
+    const base = row * tw;
+    const from = Math.max(rx0, Math.min(rx1, X + l));
+    const to = Math.max(from, Math.min(rx1, X + wd - r));
+    pixels.fill(0, base + from, base + to);
+    for (let col = rx0; col < rx1; col++) {
+      if (col === from) {
+        col = to;
+        if (col >= rx1) break;
+      }
+      const c = covered(col - X, line, wd, ht, 0, r0, r1, r2, r3);
+      pixels[base + col] = scale4(pixels[base + col], 255 - c);
+    }
+  }
+  touched(rx0, ry0, rx1, ry1);
+}
+
+// ---------------------------------------------------------------- glass
+
+let glassLine = new Uint32Array(0);
+
+/** A part of the screen: [x0, x1) x [y0, y1). */
+export type GlassArea = { x0: number; y0: number; x1: number; y1: number };
+
+/**
+ * Turns what's in the target into glass in `areas` (screen coordinates,
+ * apart from each other and inside the clip and the target), with what's
+ * around them for as far as the glass's blur reaches (glassReach). The glass
+ * is the box (x, y, w, h), its corners rounded by its radius, and drawn at
+ * `opacity` (0-255). The screen's W x H, whose edges the blur stops at.
+ */
+export function backdrop(
+  g: Glass,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  opacity: number,
+  areas: GlassArea[],
+  W: number,
+  H: number,
+): void {
+  const R = radius(coord(g.radius), w, h);
+  const parts: GlassPart[] = [];
+  for (const a of areas)
+    parts.push(glassPart(g, pixels, tw, ox, oy, W, H, a.x0, a.y0, a.x1, a.y1));
+  for (const p of parts) {
+    const n = p.x1 - p.x0;
+    if (glassLine.length < n) glassLine = new Uint32Array(n);
+    const out = glassLine;
+    glassRows(g, p, W, H, out, (row) => {
+      const at = (row - oy) * tw - ox + p.x0;
+      const line = row - y;
+      const corner = line < R || line >= h - R ? R : 0;
+      if (opacity >= 255 && corner === 0) {
+        copyRow(pixels, at, out, 0, n);
+        return;
+      }
+      const from = Math.min(n, Math.max(0, x + corner - p.x0));
+      const to = Math.max(from, Math.min(n, x + w - corner - p.x0));
+      const mixed = (i: number): void => {
+        const c = covered(p.x0 + i - x, line, w, h, 0, R, R, R, R);
+        const o = opacity >= 255 ? c : Math.floor((c * opacity + 127) / 255);
+        pixels[at + i] = over(pixels[at + i], out[i], o);
+      };
+      for (let i = 0; i < from; i++) mixed(i);
+      if (opacity >= 255) copyRow(pixels, at + from, out, from, to - from);
+      else fadedRow(pixels, at + from, out, from, to - from, opacity);
+      for (let i = to; i < n; i++) mixed(i);
+    });
+    touched(p.x0 - ox, p.y0 - oy, p.x1 - ox, p.y1 - oy);
+  }
+}
+
+/** Copies w x h pixels at (x, y) of the screen from a surface whose top left is at (sx, sy) there to the target. */
+export function copyFrom(
+  s: Surface,
+  sx: number,
+  sy: number,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+): void {
+  if (!clipped(x, y, w, h)) return;
+  for (let row = ry0; row < ry1; row++)
+    copyRow(
+      pixels,
+      row * tw + rx0,
+      s.pixels,
+      (row + oy - sy) * s.width + rx0 + ox - sx,
+      rx1 - rx0,
+    );
+  touched(rx0, ry0, rx1, ry1);
+}
+
+/** What was drawn on the current screen since the last present needn't be presented: a compositor shows it. */
+export function discard(): void {
+  dirty.fill(0);
+}
+
+/** Whether s is the framebuffer's screen. */
+export function isFramebuffer(s: Screen): boolean {
+  return s === fbScreen;
+}
+
 /**
  * The soft shadow of a box with corners of radius `r`, cast `dy` pixels down:
  * `alpha` (0-255) of black, fading out over `depth` pixels around it
@@ -1002,6 +1485,126 @@ export const ICONS = [
   "graphics_card",
   // Windows 98's joystick (win95-winxp_icons: w98_joystick): Chromeball's
   "joystick",
+  // Windows 98's flag, which is 95's (win95-winxp_icons: w98_windows): Switch to W95's
+  "windows_flag",
+  // Windows 7's, for the aero look (shell/aero/icons.ts says which stands for which), unchanged:
+  // its DLLs' own (imageres, shell32, netcenter, pnidui, SndVolSSO, ActionCenter), as
+  // github.com/FadeMind/W-ICO, github.com/Visnalize/resources and github.com/Alfly-Alyx/shell64.dll
+  // have them; the last has each one's fingerprint, by which they were checked. Programs' and
+  // devices' are from the first two. The start orb is explorer.exe's picture of it, at rest, under
+  // the pointer and pressed (github.com/Win761/Windows-7-skin), the calculator is from
+  // github.com/elated-emu/KDE-Win7-Icons, and the flag, on its orb, from
+  // github.com/B00merang-Artwork/Windows-7: PNGs, put into .ico files with their pixels as they were
+  // mIRC's is mIRC 7.86's own (mirc.exe's first)
+  // Internet Explorer's home and page are the ieframe.dll's (100 and 110), and its globe the
+  // inetcpl.cpl's (1313), of Internet Explorer 8 (IE8-WindowsXP-x86-ENU.exe, download.microsoft.com)
+  "aero_calculator",
+  "aero_card",
+  "aero_cdrom",
+  "aero_chess",
+  "aero_chip",
+  "aero_computer",
+  "aero_connection",
+  "aero_connection_new",
+  "aero_console",
+  "aero_control_panel",
+  "aero_cross",
+  "aero_desktop",
+  "aero_devices",
+  "aero_disk",
+  "aero_display",
+  "aero_downloads",
+  "aero_error",
+  "aero_explorer",
+  "aero_file",
+  "aero_flag",
+  "aero_floppy",
+  "aero_folder",
+  "aero_folder_open",
+  "aero_fonts",
+  "aero_games",
+  "aero_go",
+  "aero_help",
+  "aero_ie",
+  "aero_ie_globe",
+  "aero_ie_home",
+  "aero_ie_page",
+  "aero_info",
+  "aero_infrared",
+  "aero_key",
+  "aero_keyboard",
+  "aero_library_documents",
+  "aero_library_music",
+  "aero_library_pictures",
+  "aero_library_videos",
+  "aero_media",
+  "aero_minesweeper",
+  "aero_mirc",
+  "aero_modem",
+  "aero_monitor",
+  "aero_mouse",
+  "aero_music_cd",
+  "aero_network",
+  "aero_network_connections",
+  "aero_no",
+  "aero_notepad",
+  "aero_package",
+  "aero_paint",
+  "aero_performance",
+  "aero_personalization",
+  "aero_picture_file",
+  "aero_pictures",
+  "aero_plug",
+  "aero_power",
+  "aero_powershell",
+  "aero_preview_pane",
+  "aero_printer",
+  "aero_program",
+  "aero_recycle_empty",
+  "aero_recycle_full",
+  "aero_refresh",
+  "aero_screensaver",
+  "aero_script_file",
+  "aero_search",
+  "aero_shield",
+  "aero_shortcut",
+  "aero_sound_file",
+  "aero_sound_off",
+  "aero_sound_on",
+  "aero_speaker",
+  "aero_speakers",
+  "aero_star",
+  "aero_start_orb",
+  "aero_start_orb_hot",
+  "aero_start_orb_pressed",
+  "aero_system_disk",
+  "aero_system_sounds",
+  "aero_text_file",
+  "aero_tray_flag",
+  "aero_tray_flag_alert",
+  "aero_tray_network",
+  "aero_tray_network_limited",
+  "aero_tray_network_none",
+  "aero_tray_speaker_0",
+  "aero_tray_speaker_1",
+  "aero_tray_speaker_2",
+  "aero_tray_speaker_3",
+  "aero_tray_speaker_muted",
+  "aero_tray_speaker_none",
+  "aero_usb",
+  "aero_user",
+  "aero_user_folder",
+  "aero_users",
+  "aero_video_file",
+  "aero_view_details",
+  "aero_view_icons",
+  "aero_view_list",
+  "aero_warning",
+  "aero_wmp_library",
+  "aero_wmp_music",
+  "aero_wmp_pictures",
+  "aero_wmp_playlist",
+  "aero_wmp_videos",
 ] as const;
 export type IconName = (typeof ICONS)[number];
 
@@ -1665,7 +2268,33 @@ function blendRows(
   }
 }
 
-/** Blends coverage `mask` (w x h) in color 0xRRGGBB with its top left at screen (x, y), clipped. */
+/** blendRows, of a color that's `alpha` (0-255) opaque. */
+function blendSoftRows(
+  px: Uint32Array,
+  stride: number,
+  mask: Uint8Array,
+  mw: number,
+  mx: number,
+  my: number,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  color: number,
+  alpha: number,
+): void {
+  for (let y = y0; y < y1; y++) {
+    const row = y * stride;
+    const m = (y - my) * mw - mx;
+    for (let x = x0; x < x1; x++) {
+      const a = Math.floor((mask[m + x] * alpha + 127) / 255);
+      if (a !== 0)
+        px[row + x] = scale4(color, a) + scale4(px[row + x], 255 - a);
+    }
+  }
+}
+
+/** Blends coverage `mask` (w x h) in color 0xRRGGBB, `alpha` (0-255) opaque, with its top left at screen (x, y), clipped. */
 function blendMask(
   x: number,
   y: number,
@@ -1673,6 +2302,7 @@ function blendMask(
   w: number,
   h: number,
   color: number,
+  alpha: number,
 ): void {
   const left = x - ox;
   const top = y - oy;
@@ -1681,6 +2311,24 @@ function blendMask(
   const x1 = left + w > cx1 ? cx1 : left + w;
   const y1 = top + h > cy1 ? cy1 : top + h;
   if (x0 >= x1 || y0 >= y1) return;
+  if (alpha < 255) {
+    blendSoftRows(
+      pixels,
+      tw,
+      mask,
+      w,
+      left,
+      top,
+      x0,
+      y0,
+      x1,
+      y1,
+      (color | OPAQUE) >>> 0,
+      alpha,
+    );
+    touched(x0, y0, x1, y1);
+    return;
+  }
   blendRows(
     pixels,
     tw,
@@ -1710,9 +2358,9 @@ function drawShaped(
   size: number,
   fgs: number[],
   bgs: (number | undefined)[],
+  alpha: number,
 ): void {
   const m = metrics(lineFont, size);
-  const baseline = y + m.baseline;
   const g = line.glyphs;
   for (let i = 0; i < line.count; i++) {
     const o = 1 + 8 * i;
@@ -1721,6 +2369,26 @@ function drawShaped(
     const x0 = Math.floor(x + g[o + 4]);
     fill(x0, y, Math.ceil(x + g[o + 4] + g[o + 7]) - x0, m.lineHeight, bg);
   }
+  eachGlyph(line, x, y + m.baseline, (gx, gy, mask, w, h, part) =>
+    blendMask(gx, gy, mask, w, h, fgs[part], alpha),
+  );
+}
+
+/** Calls `f` for each of a shaped line's glyphs that has a picture, its start at x and its baseline at y: where its coverage goes, that, and which part it's of. */
+function eachGlyph(
+  line: Shaped,
+  x: number,
+  y: number,
+  f: (
+    x: number,
+    y: number,
+    mask: Uint8Array,
+    w: number,
+    h: number,
+    part: number,
+  ) => void,
+): void {
+  const g = line.glyphs;
   for (let i = 0; i < line.count; i++) {
     const o = 1 + 8 * i;
     const face = g[o + 1];
@@ -1729,8 +2397,8 @@ function drawShaped(
     const px = Math.floor(gx);
     const gl = glyph(face, g[o], g[o + 2], Math.trunc((gx - px) * 4));
     if (gl.coverage === null) continue;
-    const gy = baseline - Math.floor(Math.fround(g[o + 6] + 0.5));
-    blendMask(px + gl.x, gy + gl.y, gl.coverage, gl.w, gl.h, fgs[g[o + 3]]);
+    const gy = y - Math.floor(Math.fround(g[o + 6] + 0.5));
+    f(px + gl.x, gy + gl.y, gl.coverage, gl.w, gl.h, g[o + 3]);
   }
 }
 
@@ -1758,6 +2426,7 @@ export function text(
     sz,
     [(fg >>> 0) & 0xffffff],
     [bg === undefined ? undefined : (bg >>> 0) & 0xffffff],
+    255,
   );
   return px + line.width;
 }
@@ -1780,14 +2449,19 @@ export function isRtl(s: string): boolean {
   return paragraphRtl([String(s)]);
 }
 
-/**
- * Draws a line of a paragraph made of differently styled pieces,
- * [text, fg, bg, font, ...] (bg undefined for none; pieces whose text isn't
- * a string are left out), shaped and bidi-reordered together in a paragraph
- * of direction `rtl` (undefined: the line's own); right-to-left lines align
- * to the right of `width`. The line box is that of `lineFont`.
- */
-export function textLine(
+/** A line made of differently styled pieces, shaped, and where it goes. */
+type Line = {
+  shaped: Shaped;
+  x: number;
+  y: number;
+  size: number;
+  font: number;
+  fgs: number[];
+  bgs: (number | undefined)[];
+};
+
+/** textLine's arguments, made a line of; null if there's nothing in it. */
+function lineOf(
   x: number,
   y: number,
   width: number,
@@ -1795,9 +2469,9 @@ export function textLine(
   size?: number,
   lineFont?: number,
   rtl?: boolean,
-): void {
+): Line | null {
   const sz = textSize(size);
-  if (metrics(0, sz).face < 0 || !Array.isArray(parts)) return;
+  if (metrics(0, sz).face < 0 || !Array.isArray(parts)) return null;
   const texts: string[] = [];
   const fonts: number[] = [];
   const fgs: number[] = [];
@@ -1813,19 +2487,132 @@ export function textLine(
     bgs.push(bg === undefined ? undefined : ((bg as number) >>> 0) & 0xffffff);
     fonts.push(fontNumber(parts[i + 3]));
   }
-  if (!texts.length) return;
+  if (!texts.length) return null;
   const r = rtl === undefined ? paragraphRtl(texts) : !!rtl;
-  const line = shape(texts, fonts, sz, r);
+  const shaped = shape(texts, fonts, sz, r);
   let px = position(x);
   const w = position(width);
-  if (r && line.width < w) px += w - line.width;
-  drawShaped(
-    line,
-    px,
-    Math.trunc(position(y)),
-    fontNumber(lineFont),
-    sz,
+  if (r && shaped.width < w) px += w - shaped.width;
+  return {
+    shaped,
+    x: px,
+    y: Math.trunc(position(y)),
+    size: sz,
+    font: fontNumber(lineFont),
     fgs,
     bgs,
-  );
+  };
+}
+
+/**
+ * Draws a line of a paragraph made of differently styled pieces,
+ * [text, fg, bg, font, ...] (bg undefined for none; pieces whose text isn't
+ * a string are left out), shaped and bidi-reordered together in a paragraph
+ * of direction `rtl` (undefined: the line's own); right-to-left lines align
+ * to the right of `width`. The line box is that of `lineFont`. The letters
+ * are `alpha` (0-255) opaque.
+ */
+export function textLine(
+  x: number,
+  y: number,
+  width: number,
+  parts: unknown[],
+  size?: number,
+  lineFont?: number,
+  rtl?: boolean,
+  alpha = 255,
+): void {
+  const l = lineOf(x, y, width, parts, size, lineFont, rtl);
+  if (l !== null)
+    drawShaped(l.shaped, l.x, l.y, l.font, l.size, l.fgs, l.bgs, alpha);
+}
+
+// What textGlow works in: a line's coverage with room around it, and sums.
+let cloud = new Uint8Array(0);
+let cloudToo = new Uint8Array(0);
+
+/**
+ * Averages each of n lines of `len` numbers (`step` apart, the lines `next`
+ * apart) over 2b + 1 of them, what's outside counting as 0.
+ */
+function averageLines(
+  src: Uint8Array,
+  dst: Uint8Array,
+  n: number,
+  next: number,
+  len: number,
+  step: number,
+  b: number,
+): void {
+  const all = 2 * b + 1;
+  const part = Math.floor(65536 / all);
+  for (let j = 0; j < n; j++) {
+    const at = j * next;
+    let sum = 0;
+    for (let i = 0; i < b && i < len; i++) sum += src[at + i * step];
+    for (let i = 0; i < len; i++) {
+      if (i + b < len) sum += src[at + (i + b) * step];
+      if (i > b) sum -= src[at + (i - b - 1) * step];
+      dst[at + i * step] = (sum * part + 32768) >>> 16;
+    }
+  }
+}
+
+/**
+ * The soft cloud behind a line's letters (textLine's arguments): `alpha`
+ * (0-255) of `color` where they are, and fading out over `radius` pixels
+ * around them. Draw it before the line, and before the others of its text.
+ */
+export function textGlow(
+  x: number,
+  y: number,
+  width: number,
+  parts: unknown[],
+  size: number | undefined,
+  lineFont: number | undefined,
+  rtl: boolean | undefined,
+  color: number,
+  alpha: number,
+  reach: number,
+): void {
+  const l = lineOf(x, y, width, parts, size, lineFont, rtl);
+  const b = Math.min(32, Math.ceil(coord(reach) / 2));
+  if (l === null || b <= 0 || alpha <= 0) return;
+  const m = metrics(l.font, l.size);
+  // Letters lean out of their line's box, but not by more than the cloud reaches, or they're cut.
+  const left = Math.floor(l.x) - 2 * b;
+  const top = l.y - 2 * b;
+  const w = Math.ceil(l.shaped.width) + 4 * b + 1;
+  const h = m.lineHeight + 4 * b;
+  // None of it shows here.
+  if (!clipped(left, top, w, h)) return;
+  if (cloud.length < w * h) {
+    cloud = new Uint8Array(w * h);
+    cloudToo = new Uint8Array(w * h);
+  }
+  const mask = cloud;
+  mask.fill(0, 0, w * h);
+  eachGlyph(l.shaped, l.x, l.y + m.baseline, (gx, gy, src, gw, gh) => {
+    const from = Math.max(0, left - gx);
+    const to = Math.min(gw, left + w - gx);
+    for (let j = Math.max(0, top - gy); j < gh && gy + j < top + h; j++) {
+      const at = (gy + j - top) * w + gx - left;
+      for (let i = from; i < to; i++) {
+        const v = src[j * gw + i];
+        if (v > mask[at + i]) mask[at + i] = v;
+      }
+    }
+  });
+  for (let k = 0; k < 2; k++) {
+    averageLines(mask, cloudToo, h, w, w, 1, b);
+    averageLines(cloudToo, mask, w, 1, h, w, b);
+  }
+  // Letters cover but a part of where they are: the cloud is as thick as if it were most of it.
+  for (let i = 0; i < w * h; i++) {
+    const v = 255 - mask[i];
+    if (v === 255) continue;
+    const v2 = v * v;
+    mask[i] = 255 - Math.floor((v2 * v2 * v2) / (255 * 255 * 255 * 255 * 255));
+  }
+  blendMask(left, top, mask, w, h, color, Math.min(254, Math.round(alpha)));
 }

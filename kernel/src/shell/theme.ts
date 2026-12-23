@@ -1,18 +1,28 @@
 // The shell's looks and the theme Settings can change.
 //
-// Three looks: "classic" (a gray, beveled 90s desktop on teal), "original"
-// (Catppuccin Mocha, rounded and antialiased) and "modern" (Windows 11's
+// Four looks: "classic" (a gray, beveled 90s desktop on teal), "original"
+// (Catppuccin Mocha, rounded and antialiased), "modern" (Windows 11's
 // dark mode: its window decorations, measured pixel for pixel, and Segoe UI;
-// ./fluent.ts). Components read the look's
+// ./fluent.ts) and "aero" (Windows 7's: glass, white windows, light blue
+// highlights and Segoe UI; ./aero/). Components read the look's
 // colors by role from the theme context, `const C = useColors()` (base: a
 // window's background, text, subtext, surface0-2 for controls, mantle for
 // cards, crust for the darkest wells, and named hues), so switching looks
 // re-renders whatever uses them, memoized or not. Chrome that differs in
-// shape (windows, the taskbar, the start menu, buttons) asks useClassic().
+// shape (windows, the taskbar, the start menu, buttons) asks useClassic()
+// and useAero().
 import { createContext, useContext } from "react";
 import type { Surface } from "@/fb";
 
-export type Look = "classic" | "original" | "modern";
+export type Look = "classic" | "original" | "modern" | "aero";
+export const LOOK_NAMES: readonly Look[] = [
+  "classic",
+  "original",
+  "modern",
+  "aero",
+];
+export const isLook = (v: unknown): v is Look =>
+  (LOOK_NAMES as readonly unknown[]).includes(v);
 
 const ORIGINAL = {
   crust: 0x11111b,
@@ -98,15 +108,45 @@ const MODERN: Palette = {
   pink: 0xff8fc8,
 };
 
+// Windows 7's: f0f0f0 dialogs (its button face), white fields and lists, black
+// text and a0a0a0 lines; its links' blue, and the blue of what's selected. The
+// other hues are dark enough to be read on white.
+const AERO: Palette = {
+  crust: 0x000000,
+  mantle: 0xffffff,
+  base: 0xf0f0f0,
+  surface0: 0xe5e5e5,
+  surface1: 0xd9d9d9,
+  surface2: 0xa0a0a0,
+  overlay0: 0x8e8f8f,
+  overlay1: 0x838383,
+  subtext: 0x5a5a5a,
+  text: 0x000000,
+  lavender: 0x6a5acd,
+  blue: 0x0066cc,
+  sapphire: 0x3399ff,
+  sky: 0x1e7fc2,
+  teal: 0x0f8a8a,
+  green: 0x1f8b24,
+  yellow: 0x8a6d00,
+  peach: 0xc25a00,
+  maroon: 0x9b2020,
+  red: 0xc42b1c,
+  mauve: 0x7a3fa0,
+  pink: 0xb8307a,
+};
+
 export const PALETTES: Record<Look, Palette> = {
   classic: CLASSIC,
   original: ORIGINAL,
   modern: MODERN,
+  aero: AERO,
 };
 
 /**
  * The terminal's colors, which stay a dark console in every look (classic:
- * cmd's gray on black, for everything; modern: Windows Terminal's Campbell
+ * cmd's gray on black, for everything, and aero, whose cmd is the same but in
+ * color; modern: Windows Terminal's Campbell
  * scheme); the accent is the theme's.
  */
 export type TerminalColors = {
@@ -129,6 +169,16 @@ function terminalColors(theme: Theme): TerminalColors {
       green: 0xc0c0c0,
       sky: 0xc0c0c0,
       accent: 0xc0c0c0,
+    };
+  if (theme.look === "aero")
+    return {
+      background: 0x000000,
+      text: 0xc0c0c0,
+      subtext: 0xc0c0c0,
+      red: 0xff0000,
+      green: 0x00ff00,
+      sky: 0x00ffff,
+      accent: 0xffffff,
     };
   if (theme.look === "modern")
     return {
@@ -155,7 +205,9 @@ function terminalColors(theme: Theme): TerminalColors {
  * A wallpaper: colors (a vertical gradient), maybe a pattern over them
  * (Windows' 8x8 desktop patterns: a byte a row, the high bit leftmost, set
  * bits black), and maybe a picture over that (Paint's Set As Wallpaper,
- * Display Properties' Background), tiled or centered.
+ * Display Properties' Background), tiled or centered. One with `art` is made
+ * for the size of the screen, by that name (./aero/wallpaper.ts), and its
+ * colors stand for it where it's small, or not made yet.
  */
 export type Wallpaper = {
   name: string;
@@ -163,7 +215,47 @@ export type Wallpaper = {
   image?: Surface;
   tile?: boolean;
   pattern?: { name: string; bits: number[] };
+  art?: ArtName;
 };
+/** The wallpapers that are made in code. */
+export type ArtName =
+  "logon" | "aurora" | "bubbles" | "rays" | "meadow" | "dusk";
+
+/**
+ * Windows 7's window colors, as its Personalization has them: the glass's color, and
+ * how much of it there is over what's blurred behind (0-255, its Color intensity).
+ */
+export const GLASS_COLORS: readonly {
+  name: string;
+  color: number;
+  intensity: number;
+}[] = [
+  { name: "Sky", color: 0x74b8fc, intensity: 0x6b },
+  { name: "Twilight", color: 0x0046ad, intensity: 0xa8 },
+  { name: "Sea", color: 0x32cdcd, intensity: 0x80 },
+  { name: "Leaf", color: 0x14a600, intensity: 0x66 },
+  { name: "Lime", color: 0x97d937, intensity: 0x66 },
+  { name: "Sun", color: 0xfadc0e, intensity: 0x54 },
+  { name: "Pumpkin", color: 0xff9c00, intensity: 0x80 },
+  { name: "Ruby", color: 0xce0f0f, intensity: 0xa8 },
+  { name: "Fuchsia", color: 0xff0099, intensity: 0x66 },
+  { name: "Blush", color: 0xfcc7f8, intensity: 0x70 },
+  { name: "Violet", color: 0x6e3ba1, intensity: 0x85 },
+  { name: "Lavender", color: 0x8d5a94, intensity: 0x52 },
+  { name: "Taupe", color: 0x98844c, intensity: 0x66 },
+  { name: "Chocolate", color: 0x4f1b1b, intensity: 0xa8 },
+  { name: "Slate", color: 0x555555, intensity: 0x80 },
+  { name: "Frost", color: 0xfcfcfc, intensity: 0x54 },
+];
+/** The glass's color for the aero look's accent (one that isn't Windows' has Sky's intensity). */
+export const glassColor = (
+  accent: number,
+): { name: string; color: number; intensity: number } =>
+  GLASS_COLORS.find((g) => g.color === accent) ?? {
+    name: "Custom",
+    color: accent,
+    intensity: 0x6b,
+  };
 
 const LOOKS: Record<Look, { accents: number[]; wallpapers: Wallpaper[] }> = {
   classic: {
@@ -213,13 +305,32 @@ const LOOKS: Record<Look, { accents: number[]; wallpapers: Wallpaper[] }> = {
       { name: "Graphite", colors: [0x2b2b2b, 0x0f0f0f] },
     ],
   },
+  aero: {
+    // The windows' glass.
+    accents: GLASS_COLORS.map((g) => g.color),
+    wallpapers: [
+      { name: "Harmony", colors: [0x0a4aa8, 0x0a84e8], art: "aurora" },
+      { name: "Bubbles", colors: [0x1c86d8, 0xa8e6f6], art: "bubbles" },
+      { name: "Rays", colors: [0x0a4f9e, 0x2fa8e0], art: "rays" },
+      { name: "Meadow", colors: [0x3a9be8, 0x7cc142], art: "meadow" },
+      { name: "Dusk", colors: [0x1a2a6c, 0xe08a6a], art: "dusk" },
+    ],
+  },
 };
 
 export const accentsFor = (look: Look): number[] => LOOKS[look].accents;
 export const wallpapersFor = (look: Look): Wallpaper[] =>
   LOOKS[look].wallpapers;
 
-export type Theme = { look: Look; accent: number; wallpaper: Wallpaper };
+export type Theme = {
+  look: Look;
+  accent: number;
+  wallpaper: Wallpaper;
+  /** The aero look's: how much of its color the glass has, 0-255, if that's not what the color has by itself (GLASS_COLORS). */
+  intensity?: number;
+  /** The aero look's: nothing shows through the glass (without "Enable transparency"). */
+  opaque?: boolean;
+};
 
 /** A look's own theme: its first accent and wallpaper. */
 export function themeFor(look: Look): Theme {
@@ -251,11 +362,14 @@ export function themeState(
   };
 }
 
+/** How big the aero look's text is: Windows 7's 9 points. */
+export const AERO_FONT_SIZE = 12;
+
 /**
  * The text style a look's UI inherits from its root (the desktop's, and an
  * app's in an agent of its own, app-agent.ts): its text color, and its font
  * (MS Sans Serif in the classic look; Windows 11's body text, Segoe UI at
- * 14 pixels, in the modern one).
+ * 14 pixels, in the modern one; Windows 7's, Segoe UI at 9 points, in aero).
  */
 export function rootTextStyle(
   look: Look,
@@ -268,8 +382,13 @@ export function rootTextStyle(
   return {
     color: colors.text,
     fontFamily:
-      look === "classic" ? "pixel" : look === "modern" ? "segoe" : "sans-serif",
-    fontSize: look === "modern" ? 14 : undefined,
+      look === "classic"
+        ? "pixel"
+        : look === "modern" || look === "aero"
+          ? "segoe"
+          : "sans-serif",
+    fontSize:
+      look === "modern" ? 14 : look === "aero" ? AERO_FONT_SIZE : undefined,
   };
 }
 
@@ -285,8 +404,15 @@ export const useTerminalColors = (): TerminalColors =>
 /** Whether the classic look is on. */
 export const useClassic = (): boolean =>
   useContext(ThemeContext).theme.look === "classic";
+/** Whether the aero look is on. */
+export const useAero = (): boolean =>
+  useContext(ThemeContext).theme.look === "aero";
 /** The look that is on. */
 export const useLook = (): Look => useContext(ThemeContext).theme.look;
+
+/** The accent as a color to write in: the aero look's is its glass's, which can't be read on white, and there it's the links' blue. */
+export const accentText = (theme: Theme): number =>
+  theme.look === "aero" ? AERO.blue : theme.accent;
 
 /** `color` mixed towards `other` by t (0..1). */
 export function mix(color: number, other: number, t: number): number {

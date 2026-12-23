@@ -1,5 +1,10 @@
 // Install TypeScriptOS: a wizard, as Windows 95's are, that puts the system on a disk
-// or a partition of this computer's (installer/install.ts does it), as root.
+// or a partition of this computer's (installer/install.ts does it), as root. In the
+// aero look the same pages are in a wizard as Windows 7's are.
+import { useControlColors, useSeven } from "@/shell/aero/controls";
+import { WizardPage } from "@/shell/aero/controls-pages";
+import { useTitleBar } from "@/shell/aero/windows";
+import { WIZARD_BAR_H, WizardBar } from "@/shell/aero/wizard";
 import { useEffect, useRef, useState } from "react";
 import { useAccounts } from "@/accounts";
 import { formatSize } from "@/block/disk";
@@ -35,11 +40,23 @@ type Page =
   "welcome" | "where" | "who" | "ready" | "working" | "done" | "failed";
 
 const PAD = 12;
+/** What each page is for, as Windows 7's wizards say over it. */
+const HEADINGS: Record<Page, string> = {
+  welcome: "Install TypeScriptOS on this computer",
+  where: "Where should TypeScriptOS go?",
+  who: "Name the computer and protect its accounts",
+  ready: "Ready to install",
+  working: "Installing TypeScriptOS",
+  done: "TypeScriptOS is installed",
+  failed: "TypeScriptOS couldn't be installed",
+};
 /** Lines of the programs' output kept to show. */
 const LOG_LINES = 200;
 const NAME = /^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;
 
 export function Installer({ id, width, height }: AppProps) {
+  const { FONT, SUNKEN, BLACK, FACE, FAMILY } = useControlColors();
+  const seven = useSeven();
   const wm = useWM();
   const locked =
     useAccounts((s) => s.users.find((u) => u.uid === 0)?.password ?? "none") !==
@@ -47,6 +64,7 @@ export function Installer({ id, width, height }: AppProps) {
   const [unlocked, setUnlocked] = useState(
     () => !locked || currentUser()?.uid === 0,
   );
+  useTitleBar(id, { glassTop: unlocked ? WIZARD_BAR_H : 0, closeOnly: true });
   const fw = firmware();
   const [page, setPage] = useState<Page>("welcome");
   const [packages, setPackages] = useState<boolean | null>(null);
@@ -199,10 +217,14 @@ export function Installer({ id, width, height }: AppProps) {
       </View>
     );
   else if (page === "where") {
-    const listW = width - 2 * PAD - 70;
+    const listW = width - (seven ? 70 : 2 * PAD + 70);
     body = (
       <View style={{ gap: 8 }}>
-        {text("Where should TypeScriptOS go? What's there now will be erased.")}
+        {text(
+          seven
+            ? "What's there now will be erased."
+            : "Where should TypeScriptOS go? What's there now will be erased.",
+        )}
         <ListBox
           form={form}
           name="where"
@@ -328,14 +350,16 @@ export function Installer({ id, width, height }: AppProps) {
             flexGrow: 1,
             flexBasis: 0,
             backgroundColor: 0xffffff,
-            bevel: "sunken",
+            ...SUNKEN,
             padding: 3,
             overflow: "hidden",
             justifyContent: "end",
           }}
         >
           {log
-            .slice(-Math.max(1, Math.floor((height - 140) / 13)))
+            .slice(
+              -Math.max(1, Math.floor((height - (seven ? 215 : 140)) / 13)),
+            )
             .map((l, i) => (
               <Text
                 key={i}
@@ -351,6 +375,59 @@ export function Installer({ id, width, height }: AppProps) {
 
   const working = page === "working";
   const finished = page === "done" || page === "failed";
+  const question =
+    message !== null ? (
+      <MessageBox spec={message} area={area} onClose={() => setMessage(null)} />
+    ) : null;
+  if (seven)
+    return (
+      <View testID="installer" style={{ flexGrow: 1 }}>
+        <WizardBar
+          icon="dev_disk"
+          title="Install TypeScriptOS"
+          back={working || finished || page === "welcome" ? null : back}
+          testID="installer-back"
+        />
+        <FormView
+          form={form}
+          onEnter={canNext && !working && !finished ? next : undefined}
+          onEscape={working ? undefined : close}
+        >
+          <WizardPage
+            title={HEADINGS[page]}
+            buttons={
+              finished ? (
+                <PushButton
+                  label="Close"
+                  isDefault
+                  onClick={close}
+                  testID="installer-close"
+                />
+              ) : (
+                <>
+                  <PushButton
+                    label={page === "ready" ? "&Install" : "&Next"}
+                    isDefault
+                    disabled={working || !canNext}
+                    onClick={next}
+                    testID="installer-next"
+                  />
+                  <PushButton
+                    label="Cancel"
+                    disabled={working}
+                    onClick={close}
+                    testID="installer-cancel"
+                  />
+                </>
+              )
+            }
+          >
+            {body}
+          </WizardPage>
+        </FormView>
+        {question}
+      </View>
+    );
   return (
     <View
       testID="installer"
@@ -358,7 +435,7 @@ export function Installer({ id, width, height }: AppProps) {
         flexGrow: 1,
         backgroundColor: FACE,
         color: BLACK,
-        fontFamily: "pixel",
+        fontFamily: FAMILY,
         fontSize: FONT,
       }}
     >
@@ -412,13 +489,7 @@ export function Installer({ id, width, height }: AppProps) {
           </>
         )}
       </View>
-      {message !== null ? (
-        <MessageBox
-          spec={message}
-          area={area}
-          onClose={() => setMessage(null)}
-        />
-      ) : null}
+      {question}
     </View>
   );
 }

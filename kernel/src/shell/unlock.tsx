@@ -3,8 +3,11 @@ import { useState } from "react";
 import { authenticate } from "@/accounts";
 import { Text, View } from "@/react-fb";
 import { rootUser } from "@/session";
-import { KEYS } from "./art";
+import { ADMIN, KEYS } from "./art";
 import { BLACK, FACE, FONT, PushButton } from "./apps/paint/widgets";
+import { useSeven } from "./aero/controls";
+import { PageText, WizardPage } from "./aero/controls-pages";
+import { UserTile } from "./aero/user-tile";
 import { FormView, TextInput, useForm } from "./form";
 import { AppIcon } from "./ui";
 
@@ -39,6 +42,54 @@ export function Unlock({
       },
     );
   };
+  if (useSeven())
+    return (
+      <FormView form={form} onEnter={submit} onEscape={onCancel ?? undefined}>
+        <WizardPage
+          title="The administrator has to allow this"
+          style={{ paddingBottom: 0 }}
+          buttons={
+            <>
+              <PushButton
+                label="OK"
+                isDefault
+                disabled={busy}
+                onClick={submit}
+                testID="unlock-ok"
+              />
+              {onCancel === null ? null : (
+                <PushButton
+                  label="Cancel"
+                  onClick={onCancel}
+                  testID="unlock-cancel"
+                />
+              )}
+            </>
+          }
+        >
+          <PageText>{text}</PageText>
+          <View style={{ height: 10 }} />
+          <View style={{ flexDirection: "row", gap: 14 }}>
+            <UserTile icon={ADMIN} size={60} />
+            <View style={{ gap: 6 }}>
+              <PageText>{rootUser().name}</PageText>
+              <TextInput
+                form={form}
+                name="password"
+                testID="unlock-password"
+                value={password}
+                onChange={setPassword}
+                width={220}
+                password
+              />
+              <PageText style={{ color: 0x9b2020 }} testID="unlock-error">
+                {busy ? "Checking the password..." : error}
+              </PageText>
+            </View>
+          </View>
+        </WizardPage>
+      </FormView>
+    );
   return (
     <View
       style={{

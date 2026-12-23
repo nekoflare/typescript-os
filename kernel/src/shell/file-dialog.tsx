@@ -1,4 +1,5 @@
 // Open and Save As, for every app: the system's files, as who's logged on has them.
+import { useControlColors } from "@/shell/aero/controls";
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { FsError, basename, dirname, join } from "@/fs/client";
@@ -51,6 +52,7 @@ export function FileDialog({
   onClose: () => void;
   testID?: string;
 }) {
+  const { FACE, FAMILY, BLACK, FONT } = useControlColors();
   const form = useForm(["name", "list"]);
   const [dir, setDir] = useState(folder);
   const [entries, setEntries] = useState<Entry[]>([]);
@@ -178,7 +180,7 @@ export function FileDialog({
           padding: 10,
           gap: 8,
           backgroundColor: FACE,
-          fontFamily: "pixel",
+          fontFamily: FAMILY,
           color: BLACK,
         }}
       >

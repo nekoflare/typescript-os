@@ -1,26 +1,30 @@
-// Settings: the look (classic, original or modern), the accent color (classic: the
+// Settings: the look (classic, original, modern or aero), the accent color (classic: the
 // title bars) and the wallpaper, through the theme context; the clock (12 or
 // 24 hours), and the keyboard layouts that are one's own (which Meta+Space
 // and the taskbar's indicator go between), through the system store. The
-// page scrolls when the window is too short for it.
+// page scrolls when the window is too short for it. In the aero look it's
+// Windows 7's Control Panel instead (./control-panel.tsx).
 import { Text, View } from "@/react-fb";
 import type { AppProps } from "@/shell/apps";
+import { ControlPanel } from "./control-panel";
 import { log } from "@/shell/log";
 import { useSystem } from "@/store";
 import {
   accentsFor,
-  themeFor,
+  useAero,
   useTheme,
   wallpapersFor,
   useColors,
 } from "@/shell/theme";
 import type { Look } from "@/shell/theme";
+import { themeIn } from "@/shell/settings";
 import { Button, Heading, ScrollView } from "@/shell/ui";
 
 const LOOKS: { look: Look; label: string }[] = [
   { look: "classic", label: "Classic" },
   { look: "original", label: "Original" },
   { look: "modern", label: "Modern" },
+  { look: "aero", label: "Aero" },
 ];
 
 const CLOCKS: { h24: boolean; label: string }[] = [
@@ -28,7 +32,11 @@ const CLOCKS: { h24: boolean; label: string }[] = [
   { h24: true, label: "24-hour" },
 ];
 
-export function Settings(_props: AppProps) {
+export function Settings(props: AppProps) {
+  return useAero() ? <ControlPanel {...props} /> : <Parts />;
+}
+
+function Parts() {
   const C = useColors();
   const { theme, setTheme } = useTheme();
   const classic = theme.look === "classic";
@@ -57,11 +65,11 @@ export function Settings(_props: AppProps) {
                 testID={`look-${l.look}`}
                 color={theme.look === l.look ? theme.accent : C.surface0}
                 textColor={theme.look === l.look && !classic ? C.crust : C.text}
-                style={{ width: 110 }}
+                style={{ width: 80 }}
                 onClick={() => {
                   if (theme.look === l.look) return;
                   log("settings", `look ${l.look}`);
-                  setTheme(themeFor(l.look));
+                  setTheme(themeIn(l.look));
                 }}
               >
                 <Text

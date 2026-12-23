@@ -1,5 +1,5 @@
-// Windows 95's Minesweeper, in its own Win95 chrome whatever the look: the
-// Game and Help menus, Beginner/Intermediate/Expert/Custom fields, Marks (?),
+// Windows 95's Minesweeper, in its own Win95 chrome whatever the look (but
+// aero, where it's Windows 7's: ./art7, ./seven): the Game and Help menus, Beginner/Intermediate/Expert/Custom fields, Marks (?),
 // Color, the LED counters, the face, chording with both buttons (or the
 // middle one), the fastest times, and a window that fits the field. The
 // client area is one surface drawn with winmine's bitmaps (./art, ./sprites)
@@ -36,6 +36,7 @@ import {
   accessKey,
 } from "@/shell/apps/paint/widgets";
 import type { Menu, MessageSpec } from "@/shell/apps/paint/widgets";
+import { SEVEN_TEXT, useSeven } from "@/shell/aero/controls";
 import {
   FIELD_X,
   FIELD_Y,
@@ -46,6 +47,23 @@ import {
 } from "./art";
 import type { FaceName } from "./art";
 import {
+  SQUARE_7,
+  blastsTake,
+  clientSize7,
+  drawClient7,
+  drawSquare7,
+  layout7,
+} from "./art7";
+import {
+  About7,
+  GameOver,
+  OptionsDialog,
+  Statistics,
+  noTally,
+  tallied,
+} from "./seven";
+import type { Chosen, Named, Tally } from "./seven";
+import {
   LEVELS,
   chord,
   customField,
@@ -54,11 +72,14 @@ import {
   newGame,
   openSquare,
   over,
+  sameMines,
   tick,
 } from "./game";
 import type { Field, Game, Level } from "./game";
 
 const MENU_H = 19;
+/** Windows 7's menu bar has a light line under it. */
+const MENU_H_7 = 20;
 
 // What winmine keeps in its .ini, kept for the session.
 const prefs = {
@@ -67,12 +88,19 @@ const prefs = {
   marks: true,
   color: true,
   sound: false,
+  animations: true,
 };
 type Best = { time: number; name: string };
 const best: Record<Exclude<Level, "custom">, Best> = {
   beginner: { time: 999, name: "Anonymous" },
   intermediate: { time: 999, name: "Anonymous" },
   expert: { time: 999, name: "Anonymous" },
+};
+/** The aero look's statistics. */
+const tallies: Record<Named, Tally> = {
+  beginner: noTally(),
+  intermediate: noTally(),
+  expert: noTally(),
 };
 const resetBest = () => {
   for (const k of Object.keys(best))
@@ -86,11 +114,13 @@ type Hold = {
   onFace: boolean;
 };
 
-type DialogName = "custom" | "best" | "name" | "about";
+type DialogName =
+  "custom" | "best" | "name" | "about" | "over" | "statistics" | "options";
 
-export function Minesweeper({ id }: AppProps) {
+export function Minesweeper({ id, width, height }: AppProps) {
   const wm = useWM();
   const classic = useClassic();
+  const seven = useSeven();
   const [game, setGame] = useState<Game>(() => newGame(prefs.field));
   const [, rerender] = useReducer((n: number) => n + 1, 0);
   const [menu, setMenu] = useState<string | null>(null);
@@ -100,7 +130,15 @@ export function Minesweeper({ id }: AppProps) {
   const hold = useRef<Hold>({ mode: "none", cell: -1, onFace: false });
   const box = useRef<unknown>(null);
 
-  const { w: W, h: H } = clientSize(game.rows, game.cols);
+  // Windows 7's window may be any size, and its squares go with it.
+  const menuH = seven ? MENU_H_7 : MENU_H;
+  const place = useMemo(
+    () => layout7(game.rows, game.cols, width, Math.max(1, height - MENU_H_7)),
+    [game.rows, game.cols, width, height],
+  );
+  const { w: W, h: H } = seven
+    ? { w: place.w, h: place.h }
+    : clientSize(game.rows, game.cols);
   const surface = useMemo(() => newSurface(W, H), [W, H]);
   const face = faceAt(W);
 
@@ -121,15 +159,40 @@ export function Minesweeper({ id }: AppProps) {
     if (u.mode === "chord") return [u.cell, ...neighbors(game, u.cell)];
     return [];
   };
+  /** The square under the pointer, and when the game was lost (the aero look's). */
+  const hover = useRef(-1);
+  const lostAt = useRef(-Infinity);
+  const shown = () => ({
+    pressed: pressed(),
+    hover: hover.current,
+    since:
+      performance.now() - lostAt.current < blastsTake(game)
+        ? performance.now() - lostAt.current
+        : Infinity,
+  });
   const paint = () => {
-    drawClient(surface, game, faceName(), pressed(), !prefs.color);
+    if (seven) drawClient7(surface, game, place, shown());
+    else drawClient(surface, game, faceName(), pressed(), !prefs.color);
     if (box.current !== null) redraw(box.current);
   };
   useLayoutEffect(paint);
 
   // ---- The window: its size follows the field ----
 
-  useLayoutEffect(() => wm.fit(id, W, MENU_H + H), [W, H, classic]);
+  const [fitW, fitH] = seven ? [0, 0] : [W, H];
+  useLayoutEffect(() => {
+    if (!seven) wm.fit(id, fitW, MENU_H + fitH);
+  }, [fitW, fitH, classic, seven]);
+  // Windows 7's keeps the size of its squares when the field is another.
+  const cell = useRef(0);
+  useLayoutEffect(() => {
+    if (!seven) return void (cell.current = 0);
+    const to = clientSize7(game.rows, game.cols, cell.current || SQUARE_7);
+    wm.fit(id, to.w, MENU_H_7 + to.h);
+  }, [game.rows, game.cols, seven]);
+  useLayoutEffect(() => {
+    if (seven) cell.current = place.cell;
+  }, [seven, width, height]);
 
   // The clock: a second at a time while the game is on.
   useEffect(() => {
@@ -140,12 +203,31 @@ export function Minesweeper({ id }: AppProps) {
     return () => clearInterval(t);
   }, [game, game.status, surface]);
 
+  // The mines go off one after the other, and then it's said that the game is lost.
+  const [blasts, setBlasts] = useState(false);
+  useEffect(() => {
+    if (!blasts) return;
+    const t = setInterval(() => {
+      paint();
+      if (performance.now() - lostAt.current >= blastsTake(game)) ended();
+    }, 40);
+    return () => clearInterval(t);
+  }, [blasts, game, surface]);
+  const ended = () => {
+    lostAt.current = -Infinity;
+    setBlasts(false);
+    setDialog("over");
+  };
+
   // ---- Playing ----
 
-  const start = (f: Field) => {
+  const begin = (g: Game) => {
     hold.current = { mode: "none", cell: -1, onFace: false };
-    setGame(newGame(f));
+    lostAt.current = -Infinity;
+    setBlasts(false);
+    setGame(g);
   };
+  const start = (f: Field) => begin(newGame(f));
   const level = (l: Level, f: Field) => {
     prefs.level = l;
     prefs.field = f;
@@ -164,7 +246,15 @@ export function Minesweeper({ id }: AppProps) {
     log("minesweeper", `${g.opened} open, ${g.flags} flagged${how}`);
     if (g.status !== before) {
       rerender();
-      if (
+      if (seven && over(g)) {
+        const l = prefs.level;
+        if (l !== "custom")
+          tallies[l] = tallied(tallies[l], g.status === "won", g.time);
+        if (g.status === "lost" && prefs.animations) {
+          lostAt.current = performance.now();
+          setBlasts(true);
+        } else setDialog("over");
+      } else if (
         g.status === "won" &&
         prefs.level !== "custom" &&
         g.time < best[prefs.level].time
@@ -175,6 +265,13 @@ export function Minesweeper({ id }: AppProps) {
   };
 
   const squareAt = (e: PointerEvent): number => {
+    if (seven) {
+      const c = Math.floor((e.localX - place.x) / place.cell);
+      const r = Math.floor((e.localY - place.y) / place.cell);
+      return c >= 0 && r >= 0 && c < game.cols && r < game.rows
+        ? r * game.cols + c
+        : -1;
+    }
     const c = Math.floor((e.localX - FIELD_X) / SQUARE);
     const r = Math.floor((e.localY - FIELD_Y) / SQUARE);
     return e.localX >= FIELD_X &&
@@ -184,7 +281,27 @@ export function Minesweeper({ id }: AppProps) {
       ? r * game.cols + c
       : -1;
   };
+  /** The pointer is on square `i` now (-1: on none): only it, and where it was, are drawn. */
+  const hoverOn = (i: number) => {
+    const was = hover.current;
+    if (i === was || !seven) return;
+    hover.current = i;
+    if (over(game)) return;
+    for (const j of [was, i]) {
+      if (j < 0 || j >= game.rows * game.cols) continue;
+      drawSquare7(surface, game, place, j, shown());
+      if (box.current !== null)
+        redraw(
+          box.current,
+          place.x + (j % game.cols) * place.cell,
+          place.y + Math.floor(j / game.cols) * place.cell,
+          place.cell,
+          place.cell,
+        );
+    }
+  };
   const onFaceAt = (e: PointerEvent) =>
+    !seven &&
     e.localX >= face.x &&
     e.localX < face.x + face.size &&
     e.localY >= face.y &&
@@ -192,6 +309,7 @@ export function Minesweeper({ id }: AppProps) {
 
   const onMouseDown = (e: PointerEvent) => {
     const u = hold.current;
+    if (blasts) return ended();
     if (e.button === 0 && u.mode === "none" && onFaceAt(e)) {
       hold.current = { mode: "face", cell: -1, onFace: true };
       return paint();
@@ -216,6 +334,7 @@ export function Minesweeper({ id }: AppProps) {
   };
   const onMouseMove = (e: PointerEvent) => {
     const u = hold.current;
+    hoverOn(squareAt(e));
     if (u.mode === "face") {
       const on = onFaceAt(e);
       if (on !== u.onFace) {
@@ -277,7 +396,47 @@ export function Minesweeper({ id }: AppProps) {
     });
   const HOW =
     "Uncover the squares without mines as fast as you can.\nLeft-click a square to uncover it; a number is how many mines touch it.\nRight-click to flag a mine (again for a question mark, with Marks on).\nClick a number with both buttons to uncover around it once its flags are placed.";
-  const MENUS: Menu[] = [
+  const HOW_7 =
+    "Uncover the squares without mines as fast as you can.\nLeft-click a square to uncover it; a number is how many mines touch it.\nRight-click to flag a mine.\nClick a number with both buttons to uncover around it once its flags are placed.\nHow many squares and mines there are is chosen in Game > Options.";
+  const MENUS_7: Menu[] = [
+    {
+      name: "&Game",
+      testID: "mines-menu-game",
+      items: [
+        {
+          label: "&New Game",
+          shortcut: "F2",
+          onClick: () => start(prefs.field),
+          testID: "mines-new",
+        },
+        { separator: true, label: "" },
+        {
+          label: "&Statistics",
+          shortcut: "F4",
+          onClick: () => setDialog("statistics"),
+          testID: "mines-statistics-item",
+        },
+        {
+          label: "&Options",
+          shortcut: "F5",
+          onClick: () => setDialog("options"),
+          testID: "mines-options-item",
+        },
+        { separator: true, label: "" },
+        { label: "E&xit", onClick: () => wm.close(id) },
+      ],
+    },
+    {
+      name: "&Help",
+      testID: "mines-menu-help",
+      items: [
+        { label: "&View Help", shortcut: "F1", onClick: () => help(HOW_7) },
+        { separator: true, label: "" },
+        { label: "&About Minesweeper", onClick: () => setDialog("about") },
+      ],
+    },
+  ];
+  const MENUS_95: Menu[] = [
     {
       name: "&Game",
       testID: "mines-menu-game",
@@ -357,6 +516,7 @@ export function Minesweeper({ id }: AppProps) {
       ],
     },
   ];
+  const MENUS = seven ? MENUS_7 : MENUS_95;
   const openMenu = MENUS.find((m) => m.name === menu);
 
   // Menus and dialogs are windows of their own, so they may be bigger than winmine's.
@@ -367,7 +527,7 @@ export function Minesweeper({ id }: AppProps) {
       <MenuPopup
         menu={openMenu}
         x={menuX[openMenu.name] ?? 0}
-        y={MENU_H}
+        y={menuH}
         onClose={() => setMenu(null)}
         onHelp={() => {}}
       />
@@ -380,7 +540,58 @@ export function Minesweeper({ id }: AppProps) {
         onClose={() => setMessage(null)}
       />
     );
-  else if (dialog === "custom")
+  else if (seven && dialog !== null) {
+    const l = prefs.level;
+    const close = () => setDialog(null);
+    if (dialog === "statistics" || dialog === "best")
+      overlay = (
+        <Statistics
+          area={screen}
+          tallies={tallies}
+          first={l === "custom" ? "beginner" : l}
+          onReset={() => {
+            for (const k of Object.keys(tallies) as Named[])
+              tallies[k] = noTally();
+            rerender();
+          }}
+          onClose={close}
+        />
+      );
+    else if (dialog === "options" || dialog === "custom")
+      overlay = (
+        <OptionsDialog
+          area={screen}
+          now={prefs}
+          onClose={close}
+          onOk={(c: Chosen) => {
+            close();
+            prefs.marks = c.marks;
+            prefs.animations = c.animations;
+            const { rows, cols, mines } = prefs.field;
+            const same =
+              c.field.rows === rows &&
+              c.field.cols === cols &&
+              c.field.mines === mines;
+            if (c.level !== l || !same) level(c.level, c.field);
+          }}
+        />
+      );
+    else if (dialog === "about")
+      overlay = <About7 area={screen} onClose={close} />;
+    else if (over(game))
+      overlay = (
+        <GameOver
+          area={screen}
+          won={game.status === "won"}
+          time={game.time}
+          tally={l === "custom" ? null : tallies[l]}
+          onClose={close}
+          onAgain={() => (close(), start(prefs.field))}
+          onRestart={() => (close(), begin(sameMines(game)))}
+          onExit={() => wm.close(id)}
+        />
+      );
+  } else if (dialog === "custom")
     overlay = (
       <CustomField
         area={screen}
@@ -432,7 +643,10 @@ export function Minesweeper({ id }: AppProps) {
       start(prefs.field);
     } else if (k === "F1") {
       e.stopPropagation();
-      help(HOW);
+      help(seven ? HOW_7 : HOW);
+    } else if (seven && (k === "F5" || (k === "F4" && !e.altKey))) {
+      e.stopPropagation();
+      setDialog(k === "F4" ? "statistics" : "options");
     }
   };
 
@@ -445,8 +659,7 @@ export function Minesweeper({ id }: AppProps) {
         flexGrow: 1,
         backgroundColor: FACE,
         color: BLACK,
-        fontFamily: "pixel",
-        fontSize: FONT,
+        ...(seven ? SEVEN_TEXT : { fontFamily: "pixel", fontSize: FONT }),
       }}
       onKeyDown={onKeyDown}
     >
@@ -458,6 +671,9 @@ export function Minesweeper({ id }: AppProps) {
           setMenuX((m) => (m[name] === x ? m : { ...m, [name]: x }))
         }
       />
+      {seven ? (
+        <View style={{ height: 1, flexShrink: 0, backgroundColor: 0xf0f0f1 }} />
+      ) : null}
       <View
         testID="mines-field"
         ref={(b) => void (box.current = b)}
@@ -466,6 +682,7 @@ export function Minesweeper({ id }: AppProps) {
         onMouseDown={onMouseDown}
         onMouseMove={onMouseMove}
         onMouseUp={onMouseUp}
+        onMouseLeave={() => hoverOn(-1)}
       />
       {overlay}
     </View>

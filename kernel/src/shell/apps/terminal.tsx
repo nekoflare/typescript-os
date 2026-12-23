@@ -1,6 +1,7 @@
 // A terminal with a small shell, TypeScript's own: history, tab completion, and
 // commands that look at files (terminal-files.ts), at the machine, and drive the desktop.
-// In the classic look it's Fixedsys, gray on black, with a blinking underscore.
+// In the classic look it's Fixedsys, gray on black, with a blinking underscore; in the aero
+// look the same with a scroll bar, as Windows 7's Command Prompt.
 // A command may keep running (ping, curl): it returns a promise, the prompt
 // waits for it, and Ctrl+C tells it to stop (c.job.cancelled). What isn't one of its
 // commands but a POSIX program runs in a window of its own (bash.tsx).
@@ -79,6 +80,7 @@ import type { Palette, TerminalColors } from "@/shell/theme";
 import { bytes } from "@/shell/ui";
 import { useWM } from "@/shell/wm";
 import type { WM } from "@/shell/wm";
+import { ScrollBar } from "./paint/widgets";
 
 /** A line of output, in one of the terminal's colors (the look's, when shown) or a color of its own. */
 type Line = { text: string; color?: Shade | number };
@@ -1675,12 +1677,17 @@ export function Terminal({ id, arg, width, height }: AppProps) {
   const { theme } = useTheme();
   const T = useTerminalColors();
   const colors = useColors();
-  const classic = theme.look === "classic";
+  const seven = theme.look === "aero";
+  /** Windows' Command Prompt, of whichever Windows: both have the raster font. */
+  const classic = seven || theme.look === "classic";
+  const pixel = classic;
+  /** How many rows it's scrolled back, by Windows 7's scroll bar or the wheel. */
+  const [back, setBack] = useState(0);
   const [first] = useState(initial);
   const state = useRef<State>(first);
   const [, rerender] = useReducer((n: number) => n + 1, 0);
   const st = state.current;
-  const mono = classic ? CONSOLE : MONO;
+  const mono = pixel ? CONSOLE : MONO;
 
   // The classic look's cursor blinks (unless you're typing).
   const [blink, setBlink] = useState(true);
@@ -1706,7 +1713,8 @@ export function Terminal({ id, arg, width, height }: AppProps) {
   const padY = classic ? 1 : 8;
   const charW = textWidth("M", SIZE, mono);
   const lh = lineHeight(SIZE, mono);
-  const cols = Math.max(10, Math.floor((width - 2 * padX) / charW));
+  const bar = seven ? 16 : 0;
+  const cols = Math.max(10, Math.floor((width - bar - 2 * padX) / charW));
   const rows = Math.max(2, Math.floor((height - 2 * padY) / lh));
 
   const onKeyDown = (e: KeyEvent) => {
@@ -1808,6 +1816,7 @@ export function Terminal({ id, arg, width, height }: AppProps) {
     e.stopPropagation();
     if (st.lines.length > 500) st.lines = st.lines.slice(-300);
     setBlink(true);
+    setBack(0);
     rerender();
   };
 
@@ -1831,11 +1840,14 @@ export function Terminal({ id, arg, width, height }: AppProps) {
   else
     for (let i = 0; i < typed.length + 1; i += cols)
       promptRows.push(typed.slice(i, i + cols));
-  const shown = wrapped.slice(
-    Math.max(0, wrapped.length - (rows - promptRows.length)),
-  );
+  const total = wrapped.length + promptRows.length;
+  const last = Math.max(0, total - rows);
+  const first0 = last - Math.min(back, last);
+  const shown = wrapped.slice(first0, first0 + rows);
+  // (Scrolled back, the prompt's rows are below what's seen, or some of them.)
+  const prompts = promptRows.slice(0, Math.max(0, rows - shown.length));
   const style = {
-    fontFamily: classic ? ("pixel-mono" as const) : ("monospace" as const),
+    fontFamily: pixel ? ("pixel-mono" as const) : ("monospace" as const),
     fontSize: SIZE,
   };
   // The classic look's cursor: an underscore, the bottom of a cell, after the input.
@@ -1862,7 +1874,35 @@ export function Terminal({ id, arg, width, height }: AppProps) {
         borderRadius: classic ? 0 : 7,
       }}
       onKeyDown={onKeyDown}
+      onWheel={
+        seven
+          ? (e) =>
+              setBack(
+                Math.max(
+                  0,
+                  Math.min(
+                    last,
+                    Math.min(back, last) + (e.deltaY < 0 ? 3 : -3),
+                  ),
+                ),
+              )
+          : undefined
+      }
     >
+      {seven ? (
+        <View style={{ position: "absolute", right: 0, top: 0 }}>
+          <ScrollBar
+            vertical
+            length={height}
+            view={rows}
+            content={total}
+            pos={first0}
+            line={1}
+            onScroll={(p) => setBack(last - p)}
+            testID={`terminal-${id}-bar`}
+          />
+        </View>
+      ) : null}
       {shown.map((l, i) => (
         <Text
           key={i}
@@ -1874,7 +1914,7 @@ export function Terminal({ id, arg, width, height }: AppProps) {
           {l.text === "" ? " " : l.text}
         </Text>
       ))}
-      {promptRows.map((r, i) =>
+      {prompts.map((r, i) =>
         i < promptRows.length - 1 ? (
           <Text key={`p${i}`} style={style}>
             {r}

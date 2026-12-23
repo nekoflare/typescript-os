@@ -10,12 +10,17 @@
 //
 // The host writes to buffers without waiting for what's drawn from them. So
 // nothing is written to that a frame still uses: a frame has been read back
-// before the next, and by that all that came before is known to be done.
+// (or shown) before the next, and by that all that came before is known to
+// be done.
+//
+// The compositor's (`staged`) writes to parts of many textures while a frame
+// is drawn: what's written to them goes through memory that's all of theirs,
+// used again once a frame that came after is done (Staging).
 import type { GpuMemory, Virgl } from "@/gpu/virgl";
 import type { Rect } from "../context";
 import { GPUBufferUsage, GPUTextureUsage } from "../gpu";
 import type * as gpu from "../gpu";
-import { Capabilities, FORMATS } from "./capabilities";
+import { Capabilities, FORMATS, SCREEN_FORMAT } from "./capabilities";
 import type { Format } from "./capabilities";
 import {
   BIND,
@@ -33,6 +38,11 @@ import type { CompiledShader, WgslModule } from "./wgsl";
 
 /** Textures at least this big, in bytes, are written by way of memory of their own; the others in commands. */
 const BIG = 64 * 1024;
+/** Less than this is written in commands, staged or not. */
+const SMALL = 4 * 1024;
+/** Staging buffers have at least this much, and so many are kept that aren't in use. */
+const STAGE = 4 * 1024 * 1024;
+const STAGES_KEPT = 2;
 
 const VERTEX_FORMATS: Record<gpu.GPUVertexFormat, number> = {
   float32x2: 29,
@@ -73,6 +83,22 @@ const DONE = 1;
 const bytesOf = (a: ArrayBufferView): Uint8Array =>
   new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
 
+/** `n` rows of `row` bytes, from every `pitch` bytes to every `stride`. */
+function copyRows(
+  to: Uint8Array,
+  at: number,
+  stride: number,
+  from: Uint8Array,
+  pitch: number,
+  row: number,
+  n: number,
+): void {
+  if (stride === row && pitch === row)
+    return to.set(from.subarray(0, row * n), at);
+  for (let y = 0; y < n; y++)
+    to.set(from.subarray(y * pitch, y * pitch + row), at + y * stride);
+}
+
 class Buffer implements gpu.GPUBuffer {
   /** The last batch that's drawn from it. */
   batch = 0;
@@ -101,6 +127,8 @@ class Texture implements gpu.GPUTexture, gpu.GPUTextureView {
     readonly samples: number,
     readonly resource: number,
     readonly memory: GpuMemory | null,
+    /** virgl's number of its format. */
+    readonly number = FORMATS[format].number,
   ) {}
   get of(): Format {
     return FORMATS[this.format];
@@ -524,7 +552,58 @@ class Pass implements gpu.GPURenderPassEncoder {
   }
 }
 
-export class VirglDevice implements gpu.GPUDevice, gpu.Readback {
+type StagingBuffer = {
+  resource: number;
+  memory: GpuMemory;
+  used: number;
+  /** The last batch before which it was copied from. */
+  batch: number;
+};
+
+/** Buffers of memory from which commands copy to textures: filled one after another, and again once what copied from them is done. */
+class Staging {
+  private all: StagingBuffer[] = [];
+  constructor(private readonly device: VirglDevice) {}
+
+  /** Room for so many bytes; null if there's no memory. */
+  take(bytes: number): { stage: StagingBuffer; offset: number } | null {
+    const { device } = this;
+    let s = this.all.find((x) => x.memory.bytes.length - x.used >= bytes);
+    if (s === undefined) {
+      this.reclaim();
+      s = this.all.find((x) => x.memory.bytes.length - x.used >= bytes);
+    }
+    if (s === undefined) {
+      let memory: GpuMemory;
+      try {
+        memory = device.virgl.memory(Math.max(STAGE, bytes));
+      } catch {
+        return null;
+      }
+      const { length } = memory.bytes;
+      const resource = device.buffer(length, BIND.STAGING, memory);
+      s = { resource, memory, used: 0, batch: 0 };
+      this.all.push(s);
+    }
+    const offset = s.used;
+    s.used += Math.ceil(bytes / 64) * 64;
+    s.batch = device.batch;
+    return { stage: s, offset };
+  }
+  /** Those that nothing copies from any more are empty; the most of them are let go of. */
+  reclaim(): void {
+    let idle = 0;
+    this.all = this.all.filter((s) => {
+      if (s.batch > this.device.drawn) return true;
+      s.used = 0;
+      if (idle++ < STAGES_KEPT) return true;
+      this.device.drop(s.resource, s.memory);
+      return false;
+    });
+  }
+}
+
+export class VirglDevice implements gpu.GPUDevice, gpu.Readback, gpu.Presenter {
   readonly features: { has(name: "timestamp-query"): boolean };
   readonly lost: Promise<{ reason: string; message: string }>;
   onuncapturederror: gpu.GPUDevice["onuncapturederror"] = null;
@@ -534,16 +613,21 @@ export class VirglDevice implements gpu.GPUDevice, gpu.Readback {
   private readonly later: Commands;
   /** What's encoded between two Submits is a batch: the one that's coming, and the last that's known to be drawn. */
   batch = 1;
-  private drawn = 0;
+  drawn = 0;
   private lose: (why: { reason: string; message: string }) => void = () => {};
   private last = 0;
   private readonly states = new Map<string, number>();
   private readonly pass: Pass;
   /** For textures that are read as they are, without a sampler. */
   readonly nearest: number;
+  private readonly staging: Staging | null;
 
-  constructor(readonly virgl: Virgl) {
+  constructor(
+    readonly virgl: Virgl,
+    staged = false,
+  ) {
     const { times } = new Capabilities(virgl.capabilities);
+    this.staging = staged && virgl.copies ? new Staging(this) : null;
     this.features = { has: () => times };
     this.lost = new Promise((resolve) => (this.lose = resolve));
     const send = (commands: Uint32Array): void => virgl.submit(commands);
@@ -579,14 +663,14 @@ export class VirglDevice implements gpu.GPUDevice, gpu.Readback {
   surfaceOf(t: Texture): number {
     if (t.surface === 0) {
       t.surface = this.number();
-      this.now.surface(t.surface, t.resource, t.of.number);
+      this.now.surface(t.surface, t.resource, t.number);
     }
     return t.surface;
   }
   viewOf(t: Texture): number {
     if (t.view === 0) {
       t.view = this.number();
-      this.now.samplerView(t.view, t.resource, t.of.number);
+      this.now.samplerView(t.view, t.resource, t.number);
     }
     return t.view;
   }
@@ -632,7 +716,11 @@ export class VirglDevice implements gpu.GPUDevice, gpu.Readback {
     const bytes = width * height * pixel;
     let memory: GpuMemory | null = null;
     if (d.usage & GPUTextureUsage.COPY_SRC) memory = this.virgl.memory(bytes);
-    else if (d.usage & GPUTextureUsage.COPY_DST && bytes >= BIG)
+    else if (
+      d.usage & GPUTextureUsage.COPY_DST &&
+      bytes >= BIG &&
+      this.staging === null
+    )
       try {
         memory = this.virgl.memory(bytes);
       } catch {
@@ -703,40 +791,78 @@ export class VirglDevice implements gpu.GPUDevice, gpu.Readback {
         throw new Error("a buffer is written to while it's drawn from");
       this.now.writeBuffer(b.resource, offset, bytesOf(data));
     },
-    writeTexture: ({ texture }, data, { offset = 0, bytesPerRow }, size) => {
+    writeTexture: (
+      { texture, origin: [left, top] = [0, 0] },
+      data,
+      { offset = 0, bytesPerRow },
+      size,
+    ) => {
       const t = texture as Texture;
       const [width, height] = size;
+      if (width < 1 || height < 1) return;
       const pixel = t.of.bytes;
       const from = bytesOf(data).subarray(offset);
+      if (
+        this.staging !== null &&
+        width * height * pixel >= SMALL &&
+        this.stage(t, left, top, from, bytesPerRow, width * pixel, height)
+      )
+        return;
       // (Its memory may still be read.)
       if (t.memory === null || t.batch > this.drawn)
         return this.now.writeTexture(
           t.resource,
+          left,
+          top,
           from,
           bytesPerRow,
           pixel,
           width,
           height,
         );
+      // (Its memory is a picture of all of it.)
       const { bytes } = t.memory;
       const row = width * pixel;
-      if (row === bytesPerRow) bytes.set(from.subarray(0, row * height));
-      else
-        for (let y = 0; y < height; y++) {
-          const at = y * bytesPerRow;
-          bytes.set(from.subarray(at, at + row), y * row);
-        }
+      const stride = t.width * pixel;
+      const at = top * stride + left * pixel;
+      copyRows(bytes, at, stride, from, bytesPerRow, row, height);
       this.now.flush();
       t.batch = this.batch;
       this.virgl.upload(t.resource, {
         level: 0,
-        box: { x: 0, y: 0, z: 0, w: width, h: height, d: 1 },
-        offset: 0,
-        stride: row,
+        box: { x: left, y: top, z: 0, w: width, h: height, d: 1 },
+        offset: at,
+        stride,
         layerStride: 0,
       });
     },
   };
+
+  /** Writes rows of `row` bytes to a texture by way of staging memory; false if there's none. */
+  private stage(
+    t: Texture,
+    x: number,
+    top: number,
+    from: Uint8Array,
+    pitch: number,
+    row: number,
+    height: number,
+  ): boolean {
+    const most = Math.max(1, Math.floor(STAGE / row));
+    const w = row / t.of.bytes;
+    // (Written again from the top without it, if there's none for the rest.)
+    for (let y = 0; y < height; y += most) {
+      const h = Math.min(most, height - y);
+      const s = this.staging!.take(h * row);
+      if (s === null) return false;
+      const { memory, resource } = s.stage;
+      const rows = from.subarray(y * pitch);
+      copyRows(memory.bytes, s.offset, row, rows, pitch, row, h);
+      const box = { x, y: top + y, z: 0, w, h, d: 1 };
+      this.now.copy(t.resource, box, resource, s.offset, row);
+    }
+    return true;
+  }
 
   // ---------------------------------------------------------------- drawing
 
@@ -753,25 +879,41 @@ export class VirglDevice implements gpu.GPUDevice, gpu.Readback {
     times: gpu.GPUQuerySet | null,
   ): Promise<number | null> {
     this.now.flushWith(this.later);
-    const batch = this.batch++;
     const t = texture as Texture;
     const { x0, y0 } = box;
     const [w, h] = [box.x1 - x0, box.y1 - y0];
+    const there =
+      w > 0 && h > 0
+        ? this.virgl.download(t.resource, {
+            level: 0,
+            box: { x: x0, y: y0, z: 0, w, h, d: 1 },
+            offset: (y0 * t.width + x0) * 4,
+            stride: t.width * 4,
+            layerStride: 0,
+          })
+        : this.virgl.finished();
+    const time = await this.finish(there, times);
+    const { bytes } = t.memory!;
+    const from = new Uint32Array(bytes.buffer, bytes.byteOffset);
+    if (w === t.width) pixels.set(from.subarray(y0 * w, box.y1 * w), y0 * w);
+    else
+      for (let y = y0; y < box.y1; y++) {
+        const at = y * t.width + x0;
+        pixels.set(from.subarray(at, at + w), at);
+      }
+    return time;
+  }
+
+  /** A batch was sent: it's drawn when `there` is kept. How long that took, if `times` asked. */
+  private async finish(
+    there: Promise<void>,
+    times: gpu.GPUQuerySet | null,
+  ): Promise<number | null> {
+    const batch = this.batch++;
     const queries = times as Queries | null;
-    const wanted: Promise<void>[] = [];
-    if (w > 0 && h > 0)
-      wanted.push(
-        this.virgl.download(t.resource, {
-          level: 0,
-          box: { x: x0, y: y0, z: 0, w, h, d: 1 },
-          offset: (y0 * t.width + x0) * 4,
-          stride: t.width * 4,
-          layerStride: 0,
-        }),
-      );
-    else wanted.push(this.virgl.finished());
+    const wanted = [there];
     if (queries !== null) {
-      // The pixels are read when all's drawn: so the time is known, too.
+      // It's read when all's drawn: so the time is known, too.
       queries.memory.bytes.fill(0, 0, RESULT);
       this.now.queryResult(queries.query);
       this.now.flush();
@@ -792,18 +934,42 @@ export class VirglDevice implements gpu.GPUDevice, gpu.Readback {
       throw e;
     }
     this.drawn = batch;
-    const { bytes } = t.memory!;
-    const from = new Uint32Array(bytes.buffer, bytes.byteOffset);
-    if (w === t.width) pixels.set(from.subarray(y0 * w, box.y1 * w), y0 * w);
-    else
-      for (let y = y0; y < box.y1; y++) {
-        const at = y * t.width + x0;
-        pixels.set(from.subarray(at, at + w), at);
-      }
+    this.staging?.reclaim();
     if (queries === null) return null;
     const q = queries.memory.bytes;
     const [state, , low, high] = new Uint32Array(q.buffer, q.byteOffset, 4);
     return state === DONE ? (high * 2 ** 32 + low) / 1e6 : null;
+  }
+
+  CreateScreen(width: number, height: number): Texture {
+    const as = "bgra8unorm";
+    const number = SCREEN_FORMAT;
+    const resource = this.virgl.create({
+      target: TEXTURE_2D,
+      format: number,
+      bind: BIND.RENDER_TARGET | BIND.SCANOUT,
+      width,
+      height,
+      depth: 1,
+      layers: 1,
+      lastLevel: 0,
+      samples: 0,
+    });
+    return new Texture(this, width, height, as, 1, resource, null, number);
+  }
+  Show(
+    _encoder: gpu.GPUCommandEncoder,
+    texture: gpu.GPUTexture,
+    box: Rect,
+    times: gpu.GPUQuerySet | null,
+  ): Promise<number | null> {
+    this.now.flushWith(this.later);
+    const { resource, width, height } = texture as Texture;
+    this.virgl.show!(resource, { width, height }, box);
+    return this.finish(this.virgl.finished(), times);
+  }
+  Hide(): void {
+    if (this.virgl.show !== null) this.virgl.hide();
   }
 
   destroy(): void {

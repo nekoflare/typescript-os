@@ -1,14 +1,52 @@
-// What TypeScriptOS is.
+// What TypeScriptOS is. In the aero look it's a box as Windows 7's About Windows.
 import { machineInfo } from "jsos:intrinsics";
 import { version as reactVersion } from "react";
 import { Text, View } from "@/react-fb";
 import { screen } from "@/fb";
 import type { AppProps } from "@/shell/apps";
-import { useTheme, useColors } from "@/shell/theme";
+import { accentText, useTheme, useColors } from "@/shell/theme";
 import { Row, bytes } from "@/shell/ui";
 import { ARCH_NAME } from "@/archname";
+import { currentUser } from "@/session";
+import { useSeven } from "@/shell/aero/controls";
+import { useWM } from "@/shell/wm";
+import { useLayoutEffect } from "react";
+import { ABOUT_H, ABOUT_W, AboutBox } from "./about-box";
 
-export function About(_props: AppProps) {
+function About7({ id }: { id: number }) {
+  const wm = useWM();
+  const m = machineInfo();
+  const s = screen();
+  useLayoutEffect(() => wm.fit(id, ABOUT_W, ABOUT_H), []);
+  return (
+    <AboutBox
+      lines={[
+        [
+          "TypeScriptOS",
+          __JSOS_ARCH__ === "web"
+            ? "In a web browser's engine"
+            : `Compiled ahead of time to native ${ARCH_NAME}`,
+          `React ${reactVersion}, unmodified from npm`,
+        ],
+        "The system and its desktop are written in TypeScript. What's on this screen is React, drawn by react-fb.",
+        [
+          `Processor: ${m.cpu}`,
+          `Memory: ${bytes(m.memory)}`,
+          ...(s === null ? [] : [`Screen: ${s.width} × ${s.height}`]),
+        ],
+        `Logged on: ${currentUser()?.name ?? "nobody"}`,
+      ]}
+      onClose={() => wm.close(id)}
+      testID="about-ok"
+    />
+  );
+}
+
+export function About(props: AppProps) {
+  return useSeven() ? <About7 id={props.id} /> : <Plain />;
+}
+
+function Plain() {
   const C = useColors();
   const { theme } = useTheme();
   const m = machineInfo();
@@ -40,10 +78,10 @@ export function About(_props: AppProps) {
       <Text>
         Everything on this screen is TypeScript, compiled ahead of time to
         native {ARCH_NAME}. There is no interpreter and no JIT compiler:{" "}
-        <Text style={{ color: theme.accent }}>tsc</Text> makes JavaScript,
+        <Text style={{ color: accentText(theme) }}>tsc</Text> makes JavaScript,
         esbuild bundles it with React,{" "}
-        <Text style={{ color: theme.accent }}>jsosc</Text> compiles it to C, and
-        clang does the rest.
+        <Text style={{ color: accentText(theme) }}>jsosc</Text> compiles it to
+        C, and clang does the rest.
       </Text>
       <Text>
         The desktop is React {reactVersion}, unmodified from npm, rendered onto

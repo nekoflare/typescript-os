@@ -27,6 +27,11 @@
 // A flush is a transfer and a flush together, one pair at a time, what's
 // drawn meanwhile joining the next.
 //
+// When a GPU composites the desktop (@/compositor), what's on the scanout is
+// a resource it drew, and not the screen's (virtio-gpu-3d.ts); a mode that's
+// set, and the end of that resource or of whoever drew it, put the screen's
+// there again.
+//
 // The pointer is the device's cursor plane: a 64x64 resource of its own,
 // shown at a position (UPDATE_CURSOR, MOVE_CURSOR on the cursor queue, 1,
 // whose commands get no response), so moving it redraws nothing. The
@@ -45,9 +50,10 @@
 // freed).
 //
 // The panic screen is drawn when no TypeScript runs, so the driver keeps
-// commands ready for it, in descriptors kept aside (a transfer and a
-// flush of the whole screen, and the pointer hidden), which fb.c makes
-// available and notifies the device of when it panics (fbPanicKick).
+// commands ready for it, in descriptors kept aside (the screen's resource
+// put on the scanout, where a client's may be, a transfer and a flush of
+// all of it, and the pointer hidden), which fb.c makes available and
+// notifies the device of when it panics (fbPanicKick).
 //
 // The bootloader's framebuffer is taken over when it's this device's (a
 // virtio-vga's VGA side, which BIOSes use) or RAM (ramfb's); when it's
@@ -86,7 +92,9 @@ import {
   Virgl3d,
   create2d,
   attach,
+  flush,
   rect,
+  scanout,
   setU64,
 } from "./virtio-gpu-3d";
 import type { Command, Request } from "./virtio-gpu-3d";
@@ -108,8 +116,6 @@ const F_EDID = 1;
 // Commands (§5.7.6.7) and responses.
 const GET_DISPLAY_INFO = 0x0100;
 const RESOURCE_UNREF = 0x0102;
-const SET_SCANOUT = 0x0103;
-const RESOURCE_FLUSH = 0x0104;
 const TRANSFER_TO_HOST_2D = 0x0105;
 const RESOURCE_DETACH_BACKING = 0x0107;
 const GET_EDID = 0x010a;
@@ -198,8 +204,10 @@ class VirtioGpu {
   private fences = 0;
   private drawing: Virgl3d | null = null;
   private cursorSlots: DmaBuffer | null = null;
-  /** The panic's commands: a transfer, a flush (their responses after each) and the pointer hidden. */
+  /** The panic's commands: the scanout, a transfer, a flush (their responses after each) and the pointer hidden. */
   private panic: DmaBuffer | null = null;
+  /** Whether the first of those is there: so a client's resource may be shown. */
+  private returns = false;
   private cursorInFlight = new Map<number, number>();
   private freeCursorSlots: number[] = [];
 
@@ -209,6 +217,8 @@ class VirtioGpu {
   /** What's waiting to be flushed, [x0, y0, x1, y1] (empty when x0 >= x1), and whether a flush is going. */
   private damage = [0, 0, 0, 0];
   private flushing = false;
+  /** Modes that are being set. */
+  private setting = 0;
 
   // The pointer: its image's backing, its hot spot, where it is, and
   // whether it's shown. A move the cursor queue had no room for waits.
@@ -304,6 +314,12 @@ class VirtioGpu {
         this.dev,
         (c) => this.post(c, this.backlog3d),
         this.most,
+        this.returns
+          ? {
+              size: () => (this.setting > 0 ? null : this.screen),
+              back: () => this.back(),
+            }
+          : null,
       );
       try {
         await this.drawing.start(sets);
@@ -362,8 +378,14 @@ class VirtioGpu {
   private fit(backlog: Command[], kept: number): boolean {
     const q = this.ctrl!;
     let sent = 0;
+    const skipped: Command[] = [];
     while (backlog.length > sent) {
       const c = backlog[sent];
+      if (c.skip?.() === true) {
+        skipped.push(c);
+        sent++;
+        continue;
+      }
       if (
         this.freeSlots.length <= kept ||
         q.free < 2 + (c.more?.length ?? 0) + 2 * kept
@@ -373,7 +395,8 @@ class VirtioGpu {
       sent++;
     }
     if (sent > 0) backlog.splice(0, sent);
-    return sent > 0;
+    for (const c of skipped) c.done(null, null);
+    return sent > skipped.length;
   }
   private write(q: Virtqueue, c: Command, slot: number): void {
     const b = this.slots!;
@@ -523,10 +546,23 @@ class VirtioGpu {
     displayModesChanged(this.adapter, this.modes, p, monitor);
   }
 
-  /** Puts scanout 0 in mode `m`: a new resource on the backing (a bigger one if it needs it), the old one let go. */
+  /** Puts scanout 0 in mode `m`, with the framebuffer on it. */
   private async set(m: Mode): Promise<Framebuffer | null> {
     if (m.bpp !== 32 || m.width < 1 || m.height < 1) return null;
     if (!this.modes.some((x) => sameSize(x, m))) return null;
+    const left = this.drawing?.leave() === true;
+    this.setting++;
+    try {
+      return await this.change(m);
+    } catch (e) {
+      if (left) this.back();
+      throw e;
+    } finally {
+      this.setting--;
+    }
+  }
+  /** A new resource on the backing (a bigger one if it needs it), the old one let go. */
+  private async change(m: Mode): Promise<Framebuffer> {
     const bytes = m.width * m.height * 4;
     if (this.backing === null || this.backing.size < bytes)
       this.backing = dmaPages(bytes);
@@ -536,15 +572,7 @@ class VirtioGpu {
       old !== null && old.id === SCREEN_IDS[0] ? SCREEN_IDS[1] : SCREEN_IDS[0];
     await this.command(create2d(id, B8G8R8X8, m.width, m.height));
     await this.command(attach(id, backing.phys, bytes));
-    await this.command({
-      type: SET_SCANOUT,
-      bytes: HDR + 24,
-      fill: (v) => {
-        rect(v, HDR, 0, 0, m.width, m.height);
-        v.setUint32(HDR + 16, 0, true); // scanout 0
-        v.setUint32(HDR + 20, id, true);
-      },
-    });
+    await this.command(scanout(id, m));
     this.screen = { id, width: m.width, height: m.height };
     this.panicScreen();
     this.mode = { ...m };
@@ -564,6 +592,18 @@ class VirtioGpu {
     return { address: backing.phys, pitch: m.width * 4 };
   }
 
+  /** The screen's resource is on the scanout again, where a client's was, and shown whole. */
+  private back(): void {
+    const s = this.screen;
+    if (s === null || this.stopped) return;
+    this.command(scanout(s.id, s)).catch((e: Error) => {
+      // (If the mode was changed meanwhile, another is there.)
+      if (!this.stopped && s === this.screen)
+        print(`virtio-gpu ${this.dev.name}: ${e.message}`);
+    });
+    this.flush(0, 0, s.width, s.height);
+  }
+
   // ---------------------------------------------------------------- the panic screen
 
   /** The panic's chains, kept aside in both queues, for fb.c (fbPanicKick). */
@@ -577,36 +617,46 @@ class VirtioGpu {
       write,
     });
     const transfer = ctrl.keepAside([at(0, HDR + 32), at(256, HDR, true)]);
-    const flush = ctrl.keepAside([at(512, HDR + 24), at(768, HDR, true)]);
+    const shown = ctrl.keepAside([at(512, HDR + 24), at(768, HDR, true)]);
+    // (A small queue has no room for that, and no client's resource is shown then.)
+    this.returns = this.t.accepted.has(F_VIRGL) && ctrl.size >= SMALL;
+    const show = this.returns
+      ? ctrl.keepAside([at(1280, HDR + 24), at(1536, HDR, true)])
+      : null;
     const hide = cur.keepAside([at(1024, CURSOR_CMD)]);
     // The pointer hidden: UPDATE_CURSOR with no resource.
     const v = new DataView(b.u8.buffer, b.u8.byteOffset, 4096);
     v.setUint32(1024, UPDATE_CURSOR, true);
     fbPanicKick();
     for (const [q, head] of [
+      [ctrl, show],
       [ctrl, transfer],
-      [ctrl, flush],
+      [ctrl, shown],
       [cur, hide],
     ] as const) {
+      if (head === null) continue;
       const n = this.t.notifyTarget(q.index);
       if (!fbPanicKick(q.avail.phys, q.size, head, n.address, n.how, n.value))
         print(`virtio-gpu ${this.dev.name}: the panic screen won't be shown`);
     }
   }
 
-  /** The panic's transfer and flush: the whole of the screen's resource now. */
+  /** The panic's scanout, transfer and flush: the whole of the screen's resource now. */
   private panicScreen(): void {
     const s = this.screen;
     const b = this.panic;
     if (s === null || b === null) return;
-    const v = new DataView(b.u8.buffer, b.u8.byteOffset, 1024);
+    const v = new DataView(b.u8.buffer, b.u8.byteOffset, b.size);
+    const put = (at: number, { type, fill }: Request): void => {
+      v.setUint32(at, type, true);
+      fill?.(new DataView(b.u8.buffer, b.u8.byteOffset + at, 256));
+    };
     v.setUint32(0, TRANSFER_TO_HOST_2D, true);
     rect(v, HDR, 0, 0, s.width, s.height);
     setU64(v, HDR + 16, 0);
     v.setUint32(HDR + 24, s.id, true);
-    v.setUint32(512, RESOURCE_FLUSH, true);
-    rect(v, 512 + HDR, 0, 0, s.width, s.height);
-    v.setUint32(512 + HDR + 16, s.id, true);
+    put(512, flush(s.id, 0, 0, s.width, s.height));
+    put(1280, scanout(s.id, s));
   }
 
   // ---------------------------------------------------------------- flushing
@@ -655,14 +705,7 @@ class VirtioGpu {
             v.setUint32(HDR + 24, s.id, true);
           },
         });
-        const shown = this.command({
-          type: RESOURCE_FLUSH,
-          bytes: HDR + 24,
-          fill: (v) => {
-            rect(v, HDR, x0, y0, w, h);
-            v.setUint32(HDR + 16, s.id, true);
-          },
-        });
+        const shown = this.command(flush(s.id, x0, y0, w, h));
         try {
           await Promise.all([transfer, shown]);
         } catch (e) {

@@ -62,6 +62,17 @@ function cList(file: string, name: string): string[] {
   );
 }
 
+/**
+ * Windows' fonts are for this machine and aren't to be served by others: a
+ * build has Selawik in place of Segoe UI, and no italics of it.
+ */
+const STAND_INS: Record<string, string> = {
+  "fonts/windows/segoeui.ttf": "fonts/Selawik-Regular.ttf",
+  "fonts/windows/seguisb.ttf": "fonts/Selawik-Semibold.ttf",
+  "fonts/windows/segoeuii.ttf": "none",
+  "fonts/windows/seguisbi.ttf": "none",
+};
+
 /** The embedded files: kind, then the files in their IDs' order (kernel/'s). */
 function embeddedFiles(): Record<string, string[]> {
   return {
@@ -113,7 +124,7 @@ function embedded(): Plugin {
     generateBundle() {
       for (const [kind, list] of Object.entries(embeddedFiles()))
         list.forEach((file, id) => {
-          const full = path.join(kernel, file);
+          const full = path.join(kernel, STAND_INS[file] ?? file);
           if (existsSync(full))
             this.emitFile({
               type: "asset",

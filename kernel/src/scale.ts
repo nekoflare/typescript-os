@@ -1,4 +1,4 @@
-// Making surfaces smaller.
+// Making surfaces smaller, and bigger.
 import type { Surface } from "./fb";
 
 /**
@@ -55,4 +55,65 @@ export function shrinkSurface(s: Surface, dw: number, dh: number): Surface {
     }
   }
   return { pixels: out, width: dw, height: dh };
+}
+
+/** What the four numbers around a place come to, `t` of the way from the second to the third (Catmull and Rom's curve). */
+const weights = (t: number): [number, number, number, number] => [
+  t * (-0.5 + t * (1 - 0.5 * t)),
+  1 + t * t * (-2.5 + 1.5 * t),
+  t * (0.5 + t * (2 - 1.5 * t)),
+  t * t * (-0.5 + 0.5 * t),
+];
+
+/** `s` enlarged to dw x dh, smoothly (bicubic). */
+export function growSurface(s: Surface, dw: number, dh: number): Surface {
+  const { width: sw, height: sh, pixels: src } = s;
+  const out = new Uint32Array(dw * dh);
+  const clamp = (v: number, most: number): number =>
+    v < 0 ? 0 : v > most ? most : v;
+  for (let y = 0; y < dh; y++) {
+    const fy = ((y + 0.5) * sh) / dh - 0.5;
+    const y0 = Math.floor(fy);
+    const wy = weights(fy - y0);
+    for (let x = 0; x < dw; x++) {
+      const fx = ((x + 0.5) * sw) / dw - 0.5;
+      const x0 = Math.floor(fx);
+      const wx = weights(fx - x0);
+      let a = 0;
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      for (let j = 0; j < 4; j++)
+        for (let i = 0; i < 4; i++) {
+          const c =
+            src[clamp(y0 - 1 + j, sh - 1) * sw + clamp(x0 - 1 + i, sw - 1)];
+          const w = wy[j] * wx[i];
+          a += (c >>> 24) * w;
+          r += ((c >>> 16) & 255) * w;
+          g += ((c >>> 8) & 255) * w;
+          b += (c & 255) * w;
+        }
+      // (Premultiplied: no color is more than how opaque the pixel is.)
+      a = Math.round(clamp(a, 255));
+      out[y * dw + x] =
+        ((a << 24) |
+          (Math.round(clamp(r, a)) << 16) |
+          (Math.round(clamp(g, a)) << 8) |
+          Math.round(clamp(b, a))) >>>
+        0;
+    }
+  }
+  return { pixels: out, width: dw, height: dh };
+}
+
+/** `s` as big as fits in n x n, keeping its shape: made smaller or bigger. */
+export function fillSurface(s: Surface, n: number): Surface {
+  const k = n / Math.max(s.width, s.height);
+  return k <= 1
+    ? fitSurface(s, n, n)
+    : growSurface(
+        s,
+        Math.max(1, Math.round(s.width * k)),
+        Math.max(1, Math.round(s.height * k)),
+      );
 }

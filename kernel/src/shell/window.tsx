@@ -28,6 +28,16 @@ import { clearInterval, setInterval } from "@/globals";
 import { useClassic, useTheme, useColors } from "./theme";
 import type { Look } from "./theme";
 import * as fluent from "./fluent";
+import { useWindowMotion } from "./aero/animate";
+import * as glass from "./aero/glass";
+import {
+  AeroTitleBar,
+  FrameLights,
+  clientStyle,
+  frameStyle,
+} from "./aero/titlebar";
+import { Shake, shaken } from "./aero/shake";
+import { peekedThrough, usePeek, windowBox } from "./aero/windows";
 import type { Arrangement, Win } from "./wm";
 import { placeOf, useWM } from "./wm";
 import { LOOSE, dragTo, showSnap, snapAt } from "./snap";
@@ -42,6 +52,7 @@ export function contentSize(
   h: number,
 ): { w: number; h: number } {
   if (look === "modern") return fluent.contentSize(max, w, h);
+  if (look === "aero") return glass.contentSize(max, w, h);
   return look === "classic"
     ? { w: w - 8, h: h - 8 - CLASSIC_TITLE_H - 2 }
     : { w: w - 10, h: h - TITLE_H - 6 };
@@ -55,6 +66,7 @@ export function frameSize(
   h: number,
 ): { w: number; h: number } {
   if (look === "modern") return fluent.frameSize(w, h);
+  if (look === "aero") return glass.frameSize(w, h);
   return look === "classic"
     ? { w: w + 8, h: h + 8 + CLASSIC_TITLE_H + 2 }
     : { w: w + 10, h: h + TITLE_H + 6 };
@@ -117,6 +129,8 @@ type Drag = {
   loose: boolean;
   to: { x: number; y: number } | null;
   snap: Arrangement;
+  /** Whether it's being shaken (the aero look's windows). */
+  shake: Shake | null;
 };
 
 /** A window's being dragged, for what's in it (a Wayland client's own title bar): from a press at (x, y) on. */
@@ -374,6 +388,7 @@ function WindowFrame({
   const wm = useWM();
   const { theme } = useTheme();
   const classic = theme.look === "classic";
+  const aero = theme.look === "aero";
   const drag = useRef<Drag | null>(null);
   const active = useFlashing(focused, flash);
   const dialog = win.kind === "dialog";
@@ -435,6 +450,7 @@ function WindowFrame({
       loose: !max && win.tiled === null,
       to: null,
       snap: null,
+      shake: aero && mode === "move" ? new Shake(mx) : null,
     };
   };
   // A press on a caption button drags nothing.
@@ -482,10 +498,12 @@ function WindowFrame({
         loose: true,
         to: at,
         snap: null,
+        shake: d.shake,
       };
       wm.arrange(win.id, null, { ...at, w: win.w, h: win.h });
       return;
     }
+    if (d.shake?.moved(e.x)) shaken(wm, win.id);
     d.to = dragTo(areaW, areaH, d.x + e.x - d.mx, d.y + e.y - d.my, d.w, d.h);
     // (Not before it's rendered loose.)
     if (frame.current !== null && w === d.w && h === d.h)
@@ -508,6 +526,23 @@ function WindowFrame({
     if (e.button === 0) stop();
   };
   const frame = useRef<unknown>(null);
+  // Aero's windows move, fade and are looked through; others are only shown or hidden.
+  const through = usePeek(
+    (s) => aero && s.at !== null && peekedThrough(s.at, wm.state().wins, win),
+  );
+  const hidden = useWindowMotion(
+    aero,
+    win,
+    frame,
+    shown,
+    { x, y, w, h },
+    () => drag.current !== null,
+    through,
+  );
+  useEffect(() => {
+    if (aero) windowBox(win.id, frame.current);
+  });
+  useEffect(() => () => windowBox(win.id, null), []);
   useLayoutEffect(() => {
     const d = drag.current;
     if (frame.current !== null)
@@ -541,7 +576,8 @@ function WindowFrame({
         right: 0,
         bottom: 0,
         backgroundColor: 0x808080,
-        backgroundAlpha: 110,
+        // (Aero's only takes the presses: Windows 7 doesn't gray what's blocked.)
+        backgroundAlpha: theme.look === "aero" ? 0 : 110,
       }}
       keepFocus
       onMouseDown={() => wm.blocked(win.id)}
@@ -551,7 +587,7 @@ function WindowFrame({
     return (
       <View
         testID={tid}
-        hidden={!shown}
+        hidden={hidden}
         style={{
           position: "absolute",
           left: win.x,
@@ -588,7 +624,7 @@ function WindowFrame({
     return (
       <View
         testID={tid}
-        hidden={!shown}
+        hidden={hidden}
         style={{
           position: "absolute",
           left: 0,
@@ -617,26 +653,43 @@ function WindowFrame({
     return (
       <View
         testID={tid}
-        hidden={!shown}
+        hidden={hidden}
         style={{
           position: "absolute",
           left: x,
           top: y,
           width: w,
           height: h,
-          backgroundColor:
-            theme.look === "modern"
-              ? undefined
-              : classic
-                ? C.base
-                : active
-                  ? theme.accent
-                  : C.surface2,
-          bevel: classic && !max ? "window" : undefined,
-          frame: theme.look === "modern" && !max ? fluent.FRAME : undefined,
-          borderRadius: max || classic ? 0 : theme.look === "modern" ? 8 : 10,
-          shadow: max || classic ? 0 : active ? 14 : 6,
-          padding: max ? 0 : border(theme.look),
+          ...(aero
+            ? max
+              ? { opacity: through ? 0 : 1 }
+              : {
+                  opacity: through ? 0 : 1,
+                  borderWidth: 1,
+                  borderColor: 0x000000,
+                  borderAlpha: active ? 170 : 110,
+                  shadow: active ? glass.SHADOW.active : glass.SHADOW.inactive,
+                  shadowLook: active
+                    ? glass.SHADOW_LOOK.active
+                    : glass.SHADOW_LOOK.inactive,
+                }
+            : {
+                backgroundColor:
+                  theme.look === "modern"
+                    ? undefined
+                    : classic
+                      ? C.base
+                      : active
+                        ? theme.accent
+                        : C.surface2,
+                bevel: classic && !max ? "window" : undefined,
+                frame:
+                  theme.look === "modern" && !max ? fluent.FRAME : undefined,
+                borderRadius:
+                  max || classic ? 0 : theme.look === "modern" ? 8 : 10,
+                shadow: max || classic ? 0 : active ? 14 : 6,
+                padding: max ? 0 : border(theme.look),
+              }),
         }}
         ref={frame}
         layer
@@ -648,6 +701,76 @@ function WindowFrame({
           key="content"
           testID={`content-${win.id}`}
           style={{ flexGrow: 1, backgroundColor: C.base }}
+        >
+          {children}
+        </View>
+        {grip}
+        {veil}
+      </View>
+    );
+  const glassTop = win.glassTop ?? 0;
+  if (aero)
+    return (
+      <View
+        testID={tid}
+        hidden={hidden}
+        style={{
+          position: "absolute",
+          left: x,
+          top: y,
+          width: w,
+          height: h,
+          opacity: through ? 0 : 1,
+          ...frameStyle(theme, active, max),
+        }}
+        ref={frame}
+        layer
+        focusScope
+        autoFocus={active}
+        onMouseDownCapture={focus}
+      >
+        {max ? null : (
+          <FrameLights active={active} w={w} h={h} glassTop={glassTop} />
+        )}
+        <AeroTitleBar
+          tid={tid}
+          title={win.title}
+          icon={icon}
+          active={active}
+          max={max}
+          fixed={fixed}
+          dialog={dialog}
+          bare={glassTop > 0 && win.glassTitled !== true}
+          closeOnly={win.closeOnly}
+          untitled={win.untitled}
+          onMinimize={minimize}
+          onMaximize={maximize}
+          onClose={close}
+          handlers={{
+            onMouseDown: start("move"),
+            onMouseMove: follow,
+            onMouseUp: release,
+            onDoubleClick: maximize,
+          }}
+          captions={captions}
+        />
+        <View
+          key="content"
+          testID={`content-${win.id}`}
+          style={clientStyle(max, C.base, glassTop)}
+          {...(glassTop > 0
+            ? {
+                // (The glass at its top is the title bar's, too.)
+                onMouseDown: (e: PointerEvent) => {
+                  if (e.localY < glassTop) start("move")(e);
+                },
+                onMouseMove: follow,
+                onMouseUp: release,
+                onDoubleClick: (e: PointerEvent) => {
+                  if (e.localY < glassTop) maximize();
+                },
+              }
+            : {})}
         >
           {children}
         </View>

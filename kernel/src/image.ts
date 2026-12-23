@@ -38,6 +38,49 @@ export const ART_FILES = [
   "gpu/intel-iris-xe.svg",
   "gpu/intel-arc.png",
   "gpu/intel-arc-2.png",
+  // Windows 7's Minesweeper, in the aero look: the game's own sheets, at
+  // twice the size they're for, from github.com/actuallyaridan/linux-minesweeper
+  // (assets/images: blueSheet.png, minesweeperSheet.png, and of
+  // otherSheet.png the clock and the explosion) and Frame.bmp from
+  // github.com/Lmy0217/Minesweeper, which took them from the game. The
+  // pixels are as they were; only the files are packed tighter.
+  "mines/board.png",
+  "mines/mine.png",
+  "mines/clock.png",
+  "mines/trip.png",
+  "mines/frame.png",
+  // Windows 7's Paint's, in the aero look: from where is in
+  // shell/apps/paint/ribbon-art.ts.
+  "paint/small.png",
+  "paint/large.png",
+  "paint/button.png",
+  // Internet Explorer 8's, in the aero look: bitmaps of the ieframe.dll
+  // (8.0.6001.18702) in Microsoft's IE8-WindowsXP-x86-ENU.exe
+  // (download.microsoft.com), those it has for Windows Vista's and 7's
+  // glass: TRAVEL_BACKGROUND, TRAVEL_ENABLED, _HOT, _PRESSED and _DISABLED,
+  // ADDRESS_GLASS, ADDRESS_HOT_GLASS, ADDRESS_PRESSED_GLASS, SEARCH, 42512
+  // and 3218, unchanged but for being PNGs.
+  "ie8/travel-plate.png",
+  "ie8/travel-enabled.png",
+  "ie8/travel-hot.png",
+  "ie8/travel-pressed.png",
+  "ie8/travel-disabled.png",
+  "ie8/address-rest.png",
+  "ie8/address-hot.png",
+  "ie8/address-pressed.png",
+  "ie8/search.png",
+  "ie8/busy.png",
+  "ie8/favorites.png",
+  // Its own pages' and its About box's, from the ieframe.dll.mui beside it:
+  // NOCONNECT.PNG, INFO_48.PNG, BULLET.PNG, DOWN.PNG, UP.PNG, IELOGO.PNG and
+  // BACKGROUND_GRADIENT.JPG.
+  "ie8/noconnect.png",
+  "ie8/info.png",
+  "ie8/bullet.png",
+  "ie8/more.png",
+  "ie8/less.png",
+  "ie8/logo.png",
+  "ie8/gradient.jpg",
 ] as const;
 
 const ALL_FILES: readonly string[] = [...IMAGE_FILES, ...ART_FILES];

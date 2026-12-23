@@ -4,6 +4,8 @@
 // done is told by a function. openVirgl() is that with one context, for an
 // app (virgl.ts); the POSIX kernel has one connection for all its programs.
 import { agentAlive } from "jsos:intrinsics";
+import type { Rect } from "@/gfx/context";
+import { Capabilities } from "@/gfx/virgl/capabilities";
 import { queueMicrotask } from "@/globals";
 import { ask, askNow, handle, tell } from "@/hw/link";
 import type { ResourceDesc, Transfer } from "@/posix/renderer";
@@ -15,12 +17,14 @@ import {
   DESTROY,
   DETACH,
   FREE,
+  HIDE,
   OPEN_CONTEXT,
   OWN,
+  SHOW,
   SUBMIT,
   TRANSFER,
 } from "./protocol";
-import type { Done, GpuInfo, Op, Opened, Range } from "./protocol";
+import type { Done, GpuInfo, Op, Opened, Range, Size } from "./protocol";
 export type { GpuInfo };
 import type { GpuMemory, Virgl } from "./virgl";
 
@@ -251,6 +255,15 @@ export class GpuClient {
     this.say([TRANSFER, context, resource, t, toHost, this.token(done)]);
     if (!toHost) this.flush();
   }
+  /** The screen is a resource now, which has its size; `box` of it is another than what's shown. Only for agent 0. */
+  show(resource: number, size: Size, box: Rect, done: Done): void {
+    if (this.lost !== null) return done(this.lost);
+    this.say([SHOW, resource, size, box, this.token(done)]);
+  }
+  /** It's the framebuffer again. */
+  hide(): void {
+    this.say([HIDE]);
+  }
   /** `done` when all it was told so far is. */
   finished(done: () => void): void {
     this.flush();
@@ -262,12 +275,21 @@ export class GpuClient {
 /** One context, and what was made in it. */
 class ClientVirgl implements Virgl {
   readonly capabilities: Uint8Array;
+  readonly copies: boolean;
+  readonly show: Virgl["show"];
   private readonly context: number;
   /** What it couldn't do. */
   private broken: string | null = null;
-  constructor(private readonly client: GpuClient) {
+  constructor(
+    private readonly client: GpuClient,
+    screen: boolean,
+  ) {
     this.capabilities = client.capabilities!;
+    this.copies = new Capabilities(this.capabilities).copies;
     this.context = client.context();
+    this.show = screen
+      ? (resource, size, box) => client.show(resource, size, box, this.heard)
+      : null;
   }
   private readonly heard: Done = (error) => {
     this.broken ??= error;
@@ -306,6 +328,9 @@ class ClientVirgl implements Virgl {
       }),
     );
   }
+  hide(): void {
+    this.client.hide();
+  }
   finished(): Promise<void> {
     return new Promise((resolve, reject) =>
       this.client.finished(() => {
@@ -327,5 +352,5 @@ export async function openVirgl(g: GpuInfo): Promise<Virgl> {
     client.close();
     throw new Error("it isn't drawn with by virgl's commands");
   }
-  return new ClientVirgl(client);
+  return new ClientVirgl(client, g.screen);
 }

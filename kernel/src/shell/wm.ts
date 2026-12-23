@@ -49,6 +49,20 @@ export type WinLook = {
   /** Over the whole screen, without decorations. */
   fullscreen?: boolean;
   icon?: Surface;
+  /**
+   * That many pixels at the top of the content are the frame's glass, in the
+   * aero look: the title bar goes on into them, without the title and the
+   * icon, and the window is dragged by them. What's in the content is
+   * transparent there but for what it draws on the glass (./aero/windows.ts's
+   * useGlassTop).
+   */
+  glassTop?: number;
+  /** With that: the title bar has its title and icon all the same (Internet Explorer's). */
+  glassTitled?: boolean;
+  /** In the aero look: the title bar has only a close button (a wizard's, the Volume Mixer's). */
+  closeOnly?: boolean;
+  /** In the aero look: the title bar has its icon, but not the title, which is still said wherever else the window is (Now Playing's). */
+  untitled?: boolean;
 };
 
 export type WinKind = "normal" | "dialog" | "popup";
@@ -352,10 +366,15 @@ export function wmReducer(s: WMState, a: WMAction): WMState {
     }
     case "area": {
       if (a.w === s.area.w && a.h === s.area.h) return s;
-      // A smaller desktop (a new display mode) moves windows back onto it, as Windows does.
+      // A smaller desktop (a new display mode) moves windows back onto it, as
+      // Windows does. One that sticks out sticks out as far as it did.
+      const back = (at: number, size: number, was: number, is: number) => {
+        const out = Math.max(0, at + size - was);
+        return Math.max(Math.min(0, at), Math.min(at, is - size + out));
+      };
       const fit = (w: Win): Win => {
-        const x = Math.max(0, Math.min(w.x, a.w - w.w));
-        const y = Math.max(0, Math.min(w.y, a.h - w.h));
+        const x = back(w.x, w.w, s.area.w, a.w);
+        const y = back(w.y, w.h, s.area.h, a.h);
         return x === w.x && y === w.y ? w : { ...w, x, y };
       };
       return { ...s, area: { w: a.w, h: a.h }, wins: s.wins.map(fit) };

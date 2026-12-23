@@ -99,6 +99,21 @@ export function newGame(f: Field): Game {
   return g;
 }
 
+/** `g`'s mines once more, with nothing opened. */
+export function sameMines(g: Game): Game {
+  const n = g.mine.length;
+  return {
+    ...g,
+    open: new Uint8Array(n),
+    mark: new Uint8Array(n),
+    status: "ready",
+    time: 0,
+    flags: 0,
+    opened: 0,
+    boom: -1,
+  };
+}
+
 export const over = (g: Game): boolean =>
   g.status === "won" || g.status === "lost";
 

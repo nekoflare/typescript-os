@@ -4,6 +4,9 @@
 // window the shell started (aud/mixer.ts: the session's name is the
 // shell's, not the app's). The window fits its columns. Letting go of the
 // master's or the system sounds' slider dings at the new level, as Windows'.
+// (In the aero look: ../aero/volume.tsx.)
+import { useControlColors, useSeven } from "@/shell/aero/controls";
+import { VolumeMixer } from "@/shell/aero/volume";
 import { useEffect, useLayoutEffect, useReducer } from "react";
 import { Text, View } from "@/react-fb";
 import {
@@ -71,9 +74,16 @@ export function useLevels(): void {
   useEffect(() => onLevels(rerender), []);
 }
 
-export function VolumeControl({ id }: AppProps) {
-  const wm = useWM();
+/** In the aero look it's Windows 7's Volume Mixer. */
+export function VolumeControl(props: AppProps) {
   useLevels();
+  return useSeven() ? <VolumeMixer id={props.id} /> : <Control {...props} />;
+}
+
+function Control({ id }: AppProps) {
+  const { FACE, BLACK, FAMILY, FONT, SHADOW, WHITE, STATUS } =
+    useControlColors();
+  const wm = useWM();
   const cols = volumeColumns();
   const m = defaultMixer();
   useLayoutEffect(
@@ -87,7 +97,7 @@ export function VolumeControl({ id }: AppProps) {
         flexGrow: 1,
         backgroundColor: FACE,
         color: BLACK,
-        fontFamily: "pixel",
+        fontFamily: FAMILY,
         fontSize: FONT,
       }}
     >
@@ -152,7 +162,7 @@ export function VolumeControl({ id }: AppProps) {
       <View
         style={{
           height: 20,
-          bevel: "status",
+          ...STATUS,
           justifyContent: "center",
           paddingX: 4,
           margin: 2,

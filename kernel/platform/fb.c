@@ -663,7 +663,8 @@ jsval jsos_intrinsic_fbPresent(void) {
 // A display that has to be told what was drawn (virtio-gpu) isn't told of
 // the panic screen by its driver, which can't run now: the driver keeps
 // chains of commands ready in descriptors of its virtqueues that it keeps
-// aside (copy the whole screen to the host, show it, hide the pointer),
+// aside (the framebuffer on the display again where something else is, the
+// whole of it copied to the host and shown, the pointer hidden),
 // and says where (fbPanicKick); here they're put in their queues'
 // available rings and the device notified, as the driver would.
 #define PANIC_KICKS 4
@@ -789,7 +790,30 @@ void jsos_fb_panic(const char *title, const char *details) {
   X(script_file) X(picture_file) X(video_file) X(sound_file) X(program_file) X(disk) X(home) X(shortcut) \
   X(recycle_empty) X(recycle_full) \
   X(dialup) X(dialup_conn) X(dialup_new) X(dialup_idle) X(dialup_tx) X(dialup_rx) X(dialup_both) \
-  X(graphics_card) X(joystick)
+  X(graphics_card) X(joystick) \
+  X(windows_flag) X(aero_calculator) X(aero_card) X(aero_cdrom) X(aero_chess) X(aero_chip) \
+  X(aero_computer) X(aero_connection) X(aero_connection_new) X(aero_console) \
+  X(aero_control_panel) X(aero_cross) X(aero_desktop) X(aero_devices) X(aero_disk) \
+  X(aero_display) X(aero_downloads) X(aero_error) X(aero_explorer) X(aero_file) X(aero_flag) \
+  X(aero_floppy) X(aero_folder) X(aero_folder_open) X(aero_fonts) X(aero_games) X(aero_go) \
+  X(aero_help) X(aero_ie) X(aero_ie_globe) X(aero_ie_home) X(aero_ie_page) X(aero_info) \
+  X(aero_infrared) X(aero_key) X(aero_keyboard) X(aero_library_documents) X(aero_library_music) \
+  X(aero_library_pictures) X(aero_library_videos) X(aero_media) X(aero_minesweeper) X(aero_mirc) \
+  X(aero_modem) X(aero_monitor) X(aero_mouse) X(aero_music_cd) X(aero_network) \
+  X(aero_network_connections) X(aero_no) X(aero_notepad) X(aero_package) X(aero_paint) \
+  X(aero_performance) X(aero_personalization) X(aero_picture_file) X(aero_pictures) X(aero_plug) \
+  X(aero_power) X(aero_powershell) X(aero_preview_pane) X(aero_printer) X(aero_program) \
+  X(aero_recycle_empty) X(aero_recycle_full) X(aero_refresh) X(aero_screensaver) \
+  X(aero_script_file) X(aero_search) X(aero_shield) X(aero_shortcut) X(aero_sound_file) \
+  X(aero_sound_off) X(aero_sound_on) X(aero_speaker) X(aero_speakers) X(aero_star) \
+  X(aero_start_orb) X(aero_start_orb_hot) X(aero_start_orb_pressed) X(aero_system_disk) \
+  X(aero_system_sounds) X(aero_text_file) X(aero_tray_flag) X(aero_tray_flag_alert) \
+  X(aero_tray_network) X(aero_tray_network_limited) X(aero_tray_network_none) \
+  X(aero_tray_speaker_0) X(aero_tray_speaker_1) X(aero_tray_speaker_2) X(aero_tray_speaker_3) \
+  X(aero_tray_speaker_muted) X(aero_tray_speaker_none) X(aero_usb) X(aero_user) \
+  X(aero_user_folder) X(aero_users) X(aero_video_file) X(aero_view_details) X(aero_view_icons) \
+  X(aero_view_list) X(aero_warning) X(aero_wmp_library) X(aero_wmp_music) X(aero_wmp_pictures) \
+  X(aero_wmp_playlist) X(aero_wmp_videos)
 
 #define ICON_FILE(name)                       \
   __asm__(".section .rodata\n"                \

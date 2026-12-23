@@ -1,17 +1,21 @@
 // Every npm package in TypeScriptOS, as a property sheet of Windows 95's, in its
-// chrome whatever the look. General is a drive's General page: the kernel's
+// chrome but in the aero look, where it's Windows 7's Programs and Features
+// (./programs.tsx). General is a drive's General page: the kernel's
 // JavaScript as its capacity, the packages' share as used space (blue) and
 // TypeScriptOS's own as free space (magenta), in the tilted 3D pie. Kernel
 // and Build list the packages compiled into it (with how much of it they
 // are) and the ones that build it; Licenses, what they're under. The build
 // puts the list in (__JSOS_PACKAGES__, from esbuild's metafile and
 // package-lock.json).
-import { useLayoutEffect, useMemo, useState } from "react";
+import { rowStyle, useControlColors, useSeven } from "@/shell/aero/controls";
+import { AppIcon } from "@/shell/ui";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Surface } from "@/fb";
 import { Text, View } from "@/react-fb";
 import type { KeyEvent, Style } from "@/react-fb";
 import type { AppProps } from "@/shell/apps";
 import { useWM } from "@/shell/wm";
+import { Programs } from "./programs";
 import {
   BLACK,
   Etched,
@@ -152,33 +156,40 @@ function Pie({
 }
 
 /** A legend's color: a square of it in a black frame. */
-const Swatch = ({ color }: { color: number }) => (
-  <View
-    style={{
-      width: 14,
-      height: 14,
-      flexShrink: 0,
-      backgroundColor: color,
-      borderWidth: 1,
-      borderColor: BLACK,
-    }}
-  />
-);
+const Swatch = ({ color }: { color: number }) => {
+  const { BLACK } = useControlColors();
+  return (
+    <View
+      style={{
+        width: 14,
+        height: 14,
+        flexShrink: 0,
+        backgroundColor: color,
+        borderWidth: 1,
+        borderColor: BLACK,
+      }}
+    />
+  );
+};
 
 // ---------------------------------------------------------------- pieces
 
-const Label = ({ children, style }: { children: string; style?: Style }) => (
-  <Text numberOfLines={1} style={{ fontSize: FONT, ...style }}>
-    {children}
-  </Text>
-);
+const Label = ({ children, style }: { children: string; style?: Style }) => {
+  const { FONT } = useControlColors();
+  return (
+    <Text numberOfLines={1} style={{ fontSize: FONT, ...style }}>
+      {children}
+    </Text>
+  );
+};
 
 const Icon = ({ size }: { size: number }) => (
-  <View style={{ width: size, height: size, flexShrink: 0, icon: "package" }} />
+  <AppIcon icon="package" size={size} />
 );
 
 /** A page's head: the big icon and a line or two, an etched line under them. */
 function Head({ children }: { children: string }) {
+  const { FONT } = useControlColors();
   return (
     <View style={{ gap: 10, flexShrink: 0 }}>
       <View
@@ -209,6 +220,7 @@ function Field({
   width?: number;
   lines?: number;
 }) {
+  const { FONT } = useControlColors();
   return (
     <View style={{ flexDirection: "row", minHeight: 16 }}>
       <View style={{ width: width ?? 76, flexShrink: 0 }}>
@@ -250,6 +262,8 @@ function ReportList({
   onSelect: (key: string) => void;
   testID?: string;
 }) {
+  const { WHITE, SUNKEN, FACE, RAISED, NAVY, BLACK } = useControlColors();
+  const seven = useSeven();
   const [h, setH] = useState(0);
   const [scroll, setScroll] = useState(0);
   const inner = Math.max(0, h - 4);
@@ -295,7 +309,7 @@ function ReportList({
         flexShrink: 1,
         flexBasis: 0,
         backgroundColor: WHITE,
-        bevel: "sunken",
+        ...SUNKEN,
         flexDirection: "row",
       }}
       onLayout={(r) => r.h !== h && setH(r.h)}
@@ -311,7 +325,7 @@ function ReportList({
           {columns.map((c, i) => (
             <View
               key={c.title}
-              style={{ ...cell(c, i), backgroundColor: FACE, bevel: "raised" }}
+              style={{ ...cell(c, i), backgroundColor: FACE, ...RAISED }}
             >
               <Label>{c.title}</Label>
             </View>
@@ -323,7 +337,12 @@ function ReportList({
             <View
               key={r.key}
               testID={r.testID}
-              style={{ flexDirection: "row", height: ROW_H, flexShrink: 0 }}
+              style={{
+                flexDirection: "row",
+                height: ROW_H,
+                flexShrink: 0,
+                ...(seven ? rowStyle({ on }) : {}),
+              }}
               onMouseDown={() => onSelect(r.key)}
             >
               {columns.map((c, i) =>
@@ -338,9 +357,10 @@ function ReportList({
                         flexShrink: 1,
                         paddingX: 1,
                         ...(on ? { backgroundColor: NAVY } : {}),
+                        ...(seven ? { backgroundColor: undefined } : {}),
                       }}
                     >
-                      <Label style={{ color: on ? WHITE : BLACK }}>
+                      <Label style={{ color: on && !seven ? WHITE : BLACK }}>
                         {r.cells[0]}
                       </Label>
                     </View>
@@ -379,6 +399,7 @@ const NPM_BYTES = PKGS.bundled.reduce((sum, p) => sum + p.bytes, 0);
 const OWN_BYTES = Math.max(0, PKGS.totalBytes - NPM_BYTES);
 
 function GeneralPage() {
+  const { WHITE, SUNKEN } = useControlColors();
   const legend = (color: number | null, label: string, n: number) => (
     <View style={{ flexDirection: "row", alignItems: "center", height: 18 }}>
       <View style={{ width: 22 }}>
@@ -412,7 +433,7 @@ function GeneralPage() {
             flexGrow: 1,
             height: 21,
             backgroundColor: WHITE,
-            bevel: "sunken",
+            ...SUNKEN,
             justifyContent: "center",
             paddingX: 3,
           }}
@@ -568,6 +589,7 @@ function BuildPage() {
 }
 
 function LicensesPage() {
+  const { FONT } = useControlColors();
   const all = [...PKGS.bundled, ...PKGS.build];
   const names = [...new Set(all.map((p) => p.license))].sort((a, b) =>
     a < b ? -1 : a > b ? 1 : 0,
@@ -616,12 +638,33 @@ function LicensesPage() {
 
 const W = 404;
 const H = 447;
+/** The page's in the aero look (as big as apps.tsx opens it). */
+const W_7 = 784;
+const H_7 = 490;
 const TABS = ["General", "Kernel", "Build", "Licenses"];
 
+/** What a package is there for. */
+function roleOf(name: string): string {
+  const p = [...PKGS.bundled, ...PKGS.build].find((x) => x.name === name);
+  const by = (p?.dependents ?? []).filter((d) => d !== "jsos-kernel");
+  return (
+    ROLE[name] ??
+    (by.length > 0 ? `What ${by.join(", ")} need` : "TypeScriptOS itself")
+  );
+}
+
 export function Packages({ id }: AppProps) {
+  const { FACE, BLACK, FAMILY, FONT } = useControlColors();
   const wm = useWM();
   const [tab, setTab] = useState("General");
-  useLayoutEffect(() => wm.fit(id, W, H), []);
+  const seven = useSeven();
+  const wasSeven = useRef(seven);
+  useLayoutEffect(() => {
+    if (!seven) wm.fit(id, W, H);
+    else if (!wasSeven.current) wm.fit(id, W_7, H_7);
+    wasSeven.current = seven;
+  }, [seven]);
+  if (seven) return <Programs role={roleOf} size={short} />;
   return (
     <View
       testID="packages"
@@ -629,7 +672,7 @@ export function Packages({ id }: AppProps) {
         flexGrow: 1,
         backgroundColor: FACE,
         color: BLACK,
-        fontFamily: "pixel",
+        fontFamily: FAMILY,
         fontSize: FONT,
         padding: 6,
         paddingBottom: 8,

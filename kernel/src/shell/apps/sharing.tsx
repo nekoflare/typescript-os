@@ -1,6 +1,8 @@
 // A folder's Sharing, as Windows 95's Sharing tab had it: not shared, or shared as a
 // name (12 characters), with a comment, for reading only or for everything. What's
 // shared is served while who shared it is logged on (shares.ts).
+import { useControlColors, useSeven } from "@/shell/aero/controls";
+import { SheetPage } from "@/shell/aero/controls-explorer";
 import { useState } from "react";
 import { basename } from "@/fs/client";
 import { Text, View } from "@/react-fb";
@@ -35,6 +37,8 @@ export function SharingDialog({
   onClose: () => void;
   failed: (why: string) => void;
 }) {
+  const { FACE, FAMILY, BLACK, FONT } = useControlColors();
+  const seven = useSeven();
   const was = shareOf(path);
   const form = useForm(["name", "comment"], "name");
   const [shared, setShared] = useState(was !== null);
@@ -60,8 +64,8 @@ export function SharingDialog({
   return (
     <OwnedWindow
       title={`${basename(path) || "/"} Properties`}
-      width={340}
-      height={300}
+      width={seven ? 367 : 340}
+      height={seven ? 340 : 300}
       onClose={onClose}
       testID="sharing"
     >
@@ -70,88 +74,94 @@ export function SharingDialog({
         onEnter={ok}
         onEscape={onClose}
         style={{
-          padding: 12,
+          padding: seven ? 7 : 12,
           gap: 8,
           backgroundColor: FACE,
-          fontFamily: "pixel",
+          fontFamily: FAMILY,
           color: BLACK,
         }}
       >
-        <View style={{ flexDirection: "row", gap: 14, alignItems: "center" }}>
-          <AppIcon icon={FOLDER} size={32} />
-          <Text numberOfLines={1} style={{ fontSize: FONT, flexShrink: 1 }}>
-            {path}
-          </Text>
-        </View>
-        <Etched />
-        <Radio
-          label="&Not Shared"
-          on={!shared}
-          onPick={() => setShared(false)}
-          testID="sharing-not"
-        />
-        <Radio
-          label="&Shared As:"
-          on={shared}
-          onPick={() => setShared(true)}
-          testID="sharing-as"
-        />
-        <View style={{ paddingLeft: 20, gap: 6 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-            <View style={{ width: 82 }}>
-              <Text
-                style={{ fontSize: FONT, color: shared ? BLACK : 0x808080 }}
-              >
-                Share Name:
-              </Text>
-            </View>
-            <TextInput
-              form={form}
-              name="name"
-              value={name}
-              onChange={(v) => setName(v.slice(0, 12))}
-              width={150}
-              disabled={!shared}
-              testID="sharing-name"
-            />
+        <SheetPage tab="Sharing">
+          <View style={{ flexDirection: "row", gap: 14, alignItems: "center" }}>
+            <AppIcon icon={FOLDER} size={32} />
+            <Text numberOfLines={1} style={{ fontSize: FONT, flexShrink: 1 }}>
+              {path}
+            </Text>
           </View>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-            <View style={{ width: 82 }}>
-              <Text
-                style={{ fontSize: FONT, color: shared ? BLACK : 0x808080 }}
-              >
-                Comment:
-              </Text>
+          <Etched />
+          <Radio
+            label="&Not Shared"
+            on={!shared}
+            onPick={() => setShared(false)}
+            testID="sharing-not"
+          />
+          <Radio
+            label="&Shared As:"
+            on={shared}
+            onPick={() => setShared(true)}
+            testID="sharing-as"
+          />
+          <View style={{ paddingLeft: 20, gap: 6 }}>
+            <View
+              style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
+            >
+              <View style={{ width: 82 }}>
+                <Text
+                  style={{ fontSize: FONT, color: shared ? BLACK : 0x808080 }}
+                >
+                  Share Name:
+                </Text>
+              </View>
+              <TextInput
+                form={form}
+                name="name"
+                value={name}
+                onChange={(v) => setName(v.slice(0, 12))}
+                width={150}
+                disabled={!shared}
+                testID="sharing-name"
+              />
             </View>
-            <TextInput
-              form={form}
-              name="comment"
-              value={comment}
-              onChange={(v) => setComment(v.slice(0, 48))}
-              width={190}
-              disabled={!shared}
-              testID="sharing-comment"
-            />
+            <View
+              style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
+            >
+              <View style={{ width: 82 }}>
+                <Text
+                  style={{ fontSize: FONT, color: shared ? BLACK : 0x808080 }}
+                >
+                  Comment:
+                </Text>
+              </View>
+              <TextInput
+                form={form}
+                name="comment"
+                value={comment}
+                onChange={(v) => setComment(v.slice(0, 48))}
+                width={190}
+                disabled={!shared}
+                testID="sharing-comment"
+              />
+            </View>
+            <Group label="Access Type:">
+              <Radio
+                label="&Read-Only"
+                on={readOnly}
+                onPick={() => shared && setReadOnly(true)}
+                testID="sharing-readonly"
+              />
+              <Radio
+                label="&Full"
+                on={!readOnly}
+                onPick={() => shared && setReadOnly(false)}
+                testID="sharing-full"
+              />
+            </Group>
+            <Text style={{ fontSize: FONT, color: 0x808080 }}>
+              Anybody on the network may use it, while you're logged on.
+            </Text>
           </View>
-          <Group label="Access Type:">
-            <Radio
-              label="&Read-Only"
-              on={readOnly}
-              onPick={() => shared && setReadOnly(true)}
-              testID="sharing-readonly"
-            />
-            <Radio
-              label="&Full"
-              on={!readOnly}
-              onPick={() => shared && setReadOnly(false)}
-              testID="sharing-full"
-            />
-          </Group>
-          <Text style={{ fontSize: FONT, color: 0x808080 }}>
-            Anybody on the network may use it, while you're logged on.
-          </Text>
-        </View>
-        <View style={{ flexGrow: 1 }} />
+        </SheetPage>
+        {seven ? null : <View style={{ flexGrow: 1 }} />}
         <View style={{ flexDirection: "row", justifyContent: "end", gap: 6 }}>
           <PushButton label="OK" isDefault onClick={ok} testID="sharing-ok" />
           <PushButton label="Cancel" onClick={onClose} />

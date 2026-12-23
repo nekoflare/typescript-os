@@ -8,10 +8,19 @@
 // The device answers a command when it's done with it, but what a
 // submission has the GPU draw may not be drawn then: so those have a fence.
 // Transfers need none: the host copies before it answers.
+//
+// What a client drew can be the screen (show): its resource is put on the
+// scanout, in the order of commands, so after what draws it; the host shows
+// it once that's drawn, and does nothing else meanwhile. (Its first row is
+// the screen's top one, as it's drawn. VIRGL_RESOURCE_Y_0_TOP, which the
+// host's 2D resources have, would turn it upside down.) The way back
+// (leave, and Screen's back) doesn't wait for what's still to be drawn: what
+// was to be shown and isn't on its way to the device yet, isn't then.
 import { print } from "jsos:intrinsics";
 import { addGpu } from "@/gpu/gpu";
 import type { GpuOps } from "@/gpu/gpu";
-import type { Done, Range } from "@/gpu/protocol";
+import type { Done, Range, Size } from "@/gpu/protocol";
+import type { Rect } from "@/gfx/context";
 import type { Device } from "@/hw/device";
 import { dmaPages } from "@/hw/dma";
 import type { DmaBuffer } from "@/hw/dma";
@@ -21,6 +30,8 @@ export const F_VIRGL = 0;
 
 const RESOURCE_CREATE_2D = 0x0101;
 const RESOURCE_UNREF = 0x0102;
+const SET_SCANOUT = 0x0103;
+const RESOURCE_FLUSH = 0x0104;
 const RESOURCE_ATTACH_BACKING = 0x0106;
 const GET_CAPSET_INFO = 0x0108;
 const GET_CAPSET = 0x0109;
@@ -58,6 +69,8 @@ export type Command = Request & {
   /** What the device reads after the request. */
   more?: Range[];
   respBytes?: number;
+  /** Asked when there's room for it: whether it's of no more use, and not to be sent. */
+  skip?: () => boolean;
   done(resp: DataView | null, error: string | null): void;
 };
 
@@ -99,6 +112,37 @@ export function create2d(
   };
 }
 
+/** SET_SCANOUT: scanout 0 is a resource, all of it. */
+export function scanout(id: number, { width, height }: Size): Request {
+  return {
+    type: SET_SCANOUT,
+    bytes: HDR + 24,
+    fill: (v) => {
+      rect(v, HDR, 0, 0, width, height);
+      v.setUint32(HDR + 16, 0, true);
+      v.setUint32(HDR + 20, id, true);
+    },
+  };
+}
+
+/** RESOURCE_FLUSH: a rectangle of a resource is shown, if it's on a scanout. */
+export function flush(
+  id: number,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+): Request {
+  return {
+    type: RESOURCE_FLUSH,
+    bytes: HDR + 24,
+    fill: (v) => {
+      rect(v, HDR, x, y, w, h);
+      v.setUint32(HDR + 16, id, true);
+    },
+  };
+}
+
 /** RESOURCE_ATTACH_BACKING: one entry, as the memory is contiguous. */
 export function attach(id: number, phys: number, bytes: number): Request {
   return {
@@ -128,6 +172,14 @@ const SETS = [1, 2];
 /** How big one may be to be answered in a slot. */
 const SET_MAX = 2048 - HDR;
 
+/** The device's screen, as virtio-gpu.ts has it. */
+export type Screen = {
+  /** Its mode's; null while that changes. */
+  size(): Size | null;
+  /** The framebuffer is on the scanout again, before whatever isn't on its way to the device yet. */
+  back(): void;
+};
+
 export class Virgl3d {
   private gone: ((why: string) => void) | null = null;
   private stopped = false;
@@ -140,14 +192,26 @@ export class Virgl3d {
   private waiting: { after: number; done: () => void }[] = [];
   private contexts = 0;
   private complaints = 0;
+  /** The client's resource that's shown, or is about to be; and how many times that was over. */
+  private shown: number | null = null;
+  private left = 0;
 
   constructor(
     private readonly dev: Device,
     private readonly post: (c: Command) => void,
     /** The most stretches a command may have besides its request and response: more would never fit in the queue. */
     most: number,
+    /** Null: what a client drew can't be shown. */
+    private readonly screen: Screen | null,
   ) {
     this.ops.ranges = Math.max(INLINE, Math.min(ENTRIES, most * LIST));
+    if (screen !== null)
+      this.ops.screen = {
+        show: (...what) => this.show(screen, ...what),
+        hide: () => {
+          if (this.leave()) screen.back();
+        },
+      };
   }
 
   /** Asks for the capabilities, of which it has `count` sets; there's a GPU then. */
@@ -186,6 +250,36 @@ export class Virgl3d {
   }
   describe(): string {
     return `virgl${this.contexts > 0 ? ` (${this.contexts} drawing)` : ""}`;
+  }
+
+  /** No client's resource is shown any more, or about to be: whether one was. Who calls it puts something else on the scanout. */
+  leave(): boolean {
+    if (this.shown === null) return false;
+    this.shown = null;
+    this.left++;
+    return true;
+  }
+  private show(
+    screen: Screen,
+    resource: number,
+    size: Size,
+    box: Rect,
+    done: Done,
+  ): void {
+    const now = screen.size();
+    const [x, y] = [Math.max(0, box.x0), Math.max(0, box.y0)];
+    const w = Math.min(size.width, box.x1) - x;
+    const h = Math.min(size.height, box.y1) - y;
+    // (Its size is another's: the mode changed, and whoever drew it hears of that.)
+    if (now?.width !== size.width || now.height !== size.height || !(w > 0))
+      return done(null);
+    if (!(h > 0)) return done(null);
+    const { left } = this;
+    const skip = (): boolean => this.left !== left;
+    if (this.shown !== resource)
+      this.tell({ ...scanout(resource, size), skip });
+    this.shown = resource;
+    this.tell({ ...flush(resource, x, y, w, h), skip }, done);
   }
 
   /** So many words of a command's response. */
@@ -267,7 +361,11 @@ export class Virgl3d {
     },
     attach: (context, r) => this.about(CTX_ATTACH_RESOURCE, context, r),
     detach: (context, r) => this.about(CTX_DETACH_RESOURCE, context, r),
-    destroy: (r, done) => this.about(RESOURCE_UNREF, 0, r, done),
+    destroy: (r, done) => {
+      if (this.shown === r && this.leave()) this.screen?.back();
+      this.about(RESOURCE_UNREF, 0, r, done);
+    },
+    screen: null,
     create: (resource, d: ResourceDesc) =>
       this.tell({
         type: RESOURCE_CREATE_3D,

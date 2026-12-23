@@ -24,8 +24,8 @@
 #                    and compare its serial output with
 #                    kernel/tests/session.expected, check what it wrote, run
 #                    the host's tests (kernel/tests/GNUmakefile's test-fs,
-#                    test-usb, test-pwr, test-gpu, test-font, test-flex and
-#                    test-net)
+#                    test-usb, test-pwr, test-aero, test-gpu, test-font,
+#                    test-flex and test-net)
 #                    and check that the sources are as Prettier formats them
 #   make format      format the sources with Prettier (kernel/'s, and
 #                    packages/*/'s, each with its .prettierrc.json)
@@ -55,6 +55,8 @@
 #   make fstest      the filesystem drivers on the host, against fsck
 #   make pwrtest     the planner of clocks, rails, power domains and resets on
 #                    the host, against a simulated SoC
+#   make aerotest    the aero look's glass and what a compositor is given, on
+#                    the host: each repaint against a whole one
 #   make gputest     the native GPU on the host: its driver, the layer above
 #                    it and programs' DRM, against a simulated virtio GPU
 #   make virgltest   what @/gfx draws by virgl, with the host's GPU
@@ -255,7 +257,7 @@ kernel/.deps-obtained:
 # The kernels the goals need, made by one make in kernel/, as two at once
 # would race.
 override GOALS := $(or $(MAKECMDGOALS),all)
-override KERNEL_TEST_GOALS := test-fs test-usb test-pwr test-gpu test-font test-flex test-net test-dom usbtest nettest domtest fstest pwrtest gputest virgltest flextest
+override KERNEL_TEST_GOALS := test-fs test-usb test-pwr test-aero test-gpu test-font test-flex test-net test-dom usbtest nettest domtest fstest pwrtest aerotest gputest virgltest flextest
 override HOST_GOALS := clean distclean format test-format $(KERNEL_TEST_GOALS) serve-media serve-ftp start-ircserver tap \
     untap profile-view edk2-ovmf-bins limine-binary/limine kernel/.deps-obtained
 override KERNEL_GOALS := \
@@ -494,11 +496,11 @@ override QEMU_TEST = qemu-system-$(ARCH) $(QEMUFLAGS) -m 1G $(QEMU_TEST_DEVICES)
     $(QEMU_DISK_DEVICES) -fw_cfg name=opt/jsos/script,string=1
 
 # The scripted session, and beside it (make -j) the host's tests of the
-# filesystem drivers, the power graph, the GPU, text, flexbox layout and the
+# filesystem drivers, the power graph, glass, the GPU, text, flexbox layout and the
 # network stack, then the USB core's. test.passed says it all passed, for compiler/tests/run.ts,
 # whose one make does other things besides.
 .PHONY: test test-session test-format format
-test: test-format test-session test-fs test-pwr test-gpu test-font test-flex test-net
+test: test-format test-session test-fs test-pwr test-aero test-gpu test-font test-flex test-net
 	@# After the session: kernel/tests/usbtest.mjs runs on real time (ten
 	@# times fast), which the busiest part of compiler/tests/run.ts, at the start, can
 	@# make miss (TODO.md).

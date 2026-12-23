@@ -2,6 +2,15 @@
 // don't: the drop-down list combo box, a horizontal trackbar with ticks
 // under it, a list box to pick from, an edit box with spin buttons, and the
 // Appearance tab's color button with its 20-color drop-down.
+import {
+  BUTTON,
+  CHANNEL,
+  Triangle,
+  pressOf,
+  rowStyle,
+  useControlColors,
+  useSeven,
+} from "@/shell/aero/controls";
 import { createContext, useContext, useState } from "react";
 import type { ReactNode } from "react";
 import { Text, View } from "@/react-fb";
@@ -33,10 +42,12 @@ export const OriginContext = createContext<{
   current: { x: number; y: number };
 }>({ current: { x: 0, y: 0 } });
 
-const ROW = 13;
+const ROW_95 = 13;
+const ROW_7 = 17;
 
 /** A dotted focus rectangle, as Windows draws round the focused item. */
 function FocusRect() {
+  const { BLACK } = useControlColors();
   const dots = (s: Style, vertical: boolean) => (
     <View
       style={{
@@ -98,6 +109,9 @@ export function ComboBox({
   /** Draws an item (a color's swatch before its name); its text otherwise. */
   render?: (i: number, selected: boolean) => ReactNode;
 }) {
+  const { FACE, WHITE, SUNKEN, FONT, SHADOW, BLACK } = useControlColors();
+  const seven = useSeven();
+  const [hover, setHover] = useState(false);
   const origin = useContext(OriginContext);
   const [list, setList] = useState<{ x: number; y: number } | null>(null);
   const toggle = (e: PointerEvent) => {
@@ -120,8 +134,24 @@ export function ComboBox({
         flexShrink: 0,
         flexDirection: "row",
         backgroundColor: disabled ? FACE : WHITE,
-        bevel: "sunken",
+        ...SUNKEN,
+        // (One to choose from, not to type in, is as a button in Windows 7.)
+        ...(seven
+          ? {
+              backgroundColor: undefined,
+              ...BUTTON[
+                pressOf({
+                  hover,
+                  down: list !== null,
+                  toggled: list !== null,
+                  disabled,
+                })
+              ],
+            }
+          : {}),
       }}
+      onMouseEnter={() => seven && setHover(true)}
+      onMouseLeave={() => seven && setHover(false)}
       onMouseDown={toggle}
       onKeyDown={(e) => {
         if (disabled) return;
@@ -157,25 +187,38 @@ export function ComboBox({
           Windows puts it, one further down and right while pressed; centering it
           rounded the half pixels the other way. Margins are inside the bevel: 2
           pixels raised, 1 pressed. */}
-      <View
-        style={{
-          width: 16,
-          height: 17,
-          backgroundColor: FACE,
-          bevel: list !== null ? "status" : "raised",
-          alignItems: "flex-start",
-          flexShrink: 0,
-        }}
-      >
+      {seven ? (
         <View
           style={{
-            marginLeft: list !== null ? 4 : 2,
-            marginTop: list !== null ? 6 : 4,
+            width: 17,
+            flexShrink: 0,
+            alignItems: "center",
+            justifyContent: "center",
           }}
         >
-          <Pixels img={disabled ? COMBO_ARROW_OFF : COMBO_ARROW} />
+          <Triangle way="down" color={disabled ? 0x9a9a9a : 0x303030} />
         </View>
-      </View>
+      ) : (
+        <View
+          style={{
+            width: 16,
+            height: 17,
+            backgroundColor: FACE,
+            bevel: list !== null ? "status" : "raised",
+            alignItems: "flex-start",
+            flexShrink: 0,
+          }}
+        >
+          <View
+            style={{
+              marginLeft: list !== null ? 4 : 2,
+              marginTop: list !== null ? 6 : 4,
+            }}
+          >
+            <Pixels img={disabled ? COMBO_ARROW_OFF : COMBO_ARROW} />
+          </View>
+        </View>
+      )}
       {list !== null ? (
         <DropList
           x={list.x}
@@ -219,6 +262,9 @@ function DropList({
   render?: (i: number, selected: boolean) => ReactNode;
   testID?: string;
 }) {
+  const { FAMILY, FONT, BLACK, WHITE, NAVY } = useControlColors();
+  const seven = useSeven();
+  const ROW = seven ? ROW_7 : ROW_95;
   const [hot, setHot] = useState(value);
   const fits = Math.min(SHOWN, items.length);
   const [top, setTop] = useState(
@@ -229,12 +275,12 @@ function DropList({
     <OwnedWindow kind="popup" x={x} y={y} onDismiss={onClose} testID={testID}>
       <View
         style={{
-          fontFamily: "pixel",
+          fontFamily: FAMILY,
           fontSize: FONT,
           color: BLACK,
           backgroundColor: WHITE,
           borderWidth: 1,
-          borderColor: BLACK,
+          borderColor: seven ? 0x969696 : BLACK,
           width,
           flexDirection: "row",
         }}
@@ -251,17 +297,22 @@ function DropList({
                   flexDirection: "row",
                   alignItems: "center",
                   paddingX: 2,
-                  backgroundColor: hot === i ? NAVY : WHITE,
+                  ...(seven
+                    ? rowStyle({ on: hot === i })
+                    : { backgroundColor: hot === i ? NAVY : WHITE }),
                 }}
                 onMouseEnter={() => setHot(i)}
                 onMouseUp={() => onPick(i)}
               >
                 {render ? (
-                  render(i, hot === i)
+                  render(i, hot === i && !seven)
                 ) : (
                   <Text
                     numberOfLines={1}
-                    style={{ fontSize: FONT, color: hot === i ? WHITE : BLACK }}
+                    style={{
+                      fontSize: FONT,
+                      color: hot === i && !seven ? WHITE : BLACK,
+                    }}
                   >
                     {label}
                   </Text>
@@ -306,6 +357,9 @@ export function Slider({
   width: number;
   testID?: string;
 }) {
+  const { SUNKEN, WHITE, BLACK } = useControlColors();
+  const seven = useSeven();
+  const [hover, setHover] = useState(false);
   const TW = THUMB.width;
   const travel = width - TW - 8;
   const placeOf = (i: number) =>
@@ -320,6 +374,8 @@ export function Slider({
     <View
       testID={testID}
       style={{ width, height: 30, flexShrink: 0 }}
+      onMouseEnter={() => seven && setHover(true)}
+      onMouseLeave={() => seven && setHover(false)}
       onMouseDown={(e) => {
         e.stopPropagation();
         at(e);
@@ -350,8 +406,7 @@ export function Slider({
           right: 4,
           top: 8,
           height: 4,
-          bevel: "sunken",
-          backgroundColor: WHITE,
+          ...(seven ? CHANNEL : { ...SUNKEN, backgroundColor: WHITE }),
         }}
       />
       {Array.from({ length: steps }, (_, i) => (
@@ -363,12 +418,22 @@ export function Slider({
             top: 24,
             width: 1,
             height: 4,
-            backgroundColor: BLACK,
+            backgroundColor: seven ? 0xb6bdc4 : BLACK,
           }}
         />
       ))}
       <View style={{ position: "absolute", left: 4 + placeOf(value), top: 0 }}>
-        <Pixels img={THUMB} />
+        {seven ? (
+          <View
+            style={{
+              width: TW,
+              height: 20,
+              ...BUTTON[hover ? "hover" : "rest"],
+            }}
+          />
+        ) : (
+          <Pixels img={THUMB} />
+        )}
       </View>
     </View>
   );
@@ -390,6 +455,10 @@ export function PickList({
   height: number;
   testID?: string;
 }) {
+  const { WHITE, SUNKEN, NAVY, FONT, BLACK } = useControlColors();
+  const { picked, ink } = useControlColors();
+  const seven = useSeven();
+  const ROW = seven ? ROW_7 : ROW_95;
   const fits = Math.floor((height - 4) / ROW);
   const [top, setTop] = useState(() =>
     Math.max(0, Math.min(value, items.length - fits)),
@@ -408,7 +477,7 @@ export function PickList({
         height,
         flexDirection: "row",
         backgroundColor: WHITE,
-        bevel: "sunken",
+        ...SUNKEN,
         padding: 2,
       }}
       onKeyDown={(e) => {
@@ -448,7 +517,7 @@ export function PickList({
                 flexDirection: "row",
                 alignItems: "center",
                 paddingX: 2,
-                backgroundColor: sel ? NAVY : WHITE,
+                ...picked(sel),
               }}
               onMouseDown={(e) => {
                 e.stopPropagation();
@@ -457,11 +526,11 @@ export function PickList({
             >
               <Text
                 numberOfLines={1}
-                style={{ fontSize: FONT, color: sel ? WHITE : BLACK }}
+                style={{ fontSize: FONT, color: ink(sel) }}
               >
                 {label}
               </Text>
-              {sel ? <FocusRect /> : null}
+              {sel && !seven ? <FocusRect /> : null}
             </View>
           );
         })}
@@ -501,6 +570,9 @@ export function Spinner({
   disabled?: boolean;
   testID?: string;
 }) {
+  const { FACE, RAISED, WHITE, SUNKEN, FONT, SHADOW, BLACK } =
+    useControlColors();
+  const seven = useSeven();
   const half = (up: boolean) => {
     return (
       <View
@@ -509,7 +581,14 @@ export function Spinner({
           height: 9,
           width: 16,
           backgroundColor: FACE,
-          bevel: "raised",
+          ...RAISED,
+          ...(seven
+            ? {
+                backgroundColor: undefined,
+                ...BUTTON[disabled ? "disabled" : "rest"],
+                borderRadius: 1,
+              }
+            : {}),
           alignItems: "center",
           justifyContent: "center",
         }}
@@ -542,7 +621,7 @@ export function Spinner({
         style={{
           width: width - 16,
           backgroundColor: disabled ? FACE : WHITE,
-          bevel: "sunken",
+          ...SUNKEN,
           paddingX: 3,
           justifyContent: "center",
         }}
@@ -580,6 +659,7 @@ export function ColorButton({
   disabled?: boolean;
   testID?: string;
 }) {
+  const { FACE, SHADOW, BLACK, FAMILY, FONT, WHITE } = useControlColors();
   const origin = useContext(OriginContext);
   const [open, setOpen] = useState<{ x: number; y: number } | null>(null);
   return (
@@ -632,7 +712,7 @@ export function ColorButton({
               bevel: "window",
               padding: 4,
               gap: 2,
-              fontFamily: "pixel",
+              fontFamily: FAMILY,
               fontSize: FONT,
               color: BLACK,
             }}

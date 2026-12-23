@@ -1,6 +1,7 @@
 // What dialogs with several controls are made of: which one has the keyboard (Tab goes
 // from one to the next), lines of text to type in (passwords, too), and lists to choose
-// from. Windows 95's, but for fields in the other looks' colors where they're asked for.
+// from. Windows 95's (Windows 7's in the aero look), but for fields in the other looks'
+// colors where they're asked for.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { font, textWidth } from "@/fb";
@@ -16,6 +17,18 @@ import {
   ScrollBar,
   WHITE,
 } from "./apps/paint/widgets";
+import {
+  rowStyle,
+  SEVEN,
+  SEVEN_FONT,
+  SevenHeader,
+  SevenMark,
+  VIEW_EDGE,
+  HEADER_TEXT,
+  fieldStyle,
+  useControlColors,
+  useSeven,
+} from "./aero/controls";
 import { AppIcon } from "./ui";
 
 /** Which control has the keyboard. */
@@ -84,6 +97,18 @@ export type FieldLook = {
   dot: string;
   edge: Style;
 };
+/** Windows 7's, which FIELD_95 is in the aero look. */
+export const FIELD_7: FieldLook = {
+  family: "segoe",
+  size: SEVEN_FONT,
+  height: 20,
+  color: BLACK,
+  background: WHITE,
+  mark: SEVEN.mark,
+  markText: WHITE,
+  dot: "\u25cf",
+  edge: {},
+};
 export const FIELD_95: FieldLook = {
   family: "pixel",
   size: FONT,
@@ -104,7 +129,7 @@ export function TextInput({
   onChange,
   width,
   password,
-  look = FIELD_95,
+  look: asked = FIELD_95,
   disabled,
   testID,
   placeholder,
@@ -121,6 +146,9 @@ export function TextInput({
   testID?: string;
   placeholder?: string;
 }) {
+  const seven = useSeven() && asked === FIELD_95;
+  const look = seven ? FIELD_7 : asked;
+  const [hover, setHover] = useState(false);
   const focused = form.focus === name && !disabled;
   const [blink, setBlink] = useState(true);
   const [caret, setCaret] = useState(value.length);
@@ -238,7 +266,10 @@ export function TextInput({
         flexShrink: 0,
         backgroundColor: disabled ? 0xc0c0c0 : look.background,
         ...look.edge,
+        ...(seven ? fieldStyle({ hover, focus: focused, disabled }) : {}),
       }}
+      onMouseEnter={() => seven && setHover(true)}
+      onMouseLeave={() => seven && setHover(false)}
       onKeyDown={onKeyDown}
       onMouseDown={(e) => {
         e.stopPropagation();
@@ -351,6 +382,9 @@ export function ListBox({
   /** The control that a click on an item goes on to (the list otherwise). */
   next?: string;
 }) {
+  const seven = useSeven();
+  const { FONT } = useControlColors();
+  const [hover, setHover] = useState<string | null>(null);
   const [top, setTop] = useState(0);
   const focused = form.focus === name;
   const max = Math.max(0, items.length - rows);
@@ -401,7 +435,10 @@ export function ListBox({
         height: rows * ROW + 4 + (headers === undefined ? 0 : 18),
         flexShrink: 0,
         backgroundColor: WHITE,
-        bevel: "sunken",
+        // (The other looks' edge is 2 pixels.)
+        ...(seven
+          ? { ...VIEW_EDGE, padding: 1 }
+          : { bevel: "sunken" as const }),
       }}
       onKeyDown={onKeyDown}
       onMouseDown={(e) => {
@@ -423,32 +460,49 @@ export function ListBox({
       >
         {headers === undefined ? null : (
           <View style={{ height: 18, flexDirection: "row", flexShrink: 0 }}>
-            {headers.map((h, i) => (
-              <View
-                key={h}
-                style={{
-                  width: i === headers.length - 1 ? undefined : widths[i],
-                  flexGrow: i === headers.length - 1 ? 1 : 0,
-                  height: 18,
-                  backgroundColor: 0xc0c0c0,
-                  bevel: "raised",
-                  paddingX: 5,
-                  justifyContent: "center",
-                }}
-              >
-                <Text
-                  numberOfLines={1}
-                  style={{ fontSize: FONT, color: BLACK }}
+            {headers.map((h, i) => {
+              const size: Style = {
+                width: i === headers.length - 1 ? undefined : widths[i],
+                flexGrow: i === headers.length - 1 ? 1 : 0,
+                height: 18,
+                paddingX: 5,
+              };
+              return seven ? (
+                <SevenHeader key={h} style={size}>
+                  <Text
+                    numberOfLines={1}
+                    style={{ fontSize: FONT, color: HEADER_TEXT }}
+                  >
+                    {h}
+                  </Text>
+                </SevenHeader>
+              ) : (
+                <View
+                  key={h}
+                  style={{
+                    width: i === headers.length - 1 ? undefined : widths[i],
+                    flexGrow: i === headers.length - 1 ? 1 : 0,
+                    height: 18,
+                    backgroundColor: 0xc0c0c0,
+                    bevel: "raised",
+                    paddingX: 5,
+                    justifyContent: "center",
+                  }}
                 >
-                  {h}
-                </Text>
-              </View>
-            ))}
+                  <Text
+                    numberOfLines={1}
+                    style={{ fontSize: FONT, color: BLACK }}
+                  >
+                    {h}
+                  </Text>
+                </View>
+              );
+            })}
           </View>
         )}
         {items.slice(first, first + rows).map((it) => {
           const on = it.id === selected;
-          const color = it.dim ? SHADOW : on ? WHITE : BLACK;
+          const color = it.dim ? SHADOW : on && !seven ? WHITE : BLACK;
           return (
             <View
               key={it.id}
@@ -457,9 +511,15 @@ export function ListBox({
                 height: ROW,
                 flexDirection: "row",
                 alignItems: "center",
-                backgroundColor: on ? (focused ? NAVY : SHADOW) : undefined,
+                backgroundColor:
+                  on && !seven ? (focused ? NAVY : SHADOW) : undefined,
                 flexShrink: 0,
+                ...(seven
+                  ? rowStyle({ on, hover: hover === it.id, dim: !focused })
+                  : {}),
               }}
+              onMouseEnter={() => seven && setHover(it.id)}
+              onMouseLeave={() => seven && setHover(null)}
               onMouseDown={(e) => {
                 if (e.button !== 0) return;
                 onSelect(it.id);
@@ -521,6 +581,16 @@ export function ListBox({
 }
 
 function Mark({ on, toggle }: { on: boolean; toggle: () => void }) {
+  if (useSeven())
+    return (
+      <View
+        onMouseDown={(e) => {
+          if (e.button === 0) toggle();
+        }}
+      >
+        <SevenMark on={on} />
+      </View>
+    );
   return (
     <View
       style={{
