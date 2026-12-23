@@ -143,13 +143,13 @@ function little(name, body) {
   const x = b.temp("u32");
   b.push({ k: "input", dst: x, input: 0, line: 1 });
   const position = [0, 0, 0, 1].map((v) => t.ir.float(v));
-  const outputs = [...position, body(b, x)];
+  const outputs = [...position, body(b, x, p)];
   b.push({ k: "finish", alive: null, outputs, line: 9 });
   t.ir.verify(p, name);
+  t.uniformity(p);
   const world = {
-    buffers: new Map(),
-    textures: new Map(),
-    samplers: new Map(),
+    buffers: new Map([["0.0", Uint32Array.of(5, 6)]]),
+    ...{ textures: new Map(), samplers: new Map() },
   };
   const given = Array.from({ length: 16 }, (_, i) => () => i);
   const ran = t.runThread(compiled(p), p.outputs, world, given);
@@ -176,6 +176,81 @@ little("set to something else before", (b, x) => {
   const v = b.op("imul", [x, u32(7)]);
   b.set(c, x);
   b.set(c, v);
+  return b.get(c);
+});
+
+/** 5, the same for all lanes. */
+function five(b, p) {
+  const buffer = {
+    ...{ kind: "uniform", group: 0, binding: 0, name: "u", scalar: "f32" },
+    ...{ multisampled: false, size: 8 },
+  };
+  p.bindings.push(buffer);
+  const u = b.temp("u32");
+  b.push({ k: "load", dst: [u], binding: buffer, offset: u32(0), line: 2 });
+  return u;
+}
+little("one for all, to a cell that isn't", (b, x, p) => {
+  const u = five(b, p);
+  const c = b.cell("u32", "c");
+  b.set(c, x);
+  b.if(b.op("ult", [x, u32(6)]), () => b.set(c, b.op("imul", [u, u32(7)])));
+  return b.get(c);
+});
+little("a flag that was made in a block", (b, x) => {
+  const [one, two] = ["one", "two"].map((name) => b.cell("bool", name));
+  b.set(one, b.op("ult", [x, u32(6)]));
+  b.set(two, b.op("ine", [b.op("and", [x, u32(1)]), u32(0)]));
+  const [f, g] = [b.get(one), b.get(two)];
+  const c = b.cell("u32", "c");
+  b.set(c, x);
+  b.if(f, () => b.set(c, b.op("select", [g, u32(50), x])));
+  return b.op("iadd", [b.get(c), b.op("select", [g, u32(1000), x])]);
+});
+
+little("a flag for all, where the first lane doesn't run", (b, x, p) => {
+  const u = five(b, p);
+  const [all, c] = [b.cell("bool", "all"), b.cell("u32", "c")];
+  b.set(all, b.op("ult", [u, u32(9)]));
+  const yes = b.get(all);
+  b.set(c, x);
+  const most = b.cell("bool", "most");
+  b.set(most, b.op("uge", [x, u32(6)]));
+  b.if(b.get(most), () => {
+    const one = b.op("select", [yes, u, u32(70)]);
+    b.set(c, b.op("iadd", [one, x]));
+  });
+  return b.get(c);
+});
+little("one lane's flag over all of them", (b, x, p) => {
+  const u = five(b, p);
+  const [one, two] = [b.cell("bool", "one"), b.cell("bool", "two")];
+  b.set(one, b.op("ult", [x, u32(6)]));
+  const f = b.get(one);
+  const first = b.op("select", [f, x, u32(50)]);
+  b.set(two, b.op("uge", [u, u32(9)]));
+  const second = b.op("select", [f, u32(60), x]);
+  const last = b.op("select", [b.get(two), u32(1), u32(2)]);
+  return b.op("iadd", [
+    b.op("imul", [first, u32(1000)]),
+    b.op("iadd", [second, last]),
+  ]);
+});
+
+little("products with constants of 16 bits, and of more", (b, x) =>
+  [3, 0xffff, 0x10001, 0xffff1234, 0xffff8000, 0xffff7fff].reduce(
+    (sum, k) => b.op("iadd", [b.op("imul", [sum, u32(k)]), x]),
+    x,
+  ),
+);
+little("a loop that's left at its end", (b, x) => {
+  const c = b.cell("u32", "c");
+  b.set(c, u32(0));
+  b.loop(() => {
+    const next = b.op("iadd", [b.get(c), u32(3)]);
+    b.set(c, next);
+    b.if(b.op("ult", [x, next]), () => b.push({ k: "break", line: 3 }));
+  });
   return b.get(c);
 });
 

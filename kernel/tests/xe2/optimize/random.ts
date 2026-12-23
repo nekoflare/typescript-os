@@ -50,8 +50,8 @@ const MOST = 32;
 const FLOATS = [0, -0, 1, -1, 0.5, 2, 3.75, -7, 100, 1e-3, 1e9, Infinity];
 const WHOLES = [0, 1, -1, 2, 3, 5, -7, 16, 32];
 const INTEGERS = [
-  0, 1, 2, 3, 4, 5, 7, 8, 10, 16, 31, 32, 60, 255, 641, 0x7fffffff, 0x80000000,
-  0xfffffff0, 0xfffffffe, 0xffffffff,
+  0, 1, 2, 3, 4, 5, 7, 8, 10, 16, 31, 32, 60, 255, 641, 0x12345, 0x7fffffff,
+  0x80000000, 0xffff1234, 0xfffffff0, 0xfffffffe, 0xffffffff,
 ];
 const WHOLE_OPS: OpName[] = [
   "fadd",
