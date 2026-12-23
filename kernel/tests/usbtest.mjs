@@ -37,6 +37,9 @@ globalThis.__usbtest = {
   mmio: [],
   irqs: [],
   pciFunctions: null,
+  // Being a driver's agent, and what's told agent 0 then.
+  driverAgent: false,
+  told: [],
 };
 
 const shims = {
@@ -84,12 +87,12 @@ const shims = {
         export const waitFor = () => { throw new Error("waitFor on the host"); };`,
       link: `
         export const handlers = new Map();
-        export const isDriverAgent = () => false;
+        export const isDriverAgent = () => ${T}.driverAgent;
         export const handle = (name, f) => void handlers.set(name, f);
-        export const tell = () => false;
+        export const tell = (to, name, ...args) => (${T}.driverAgent ? (${T}.told.push([name, ...args]), true) : false);
         export const tellDriverAgents = () => {};
         export const ask = (to, name) => name === "pci.functions" && ${T}.pciFunctions ? Promise.resolve(${T}.pciFunctions) : Promise.reject(new Error("no agents here"));
-        export const askNow = () => { throw new Error("no agents here"); };
+        export const askNow = (to, name) => { if (${T}.driverAgent && name === "nic.add") return "eth9"; throw new Error("no agents here"); };
         export const askDriverAgents = (name, args) => [handlers.get(name)(1, ...args)];`,
       io: `
         export function hex(v, n = 0) { let s = v.toString(16); while (s.length < n) s = "0" + s; return "0x" + s; }
@@ -165,7 +168,7 @@ const entry = `
   export { SerialService } from "./src/posix/serialservice";
   export { cdcNetDriver, parseNtb, parseMac } from "../drivers/cdcnet/cdcnet";
   export { rndisDriver, parsePackets } from "../drivers/cdcnet/rndis";
-  export { allNics, formatMac } from "./src/net/nic";
+  export { addNic, allNics, formatMac, onNic, removeNic } from "./src/net/nic";
 `;
 const out = path.join(os.tmpdir(), `jsos-usbtest-${process.pid}.mjs`);
 await esbuild.build({
@@ -4163,6 +4166,7 @@ const keyEvents = () =>
       this.incoming = new Queue();
       this.sent = [];
       this.reads = 0;
+      this.shortages = 0;
       this.outDelay = 0;
       this.filter = null;
       this.classRequests = [];
@@ -4170,6 +4174,10 @@ const keyEvents = () =>
     async transfer(ep, data, opts) {
       if (ep === 0x81) return (await this.notifications.take()).slice(0, data);
       if (ep === 0x82) {
+        if (this.shortages > 0) {
+          this.shortages--;
+          throw new Error("out of DMA memory");
+        }
         this.reads++;
         const d = await this.incoming.take();
         this.reads--;
@@ -4631,6 +4639,9 @@ const keyEvents = () =>
       const id = u32(d, 8);
       this.messages.push({ type, id, data: d.slice() });
       if (this.chatty && type === 8) return;
+      if (type === 4 && this.stalls?.includes(u32(d, 12))) throw stall();
+      if (type === 4 && this.ignores?.includes(u32(d, 12))) return;
+      if (type === 4) this.onQuery?.(u32(d, 12));
       const reply = (len, fields = []) => {
         const b = new Uint8Array(len);
         b.set([...le32((type | 0x80000000) >>> 0), ...le32(len), ...le32(id)]);
@@ -4763,18 +4774,23 @@ const keyEvents = () =>
       u.frames.every((f, i) => f.length === 61 + i && f[60] === 0x30 + i),
     u.worst || `${u.frames.length} frames, at most ${u.most} a transfer`,
   );
-  const indicate = (status) => {
+  const indicate = (status, to = rn) => {
     const b = new Uint8Array(20);
     b.set([...le32(7), ...le32(20), ...le32(status), ...le32(0), ...le32(0)]);
-    rn.respond(b);
+    to.respond(b);
   };
   indicate(0x4001000c);
   check(
     "INDICATE_STATUS: the medium disconnected, and the link goes down",
     await until(() => rnic?.link === false),
   );
+  rn.oids[0x00010107] = bytes(le32(10000000));
   indicate(0x4001000b);
-  check("connected again, it comes up", await until(() => rnic?.link === true));
+  check(
+    "connected again, it comes up, at the speed it has now",
+    await until(() => rnic?.link === true && rnic.speed === "1 Gb/s"),
+    `${rnic?.link} ${rnic?.speed}`,
+  );
   {
     const b = new Uint8Array(12);
     b.set([...le32(8), ...le32(12), ...le32(77)]);
@@ -4837,6 +4853,126 @@ const keyEvents = () =>
       !k.allNics().includes(rnic) &&
       !rn.messages.some((m) => m.type === 3),
   );
+  {
+    /** Another RNDIS adapter, once it's set up: its model and its Nic. */
+    const another = async (change) => {
+      const m = new RndisModel({ vid: 0x0525, pid: 0xa4a2 });
+      change(m);
+      hc.plug(3, m);
+      const find = () => k.allNics().find((n) => n.device.name === "1-3:1.0");
+      await until(() => find() !== undefined, 15000);
+      return { m, nic: find() };
+    };
+    const a = await another((m) => {
+      m.oids[0x00010114] = bytes(le32(1));
+    });
+    const down = a.nic?.link === false;
+    indicate(0x4001000b, a.m);
+    check(
+      "RNDIS with its medium disconnected at first: connected, the link comes up with its speed",
+      down && (await until(() => a.nic.link && a.nic.speed === "100 Mb/s")),
+      `${down} ${a.nic?.link} ${a.nic?.speed}`,
+    );
+    hc.unplug(3);
+    await settled();
+    const b = await another((m) => {
+      m.onQuery = (oid) => {
+        if (oid === 0x00010107) indicate(0x4001000c, m);
+      };
+    });
+    await until(() => b.nic?.link, 200);
+    check(
+      "its medium disconnected while its speed is asked for: the link is down",
+      b.nic?.link === false,
+      `${b.nic?.link}`,
+    );
+    hc.unplug(3);
+    await settled();
+    const c = await another((m) => {
+      m.stalls = [0x00010106, 0x00010114];
+      m.ignores = [0x00010107];
+    });
+    check(
+      "one that stalls or doesn't answer what it can do without works, its link taken to be up",
+      c.nic?.link === true && c.nic.speed === "" && c.nic.mtu === 1500,
+      node("1-3:1.0")?.problem ?? `${c.nic?.link} ${c.nic?.speed}`,
+    );
+    hc.unplug(3);
+    await settled();
+  }
+  {
+    const short = new CdcModel({ vid: 0x0525, pid: 0xa4a1 });
+    short.shortages = 100;
+    hc.plug(3, short);
+    await settled();
+    const snic = k.allNics().find((n) => n.device.name === "1-3:1.0");
+    const sgot = [];
+    if (snic) snic.onFrame = (f) => sgot.push(f);
+    short.incoming.push(frame(80, 1));
+    check(
+      "no memory for its reads' buffers for a while: it receives once there is",
+      await until(() => sgot.length === 1, 20000),
+      T.log.slice(-2).join(" | "),
+    );
+    hc.unplug(3);
+    await settled();
+    // (As agent 0 does it while it's asked for the Nic.)
+    let once = true;
+    k.onNic(
+      (n) => {
+        if (once && n.device.name === "1-3:1.0") n.device.instance?.remove();
+        once = false;
+      },
+      () => {},
+    );
+    const before = k.allNics().length;
+    hc.plug(3, new CdcModel({ vid: 0x0525, pid: 0xa4a1 }));
+    await settled();
+    check(
+      "removed while its Nic is added, it leaves none behind",
+      !once && k.allNics().length === before,
+      `${once} ${k.allNics().length} ${before}`,
+    );
+    hc.unplug(3);
+    await settled();
+  }
+  {
+    T.driverAgent = true;
+    const n = k.addNic(k.root, {
+      mac: new Uint8Array(6),
+      transmit: () => true,
+      describe: () => "a card",
+    });
+    n.setLink(true);
+    n.setLink(true, "100 Mb/s");
+    n.setLink(true, "100 Mb/s");
+    n.setLink(false);
+    const links = T.told.filter((t) => t[0] === "nic.link");
+    k.removeNic(n);
+    T.driverAgent = false;
+    check(
+      "in a driver's agent, a speed that comes after the link is told agent 0, once",
+      JSON.stringify(links.map((t) => t.slice(2))) ===
+        '[[true,""],[true,"100 Mb/s"],[false,""]]',
+      JSON.stringify(links),
+    );
+    const rates = {
+      "1000 Mb/s full duplex": 1e9,
+      "1 Gb/s": 1e9,
+      "2.5 Gb/s": 2.5e9,
+      "500 kb/s": 5e5,
+      "50 Mb/s down, 10 Mb/s up": 5e7,
+      "57,600 bps": 57600,
+      "": 0,
+    };
+    const read = Object.keys(rates).map((s) => (n.setLink(true, s), n.bitRate));
+    n.setLink(false);
+    check(
+      "a link's speed as a number, whatever its unit",
+      read.join() === Object.values(rates).join() && n.bitRate === 0,
+      read.join(),
+    );
+  }
   check(
     "PACKET messages: one whose data runs past it is malformed",
     (() => {

@@ -114,6 +114,9 @@ const TX_MS = 5000;
 const MAX_ERRORS = 50;
 /** Before a pipe that failed is used again (ms). */
 const RETRY_MS = 20;
+/** Before reading again when there was no memory for a read's buffer: this long, longer each time, up to the most (ms). */
+const SHORTAGE_MS = 100;
+const SHORTAGE_MAX_MS = 1000;
 /** How long a function's first NETWORK_CONNECTION is waited for before it's taken to be connected (ms). */
 const LINK_WAIT_MS = 1000;
 
@@ -641,15 +644,21 @@ export abstract class UsbNet {
   async start(): Promise<void> {
     await this.setUp();
     if (this.stopped) return;
-    this.nic = addNic(this.dev, {
+    const nic = addNic(this.dev, {
       mac: this.mac,
       mtu: Math.min(1500, this.txLimit - ETH_HEADER),
       transmit: (frame) => this.transmit(frame),
       describe: () => `${this.usb.title} (USB, ${this.kind})`,
     });
-    this.nic.setLink(this.up, speedOf(this.downlink, this.uplink));
+    // (While addNic waits for agent 0, agent 0 may have the device removed.)
+    if (this.stopped) {
+      removeNic(nic);
+      return;
+    }
+    this.nic = nic;
+    nic.setLink(this.up, speedOf(this.downlink, this.uplink));
     print(
-      `${this.driver} ${this.dev.name}: ${this.nic.name}, ${this.kind}, ${formatMac(this.mac)}`,
+      `${this.driver} ${this.dev.name}: ${nic.name}, ${this.kind}, ${formatMac(this.mac)}`,
     );
     void this.receive().catch((e: unknown) => this.pipeFailed("receiving", e));
     if (this.notify !== null)
@@ -810,13 +819,15 @@ export abstract class UsbNet {
    * The bulk IN pipe, rxDepth transfers queued on it all along, each
    * unwrapped as it comes (in order). A failure fails what was queued
    * after it, and is cleared, after a pause if it's no stall; after
-   * MAX_ERRORS in a row the pipe is given up on.
+   * MAX_ERRORS in a row the pipe is given up on. What isn't the pipe's (no
+   * memory for a buffer) passes: it's tried again for as long as it takes.
    */
   private async receive(): Promise<void> {
     const pipes = this.pipes;
     if (pipes === null) return;
     let errors = 0;
-    for (;;) {
+    let shortages = 0;
+    while (!this.stopped) {
       const queue: Promise<Got>[] = [];
       while (queue.length < this.rxDepth)
         queue.push(settle(this.usb.transfer(pipes.in, this.rxSize)));
@@ -826,7 +837,7 @@ export abstract class UsbNet {
         if (this.stopped) break;
         if ("error" in got) failure = got.error;
         else {
-          errors = 0;
+          errors = shortages = 0;
           queue.push(settle(this.usb.transfer(pipes.in, this.rxSize)));
           this.unwrap(got.data);
         }
@@ -843,15 +854,21 @@ export abstract class UsbNet {
           (failure.status === "gone" || failure.status === "cancelled"))
       )
         return;
-      if (!(failure instanceof UsbError)) throw failure;
+      if (!(failure instanceof UsbError)) {
+        if (++shortages === 1)
+          print(
+            `${this.driver} ${this.dev.name}: receiving: ${message(failure)}; trying on`,
+          );
+        await sleep(Math.min(SHORTAGE_MS * shortages, SHORTAGE_MAX_MS));
+        continue;
+      }
       if (++errors > MAX_ERRORS)
         throw new Error(`${failure.message}, ${MAX_ERRORS} times in a row`);
       try {
         if (failure.status !== "stall") await sleep(RETRY_MS);
         await this.usb.clearHalt(pipes.in);
-      } catch (e) {
+      } catch {
         if (this.stopped || this.usb.gone) return;
-        if (!(e instanceof UsbError)) throw e;
       }
     }
   }

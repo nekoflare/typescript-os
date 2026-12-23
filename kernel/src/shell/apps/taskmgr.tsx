@@ -78,9 +78,6 @@ type Sample = {
   net: Map<string, NetSample>;
 };
 
-/** The link speed in bits per second, from the driver's "1000 Mb/s full duplex" (0: link down). */
-const linkBps = (n: Nic): number =>
-  n.link ? (parseInt(n.speed, 10) || 0) * 1e6 : 0;
 /** "1 Gbps", "100 Mbps", "12.5 Kbps", as Windows shows a link speed or a throughput. */
 function formatSpeed(bps: number): string {
   const unit = (v: number, u: string) =>
@@ -1227,7 +1224,7 @@ function Networking({ d }: { d: Data }) {
             cells: [
               connectionName(i),
               formatUtil(utilNow(n)),
-              n.link ? formatSpeed(linkBps(n)) : "",
+              n.link ? formatSpeed(n.bitRate) : "",
               n.link ? "Connected" : "Disconnected",
             ],
           }))}
@@ -1402,7 +1399,7 @@ export function TaskManager({ id, width, height }: AppProps) {
         const secs = span / 1000;
         const rxRate = prev ? ((rx - prev.rx) * 8) / secs : 0;
         const txRate = prev ? ((tx - prev.tx) * 8) / secs : 0;
-        const bps = linkBps(n);
+        const bps = n.bitRate;
         const util =
           bps > 0 ? Math.min(100, ((rxRate + txRate) / bps) * 100) : 0;
         s.net.set(n.name, {

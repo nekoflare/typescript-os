@@ -125,6 +125,19 @@ export class Nic {
     return this.ops.mac;
   }
 
+  /**
+   * The link's speed in bits a second, as `speed` has it: "1000 Mb/s full
+   * duplex", "2.5 Gb/s", "57,600 bps", the way down's of "50 Mb/s down,
+   * 10 Mb/s up" (0: it's down, or its speed isn't known).
+   */
+  get bitRate(): number {
+    const m = /^([\d,.]+) (k|M|G)?b(?:\/s|ps)/.exec(this.speed);
+    if (m === null) return 0;
+    const unit =
+      m[2] === "G" ? 1e9 : m[2] === "M" ? 1e6 : m[2] === "k" ? 1e3 : 1;
+    return Math.round((parseFloat(m[1].replace(/,/g, "")) || 0) * unit);
+  }
+
   describe(): string {
     return this.ops.describe();
   }
@@ -178,13 +191,16 @@ export class Nic {
     take(frame, verified);
   }
 
-  /** The link went up (at `speed`) or down. */
+  /** The link went up (at `speed`) or down, or its speed is another. */
   setLink(up: boolean, speed = ""): void {
     const changed = up !== this.link;
+    const before = this.speed;
     this.link = up;
     this.speed = up ? speed : "";
-    if (!changed) return;
-    if (this.onLink !== null) this.onLink(up);
+    if (changed) this.onLink?.(up);
+    // (onLink is of the link alone; agent 0's Nic has the speed too.)
+    else if (this.remote !== 0 && this.speed !== before)
+      tell(0, "nic.link", this.remote, up, this.speed);
   }
 
   /**

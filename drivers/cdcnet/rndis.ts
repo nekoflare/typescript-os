@@ -15,16 +15,18 @@
 // unasked. A device says it has something with a notification
 // (RESPONSE_AVAILABLE, or the 8-byte record some send instead), and it's
 // read then. What it says unasked: the medium connected or disconnected
-// (INDICATE_STATUS: the link), a keepalive (answered), that it halted (it's
-// stopped). Every message's length is checked against what came and its
-// type's fields before it's used.
+// (INDICATE_STATUS: the link; connected, its speed is asked for again), a
+// keepalive (answered), that it halted (it's stopped). Every message's
+// length is checked against what came and its type's fields before it's
+// used.
 //
 // Starting ([MS-RNDIS] 3.1.3): the data interface's setting, INITIALIZE
 // (version 1.0, transfers of up to 16 KiB from it; it says how many
 // messages, how many bytes and at what alignment it takes in a transfer;
 // only 802.3 adapters are taken), its permanent address (else its current
-// one), the biggest frame, the link and its speed, and the packet filter:
-// frames to it, broadcasts and multicasts. After 5 s with nothing from it (Windows'
+// one), the biggest frame, the link and its speed (what it doesn't say of
+// these is assumed), and the packet filter: frames to it, broadcasts and
+// multicasts. After 5 s with nothing from it (Windows'
 // KeepAliveTimer), a KEEPALIVE; one that fails resets it (RESET), and the
 // packet filter is set again if it says it lost it. Unbound, it's halted.
 //
@@ -108,6 +110,8 @@ const RESPONSE = 1024;
 const TIMEOUT_MS = 8000;
 const REREAD_MS = 10;
 const KEEPALIVE_MS = 5000;
+/** How long the answer to a query it can do without is waited for (ms). */
+const OPTIONAL_MS = 2000;
 /** Transfers queued each way, at most. */
 const DEPTH = 8;
 /** Messages read after a notification, at most. */
@@ -232,6 +236,8 @@ class Rndis extends UsbNet {
   private busy = 0;
   /** A read for what a notification said there is, queued. */
   private polling = false;
+  /** The link's speed is being asked for, as the medium was connected. */
+  private asking = false;
   /** A keepalive of the device's to answer (its RequestID). */
   private answering: number | null = null;
   private keepalive: { cancel(): void } | null = null;
@@ -288,12 +294,10 @@ class Rndis extends UsbNet {
     this.rxLimit = MAX_FRAME;
     this.rxSize = MAX_TRANSFER;
     this.rxDepth = this.txDepth = DEPTH;
-    // The link: 0 is connected; without an answer it's taken to be (phones have no medium to lose). Its speed, in 100 b/s.
+    // The link: 0 is connected; without an answer it's taken to be (phones have no medium to lose).
     const media = await this.queryNumber(OID_GEN_MEDIA_CONNECT_STATUS);
-    const up = media === null || media === 0;
-    const speed = up ? await this.queryNumber(OID_GEN_LINK_SPEED) : null;
-    if (speed !== null) this.setLink(up, speed * 100, speed * 100);
-    else this.setLink(up);
+    this.setLink(media === null || media === 0);
+    if (this.up) await this.askSpeed();
     // Frames to it, and broadcasts: then it moves data (RNDIS_DATA_INITIALIZED, 3.1.3).
     if (!(await this.setFilter()))
       throw new Error("it refused the packet filter");
@@ -395,16 +399,19 @@ class Rndis extends UsbNet {
   /**
    * A request of `type`, with `fields` after its header ([MS-RNDIS] 3.1.5):
    * its completion, whatever its status. A reset's has no RequestID, and is
-   * known by its type. Throws if none comes within TIMEOUT_MS, whatever
-   * else does.
+   * known by its type. Throws if none comes within `ms`, whatever else does.
    */
-  private request(type: number, fields = new Uint8Array(0)): Promise<DataView> {
+  private request(
+    type: number,
+    fields = new Uint8Array(0),
+    ms = TIMEOUT_MS,
+  ): Promise<DataView> {
     return this.exclusive(async () => {
       const id = type === RESET_MSG ? 0 : this.id();
       const msg = this.header(type, 12 + fields.length, id);
       msg.set(fields, 12);
       await this.send(msg);
-      const until = timeNow() + TIMEOUT_MS;
+      const until = timeNow() + ms;
       for (;;) {
         const m = await this.read();
         if (this.stopped) throw new Error("it stopped");
@@ -442,8 +449,18 @@ class Rndis extends UsbNet {
     switch (m.getUint32(0, true)) {
       case INDICATE_STATUS_MSG: {
         const status = m.getUint32(8, true);
-        if (status === STATUS_MEDIA_CONNECT) this.setLink(true);
-        else if (status === STATUS_MEDIA_DISCONNECT) this.setLink(false);
+        if (status === STATUS_MEDIA_CONNECT) {
+          this.setLink(true);
+          // Its speed may be another now. (Not awaited: this may be in an exchange, which the query waits for.)
+          if (!this.asking) {
+            this.asking = true;
+            void this.askSpeed()
+              .catch(() => {})
+              .finally(() => {
+                this.asking = false;
+              });
+          }
+        } else if (status === STATUS_MEDIA_DISCONNECT) this.setLink(false);
         break;
       }
       case KEEPALIVE_MSG:
@@ -473,11 +490,26 @@ class Rndis extends UsbNet {
     }).catch(() => {});
   }
 
-  /** QUERY ([MS-RNDIS] 2.2.4, 2.2.10): the answer's data, if it succeeded and its data lies within it. */
-  private async query(oid: number): Promise<Uint8Array | null> {
+  /**
+   * QUERY ([MS-RNDIS] 2.2.4, 2.2.10): the answer's data, if it succeeded and
+   * its data lies within it. Null too if the device stalls it or doesn't
+   * answer within `ms`; throws only if it's gone or stopped.
+   */
+  private async query(oid: number, ms: number): Promise<Uint8Array | null> {
     const fields = new Uint8Array(16);
     view(fields).setUint32(0, oid, true);
-    const m = await this.request(QUERY_MSG, fields);
+    let m: DataView;
+    try {
+      m = await this.request(QUERY_MSG, fields, ms);
+    } catch (e) {
+      if (
+        this.stopped ||
+        this.usb.gone ||
+        (e instanceof UsbError && e.status === "gone")
+      )
+        throw e;
+      return null;
+    }
     if (statusOf(m) !== STATUS_SUCCESS) return null;
     // InformationBufferOffset counts from RequestID.
     const length = m.getUint32(16, true);
@@ -487,14 +519,22 @@ class Rndis extends UsbNet {
     return new Uint8Array(m.buffer, m.byteOffset + 8 + offset, length).slice();
   }
 
+  /** A number it can do without. */
   private async queryNumber(oid: number): Promise<number | null> {
-    const d = await this.query(oid);
+    const d = await this.query(oid, OPTIONAL_MS);
     return d !== null && d.length >= 4 ? view(d).getUint32(0, true) : null;
+  }
+
+  /** Asks for the link's speed, in 100 b/s (the link may go down meanwhile). */
+  private async askSpeed(): Promise<void> {
+    const speed = await this.queryNumber(OID_GEN_LINK_SPEED);
+    if (speed !== null && !this.stopped)
+      this.setLink(this.up, speed * 100, speed * 100);
   }
 
   /** An address OID's answer, if it's 6 bytes of a station's address. */
   private async address(oid: number): Promise<Uint8Array | null> {
-    const d = await this.query(oid);
+    const d = await this.query(oid, TIMEOUT_MS);
     return d !== null && d.length === 6 && usableMac(d) ? d : null;
   }
 
