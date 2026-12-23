@@ -753,38 +753,60 @@ static int panic_heading(int x, const char *heading, uint32_t n, uint32_t backgr
   return 48 + 56;
 }
 
+static uint32_t js_char(const void *s, uint32_t i) { return jsos_string_at(*(const jsval *)s, i); }
+static uint32_t c_char(const void *s, uint32_t i) { return (uint8_t)((const char *)s)[i]; }
+
+// Text of `end` characters (char_at(s, i)) from (x, y) down. A line that's
+// too long goes on in the next one, at a space. Where what's below it goes.
+static int panic_lines(int x, int y, uint32_t (*char_at)(const void *, uint32_t), const void *s, uint32_t end) {
+  char line[256];
+  uint32_t n, room = width > 2 * x + 160 ? (uint32_t)(width - 2 * x) / 9 : 16;
+  if (room > sizeof line) room = sizeof line;
+  for (uint32_t at = 0; at < end && y < height;) {
+    uint32_t space = 0;
+    for (n = 0; n < room && at + n < end && char_at(s, at + n) != '\n'; n++) {
+      uint32_t c = char_at(s, at + n);
+      if (c == ' ') space = n;
+      line[n] = (char)(c < 256 ? c : '?');
+    }
+    if (n == room && space && at + n < end && char_at(s, at + n) != '\n') n = space;
+    panic_text(x, y, line, n, 0xcdd6f4, 18, 0);
+    y += 26;
+    at += n;
+    if (at < end && (char_at(s, at) == '\n' || char_at(s, at) == ' ')) at++;
+  }
+  return y;
+}
+
 // fbMessage(heading, text): such a screen with other words, and not in red,
-// before there's anything else to draw with, or in place of what there is. A
-// line that's too long goes on in the next one, at a space.
+// before there's anything else to draw with, or in place of what there is.
 jsval jsos_intrinsic_fbMessage(jsval vheading, jsval vtext) {
   char line[256];
   uint32_t n = 0;
   if (!screen || !js_is_string(vheading) || !js_is_string(vtext)) return JS_UNDEFINED;
   for (; n < sizeof line && n < jsos_string_length(vheading); n++) line[n] = (char)jsos_string_at(vheading, n);
   int x = 48, y = panic_heading(x, line, n, 0x1e1e2e, 0x89b4fa);
-  uint32_t room = width > 2 * x + 160 ? (uint32_t)(width - 2 * x) / 9 : 16, end = jsos_string_length(vtext);
-  if (room > sizeof line) room = sizeof line;
-  for (uint32_t at = 0; at < end && y < height;) {
-    uint32_t space = 0;
-    for (n = 0; n < room && at + n < end && jsos_string_at(vtext, at + n) != '\n'; n++) {
-      uint32_t c = jsos_string_at(vtext, at + n);
-      if (c == ' ') space = n;
-      line[n] = (char)(c < 256 ? c : '?');
-    }
-    if (n == room && space && at + n < end && jsos_string_at(vtext, at + n) != '\n') n = space;
-    panic_text(x, y, line, n, 0xcdd6f4, 18, 0);
-    y += 26;
-    at += n;
-    if (at < end && (jsos_string_at(vtext, at) == '\n' || jsos_string_at(vtext, at) == ' ')) at++;
-  }
+  panic_lines(x, y, js_char, &vtext, jsos_string_length(vtext));
   present_rect(0, 0, width, height);
   panic_kicks();
   return JS_UNDEFINED;
 }
 
+static int panicked;  // the panic screen is up: what comes after it isn't the cause
+
+static int panic_begin(int x) { return panic_heading(x, "TypeScriptOS stopped", 20, 0x2a0e18, 0xf38ba8); }
+
+static void panic_end(int x, int y) {
+  y += 16;
+  panic_text(x, y, "The machine is halted.", 22, 0x9399b2, 16, 0);
+  present_rect(0, 0, width, height);
+  panic_kicks();
+}
+
 void jsos_fb_panic(const char *title, const char *details) {
-  if (!screen) return;
-  int x = 48, y = panic_heading(x, "TypeScriptOS stopped", 20, 0x2a0e18, 0xf38ba8);
+  if (!screen || panicked) return;
+  panicked = 1;
+  int x = 48, y = panic_begin(x);
   uint32_t n = 0;
   while (title[n]) n++;
   panic_text(x, y, title, n, 0xcdd6f4, 18, 0);
@@ -800,10 +822,16 @@ void jsos_fb_panic(const char *title, const char *details) {
     y += 24;
     p = end;
   }
-  y += 16;
-  panic_text(x, y, "The machine is halted.", 22, 0x9399b2, 16, 0);
-  present_rect(0, 0, width, height);
-  panic_kicks();
+  panic_end(x, y);
+}
+
+void jsos_fb_trap(const char *msg) {
+  if (!screen || panicked) return;
+  panicked = 1;
+  uint32_t n = 0;
+  while (msg[n]) n++;
+  int x = 48;
+  panic_end(x, panic_lines(x, panic_begin(x), c_char, msg, n));
 }
 
 // ---------------------------------------------------------------- icons

@@ -12,6 +12,10 @@ void jsos_fb_init(void);
 // spaces), in the background color of a bad day.
 void jsos_fb_panic(const char *title, const char *details);
 
+// The same for a trap's message, of any length and with line breaks, unless
+// jsos_fb_panic has shown what led to it.
+void jsos_fb_trap(const char *msg);
+
 // The panic screen's text, rendered at build time (tools/panicfont.mjs,
 // in the kernel proper only): each Latin-1 character's coverage (w x h
 // bytes from bitmaps + at, its top left x, y from the pen on the baseline)

@@ -36,9 +36,11 @@ void jsos_serial_puts(const char *s) {
 }
 
 _Noreturn void jsos_trap(const char *msg) {
+  jsos_irq_save();  // for good: no other agent draws over what's shown
   jsos_serial_puts("jsos trap: ");
   jsos_serial_puts(msg);
   jsos_serial_puts("\n");
+  jsos_fb_trap(msg);
   jsos_arch_exit(1);
   jsos_halt();
 }
