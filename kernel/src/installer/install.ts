@@ -91,12 +91,16 @@ export async function choices(fw: Firmware): Promise<Choice[]> {
       d.parent !== null ||
       d.gone ||
       d.device === null ||
-      d.readOnly ||
+      d.writeProtected ||
       d.sectorSize > 4096
     )
       continue;
     const runs =
-      d.name === system ? "TypeScriptOS runs from this disk now." : null;
+      d.name === system
+        ? "TypeScriptOS runs from this disk now."
+        : d.spared
+          ? "The system was started with disks=root: it writes no disk but its own."
+          : null;
     const size = d.sectors * d.sectorSize;
     out.push({
       name: d.name,

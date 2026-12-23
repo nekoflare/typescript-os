@@ -5,7 +5,7 @@ import { waitFor } from "@/hw/wait";
 import { filesAgent, serveBlocks } from "@/fs/client";
 import { BLOCK_DONE, DISK } from "@/fs/protocol";
 import type { BlockAnswer, BlockRequest, DiskInfo } from "@/fs/protocol";
-import { allDisks, onDisk } from "./disk";
+import { allDisks, allowRoot, onDisk } from "./disk";
 import type { Disk } from "./disk";
 import { rescan } from "./partition";
 
@@ -52,6 +52,15 @@ async function answer(r: BlockRequest): Promise<void> {
       a = [id, "ok", into];
     } else if (r[2] === "write") {
       await d.write(r[3], r[4].length / d.sectorSize, r[4]);
+      a = [id, "ok", null];
+    } else if (op === "root") {
+      const before = d.readOnly;
+      allowRoot(d);
+      // (It hears of it before the answer.)
+      if (d.readOnly !== before) {
+        const whole = d.parent ?? d;
+        for (const x of [whole, ...whole.partitions]) tellDisk(x);
+      }
       a = [id, "ok", null];
     } else {
       if (op === "flush") await d.flush();

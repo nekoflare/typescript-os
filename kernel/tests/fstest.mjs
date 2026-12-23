@@ -84,6 +84,7 @@ const shims = {
       contents: `
         export const wallClock = () => Date.now();
         export const timeNow = () => performance.now();
+        export const bootOption = () => undefined;
         export const machineInfo = () => ({ memory: 1 << 30 });
         export const print = (s) => console.log(s);`,
       loader: "js",

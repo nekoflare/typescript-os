@@ -402,6 +402,7 @@ globalThis.sim = {
 const shim = {
   "jsos:intrinsics": `
     export const timeNow = () => sim.now();
+    export const bootOption = () => undefined;
     export const clockVirtual = () => false;
     export const print = (s) => sim.print(s);
     export const machineInfo = () => ({ memory: 1 << 30 });

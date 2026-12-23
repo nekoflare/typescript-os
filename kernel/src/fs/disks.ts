@@ -132,6 +132,11 @@ export async function findDisk(
   }
   return null;
 }
+/** The root is on that disk, which is about to be mounted: whoever has the disks may keep the others from being written (`disks=root`). */
+export async function rootIsOn(name: string): Promise<void> {
+  const d = disks.get(name);
+  if (d !== undefined) await ask([nextId++, d.number, "root"]);
+}
 /** Its answer to a request. */
 export function diskAnswer([id, how, what]: BlockAnswer): void {
   const p = asked.get(id);

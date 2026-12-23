@@ -16,13 +16,17 @@
 // takes in one go, and queued to the depth it allows. Sector numbers and
 // counts are doubles: exact up to 2^53 sectors.
 //
+// Started with `disks=root`, no disk is written but the one the root is on
+// (allowRoot): the others are read-only, and what's written to one all the
+// same ends here, in agent 0, before their drivers hear of it.
+//
 // Drivers run in agents of their own (hw/agent.ts): there, a disk added is
 // added in agent 0 (which names it, and reads its partitions), whose reads,
 // writes and flushes are calls to the driver's agent, the data copied.
 import { deviceAt } from "@/hw/device";
 import type { Device } from "@/hw/device";
 import { ask, askNow, handle, isDriverAgent, tell } from "@/hw/link";
-import { print, timeNow } from "jsos:intrinsics";
+import { bootOption, print, timeNow } from "jsos:intrinsics";
 import { BlockCache } from "./cache";
 
 /** What a disk driver gives for each disk. */
@@ -105,12 +109,18 @@ export type PartitionInfo = {
 const DEFAULT_MAX_BYTES = 128 * 1024;
 let lastNumber = 0;
 
+/** Whether only the root's disk is written: `disks=root`. (Whatever else it says is taken for that, too: a slip mustn't cost anybody a disk.) */
+let onlyRoot: boolean | null = null;
+const sparing = (): boolean =>
+  (onlyRoot ??= !["all", undefined].includes(bootOption("disks")));
+/** The disk the root is on, once the filesystem has said so. */
+let rootDisk: Disk | null = null;
+
 export class Disk {
   /** Its own, for good: another disk may get its name once it's gone. */
   readonly number = ++lastNumber;
   readonly sectorSize: number;
   readonly sectors: number;
-  readonly readOnly: boolean;
   readonly removable: boolean;
   readonly partitioned: boolean;
   readonly maxSectors: number;
@@ -154,7 +164,6 @@ export class Disk {
       throw new Error(`${name}: ${ops.sectors} sectors`);
     this.sectorSize = ss;
     this.sectors = ops.sectors;
-    this.readOnly = ops.readOnly ?? false;
     this.removable = ops.removable ?? false;
     this.partitioned = ops.partitioned ?? true;
     this.maxSectors = Math.max(
@@ -164,6 +173,19 @@ export class Disk {
     this.depth = Math.max(1, ops.depth ?? 1);
     this.model = ops.model ?? "";
     this.serial = ops.serial ?? "";
+  }
+
+  /** Whether it's left alone because of `disks=root`. (A driver's agent leaves that to agent 0.) */
+  get spared(): boolean {
+    return !isDriverAgent() && sparing() && (this.parent ?? this) !== rootDisk;
+  }
+  /** Whether it can't be written, whatever the system was started with. */
+  get writeProtected(): boolean {
+    return this.ops.readOnly ?? false;
+  }
+  /** Whether it can't be written: it says so itself, or it's spared. */
+  get readOnly(): boolean {
+    return this.writeProtected || this.spared;
   }
 
   /** Its size in bytes. */
@@ -238,6 +260,15 @@ export class Disk {
     const what = writing ? "write" : "read";
     if (this.gone)
       throw new BlockError(this.name, "gone", lba, "the disk is gone");
+    if (writing && this.spared) {
+      print(`${this.name}: a write refused (sector ${lba}): disks=root`);
+      throw new BlockError(
+        this.name,
+        "readonly",
+        lba,
+        "only the root's disk is written (disks=root)",
+      );
+    }
     if (writing && this.readOnly)
       throw new BlockError(this.name, "readonly", lba, "the disk is read-only");
     if (
@@ -329,6 +360,17 @@ export function findDisk(name: string): Disk | null {
   return disks.find((d) => d.name === name) ?? null;
 }
 
+/**
+ * The root is on `disk`, says the filesystem, before it mounts it: with
+ * `disks=root` it's written from now on, all of it (/boot is there, too),
+ * and no other. Said once: the first counts.
+ */
+export function allowRoot(disk: Disk): void {
+  if (!sparing() || rootDisk !== null) return;
+  rootDisk = disk.parent ?? disk;
+  print(`disks: only ${rootDisk.name} is written, which the root is on`);
+}
+
 /** "a".."z", "aa".."zz", ...: Linux's letters for the nth disk of a kind. */
 function letters(n: number): string {
   let s = "";
@@ -375,7 +417,7 @@ export function addPartition(
     {
       sectorSize: disk.sectorSize,
       sectors,
-      readOnly: disk.readOnly,
+      readOnly: disk.writeProtected,
       removable: disk.removable,
       // The disk splits and queues: a partition passes requests on whole.
       maxSectors: Number.MAX_SAFE_INTEGER,

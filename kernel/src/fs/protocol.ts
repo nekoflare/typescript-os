@@ -218,6 +218,6 @@ export type Device = {
 export type BlockRequest =
   | [number, number, "read", number, number]
   | [number, number, "write", number, Uint8Array]
-  | [number, number, "flush" | "rescan"];
+  | [number, number, "flush" | "rescan" | "root"];
 export type BlockAnswer =
   [number, "ok", Uint8Array | null] | [number, "error", string];

@@ -25,6 +25,7 @@ import {
   findDisk,
   listDevices,
   rewritten,
+  rootIsOn,
   whenDisks,
   whenWritten,
 } from "./disks";
@@ -167,6 +168,10 @@ async function boot(root: string | null): Promise<void> {
     ).streamedUserland,
   };
   const found = root === null ? null : await startDisk(root);
+  if (found !== null)
+    await rootIsOn(found.name).catch((e: unknown) =>
+      print(`filesystem: ${found.name}: ${e instanceof Error ? e.message : e}`),
+    );
   const device = found === null ? null : diskDevice(found.name);
   let why: string | null = null;
   if (root === null) why = "there's no root= that says what the root is on";

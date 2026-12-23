@@ -14,7 +14,8 @@
 #   make            both
 #   make test-fs    fstest, briefly (500 operations)
 #   make test-usb   usbtest
-#   make test-ata   atatest
+#   make test-ata   atatest, and sparetest: with disks=root, no disk is
+#                   written but the root's
 #   make test-pwr   pwrtest
 #   make test-ps2   ps2test
 #   make test-aero  aerotest
@@ -232,6 +233,7 @@ test-usb:
 	$(call host_test,usbtest)
 test-ata:
 	$(call host_test,atatest)
+	$(call host_test,sparetest)
 test-pwr:
 	$(call host_test,pwrtest,1 2000)
 test-ps2:
