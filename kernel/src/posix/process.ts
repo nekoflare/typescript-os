@@ -1002,10 +1002,10 @@ export class Kernel {
       } else if (exit === Exit.Fault) {
         this.nodes.takeAwaited();
         this.nodes.mayWait = true;
-        const frame = p.space.touch(t.cpu.address, t.cpu.code);
+        const failed = -p.space.fault(t.cpu.address, t.cpu.code);
         this.nodes.mayWait = false;
-        if (frame >= 0) continue;
-        this.failed(t, -frame, t.cpu.address);
+        if (failed === 0) continue;
+        this.failed(t, failed, t.cpu.address);
       } else this.raise(t, signalOf(t.cpu));
       if (t.state !== State.Runnable || p.stopped) return;
       if (

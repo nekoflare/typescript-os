@@ -5,6 +5,12 @@
 // written, a file's from its page cache (shared with every other mapping of
 // it). A private page is writable only while its frame has one reference;
 // writing it otherwise copies it (fork and private file mappings alike).
+//
+// A device's memory (a GPU's, through its BAR) can be mapped, too: its pages
+// aren't frames of the pool, so they have no references, and nothing of
+// theirs is ever copied. Processes share them, write-combined, and the
+// kernel itself doesn't touch them: a system call given an address there
+// fails with EFAULT.
 import { OutOfMemory, PAGE, ZERO_FRAME } from "./pool";
 import type { Pool } from "./pool";
 
@@ -31,6 +37,8 @@ export interface PageSource {
   markDirty?(index: number): number;
   /** Mappings of it come and go (and keep it alive). */
   mapped(delta: number): void;
+  /** It's a device's memory: page `index`'s physical address, in pages; 0 past its end. Then nothing else here is asked for frames. */
+  devicePage?(index: number): number;
 }
 
 /** A range of addresses mapped the same way. */
@@ -66,6 +74,8 @@ export const enum Fault {
   OutOfMemory,
   /** It isn't there yet: the same again, later. */
   Wait,
+  /** It's a device's, and the program has it now; the kernel doesn't. */
+  Device,
 }
 const unavailable = (frame: number): number =>
   frame === 0 ? -Fault.Bus : frame === -2 ? -Fault.Wait : -Fault.OutOfMemory;
@@ -96,6 +106,7 @@ export function setMachine(m: Machine): void {
 // An entry is two words: the frame, and what may be done with the page now (Access's bits).
 // Writing isn't allowed while the page must be copied or its first write noticed. One that
 // allows nothing (PROT_NONE) keeps its frame all the same. A table's is a frame, too.
+// A device's page says so in a bit of its own, whatever it allows.
 
 const TABLE = __JSOS_USER_ARCH__ === "x86_64" ? 0x27 : 3;
 const VALID = 1;
@@ -104,11 +115,17 @@ const VALID = 1;
 const X86_PAGE = 0x265;
 const X86_WRITE = 2;
 const X86_ENTRY = 0x200;
+// (Write-combining, as hw.c has it: PAT and PWT. PAT is where a table has its size.)
+const X86_DEVICE = 0x400;
+const X86_COMBINING = 0x88;
 const A64_PAGE = 0xf43;
 const A64_READ_ONLY = 0x80;
 const A64_PXN = 1 << 21;
 const A64_UXN = 1 << 22;
 const A64_ENTRY = 1 << 23;
+const A64_DEVICE = 1 << 24;
+// (MAIR's Normal non-cacheable: mmu.h's JSOS_MAP_NONCACHED.)
+const A64_NONCACHED = 1 << 2;
 
 const lowWord = (pfn: number, can: number): number => {
   const at = ((pfn % 0x100000) << 12) | 0;
@@ -120,12 +137,27 @@ const lowWord = (pfn: number, can: number): number => {
     ? at
     : at | A64_PAGE | (can & Access.Write ? 0 : A64_READ_ONLY);
 };
+/** The same of a device's page. */
+const deviceLow = (pfn: number, can: number): number => {
+  const lo = lowWord(pfn, can);
+  if (__JSOS_USER_ARCH__ === "x86_64")
+    return lo | X86_DEVICE | (can === 0 ? 0 : X86_COMBINING);
+  return can === 0 ? lo : lo | A64_NONCACHED;
+};
 const highWord = (pfn: number, can: number): number => {
   const at = Math.floor(pfn / 0x100000);
   if (__JSOS_USER_ARCH__ === "x86_64")
     return can & Access.Exec ? at : at | 0x80000000;
   return at | A64_ENTRY | A64_PXN | (can & Access.Exec ? 0 : A64_UXN);
 };
+const deviceHigh = (pfn: number, can: number): number =>
+  __JSOS_USER_ARCH__ === "x86_64"
+    ? highWord(pfn, can)
+    : highWord(pfn, can) | A64_DEVICE;
+const isDevice = (lo: number, hi: number): boolean =>
+  __JSOS_USER_ARCH__ === "x86_64"
+    ? (lo & X86_DEVICE) !== 0
+    : (hi & A64_DEVICE) !== 0;
 const isEntry = (lo: number, hi: number): boolean =>
   __JSOS_USER_ARCH__ === "x86_64"
     ? (lo & X86_ENTRY) !== 0
@@ -225,6 +257,7 @@ export class AddressSpace {
     const { i32, first } = this.pool;
     const oldLo = i32[at];
     const oldHi = i32[at + 1];
+    // (A mapping's pages are all a device's or none: what was there is a frame.)
     const was = isEntry(oldLo, oldHi) ? pfnOf(oldLo, oldHi) - first : 0;
     if (can & Access.Exec) this.pool.runs(frame);
     if (can & Access.Write) this.pool.wrote(frame);
@@ -248,6 +281,7 @@ export class AddressSpace {
     const hi = i32[at + 1];
     if (!isEntry(lo, hi)) return;
     i32[at] = i32[at + 1] = 0;
+    if (isDevice(lo, hi)) return;
     this.pool.unref(pfnOf(lo, hi) - first);
     this.resident--;
   }
@@ -289,7 +323,12 @@ export class AddressSpace {
     loaded = this;
   }
 
-  /** The page at `addr` made ready for `access`: its frame, or minus a Fault. */
+  /** The program failed at `access` to `addr`: 0 if it can now, or minus a Fault. */
+  fault(addr: number, access: Access): number {
+    const frame = this.touch(addr, access);
+    return frame >= 0 || frame === -Fault.Device ? 0 : frame;
+  }
+  /** The page at `addr` made ready for `access`: its frame, or minus a Fault (Device's, where it's ready but has none). */
   touch(addr: number, access: Access): number {
     if (!(addr >= 0 && addr < SPACE_END)) return -Fault.Unmapped;
     const { pool } = this;
@@ -299,7 +338,9 @@ export class AddressSpace {
     if (at >= 0) {
       const lo = i32[at];
       const hi = i32[at + 1];
-      if (isEntry(lo, hi)) {
+      if (isEntry(lo, hi) && isDevice(lo, hi)) {
+        if ((canOf(lo, hi) & access) !== 0) return -Fault.Device;
+      } else if (isEntry(lo, hi)) {
         frame = pfnOf(lo, hi) - pool.first;
         if ((canOf(lo, hi) & access) !== 0) return frame;
       }
@@ -319,6 +360,11 @@ export class AddressSpace {
       }
     }
     const page = Math.floor(addr / PAGE) * PAGE;
+    if (m.source?.devicePage !== undefined)
+      // (Nothing's run there.)
+      return access === Access.Exec
+        ? -Fault.Protection
+        : this.device(at, page, m);
     // (The CPU has no pages that can be run and not read, nor written and not read.)
     const can = Access.Read | (m.prot & PROT_EXEC ? Access.Exec : 0);
     const can2 = can | (m.prot & PROT_WRITE ? Access.Write : 0);
@@ -391,6 +437,30 @@ export class AddressSpace {
       this.written = a + PAGE;
     }
     return frame;
+  }
+  /** A device's page is touched: it's mapped as its mapping allows, and so are those around it, as far as this table goes (they cost nothing). */
+  private device(at: number, page: number, m: Mapping): number {
+    const { i32 } = this.pool;
+    const { source } = m;
+    const can = Access.Read | (m.prot & PROT_WRITE ? Access.Write : 0);
+    const reach = Math.floor(page / REACH) * REACH;
+    const from = Math.max(m.start, reach);
+    const to = Math.min(m.end, reach + REACH);
+    const first = Math.floor((m.offset + (from - m.start)) / PAGE);
+    let there = false;
+    let k = at - ((page - from) / PAGE) * 2;
+    for (let a = from, n = first; a < to; a += PAGE, k += 2, n++) {
+      if (a !== page && isEntry(i32[k], i32[k + 1])) continue;
+      const pfn = source!.devicePage!(n);
+      if (pfn <= 0) continue;
+      // (It's the same page, if there was one: only what it allows is more.)
+      i32[k + 1] = deviceHigh(pfn, can);
+      i32[k] = deviceLow(pfn, can);
+      if (a === page) there = true;
+    }
+    if (!there) return -Fault.Bus;
+    this.flush(page);
+    return -Fault.Device;
   }
   /** What's there of a file around a page of it that was touched is mapped, too. */
   private around(page: number, index: number, m: Mapping, can: number): void {
@@ -563,8 +633,9 @@ export class AddressSpace {
             canOf(lo, hi) & Access.Exec && prot & PROT_EXEC
               ? can | Access.Exec
               : can;
-          i32[k] = lowWord(pfn, now);
-          i32[k + 1] = highWord(pfn, now);
+          const device = isDevice(lo, hi);
+          i32[k] = device ? deviceLow(pfn, now) : lowWord(pfn, now);
+          i32[k + 1] = device ? deviceHigh(pfn, now) : highWord(pfn, now);
         });
       }
       at = m.end;
@@ -597,6 +668,12 @@ export class AddressSpace {
         const hi = i32[a + i + 1];
         if (levels === 0) {
           if (!isEntry(lo, hi)) continue;
+          if (isDevice(lo, hi)) {
+            // (Shared, as all of it is: both go on as they were.)
+            i32[b + i + 1] = hi;
+            i32[b + i] = lo;
+            continue;
+          }
           refs[pfnOf(lo, hi) - first]++;
           i32[b + i + 1] = hi;
           i32[b + i] = i32[a + i] = readOnly(lo);
@@ -635,6 +712,7 @@ export class AddressSpace {
       for (let i = 0; i < 2 * entries; i += 2) {
         const lo = i32[at + i];
         const hi = i32[at + i + 1];
+        if (levels === 0 && isDevice(lo, hi)) continue;
         if (levels === 0 ? isEntry(lo, hi) : (lo & VALID) !== 0) {
           const frame = pfnOf(lo, hi) - first;
           if (levels > 0) drop(frame, FAN, levels - 1);
