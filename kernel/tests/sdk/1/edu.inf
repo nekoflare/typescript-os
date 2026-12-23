@@ -1,0 +1,23 @@
+; QEMU educational device. Made by tsos-driver.
+[Version]
+Signature="$TypeScriptOS$"
+Class=System
+Provider=%Provider%
+Interface=1
+DriverVer=1.0.0
+
+[Manufacturer]
+%Mfg%=Models
+
+[Models]
+%edu.1%=edu, PCI\VEN_1234&DEV_11E8
+
+[edu]
+Driver=edu
+ServiceBinary=edu.sys
+Sha256=dd923dfc1c28b39e7af728312574ea102048717b1d4e79058725e681c3b1f6cd
+
+[Strings]
+Provider="TypeScriptOS"
+Mfg="QEMU"
+edu.1="QEMU educational device"

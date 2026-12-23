@@ -589,6 +589,7 @@ proto.forOf = function (cx, s) {
   if (isAwait && !(cx.coro && cx.coro.kind !== "generator")) {
     err(s, "for await outside an async function (top-level await is not supported yet)");
   }
+  if (isAwait && this.sdk) err(s, "`for await` is for the bundler to lower, for a driver (esbuild's `supported`)");
   // `let`/`const` bindings are in their TDZ while the iterable is evaluated.
   let decl: [string, Node] | null = null;
   if (s.left.type === "VariableDeclaration") {
@@ -626,7 +627,8 @@ proto.forOf = function (cx, s) {
   // variable live across it in memory.
   const outside = cx.cleanups.length;
   cx.cleanups.push(isAwait ? { k: "asyncClose", it } : { k: "close", it, pos });
-  const byRecord = !isAwait && !cx.coro;
+  // (The record is the runtime's, which a driver's file doesn't know: sdk.ts.)
+  const byRecord = !isAwait && !cx.coro && !this.sdk;
   let inBody: string;
   let closer = "";
   let h = "";

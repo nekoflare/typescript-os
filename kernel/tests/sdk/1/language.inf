@@ -1,0 +1,23 @@
+; What compiled drivers have of the kernel. Made by tsos-driver.
+[Version]
+Signature="$TypeScriptOS$"
+Class=System
+Provider=%Provider%
+Interface=1
+DriverVer=1.0.0
+
+[Manufacturer]
+%Mfg%=Models
+
+[Models]
+%language.1%=language, PCI\VEN_1234&DEV_11E8
+
+[language]
+Driver=language
+ServiceBinary=language.sys
+Sha256=e2e1fdfa255fa175f84fea0253f62cbd1fde5972418657a503776ec7c86d78f2
+
+[Strings]
+Provider="TypeScriptOS"
+Mfg="TypeScriptOS"
+language.1="What compiled drivers have of the kernel"

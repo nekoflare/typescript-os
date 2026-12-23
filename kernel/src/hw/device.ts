@@ -117,12 +117,17 @@ export interface DriverInstance {
   ready?: Promise<void>;
 }
 
+/** The file a driver is in: its name in lower case, whose it is, and whether it's from outside this repository (made with the SDK). */
+export type DriverSource = { file: string; provider: string; outside: boolean };
+
 export type Driver = {
   name: string;
   matches: Match[];
   about?: DriverInfo;
   /** It stands in for the driver of that name in a file (hw/driver-agent.ts), which takes its place once it's loaded. */
   standsIn?: boolean;
+  /** Where it's from, if it's a file (loader/loader.ts). */
+  from?: DriverSource;
   /** Takes the device, or declines with null. A throw declines too (printed, and kept as the device's problem). */
   probe(dev: Device): DriverInstance | null;
   /**
@@ -426,6 +431,16 @@ function candidates(dev: Device): Driver[] {
   return out;
 }
 
+/** Whether a driver that matches `ms` would be one for `dev`. */
+export function suits(dev: Device, ms: Match[]): boolean {
+  return ms.some(
+    (m) =>
+      ("pci" in m && dev.pci !== null && pciMatches(m.pci, dev.pci)) ||
+      ("usb" in m && dev.usb !== null && usbMatches(m.usb, dev.usb)) ||
+      dev.ids.some((id) => matchesId(m, dev, id)),
+  );
+}
+
 /** Whether any driver matches `dev`. */
 export function hasDriverFor(dev: Device): boolean {
   return candidates(dev).length > 0;
@@ -521,15 +536,35 @@ export function eachDevice(
 
 let started = false;
 
+/** Where a driver goes among those there are: to the end, but one from outside before the files that aren't, and before those from outside whose names come after. (Of drivers that match a device equally, the first has it: the one that somebody put there.) */
+function placeOf(d: Driver): number {
+  const mine = d.from;
+  const i = !mine?.outside
+    ? -1
+    : drivers.findIndex(
+        ({ from }) =>
+          from !== undefined && (!from.outside || from.file > mine.file),
+      );
+  return i < 0 ? drivers.length : i;
+}
+
 /**
  * Adds drivers, and probes them with every unbound device they match (once
  * devices are bound at all). One takes the place of what stands in for it.
  */
 export function registerDrivers(ds: Driver[]): void {
   for (const d of ds) {
-    const i = drivers.findIndex((x) => x.standsIn && x.name === d.name);
-    if (i >= 0) drivers[i] = d;
-    else drivers.push(d);
+    // (Of another file, it's another driver, whatever it's called.)
+    const i = drivers.findIndex(
+      (x) =>
+        x.standsIn &&
+        x.name === d.name &&
+        (d.from === undefined || d.from.file === x.from?.file),
+    );
+    if (i >= 0) {
+      d.from ??= drivers[i].from;
+      drivers[i] = d;
+    } else drivers.splice(placeOf(d), 0, d);
   }
   // (Those waiting for a driver to be loaded are probed once it is.)
   if (started)
@@ -539,6 +574,49 @@ export function registerDrivers(ds: Driver[]): void {
 }
 export function registerDriver(d: Driver): void {
   registerDrivers([d]);
+}
+
+/** Forgets the drivers of `file`, none of which has a device (its .inf says something else now). */
+export function forgetDrivers(file: string): void {
+  for (let i = drivers.length; i-- > 0;)
+    if (drivers[i].from?.file === file) drivers.splice(i, 1);
+}
+
+/** What takeOver couldn't give a driver: devices it has after a restart, and those it never will. */
+export type NotTaken = { later: Device[]; kept: Device[] };
+
+/**
+ * Gives the driver in `file`, which was just registered, the devices that
+ * another has and it would have had, had it been there first. A display it
+ * can only have after a restart (its driver can't let go of it); a device
+ * that a driver of the kernel's own has, never: those are there before
+ * /boot can be read, and what's running may be read from it.
+ */
+export function takeOver(file: string): NotTaken {
+  const later: Device[] = [];
+  const kept: Device[] = [];
+  eachDevice((dev) => {
+    if (dev.driver === null || dev.mirror) return;
+    // (One that goes before it may have declined.)
+    const all = candidates(dev);
+    const mine = all.findIndex((d) => d.from?.file === file);
+    const had = all.indexOf(dev.driver);
+    if (mine < 0 || (had >= 0 && had < mine)) return;
+    const now = dev.driver.from;
+    if (now?.file === file) return;
+    if (now === undefined) return void kept.push(dev);
+    if (dev.pci?.classCode === 3) return void later.push(dev);
+    try {
+      unbind(dev);
+    } catch (e) {
+      print(
+        `devices: ${dev.path()} stays ${dev.driver.name}'s: ${e instanceof Error ? e.message : String(e)}`,
+      );
+      return void later.push(dev);
+    }
+    tryBind(dev);
+  });
+  return { later, kept };
 }
 
 /** Adds `dev` under `parent` and, once binding has started, finds it a driver. */
@@ -594,6 +672,13 @@ export function unbind(dev: Device): void {
   dev.driver = null;
   dev.instance = null;
   if (had) for (const f of unbindHooks) f(dev);
+}
+
+/** The agent of `dev`'s driver has ended, and let go of nothing itself: what else matches may have it. */
+export function driverEnded(dev: Device): void {
+  dev.instance = null;
+  unbind(dev);
+  tryBind(dev);
 }
 
 /** What's still starting of `dev` and what's under it: drivers' `ready`, and those being loaded. */

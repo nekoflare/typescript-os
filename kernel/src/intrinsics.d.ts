@@ -158,19 +158,19 @@ declare module "jsos:intrinsics" {
   /**
    * `bytes` (rounded up to whole pages) of zeroed, page-aligned, physically
    * contiguous memory for a device to read and write, and its physical
-   * address; undefined if there is none (or none below 4 GiB, if
-   * `below4G`). Never freed. With `shared`, the bytes are a
+   * address; undefined if there is none (or none of those that so many
+   * `addressBits` reach; true: 32). Never freed. With `shared`, the bytes are a
    * SharedArrayBuffer, which a message passes to another agent as it is.
    * Use it through src/hw/dma.ts.
    */
   export function dmaAlloc(
     bytes: number,
-    below4G: boolean,
+    addressBits: number | boolean,
     shared: false,
   ): { bytes: Uint8Array; phys: number } | undefined;
   export function dmaAlloc(
     bytes: number,
-    below4G: boolean,
+    addressBits: number | boolean,
     shared: true,
   ): { bytes: SharedArrayBuffer; phys: number } | undefined;
   // Running programs (kernel/platform/user.c).
@@ -255,6 +255,21 @@ declare module "jsos:intrinsics" {
   ): void;
   /** A library that's in its place now is every agent's to use: where its modules and its namespaces are (from, to), its thread-local variables' image, that's size, theirs, their offset, and how many bytes of them are inline caches (struct jsos_library). False: there are too many, or one of its modules is there already. */
   export function libraryRegister(name: string, where: Float64Array): boolean;
+
+  // Drivers from outside this repository (kernel/platform/x86_64/sdk.c), for
+  // src/loader/sdk.ts and src/hw/sdk/agent.ts, on x86-64.
+  /** What the driver SDK's binary interface has by that name (packages/driver-sdk/abi.txt): an address, or an offset from the thread pointer (tls). */
+  export function sdkSymbol(
+    name: string,
+  ): { value: number; tls: boolean } | undefined;
+  /** In agent 0: a driver's file that's in its place now is every agent's to run. `where`: its thread-local variables' image, that's size, theirs, and their offset; `record`: the address of its section .tsos_driver. False: there are too many. */
+  export function sdkRegister(
+    file: string,
+    where: Float64Array,
+    record: number,
+  ): boolean;
+  /** Evaluates that file in this agent, with `module` for its tsos:driver. Throws what it throws. */
+  export function sdkRun(file: string, module: object): void;
   // aarch64's GIC (kernel/platform/aarch64/gic.c): INTIDs are the vectors.
   /** [version (2 or 3), INTIDs the distributor has, the controller's phandle (0 if none)], or undefined without a GIC. */
   export function gicInfo(): [number, number, number] | undefined;

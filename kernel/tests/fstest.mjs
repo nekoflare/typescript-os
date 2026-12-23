@@ -69,6 +69,7 @@ const shims = {
     b.onLoad({ filter: /^link$/, namespace: "shim" }, () => ({
       contents: `
         export const isDriverAgent = () => false;
+        export const onAgentEnded = () => {};
         export const handle = () => {};
         export const tell = () => false;
         export const ask = () => Promise.reject(new Error("no agents here"));

@@ -1,0 +1,140 @@
+interface: true
+missing: []
+7 + -2.5: 4.5
+"3" + 7: "37"
++: 11 1.5 "34" "Cannot mix BigInt and other types, use explicit conversions" 4 NaN 5 "x4"
+7 - -2.5: 9.5
+"3" - 7: -4
+-: 3 -6.5 -1 "Cannot mix BigInt and other types, use explicit conversions" -4 NaN -3 NaN
+7 * -2.5: -17.5
+"3" * 7: 21
+*: 28 -10 12 "Cannot mix BigInt and other types, use explicit conversions" 0 NaN 4 NaN
+7 / -2.5: -2.8
+"3" / 7: 0.42857142857142855
+/: 1.75 -0.625 0.75 "Cannot mix BigInt and other types, use explicit conversions" 0 NaN 0.25 NaN
+7 % -2.5: 2
+"3" % 7: 3
+%: 3 -2.5 3 "Cannot mix BigInt and other types, use explicit conversions" 0 NaN 1 NaN
+7 ** -2.5: 0.007713560673657699
+"3" ** 7: 2187
+**: 2401 39.0625 81 "Cannot mix BigInt and other types, use explicit conversions" 0 NaN 1 NaN
+7 < -2.5: false
+"3" < 7: true
+<: false true true false true false true false
+7 > -2.5: true
+"3" > 7: false
+>: true false false true false false false false
+7 <= -2.5: false
+"3" <= 7: true
+<=: false true true false true false true false
+7 >= -2.5: true
+"3" >= 7: false
+>=: true false false true false false false false
+7 === -2.5: false
+"3" === 7: false
+===: false false false false false false false false
+7 !== -2.5: true
+"3" !== 7: true
+!==: true true true true true true true true
+7 == -2.5: false
+"3" == 7: false
+==: false false false false false false false false
+7 != -2.5: true
+"3" != 7: true
+!=: true true true true true true true true
+7 & -2.5: 6
+"3" & 7: 3
+&: 4 4 0 "Cannot mix BigInt and other types, use explicit conversions" 0 0 0 0
+7 | -2.5: -1
+"3" | 7: 7
+|: 7 -2 7 "Cannot mix BigInt and other types, use explicit conversions" 4 4 5 4
+7 ^ -2.5: -7
+"3" ^ 7: 4
+^: 3 -6 7 "Cannot mix BigInt and other types, use explicit conversions" 4 4 5 4
+7 << -2.5: -1073741824
+"3" << 7: 384
+<<: 112 -32 48 "Cannot mix BigInt and other types, use explicit conversions" 0 0 16 0
+7 >> -2.5: 0
+"3" >> 7: 0
+>>: 0 -1 0 "Cannot mix BigInt and other types, use explicit conversions" 0 0 0 0
+7 >>> -2.5: 0
+"3" >>> 7: 0
+>>>: 0 268435455 0 "BigInts have no unsigned right shift, use >> instead" 0 0 0 0
+one: "number" 7 -7 -8 false 8 6 7 7 1 7 "7"
+one: "number" -2.5 2.5 1 false -1.5 -3.5 -2.5 -2.5 1 -2.5 "-2.5"
+one: "string" 3 -3 -4 false 4 2 3 3 1 "3" "3"
+one: "bigint" -10n -10n -11n false 11n 9n 10n 10n 1 10n "10"
+one: "object" 0 -0 -1 true 1 -1 0 0 0 "nullish" "null"
+one: "undefined" NaN NaN -1 true NaN NaN NaN NaN 0 "nullish" "undefined"
+one: "boolean" 1 -1 -2 false 2 0 1 1 1 true "true"
+one: "string" NaN NaN -1 false NaN NaN NaN NaN 1 "x" "x"
+numbers: 75818 151636.5 1.4142135623730951 1.5
+mixed: 24 36
+shifted: 2147483644 -4 0
+a field: 225
+math: 0.8414709848078965 5 -2
+in: true true
+in a number: "TypeError: Cannot use 'in' operator to search for 'a' in 1"
+bigints: -370370367037037036703703703670n 1267650600228229401496703205376n
+object: {"3":null,"a":1,"b c":"two","computed":[1,2],"kept":42,"later":43,"k1":"keyed"} "yes" 1 2
+delete: true true false ["3","computed","kept","method","later","k1"]
+rest: 43 {"3":null,"computed":[1,2],"kept":42,"k1":"keyed"}
+spread: {"0":"h","1":"i","3":null,"computed":[1,2],"kept":42,"k1":"keyed","x":1}
+for in: ["3","computed","kept","method","k1","y"]
+frozen: "TypeError: Cannot assign to read only property 'a' of object '#<Object>'"
+of nothing: "TypeError: Cannot read properties of null (reading 'a')" "TypeError: Cannot read properties of undefined (reading 'a')"
+no function: "TypeError: one.a is not a function"
+optional: undefined undefined undefined
+nothing of nothing: true
+shapes: 2250
+json: {"a":[1,{"b":null}],"c":"é😀"}
+array: [1,null,3,4,5,"six",7] 7 false
+patterns: 1 3 [4,5,"six",7] ["k","v"] undefined
+swapped: 2 1
+from: [0,1,4] ["six",7]
+sorted: [1,10,2,5] [1,2,5,10]
+spread of a number: "TypeError: five is not iterable"
+views: 33586 220 21 43
+one memory: [0,-1,-2,-1] [4294901760,4294967294] undefined
+kinds: [255,0,2,2] 0.10000000149011612 Infinity -56
+call: ["self",1,2,[],1] [null,1,2,[3,4],4]
+spread: [null,1,2,[3],3] 9
+described: "many" 1 ""
+closures: 2 4 6
+a loop's: 1 3 5
+template: [["a","\n",""],["a","\\n",""],[1,"b"]] true
+not yet: "ReferenceError: Cannot access 'late' before initialization"
+too deep: "RangeError: Maximum call stack size exceeded" true
+matched: "2024"
+replaced: "aBC"
+global: "undefined" "undefined" true
+written: true true
+no global: "TypeError: global.nowhere is not a function"
+class: {"field":"field","own":"set to 6"} 1005 25 "Derived of Base" 1
+private: true false "static" "own"
+no method: "TypeError: Receiver must be class Base"
+another's: "TypeError: Cannot read private member #secret from an object whose class did not declare it" "TypeError: Receiver must be an instance of class Base"
+not new: "TypeError: Class constructor Base cannot be invoked without 'new'"
+no super: "ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor"
+no class: "TypeError: Class extends value 5 is not a constructor or null"
+spread new: [1,2,3] "1970-01-01T00:00:00.000Z"
+error: "Oops: own"
+closed: "\"mine\""
+closing throws: "Error: close"
+mine first: "\"mine\""
+pattern: 0 1 0 1 2
+no iterator: "TypeError: five is not iterable"
+closes: ["closed at 3","closed at 2","closed at 1","closed at 1","closed at 2"]
+generator: {"value":"in","done":false} {"value":"got \"sent\"","done":false} {"value":1,"done":false} {"value":2,"done":false} {"value":"result","done":false} {"value":"caught \"t\"","done":false} {"value":"end","done":true} {"done":true}
+returned: {"value":"early","done":true} {"done":true} "inner done"
+thrown in: "Error: in"
+no throw: "\"x\""
+try: "returned" "caught" "broke" ["finally 0","thrown","finally 1","finally 2","finally 2"]
+nested: "[1,\"again\"]"
+through natives: "1"
+await: [6,3] ["started","one","two"]
+rejected: "TypeError: no"
+settled: [{"status":"fulfilled","value":1},{"status":"rejected","reason":2}]
+for await: [0,1,2] "ended"
+kept: "heldheldheld!" 10 {"i":499,"s":"49919","a":[499]}
+done

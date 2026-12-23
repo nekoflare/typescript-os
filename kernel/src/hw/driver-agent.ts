@@ -34,11 +34,13 @@ import {
   bindDrivers,
   deviceAt,
   eachDevice,
+  forgetDrivers,
   needing,
   registerDrivers,
   removeDevice,
   root,
   starting,
+  takeOver,
   unbind,
   watchTree,
 } from "./device";
@@ -49,6 +51,7 @@ import { Phys } from "./io";
 import { counts, dispatch, remoteMsi, setIrqRouter } from "./irq/irq";
 import { askNow, becomeDriverAgent, handle, tell } from "./link";
 import type { PciFunction, PciHost } from "./pci/pci";
+import { outsideUsbDriver } from "./sdk/usbhost";
 import { nextTimer, runTimers } from "./wait";
 
 /** What agent 0 said of the machine when it last asked for a probe. */
@@ -147,6 +150,12 @@ function statusOf(d: Device): string {
   }
 }
 
+const idle: (() => void)[] = [];
+/** `f` runs each time the agent has nothing to do, before it waits. */
+export function beforeIdle(f: () => void): void {
+  idle.push(f);
+}
+
 /** Tells agent 0 the statuses that changed (and, now and then, how often interrupts came). */
 function sayStatuses(): void {
   const changed: [string, string][] = [];
@@ -179,12 +188,13 @@ async function settled(dev: Device): Promise<void> {
 // ---------------------------------------------------------------- serving
 
 /** What's registered in place of a driver that's in a file until a device matches it. */
-function standIn({ name, matches, path }: FileDriver): Driver {
+function standIn({ name, matches, path, from }: FileDriver): Driver {
   const need = needing(() => import(/* @vite-ignore */ path));
   return {
     name,
     matches,
     standsIn: true,
+    from,
     probe() {
       need(name);
       throw new Error(`${path}: there's no driver ${name} in it`);
@@ -287,9 +297,22 @@ export function serveDrivers(drivers: Driver[]): void {
 
   // (Answered once those that devices were waiting for have started.)
   handle("drivers.files", (_from, files: FileDriver[]) => {
-    registerDrivers(files.map(standIn));
+    registerDrivers(
+      files.map((f) => (f.from.outside ? outsideUsbDriver(f) : standIn(f))),
+    );
     return settled(root);
   });
+  handle("drivers.forget", (_from, file: string) => forgetDrivers(file));
+  handle("drivers.takeOver", async (_from, file: string) => {
+    const { later, kept } = takeOver(file);
+    const paths = (l: Device[]): string[] => l.map((d) => d.path());
+    const not = { later: paths(later), kept: paths(kept) };
+    await settled(root);
+    return not;
+  });
+
+  // Whether it hangs (agent.ts, watch).
+  handle("alive", () => true);
 
   handle("remove", (_from, path: string) => {
     const dev = deviceAt(path);
@@ -310,6 +333,7 @@ export function serveDrivers(drivers: Driver[]): void {
     },
     wait(until) {
       sayStatuses();
+      for (const f of idle) f();
       irqWait(Math.min(until, nextTimer()));
     },
   });

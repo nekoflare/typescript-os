@@ -24,9 +24,15 @@
 // - split: the modules again, natively, each compiled with `--split 1` (a
 //   file for each function) and its files made one object (`ld -r`, then
 //   `objcopy --localize-hidden`), as main.ts says a split module is built.
+// - sdk: the cases again, natively, each compiled as a driver made with the
+//   driver SDK is (jsosc --sdk, the SDK's C and its flags, in
+//   packages/driver-sdk/c/), linked with the runtime, whose sdk.c runs it. The
+//   driver's code has nothing of the runtime's but what it finds by name, so it
+//   has to do the same with a runtime that keeps things in another way: sdk-scrambled
+//   is that, with one built with -DJSOS_SCRAMBLE.
 // - errors: each tests/errors/*.js must be rejected by jsosc. Its first
 //   line is `// error LINE:COL: MESSAGE`, and stderr must contain
-//   `:LINE:COL: error: MESSAGE`.
+//   `:LINE:COL: error: MESSAGE`. (`// sdk error ...`: compiled with --sdk.)
 // - runtime: each kernel/tests/runtime/*.c is a C program (defining
 //   jsos_main) linked with the runtime; it must exit successfully.
 // - asm: the inline assembly intrinsic (tests/asm/*.js), natively.
@@ -166,12 +172,13 @@ async function available(t: Target): Promise<boolean> {
 
 const runtimeObjects = new Map<string, Promise<string[]>>();
 
-/** The runtime's object files, compiled once per target and shared by every case. */
-function runtimeFor(t: Target): Promise<string[]> {
-  let p = runtimeObjects.get(t.arch);
+/** The runtime's object files, compiled once per target and shared by every case (`flags`: another runtime, of these besides). */
+function runtimeFor(t: Target, flags: string[] = []): Promise<string[]> {
+  const which = `${t.arch}${flags.join("")}`;
+  let p = runtimeObjects.get(which);
   if (!p) {
     p = (async () => {
-      const dir = path.join(OUT, `runtime-${toolchain}-${t.arch}`);
+      const dir = path.join(OUT, `runtime-${toolchain}-${which}`);
       fs.mkdirSync(dir, { recursive: true });
       const src = fs
         .readdirSync(path.join(RUNTIME, "src"))
@@ -181,13 +188,13 @@ function runtimeFor(t: Target): Promise<string[]> {
       return Promise.all(
         src.map(async (c) => {
           const o = path.join(dir, path.basename(c, ".c") + ".o");
-          const r = await run(cc(t), [...cflags(t), "-c", c, "-o", o]);
+          const r = await run(cc(t), [...cflags(t), ...flags, "-c", c, "-o", o]);
           if (r.code !== 0) throw new Error(`${cc(t)} failed on ${c}:\n${r.stderr}`);
           return o;
         }),
       );
     })();
-    runtimeObjects.set(t.arch, p);
+    runtimeObjects.set(which, p);
   }
   return p;
 }
@@ -244,8 +251,11 @@ async function caseOn(t: Target, js: string, outDir: string): Promise<string | n
   // Natively with `#line`s (-g), elsewhere without: both are compiled.
   const r = await jsosc(["--arch", t.arch, ...(t.native ? ["-g"] : []), js, "-o", c]);
   if (r.code !== 0) return `jsosc failed:\n${r.stderr}`;
-  const l = await link(t, [c], exe);
-  if (l) return l;
+  return (await link(t, [c], exe)) ?? checkCase(t, js, exe);
+}
+
+/** Runs what `js`, a case, was made into. */
+async function checkCase(t: Target, js: string, exe: string): Promise<string | null> {
   const out = await runExe(t, exe);
   const source = fs.readFileSync(js, "utf8");
   const trap = source.split("\n").find((l) => l.startsWith("// expect-trap"));
@@ -270,6 +280,71 @@ async function cases(t: Target, filter: string | null): Promise<void> {
   const outDir = path.join(OUT, t.native ? "cases" : `cases-${t.arch}`);
   fs.mkdirSync(outDir, { recursive: true });
   await runAll(t.native ? "cases" : `cases-${t.arch}`, filesIn("tests/cases", ".js", filter), (f) => path.basename(f), (js) => caseOn(t, js, outDir));
+}
+
+// ------------------------------------------------------------ drivers' code
+
+const SDK = path.join(REPO, "packages/driver-sdk/c");
+
+/** Compiles C as a driver's is. */
+async function driverObject(c: string, o: string): Promise<void> {
+  const flags = [`@${path.join(SDK, "cflags.txt")}`, "-DTSOS_INTERFACE=1"];
+  const r = await run("clang", [...flags, "-Werror", "-I", SDK, "-c", c, "-o", o]);
+  if (r.code !== 0) throw new Error(`clang failed on ${c}:\n${r.stderr}`);
+}
+
+/**
+ * The cases that a driver's code can't pass: import() is refused, and what
+ * esbuild makes of async generators and `for await` isn't all that they are
+ * (their prototypes, iterators whose results aren't objects), in node as here.
+ */
+const NOT_DRIVERS = ["import-no-module", "async-generator-basics", "async-generator-delegate", "for-await"];
+
+async function sdkCases(filter: string | null, scrambled: boolean): Promise<void> {
+  const suite = scrambled ? "sdk-scrambled" : "sdk";
+  const esbuild = path.join(REPO, "kernel/node_modules/.bin/esbuild");
+  if (!fs.existsSync(esbuild)) {
+    process.stderr.write("skipping the drivers' cases: run `npm install` in kernel/ first\n");
+    return;
+  }
+  const outDir = path.join(OUT, suite);
+  fs.mkdirSync(outDir, { recursive: true });
+  const flags = scrambled ? ["-DJSOS_SCRAMBLE"] : [];
+  const runtime = await runtimeFor(NATIVE, flags);
+  const support = path.join(outDir, "support.o");
+  await driverObject(path.join(SDK, "support.c"), support);
+  const names = await run("node", [path.join(REPO, "kernel/tools/sdk.mjs"), "defsym"]);
+  if (names.code !== 0) throw new Error(names.stderr);
+  const defsym = path.join(outDir, "defsym");
+  fs.writeFileSync(defsym, names.stdout);
+  const files = filesIn("tests/cases", ".js", filter).filter((f) => !NOT_DRIVERS.includes(path.basename(f, ".js")));
+  await runAll(suite, files, (f) => path.basename(f), async (js) => {
+    const base = path.join(outDir, path.basename(js, ".js"));
+    const driver = `${base}.js`;
+    let text = fs.readFileSync(js, "utf8").replaceAll('"jsos:intrinsics"', '"tsos:driver"');
+    // Async generators are lowered, as the SDK has esbuild do.
+    if (/\basync\s+function\s*\*|\basync\s*\*|\bfor\s+await\b/.test(text)) {
+      fs.writeFileSync(`${base}.in.js`, text);
+      const r = await run(esbuild, [`${base}.in.js`, "--bundle", "--format=esm", "--target=es2022", "--supported:async-generator=false", "--supported:for-await=false", "--external:tsos:driver"]);
+      if (r.code !== 0) return `esbuild failed:\n${r.stderr}`;
+      text = r.stdout;
+    }
+    fs.writeFileSync(driver, text);
+    if (fs.existsSync(`${js}.map`)) fs.copyFileSync(`${js}.map`, `${driver}.map`);
+    const r = await jsosc(["--sdk", "-g", driver, "-o", `${base}.c`]);
+    if (r.code !== 0) return `jsosc failed:\n${r.stderr}`;
+    await driverObject(`${base}.c`, `${base}.o`);
+    // One object with support.c's, whose functions are its own.
+    const lr = await run("ld.lld", ["-r", "-o", `${base}.sys.o`, `${base}.o`, support]);
+    if (lr.code !== 0) return `ld -r failed:\n${lr.stderr}`;
+    // (The linker gives functions other names, but not thread-local variables.)
+    const variables = ["stack_limit", "math_pristine"].map((v) => `--redefine-sym=tsos_${v}=jsos_${v}`);
+    const g = await run("llvm-objcopy", ["--localize-hidden", ...variables, `${base}.sys.o`]);
+    if (g.code !== 0) return `llvm-objcopy failed:\n${g.stderr}`;
+    const l = await run("clang", [...cflags(NATIVE), ...flags, "-fuse-ld=lld", "-o", base, `${base}.sys.o`, path.join(REPO, "compiler/tests/sdk.c"), ...runtime, `@${defsym}`]);
+    if (l.code !== 0) return `linking failed:\n${l.stderr}`;
+    return checkCase(NATIVE, js, base);
+  });
 }
 
 function jsFilesUnder(dir: string, rel = ""): string[] {
@@ -415,12 +490,13 @@ async function modules(t: Target, filter: string | null, split = false): Promise
 async function errors(filter: string | null): Promise<void> {
   await runAll("errors", filesIn("tests/errors", ".js", filter), (f) => path.basename(f), async (js) => {
     const first = fs.readFileSync(js, "utf8").split("\n")[0];
-    if (!first.startsWith("// error ")) return "first line must be `// error LINE:COL: MESSAGE`";
-    const spec = first.slice("// error ".length);
+    const m = /^\/\/ (sdk )?error (.*)$/.exec(first);
+    if (m === null) return "first line must be `// error LINE:COL: MESSAGE`";
+    const spec = m[2];
     const i = spec.indexOf(": ");
     if (i < 0) return "missing `: ` after LINE:COL";
     const want = `:${spec.slice(0, i)}: error: ${spec.slice(i + 2)}`;
-    const r = await jsosc([js, "-o", "/dev/null"]);
+    const r = await jsosc([...(m[1] ? ["--sdk"] : []), js, "-o", "/dev/null"]);
     if (r.code === 0) return "jsosc accepted the program";
     if (!r.stderr.includes(want)) return `expected stderr to contain\n  ${want}\ngot\n  ${r.stderr}`;
     return null;
@@ -577,7 +653,7 @@ async function abi(): Promise<void> {
 
 // ------------------------------------------------------------ main
 
-const SUITES = ["typecheck", "cases", "cases-aarch64", "cases-riscv64", "cases-loongarch64", "modules", "modules-aarch64", "split", "errors", "runtime", "asm", "kernel", "posix-aarch64", "abi"];
+const SUITES = ["typecheck", "cases", "cases-aarch64", "cases-riscv64", "cases-loongarch64", "modules", "modules-aarch64", "split", "sdk", "sdk-scrambled", "errors", "runtime", "asm", "kernel", "posix-aarch64", "abi"];
 
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
@@ -603,6 +679,8 @@ async function main(): Promise<void> {
   if (only.includes("modules")) await modules(NATIVE, filter);
   if (only.includes("modules-aarch64")) await modules(CROSS[0], filter);
   if (only.includes("split")) await modules(NATIVE, filter, true);
+  if (only.includes("sdk")) await sdkCases(filter, false);
+  if (only.includes("sdk-scrambled")) await sdkCases(filter, true);
   if (only.includes("errors")) await errors(filter);
   if (only.includes("runtime")) await runtimeTests(filter);
   if (only.includes("asm")) await asmTests(filter);

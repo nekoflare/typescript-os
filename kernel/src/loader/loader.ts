@@ -11,7 +11,10 @@
 // starts the driver's agent from the module in it. Those for USB's devices
 // join the agent USB's controllers have, which is told of them, and imports
 // one when a device it found matches. A driver that can't be had costs the
-// devices it's for, which say why, and nothing else.
+// devices it's for, which say why, and nothing else. Those from outside this
+// repository (sdk.ts) are in a folder of their own there, /boot/drivers/other:
+// here such a file's name begins with that. What's installed while
+// the system runs (install.ts) is registered then.
 //
 // Only agent 0 loads code, and only from there: another agent's
 // import("/boot/drivers/NAME.sys") asks it (imports.ts), and its import() of a
@@ -32,17 +35,32 @@ import {
 } from "jsos:intrinsics";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
-import { Files } from "@/fs/client";
+import { Files, isDirectory } from "@/fs/client";
+import type { Entry } from "@/fs/client";
 import { ROOT } from "@/fs/vnode";
 import { Worker } from "@/globals";
-import { registerAgentDrivers, registerJoiningDrivers } from "@/hw/agent";
+import {
+  forgetJoiningDrivers,
+  registerAgentDrivers,
+  registerJoiningDrivers,
+  takeOverJoined,
+} from "@/hw/agent";
+import { forgetDrivers, takeOver } from "@/hw/device";
+import type { DriverSource, NotTaken } from "@/hw/device";
 import { handle } from "@/hw/link";
 import { noteProblems } from "@/shell/problems";
 import { LibraryError, link } from "./elf";
 import type { Kernel, Linked, SegmentKind } from "./elf";
-import { DRIVERS, LOAD, LOAD_DLL, SYSTEM32 } from "./imports";
+import { DRIVERS, LOAD, LOAD_DLL, OTHER, SYSTEM32 } from "./imports";
 import { InfError, MAX_INF, isDriverFile, parseInf } from "./inf";
-import type { InfDriver } from "./inf";
+import type { Inf, InfDriver } from "./inf";
+import {
+  linkOutside,
+  outsideForUsb,
+  registerOutside,
+  spawnOutside,
+  whereIs,
+} from "./sdk";
 import { unsealed } from "./seal";
 import { libraries as system32 } from "./system32";
 
@@ -91,8 +109,8 @@ function linked(file: Uint8Array): [Linked, Room] {
   return [link(file, { ...room, find: libraryImport, literal }), room];
 }
 
-/** Puts a library that's linked for `room` in its place, for every agent. */
-function place(name: string, lib: Linked, room: Room): void {
+/** Puts what's linked for `room` in its place. */
+function put(lib: Pick<Linked, "segments" | "size" | "tls">, room: Room): void {
   if (__JSOS_ARCH__ !== "x86_64") return;
   const memory = rawMemory(lib.size);
   if (memory === undefined)
@@ -112,6 +130,12 @@ function place(name: string, lib: Linked, room: Room): void {
     tlsEnd: lib.tls.offset,
     tlsRoom: room.tlsRoom - (room.tlsEnd - lib.tls.offset),
   };
+}
+
+/** Puts a library that's linked for `room` in its place, for every agent. */
+function place(name: string, lib: Linked, room: Room): void {
+  if (__JSOS_ARCH__ !== "x86_64") return;
+  put(lib, room);
   const where = Float64Array.of(
     ...lib.modules,
     ...lib.namespaces,
@@ -126,14 +150,16 @@ function place(name: string, lib: Linked, room: Room): void {
   for (const [symbol, at] of lib.literals) literals.set(symbol, at);
 }
 
-/** The name a file has in the directory, whatever its case (FAT's are in either). */
-async function named(name: string): Promise<string> {
-  const lower = name.toLowerCase();
-  const entry = (await files.list(DRIVERS)).find(
+/** Where a file is, by the name it has in its directory, whatever its case (FAT's are in either). */
+async function whereIsFile(file: string): Promise<string> {
+  const path = `${DRIVERS}/${file}`;
+  const slash = path.lastIndexOf("/");
+  const lower = path.slice(slash + 1).toLowerCase();
+  const entry = (await files.list(path.slice(0, slash))).find(
     (e) => e.name.toLowerCase() === lower,
   );
   if (entry === undefined) throw new Error("there's no such file");
-  return entry.name;
+  return `${path.slice(0, slash)}/${entry.name}`;
 }
 
 /** Bytes read at once. */
@@ -193,16 +219,40 @@ async function readDll(name: string): Promise<Library> {
   }
 }
 
+/** What the .inf says the file's bytes hash to (`sum`) has to be right. (Checked after linking, which says more of a file that's cut off or another kernel's; nothing of it has run.) */
+function checkSum(sum: string | null, bytes: Uint8Array): void {
+  if (sum !== null && bytesToHex(sha256(bytes)) !== sum)
+    throw new LibraryError("damaged: it isn't what its .inf's Sha256 says");
+}
+
+/** Throws why, if the file of a driver from outside isn't for this kernel, or isn't what its .inf says. */
+export function checkFile(d: InfDriver, bytes: Uint8Array): void {
+  if (__JSOS_ARCH__ !== "x86_64")
+    throw new LibraryError("only x86-64 has drivers that are files");
+  if (bytes.length > MAX_LIBRARY) throw new LibraryError("too big");
+  if (d.interface === null)
+    throw new LibraryError("it's of one kernel's own, which comes with it");
+  linkOutside(bytes, left ?? libraryArea(), d.interface);
+  checkSum(d.sha256, bytes);
+}
+
 async function readDriver(name: string): Promise<Library> {
   const path = `${DRIVERS}/${name}`;
+  const sum = known.get(name.toLowerCase())?.sha256 ?? null;
   try {
-    const bytes = await contents(`${DRIVERS}/${await named(name)}`);
+    const bytes = await contents(await whereIsFile(name));
+    const made = known.get(name.toLowerCase())?.interface ?? null;
+    if (__JSOS_ARCH__ === "x86_64" && made !== null) {
+      const room = left ?? libraryArea();
+      const lib = linkOutside(bytes, room, made);
+      checkSum(sum, bytes);
+      put(lib, room);
+      registerOutside(name, lib);
+      print(`drivers: loaded ${path} ${whereIs(lib)}`);
+      return { ids: [], dynamic: [] };
+    }
     const [lib, room] = linked(bytes);
-    // (After linking, which says more of a file that's cut off or another
-    // kernel's than that its sum isn't right; nothing of it has run.)
-    const sum = known.get(name.toLowerCase())?.sha256 ?? null;
-    if (sum !== null && bytesToHex(sha256(bytes)) !== sum)
-      throw new LibraryError("damaged: it isn't what its .inf's Sha256 says");
+    checkSum(sum, bytes);
     place(name, lib, room);
     print(`drivers: loaded ${path}`);
     return { ids: lib.ids, dynamic: lib.dynamic };
@@ -211,7 +261,7 @@ async function readDriver(name: string): Promise<Library> {
   }
 }
 
-/** Loads a file of /boot/drivers, once. */
+/** Loads a file of /boot/drivers, or of the folder in it, once. */
 const load = (name: string): Promise<Library> =>
   once(`${DRIVERS}/${name.toLowerCase()}`, () => readDriver(name));
 /** A DLL of /System32, once. */
@@ -237,7 +287,7 @@ function once(key: string, read: () => Promise<Library>): Promise<Library> {
 /** The library with the driver, if its module is in it. */
 async function loadDriver(d: InfDriver): Promise<void> {
   const lib = await load(d.file);
-  if (!lib.ids.includes(d.module))
+  if (d.interface === null && !lib.ids.includes(d.module))
     throw new Error(
       `${DRIVERS}/${d.file}: there's no module ${d.module} in it`,
     );
@@ -292,7 +342,11 @@ export async function startLibraries(): Promise<string[]> {
   return problems;
 }
 
-/** Reads the .inf files, and registers the drivers they list: their devices look for them from then on. */
+/**
+ * Reads the .inf files, and registers the drivers they list: their devices look
+ * for them from then on. With drivers=own on the kernel's command line, those from
+ * outside aren't even read: for a system that one of them keeps from starting.
+ */
 export async function startDriverFiles(): Promise<void> {
   // (Whoever asks, it's a file of that directory, by its name.)
   handle(LOAD, (_from, name: unknown) => {
@@ -300,51 +354,133 @@ export async function startDriverFiles(): Promise<void> {
       throw new Error("not a driver's file");
     return moduleOf(name);
   });
-  let names: string[];
+  let there: Entry[];
   try {
-    names = (await files.list(DRIVERS)).map((e) => e.name);
+    there = await files.list(DRIVERS);
   } catch (e) {
     print(`drivers: ${failure(DRIVERS, e)}`);
     return;
   }
-  const infs = names
-    .filter((n) => /\.inf$/i.test(n))
-    .sort((a, b) => (a.toLowerCase() < b.toLowerCase() ? -1 : 1));
-  const drivers: InfDriver[] = [];
-  for (const name of infs.slice(0, MAX_FILES)) {
+  const drivers = await driversIn(DRIVERS, there, false);
+  const other = there.find(
+    (e) => e.name.toLowerCase() === OTHER && isDirectory(e.stat.mode),
+  );
+  if (other !== undefined) {
+    const folder = `${DRIVERS}/${other.name}`;
     try {
-      drivers.push(
-        ...parseInf(await files.readFile(`${DRIVERS}/${name}`, MAX_INF + 1))
-          .drivers,
-      );
+      if (bootOption("drivers") === "own")
+        print(`drivers: ${folder} is left out (drivers=own)`);
+      else
+        drivers.push(
+          ...(await driversIn(folder, await files.list(folder), true)),
+        );
     } catch (e) {
-      print(`drivers: ${failure(`${DRIVERS}/${name}`, e)}`);
+      print(`drivers: ${failure(folder, e)}`);
     }
   }
   await register(drivers);
 }
 
+/** What the .inf files among a folder's list: those from outside in theirs, the system's own in the other. */
+async function driversIn(
+  folder: string,
+  there: Entry[],
+  outside: boolean,
+): Promise<Provided[]> {
+  const infs = there
+    .map((e) => e.name)
+    .filter((n) => /\.inf$/i.test(n))
+    .sort((a, b) => (a.toLowerCase() < b.toLowerCase() ? -1 : 1));
+  const drivers: Provided[] = [];
+  for (const name of infs.slice(0, MAX_FILES)) {
+    const path = `${folder}/${name}`;
+    try {
+      const inf = parseInf(await files.readFile(path, MAX_INF + 1));
+      if ((inf.interface !== null) !== outside)
+        throw new InfError(
+          outside
+            ? `it isn't made with the driver SDK: only what is goes there`
+            : `drivers from outside go into ${DRIVERS}/${OTHER}`,
+        );
+      drivers.push(...provided(inf));
+    } catch (e) {
+      print(`drivers: ${failure(path, e)}`);
+    }
+  }
+  return drivers;
+}
+
+/**
+ * Registers what an .inf from outside that was just put there lists (install.ts), whose
+ * devices get their drivers now, also those that a driver less suited to them
+ * has. Which it can't have, or not before a restart, or null: a restart is
+ * needed for all of them, as the code of a file that it replaces is there
+ * already, and stays.
+ */
+export async function addDrivers(inf: Inf): Promise<NotTaken | null> {
+  const drivers = provided(inf);
+  const names = drivers.map((d) => d.file.toLowerCase());
+  if (names.some((n) => libraries.has(`${DRIVERS}/${n}`))) return null;
+  for (const n of names) {
+    known.delete(n);
+    forgetDrivers(n);
+    forgetJoiningDrivers(n);
+  }
+  await register(drivers);
+  const all: NotTaken = { later: [], kept: [] };
+  for (const n of names)
+    for (const { later, kept } of [takeOver(n), await takeOverJoined(n)]) {
+      all.later.push(...later);
+      all.kept.push(...kept);
+    }
+  return all;
+}
+
+/** A driver, and whose its .inf says it is. Its file is in DRIVERS, or in the folder for others there. */
+type Provided = InfDriver & { provider: string };
+const provided = (inf: Inf): Provided[] =>
+  inf.drivers.map((d) => ({
+    ...d,
+    file: d.interface !== null ? `${OTHER}/${d.file}` : d.file,
+    provider: inf.provider,
+  }));
+const sourceOf = (d: Provided): DriverSource => ({
+  file: d.file.toLowerCase(),
+  provider: d.provider,
+  outside: d.interface !== null,
+});
+
 /** Registers them all at once, so that a device that several match gets the one that suits it best. */
-async function register(drivers: InfDriver[]): Promise<void> {
+async function register(drivers: Provided[]): Promise<void> {
   // Those of one module share an agent, their own; the others join one that's the kernel's.
-  const own = new Map<string, InfDriver[]>();
-  const joining = new Map<string, InfDriver[]>();
+  const own = new Map<string, Provided[]>();
+  const joining = new Map<string, Provided[]>();
   for (const d of drivers) {
     const file = d.file.toLowerCase();
     if (!known.has(file)) known.set(file, d);
+    // (One from outside joins none; but USB's agent asks its own for it.)
+    const joins =
+      d.interface !== null && "usb" in d.matches[0] ? "usb" : d.agent;
     const [to, key] =
-      d.agent !== null ? [joining, d.agent] : [own, `${file} ${d.module}`];
+      joins !== null ? [joining, joins] : [own, `${file} ${d.module}`];
     const l = to.get(key);
     if (l !== undefined) l.push(d);
     else to.set(key, [d]);
   }
   registerAgentDrivers(
     [...own.values()].map((l) => {
-      const name = l[0].file.replace(/\.sys$/i, "");
+      const name = l[0].file.replace(/^.*\/|\.sys$/gi, "");
       return {
         name,
-        spawn: () => new Worker(l[0].module, { name, driver: true }),
-        drivers: l,
+        spawn: () =>
+          l[0].interface === null
+            ? new Worker(l[0].module, { name, driver: true })
+            : spawnOutside(l[0].file, l[0].name, l[0].interface),
+        drivers: l.map((d) => ({
+          name: d.name,
+          matches: d.matches,
+          from: sourceOf(d),
+        })),
         load: () => loadDriver(l[0]),
       };
     }),
@@ -353,11 +489,13 @@ async function register(drivers: InfDriver[]): Promise<void> {
     try {
       await registerJoiningDrivers(
         agent,
-        l.map((d) => ({
-          name: d.name,
-          matches: d.matches,
-          path: `${DRIVERS}/${d.file}`,
-        })),
+        l.map((d) => {
+          const path = `${DRIVERS}/${d.file}`;
+          const from = sourceOf(d);
+          if (d.interface !== null)
+            return outsideForUsb(d, path, from, () => loadDriver(d));
+          return { name: d.name, matches: d.matches, path, from };
+        }),
       );
     } catch (e) {
       print(

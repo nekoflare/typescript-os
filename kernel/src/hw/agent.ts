@@ -15,12 +15,17 @@
 // it (NICs, PCM outputs, disks, input, the display) comes as calls and news
 // too, which each layer's agent-0 half handles (net/nic.ts, ...).
 //
+// An agent may end before the system does: one that runs out of memory, and one
+// that hangs, if its driver is from outside this repository. What it had is taken
+// back here (ended).
+//
 //   registerAgentDrivers([{
 //     name: "nvme",
 //     spawn: () => new Worker(new URL("../drivers/nvme.ts", import.meta.url), { name: "nvme", driver: true }),
 //     drivers: [nvmeDriver],
 //   }]);
 import {
+  agentAlive,
   fbAddress,
   fbScreenHeight,
   fbScreenWidth,
@@ -30,13 +35,22 @@ import {
 import type { Worker } from "@/globals";
 import {
   Device,
+  allDevices,
   deviceAt,
+  driverEnded,
   memoryOwner,
   needing,
   registerDrivers,
   removeDevice,
 } from "./device";
-import type { Bus, Driver, DriverInstance, Match } from "./device";
+import type {
+  Bus,
+  Driver,
+  DriverInstance,
+  DriverSource,
+  Match,
+  NotTaken,
+} from "./device";
 import {
   interruptStats,
   interruptsRunning,
@@ -45,12 +59,22 @@ import {
 } from "./irq/irq";
 import type { Line } from "./irq/irq";
 import { Phys } from "./io";
-import { addDriverAgent, ask, askNow, handle, tell } from "./link";
-import { controllerFor } from "./pci/msi";
+import {
+  NoAnswer,
+  addDriverAgent,
+  ask,
+  askNow,
+  endedAgent,
+  handle,
+  tell,
+  tellDriverAgents,
+} from "./link";
+import { controllerFor, pciQuiet } from "./pci/msi";
 import { pciDevices } from "./pci/pci";
 import { emptyVirtioSlot } from "./virtio/mmio";
 import type { Bar, Capability, PciFunction } from "./pci/pci";
 import type { Irq, Resource } from "./resource";
+import { sleep } from "./wait";
 import type { Interface } from "@/usb/descriptors";
 import type { DeviceDescriptor } from "@/usb/descriptors";
 
@@ -149,13 +173,19 @@ export type AgentDrivers = {
   name: string;
   /** Starts it (once, when a device first matches one of its drivers). */
   spawn: () => Worker;
-  drivers: Pick<Driver, "name" | "matches">[];
+  drivers: Pick<Driver, "name" | "matches" | "from">[];
   /** Where their code isn't in the kernel: gets it. */
   load?: () => Promise<void>;
 };
 
 /** A driver in a file (`path`), for what the drivers of an agent that's in the kernel find. */
-export type FileDriver = { name: string; matches: Match[]; path: string };
+export type FileDriver = {
+  name: string;
+  matches: Match[];
+  path: string;
+  /** (One from outside has an agent of its own: sdk/usbhost.ts.) */
+  from: DriverSource;
+};
 
 type Agent = {
   name: string;
@@ -163,6 +193,10 @@ type Agent = {
   worker: Worker | null;
   /** Those that join its own drivers, when a device it finds matches. */
   files: FileDriver[];
+  /** Its driver is from outside this repository: it's ended if it hangs. */
+  outside: boolean;
+  /** Why it ended, if it has: it isn't started again. */
+  ended: string | null;
 };
 
 /** By their names, all that drivers were registered for. */
@@ -182,19 +216,104 @@ export function driverAgents(): number[] {
 }
 
 function agentOf(a: Agent): number {
+  if (a.ended !== null) throw new Error(a.ended);
   if (a.worker === null) {
     const w = a.spawn();
     w.onerror = (e) => {
       print(`${a.name}: ${e.message}`);
       e.preventDefault();
+      // (It ran out of memory.)
+      if (!agentAlive(w.agent)) ended(a, `its agent ended: ${e.message}`);
     };
     a.worker = w;
     agents.set(w.agent, a);
     addDriverAgent(w.agent);
     if (a.files.length) tell(w.agent, "drivers.files", a.files);
+    if (a.outside) void watch(a, w.agent);
   }
   return a.worker.agent;
 }
+
+// ---------------------------------------------------------------- agents that end
+
+/** How often a driver from outside is asked whether it still answers (ms), and for how many seconds it may not. */
+const LOOK_MS = 5000;
+const PATIENCE = 10;
+
+/**
+ * Ends an agent whose driver is from outside once it hangs. As long as one
+ * never waits, nothing runs that comes after drivers: not the filesystem, so
+ * nobody could log on, or take the driver away.
+ */
+async function watch(a: Agent, agent: number): Promise<void> {
+  while (a.ended === null) {
+    let there = false;
+    ask(agent, "alive").then(
+      () => (there = true),
+      // (It has no answer yet, but it's there to say so.)
+      () => (there = agentAlive(agent)),
+    );
+    // (Second by second: a machine that was stopped for a while goes on with one of them.)
+    for (let i = 0; i < PATIENCE && !there; i++) await sleep(i ? 1000 : 100);
+    if (a.ended !== null) return;
+    if (!there) return hangs(a);
+    await sleep(LOOK_MS);
+  }
+}
+
+/** Ends an agent that hangs, wherever it is. */
+function hangs(a: Agent): void {
+  if (a.worker === null || a.ended !== null) return;
+  print(`${a.name}: it hangs, and is ended`);
+  a.worker.terminate();
+  ended(a, "it hung, and was ended");
+}
+
+/** An agent is there no more, and took nothing back itself: its interrupts are freed, what its drivers gave the layers goes, and its devices are quieted, and say why. */
+function ended(a: Agent, why: string): void {
+  const agent = a.worker?.agent;
+  if (agent === undefined || a.ended !== null) return;
+  a.ended = why;
+  agents.delete(agent);
+  for (const [v, r] of [...routed]) {
+    if (r.agent !== agent) continue;
+    routed.delete(v);
+    irqOwner(v, 0);
+    for (const line of r.lines) line.free();
+  }
+  const had = allDevices().filter((d) => agentOfDevice(d) === agent);
+  // (Before others have the devices.)
+  for (const d of had) if (d.pci !== null) pciQuiet(d.pci);
+  endedAgent(agent);
+  for (const d of had) {
+    const path = d.path();
+    statuses.delete(path);
+    readies.get(path)?.();
+    readies.delete(path);
+    // (What it found, its parent's agent knew.)
+    if (d.mirror) {
+      if (d.parent !== null && !(d.parent.mirror && had.includes(d.parent)))
+        removeDevice(d);
+    } else driverEnded(d);
+  }
+  // (USB's: hw/sdk/usbhost.ts.)
+  tellDriverAgents("agent.ended", agent, why);
+}
+
+/** An agent for a driver from outside, of devices that another agent finds (sdk/usbhost.ts): `start` starts it, the first time, and says its number; `hangs` ends it, wherever it is. */
+export function agentOnItsOwn(
+  name: string,
+  spawn: () => Worker,
+): { start(): number; hangs(): void } {
+  const a = newAgent(name, spawn, true);
+  return { start: () => agentOf(a), hangs: () => hangs(a) };
+}
+
+const newAgent = (
+  name: string,
+  spawn: () => Worker,
+  outside: boolean,
+): Agent => ({ name, spawn, worker: null, files: [], outside, ended: null });
 
 function pciInfo(f: PciFunction): PciInfo {
   if (!(f.config instanceof Phys))
@@ -275,6 +394,14 @@ function probe(a: Agent, driver: string, dev: Device): AgentInstance | null {
       status: string;
       ready: boolean;
     } | null;
+  } catch (e) {
+    // (What it had of the device it has no longer.)
+    if (a.outside && e instanceof NoAnswer) {
+      hangs(a);
+      if (dev.pci !== null) pciQuiet(dev.pci);
+      throw new Error("it hung as it started, and was ended");
+    }
+    throw e;
   } finally {
     probing.delete(path);
   }
@@ -283,7 +410,17 @@ function probe(a: Agent, driver: string, dev: Device): AgentInstance | null {
   const inst: AgentInstance = {
     agent,
     status: () => statuses.get(path) ?? "",
-    remove: () => void askNow(agent, "remove", [path], PROBE_MS),
+    remove: () => {
+      try {
+        askNow(agent, "remove", [path], PROBE_MS);
+      } catch (e) {
+        if (!a.outside || !(e instanceof NoAnswer)) throw e;
+        // (It has let go of it then, too.)
+        inst.agent = 0;
+        hangs(a);
+        if (dev.pci !== null) pciQuiet(dev.pci);
+      }
+    },
   };
   if (r.ready)
     inst.ready = new Promise<void>((resolve) => readies.set(path, resolve));
@@ -300,7 +437,8 @@ function probe(a: Agent, driver: string, dev: Device): AgentInstance | null {
 export function registerAgentDrivers(list: AgentDrivers[]): void {
   const all: Driver[] = [];
   for (const { name, spawn, drivers, load } of list) {
-    const a: Agent = { name, spawn, worker: null, files: [] };
+    const outside = drivers.some((d) => d.from?.outside === true);
+    const a = newAgent(name, spawn, outside);
     // (A file's doesn't take the place of the kernel's: those came first.)
     if (!named.has(name)) named.set(name, a);
     const need = load !== undefined ? needing(load) : null;
@@ -308,6 +446,7 @@ export function registerAgentDrivers(list: AgentDrivers[]): void {
       all.push({
         name: d.name,
         matches: d.matches,
+        from: d.from,
         probe: (dev) => {
           if (emptyVirtioSlot(dev)) return null;
           need?.(d.name);
@@ -332,6 +471,36 @@ export async function registerJoiningDrivers(
   if (a === undefined) throw new Error(`no drivers' agent is called ${name}`);
   a.files.push(...files);
   if (a.worker !== null) await ask(a.worker.agent, "drivers.files", files);
+}
+
+/** Device.ts's forgetDrivers, for those of `file` that joined agents. */
+export function forgetJoiningDrivers(file: string): void {
+  for (const a of named.values()) {
+    const left = a.files.filter((f) => f.from.file !== file);
+    if (left.length === a.files.length) continue;
+    a.files = left;
+    if (a.worker !== null) tell(a.worker.agent, "drivers.forget", file);
+  }
+}
+
+/** Device.ts's takeOver, for those of `file` that joined agents. Settles once what they took has started. */
+export async function takeOverJoined(file: string): Promise<NotTaken> {
+  const all: NotTaken = { later: [], kept: [] };
+  for (const a of named.values()) {
+    if (a.worker === null || !a.files.some((f) => f.from.file === file))
+      continue;
+    const paths = (await ask(
+      a.worker.agent,
+      "drivers.takeOver",
+      file,
+    )) as Record<keyof NotTaken, string[]>;
+    for (const what of ["later", "kept"] as const)
+      for (const path of paths[what]) {
+        const dev = deviceAt(path);
+        if (dev !== null) all[what].push(dev);
+      }
+  }
+  return all;
 }
 
 // ---------------------------------------------------------------- what agents ask

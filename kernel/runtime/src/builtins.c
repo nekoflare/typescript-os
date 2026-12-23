@@ -146,7 +146,13 @@ void jsos_to_string_tag(jsval o, const char *tag) {
   jsos_define(o, jsos_well_known_symbol("toStringTag"), str(tag), JSOS_ATTR_CONFIGURABLE);
 }
 
+JSOS_STATIC_STRING(s_to_locale_string, "toLocaleString");
+
 NATIVE(object_to_string, "toString", 0) { return builtin_tag(self); }
+NATIVE(object_to_locale_string, "toLocaleString", 0) {
+  require_object_coercible(self, "Object.prototype.toLocaleString");
+  return jsos_call(jsos_get(self, JSOS_STR(s_toString)), self, 0, 0);
+}
 NATIVE(object_value_of, "valueOf", 0) {
   require_object_coercible(self, "Object.prototype.valueOf");
   return self;  // TODO: wrapper objects for primitives
@@ -733,6 +739,16 @@ NATIVE(array_splice, "splice", 2) {
   return removed;
 }
 
+NATIVE(array_copy_within, "copyWithin", 2) {
+  jsval o = to_object(self);
+  uint64_t len = jsos_length_of(o);
+  uint64_t to = jsos_relative_index(ARG(0), len, 0), start = jsos_relative_index(ARG(1), len, 0);
+  uint64_t end = jsos_relative_index(ARG(2), len, len);
+  if (end <= start) return o;
+  move_elements(o, start, to, end - start < len - to ? end - start : len - to);
+  return o;
+}
+
 static int same_value_zero(jsval a, jsval b) {
   if (js_is_number(a) && js_is_number(b)) {
     double x = js_as_double(a), y = js_as_double(b);
@@ -774,13 +790,14 @@ NATIVE(array_includes, "includes", 1) {
 static JSOS_AGENT jsval joining[128];
 static JSOS_AGENT int joining_depth;
 
-NATIVE(array_join, "join", 1) {
+// The elements of `self` with `separator` between them: their toString()s, or their toLocaleString()s.
+static jsval join(jsval self, jsval separator, int locale) {
   jsval o = to_object(self);
   for (int i = 0; i < joining_depth; i++)
     if (joining[i] == o) return JSOS_STR(s_empty);
   if (joining_depth == (int)(sizeof joining / sizeof joining[0])) jsos_throw_message("RangeError: Maximum call stack size exceeded");
   uint64_t len = jsos_length_of(o);
-  jsval sep = ARG(0) == JS_UNDEFINED ? JSOS_STR(s_comma) : jsos_to_string(ARG(0));
+  jsval sep = separator == JS_UNDEFINED ? JSOS_STR(s_comma) : jsos_to_string(separator);
   // An element's toString may throw: then o is no longer being joined.
   int depth = joining_depth;
   jsos_handler h;
@@ -794,13 +811,17 @@ NATIVE(array_join, "join", 1) {
   for (uint64_t k = 0; k < len; k++) {
     if (k) jsos_strbuf_append(&out, sep);
     jsval v = GET(o, k);
-    if (!js_is_nullish(v)) jsos_strbuf_append(&out, jsos_to_string(v));
+    if (js_is_nullish(v)) continue;
+    if (locale) v = jsos_call(jsos_get(v, JSOS_STR(s_to_locale_string)), v, 0, 0);
+    jsos_strbuf_append(&out, jsos_to_string(v));
   }
   jsval s = jsos_strbuf_finish(&out);
   JSOS_TRY_END(&h);
   joining_depth--;
   return s;
 }
+NATIVE(array_join, "join", 1) { return join(self, ARG(0), 0); }
+NATIVE(array_to_locale_string, "toLocaleString", 0) { return join(self, JS_UNDEFINED, 1); }
 
 NATIVE(array_to_string, "toString", 0) {
   jsval o = to_object(self);
@@ -1606,6 +1627,17 @@ NATIVE(number_to_string, "toString", 1) {
   }
   return jsos_string_latin1((const uint8_t *)buf, (uint32_t)n);
 }
+NATIVE(number_to_locale_string, "toLocaleString", 0) {
+  double d = this_number(self, "Number.prototype.toLocaleString");
+  if (d != d) return str("NaN");
+  if (__builtin_isinf(d)) {
+    static const uint16_t infinity[] = {'-', 0x221E};
+    return jsos_string_utf16(infinity + (d > 0), 1 + (d < 0));
+  }
+  char buf[JSOS_TO_LOCALE_BUF];
+  size_t n = jsos_number_to_locale(d, buf);
+  return jsos_string_latin1((const uint8_t *)buf, (uint32_t)n);
+}
 NATIVE(number_to_fixed, "toFixed", 1) {
   double d = this_number(self, "Number.prototype.toFixed");
   double f = jsos_to_integer(ARG(0));
@@ -1770,6 +1802,7 @@ void jsos_runtime_init(void) {
   jsos_proto_boolean = jsos_object_new();
 
   jsos_method(op, &object_to_string_desc);
+  jsos_method(op, &object_to_locale_string_desc);
   jsos_method(op, &object_value_of_desc);
   jsos_method(op, &object_has_own_property_desc);
   jsos_method(op, &object_is_prototype_of_desc);
@@ -1812,6 +1845,7 @@ void jsos_runtime_init(void) {
       &array_push_desc,        &array_reduce_desc,      &array_reduce_right_desc, &array_reverse_desc,
       &array_shift_desc,       &array_slice_desc,       &array_some_desc,       &array_sort_desc,
       &array_splice_desc,      &array_to_string_desc,   &array_unshift_desc,
+      &array_copy_within_desc, &array_to_locale_string_desc,
   };
   for (size_t i = 0; i < sizeof array_methods / sizeof array_methods[0]; i++) {
     jsval fn = jsos_method(ap, array_methods[i]);
@@ -1840,6 +1874,7 @@ void jsos_runtime_init(void) {
 
   jsos_method(jsos_proto_number, &number_to_string_desc);
   jsos_method(jsos_proto_number, &number_to_fixed_desc);
+  jsos_method(jsos_proto_number, &number_to_locale_string_desc);
   jsos_method(jsos_proto_number, &number_value_of_desc);
   jsval number = jsos_global_Number = jsos_make_constructor(&number_call_desc, jsos_proto_number);
   jsos_method(number, &number_is_integer_desc);

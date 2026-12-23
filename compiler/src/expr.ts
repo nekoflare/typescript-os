@@ -37,6 +37,7 @@ declare module "./codegen.ts" {
     expr(cx: FnCtx, e: Node): string;
     exprAt(cx: FnCtx, e: Node): string;
     stringConst(cx: FnCtx, s: string | number[]): string;
+    stringTable(name: string, strings: (number[] | null)[]): void;
     template(cx: FnCtx, t: Node): string;
     staticTypeof(cx: FnCtx, e: Node): string | null;
     unboundName(cx: FnCtx, e: Node): string | null;
@@ -48,6 +49,7 @@ declare module "./codegen.ts" {
     memberGet(cx: FnCtx, m: Node): string;
     optionalCheck(cx: FnCtx, v: string, at: Node): void;
     call(cx: FnCtx, call: Node): string;
+    invoke(cx: FnCtx, f: string, self: string, argc: string, argv: string, what: string, ic?: string): string;
     memberCallee(cx: FnCtx, m: Node): [string, string, string?];
     taggedTemplate(cx: FnCtx, t: Node): string;
     args(cx: FnCtx, args: Node[]): string[];
@@ -218,6 +220,7 @@ proto.exprAt = function (cx, e) {
             limbs.push(Number(v & 0xffffffffn));
             v >>= 32n;
           }
+          if (this.sdk) return fb.value("jsval", this.sdk.bigint(String(BigInt(e.bigint ?? e.value))));
           const g = this.module.jsBigint(limbs);
           return fb.value("jsval", `js_from_cell((jsos_cell *)&${g})`);
         }
@@ -364,6 +367,7 @@ proto.exprAt = function (cx, e) {
     case "CallExpression":
       return this.call(cx, e);
     case "NewExpression": {
+      if (this.sdk && this.unboundName(cx, e.callee) === "Worker") err(e, "a driver has no workers");
       const f = this.expr(cx, e.callee);
       if (hasSpread(e.arguments)) {
         const arr = this.spreadArgs(cx, e.arguments);
@@ -381,6 +385,7 @@ proto.exprAt = function (cx, e) {
     }
     case "ImportExpression": {
       if (e.phase) err(e, `\`import.${e.phase}\` is not supported yet`);
+      if (this.sdk) err(e, "import() isn't there for a driver, which is one file");
       // A module of the program by its name, or whatever the runtime finds.
       const src = strip(e.source);
       const name = literalKind(src) === "string" ? src.value : src.type === "TemplateLiteral" && !src.expressions.length ? src.quasis[0].value.cooked : null;
@@ -399,8 +404,19 @@ proto.exprAt = function (cx, e) {
 
 /** A NaN-boxed pointer to a static string cell with these code units. */
 proto.stringConst = function (cx, s) {
+  if (this.sdk) return cx.fb.value("jsval", this.sdk.string(typeof s === "string" ? unitsOf(s) : s));
   const g = this.module.jsString(typeof s === "string" ? unitsOf(s) : s);
   return cx.fb.value("jsval", `js_from_cell(&${g}.header)`);
+};
+
+/** The module's array `name` of string constants' cells (null: none), as jsos_template_object and jsos_object_literal take it. */
+proto.stringTable = function (name, strings) {
+  if (this.sdk) {
+    this.sdk.stringTable(name, strings);
+    return;
+  }
+  const cells = strings.map((s) => (s === null ? "0" : `(jsos_cell *)&${this.module.jsString(s)}`));
+  this.module.addGlobal(`static jsos_cell *const ${name}[${strings.length}] = {${cells.join(", ")}};`);
 };
 
 /** `a${x}b`: each substitution is evaluated and converted with ToString in order, then everything is concatenated. */
@@ -650,12 +666,18 @@ proto.call = function (cx, call) {
   const args = this.args(cx, call.arguments);
   const what = this.calleeText(callee);
   // `o.push(v)`: an array's append in place (compiled.h).
-  if (callIc && args.length === 1 && callee.type === "MemberExpression" && memberKind(callee) === "static" && callee.property.name === "push")
+  if (callIc && !this.sdk && args.length === 1 && callee.type === "MemberExpression" && memberKind(callee) === "static" && callee.property.name === "push")
     return fb.value("jsval", `jsosf_push1(${f}, ${self}, ${args[0]}, ${callIc}, ${what})`);
   const [argc, argv] = this.argv(cx, args);
   if (direct) return fb.value("jsval", `${direct}(${f}, ${self}, ${argc}, ${argv})`);
-  const code = fb.value("jsos_code", callIc ? `jsosf_callee_ic(${f}, ${callIc}, ${what})` : `jsos_callee_code(${f}, ${what})`);
-  return fb.value("jsval", `${code}(${f}, ${self}, ${argc}, ${argv})`);
+  return this.invoke(cx, f, self, argc, argv, what, callIc);
+};
+
+/** Calls the value `f`, which `what` names in the TypeError if it's no function (`ic`: through a method call's cache). */
+proto.invoke = function (cx, f, self, argc, argv, what, ic) {
+  if (this.sdk) return cx.fb.value("jsval", `tsos_invoke(${f}, ${self}, ${argc}, ${argv}, ${what})`);
+  const code = cx.fb.value("jsos_code", ic ? `jsosf_callee_ic(${f}, ${ic}, ${what})` : `jsos_callee_code(${f}, ${what})`);
+  return cx.fb.value("jsval", `${code}(${f}, ${self}, ${argc}, ${argv})`);
 };
 
 /** The function and `this` of a call to `o.f`, `o[k]`, `o.#f` or `super.f`. */
@@ -688,20 +710,19 @@ proto.taggedTemplate = function (cx, t) {
   const id = t.quasi.start;
   if (!this.templateSites.has(id)) {
     this.templateSites.add(id);
-    const cooked = quasis.map((q) => (q.value.cooked === null ? "0" : `(jsos_cell *)&${this.module.jsString(unitsOf(q.value.cooked))}`));
+    const cooked = quasis.map((q) => (q.value.cooked === null ? null : unitsOf(q.value.cooked)));
     // The raw text with each CR LF and lone CR read as LF (TRV).
-    const raw = quasis.map((q) => `(jsos_cell *)&${this.module.jsString(unitsOf(q.value.raw.replace(/\r\n?/g, "\n")))}`);
-    this.module.addGlobal(`static jsos_cell *const jstplc_${id}[${n}] = {${cooked.join(", ")}};`);
-    this.module.addGlobal(`static jsos_cell *const jstplr_${id}[${n}] = {${raw.join(", ")}};`);
+    const raw = quasis.map((q) => unitsOf(q.value.raw.replace(/\r\n?/g, "\n")));
+    this.stringTable(`jstplc_${id}`, cooked);
+    this.stringTable(`jstplr_${id}`, raw);
     // Per agent, like inline caches: thread-local, in the block the GC scans.
     this.module.addGlobal(`static _Thread_local jsval jstpl_${id} JSOSC_TLS __attribute__((aligned(8))) = JS_UNDEFINED;`);
   }
-  const strings = cx.fb.value("jsval", `jsos_template_object(&jstpl_${id}, jstplc_${id}, jstplr_${id}, ${n})`);
+  const strings = cx.fb.value("jsval", `${this.sdk ? "tsos" : "jsos"}_template_object(&jstpl_${id}, jstplc_${id}, jstplr_${id}, ${n})`);
   const args = [strings, ...t.quasi.expressions.map((e: Node) => this.expr(cx, e))];
   const [argc, argv] = this.argv(cx, args);
   const what = this.calleeText(t.tag);
-  const code = cx.fb.value("jsos_code", `jsos_callee_code(${f}, ${what})`);
-  return cx.fb.value("jsval", `${code}(${f}, ${self}, ${argc}, ${argv})`);
+  return this.invoke(cx, f, self, argc, argv, what);
 };
 
 /** Arguments without spread (see `spreadArgs`). */
@@ -740,6 +761,7 @@ proto.argv = function (cx, args) {
  * it called and its code, so calling it again doesn't read the function.
  */
 proto.icGlobal = function (call = false) {
+  if (this.sdk) return this.sdk.cache();
   const name = `jsic_${this.nextIc++}`;
   if (call) this.module.addGlobal(`static _Thread_local jsval ${name}[8] JSOSC_CALL_IC = {JS_UNDEFINED, 0, JS_UNDEFINED, 0, 0, 0, JSOS_IC_NO_FN, 0};`);
   else this.module.addGlobal(`static _Thread_local jsval ${name}[6] JSOSC_IC = {JS_UNDEFINED, 0, JS_UNDEFINED, 0, 0, 0};`);
@@ -868,10 +890,11 @@ proto.objectLiteralTable = function (cx, o) {
   if (props.length < 4 || cx.coro) return null;
   const n = props.length;
   const id = this.nextElems++;
-  const keys = props.map(([units]) => `(jsos_cell *)&${this.module.jsString(units)}`);
-  this.module.addGlobal(`static jsos_cell *const jskeys_${id}[${n}] = {${keys.join(", ")}};`);
-  const ic = "{JS_UNDEFINED, 0, JS_UNDEFINED, 0, 0, 0}";
-  this.module.addGlobal(`static _Thread_local jsval jsics_${id}[${n}][6] JSOSC_IC = {${Array(n).fill(ic).join(", ")}};`);
+  this.stringTable(`jskeys_${id}`, props.map(([units]) => units));
+  if (!this.sdk) {
+    const ic = "{JS_UNDEFINED, 0, JS_UNDEFINED, 0, 0, 0}";
+    this.module.addGlobal(`static _Thread_local jsval jsics_${id}[${n}][6] JSOSC_IC = {${Array(n).fill(ic).join(", ")}};`);
+  }
   const isGlobal = (name: string, at: number) => cx.resolve(name, at) === null;
   const consts: bigint[] = [];
   for (const [, v] of props) {
@@ -891,6 +914,7 @@ proto.objectLiteralTable = function (cx, o) {
       cx.fb.emit(`${vals}[${i}] = ${x};`);
     });
   }
+  if (this.sdk) return cx.fb.value("jsval", `tsos_object_literal(jskeys_${id}, ${vals}, ${n})`);
   return cx.fb.value("jsval", `jsos_object_literal(jskeys_${id}, ${vals}, ${n}, &jsics_${id}[0][0])`);
 };
 
@@ -1242,7 +1266,7 @@ proto.loadIdent = function (cx, name, at) {
     case "Infinity":
       return num(Infinity);
   }
-  if (BUILTIN_GLOBALS.has(name)) return cx.fb.value("jsval", `jsos_global_${name}`);
+  if (BUILTIN_GLOBALS.has(name)) return cx.fb.value("jsval", this.builtin(name));
   // A property of the global object (kernel/runtime/src/global.c), or a
   // ReferenceError when this code runs.
   const key = this.stringConst(cx, name);

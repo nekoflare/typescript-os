@@ -1,0 +1,4 @@
+# Narrower as they are.
+*.md
+api/
+dist/

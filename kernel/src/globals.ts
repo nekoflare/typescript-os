@@ -116,7 +116,7 @@ function tell(e: unknown): void {
 /** An exception nothing caught: printed (and told), or in a worker, sent to its creator's Worker as an error event. */
 function report(e: unknown, prefix = "Uncaught "): void {
   if (inWorker) {
-    agentPost(agentParent(), MESSAGE_ERROR, new TextEncoder().encode(`${e}`));
+    agentPost(agentParent(), MESSAGE_ERROR, new Encoder().encode(`${e}`));
     return;
   }
   print(`${prefix}${e}`);
@@ -136,6 +136,10 @@ export function setTimeout(
 export function clearTimeout(id: number | undefined): void {
   timers = timers.filter((t) => t.id !== id);
 }
+
+// (Read here, as a driver's agent has them no longer when it needs them: hw/sdk/hide.ts.)
+const Encoder = TextEncoder;
+const Decoder = TextDecoder;
 
 // The runtime's, read before the global is overwritten below.
 const runtimeQueueMicrotask = (
@@ -243,7 +247,7 @@ function uriDecode(s: string, keep: string): string {
       if (need === 0) throw new URIError("URI malformed");
       if (bytes.length === need) break;
     }
-    const text = new TextDecoder("utf-8", { fatal: true }).decode(
+    const text = new Decoder("utf-8", { fatal: true }).decode(
       new Uint8Array(bytes),
     );
     out += text.length === 1 && keep.includes(text) ? s.slice(start, i) : text;
@@ -402,7 +406,7 @@ export class Worker {
       return;
     }
     let prevented = false;
-    const message = `Uncaught ${new TextDecoder().decode(data)}`;
+    const message = `Uncaught ${new Decoder().decode(data)}`;
     const event: ErrorEventLike = {
       type: "error",
       message,

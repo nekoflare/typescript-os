@@ -321,3 +321,45 @@ size_t jsos_number_to_fixed(double x, int f, char *buf) {
   *p = 0;
   return (size_t)(p - buf);
 }
+
+// ---------------------------------------------------------------- toLocaleString
+
+size_t jsos_number_to_locale(double x, char *buf) {
+  char *p = buf;
+  if (__builtin_signbit(x)) {
+    *p++ = '-';
+    x = -x;
+  }
+  // x = 0.DIGITS * 10^n, of which 3 decimals are kept: the shortest digits
+  // are what's rounded, a 5 upwards.
+  char d[18] = "0";
+  int n = 0, k = 0;
+  if (x > 0) k = shortest_digits(x, d + 1, &n);
+  int keep = n + 3;
+  if (keep < k) {
+    int up = keep >= 0 && d[1 + keep] >= '5';
+    k = keep < 0 ? 0 : keep;
+    if (up) {
+      int i = k;
+      while (d[i] == '9') i--;  // (d[0] is a 0)
+      d[i]++;
+      k = i;
+    }
+  }
+  // (Rounded up past its first digit, it has one more before the point.)
+  char *digits = d + 1;
+  if (d[0] == '1') digits = d, n++, k = 1;
+  while (k > 0 && digits[k - 1] == '0') k--;
+  if (n <= 0 || k == 0) *p++ = '0';
+  if (k > 0)
+    for (int i = 0; i < n; i++) {
+      if (i && (n - i) % 3 == 0) *p++ = ',';
+      *p++ = i < k ? digits[i] : '0';
+    }
+  if (k > 0 && k > n) {
+    *p++ = '.';
+    for (int i = n; i < k; i++) *p++ = i < 0 ? '0' : digits[i];
+  }
+  *p = 0;
+  return (size_t)(p - buf);
+}

@@ -4,6 +4,7 @@
 // Usage: jsosc [--arch x86_64|aarch64|riscv64|loongarch64] [-g] [--hot FILE]
 //              [--module-id ID [--entry] [--dynamic] [--interface FILE] [-MF FILE]]
 //              <input.js> [-o <output.c> [--split BYTES]]
+//        jsosc --sdk [-g] <input.js> [-o <output.c>]
 //
 // With `--module-id`, the input is one module of a program of several (ES
 // modules importing each other by relative paths, IDs being their paths
@@ -17,7 +18,8 @@
 // input. `--split` writes the C as several files, about BYTES of functions
 // each, for compilers that can't take a big module in one: <output.c>,
 // then <output>.1.c, .2.c and so on
-// (cbuild.ts, finishParts, says how they make one object).
+// (cbuild.ts, finishParts, says how they make one object). `--sdk`: the input
+// is a driver made with the driver SDK, one module (sdk.ts).
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { lineCol, parse } from "./ast.ts";
@@ -34,7 +36,7 @@ import "./inline.ts";
 import "./purity.ts";
 
 const USAGE =
-  "usage: jsosc [--arch x86_64|aarch64|riscv64|loongarch64] [-g] [--hot FILE] [--module-id ID [--entry] [--dynamic] [--interface FILE] [-MF FILE]] <input.js> [-o <output.c> [--split BYTES]]";
+  "usage: jsosc [--arch x86_64|aarch64|riscv64|loongarch64] [-g] [--hot FILE] [--module-id ID [--entry] [--dynamic] [--interface FILE] [-MF FILE]] <input.js> [-o <output.c> [--split BYTES]]\n       jsosc --sdk [-g] <input.js> [-o <output.c>]";
 
 function fail(message: string, code = 1): never {
   process.stderr.write(message + "\n");
@@ -73,6 +75,8 @@ function main(argv: string[]): void {
   const debug = flag("-g");
   const entry = flag("--entry");
   const dynamic = flag("--dynamic");
+  const sdk = flag("--sdk");
+  if (sdk && (arch !== "x86_64" || moduleId !== null || hotFile !== null || split !== null)) fail("jsosc: --sdk is x86_64's, and goes with -g and -o only", 2);
   if (moduleId === null && (entry || dynamic || interfaceFile !== null || depfile !== null)) fail("jsosc: --entry, --dynamic, --interface and -MF need --module-id", 2);
   if (split !== null && (output === null || !output.endsWith(".c") || !(Number(split) > 0))) fail("jsosc: --split needs a size in bytes, and -o FILE.c", 2);
   if (args.length !== 1 || args[0].startsWith("-")) fail(USAGE, 2);
@@ -101,6 +105,7 @@ function main(argv: string[]): void {
   }
 
   const compiler = new Compiler(source, parsed.program, arch);
+  if (sdk) compiler.forSdk();
   let root = ".";
   if (moduleId !== null) {
     if (!input.endsWith(`${moduleId}.js`)) fail(`jsosc: module ${moduleId} must be in ROOT/${moduleId}.js (got ${input})`, 2);
@@ -152,6 +157,12 @@ function main(argv: string[]): void {
     compiled = compiler.compile();
   } catch (e) {
     if (!(e instanceof CompileError)) throw e;
+    if (sdk) {
+      // Where it was written: the input is what a bundler made of it.
+      const [files, locator] = locate();
+      const at = locator.locate(e.at);
+      if (at) fail(`${path.relative(".", files[at.file])}:${at.line}:${at.col}: error: ${e.message}`);
+    }
     const [line, col] = lineCol(source, e.at);
     fail(`${input}:${line}:${col}: error: ${e.message}`);
   }

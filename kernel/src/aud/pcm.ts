@@ -21,7 +21,7 @@
 import { print } from "jsos:intrinsics";
 import { deviceAt, root } from "@/hw/device";
 import type { Device } from "@/hw/device";
-import { askNow, handle, isDriverAgent, tell } from "@/hw/link";
+import { askNow, handle, isDriverAgent, onAgentEnded, tell } from "@/hw/link";
 
 export type PcmFormat = {
   /** Frames a second: 48000, 44100, ... */
@@ -334,3 +334,10 @@ export function flushAudioLog(): void {
   for (const n of names)
     for (const l of lines) if (l.name === n) print(`${l.name}: ${l.text}`);
 }
+onAgentEnded((agent) => {
+  for (const [key, x] of [...fromAgents])
+    if (key.startsWith(`${agent}:`)) {
+      fromAgents.delete(key);
+      removePcm(x);
+    }
+});

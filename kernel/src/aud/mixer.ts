@@ -364,8 +364,9 @@ export class Mixer {
 
   private startRing(): void {
     const rate = this.format.rate;
-    // A period of whole 128-byte pieces: HDA wants its buffers 128-byte aligned.
-    const piece = 64 / this.format.channels;
+    // A period of whole 128-byte pieces (32 stereo frames): HDA wants its buffers 128-byte aligned, and
+    // drivers from outside are promised it, and no more than 32 periods or 1 MiB (hw/sdk/v1.ts).
+    const piece = this.format.channels === 1 ? 64 : 32;
     const period = Math.max(
       piece,
       Math.round((rate * PERIOD_MS) / 1000 / piece) * piece,

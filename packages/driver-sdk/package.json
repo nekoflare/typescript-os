@@ -1,0 +1,52 @@
+{
+  "name": "tsos-driver",
+  "version": "0.1.0",
+  "description": "Drivers for TypeScriptOS in TypeScript: built once, they go on working with later kernels",
+  "license": "MIT",
+  "author": "catflare",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nekoflare/typescript-os.git",
+    "directory": "packages/driver-sdk"
+  },
+  "bugs": {
+    "url": "https://github.com/nekoflare/typescript-os/issues"
+  },
+  "type": "module",
+  "keywords": [
+    "driver",
+    "sdk",
+    "typescript",
+    "pci",
+    "os",
+    "kernel",
+    "typescriptos"
+  ],
+  "bin": {
+    "tsos-driver": "./dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "api",
+    "c",
+    "handbook",
+    "templates",
+    "abi.txt",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "tsc -p . && node --test test/",
+    "prepack": "node build.mjs"
+  },
+  "dependencies": {
+    "esbuild": "^0.28.0",
+    "oxc-parser": "^0.161.0",
+    "typescript": "^7.0.2"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

@@ -64,20 +64,40 @@ jsval jsos_intrinsic_print(jsval v) {
 static uintptr_t heap_next, heap_end;
 static uint64_t free_bytes, reserve_bytes;
 
-// Where devices that have only 32-bit addresses get memory, when the heap's
-// region goes beyond 4 GiB: the largest other region below, which nothing
-// else uses, or the start of the heap's own if that is below. A bump pointer:
-// it's never given back (hw.c dmaAlloc).
-#define LOW_END 0x100000000ull
-#define LOW_BYTES (32ull << 20)
-static uintptr_t low_next, low_end;
-
 // A free range; the header lives in the range itself (all are >= 4 KiB).
 typedef struct free_range {
   size_t bytes;
   struct free_range *next;
 } free_range;
 static free_range *free_list;
+
+// Memory for devices with few address bits (dmaAlloc): the heap is often all
+// above 4 GiB, where they reach nothing, or passes it. It's the largest usable
+// range below that isn't the heap's; if the heap passes 4 GiB and that's small, or
+// there's none, the heap's own beginning, where that's below. Given out from its beginning, and never back.
+static uintptr_t low_next, low_end;
+#define LOW_LIMIT 0x100000000ull
+#define LOW_BYTES (32ull << 20)
+
+static void low_init(uint64_t *heap, uint64_t *heap_len) {
+  uint64_t base = 0, len = 0;
+  for (uint32_t i = 0; i < jsos_boot.memmap_count; i++) {
+    const struct jsos_mem_range *e = &jsos_boot.memmap[i];
+    if (e->type != JSOS_MEM_USABLE || e->base == *heap || e->base >= LOW_LIMIT) continue;
+    uint64_t n = e->base + e->length > LOW_LIMIT ? LOW_LIMIT - e->base : e->length;
+    if (n > len) base = e->base, len = n;
+  }
+  // (Of a heap that ends below 4 GiB all will do for 32 bits: what's kept is for fewer.)
+  uint64_t want = *heap + *heap_len > LOW_LIMIT ? LOW_BYTES : len ? 0 : LOW_BYTES / 4;
+  if (want > *heap_len / 64) want = (*heap_len / 64) & ~4095ull;
+  if (len < want && *heap + want <= LOW_LIMIT) {
+    base = *heap, len = want;
+    *heap += len;
+    *heap_len -= len;
+  }
+  low_next = ((base + 4095) & ~4095ull) + jsos_boot.hhdm;
+  low_end = ((base + len) & ~4095ull) + jsos_boot.hhdm;
+}
 
 static void heap_init(void) {
   uint64_t best_base = 0, best_len = 0;
@@ -90,21 +110,9 @@ static void heap_init(void) {
     }
   }
   if (!best_len) jsos_trap("no usable memory");
+  low_init(&best_base, &best_len);
   heap_next = best_base + jsos_boot.hhdm;
   heap_end = heap_next + best_len;
-  if (best_base + best_len > LOW_END) {
-    if (best_base + LOW_BYTES <= LOW_END) {
-      low_next = heap_next;
-      low_end = heap_next += LOW_BYTES;
-    } else {
-      for (uint32_t i = 0; i < jsos_boot.memmap_count; i++) {
-        const struct jsos_mem_range *e = &jsos_boot.memmap[i];
-        if (e->type != JSOS_MEM_USABLE || e->base + e->length > LOW_END || e->length <= low_end - low_next) continue;
-        low_next = e->base + jsos_boot.hhdm;
-        low_end = low_next + e->length;
-      }
-    }
-  }
   free_bytes = heap_end - heap_next;
   reserve_bytes = free_bytes / 8;
 }
@@ -167,14 +175,19 @@ static void *alloc_locked(size_t bytes, size_t align) {
   return (void *)p;
 }
 
-void *jsos_alloc_below_4g(size_t bytes) {
-  if (heap_end <= jsos_boot.hhdm + LOW_END) return jsos_platform_alloc(bytes, 4096);
+void *jsos_low_alloc(size_t bytes, uint64_t limit) {
+  // (What's kept is for those that the heap's memory may not do for.)
+  if (heap_end - jsos_boot.hhdm <= limit) return jsos_platform_alloc(bytes, 4096);
   uint64_t flags = jsos_irq_save();
-  uintptr_t p = (low_next + 4095) & ~(uintptr_t)4095;
-  int fits = p <= low_end && low_end - p >= bytes;
-  if (fits) low_next = p + bytes;
+  uintptr_t p = low_next;
+  int there = p < low_end && low_end - p >= bytes && p - jsos_boot.hhdm + bytes <= limit;
+  if (there) low_next = p + bytes;
   jsos_irq_restore(flags);
-  return fits ? memset((void *)p, 0, bytes) : 0;
+  if (there) return memset((void *)p, 0, bytes);
+  uint8_t *q = jsos_platform_alloc(bytes, 4096);
+  if (q && (uintptr_t)q - jsos_boot.hhdm + bytes <= limit) return q;
+  if (q) jsos_platform_free(q, bytes);
+  return 0;
 }
 
 void jsos_platform_free(void *p, size_t bytes) {

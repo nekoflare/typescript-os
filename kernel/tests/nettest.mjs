@@ -74,6 +74,7 @@ const shims = {
       wait: `export const sleep = ${T}.sleep;`,
       link: `
         export const isDriverAgent = () => false;
+        export const onAgentEnded = () => {};
         export const handle = () => {};
         export const tell = () => false;
         export const askNow = () => { throw new Error("no agents here"); };`,
@@ -131,6 +132,7 @@ const outDriver = path.join(
       export const timer = (ms) => ({ done: sleep(ms), cancel() {} });`,
     "@/hw/link": `
       export const isDriverAgent = () => false;
+      export const onAgentEnded = () => {};
       export const handle = () => {};
       export const tell = () => false;
       export const askNow = () => {};`,

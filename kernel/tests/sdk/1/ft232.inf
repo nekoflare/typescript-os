@@ -1,0 +1,23 @@
+; FTDI USB serial adapter. Made by tsos-driver.
+[Version]
+Signature="$TypeScriptOS$"
+Class=Ports
+Provider=%Provider%
+Interface=1
+DriverVer=1.0.0
+
+[Manufacturer]
+%Mfg%=Models
+
+[Models]
+%ft232.1%=ft232, USB\VID_0403&PID_6001
+
+[ft232]
+Driver=ft232
+ServiceBinary=ft232.sys
+Sha256=4d212f542d83ae3cde515ad3d2672b28224c25061d021c5808655ea70efc6d41
+
+[Strings]
+Provider="TypeScriptOS"
+Mfg="FTDI"
+ft232.1="FTDI USB serial adapter"

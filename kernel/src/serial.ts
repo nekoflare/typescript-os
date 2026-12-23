@@ -33,7 +33,14 @@
 // as news.
 import { deviceAt, root } from "@/hw/device";
 import type { Device } from "@/hw/device";
-import { ask, askNow, handle, isDriverAgent, tell } from "@/hw/link";
+import {
+  ask,
+  askNow,
+  handle,
+  isDriverAgent,
+  onAgentEnded,
+  tell,
+} from "@/hw/link";
 
 export type Parity = "none" | "odd" | "even" | "mark" | "space";
 
@@ -485,4 +492,11 @@ handle("serial.remove", (from, id: number) => {
   const port = at(from, id);
   fromAgents.delete(`${from}:${id}`);
   if (port !== undefined) removeSerial(port);
+});
+onAgentEnded((agent) => {
+  for (const [key, x] of [...fromAgents])
+    if (key.startsWith(`${agent}:`)) {
+      fromAgents.delete(key);
+      removeSerial(x);
+    }
 });

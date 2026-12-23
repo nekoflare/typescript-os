@@ -1,0 +1,23 @@
+{
+  "name": "pro1000",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "tsos": {
+    "interface": 1,
+    "provider": "TypeScriptOS",
+    "qemu": [
+      "-netdev",
+      "user,id=net",
+      "-device",
+      "e1000,netdev=net"
+    ]
+  },
+  "scripts": {
+    "build": "tsos-driver build",
+    "try": "tsos-driver try"
+  },
+  "devDependencies": {
+    "tsos-driver": "file:../.."
+  }
+}

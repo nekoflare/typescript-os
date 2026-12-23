@@ -100,20 +100,22 @@ jsval jsos_intrinsic_physCompareExchange(jsval vaddr, jsval vexpected, jsval vde
 JSOS_STATIC_STRING(s_bytes, "bytes");
 JSOS_STATIC_STRING(s_phys, "phys");
 
-// dmaAlloc(bytes, below4G, shared): {bytes, phys} for `bytes` (rounded up
+// dmaAlloc(bytes, addressBits, shared): {bytes, phys} for `bytes` (rounded up
 // to whole pages) of zeroed, page-aligned, physically contiguous memory,
-// or undefined if there is none (or none below 4 GiB, if asked: for
-// devices with 32-bit addresses). It is never freed. `bytes` is a
+// or undefined if there is none (or none of what a device that has only so
+// many address bits reaches, 24 to 64; true: 32, false: all): that comes from
+// memory kept for it (boot.c). It is never freed. `bytes` is a
 // Uint8Array, or with `shared` a SharedArrayBuffer, which a message to
 // another agent passes as it is (a ring a driver's agent gives the layer
 // above it): its header takes the page before.
-jsval jsos_intrinsic_dmaAlloc(jsval vbytes, jsval vbelow, jsval vshared) {
+jsval jsos_intrinsic_dmaAlloc(jsval vbytes, jsval vbits, jsval vshared) {
   uint64_t n = jsos_to_phys(vbytes);
   if (n == 0 || n > 0x40000000) jsos_trap("dmaAlloc: size must be between 1 byte and 1 GiB");
   n = (n + 4095) & ~4095ull;
   int shared = jsos_truthy(vshared);
   uint64_t extra = shared ? 4096 : 0;
-  uint8_t *p = jsos_truthy(vbelow) ? jsos_alloc_below_4g(n + extra) : jsos_platform_alloc(n + extra, 4096);
+  double bits = vbits == JS_TRUE ? 32 : js_is_number(vbits) ? js_as_double(vbits) : 64;
+  uint8_t *p = bits >= 64 ? jsos_platform_alloc(n + extra, 4096) : jsos_low_alloc(n + extra, 1ull << (int)(bits < 12 ? 12 : bits));
   if (!p) return JS_UNDEFINED;
   uint64_t phys = (uint64_t)p + extra - hhdm;
   jsval o = jsos_object_new();

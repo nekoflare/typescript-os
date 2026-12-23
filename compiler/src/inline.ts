@@ -460,8 +460,11 @@ proto.tryInlineMethod = function (cx, call) {
 
   fb.block(callL);
   const [argc, argv] = this.argv(cx, args.map((a) => this.boxVal(cx, a)));
-  const code = fb.value("jsos_code", `jsosf_callee_ic(${fn}, ${ic}, ${this.calleeText(callee)})`);
-  fb.emit(`${result} = ${code}(${fn}, ${obj}, ${argc}, ${argv});`);
+  if (this.sdk) fb.emit(`${result} = ${this.invoke(cx, fn, obj, argc, argv, this.calleeText(callee))};`);
+  else {
+    const code = fb.value("jsos_code", `jsosf_callee_ic(${fn}, ${ic}, ${this.calleeText(callee)})`);
+    fb.emit(`${result} = ${code}(${fn}, ${obj}, ${argc}, ${argv});`);
+  }
   fb.br(doneL);
 
   fb.block(inlineL);
@@ -493,7 +496,8 @@ proto.inlineCandidate = function (cx, candidates, object, at) {
  * the first read fills).
  */
 proto.tryInlineGetter = function (cx, m) {
-  if (cx.fb.hot === 0 || m.computed || m.optional || m.property.type !== "Identifier" || m.object.type === "Super") return null;
+  // (What its cache says is the kernel's, which a driver's code can't ask: sdk.ts.)
+  if (cx.fb.hot === 0 || this.sdk || m.computed || m.optional || m.property.type !== "Identifier" || m.object.type === "Super") return null;
   const g = this.inlineCandidate(cx, this.inlinableGetters.get(m.property.name), m.object, m.start);
   if (!g || !this.mayInline(cx, g.f, g.f, { arguments: [] })) return null;
 

@@ -28,7 +28,7 @@
 #                  tests/bin-$(ARCH)/posix/Image
 #   make tests     both
 #   make test-fs, test-usb, test-ata, test-pwr, test-ps2, test-aero, test-gpu, test-font, test-flex,
-#                test-net, test-e1000, test-loader, test-dom, fstest, usbtest, atatest, ps2test, nettest, e1000test, domtest, pwrtest,
+#                test-net, test-e1000, test-loader, test-sdk, test-dom, fstest, usbtest, atatest, ps2test, nettest, e1000test, domtest, pwrtest,
 #                aerotest, gputest, virgltest, flextest, loadertest
 #                  the host's tests (tests/GNUmakefile says what they are)
 #   make install   the kernel as $(DESTDIR)$(PREFIX)/share/jsos/jsos-$(ARCH),
@@ -126,7 +126,7 @@ WINFONTS := /mnt/c/Windows/Fonts
 # tests/GNUmakefile's goals, made through it (below): the test kernels, made
 # of what's made here, and the host's tests, which need nothing of it.
 override TEST_KERNEL_GOALS := cases posix
-override TEST_HOST_GOALS := test-fs test-usb test-ata test-pwr test-ps2 test-aero test-gpu test-font test-flex test-net test-e1000 test-loader test-dom fstest usbtest atatest ps2test nettest e1000test domtest pwrtest aerotest gputest virgltest flextest loadertest
+override TEST_HOST_GOALS := test-fs test-usb test-ata test-pwr test-ps2 test-aero test-gpu test-font test-flex test-net test-e1000 test-loader test-sdk test-dom fstest usbtest atatest ps2test nettest e1000test domtest pwrtest aerotest gputest virgltest flextest loadertest sdkcompat sdkboot
 
 # The goals other than cleaning, uninstalling and the host's tests, which
 # need neither the dependencies nor a toolchain.

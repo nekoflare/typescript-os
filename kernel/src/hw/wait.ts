@@ -45,12 +45,13 @@ export function timer(ms: number): { done: Promise<void>; cancel(): void } {
   };
 }
 
-/** Resolves the sleeps that are due. */
+/** Resolves the sleeps that are due, in the order they were due. */
 export function runTimers(): void {
   if (!sleepers.length) return;
   const now = timeNow();
   const due = sleepers.filter((s) => s.at <= now);
   if (!due.length) return;
+  due.sort((a, b) => a.at - b.at);
   sleepers = sleepers.filter((s) => s.at > now);
   for (const s of due) s.resolve();
 }

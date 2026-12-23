@@ -1,4 +1,4 @@
-// Drivers' .inf files (/boot/drivers): what a driver is, what devices it's
+// Drivers' .inf files (/boot/drivers, and other/ there): what a driver is, what devices it's
 // for, and the file it's in (its ServiceBinary, NAME.sys: loader.ts). Text
 // of the kind Windows 95's setup reads:
 //
@@ -7,7 +7,8 @@
 //   Signature="$TypeScriptOS$"
 //   Class=Net
 //   Provider=%TSOS%
-//   Abi=<which kernel the .sys is for>
+//   Abi=<which kernel the .sys is for>, or
+//   Interface=<which driver interface it's made for: a driver made with the SDK>
 //   [Manufacturer]
 //   %Mfg%=Models
 //   [Models]
@@ -20,6 +21,13 @@
 //   [Strings]
 //   TSOS="TypeScriptOS"
 //   ...
+//
+// A file has one of Abi and Interface. With Interface (packages/driver-sdk/),
+// the .sys is one driver, for PCI devices or for USB's, and has no Module or
+// Agent (what USB's are asked for by is the loader's); and Sha256 has to be there.
+// One for a later interface than this kernel has may say things that aren't known
+// here: its drivers are had for the devices that are, so that those can say what
+// it needs (elf.ts refuses the .sys), and what's wrong with it is only that.
 //
 // A driver of devices that another's agent finds (USB's) has Agent=usb: it
 // joins that agent. One of another class than the file's has a Class= of
@@ -35,6 +43,7 @@
 // says the line. The file is text somebody wrote: its size, lines and IDs
 // are limited.
 import type { Match, PciMatch, UsbMatch } from "@/hw/device";
+import { NEWEST } from "./sdk-names";
 
 /** What's wrong with an .inf, for people: "line 7: ...". */
 export class InfError extends Error {}
@@ -51,8 +60,10 @@ export type InfDriver = {
   name: string;
   /** Its file, in the .inf's directory. */
   file: string;
-  /** The ID of the module in it that serves the driver. */
+  /** The ID of the module in it that serves the driver ("": it's made with the SDK, and has none). */
   module: string;
+  /** The driver interface it's made for, or null: it's of this kernel's own. */
+  interface: number | null;
   /** The kernel's agent it joins, or null: it has one of its own. */
   agent: string | null;
   /** What it drives, as Windows names it: "Net". */
@@ -65,8 +76,9 @@ export type InfDriver = {
 export type Inf = {
   class: string;
   provider: string;
-  /** The kernel its files are for. */
-  abi: string;
+  /** The kernel its files are for, or the driver interface: one's null. */
+  abi: string | null;
+  interface: number | null;
   drivers: InfDriver[];
 };
 
@@ -211,6 +223,19 @@ export const isDriverFile = (name: string): boolean =>
 
 /** Reads an .inf. Throws an InfError. */
 export function parseInf(bytes: Uint8Array): Inf {
+  const later = { needs: 0 };
+  try {
+    return parse(bytes, later);
+  } catch (e) {
+    if (later.needs === 0 || !(e instanceof InfError)) throw e;
+    throw new InfError(
+      `needs driver interface ${later.needs}; this kernel has ${NEWEST}`,
+    );
+  }
+}
+
+/** `later.needs`: the interface it's for, once that's known to be a later one than there is. */
+function parse(bytes: Uint8Array, later: { needs: number }): Inf {
   if (bytes.length > MAX_INF) fail(0, `bigger than ${MAX_INF >> 10} KiB`);
   const sections = readSections(new TextDecoder().decode(bytes));
 
@@ -255,10 +280,18 @@ export function parseInf(bytes: Uint8Array): Inf {
   const [signature, line] = value("Version", "Signature");
   if (signature.toLowerCase() !== "$typescriptos$")
     fail(line, `Signature is ${signature}: it isn't for TypeScriptOS`);
+  const [needs, atNeeds] = value("Version", "Interface", "");
+  if (atNeeds > 0 && !/^[1-9]\d{0,8}$/.test(needs))
+    fail(atNeeds, "Interface isn't a number");
+  if (atNeeds > 0 && Number(needs) > NEWEST) later.needs = Number(needs);
+  const [abi, atAbi] = value("Version", "Abi", ...(atNeeds > 0 ? [""] : []));
+  if (atNeeds > 0 && atAbi > 0)
+    fail(Math.max(atAbi, atNeeds), "[Version] has both Abi and Interface");
   const inf: Inf = {
     class: value("Version", "Class", "")[0],
     provider: value("Version", "Provider", "")[0],
-    abi: value("Version", "Abi")[0],
+    abi: atNeeds > 0 ? null : abi,
+    interface: atNeeds > 0 ? Number(needs) : null,
     drivers: [],
   };
 
@@ -275,19 +308,26 @@ export function parseInf(bytes: Uint8Array): Inf {
     const [file, atFile] = value(section, "ServiceBinary");
     if (!isDriverFile(file))
       fail(atFile, "ServiceBinary isn't the name of a .sys file");
-    const [module, atModule] = value(section, "Module");
-    if (!/^[\w.@+-]+(\/[\w.@+-]+)*$/.test(module) || module.length > 200)
+    const sdk = inf.interface !== null;
+    const [module, atModule] = value(section, "Module", ...(sdk ? [""] : []));
+    if (sdk) {
+      if (atModule > 0) fail(atModule, "Module isn't for one with Interface");
+      if (inf.drivers.some((d) => d.file.toLowerCase() === file.toLowerCase()))
+        fail(atFile, `${file} has a driver already`);
+    } else if (!/^[\w.@+-]+(\/[\w.@+-]+)*$/.test(module) || module.length > 200)
       fail(atModule, "Module isn't a module's ID");
-    const [sum, atSum] = value(section, "Sha256", "");
+    const [sum, atSum] = value(section, "Sha256", ...(sdk ? [] : [""]));
     if (atSum > 0 && !/^[0-9a-f]{64}$/i.test(sum))
       fail(atSum, "Sha256 isn't 64 hexadecimal digits");
     const [agent, atAgent] = value(section, "Agent", "");
+    if (atAgent > 0 && sdk) fail(atAgent, "Agent isn't for one with Interface");
     if (atAgent > 0 && !/^[\w-]{1,32}$/.test(agent))
       fail(atAgent, "Agent isn't an agent's name");
     const d: InfDriver = {
       name,
       file,
       module,
+      interface: inf.interface,
       agent: atAgent > 0 ? agent : null,
       class: value(section, "Class", inf.class)[0],
       sha256: atSum > 0 ? sum.toLowerCase() : null,
@@ -321,13 +361,31 @@ export function parseInf(bytes: Uint8Array): Inf {
       for (const id of model.ids) {
         if (++ids > MAX_IDS) fail(number, `more than ${MAX_IDS} IDs`);
         const match = matchOf(id);
+        if (
+          later.needs > 0 &&
+          (match === null ||
+            !("pci" in match || "usb" in match) ||
+            (d.matches.length > 0 && "usb" in d.matches[0] !== "usb" in match))
+        )
+          continue;
         if (match === null)
           return fail(number, `${id || "nothing"} isn't a hardware ID`);
+        if (inf.interface !== null) {
+          if (!("pci" in match || "usb" in match))
+            fail(number, `${id}: a driver with Interface is for PCI or USB`);
+          if (d.matches.length && "usb" in d.matches[0] !== "usb" in match)
+            fail(
+              number,
+              `${id}: a driver with Interface is for PCI or USB, not both`,
+            );
+        }
         d.matches.push(match);
       }
       d.models.push(model);
     }
   }
+  if (later.needs > 0)
+    inf.drivers = inf.drivers.filter((d) => d.matches.length > 0);
   if (inf.drivers.length === 0) fail(0, "it's for no device");
   return inf;
 }

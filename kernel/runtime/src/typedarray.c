@@ -802,7 +802,8 @@ static void getter(jsval o, jsval name, const jsos_fn_desc *d) {
 // arrays as they are; %TypedArray%.prototype shares them.
 static const char *const shared[] = {
     "at",   "every",   "find",   "findIndex",   "findLast", "findLastIndex", "forEach", "includes", "indexOf",
-    "join", "lastIndexOf", "reduce", "reduceRight", "reverse", "some",     "toString", "keys",     "values", "entries",
+    "join", "lastIndexOf", "reduce", "reduceRight", "reverse", "some",     "toString", "toLocaleString", "keys",
+    "values", "entries",
 };
 
 // After the iterators (keys/values/entries are Array.prototype's).

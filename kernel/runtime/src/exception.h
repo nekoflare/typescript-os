@@ -23,10 +23,15 @@
 #endif
 typedef struct jsos_handler {
   uint64_t regs[JSOS_HANDLER_REGS];
+#ifdef JSOS_SCRAMBLE  // (object.h)
+  uint64_t scrambled[7];
+#endif
   struct jsos_handler *prev;
 } jsos_handler;
+#ifndef JSOS_SCRAMBLE
 _Static_assert(offsetof(jsos_handler, prev) == JSOS_HANDLER_REGS * 8, "compiled code finds prev after the registers");
 _Static_assert(sizeof(jsos_handler) == (JSOS_HANDLER_REGS + 1) * 8, "compiled code allocates this many words");
+#endif
 
 // The innermost registered handler, or 0.
 extern JSOS_AGENT jsos_handler *jsos_handler_top;

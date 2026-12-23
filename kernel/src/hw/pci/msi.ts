@@ -105,22 +105,32 @@ function msix(
   cfg.w16(cap + 2, control | MSIX_ENABLE | MSIX_FUNCTION_MASK);
   for (let i = 0; i < size; i++) table.w32(i * 16 + 12, MSIX_ENTRY_MASKED);
   const n = Math.min(count, size);
-  let live = n;
+  const off = (): void => cfg.w16(cap + 2, cfg.u16(cap + 2) & ~MSIX_ENABLE);
+  let live = 0;
   const lines: Line[] = [];
   for (let i = 0; i < n; i++) {
     const ctl = i * 16 + 12;
-    const m = mc.alloc(
-      name,
-      `${dev.path()} MSI-X ${i}`,
-      {
-        mask: (masked) => table.w32(ctl, masked ? MSIX_ENTRY_MASKED : 0),
-        release: () => {
-          table.w32(ctl, MSIX_ENTRY_MASKED);
-          if (--live === 0) cfg.w16(cap + 2, cfg.u16(cap + 2) & ~MSIX_ENABLE);
+    let m: ReturnType<MsiController["alloc"]>;
+    try {
+      m = mc.alloc(
+        name,
+        `${dev.path()} MSI-X ${i}`,
+        {
+          mask: (masked) => table.w32(ctl, masked ? MSIX_ENTRY_MASKED : 0),
+          release: () => {
+            table.w32(ctl, MSIX_ENTRY_MASKED);
+            if (--live === 0) off();
+          },
         },
-      },
-      () => handler(i),
-    );
+        () => handler(i),
+      );
+    } catch (e) {
+      // (There are no more of them: it has those it got.)
+      if (i > 0) break;
+      off();
+      throw e;
+    }
+    live++;
     table.w32(i * 16, m.address % TWO_32);
     table.w32(i * 16 + 4, Math.floor(m.address / TWO_32));
     table.w32(i * 16 + 8, m.data);
@@ -204,15 +214,21 @@ export function pciVectors(
     if (kind === "msix") {
       const cap = findCapability(f, CAP_MSIX);
       if (cap === null) continue;
-      const lines = msix(
-        mc as MsiController,
-        dev,
-        f,
-        cap.offset,
-        max,
-        name,
-        handler,
-      );
+      let lines: Line[] | null;
+      try {
+        lines = msix(
+          mc as MsiController,
+          dev,
+          f,
+          cap.offset,
+          max,
+          name,
+          handler,
+        );
+      } catch (e) {
+        why.push(e instanceof Error ? e.message : String(e));
+        continue;
+      }
       if (lines === null) {
         why.push(
           `its MSI-X table isn't in a memory BAR (${hex(f.config.u32(cap.offset + 4))})`,
@@ -248,6 +264,18 @@ export function pciVectors(
   throw new Error(
     `no interrupt${why.length ? `: ${why.join("; ")}` : " (no MSI-X, MSI or INTx pin)"}`,
   );
+}
+
+/** Has `f` send no more messages and reach no memory, whatever its driver had it do (one that ended, and turned nothing off). */
+export function pciQuiet(f: PciFunction): void {
+  pciCommand(f, 0, COMMAND_BUS_MASTER);
+  for (const [id, enable] of [
+    [CAP_MSIX, MSIX_ENABLE],
+    [CAP_MSI, MSI_ENABLE],
+  ]) {
+    const at = findCapability(f, id)?.offset;
+    if (at !== undefined) f.config.w16(at + 2, f.config.u16(at + 2) & ~enable);
+  }
 }
 
 /** "MSI-X (2 vectors)", "MSI", "INTx (GSI 16 (level, active low, shared))": for drivers' status lines. */

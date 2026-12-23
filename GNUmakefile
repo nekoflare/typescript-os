@@ -25,7 +25,7 @@
 #                    kernel/tests/session.expected, check what it wrote, run
 #                    the host's tests (kernel/tests/GNUmakefile's test-fs,
 #                    test-usb, test-ata, test-pwr, test-ps2, test-aero, test-gpu, test-font,
-#                    test-flex, test-net, test-e1000 and test-loader)
+#                    test-flex, test-net, test-e1000, test-loader and test-sdk)
 #                    and check that the sources are as Prettier formats them
 #   make format      format the sources with Prettier (kernel/'s, drivers/'s and
 #                    packages/*/'s, each with its .prettierrc.json)
@@ -264,7 +264,7 @@ kernel/.deps-obtained:
 # The kernels the goals need, made by one make in kernel/, as two at once
 # would race.
 override GOALS := $(or $(MAKECMDGOALS),all)
-override KERNEL_TEST_GOALS := test-fs test-usb test-ata test-pwr test-ps2 test-aero test-gpu test-font test-flex test-net test-e1000 test-loader test-dom usbtest atatest ps2test nettest e1000test domtest fstest pwrtest aerotest gputest virgltest flextest loadertest
+override KERNEL_TEST_GOALS := test-fs test-usb test-ata test-pwr test-ps2 test-aero test-gpu test-font test-flex test-net test-e1000 test-loader test-sdk test-dom usbtest atatest ps2test nettest e1000test domtest fstest pwrtest aerotest gputest virgltest flextest loadertest sdkcompat sdkboot
 override HOST_GOALS := clean distclean format test-format $(KERNEL_TEST_GOALS) serve-media serve-ftp start-ircserver tap \
     untap profile-view edk2-ovmf-bins limine-binary/limine kernel/.deps-obtained
 override KERNEL_GOALS := \
@@ -528,7 +528,7 @@ override QEMU_TEST = qemu-system-$(ARCH) $(QEMUFLAGS) -m $(TEST_MEMORY) $(QEMU_T
 # network stack, then the USB core's. test.passed says it all passed, for compiler/tests/run.ts,
 # whose one make does other things besides.
 .PHONY: test test-session test-format format
-test: test-format test-session test-fs test-ata test-pwr test-ps2 test-aero test-gpu test-font test-flex test-net test-e1000 test-loader
+test: test-format test-session test-fs test-ata test-pwr test-ps2 test-aero test-gpu test-font test-flex test-net test-e1000 test-loader test-sdk
 	@# After the session: kernel/tests/usbtest.mjs runs on real time (ten
 	@# times fast), which the busiest part of compiler/tests/run.ts, at the start, can
 	@# make miss (TODO.md).
@@ -550,12 +550,14 @@ test-format:
 	cd kernel && node_modules/.bin/prettier --check . --log-level warn
 	cd drivers && ../kernel/node_modules/.bin/prettier --check . --log-level warn
 	cd packages/acpi.js && ../../kernel/node_modules/.bin/prettier --check . --log-level warn
+	cd packages/driver-sdk && ../../kernel/node_modules/.bin/prettier --check . --log-level warn
 	cd packages/piecemeal.js && ../../kernel/node_modules/.bin/prettier --check . --log-level warn
 	cd packages/x86-64.js && ../../kernel/node_modules/.bin/prettier --check . --log-level warn
 format:
 	cd kernel && node_modules/.bin/prettier --write . --log-level warn
 	cd drivers && ../kernel/node_modules/.bin/prettier --write . --log-level warn
 	cd packages/acpi.js && ../../kernel/node_modules/.bin/prettier --write . --log-level warn
+	cd packages/driver-sdk && ../../kernel/node_modules/.bin/prettier --write . --log-level warn
 	cd packages/piecemeal.js && ../../kernel/node_modules/.bin/prettier --write . --log-level warn
 	cd packages/x86-64.js && ../../kernel/node_modules/.bin/prettier --write . --log-level warn
 # The host's tests of the kernel's code (kernel/tests/GNUmakefile), their

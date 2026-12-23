@@ -1,0 +1,25 @@
+{
+  "name": "ft232",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "tsos": {
+    "interface": 1,
+    "provider": "TypeScriptOS",
+    "qemu": [
+      "-chardev",
+      "pty,id=line",
+      "-device",
+      "qemu-xhci,id=usb",
+      "-device",
+      "usb-serial,bus=usb.0,chardev=line,always-plugged=on"
+    ]
+  },
+  "scripts": {
+    "build": "tsos-driver build",
+    "try": "tsos-driver try"
+  },
+  "devDependencies": {
+    "tsos-driver": "file:../.."
+  }
+}

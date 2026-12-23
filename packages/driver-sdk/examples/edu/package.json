@@ -1,0 +1,21 @@
+{
+  "name": "edu",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "tsos": {
+    "interface": 1,
+    "provider": "TypeScriptOS",
+    "qemu": [
+      "-device",
+      "edu"
+    ]
+  },
+  "scripts": {
+    "build": "tsos-driver build",
+    "try": "tsos-driver try"
+  },
+  "devDependencies": {
+    "tsos-driver": "file:../.."
+  }
+}

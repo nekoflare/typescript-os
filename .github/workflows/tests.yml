@@ -39,7 +39,7 @@ jobs:
       matrix:
         include:
           - name: Compiler
-            run: cd compiler && node tests/run.ts --only typecheck,cases,modules,split,errors,runtime,asm,abi
+            run: cd compiler && node tests/run.ts --only typecheck,cases,modules,split,sdk,sdk-scrambled,errors,runtime,asm,abi
           - name: Compiler, aarch64
             packages: qemu-user
             run: cd compiler && node tests/run.ts --only cases-aarch64,modules-aarch64
@@ -51,7 +51,7 @@ jobs:
             run: cd compiler && node tests/run.ts --only cases-loongarch64
           - name: Kernel's code, on the host
             packages: dosfstools
-            run: make -k -j2 ROOTFS= test-format test-fs test-ata test-pwr test-ps2 test-aero test-gpu test-font test-flex test-net test-e1000 test-loader test-dom
+            run: make -k -j2 ROOTFS= test-format test-fs test-ata test-pwr test-ps2 test-aero test-gpu test-font test-flex test-net test-e1000 test-loader test-sdk test-dom
           # On its own: it counts milliseconds.
           - name: USB, on the host
             run: make ROOTFS= test-usb

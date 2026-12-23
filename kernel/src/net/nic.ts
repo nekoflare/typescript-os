@@ -29,7 +29,7 @@
 // there as news; what agent 0 sends comes back the same way.
 import { deviceAt, root } from "@/hw/device";
 import type { Device } from "@/hw/device";
-import { askNow, handle, isDriverAgent, tell } from "@/hw/link";
+import { askNow, handle, isDriverAgent, onAgentEnded, tell } from "@/hw/link";
 import { sleep } from "@/hw/wait";
 
 /**
@@ -409,4 +409,11 @@ handle("nic.remove", (from, id: number) => {
   const nic = at(from, id);
   fromAgents.delete(`${from}:${id}`);
   if (nic !== undefined) removeNic(nic);
+});
+onAgentEnded((agent) => {
+  for (const [key, x] of [...fromAgents])
+    if (key.startsWith(`${agent}:`)) {
+      fromAgents.delete(key);
+      removeNic(x);
+    }
 });

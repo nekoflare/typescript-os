@@ -25,6 +25,7 @@
 #   make test-net   nettest
 #   make test-e1000 e1000test
 #   make test-dom   domtest
+#   make test-sdk   sdkcompat, and the driver SDK's own tests, as a package
 #                   each with its output in RESULTS/NAME.txt, shown if it
 #                   fails: the top level's make test runs them
 #   make usbtest    the USB core, hubs, HID, storage and serial ports on the
@@ -42,7 +43,14 @@
 #                   stuck and goes away: V=1 prints all
 #   make loadertest drivers' files on the host: their linker, against objects
 #                   made there, whole and damaged ones, and their .inf files
-#                   (SEED=n ROUNDS=n, SYS=e1000.sys INF=e1000.inf: those too)
+#                   (SEED=n ROUNDS=n, SYS=e1000.sys INF=e1000.inf: those too);
+#                   and what drivers made with the driver SDK have of the kernel
+#   make sdkcompat  what the driver SDK promises, on the host: interfaces are
+#                   what's recorded (sdk/N.txt), a driver that was built once
+#                   (sdk/N/) runs on other kernels, and what isn't promised is
+#                   refused (sdkcompat.mjs says how to record one, or freeze it)
+#   make sdkboot    the drivers that were built once, in QEMU, on IMAGE (the disk
+#                   image at the top)
 #   make domtest    web pages with scripts on the host: the world they run in
 #                   on the web, and Internet Explorer's side of it: V=1
 #                   prints all
@@ -217,7 +225,7 @@ define host_test
 	cd .. && node tests/$(1).mjs $(2) > "$(abspath $(RESULTS))/$(1).txt" || { cat "$(abspath $(RESULTS))/$(1).txt"; exit 1; }
 endef
 
-.PHONY: test-fs test-usb test-ata test-pwr test-ps2 test-aero test-gpu test-font test-flex test-net test-e1000 test-loader
+.PHONY: test-fs test-usb test-ata test-pwr test-ps2 test-aero test-gpu test-font test-flex test-net test-e1000 test-loader test-sdk
 test-fs:
 	$(call host_test,fstest,1 500)
 test-usb:
@@ -243,10 +251,15 @@ test-e1000:
 test-loader:
 	$(call host_test,loadertest)
 	$(call host_test,inftest)
+	$(call host_test,sdktest)
+# (One after the other: both make the SDK's dist/.)
+test-sdk:
+	$(call host_test,sdkcompat)
+	cd ../../packages/driver-sdk && node --test test/ > "$(abspath $(RESULTS))/sdkpackage.txt" || { cat "$(abspath $(RESULTS))/sdkpackage.txt"; exit 1; }
 test-dom:
 	$(call host_test,domtest)
 
-.PHONY: usbtest atatest ps2test nettest e1000test loadertest domtest fstest pwrtest aerotest gputest virgltest flextest
+.PHONY: usbtest atatest ps2test nettest e1000test loadertest sdkcompat sdkboot domtest fstest pwrtest aerotest gputest virgltest flextest
 usbtest:
 	cd .. && node tests/usbtest.mjs $(if $(V),-v)
 ps2test:
@@ -258,6 +271,11 @@ e1000test:
 loadertest:
 	cd .. && node tests/loadertest.mjs $(or $(SEED),1) $(or $(ROUNDS),3000) $(SYS)
 	cd .. && node tests/inftest.mjs $(or $(SEED),1) $(or $(ROUNDS),5000) $(INF)
+	cd .. && node tests/sdktest.mjs
+sdkcompat:
+	cd .. && node tests/sdkcompat.mjs
+sdkboot:
+	cd .. && node tests/sdkboot.mjs $(IMAGE)
 domtest:
 	cd .. && node tests/domtest.mjs $(if $(V),-v)
 fstest:

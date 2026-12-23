@@ -7,6 +7,8 @@ import { ask } from "@/hw/link";
 /** Where drivers' files are, and the kernel's own DLLs: the only places that code is loaded from. */
 export const DRIVERS = "/boot/drivers";
 export const SYSTEM32 = "/System32";
+/** The folder in DRIVERS for those from outside this repository (sdk.ts): so none has the name of one of the system's own, nor a later one's. */
+export const OTHER = "other";
 /** What agent 0 is asked: a driver's file's name, for its module's ID; a DLL's, to have it loaded. */
 export const LOAD = "library.load";
 export const LOAD_DLL = "library.dll";

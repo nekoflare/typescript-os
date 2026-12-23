@@ -67,6 +67,21 @@ export type Linked = {
   literals: Map<string, number>;
 };
 
+/**
+ * What a driver that's made with the driver SDK is linked for: any kernel that
+ * has its interface (runtime/src/sdk.h). `find` has that interface's symbols.
+ */
+export type DriverKernel = Omit<Kernel, "abi" | "literal"> & {
+  /** What tsos:driver exports, by the number of the interface (from 1). */
+  names: readonly (readonly string[])[];
+};
+export type LinkedDriver = Pick<Linked, "segments" | "size" | "tls"> & {
+  /** Where its section .tsos_driver is: struct tsos_driver_file. */
+  record: number;
+  /** The interface it's made for. */
+  interface: number;
+};
+
 const PAGE = 4096;
 /** No library is bigger, in the file or in memory. */
 const MAX_FILE = 64 << 20;
@@ -99,6 +114,16 @@ const SHN_ABS = 0xfff1;
 
 const STB_WEAK = 2;
 const STT_OBJECT = 1;
+const STT_GNU_IFUNC = 10;
+
+/** The section by which a driver made with the SDK is known, and its fields' offsets (struct tsos_driver_file). */
+const DRIVER = ".tsos_driver";
+const DRIVER_SIZE = 40;
+const DRIVER_MAGIC = "TSOSDRV";
+const DRIVER_ARCH = 1; // x86-64
+const MAX_IMPORTS = 1024;
+/** The relocations such a one has: 64, PC32, PLT32, TPOFF32. */
+const DRIVER_RELOCATIONS = [1, 2, 4, 23];
 
 /** The relocations there are: how many bytes, and the value's kind. */
 const RELOCATIONS: Record<
@@ -160,7 +185,16 @@ export function link(file: Uint8Array, k: Kernel): Linked {
   return new Linker(file, k).run();
 }
 
+/** Links a driver that's made with the driver SDK. Throws a LibraryError if it can't be. */
+export function linkDriver(file: Uint8Array, k: DriverKernel): LinkedDriver {
+  return new Linker(file, { ...k, abi: "", literal: () => null }).runDriver(
+    k.names,
+  );
+}
+
 class Linker {
+  /** It's made with the driver SDK: less is allowed in it. */
+  private driver = false;
   private readonly view: DataView;
   private readonly sections: Section[] = [];
   private readonly text: Building = this.building("text");
@@ -316,6 +350,10 @@ class Linker {
   }
 
   private checkAbi(): void {
+    if (this.sections.some((x) => x.name === DRIVER))
+      throw new LibraryError(
+        "made with the driver SDK, which its .inf doesn't say (Interface)",
+      );
     const s = this.sections.find((x) => x.name === ".jsos_abi");
     if (s === undefined || s.type !== SHT_PROGBITS)
       throw new LibraryError("doesn't say which kernel it's for");
@@ -472,6 +510,7 @@ class Linker {
       s === undefined ||
       s.segment === null ||
       this.file[at + 4] >> 4 === STB_WEAK ||
+      (this.file[at + 4] & 15) === STT_GNU_IFUNC ||
       view.getUint32(at + 12, true) !== 0 ||
       view.getUint32(at + 20, true) !== 0 ||
       view.getUint32(at, true) >= this.names.size
@@ -506,6 +545,11 @@ class Linker {
         throw new LibraryError(`needs ${what}, which this kernel hasn't`);
       return s;
     }
+    if (
+      this.driver &&
+      (info >> 4 === STB_WEAK || (info & 15) === STT_GNU_IFUNC)
+    )
+      throw new LibraryError(`${what} is a symbol of a kind no driver has`);
     if (where === SHN_ABS)
       return { value: this.signed(this.view, at + 8, what), tls: false };
     if (where >= SHN_LORESERVE)
@@ -637,7 +681,7 @@ class Linker {
       if (
         (type === 2 ||
           type === 4 ||
-          type === 11 ||
+          (type === 11 && !this.driver) ||
           type === 23 ||
           type === 1) &&
         words[i + 1] === 0 &&
@@ -681,7 +725,10 @@ class Linker {
     const type = view.getUint32(at + 8, true);
     if (type === 0) return;
     const how = RELOCATIONS[type];
-    if (how === undefined)
+    if (
+      how === undefined ||
+      (this.driver && !DRIVER_RELOCATIONS.includes(type))
+    )
       throw new LibraryError(
         `a relocation (type ${type}, in ${target.name}) isn't supported`,
       );
@@ -769,6 +816,83 @@ class Linker {
     return [from, from + s.size];
   }
 
+  /** What's in the segments there are, for whoever puts them in their place. */
+  private placed(): Pick<Linked, "segments" | "size" | "tls"> {
+    const segments = [this.text, this.rodata, this.data]
+      .filter((b) => b.bytes.length > 0)
+      .map(({ kind, address, bytes }) => ({ kind, address, bytes }));
+    return {
+      segments,
+      size: segments.reduce((n, b) => n + b.bytes.length, 0),
+      tls: this.tls,
+    };
+  }
+
+  /** struct tsos_driver_file, before anything else of the file is looked at: its section, and the interface it says. */
+  private driverRecord(newest: number): [Section, number] {
+    const all = this.sections.filter((s) => s.name === DRIVER);
+    if (all.length === 0)
+      throw new LibraryError("not a driver made with the driver SDK");
+    const [s] = all;
+    if (all.length > 1 || s.type !== SHT_PROGBITS || s.size < DRIVER_SIZE)
+      throw new LibraryError(`damaged: ${DRIVER}`);
+    const at = s.offset;
+    const field = (offset: number): number =>
+      this.view.getUint32(at + offset, true);
+    const magic = this.stringIn(this.file, at, at + 8, DRIVER);
+    if (magic !== DRIVER_MAGIC || field(8) < DRIVER_SIZE || field(8) > s.size)
+      throw new LibraryError(`damaged: ${DRIVER}`);
+    if (field(12) !== DRIVER_ARCH) throw new LibraryError("not for x86-64");
+    const n = field(16);
+    if (n < 1) throw new LibraryError(`damaged: ${DRIVER}`);
+    if (n > newest)
+      throw new LibraryError(
+        `needs driver interface ${n}; this kernel has ${newest}`,
+      );
+    if (this.sections.some((x) => x.name === ".jsos_abi"))
+      throw new LibraryError(
+        "damaged: it's for one kernel and for any (.jsos_abi)",
+      );
+    for (const x of this.sections)
+      if (x.name === "jsos_modules" || x.name === "jsos_namespaces")
+        throw new LibraryError(`damaged: a driver has no ${x.name}`);
+    return [s, n];
+  }
+
+  runDriver(names: readonly (readonly string[])[]): LinkedDriver {
+    this.driver = true;
+    this.header();
+    const [s, version] = this.driverRecord(names.length - 1);
+    this.layOut();
+    this.findTables();
+    this.relocate();
+    if (s.segment === null || (s.segment.address + s.at) % 8 !== 0)
+      throw new LibraryError(`damaged: ${DRIVER} isn't loaded`);
+    const { view } = s.segment;
+    const count = view.getUint32(s.at + 20, true);
+    if (count > MAX_IMPORTS) throw new LibraryError(`damaged: ${DRIVER}`);
+    if (count > 0) {
+      const at = this.signed(view, s.at + 24, "what it imports");
+      const [b, from] = this.follow(at, 8 * count, "what it imports");
+      if (at % 8 !== 0) throw new LibraryError("damaged: what it imports");
+      for (let i = 0; i < count; i++) {
+        const p = this.signed(b.view, from + 8 * i, "what it imports");
+        const [t, name] = this.follow(p, 1, "a name it imports");
+        const text = this.stringIn(t.bytes, name, t.size, "an import");
+        if (!names[version].includes(text))
+          throw new LibraryError(
+            `imports ${text}, which driver interface ${version} hasn't`,
+          );
+      }
+    }
+    this.code(this.signed(view, s.at + 32, DRIVER), "what runs it");
+    return {
+      ...this.placed(),
+      record: s.segment.address + s.at,
+      interface: version,
+    };
+  }
+
   run(): Linked {
     this.header();
     this.checkAbi();
@@ -802,21 +926,12 @@ class Linker {
       this.strings(field(1), "a namespace's names");
       this.code(field(2), "a namespace");
     });
-    const segments = [this.text, this.rodata, this.data].filter(
-      (b) => b.bytes.length > 0,
-    );
     return {
-      segments: segments.map(({ kind, address, bytes }) => ({
-        kind,
-        address,
-        bytes,
-      })),
-      size: segments.reduce((n, b) => n + b.bytes.length, 0),
+      ...this.placed(),
       modules,
       namespaces,
       ids,
       dynamic,
-      tls: this.tls,
       literals: this.literals,
     };
   }

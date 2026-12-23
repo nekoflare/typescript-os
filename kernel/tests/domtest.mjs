@@ -191,6 +191,7 @@ const shims = {
       "@/hw/link": `
         const handlers = new Map();
         export const isDriverAgent = () => false;
+        export const onAgentEnded = () => {};
         export const askNow = () => { throw new Error("no agents here"); };
         export const handle = (k, f) => handlers.set(k, f);
         export const tell = (_, k) => setImmediate(() => handlers.get(k)());`,

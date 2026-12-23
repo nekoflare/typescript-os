@@ -23,6 +23,7 @@ import { BINARY } from "./expr.ts";
 import { MATH_LIBM, type Names, alwaysNumber, isNum, mathCall, neverBig } from "./numeric.ts";
 import type { Sym } from "./scope.ts";
 import { patternIds } from "./scope.ts";
+import type { CType } from "./cbuild.ts";
 import { f64 } from "./value.ts";
 
 export type Val =
@@ -91,6 +92,7 @@ declare module "./codegen.ts" {
     tryTexprAt(cx: FnCtx, e: Node): Val | null;
     tbinary(cx: FnCtx, op: string, l: Val, r: Val): Val;
     intBinary(cx: FnCtx, op: string, l: Val, r: Val): Val | null;
+    sdkView(cx: FnCtx, w: string): { data: string; len: string };
     viewModule(cx: FnCtx, global: string, name: string, kind: number): View;
     viewOf(cx: FnCtx, obj: Node): [View, Binding] | null;
     viewIndex(cx: FnCtx, view: View, k: Val): [string, string];
@@ -574,6 +576,15 @@ proto.viewReadBoxed = function (cx, m) {
 /** Read the view of typed array `obj` (a boxed value) into new slots. */
 proto.viewLoad = function (cx, obj, kind) {
   const fb = cx.fb;
+  if (this.sdk) {
+    // The kernel may give no view of it (sdk.ts): then this one is empty, and
+    // what's no element goes the generic way, as with a module's typed array.
+    const array = fb.slot("viewed");
+    fb.emit(`${array} = ${obj};`);
+    const w = fb.slot("view", "struct tsos_view" as CType);
+    fb.emit(`${w} = jsosc_view(${array});`);
+    return { ...this.sdkView(cx, w), kind: kind ?? `${w}.kind`, module: { global: array, name: "" } };
+  }
   const field = (f: string) => {
     const slot = fb.slot("view", "uint64_t");
     fb.emit(`${slot} = JSOSC_SLOT(${obj}, ${f});`);
@@ -582,6 +593,15 @@ proto.viewLoad = function (cx, obj, kind) {
   const data = field("TA_DATA");
   const len = field("OBJ_LENGTH");
   return { data, len, kind: kind ?? field("TA_KIND"), module: null };
+};
+
+/** The data and length of the struct tsos_view in slot `w`, in slots of their own. */
+proto.sdkView = function (cx, w) {
+  const data = cx.fb.slot("view", "uint64_t");
+  const len = cx.fb.slot("view", "uint64_t");
+  cx.fb.emit(`${data} = (uint64_t)(uintptr_t)${w}.data;`);
+  cx.fb.emit(`${len} = ${w}.length;`);
+  return { data, len };
 };
 
 /**
@@ -593,6 +613,10 @@ proto.viewLoad = function (cx, obj, kind) {
 proto.viewModule = function (cx, global, name, kind) {
   const fb = cx.fb;
   const g = fb.prelude("jsval", global);
+  if (this.sdk) {
+    const w = fb.prelude("struct tsos_view" as CType, `jsosc_view(${g})`);
+    return { data: fb.prelude("uint64_t", `(uint64_t)(uintptr_t)${w}.data`), len: fb.prelude("uint64_t", `${w}.length`), kind, module: { global, name } };
+  }
   const cell = fb.prelude("void *", `${g} == JS_HOLE || ${g} == JS_UNDEFINED ? (void *)JSOSC_ZERO_VIEW : (void *)js_as_cell(${g})`);
   const data = fb.prelude("uint64_t", `jsos_cell_values((jsos_cell *)${cell})[TA_DATA]`);
   const len = fb.prelude("uint64_t", `jsos_cell_values((jsos_cell *)${cell})[OBJ_LENGTH]`);
@@ -1015,6 +1039,12 @@ proto.versionedBody = function (cx, src, views, nums, stmts, small) {
   const viewValues: string[] = [];
   for (const name of views) {
     const v = readBinding(fb, cx.lookup(name)!);
+    if (this.sdk) {
+      const w = fb.slot("view", "struct tsos_view" as CType);
+      conds.push(`tsos_view(${v}, TSOS_KINDS, &${w})`);
+      viewValues.push(w);
+      continue;
+    }
     conds.push(`jsos_is_typed_array(${v})`);
     viewValues.push(v);
   }
@@ -1029,7 +1059,7 @@ proto.versionedBody = function (cx, src, views, nums, stmts, small) {
   const end = fb.label("versions_end");
   fb.cbr(conds.join(" && ") || "1", fast, generic);
   fb.block(fast);
-  const loaded = viewValues.map((v) => this.viewLoad(cx, v, null));
+  const loaded = viewValues.map((v): View => (this.sdk ? { ...this.sdkView(cx, v), kind: `${v}.kind`, module: null } : this.viewLoad(cx, v, null)));
   // The numbers, unboxed, in double slots of their own.
   const numSlots = numValues.map((v) => {
     const slot = fb.slot("param", "double");
@@ -1492,7 +1522,7 @@ proto.tryMathCall = function (cx, call) {
   let replaced = "";
   if (!unguarded) {
     pristine = fb.value("int", "jsos_math_pristine != 0");
-    replaced = fb.value("jsval", `${pristine} ? JS_UNDEFINED : jsos_get(jsos_global_Math, ${this.stringConst(cx, name)})`);
+    replaced = fb.value("jsval", `${pristine} ? JS_UNDEFINED : jsos_get(${this.builtin("Math")}, ${this.stringConst(cx, name)})`);
   }
   const args: Val[] = call.arguments.map((a: Node) => this.texpr(cx, a));
   if (!unguarded) {
@@ -1566,6 +1596,10 @@ proto.tryMathCall = function (cx, call) {
       const xs: string[] = [];
       for (let i = 0; i < n; i++) xs.push(this.asF64(cx, arg(i)));
       // Arguments past the ones it takes were evaluated above, but aren't converted.
+      if (this.sdk) {
+        r = fb.value("double", `jsosc_math(${this.builtin("Math")}, ${this.stringConst(cx, name)}, ${n}, (double[]){${xs.join(", ")}})`);
+        break;
+      }
       r = fb.value("double", `jsos_libm_${name}(${xs.join(", ")})`);
     }
   }

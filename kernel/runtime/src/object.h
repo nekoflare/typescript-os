@@ -37,10 +37,16 @@ enum jsos_object_class {
 // Slots of an object cell. Raw slots hold small integers or pointers outside
 // the heap, which are never cell-tagged, so the GC can trace every slot.
 enum {
+#ifdef JSOS_SCRAMBLE
+  // Another order, for a test that what's compiled with the driver SDK knows
+  // nothing of this one (compiler/tests/run.ts, sdk-scrambled).
+  OBJ_SCRAMBLED, OBJ_SHAPE, OBJ_PROPS, OBJ_PROTO, OBJ_CLASS,
+#else
   OBJ_CLASS,   // raw jsos_object_class
   OBJ_PROTO,   // [[Prototype]]: an object or null
   OBJ_PROPS,   // named properties (see object.c) or undefined
   OBJ_SHAPE,   // its shape (a cell), or raw: a dictionary object's property count
+#endif
   OBJ_ELEMS,   // arrays and arguments objects: VALUES cell of elements
   OBJ_LENGTH,  // raw: arrays and arguments objects: `length`
   OBJ_SLOTS,

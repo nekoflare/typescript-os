@@ -39,6 +39,16 @@ const driverAgents = new Set<number>();
 export function addDriverAgent(n: number): void {
   driverAgents.add(n);
 }
+/** What a driver's agent gave the layers goes when it ends (in agent 0, by `endedAgent`). */
+const whenEnded: ((agent: number) => void)[] = [];
+export function onAgentEnded(f: (agent: number) => void): void {
+  whenEnded.push(f);
+}
+/** Agent 0: that one has ended (hw/agent.ts). */
+export function endedAgent(n: number): void {
+  driverAgents.delete(n);
+  for (const f of whenEnded) f(n);
+}
 /** Agent 0: news for every driver's agent. */
 export function tellDriverAgents(name: string, ...args: unknown[]): void {
   for (const n of driverAgents) tell(n, name, ...args);
@@ -107,9 +117,12 @@ function failed(f: Failure): Error {
   );
 }
 
+/** An agent took too long to answer askNow. */
+export class NoAnswer extends Error {}
+
 /**
  * Waits (nothing else of this agent's running) for agent `to`'s answer, at
- * most `ms` milliseconds; throws its throw, or if it doesn't answer. An
+ * most `ms` milliseconds; throws its throw, or a NoAnswer. An
  * answer that comes after that is `late`'s (undefined, if it's a throw).
  */
 export function askNow(
@@ -141,7 +154,7 @@ export function askNow(
   if (!done || answer === null) {
     if (late === undefined) asked.delete(id);
     else asked.set(id, { resolve: late, reject: () => late(undefined) });
-    throw new Error(`${name}: agent ${to} didn't answer`);
+    throw new NoAnswer(`${name}: agent ${to} didn't answer`);
   }
   return (answer as () => unknown)();
 }

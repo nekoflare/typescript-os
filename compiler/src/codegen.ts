@@ -31,6 +31,7 @@ import type { MethodCandidate } from "./inline.ts";
 import { type Interface, ofProgram, ofSource } from "./interface.ts";
 import { type Links, lateRecord, linksOf } from "./late.ts";
 import { type Sym, Symbols, patternIds } from "./scope.ts";
+import { DRIVER_MODULE, Sdk, refusal } from "./sdk.ts";
 import { HOLE, UNDEFINED, bits } from "./value.ts";
 
 export class CompileError extends Error {
@@ -110,6 +111,10 @@ export const INTRINSICS: ReadonlyMap<string, number> = new Map([
   ["libraryString", 1],
   ["libraryMap", 4],
   ["libraryRegister", 2],
+  // kernel/platform/x86_64/sdk.c
+  ["sdkSymbol", 1],
+  ["sdkRegister", 3],
+  ["sdkRun", 2],
   // kernel/platform/aarch64/gic.c
   ["gicInfo", 0],
   ["gicLine", 2],
@@ -921,6 +926,8 @@ export class Compiler {
   links: Links = { late: [], outward: [] };
   /** Debug information (`-g`): where the input's offsets came from. */
   debug: Locator | null = null;
+  /** Compiling a driver for the SDK (sdk.ts): what its file has. */
+  sdk: Sdk | null = null;
   /** The functions a profile found hot (`--hot`). */
   hot: Hot | null = null;
   private types: Types | null = null;
@@ -957,6 +964,17 @@ export class Compiler {
     );
     this.hot = { names, files: files.map((f) => f.split("/").pop() ?? f), locator };
     return this;
+  }
+
+  /** Compile a driver that's made with the driver SDK (sdk.ts). */
+  forSdk(): this {
+    this.sdk = new Sdk();
+    return this;
+  }
+
+  /** A built-in read directly, as a value. */
+  builtin(name: string): string {
+    return this.sdk ? this.sdk.global(name) : `jsos_global_${name}`;
   }
 
   /** Take hints from the types in the files the input was made of (TypeScript's, by its source map). */
@@ -1090,7 +1108,7 @@ export class Compiler {
     const boxed = nestedNames((v) => {
       for (const s of program.body) walk(s, v);
     });
-    const bodyName = this.moduleId !== null ? mangle("jsbody", this.moduleId) : "jsos_main";
+    const bodyName = this.sdk ? "jsosc_body" : this.moduleId !== null ? mangle("jsbody", this.moduleId) : "jsos_main";
     const fb = this.newFunction(bodyName, "void", "void");
     const moduleGlobals = new Map([...this.moduleBindings].map(([n, b]) => [n, b.ptr]));
     const cx = FnCtx.main(fb, moduleGlobals, boxed, this.symbols);
@@ -1109,7 +1127,7 @@ export class Compiler {
       const b = this.moduleBindings.get(name)!;
       cx.scopes[0].set(name, { ...b, volatile: b.sym !== null && b.sym.volatile });
     }
-    if (this.moduleId === null) {
+    if (this.moduleId === null && !this.sdk) {
       fb.external = true;
       // The program's literals are interned before the runtime's own
       // strings, so `o.push` finds the property by the literal's address.
@@ -1140,13 +1158,17 @@ export class Compiler {
       }
       this.stmt(cx, stmt);
     }
-    if (this.moduleId === null) {
+    if (this.moduleId === null && !this.sdk) {
       // As node does after the main module: the jobs it queued run, and a
       // rejection nobody handled ends the program.
       fb.emit("jsos_run_jobs_at_exit();");
     }
     this.module.prototype(`${fb.external ? "" : "static "}void ${bodyName}(void);`);
     this.module.addFunction(fb.finish("return;"));
+    if (this.sdk) {
+      const c = this.sdk.finish(this.module, startup, bodyName);
+      return { c, parts: () => [c], interface: this.interface, deps: [] };
+    }
     const trailer = this.moduleId !== null ? this.moduleFunctionsOf(startup) : [];
     const deps = this.deps.filter((d) => this.depInterfaces.has(d));
     return {
@@ -1353,6 +1375,10 @@ export class Compiler {
    * calls do: an intrinsic another architecture lacks can be imported.
    */
   registerImport(imp: Node): void {
+    if (this.sdk) {
+      this.registerDriverImport(imp, this.sdk);
+      return;
+    }
     if (imp.source.value !== INTRINSICS_MODULE) {
       this.registerModuleImport(imp);
       return;
@@ -1371,6 +1397,18 @@ export class Compiler {
       if (arity === undefined) err(spec, `unknown intrinsic \`${imported}\``);
       const ptr = this.moduleGlobal(local, UNDEFINED);
       this.moduleBindings.set(local, binding(ptr, { constant: true, direct: { k: "intrinsic", name: imported, arity }, sym }));
+      this.moduleFunctions.add(local);
+    }
+  }
+
+  /** `import { log } from "tsos:driver"`: a variable that's there before the module runs (sdk.ts). */
+  registerDriverImport(imp: Node, sdk: Sdk): void {
+    if (imp.source.value !== DRIVER_MODULE) err(imp.source, refusal(imp.source.value));
+    for (const spec of imp.specifiers) {
+      if (spec.type !== "ImportSpecifier") err(spec, `only named imports of "${DRIVER_MODULE}" are supported: \`import { log } from "${DRIVER_MODULE}"\``);
+      const local = spec.local.name;
+      const sym = this.symbols.symbol(spec.local.start);
+      this.moduleBindings.set(local, binding(sdk.import(spec.imported.name ?? spec.imported.value), { constant: true, sym }));
       this.moduleFunctions.add(local);
     }
   }
@@ -1542,6 +1580,10 @@ export class Compiler {
 
   /** A static descriptor for function code `code`: its name. */
   fnDescriptor(code: string, name: string, source: [number, number] | null, length: number, flags: number): string {
+    if (this.sdk) {
+      if ((flags & (FN_ASYNC | FN_GENERATOR)) === (FN_ASYNC | FN_GENERATOR)) err(source?.[0] ?? 0, "async generators are for the bundler to lower, for a driver (esbuild's `supported`)");
+      return this.sdk.function(code, unitsOf(name), unitsOf(source ? this.source.slice(source[0], source[1]) : ""), length, flags);
+    }
     const n = this.nextFn++;
     const nameG = this.module.jsString(unitsOf(name));
     const src = source ? `&${this.module.jsString(unitsOf(this.source.slice(source[0], source[1])))}.header` : "0";
@@ -1723,6 +1765,7 @@ export class Compiler {
       const bx = cx.fb.value("jsval", b.ptr);
       cx.fb.emit(`${cellSlot(env, i)} = ${bx};`);
     });
+    if (this.sdk) cx.fb.emit(`tsos_wrote(${env});`);
     return [desc, env];
   }
 
@@ -1811,18 +1854,25 @@ export class Compiler {
    */
   enterTry(cx: FnCtx): [string, string] {
     const h = cx.fb.slot("handler", "jsos_handler" as CType);
-    cx.fb.emit(`${h}.prev = jsos_handler_top;`);
-    cx.fb.emit(`jsos_handler_top = &${h};`);
+    const threw = this.armTry(cx, h);
     const body = cx.fb.label("try_body");
     const landing = cx.fb.label("try_landing");
-    cx.fb.cbr(`jsos_setjmp(&${h})`, landing, body);
+    cx.fb.cbr(threw, landing, body);
     cx.fb.block(body);
     return [h, landing];
   }
 
-  /** Unregister handler `h` (the innermost one). */
+  /** Registers handler `h`: the condition that something threw, which is evaluated again when it did. */
+  armTry(cx: FnCtx, h: string): string {
+    if (this.sdk) return `tsos_try(${h}.words)`;
+    cx.fb.emit(`${h}.prev = jsos_handler_top;`);
+    cx.fb.emit(`jsos_handler_top = &${h};`);
+    return `jsos_setjmp(&${h})`;
+  }
+
+  /** Unregister handler `h` (the innermost one), or it and all within it. */
   leaveTry(cx: FnCtx, h: string): void {
-    cx.fb.emit(`jsos_handler_top = ${h}.prev;`);
+    cx.fb.emit(this.sdk ? `tsos_try_end(${h}.words);` : `jsos_handler_top = ${h}.prev;`);
   }
 
   /**
@@ -2114,13 +2164,12 @@ export class Compiler {
   suspend(cx: FnCtx): void {
     const handlers = cx.cleanups.filter((c): c is { k: "handler"; h: string; landing: string } => c.k === "handler");
     // Unlink them all: the top goes back to what it was below the outermost.
-    cx.fb.emit(`jsos_handler_top = ${handlers[0].h}.prev;`);
+    this.leaveTry(cx, handlers[0].h);
     cx.fb.suspend();
     for (const { h, landing } of handlers) {
-      cx.fb.emit(`${h}.prev = jsos_handler_top;`);
-      cx.fb.emit(`jsos_handler_top = &${h};`);
+      const threw = this.armTry(cx, h);
       const next = cx.fb.label("rearmed");
-      cx.fb.cbr(`jsos_setjmp(&${h})`, landing, next);
+      cx.fb.cbr(threw, landing, next);
       cx.fb.block(next);
     }
   }

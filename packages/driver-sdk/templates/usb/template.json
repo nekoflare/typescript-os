@@ -1,0 +1,10 @@
+{
+  "qemu": [
+    "-chardev",
+    "pty,id=line",
+    "-device",
+    "qemu-xhci,id=usb",
+    "-device",
+    "usb-serial,bus=usb.0,chardev=line,always-plugged=on"
+  ]
+}

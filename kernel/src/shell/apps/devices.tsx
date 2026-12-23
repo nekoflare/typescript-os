@@ -6,7 +6,8 @@
 // as the tree itself is. Properties opens a device's General, Driver and
 // Resources pages (Computer's: every device's resources, by kind); Refresh
 // binds drivers again; Remove unbinds a device's driver and hides it until
-// Refresh; Print has no printer. In the aero look it's Windows 7's System page
+// Refresh; Print has no printer. Add, and a device's Update Driver, install
+// a driver from a disk (./have-disk.tsx). In the aero look it's Windows 7's System page
 // and, in a window of its own, its Device Manager (./system.tsx).
 import { useControlColors, useSeven } from "@/shell/aero/controls";
 import { AppIcon } from "@/shell/ui";
@@ -43,6 +44,7 @@ import {
   WHITE,
 } from "./paint/widgets";
 import type { MessageSpec } from "./paint/widgets";
+import { HaveDisk, canInstall } from "./have-disk";
 import { DeviceManager7, System7 } from "./system";
 
 // ---------------------------------------------------------------- device classes
@@ -343,7 +345,7 @@ function portName(d: Device, serial: boolean): string {
 }
 
 /** What Device Manager calls a device. */
-function deviceTitle(d: Device): string {
+export function deviceTitle(d: Device): string {
   if (d === root) return "Computer";
   const u = d.usb;
   if (u !== null) {
@@ -375,7 +377,7 @@ function hardwareVersion(d: Device): string {
   return "Not available";
 }
 
-const iconOf = (d: Device): IconName =>
+export const iconOf = (d: Device): IconName =>
   d === root ? "dev_computer" : classOf(classify(d) ?? "system").icon;
 
 // ---------------------------------------------------------------- resources
@@ -1153,7 +1155,8 @@ function GeneralPage({ d }: { d: Device }) {
   );
 }
 
-function DriverPage({ d }: { d: Device }) {
+function DriverPage({ d, onUpdate }: { d: Device; onUpdate: () => void }) {
+  const seven = useSeven();
   const { FONT } = useControlColors();
   const st = d.instance && d.instance.status ? d.instance.status() : "";
   return (
@@ -1173,7 +1176,9 @@ function DriverPage({ d }: { d: Device }) {
             style={{ height: 80 }}
           />
           <View style={{ gap: 2 }}>
-            <Field label="Provider:">TypeScriptOS</Field>
+            <Field label="Provider:">
+              {d.driver.from?.provider || "TypeScriptOS"}
+            </Field>
             <Field label="Bound to:">{d.path()}</Field>
             <Field label="Status:">{st || "Running"}</Field>
           </View>
@@ -1181,7 +1186,13 @@ function DriverPage({ d }: { d: Device }) {
       )}
       <View style={{ flexGrow: 1 }} />
       <View style={{ flexDirection: "row", justifyContent: "end" }}>
-        <PushButton label="Change Driver..." width={100} disabled />
+        <PushButton
+          label={seven ? "&Update Driver..." : "&Change Driver..."}
+          width={100}
+          disabled={!canInstall}
+          onClick={onUpdate}
+          testID="dm-update"
+        />
       </View>
     </View>
   );
@@ -1243,11 +1254,13 @@ function DeviceProperties({
   d,
   area,
   hidden,
+  onUpdate,
   onClose,
 }: {
   d: Device;
   area: Area;
   hidden: Set<Device>;
+  onUpdate: () => void;
   onClose: () => void;
 }) {
   const [tab, setTab] = useState("General");
@@ -1276,7 +1289,7 @@ function DeviceProperties({
             {tab === "General" ? (
               <GeneralPage d={d} />
             ) : tab === "Driver" ? (
-              <DriverPage d={d} />
+              <DriverPage d={d} onUpdate={onUpdate} />
             ) : (
               <ResourcesPage d={d} hidden={hidden} />
             )}
@@ -1466,6 +1479,18 @@ export function useDevices(
       : n.children.reduce<Node | null>((f, c) => f ?? find(c), null);
   const sel = find(top) ?? top;
 
+  /** Finds a driver for `d` on a disk, or adds one for whatever it's for (null). */
+  const installFor = (d: Device | null) =>
+    popup((area) => (
+      <HaveDisk
+        device={d}
+        area={area}
+        onClose={(changed) => {
+          popup(null);
+          if (changed) setRefreshes((n) => n + 1);
+        }}
+      />
+    ));
   const properties = (n: Node) => {
     const d = n.device;
     if (d === null) return;
@@ -1481,6 +1506,7 @@ export function useDevices(
           d={d}
           area={area}
           hidden={hidden}
+          onUpdate={() => installFor(d)}
           onClose={() => popup(null)}
         />
       ),
@@ -1541,6 +1567,9 @@ export function useDevices(
     message,
     remove,
     refresh,
+    /** Installs a driver for the device that's chosen. */
+    update: () => installFor(sel.device),
+    add: () => installFor(null),
   };
 }
 
@@ -1559,6 +1588,7 @@ function DeviceManager({
     message,
     remove,
     refresh,
+    add,
   } = useDevices(popup);
   return (
     <View
@@ -1584,23 +1614,38 @@ function DeviceManager({
         <TreeView testID="devices" {...tree} />
       </View>
       <View
-        style={{ flexDirection: "row", gap: 12, marginTop: 9, marginLeft: 2 }}
+        style={{ flexDirection: "row", gap: 6, marginTop: 9, marginLeft: 2 }}
       >
         <PushButton
           label="P&roperties"
+          width={62}
           disabled={sel.device === null}
           onClick={() => properties(sel)}
           testID="dm-properties-button"
         />
-        <PushButton label="R&efresh" onClick={refresh} testID="dm-refresh" />
+        <PushButton
+          label="R&efresh"
+          width={62}
+          onClick={refresh}
+          testID="dm-refresh"
+        />
         <PushButton
           label="R&emove"
+          width={62}
           disabled={!isDevice}
           onClick={remove}
           testID="dm-remove"
         />
         <PushButton
+          label="A&dd..."
+          width={62}
+          disabled={!canInstall}
+          onClick={add}
+          testID="dm-add"
+        />
+        <PushButton
           label="Pri&nt..."
+          width={62}
           onClick={() =>
             message({
               title: "Print",

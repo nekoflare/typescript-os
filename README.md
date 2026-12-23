@@ -48,7 +48,7 @@ make run
 
 You get the desktop in QEMU, without Bash, GCC or Wine: those are a separate and longer build. If you'd rather not build anything, there's a [disk image of the newest master](https://github.com/nekoflare/typescript-os/releases/tag/latest), also without them.
 
-[HACKING.md](HACKING.md) has that longer build, how to run the browser version on your own machine, and everything else technical.
+[HACKING.md](HACKING.md) has that longer build, how to run the browser version on your own machine, and everything else technical. A driver for a device of yours takes none of it: the [driver SDK](packages/driver-sdk/README.md) needs node, Clang and that disk image.
 
 ## License
 

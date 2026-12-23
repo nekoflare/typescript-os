@@ -37,6 +37,7 @@ const contents = {
   "@/hw/link": `
     const as = (driver, f) => { const was = T.driver; T.driver = driver; try { return f(); } finally { T.driver = was; } };
     export const isDriverAgent = () => T.driver;
+    export const onAgentEnded = () => {};
     export const handle = (name, f) => void T.handlers.set(name, f);
     export const tell = (to, name, ...args) => { as(to !== 0, () => T.handlers.get(name)(to === 0 ? 1 : 0, ...args)); return true; };
     export const askNow = (to, name, args) => {

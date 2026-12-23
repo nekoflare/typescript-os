@@ -20,7 +20,8 @@ extern uint64_t jsos_usable_memory;
 // everything runs out (and ends: agent.c) before the system does.
 uint64_t jsos_memory_free(void);
 uint64_t jsos_memory_reserve(void);
-// Whole pages below 4 GiB, zeroed, for devices with 32-bit addresses (0: there are none left). Never freed.
-void *jsos_alloc_below_4g(size_t bytes);
+// Zeroed memory for a device that reaches only what's below `limit` (a physical
+// address), whole pages, never given back; 0 when what's kept for that is out.
+void *jsos_low_alloc(size_t bytes, uint64_t limit);
 
 #endif

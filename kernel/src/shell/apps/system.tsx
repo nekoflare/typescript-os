@@ -28,6 +28,7 @@ import { AppIcon, ScrollView } from "@/shell/ui";
 import { useWM } from "@/shell/wm";
 import { TreeView, useDevices } from "./devices";
 import type { Area } from "./devices";
+import { canInstall } from "./have-disk";
 import { MenuBar, MenuPopup } from "./paint/widgets";
 import type { Menu } from "./paint/widgets";
 
@@ -237,6 +238,13 @@ export function DeviceManager7({ id }: AppProps) {
         ...(d.isDevice
           ? [
               {
+                label: "U&pdate Driver Software...",
+                help: "Installs a driver for the selected device.",
+                disabled: !canInstall,
+                onClick: d.update,
+                testID: "dm-menu-update",
+              },
+              {
                 label: "&Uninstall",
                 help: "Uninstalls the driver for the selected device.",
                 onClick: d.remove,
@@ -250,6 +258,13 @@ export function DeviceManager7({ id }: AppProps) {
           help: "Scans for changed or new Plug and Play devices.",
           onClick: d.refresh,
           testID: "dm-menu-scan",
+        },
+        {
+          label: "Add &hardware...",
+          help: "Installs a driver from a disk.",
+          disabled: !canInstall,
+          onClick: d.add,
+          testID: "dm-menu-add",
         },
         { label: "", separator: true },
         properties,

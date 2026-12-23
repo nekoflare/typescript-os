@@ -19,6 +19,15 @@ size_t jsos_number_to_string(double x, char *buf);
 // JSOS_TO_FIXED_BUF bytes) and returns its length.
 size_t jsos_number_to_fixed(double x, int f, char *buf);
 
+// The longest toLocaleString output: a sign, 309 digits, a comma for every
+// three, a point and 3 decimals, plus NUL.
+#define JSOS_TO_LOCALE_BUF 432
+
+// What V8's Number.prototype.toLocaleString() gives for a finite x (en-US):
+// "-1,234.568". Writes a NUL-terminated string into buf (at least
+// JSOS_TO_LOCALE_BUF bytes) and returns its length.
+size_t jsos_number_to_locale(double x, char *buf);
+
 // ECMAScript StringToNumber of `len` UTF-16 code units, stored one byte each
 // (Latin-1) or, if `wide`, two. NaN when the text isn't a number.
 double jsos_number_parse(const void *units, size_t len, int wide);

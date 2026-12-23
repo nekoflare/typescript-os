@@ -8,6 +8,8 @@
 //   node tests/loadertest.mjs [SEED] [ROUNDS] [FILE.drv]     (from kernel/)
 //
 // With a FILE, that's damaged at random too.
+//
+// And the same of drivers made with the driver SDK (linkDriver).
 import esbuild from "esbuild";
 import fs from "fs";
 import os from "os";
@@ -30,7 +32,7 @@ await esbuild.build({
   outfile: out,
   logLevel: "error",
 });
-const { link, LibraryError, unsealed } = await import(out);
+const { link, linkDriver, LibraryError, unsealed } = await import(out);
 fs.unlinkSync(out);
 
 let failures = 0;
@@ -759,6 +761,201 @@ refused(
 );
 refused("no room", /no room/, none, none, { room: 8192 });
 
+// ---------------------------------------------------------------- drivers made with the SDK
+
+const sdkHas = new Map([
+  ["tsos_get", { value: -0x7ff00000, tls: false }],
+  ["tsos_stack_limit", { value: -0x1234, tls: true }],
+]);
+const NAMES = [[], ["log", "defineDriver"], ["log", "defineDriver", "later"]];
+const driverKernel = () => {
+  const { abi: _, literal: __, ...k } = kernel();
+  return { ...k, find: (name) => sdkHas.get(name) ?? null, names: NAMES };
+};
+const u32 = (n) => u64(n).slice(0, 4);
+/** One with everything that such a file has. */
+const goodDriver = () => ({
+  sections: [
+    {
+      name: ".text",
+      type: PROGBITS,
+      flags: A | X,
+      align: 16,
+      bytes: new Array(64).fill(0x90),
+      relocs: [
+        { at: 1, type: PLT32, symbol: "tsos_get", addend: -4 },
+        { at: 6, type: PC32, symbol: "names", addend: -4 },
+        { at: 12, type: TPOFF32, symbol: "tsos_stack_limit" },
+        { at: 16, type: TPOFF32, symbol: "own_tbss" },
+      ],
+    },
+    {
+      name: ".rodata",
+      type: PROGBITS,
+      flags: A,
+      align: 8,
+      bytes: [...text("log"), ...text("defineDriver")],
+    },
+    {
+      name: ".data.rel.ro",
+      type: PROGBITS,
+      flags: A | W,
+      align: 8,
+      bytes: new Array(16).fill(0),
+      relocs: [
+        { at: 0, type: R64, symbol: "strings" },
+        { at: 8, type: R64, symbol: "strings", addend: 4 },
+      ],
+    },
+    { name: ".tbss", type: NOBITS, flags: A | W | T, align: 64, size: 128 },
+    {
+      name: ".tsos_driver",
+      type: PROGBITS,
+      flags: A | W,
+      align: 8,
+      bytes: [
+        ...text("TSOSDRV"),
+        ...u32(40),
+        ...u32(1),
+        ...u32(1),
+        ...u32(2),
+        ...u64(0),
+        ...u64(0),
+      ],
+      relocs: [
+        { at: 24, type: R64, symbol: "names" },
+        { at: 32, type: R64, symbol: ".text", addend: 32 },
+      ],
+    },
+  ],
+  symbols: [
+    { name: ".text", bind: LOCAL, type: 3, section: ".text" },
+    { name: "strings", bind: LOCAL, type: OBJECT, section: ".rodata" },
+    { name: "names", bind: LOCAL, type: OBJECT, section: ".data.rel.ro" },
+    { name: "tsos_get" },
+    { name: "tsos_stack_limit", type: TLS },
+    { name: "own_tbss", type: TLS, section: ".tbss", value: 64, size: 8 },
+  ],
+});
+/** What's sane of any link, for one without modules. */
+const saneDriver = (l, k) =>
+  sane({ ...l, modules: [0, 0], namespaces: [0, 0] }, k) ??
+  (l.record >= k.at && l.record + 40 <= k.at + l.size ? null : "its record");
+{
+  const k = driverKernel();
+  const l = linkDriver(object(goodDriver()).file, k);
+  same("a driver", saneDriver(l, k), null);
+  same("its interface", l.interface, 1);
+  const r = reader(l);
+  const code = l.segments[0].address;
+  same("what runs it", r.i64(l.record + 32), code + 32);
+  same("its imports", r.i32(l.record + 20), 2);
+  same("tsos_get", r.i32(code + 1), -0x7ff00000 - 4 - (code + 1));
+  same("tsos_stack_limit", r.i32(code + 12), -0x1234);
+  same("its own variable", r.i32(code + 16), l.tls.offset + 64);
+}
+/** As `refused`, of a driver's file. */
+function refusedDriver(what, why, change, after = () => {}) {
+  checks++;
+  const o = goodDriver();
+  change(
+    (name) => o.sections.find((s) => s.name === name),
+    (name) => o.symbols.find((s) => s.name === name),
+    o,
+  );
+  const made = object(o);
+  const file = after(made) ?? made.file;
+  try {
+    linkDriver(file, driverKernel());
+    fail(`a driver, ${what}: linked`);
+  } catch (e) {
+    if (!(e instanceof LibraryError) || !why.test(e.message))
+      fail(`a driver, ${what}: ${e.stack ?? e}`);
+  }
+}
+const record = (s) => s(".tsos_driver").bytes;
+const without = (o, name) =>
+  void o.sections.splice(
+    o.sections.findIndex((s) => s.name === name),
+    1,
+  );
+const reloc = (s, r) => void s(".text").relocs.push({ at: 56, ...r });
+refusedDriver("half of it", /outside the file/, none, (o) =>
+  o.file.slice(0, o.file.length >> 1),
+);
+refusedDriver("without a record", /not a driver made with/, (_s, _y, o) =>
+  without(o, ".tsos_driver"),
+);
+refusedDriver(
+  "of a later interface",
+  /^needs driver interface 3; this kernel has 2$/,
+  (s) => (record(s)[16] = 3),
+);
+refusedDriver("of interface 0", /damaged/, (s) => (record(s)[16] = 0));
+refusedDriver("of another machine", /x86-64/, (s) => (record(s)[12] = 2));
+refusedDriver("another magic", /damaged/, (s) => (record(s)[0] = 0x55));
+refusedDriver("a short record", /damaged/, (s) => (record(s)[8] = 39));
+refusedDriver("a long record", /damaged/, (s) => (record(s)[8] = 48));
+refusedDriver(
+  "what another interface exports",
+  /^imports later, which driver interface 1 hasn't$/,
+  (s) => (s(".rodata").bytes = [...text("later"), ...text("defineDriver")]),
+  (o) => o.file,
+);
+refusedDriver("too many imports", /damaged/, (s) => (record(s)[21] = 200));
+refusedDriver(
+  "run outside its code",
+  /isn't code/,
+  (s) => (s(".tsos_driver").relocs[1].symbol = "names"),
+);
+refusedDriver(
+  "imports nowhere",
+  /outside it/,
+  (s) => void s(".tsos_driver").relocs.shift(),
+);
+refusedDriver(
+  "what the interface hasn't",
+  /^needs jsos_get, which this kernel hasn't$/,
+  (s, y) => {
+    y("tsos_get").name = "jsos_get";
+    s(".text").relocs[0].symbol = "jsos_get";
+  },
+);
+refusedDriver("a function as a variable", /address for a thread-local/, (s) =>
+  reloc(s, { type: TPOFF32, symbol: "tsos_get" }),
+);
+refusedDriver(
+  "a variable as a function",
+  /thread-local variable for an address/,
+  (s) => reloc(s, { type: PC32, symbol: "tsos_stack_limit" }),
+);
+for (const [name, type] of Object.entries({ R32, R32S, PC64, TPOFF64 }))
+  refusedDriver(`relocation ${name}`, /isn't supported/, (s) =>
+    reloc(s, { at: 40, type, symbol: "names" }),
+  );
+refusedDriver("a weak symbol", /of a kind no driver has/, (s, _y, o) => {
+  o.symbols.push({ name: "w", bind: WEAK, section: ".text" });
+  reloc(s, { type: PC32, symbol: "w" });
+});
+refusedDriver("an IFUNC", /of a kind no driver has/, (s, _y, o) => {
+  o.symbols.push({ name: "f", type: 10, section: ".text" });
+  reloc(s, { type: PC32, symbol: "f" });
+});
+refusedDriver("one kernel's, too", /for one kernel and for any/, (_s, _y, o) =>
+  o.sections.push({ name: ".jsos_abi", type: PROGBITS, bytes: text(ABI) }),
+);
+refusedDriver("with modules", /no jsos_modules/, (_s, _y, o) =>
+  o.sections.push({
+    name: "jsos_modules",
+    type: PROGBITS,
+    flags: A,
+    bytes: new Array(32).fill(0),
+  }),
+);
+refused("a driver of the SDK's", /which its \.inf doesn't say/, (o) =>
+  o.sections.push({ name: ".tsos_driver", type: PROGBITS, bytes: [0] }),
+);
+
 // ---------------------------------------------------------------- damage at random
 
 let state = seed >>> 0 || 1;
@@ -786,13 +983,13 @@ function damaged(file) {
   }
   return random(20) === 0 ? f.slice(0, random(f.length)) : f;
 }
-function fuzz(what, file, k, rounds) {
+function fuzz(what, file, k, rounds, how = link, check = sane) {
   let linked = 0;
   for (let i = 0; i < rounds; i++) {
     checks++;
     const f = damaged(file);
     try {
-      const wrong = sane(link(f, k), k);
+      const wrong = check(how(f, k), k);
       if (wrong !== null) fail(`${what}, round ${i}: ${wrong}`);
       linked++;
     } catch (e) {
@@ -803,6 +1000,14 @@ function fuzz(what, file, k, rounds) {
   console.log(`${what}: ${rounds} damaged ones, ${rounds - linked} refused`);
 }
 fuzz("the object", object(good()).file, kernel(), ROUNDS);
+fuzz(
+  "the driver",
+  object(goodDriver()).file,
+  driverKernel(),
+  ROUNDS,
+  linkDriver,
+  saneDriver,
+);
 if (real !== undefined) {
   const file = new Uint8Array(fs.readFileSync(real));
   const abi =

@@ -88,6 +88,7 @@ const shims = {
       link: `
         export const handlers = new Map();
         export const isDriverAgent = () => ${T}.driverAgent;
+        export const onAgentEnded = () => {};
         export const handle = (name, f) => void handlers.set(name, f);
         export const tell = (to, name, ...args) => (${T}.driverAgent ? (${T}.told.push([name, ...args]), true) : false);
         export const tellDriverAgents = () => {};

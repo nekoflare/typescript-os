@@ -1,0 +1,27 @@
+; Intel PRO/1000 Ethernet. Made by tsos-driver.
+[Version]
+Signature="$TypeScriptOS$"
+Class=Net
+Provider=%Provider%
+Interface=1
+DriverVer=1.0.0
+
+[Manufacturer]
+%Mfg%=Models
+
+[Models]
+%pro1000.1%=pro1000, PCI\VEN_8086&DEV_100E
+%pro1000.2%=pro1000, PCI\VEN_8086&DEV_100F
+%pro1000.3%=pro1000, PCI\VEN_8086&DEV_10D3
+
+[pro1000]
+Driver=pro1000
+ServiceBinary=pro1000.sys
+Sha256=6d45d15b50b57d9b5a11047c6124bc60cc55f2a1bf72722435e916a5ab7cc5fd
+
+[Strings]
+Provider="TypeScriptOS"
+Mfg="Intel"
+pro1000.1="Intel 82540EM Gigabit Ethernet"
+pro1000.2="Intel 82545EM Gigabit Ethernet"
+pro1000.3="Intel 82574L Gigabit Ethernet"

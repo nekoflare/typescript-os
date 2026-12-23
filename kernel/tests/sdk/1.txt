@@ -1,0 +1,634 @@
+# Driver interface 1, as recorded by tests/sdkcompat.mjs. Not frozen yet.
+abi # Interface 1: what a driver's compiled code has of the kernel, all named tsos_NAME.
+abi # A line: the interface it came with, whose, its C declaration. "=": the
+abi # runtime's jsos_NAME, as it is; "own": sdk.c's; "tls": a thread-local variable.
+abi # Lines are only added. !: doesn't return. ~: does arithmetic only (const). What's
+abi # said here is recorded with the interface (kernel/tests/sdk/1.txt), as the lines are.
+abi #
+abi # x86-64, System V. What's promised of the values that cross it, besides the
+abi # declarations:
+abi #
+abi # - jsval, a value, 64 bits. Below 0xFFF9<<48 it's a double, and there's one
+abi #   NaN, 0x7FF8<<48. 0xFFF9<<48 | n is undefined (n 0), null (1), false (2),
+abi #   true (3), and the hole (4: no value; what for_of_next gives at the end, a
+abi #   binding before its declaration has run, an array's missing element).
+abi #   Equal bits are the same value, but NaN's. The bits of anything else mean
+abi #   nothing: 0xFFF9<<48 and up that's none of these is a string, an object, ...,
+abi #   or something later interfaces have.
+abi # - jsos_code is jsval f(jsval callee, jsval self, uint64_t argc, const jsval *argv).
+abi # - What a value refers to, or an address in what it refers to (slots, function),
+abi #   is neither moved nor freed while that's on the stack, in a register, in a
+abi #   coroutine's frame or in the file's thread-local variables.
+abi # - slots: where the variables of what env_new and box_new made are (box_new's
+abi #   one). It's never read by the call, so any word may be given; after any but
+abi #   a number is stored there, `wrote` is called with the cell.
+abi # - A cache is 8 words, aligned to 64 bytes, of a thread-local variable's; a
+abi #   place in the code has its own for one key, a string of string()'s. A
+abi #   handler is 32 words. for_of_start's position and `next` are for the other
+abi #   three. What's in any of them is the kernel's.
+abi # - try: registers the handler, and gives 0; and gives 1 when what was called
+abi #   since threw, once the handler is registered no more (`caught` is what was
+abi #   thrown). It returns twice, as setjmp does. try_end: that handler, and those
+abi #   registered since, are registered no more. A coroutine ends its own before it
+abi #   suspends and registers them again after.
+abi # - view: of a typed array: struct { void *data; uint64_t length; uint32_t kind; }
+abi #   (24 bytes), which hold for as long as it's there; kinds are 0 Int8, 1 Uint8,
+abi #   2 Uint8Clamped, 3 Int16, 4 Uint16, 5 Int32, 6 Uint32, 7 Float32, 8 Float64.
+abi #   0: it's no typed array, one whose kind is above max_kind, or one whose memory
+abi #   may go or change its size: then it's read and written by get_keyed and so on.
+abi # - A coroutine's frame (coro_alloc gives it, zeros) starts with
+abi #   void (*)(void *frame), which goes on with it.
+abi # - Attributes: 1 writable, 2 enumerable, 4 configurable. A function's flags: 1
+abi #   `new` may call it, 2 it's a class's constructor, 4 of one that extends
+abi #   another (it gets new.target as `this`), 8 async, 16 a generator. resume_mode:
+abi #   0 next, 1 throw, 2 return. yield_star_step: 0 yielded, 1 done, 2 return from
+abi #   here.
+abi # - A function throws what ECMAScript has it throw, with V8's message. Where one takes
+abi #   `what`, that's the source's text for the value in the message ("dev.start"): 0
+abi #   where there's none, and then the message says the value.
+abi # - throw_message's text starts with the error's name: "TypeError: ...". So do
+abi #   global_get's and global_set's.
+abi # - Functions start by comparing the stack pointer with stack_limit: below it
+abi #   they call stack_overflow. math_pristine: Math is as it was made.
+abi # ---- operators: ECMAScript's, of any two values. `a in b`, `a instanceof b`.
+abi = jsval add(jsval a, jsval b)
+abi = jsval sub(jsval a, jsval b)
+abi = jsval mul(jsval a, jsval b)
+abi = jsval div(jsval a, jsval b)
+abi = jsval mod(jsval a, jsval b)
+abi = jsval exp(jsval a, jsval b)
+abi = jsval lt(jsval a, jsval b)
+abi = jsval gt(jsval a, jsval b)
+abi = jsval le(jsval a, jsval b)
+abi = jsval ge(jsval a, jsval b)
+abi = jsval strict_eq(jsval a, jsval b)
+abi = jsval strict_ne(jsval a, jsval b)
+abi = jsval loose_eq(jsval a, jsval b)
+abi = jsval loose_ne(jsval a, jsval b)
+abi = jsval bit_and(jsval a, jsval b)
+abi = jsval bit_or(jsval a, jsval b)
+abi = jsval bit_xor(jsval a, jsval b)
+abi = jsval shl(jsval a, jsval b)
+abi = jsval sar(jsval a, jsval b)
+abi = jsval shr(jsval a, jsval b)
+abi = jsval bit_not(jsval v)
+abi = jsval neg(jsval v)
+abi = jsval inc(jsval v)
+abi = jsval dec(jsval v)
+abi = jsval in(jsval key, jsval o)
+abi = jsval instanceof(jsval v, jsval constructor)
+abi = jsval typeof(jsval v)
+abi # ---- conversions
+abi # truthy, is_nullish (undefined or null): 0 or not.
+abi # to_number, to_numeric (a BigInt stays one), to_string: ECMAScript's.
+abi # to_number_mix: ToNumber of an operand whose other one is a number: a TypeError for a
+abi #   BigInt, that they can't be mixed. to_number_ushr: the same for >>>, which BigInts
+abi #   haven't.
+abi # string_concat: of two strings.
+abi # math_replaced: calls `f`, which the driver put in the place of a function of Math's
+abi #   that's worked out in place otherwise, with Math as `this`. `what` is that one's name
+abi #   ("Math.sqrt"); if it gives anything but a number, the agent ends with `not_number`.
+abi = int truthy(jsval v)
+abi = int is_nullish(jsval v)
+abi = jsval to_number(jsval v)
+abi = double to_number_mix(jsval v)
+abi = double to_number_ushr(jsval v)
+abi = jsval to_numeric(jsval v)
+abi = jsval to_string(jsval v)
+abi = jsval string_concat(jsval a, jsval b)
+abi = double math_replaced(jsval f, uint64_t argc, const jsval *argv, const char *what, const char *not_number)
+abi # ---- properties: `key` is any value (ToPropertyKey); all is as in strict mode.
+abi # get, get_keyed: o[key]. The two do the same: get_keyed is for keys that are indices
+abi #   mostly. set_keyed: o[key] = v.
+abi # define: an own data property, made or replaced, with those attributes.
+abi # define_getter, define_setter: half of an accessor; the attributes are for a new one.
+abi # delete: true, or a TypeError.
+abi # super_get: super[key] in a method of `home`, whose prototype it looks in, with
+abi #   `receiver` as `this`.
+abi # object_new: {}. object_literal_proto: `{ __proto__: proto }`: o's prototype, if proto
+abi #   is an object or null. object_rest: a new object with `o`'s own enumerable properties
+abi #   but those of the array `excluded`. object_spread: `{ ...from }` into `to`.
+abi # regexp_new: /source/flags, a new one, of two strings.
+abi # for_in_keys: an array of the strings that `for (k in v)` goes through.
+abi # global_get, global_set: a global's value, by its name; `message` is thrown
+abi #   (throw_message) if there's none. global_typeof: typeof it, "undefined" if there's
+abi #   none.
+abi = jsval get(jsval o, jsval key)
+abi = jsval get_keyed(jsval o, jsval key)
+abi = void set_keyed(jsval o, jsval key, jsval v)
+abi = void define(jsval o, jsval key, jsval v, uint64_t attributes)
+abi = void define_getter(jsval o, jsval key, jsval getter, uint64_t attributes)
+abi = void define_setter(jsval o, jsval key, jsval setter, uint64_t attributes)
+abi = jsval delete(jsval o, jsval key)
+abi = jsval super_get(jsval home, jsval key, jsval receiver)
+abi = jsval object_new(void)
+abi = void object_literal_proto(jsval o, jsval proto)
+abi = jsval object_rest(jsval o, jsval excluded)
+abi = void object_spread(jsval to, jsval from)
+abi = jsval regexp_new(jsval source, jsval flags)
+abi = jsval for_in_keys(jsval v)
+abi = jsval global_get(jsval name, const char *message)
+abi = void global_set(jsval name, jsval v, const char *message)
+abi = jsval global_typeof(jsval name)
+abi # ---- arrays. Where it says `a`, it's an array that jsosc's code made itself.
+abi # array_new: of `length` holes. array_init: a[i] = v, i below its length.
+abi # array_from: of `count` values. array_push, array_push_hole: one more at its end.
+abi # array_length_raw: its length. array_at_raw: a[i], undefined for a hole.
+abi # array_pattern_fast: whether `[x, y] = v` may read v's elements by index: it's an array,
+abi #   and stepping its iterator would show nothing else.
+abi # array_rest_from: a new array of a's elements from `start` on.
+abi # spread_into: adds what `iterable` gives to a's end. `what`: 0 for `[...iterable]`; ""
+abi #   says the value in the TypeError, anything else is the text for it.
+abi # arguments_new: an arguments object. rest_array: an array of argv from `start` on.
+abi = jsval array_new(uint64_t length)
+abi = void array_init(jsval a, uint64_t i, jsval v)
+abi = jsval array_from(const jsval *values, uint64_t count)
+abi = void array_push(jsval a, jsval v)
+abi = void array_push_hole(jsval a)
+abi = uint64_t array_length_raw(jsval a)
+abi = jsval array_at_raw(jsval a, uint64_t i)
+abi = int array_pattern_fast(jsval v)
+abi = jsval array_rest_from(jsval a, uint64_t start)
+abi = void spread_into(jsval a, jsval iterable, const char *what)
+abi = jsval arguments_new(uint64_t argc, const jsval *argv)
+abi = jsval rest_array(uint64_t argc, const jsval *argv, uint64_t start)
+abi # ---- calls. argv is the caller's, and has to stay for the call only.
+abi # call: f.call(self, ...argv). construct: new f(...argv). With _spread, the arguments are
+abi #   the elements of the array `args`.
+abi = jsval call(jsval f, jsval self, uint64_t argc, const jsval *argv)
+abi = jsval call_spread(jsval f, jsval self, jsval args, const char *what)
+abi = jsval construct(jsval f, uint64_t argc, const jsval *argv, const char *what)
+abi = jsval construct_spread(jsval f, jsval args, const char *what)
+abi # ---- closures, classes
+abi # closure_env: the `env` that closure_new or class_new was given for the function `f`.
+abi # class_extend: `class c extends parent`, whose prototype object is `proto`.
+abi # env_new: a cell of `count` variables, each undefined. box_new: of one, the hole.
+abi # In a derived constructor, whose `this` is the hole at first:
+abi #   super_construct: super(...argv) of `c`, new.target being `target`: the new object.
+abi #   super_bind: what comes right after: runs c's fields on `o`, and gives it; a
+abi #   ReferenceError if `before`, what `this` was, isn't the hole.
+abi #   derived_return: what the constructor gives, `v` being what it returned.
+abi # destructure_check: a TypeError for undefined and null, which no pattern takes.
+abi = jsval closure_env(jsval f)
+abi = void class_extend(jsval c, jsval proto, jsval parent)
+abi = jsval env_new(uint64_t count)
+abi = jsval box_new(void)
+abi = jsval derived_return(jsval v, jsval self)
+abi = jsval super_bind(jsval c, jsval o, jsval before)
+abi = jsval super_construct(jsval c, jsval target, uint64_t argc, const jsval *argv)
+abi = jsval super_construct_spread(jsval c, jsval target, jsval args)
+abi = void destructure_check(jsval v)
+abi # ---- private names (#x)
+abi # private_name: a new one, for a class's evaluation; `text` is its name in messages.
+abi # private_define: a field of a new object: a TypeError if it has it. private_get,
+abi #   private_set: a TypeError if it hasn't.
+abi # private_brand_add, private_brand_check: that `o` has a class's private methods, by a
+abi #   private name of the class's; private_static_check: that it's the class `c` itself,
+abi #   called `name`.
+abi # private_in: `#x in o`, `name` being the private name, the brand, or for a static
+abi #   method the class; `text` is what's written before `in`.
+abi = jsval private_name(jsval text)
+abi = void private_define(jsval o, jsval name, jsval v)
+abi = jsval private_get(jsval o, jsval name)
+abi = void private_set(jsval o, jsval name, jsval v)
+abi = jsval private_in(jsval name, jsval o, jsval text)
+abi = void private_static_check(jsval o, jsval c, jsval name)
+abi = void private_brand_add(jsval o, jsval brand)
+abi = void private_brand_check(jsval o, jsval brand)
+abi # ---- iteration
+abi # for_of_start: an iterator of `v` (which may be `v` itself), with `position` and `next`
+abi #   set for the others. `what` is as spread_into's.
+abi # for_of_next: the next value, or the hole at the end, after which it isn't called again.
+abi # for_of_close: the loop is left before its end: calls the iterator's `return`.
+abi #   for_of_close_quietly: the same as a throw leaves it: what `return` does is ignored.
+abi # iterator_next_method: its `next`.
+abi = jsval for_of_start(jsval v, const char *what, uint64_t *position, jsval *next)
+abi = jsval for_of_next(jsval iterator, jsval next, uint64_t *position)
+abi = void for_of_close(jsval iterator, uint64_t *position)
+abi = void for_of_close_quietly(jsval iterator, uint64_t *position)
+abi = jsval iterator_next_method(jsval iterator)
+abi # ---- throwing
+abi # throw: `throw v`, to the handler registered last (try). caught: what was thrown,
+abi #   where try gave 1.
+abi = !void throw(jsval v)
+abi = !void throw_message(const char *message)
+abi = jsval caught(void)
+abi = !void stack_overflow(void)
+abi # ---- coroutines: async functions and generators. Whoever goes on with one calls the
+abi # function its frame starts with; that one returns when it suspends, or is done.
+abi # coro_alloc: a frame of `size` bytes, zeros but for what's the kernel's before it.
+abi # async_start: the function's promise, made as it's called. async_resolve,
+abi #   async_reject: how it settles; the frame isn't gone on with after that.
+abi # await: has the coroutine gone on with once `v` has settled; it suspends right after.
+abi #   await_result: called then: the value, or a throw of the reason.
+abi # generator_start: the generator object of a call of `callee`, which suspends right after.
+abi #   generator_return: its body returned `v`. generator_throw: it threw `v`.
+abi # yield: `v` is what the caller of next() gets; it suspends right after.
+abi # resume_mode, resume_value: how it's gone on with after that, and with what.
+abi # yield_star_iterator: the iterator of `yield* v`. yield_star_step: hands it on what the
+abi #   generator was gone on with (`mode` and `received`; 0 and undefined at first): for 0
+abi #   it suspends right after; for 1 and 2 resume_value is the value.
+abi = void *coro_alloc(uint64_t size)
+abi = jsval async_start(void *frame)
+abi = void async_resolve(void *frame, jsval v)
+abi = void async_reject(void *frame, jsval reason)
+abi = void await(void *frame, jsval v)
+abi = jsval await_result(void *frame)
+abi = jsval generator_start(void *frame, jsval callee)
+abi = void generator_return(void *frame, jsval v)
+abi = !void generator_throw(void *frame, jsval v)
+abi = void yield(void *frame, jsval v)
+abi = uint64_t resume_mode(void *frame)
+abi = jsval resume_value(void *frame)
+abi = jsval yield_star_iterator(jsval v)
+abi = uint64_t yield_star_step(void *frame, jsval iterator, jsval next, uint64_t mode, jsval received)
+abi # ---- what a file makes once in each agent, before its code runs, and keeps in its
+abi # thread-local variables
+abi # string: of `length` code units, a byte each or, if `wide`, two. The same one for the
+abi #   same text: it's a key of the caches'. bigint: of decimal digits, 0 at the end.
+abi # function: what closure_new and class_new make functions of. `source` is what its
+abi #   toString gives, or undefined; `length` its length.
+abi # global: a global's value by its name, or undefined.
+abi # caches: gets `count` caches, one after another, ready.
+abi own jsval string(const void *units, uint64_t length, int wide)
+abi own jsval bigint(const char *digits)
+abi own const void *function(jsos_code code, jsval name, jsval source, uint32_t length, uint32_t flags)
+abi own jsval global(const char *name)
+abi own void caches(uint64_t *caches, uint64_t count)
+abi # ---- the same with caches, or in one call
+abi # get_cached, set_cached, define_cached: get, set_keyed and define, with a cache.
+abi # invoke: call, with the text for the TypeError.
+abi # slots, wrote, view: above.
+abi # closure_new: a function; `env` is what closure_env gives in it, any value.
+abi # class_new: a class's constructor. `fields` is a function that's called with each new
+abi #   object as `this`, for its fields, or undefined.
+abi # object_literal: a new object with `count` properties, writable, enumerable and
+abi #   configurable, in that order.
+abi # template_object: the strings of a tagged template; `site` is a variable that's
+abi #   undefined at first, and keeps it. An undefined `cooked` is one that isn't valid.
+abi own jsval get_cached(jsval o, jsval key, uint64_t *cache)
+abi own void set_cached(jsval o, jsval key, jsval v, uint64_t *cache)
+abi own void define_cached(jsval o, jsval key, jsval v, uint64_t attributes, uint64_t *cache)
+abi own jsval invoke(jsval f, jsval self, uint64_t argc, const jsval *argv, const char *what)
+abi own ~jsval *slots(jsval cell)
+abi own void wrote(jsval cell)
+abi own int view(jsval v, uint32_t max_kind, struct tsos_view *out)
+abi own jsval closure_new(const void *function, jsval env)
+abi own jsval class_new(const void *function, jsval env, jsval fields)
+abi own jsval object_literal(const jsval *keys, const jsval *values, uint64_t count)
+abi own jsval template_object(jsval *site, const jsval *cooked, const jsval *raw, uint64_t count)
+abi own int try(uint64_t *handler)
+abi own void try_end(uint64_t *handler)
+abi tls uintptr_t stack_limit
+abi tls uint8_t math_pristine
+built-in # What a driver has of ECMAScript's built-ins: those that every kernel with the
+built-in # interface has. A line: the interface it came with, a name of the global
+built-in # object's (or its prototype; %TypedArray% is what typed arrays' constructors
+built-in # inherit from), and its properties (@@iterator is Symbol.iterator). Lines, and
+built-in # properties by lines of their own, are only added.
+built-in #
+built-in # It's ES2022's, as far as the kernel has that. What else a kernel has isn't there
+built-in # in a driver's agent (kernel/src/hw/sdk/hide.ts takes it away before the driver
+built-in # runs), so that `typeof X` says the same on every kernel; and `tsos-driver build`
+built-in # refuses it (src/promised.ts). The kernel's own modules that run there use only
+built-in # what's here, too (kernel/tests/sdkcompat.mjs looks).
+built-in Object assign create defineProperties defineProperty entries freeze fromEntries getOwnPropertyDescriptor getOwnPropertyNames getOwnPropertySymbols getPrototypeOf hasOwn is isExtensible isFrozen isSealed keys preventExtensions seal setPrototypeOf values
+built-in Object.prototype constructor hasOwnProperty isPrototypeOf propertyIsEnumerable toLocaleString toString valueOf
+built-in Function
+built-in Function.prototype apply bind call constructor toString
+built-in Array from isArray of
+built-in Array.prototype @@iterator at concat constructor copyWithin entries every fill filter find findIndex flat flatMap forEach includes indexOf join keys lastIndexOf length map pop push reduce reduceRight reverse shift slice some sort splice toLocaleString toString unshift values
+built-in String fromCharCode fromCodePoint raw
+built-in String.prototype @@iterator at charAt charCodeAt codePointAt concat constructor endsWith includes indexOf lastIndexOf match matchAll normalize padEnd padStart repeat replace replaceAll search slice split startsWith substr substring toLocaleLowerCase toLocaleUpperCase toLowerCase toString toUpperCase trim trimEnd trimStart valueOf
+built-in Number EPSILON MAX_SAFE_INTEGER MAX_VALUE MIN_SAFE_INTEGER MIN_VALUE NEGATIVE_INFINITY NaN POSITIVE_INFINITY isFinite isInteger isNaN isSafeInteger parseFloat parseInt
+built-in Number.prototype constructor toFixed toLocaleString toString valueOf
+built-in Boolean
+built-in Boolean.prototype constructor toString valueOf
+built-in Symbol asyncIterator for hasInstance isConcatSpreadable iterator keyFor match matchAll replace search species split toPrimitive toStringTag unscopables
+built-in Symbol.prototype constructor description toString valueOf
+built-in BigInt asIntN asUintN
+built-in BigInt.prototype @@toStringTag constructor toLocaleString toString valueOf
+built-in Math @@toStringTag E LN10 LN2 LOG10E LOG2E PI SQRT1_2 SQRT2 abs acos acosh asin asinh atan atan2 atanh cbrt ceil clz32 cos cosh exp expm1 floor fround hypot imul log log10 log1p log2 max min pow random round sign sin sinh sqrt tan tanh trunc
+built-in JSON @@toStringTag parse stringify
+built-in Reflect @@toStringTag apply construct defineProperty deleteProperty get getOwnPropertyDescriptor getPrototypeOf has isExtensible ownKeys preventExtensions set setPrototypeOf
+built-in Promise @@species all allSettled any race reject resolve
+built-in Promise.prototype @@toStringTag catch constructor finally then
+built-in Map
+built-in Map.prototype @@iterator @@toStringTag clear constructor delete entries forEach get has keys set size values
+built-in Set
+built-in Set.prototype @@iterator @@toStringTag add clear constructor delete entries forEach has keys size values
+built-in WeakMap
+built-in WeakMap.prototype @@toStringTag constructor delete get has set
+built-in WeakSet
+built-in WeakSet.prototype @@toStringTag add constructor delete has
+built-in Date UTC now parse
+built-in Date.prototype @@toPrimitive constructor getDate getDay getFullYear getHours getMilliseconds getMinutes getMonth getSeconds getTime getTimezoneOffset getUTCDate getUTCDay getUTCFullYear getUTCHours getUTCMilliseconds getUTCMinutes getUTCMonth getUTCSeconds setDate setFullYear setHours setMilliseconds setMinutes setMonth setSeconds setTime setUTCDate setUTCFullYear setUTCHours setUTCMilliseconds setUTCMinutes setUTCMonth setUTCSeconds toDateString toISOString toJSON toLocaleDateString toLocaleString toLocaleTimeString toString toTimeString toUTCString valueOf
+built-in RegExp @@species
+built-in RegExp.prototype @@match @@matchAll @@replace @@search @@split constructor dotAll exec flags global hasIndices ignoreCase multiline source sticky test toString unicode
+built-in Error
+built-in Error.prototype constructor message name toString
+built-in EvalError
+built-in EvalError.prototype constructor message name
+built-in RangeError
+built-in RangeError.prototype constructor message name
+built-in ReferenceError
+built-in ReferenceError.prototype constructor message name
+built-in SyntaxError
+built-in SyntaxError.prototype constructor message name
+built-in TypeError
+built-in TypeError.prototype constructor message name
+built-in URIError
+built-in URIError.prototype constructor message name
+built-in AggregateError
+built-in AggregateError.prototype constructor message name
+built-in ArrayBuffer isView
+built-in ArrayBuffer.prototype @@toStringTag byteLength constructor slice
+built-in SharedArrayBuffer
+built-in SharedArrayBuffer.prototype @@toStringTag byteLength constructor slice
+built-in DataView
+built-in DataView.prototype @@toStringTag buffer byteLength byteOffset constructor getBigInt64 getBigUint64 getFloat32 getFloat64 getInt16 getInt32 getInt8 getUint16 getUint32 getUint8 setBigInt64 setBigUint64 setFloat32 setFloat64 setInt16 setInt32 setInt8 setUint16 setUint32 setUint8
+built-in Int8Array BYTES_PER_ELEMENT
+built-in Int8Array.prototype @@toStringTag BYTES_PER_ELEMENT constructor
+built-in Uint8Array BYTES_PER_ELEMENT
+built-in Uint8Array.prototype @@toStringTag BYTES_PER_ELEMENT constructor
+built-in Uint8ClampedArray BYTES_PER_ELEMENT
+built-in Uint8ClampedArray.prototype @@toStringTag BYTES_PER_ELEMENT constructor
+built-in Int16Array BYTES_PER_ELEMENT
+built-in Int16Array.prototype @@toStringTag BYTES_PER_ELEMENT constructor
+built-in Uint16Array BYTES_PER_ELEMENT
+built-in Uint16Array.prototype @@toStringTag BYTES_PER_ELEMENT constructor
+built-in Int32Array BYTES_PER_ELEMENT
+built-in Int32Array.prototype @@toStringTag BYTES_PER_ELEMENT constructor
+built-in Uint32Array BYTES_PER_ELEMENT
+built-in Uint32Array.prototype @@toStringTag BYTES_PER_ELEMENT constructor
+built-in Float32Array BYTES_PER_ELEMENT
+built-in Float32Array.prototype @@toStringTag BYTES_PER_ELEMENT constructor
+built-in Float64Array BYTES_PER_ELEMENT
+built-in Float64Array.prototype @@toStringTag BYTES_PER_ELEMENT constructor
+built-in parseInt
+built-in parseFloat
+built-in isNaN
+built-in isFinite
+built-in %TypedArray% from of
+built-in %TypedArray%.prototype @@iterator at buffer byteLength byteOffset constructor copyWithin entries every fill filter find findIndex forEach includes indexOf join keys lastIndexOf length map reduce reduceRight reverse set slice some sort subarray toLocaleString toString values
+built-in %Iterator%.prototype @@iterator
+built-in %Generator%.prototype @@toStringTag constructor next return throw
+built-in globalThis
+built-in undefined
+built-in NaN
+built-in Infinity
+type declare module "tsos:driver" {
+type /** The number of the interface this kernel has: the driver's own, or later. */
+type export const kernelInterface: number;
+type /** Once, at the top level, which may touch no hardware. */
+type export function defineDriver(d: Driver): void;
+type export interface Driver {
+type /** [a-z0-9-], at most 32: the files' name too. */
+type name: string;
+type title: string;
+type manufacturer: string;
+type class: "Net" | "Media" | "System";
+type matches: readonly PciMatch[];
+type /** Null, or a throw, before it has waited for anything that wasn't there yet (an await of something that's settled already is no wait): it doesn't take the device, and the next driver that matches is asked. Later, a throw or null is a failure: the device stays its own, stopped, with that for its problem. A driver that runs for 10 seconds without waiting is ended, and has no device any more. */
+type start: (dev: Device) => Running | null | Promise<Running>;
+type export interface PciMatch {
+type vendor?: number;
+type device?: number;
+type classCode?: number;
+type subclass?: number;
+type progIf?: number;
+type name?: string;
+type export interface Running {
+type /** A few words, for Devices and lsdev. Called often: cheap, no hardware. */
+type status?: () => string;
+type /** Quiets the hardware. What `dev` gave is taken back after it: registers throw from then on. */
+type stop?: () => void;
+type export interface Device {
+type readonly path: string;
+type readonly vendor: number;
+type readonly device: number;
+type readonly revision: number;
+type readonly subsystemVendor: number;
+type readonly subsystemDevice: number;
+type readonly classCode: number;
+type readonly subclass: number;
+type readonly progIf: number;
+type /** True once it's stopped: loops end on it. */
+type readonly gone: boolean;
+type readonly config: Registers;
+type /** BAR n, memory or I/O ports alike; turns its decoding on. Throws if there's none. */
+type readonly bar: (n: number) => Registers;
+type /** Lets it reach memory (DMA, MSI). */
+type readonly busMaster: () => void;
+type readonly dma: (bytes: number, o?: DmaOptions) => Dma;
+type /** Once. The handler runs from the event loop, never inside the interrupt; a shared line's may have nothing to do. INTx is off for good once the handler threw, or when the device goes on raising it whatever it does. */
+type readonly interrupts: (handler: (vector: number) => void, o?: InterruptOptions) => Interrupts;
+type /** What's wrong with it after the start; null: nothing any more. */
+type readonly problem: (why: string | null) => void;
+type /** Little-endian. Outside of it, or not aligned, is a RangeError. What's read isn't negative; of what's written, the low bits count. */
+type export interface Registers {
+type readonly size: number;
+type readonly read8: (at: number) => number;
+type readonly read16: (at: number) => number;
+type readonly read32: (at: number) => number;
+type readonly write8: (at: number, v: number) => void;
+type readonly write16: (at: number, v: number) => void;
+type readonly write32: (at: number, v: number) => void;
+type export interface DmaOptions {
+type /** A power of two, at most 4096 (64). */
+type align?: number;
+type /** The address bits the device has, 24 to 64 (32). */
+type addressBits?: number;
+type /** Zeroed and contiguous. A page or less doesn't cross a page's boundary. */
+type export interface Dma {
+type /** The device's, below 2^53. */
+type readonly address: number;
+type /** A part of `bytes.buffer`, which has other pieces too: another view of this one is made with `bytes.byteOffset` and `bytes.length`. */
+type readonly bytes: Uint8Array;
+type /** The same memory, whole words of it. */
+type readonly words: Uint32Array;
+type export interface InterruptOptions {
+type /** At most so many vectors (1). There may be fewer; 32 is the most one gets. */
+type max?: number;
+type kinds?: readonly ("msix" | "msi" | "intx")[];
+type export interface Interrupts {
+type readonly kind: "msix" | "msi" | "intx";
+type readonly count: number;
+type /** "MSI-X (2 vectors)" */
+type readonly description: string;
+type /** Before a doorbell, and between looks at memory the device writes. */
+type export function barrier(): void;
+type /** Milliseconds since the system started, with a fraction. */
+type export function now(): number;
+type export function sleep(ms: number): Promise<void>;
+type /** Calls `f` once, `ms` from now, unless it's cancelled. Timers (and sleeps) end in the order they're due. A throw of `f` is written to the log. */
+type export function timer(ms: number, f: () => void): Timer;
+type export interface Timer {
+type readonly cancel: () => void }
+type /** A line of the system's log, after the driver's name. */
+type export function log(text: string): void;
+type export function addNetwork(dev: Device | UsbInterface, card: NetworkCard): Network;
+type export interface NetworkCard {
+type description: string;
+type /** 6 bytes. */
+type mac: Uint8Array;
+type /** 1500 */
+type mtu?: number;
+type /** A frame of 60 to `mtu` + 14 bytes, without FCS, the driver's only during the call. False: there's no room, and it's dropped. Not called while there's no link. */
+type send: (frame: Uint8Array) => boolean;
+type /** All the groups wanted now, 6 bytes each. Without it, the driver takes every multicast frame. */
+type multicast?: (groups: readonly Uint8Array[]) => void;
+type export interface Network {
+type /** "eth0" */
+type readonly name: string;
+type /** Without FCS. It's copied: a piece of the ring will do. */
+type readonly received: (frame: Uint8Array) => void;
+type /** Null: no link, as it is until this is called. */
+type readonly link: (l: {
+type mbps: number;
+type fullDuplex: boolean }
+type | null) => void;
+type /** Frames the card had no room for. */
+type readonly dropped: (frames: number) => void;
+type export function addSound(dev: Device, out: SoundOutput): Sound;
+type export interface SoundOutput {
+type description: string;
+type /** Frames a second, best first: 1000 to 384000. */
+type rates: readonly number[];
+type /** The most it plays, 1 to 8. */
+type channels: number;
+type /** The address bits it has for the ring, 24 to 64 (32). */
+type addressBits?: number;
+type /** Plays the ring over and over, calling elapsed() every period. A throw: it can't. */
+type start: (s: SoundStream) => void;
+type /** The frame of the ring it's reading. At once. */
+type position: () => number;
+type stop: () => void;
+type /** 0 to 1 (0 dB), where it has amplifiers. */
+type setVolume?: (volume: number, muted: boolean) => void;
+type export interface SoundStream {
+type /** One of `rates`, and at most `channels`. */
+type readonly rate: number;
+type readonly channels: number;
+type /** The ring's: 2 to 32 periods, at most 1 MiB. */
+type readonly frames: number;
+type /** A period's frames, whose bytes (2 a sample) are a multiple of 128. */
+type readonly period: number;
+type /** Silence, page aligned: signed 16-bit samples, interleaved. */
+type readonly ring: Dma;
+type export interface Sound {
+type readonly name: string;
+type readonly elapsed: () => void;
+type /** What defineDriver is for PCI devices, for USB's: a file has one of the two. */
+type export function defineUsbDriver(d: UsbDriver): void;
+type export interface UsbDriver {
+type name: string;
+type title: string;
+type manufacturer: string;
+type class: "Net" | "Ports" | "System";
+type matches: readonly UsbMatch[];
+type /** As Driver's; once for each interface of a device that matches. What's asked of a device takes a wait: whose it is has to be seen by what's here at once. */
+type start: (dev: UsbInterface) => Running | null | Promise<Running>;
+type /** The device's IDs, the interface's class. */
+type export interface UsbMatch {
+type vendor?: number;
+type product?: number;
+type class?: number;
+type subclass?: number;
+type protocol?: number;
+type name?: string;
+type /** An interface of a USB device that's in its configuration already. What's asked of it fails with a UsbError; once it's unplugged, all of it does. */
+type export interface UsbInterface {
+type readonly path: string;
+type readonly vendor: number;
+type readonly product: number;
+type /** bcdDevice: 0x0400 is 4.00. */
+type readonly release: number;
+type /** "" where it has none. */
+type readonly manufacturerName: string;
+type readonly productName: string;
+type readonly serialNumber: string;
+type readonly speed: "low" | "full" | "high" | "super";
+type /** Its number, and its class. */
+type readonly number: number;
+type readonly class: number;
+type readonly subclass: number;
+type readonly protocol: number;
+type readonly endpoints: readonly UsbEndpoint[];
+type /** The interface's descriptors, whole, its own first: for those of its class. */
+type readonly descriptors: Uint8Array;
+type /** True once it's unplugged, or stopped: loops end on it. */
+type readonly gone: boolean;
+type /** At most `length` bytes, at most 65535. */
+type readonly controlIn: (setup: UsbSetup, length: number) => Promise<Uint8Array>;
+type readonly controlOut: (setup: UsbSetup, bytes?: Uint8Array) => Promise<void>;
+type /** Settles once the device has sent something: at most `length` bytes, at most 1 MiB; fewer when it sent fewer. */
+type readonly read: (e: UsbEndpoint, length: number) => Promise<Uint8Array>;
+type /** Settles once the device has it all. Those of an endpoint go in order. */
+type readonly write: (e: UsbEndpoint, bytes: Uint8Array) => Promise<void>;
+type /** Calls off what's under way there, which fails as "cancelled". */
+type readonly cancel: (e: UsbEndpoint) => Promise<void>;
+type /** After a "stall" or an "error" there, before anything else. */
+type readonly clearHalt: (e: UsbEndpoint) => Promise<void>;
+type readonly problem: (why: string | null) => void;
+type export interface UsbEndpoint {
+type /** With 0x80 where it's in. */
+type readonly address: number;
+type readonly direction: "in" | "out";
+type readonly type: "bulk" | "interrupt" | "isochronous";
+type /** The most a packet has. */
+type readonly packetSize: number;
+type /** Standard requests may only ask (GET_STATUS and the like): what changes the device's address, configuration and interfaces is the system's. */
+type export interface UsbSetup {
+type type: "standard" | "class" | "vendor";
+type to: "device" | "interface" | "endpoint";
+type request: number;
+type /** 0 */
+type value?: number;
+type /** 0; for an interface its number, as the device wants it. */
+type index?: number;
+type export interface UsbError extends Error {
+type readonly status: "stall" | "timeout" | "cancelled" | "gone" | "error";
+type export function addSerial(dev: UsbInterface, port: SerialHardware): Serial;
+type export interface SerialHardware {
+type description: string;
+type /** Somebody opens it: sets the line, DTR and RTS, and from then on what comes is received(). A RangeError for a line it can't have; the line as it's set, where that's another. */
+type open: (line: SerialLine, dtr: boolean, rts: boolean) => Promise<SerialLine | void>;
+type /** Writes still under way have to end. */
+type close: () => Promise<void>;
+type /** As open: the line stays as it was if this throws. Each of these is called once the one before it is done; writes are among themselves. */
+type setLine: (line: SerialLine) => Promise<SerialLine | void>;
+type setModem: (dtr: boolean, rts: boolean) => Promise<void>;
+type setBreak: (on: boolean) => Promise<void>;
+type /** Settles once the hardware has it all. */
+type write: (bytes: Uint8Array) => Promise<void>;
+type export interface SerialLine {
+type readonly rate: number;
+type readonly dataBits: 5 | 6 | 7 | 8;
+type readonly parity: "none" | "odd" | "even" | "mark" | "space";
+type readonly stopBits: 1 | 1.5 | 2;
+type /** RTS/CTS flow control. */
+type readonly rtscts: boolean;
+type export interface Serial {
+type /** "ttyUSB0" */
+type readonly name: string;
+type /** Settles when there's room for so many bytes, or nobody has it open: before a read of so many. */
+type readonly room: (bytes: number) => Promise<void>;
+type /** It's copied. What there's no room for is lost. */
+type readonly received: (bytes: Uint8Array) => void;
+type /** The lines that come in; those left out are as they were. */
+type readonly lines: (l: {
+type cts?: boolean;
+type dsr?: boolean;
+type dcd?: boolean;
+type ri?: boolean }) => void;
+type /** What went wrong, or came, on the line besides its data. */
+type readonly event: (e: "break" | "framing" | "parity" | "overrun") => void;
+file language.sys e2e1fdfa255fa175f84fea0253f62cbd1fde5972418657a503776ec7c86d78f2
+file language.inf 9cc376d5713bf0de9f25ab3117bbb9b0be8ce9bea06690218fb841e840b5d3c8
+file edu.sys dd923dfc1c28b39e7af728312574ea102048717b1d4e79058725e681c3b1f6cd
+file edu.inf 1a543d437a1072ce94a94efc17ca99ed5fee551e62e859bbe95d26fdc43671e8
+file pro1000.sys 6d45d15b50b57d9b5a11047c6124bc60cc55f2a1bf72722435e916a5ab7cc5fd
+file pro1000.inf 97497df33702e0ef3e2c4ca4c3e67f7a0fcb7f54afcc4a50c8d10596da03715e
+file ft232.sys 4d212f542d83ae3cde515ad3d2672b28224c25061d021c5808655ea70efc6d41
+file ft232.inf c72e52da47654d2cd9f00aae5b7dea0753c7b65c247c4f710f504b14ff5f60c2

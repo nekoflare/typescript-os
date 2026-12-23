@@ -1,0 +1,282 @@
+# Interface 1: what a driver's compiled code has of the kernel, all named tsos_NAME.
+# A line: the interface it came with, whose, its C declaration. "=": the
+# runtime's jsos_NAME, as it is; "own": sdk.c's; "tls": a thread-local variable.
+# Lines are only added. !: doesn't return. ~: does arithmetic only (const). What's
+# said here is recorded with the interface (kernel/tests/sdk/1.txt), as the lines are.
+#
+# x86-64, System V. What's promised of the values that cross it, besides the
+# declarations:
+#
+# - jsval, a value, 64 bits. Below 0xFFF9<<48 it's a double, and there's one
+#   NaN, 0x7FF8<<48. 0xFFF9<<48 | n is undefined (n 0), null (1), false (2),
+#   true (3), and the hole (4: no value; what for_of_next gives at the end, a
+#   binding before its declaration has run, an array's missing element).
+#   Equal bits are the same value, but NaN's. The bits of anything else mean
+#   nothing: 0xFFF9<<48 and up that's none of these is a string, an object, ...,
+#   or something later interfaces have.
+# - jsos_code is jsval f(jsval callee, jsval self, uint64_t argc, const jsval *argv).
+# - What a value refers to, or an address in what it refers to (slots, function),
+#   is neither moved nor freed while that's on the stack, in a register, in a
+#   coroutine's frame or in the file's thread-local variables.
+# - slots: where the variables of what env_new and box_new made are (box_new's
+#   one). It's never read by the call, so any word may be given; after any but
+#   a number is stored there, `wrote` is called with the cell.
+# - A cache is 8 words, aligned to 64 bytes, of a thread-local variable's; a
+#   place in the code has its own for one key, a string of string()'s. A
+#   handler is 32 words. for_of_start's position and `next` are for the other
+#   three. What's in any of them is the kernel's.
+# - try: registers the handler, and gives 0; and gives 1 when what was called
+#   since threw, once the handler is registered no more (`caught` is what was
+#   thrown). It returns twice, as setjmp does. try_end: that handler, and those
+#   registered since, are registered no more. A coroutine ends its own before it
+#   suspends and registers them again after.
+# - view: of a typed array: struct { void *data; uint64_t length; uint32_t kind; }
+#   (24 bytes), which hold for as long as it's there; kinds are 0 Int8, 1 Uint8,
+#   2 Uint8Clamped, 3 Int16, 4 Uint16, 5 Int32, 6 Uint32, 7 Float32, 8 Float64.
+#   0: it's no typed array, one whose kind is above max_kind, or one whose memory
+#   may go or change its size: then it's read and written by get_keyed and so on.
+# - A coroutine's frame (coro_alloc gives it, zeros) starts with
+#   void (*)(void *frame), which goes on with it.
+# - Attributes: 1 writable, 2 enumerable, 4 configurable. A function's flags: 1
+#   `new` may call it, 2 it's a class's constructor, 4 of one that extends
+#   another (it gets new.target as `this`), 8 async, 16 a generator. resume_mode:
+#   0 next, 1 throw, 2 return. yield_star_step: 0 yielded, 1 done, 2 return from
+#   here.
+# - A function throws what ECMAScript has it throw, with V8's message. Where one takes
+#   `what`, that's the source's text for the value in the message ("dev.start"): 0
+#   where there's none, and then the message says the value.
+# - throw_message's text starts with the error's name: "TypeError: ...". So do
+#   global_get's and global_set's.
+# - Functions start by comparing the stack pointer with stack_limit: below it
+#   they call stack_overflow. math_pristine: Math is as it was made.
+# ---- operators: ECMAScript's, of any two values. `a in b`, `a instanceof b`.
+1 = jsval add(jsval a, jsval b)
+1 = jsval sub(jsval a, jsval b)
+1 = jsval mul(jsval a, jsval b)
+1 = jsval div(jsval a, jsval b)
+1 = jsval mod(jsval a, jsval b)
+1 = jsval exp(jsval a, jsval b)
+1 = jsval lt(jsval a, jsval b)
+1 = jsval gt(jsval a, jsval b)
+1 = jsval le(jsval a, jsval b)
+1 = jsval ge(jsval a, jsval b)
+1 = jsval strict_eq(jsval a, jsval b)
+1 = jsval strict_ne(jsval a, jsval b)
+1 = jsval loose_eq(jsval a, jsval b)
+1 = jsval loose_ne(jsval a, jsval b)
+1 = jsval bit_and(jsval a, jsval b)
+1 = jsval bit_or(jsval a, jsval b)
+1 = jsval bit_xor(jsval a, jsval b)
+1 = jsval shl(jsval a, jsval b)
+1 = jsval sar(jsval a, jsval b)
+1 = jsval shr(jsval a, jsval b)
+1 = jsval bit_not(jsval v)
+1 = jsval neg(jsval v)
+1 = jsval inc(jsval v)
+1 = jsval dec(jsval v)
+1 = jsval in(jsval key, jsval o)
+1 = jsval instanceof(jsval v, jsval constructor)
+1 = jsval typeof(jsval v)
+# ---- conversions
+# truthy, is_nullish (undefined or null): 0 or not.
+# to_number, to_numeric (a BigInt stays one), to_string: ECMAScript's.
+# to_number_mix: ToNumber of an operand whose other one is a number: a TypeError for a
+#   BigInt, that they can't be mixed. to_number_ushr: the same for >>>, which BigInts
+#   haven't.
+# string_concat: of two strings.
+# math_replaced: calls `f`, which the driver put in the place of a function of Math's
+#   that's worked out in place otherwise, with Math as `this`. `what` is that one's name
+#   ("Math.sqrt"); if it gives anything but a number, the agent ends with `not_number`.
+1 = int truthy(jsval v)
+1 = int is_nullish(jsval v)
+1 = jsval to_number(jsval v)
+1 = double to_number_mix(jsval v)
+1 = double to_number_ushr(jsval v)
+1 = jsval to_numeric(jsval v)
+1 = jsval to_string(jsval v)
+1 = jsval string_concat(jsval a, jsval b)
+1 = double math_replaced(jsval f, uint64_t argc, const jsval *argv, const char *what, const char *not_number)
+# ---- properties: `key` is any value (ToPropertyKey); all is as in strict mode.
+# get, get_keyed: o[key]. The two do the same: get_keyed is for keys that are indices
+#   mostly. set_keyed: o[key] = v.
+# define: an own data property, made or replaced, with those attributes.
+# define_getter, define_setter: half of an accessor; the attributes are for a new one.
+# delete: true, or a TypeError.
+# super_get: super[key] in a method of `home`, whose prototype it looks in, with
+#   `receiver` as `this`.
+# object_new: {}. object_literal_proto: `{ __proto__: proto }`: o's prototype, if proto
+#   is an object or null. object_rest: a new object with `o`'s own enumerable properties
+#   but those of the array `excluded`. object_spread: `{ ...from }` into `to`.
+# regexp_new: /source/flags, a new one, of two strings.
+# for_in_keys: an array of the strings that `for (k in v)` goes through.
+# global_get, global_set: a global's value, by its name; `message` is thrown
+#   (throw_message) if there's none. global_typeof: typeof it, "undefined" if there's
+#   none.
+1 = jsval get(jsval o, jsval key)
+1 = jsval get_keyed(jsval o, jsval key)
+1 = void set_keyed(jsval o, jsval key, jsval v)
+1 = void define(jsval o, jsval key, jsval v, uint64_t attributes)
+1 = void define_getter(jsval o, jsval key, jsval getter, uint64_t attributes)
+1 = void define_setter(jsval o, jsval key, jsval setter, uint64_t attributes)
+1 = jsval delete(jsval o, jsval key)
+1 = jsval super_get(jsval home, jsval key, jsval receiver)
+1 = jsval object_new(void)
+1 = void object_literal_proto(jsval o, jsval proto)
+1 = jsval object_rest(jsval o, jsval excluded)
+1 = void object_spread(jsval to, jsval from)
+1 = jsval regexp_new(jsval source, jsval flags)
+1 = jsval for_in_keys(jsval v)
+1 = jsval global_get(jsval name, const char *message)
+1 = void global_set(jsval name, jsval v, const char *message)
+1 = jsval global_typeof(jsval name)
+# ---- arrays. Where it says `a`, it's an array that jsosc's code made itself.
+# array_new: of `length` holes. array_init: a[i] = v, i below its length.
+# array_from: of `count` values. array_push, array_push_hole: one more at its end.
+# array_length_raw: its length. array_at_raw: a[i], undefined for a hole.
+# array_pattern_fast: whether `[x, y] = v` may read v's elements by index: it's an array,
+#   and stepping its iterator would show nothing else.
+# array_rest_from: a new array of a's elements from `start` on.
+# spread_into: adds what `iterable` gives to a's end. `what`: 0 for `[...iterable]`; ""
+#   says the value in the TypeError, anything else is the text for it.
+# arguments_new: an arguments object. rest_array: an array of argv from `start` on.
+1 = jsval array_new(uint64_t length)
+1 = void array_init(jsval a, uint64_t i, jsval v)
+1 = jsval array_from(const jsval *values, uint64_t count)
+1 = void array_push(jsval a, jsval v)
+1 = void array_push_hole(jsval a)
+1 = uint64_t array_length_raw(jsval a)
+1 = jsval array_at_raw(jsval a, uint64_t i)
+1 = int array_pattern_fast(jsval v)
+1 = jsval array_rest_from(jsval a, uint64_t start)
+1 = void spread_into(jsval a, jsval iterable, const char *what)
+1 = jsval arguments_new(uint64_t argc, const jsval *argv)
+1 = jsval rest_array(uint64_t argc, const jsval *argv, uint64_t start)
+# ---- calls. argv is the caller's, and has to stay for the call only.
+# call: f.call(self, ...argv). construct: new f(...argv). With _spread, the arguments are
+#   the elements of the array `args`.
+1 = jsval call(jsval f, jsval self, uint64_t argc, const jsval *argv)
+1 = jsval call_spread(jsval f, jsval self, jsval args, const char *what)
+1 = jsval construct(jsval f, uint64_t argc, const jsval *argv, const char *what)
+1 = jsval construct_spread(jsval f, jsval args, const char *what)
+# ---- closures, classes
+# closure_env: the `env` that closure_new or class_new was given for the function `f`.
+# class_extend: `class c extends parent`, whose prototype object is `proto`.
+# env_new: a cell of `count` variables, each undefined. box_new: of one, the hole.
+# In a derived constructor, whose `this` is the hole at first:
+#   super_construct: super(...argv) of `c`, new.target being `target`: the new object.
+#   super_bind: what comes right after: runs c's fields on `o`, and gives it; a
+#   ReferenceError if `before`, what `this` was, isn't the hole.
+#   derived_return: what the constructor gives, `v` being what it returned.
+# destructure_check: a TypeError for undefined and null, which no pattern takes.
+1 = jsval closure_env(jsval f)
+1 = void class_extend(jsval c, jsval proto, jsval parent)
+1 = jsval env_new(uint64_t count)
+1 = jsval box_new(void)
+1 = jsval derived_return(jsval v, jsval self)
+1 = jsval super_bind(jsval c, jsval o, jsval before)
+1 = jsval super_construct(jsval c, jsval target, uint64_t argc, const jsval *argv)
+1 = jsval super_construct_spread(jsval c, jsval target, jsval args)
+1 = void destructure_check(jsval v)
+# ---- private names (#x)
+# private_name: a new one, for a class's evaluation; `text` is its name in messages.
+# private_define: a field of a new object: a TypeError if it has it. private_get,
+#   private_set: a TypeError if it hasn't.
+# private_brand_add, private_brand_check: that `o` has a class's private methods, by a
+#   private name of the class's; private_static_check: that it's the class `c` itself,
+#   called `name`.
+# private_in: `#x in o`, `name` being the private name, the brand, or for a static
+#   method the class; `text` is what's written before `in`.
+1 = jsval private_name(jsval text)
+1 = void private_define(jsval o, jsval name, jsval v)
+1 = jsval private_get(jsval o, jsval name)
+1 = void private_set(jsval o, jsval name, jsval v)
+1 = jsval private_in(jsval name, jsval o, jsval text)
+1 = void private_static_check(jsval o, jsval c, jsval name)
+1 = void private_brand_add(jsval o, jsval brand)
+1 = void private_brand_check(jsval o, jsval brand)
+# ---- iteration
+# for_of_start: an iterator of `v` (which may be `v` itself), with `position` and `next`
+#   set for the others. `what` is as spread_into's.
+# for_of_next: the next value, or the hole at the end, after which it isn't called again.
+# for_of_close: the loop is left before its end: calls the iterator's `return`.
+#   for_of_close_quietly: the same as a throw leaves it: what `return` does is ignored.
+# iterator_next_method: its `next`.
+1 = jsval for_of_start(jsval v, const char *what, uint64_t *position, jsval *next)
+1 = jsval for_of_next(jsval iterator, jsval next, uint64_t *position)
+1 = void for_of_close(jsval iterator, uint64_t *position)
+1 = void for_of_close_quietly(jsval iterator, uint64_t *position)
+1 = jsval iterator_next_method(jsval iterator)
+# ---- throwing
+# throw: `throw v`, to the handler registered last (try). caught: what was thrown,
+#   where try gave 1.
+1 = !void throw(jsval v)
+1 = !void throw_message(const char *message)
+1 = jsval caught(void)
+1 = !void stack_overflow(void)
+# ---- coroutines: async functions and generators. Whoever goes on with one calls the
+# function its frame starts with; that one returns when it suspends, or is done.
+# coro_alloc: a frame of `size` bytes, zeros but for what's the kernel's before it.
+# async_start: the function's promise, made as it's called. async_resolve,
+#   async_reject: how it settles; the frame isn't gone on with after that.
+# await: has the coroutine gone on with once `v` has settled; it suspends right after.
+#   await_result: called then: the value, or a throw of the reason.
+# generator_start: the generator object of a call of `callee`, which suspends right after.
+#   generator_return: its body returned `v`. generator_throw: it threw `v`.
+# yield: `v` is what the caller of next() gets; it suspends right after.
+# resume_mode, resume_value: how it's gone on with after that, and with what.
+# yield_star_iterator: the iterator of `yield* v`. yield_star_step: hands it on what the
+#   generator was gone on with (`mode` and `received`; 0 and undefined at first): for 0
+#   it suspends right after; for 1 and 2 resume_value is the value.
+1 = void *coro_alloc(uint64_t size)
+1 = jsval async_start(void *frame)
+1 = void async_resolve(void *frame, jsval v)
+1 = void async_reject(void *frame, jsval reason)
+1 = void await(void *frame, jsval v)
+1 = jsval await_result(void *frame)
+1 = jsval generator_start(void *frame, jsval callee)
+1 = void generator_return(void *frame, jsval v)
+1 = !void generator_throw(void *frame, jsval v)
+1 = void yield(void *frame, jsval v)
+1 = uint64_t resume_mode(void *frame)
+1 = jsval resume_value(void *frame)
+1 = jsval yield_star_iterator(jsval v)
+1 = uint64_t yield_star_step(void *frame, jsval iterator, jsval next, uint64_t mode, jsval received)
+# ---- what a file makes once in each agent, before its code runs, and keeps in its
+# thread-local variables
+# string: of `length` code units, a byte each or, if `wide`, two. The same one for the
+#   same text: it's a key of the caches'. bigint: of decimal digits, 0 at the end.
+# function: what closure_new and class_new make functions of. `source` is what its
+#   toString gives, or undefined; `length` its length.
+# global: a global's value by its name, or undefined.
+# caches: gets `count` caches, one after another, ready.
+1 own jsval string(const void *units, uint64_t length, int wide)
+1 own jsval bigint(const char *digits)
+1 own const void *function(jsos_code code, jsval name, jsval source, uint32_t length, uint32_t flags)
+1 own jsval global(const char *name)
+1 own void caches(uint64_t *caches, uint64_t count)
+# ---- the same with caches, or in one call
+# get_cached, set_cached, define_cached: get, set_keyed and define, with a cache.
+# invoke: call, with the text for the TypeError.
+# slots, wrote, view: above.
+# closure_new: a function; `env` is what closure_env gives in it, any value.
+# class_new: a class's constructor. `fields` is a function that's called with each new
+#   object as `this`, for its fields, or undefined.
+# object_literal: a new object with `count` properties, writable, enumerable and
+#   configurable, in that order.
+# template_object: the strings of a tagged template; `site` is a variable that's
+#   undefined at first, and keeps it. An undefined `cooked` is one that isn't valid.
+1 own jsval get_cached(jsval o, jsval key, uint64_t *cache)
+1 own void set_cached(jsval o, jsval key, jsval v, uint64_t *cache)
+1 own void define_cached(jsval o, jsval key, jsval v, uint64_t attributes, uint64_t *cache)
+1 own jsval invoke(jsval f, jsval self, uint64_t argc, const jsval *argv, const char *what)
+1 own ~jsval *slots(jsval cell)
+1 own void wrote(jsval cell)
+1 own int view(jsval v, uint32_t max_kind, struct tsos_view *out)
+1 own jsval closure_new(const void *function, jsval env)
+1 own jsval class_new(const void *function, jsval env, jsval fields)
+1 own jsval object_literal(const jsval *keys, const jsval *values, uint64_t count)
+1 own jsval template_object(jsval *site, const jsval *cooked, const jsval *raw, uint64_t count)
+1 own int try(uint64_t *handler)
+1 own void try_end(uint64_t *handler)
+1 tls uintptr_t stack_limit
+1 tls uint8_t math_pristine

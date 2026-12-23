@@ -69,11 +69,13 @@ const good = {
   class: "Net",
   provider: "TypeScriptOS",
   abi: "x86_64-1",
+  interface: null,
   drivers: [
     {
       name: "e1000",
       file: "e1000.sys",
       module: "drivers/e1000/main",
+      interface: null,
       agent: null,
       class: "Net",
       sha256: SUM,
@@ -167,6 +169,18 @@ same(
   );
 }
 
+// One that's made with the driver SDK, as tsos-driver writes it.
+const SDK = GOOD.replace(
+  "Abi=x86_64-1",
+  "Interface=1\nDriverVer=1.0.0",
+).replace("Module=drivers/e1000/main\n", "");
+same("one of the SDK's", parse(SDK), {
+  ...good,
+  abi: null,
+  interface: 1,
+  drivers: [{ ...good.drivers[0], module: "", interface: 1 }],
+});
+
 for (const [id, want] of [
   ["PCI\\VEN_8086&DEV_100E", { pci: { vendor: 0x8086, device: 0x100e } }],
   ["PCI\\VEN_8086", { pci: { vendor: 0x8086 } }],
@@ -230,6 +244,79 @@ function refused(what, why, from, to) {
   }
 }
 refused("nothing", /no Signature/, () => "");
+const sdk = (from, to) => () => SDK.replace(from, () => to);
+refused(
+  "both Abi and Interface",
+  /both Abi and Interface/,
+  "Abi=",
+  "Interface=1\nAbi=",
+);
+for (const n of ["0", "01", "1.0", "-1", "x", "9999999999"])
+  refused(
+    `interface ${n}`,
+    /line 6: Interface isn't a number/,
+    sdk("Interface=1", `Interface=${n}`),
+  );
+refused(
+  "the SDK's with a module",
+  /Module isn't for one with Interface/,
+  sdk("Driver=", "Module=a/b\nDriver="),
+);
+refused(
+  "the SDK's with an agent",
+  /Agent isn't for one with Interface/,
+  sdk("Driver=", "Agent=usb\nDriver="),
+);
+refused("the SDK's without a sum", /has no Sha256/, sdk(/Sha256.*\n/, ""));
+refused(
+  "the SDK's for both buses",
+  /is for PCI or USB, not both/,
+  sdk("PCI\\VEN_8086&DEV_100E", "USB\\VID_0403"),
+);
+refused(
+  "the SDK's for something else",
+  /is for PCI or USB$/,
+  sdk("PCI\\VEN_8086&DEV_100E", "ACPI\\PNP0303"),
+);
+// One for a later interface: had for the devices that are known here, so that they say
+// what it needs; and nothing else is wrong with it, whatever it says.
+const LATER = SDK.replace("Interface=1", "Interface=1000");
+{
+  const later = parse(
+    LATER.replace(
+      "PCI\\VEN_8086&DEV_100E",
+      "ACPI\\PNP0501, PCI\\VEN_8086&DEV_100E&SUBSYS_00010002, USB\\VID_0403, PCI\\CC_02, HDAUDIO\\FUNC_01",
+    ),
+  );
+  same("a later one's interface", later.interface, 1000);
+  same("a later one's bus", later.drivers[0].matches[0], {
+    usb: { vendor: 0x403 },
+  });
+  same("and no other", later.drivers[0].matches.length, 1);
+  same("a later one", parse(LATER).drivers[0].matches, good.drivers[0].matches);
+}
+for (const [what, from, to] of [
+  ["no ID that's known", /PCI\\[^,\n]*/g, "ACPI\\PNP0501"],
+  ["another file", "ServiceBinary=", "Firmware="],
+  ["other sections", "[Manufacturer]", "[Makers]"],
+])
+  refused(
+    `a later one with ${what}`,
+    /^needs driver interface 1000; this kernel has \d+$/,
+    () => LATER.replace(from, to),
+  );
+same(
+  "the SDK's for USB",
+  parse(SDK.replace(/PCI\\VEN_8086/g, "USB\\VID_0403").replace(/DEV_/g, "PID_"))
+    .drivers[0].matches[1],
+  { usb: { vendor: 0x403, product: 0x10d3 } },
+);
+refused(
+  "the SDK's with two drivers",
+  /e1000\.sys has a driver already/,
+  () =>
+    `${SDK.replace("[Models]", '[Models]\n"x"=other, PCI\\VEN_1234')}\n[other]\nDriver=other\nServiceBinary=e1000.sys\nSha256=${SUM}\n`,
+);
 refused(
   "an agent that's a path",
   /Agent isn't/,

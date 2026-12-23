@@ -11,7 +11,11 @@
 #define JSOS_CORO_H
 #include "builtins.h"
 
+#ifdef JSOS_SCRAMBLE  // (object.h)
+enum { CORO_H2, CORO_H0, CORO_H1, CORO_HEADER_WORDS = 5 };
+#else
 enum { CORO_H0, CORO_H1, CORO_H2, CORO_HEADER_WORDS };
+#endif
 #define CORO_HEADER (CORO_HEADER_WORDS * 8)
 
 static inline jsval *coro_header(void *hdl) { return (jsval *)((uint8_t *)hdl - CORO_HEADER); }
