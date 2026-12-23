@@ -821,6 +821,14 @@ interface Hot {
   locator: Locator;
 }
 
+/** Where to read the types the input had before they were taken away (`Compiler.saidType`). */
+interface Types {
+  /** The input's files, by `Loc.file`, and their lines once they're read. */
+  files: string[];
+  lines: (string[] | null)[];
+  locator: Locator;
+}
+
 /** What compiling a module gives besides its C: its interface, and the modules whose interfaces it used (for make). */
 export interface Compiled {
   c: string;
@@ -899,6 +907,7 @@ export class Compiler {
   debug: Locator | null = null;
   /** The functions a profile found hot (`--hot`). */
   hot: Hot | null = null;
+  private types: Types | null = null;
   /** The classes and functions being compiled, outermost first: what a function's name is qualified with. */
   debugNames: string[] = [];
   /** The private names of the classes being compiled, innermost last. */
@@ -932,6 +941,34 @@ export class Compiler {
     );
     this.hot = { names, files: files.map((f) => f.split("/").pop() ?? f), locator };
     return this;
+  }
+
+  /** Take hints from the types in the files the input was made of (TypeScript's, by its source map). */
+  withTypes(files: string[], locator: Locator): this {
+    this.types = { files, lines: [], locator };
+    return this;
+  }
+
+  /**
+   * The type the parameter `id` has where it comes from (`px: Uint32Array`,
+   * `x: number`), if it's one name. Only a hint: types aren't checked when
+   * the code runs, so whoever uses it checks.
+   */
+  saidType(id: Node): string | null {
+    const t = this.types;
+    const at = t?.locator.locate(id.start);
+    if (!t || !at) return null;
+    let lines = t.lines[at.file];
+    if (lines === undefined) {
+      try {
+        lines = fs.readFileSync(t.files[at.file], "utf8").split("\n");
+      } catch {
+        lines = null;
+      }
+      t.lines[at.file] = lines;
+    }
+    // (Its name may be another here: esbuild renames what would clash.)
+    return /^[\w$]+\s*:\s*(\w+)(?:<\w+>)?\s*(?:[,)]|$)/.exec(lines?.[at.line - 1]?.slice(at.col - 1) ?? "")?.[1] ?? null;
   }
 
   /** Compile as module `id` of a program of several (`entry`: the one jsos_main starts), instead of as a whole program. */

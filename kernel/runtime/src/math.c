@@ -11,6 +11,13 @@ JSOS_AGENT jsval jsos_global_Math;
 // clears it when anything changes the Math object.
 JSOS_AGENT uint8_t jsos_math_pristine;
 
+double jsos_math_replaced(jsval f, uint64_t argc, const jsval *argv, const char *what, const char *not_number);
+double jsos_math_replaced(jsval f, uint64_t argc, const jsval *argv, const char *what, const char *not_number) {
+  jsval v = jsos_callee_code(f, what)(f, jsos_global_Math, argc, argv);
+  if (!js_is_number(v)) jsos_trap(not_number);
+  return js_to_number(v);
+}
+
 #define NUM(i) js_to_number(ARG(i))
 
 static double floor_(double x) { return __builtin_floor(x); }

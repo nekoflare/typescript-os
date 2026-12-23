@@ -132,6 +132,7 @@ function main(argv: string[]): void {
   if (debug || hotFile !== null) {
     const [files, locator] = locate();
     if (debug) compiler.withDebug(locator, files);
+    compiler.withTypes(files, locator);
     if (hotFile !== null) {
       let list: string;
       try {

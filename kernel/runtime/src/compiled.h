@@ -160,6 +160,9 @@ extern JSOS_AGENT jsval jsos_global_Object, jsos_global_Function, jsos_global_Ar
     jsos_global_Date;
 // math.c: whether Math is as the runtime made it (inline Math calls).
 extern JSOS_AGENT uint8_t jsos_math_pristine;
+// Calls `f`, which `what` (Math.sqrt, say) was replaced by, for compiled code
+// that inlines the real one: the number it returns, or a trap that says `not_number`.
+__attribute__((cold)) double jsos_math_replaced(jsval f, uint64_t argc, const jsval *argv, const char *what, const char *not_number);
 
 // An empty object cell: the view of a module's typed array before it's
 // initialised (typed.ts, View.module).

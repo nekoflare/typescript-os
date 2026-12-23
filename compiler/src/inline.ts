@@ -193,6 +193,8 @@ proto.tryInline = function (cx, call) {
  * bodies would assume. Counts it in the budget if so.
  */
 proto.mayInline = function (cx, f, key, call) {
+  // (In a copy that hardly ever runs, it's called.)
+  if (cx.noLoopVersions) return false;
   const inlining = cx.inlining as Frame[];
   if (inlining.length >= MAX_DEPTH || inlining.some((fr) => fr.key === key)) return false;
   const body = f.body;

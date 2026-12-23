@@ -1004,6 +1004,10 @@ proto.versionParams = function (src, body) {
  * numbers unboxed (and the numeric analysis redone assuming them): one per
  * kind when all views share one (small functions only: there are seven,
  * KIND_COPIES), else one with dynamic views. Otherwise the generic copy.
+ * Where the source's types say what each view is (`saidType`), there's one
+ * copy for just those kinds, and the generic one for anything else; where
+ * they say what all of the parameters are, the generic one is made small, as
+ * it hardly ever runs: nothing's inlined there, and loops have one copy.
  */
 proto.versionedBody = function (cx, src, views, nums, stmts, small) {
   const fb = cx.fb;
@@ -1033,9 +1037,21 @@ proto.versionedBody = function (cx, src, views, nums, stmts, small) {
     return slot;
   });
   const dynamic = fb.label("typed_dynamic");
-  const versions: [string, number | null][] = [];
-  if (small && loaded.length) {
-    const kindOf = (v: View) => (typeof v.kind === "number" ? String(v.kind) : fb.value("uint64_t", v.kind));
+  // Each copy's label, and the kind of each view in it (null: dynamic).
+  const versions: [string, (number | null)[]][] = [];
+  const kindOf = (v: View) => (typeof v.kind === "number" ? String(v.kind) : fb.value("uint64_t", v.kind));
+  const every = (k: number | null) => loaded.map(() => k);
+  const params = new Map<string, Node>();
+  for (const p of src.params ?? []) if (p.type === "Identifier") params.set(p.name, p);
+  const type = (name: string) => (params.has(name) ? this.saidType(params.get(name)!) : null);
+  const said = views.map((name) => TA_NAMES.indexOf(type(name) ?? ""));
+  const known = said.length > 0 && !said.includes(-1);
+  const rare = !said.includes(-1) && nums.every((name) => type(name) === "number");
+  if (known) {
+    const label = fb.label("typed_known");
+    fb.cbr(loaded.map((v, i) => `${kindOf(v)} == ${said[i]}`).join(" && "), label, generic);
+    versions.push([label, said]);
+  } else if (small && loaded.length) {
     const k0 = kindOf(loaded[0]);
     const same = loaded.slice(1).map((v) => `${kindOf(v)} == ${k0}`);
     const uniform = fb.label("typed_uniform");
@@ -1043,12 +1059,12 @@ proto.versionedBody = function (cx, src, views, nums, stmts, small) {
     fb.block(uniform);
     const labels: [string, number][] = KIND_COPIES.map((k) => [fb.label(`typed_kind${k}`), k]);
     fb.terminate(`switch (${k0}) { ${labels.map(([l, k]) => `case ${k}: goto ${l};`).join(" ")} default: goto ${dynamic}; }`);
-    versions.push(...labels);
+    for (const [l, k] of labels) versions.push([l, every(k)]);
   } else {
     fb.br(dynamic);
   }
-  versions.push([dynamic, null]);
-  versions.push([generic, null]);
+  if (!known) versions.push([dynamic, every(null)]);
+  versions.push([generic, every(null)]);
 
   const originals: Binding[] = [...views, ...nums].map((n) => ({ ...cx.lookup(n)! }));
   const genericNumeric = new Set(cx.numeric);
@@ -1064,12 +1080,13 @@ proto.versionedBody = function (cx, src, views, nums, stmts, small) {
   const budgetStart = cx.inlined;
   let budgetEnd = budgetStart;
   const fnScope = cx.scopes[cx.fnScope];
-  versions.forEach(([label, kind], vi) => {
+  versions.forEach(([label, kinds], vi) => {
     fb.block(label);
     cx.inlined = budgetStart;
     const typed = vi + 1 < n;
     views.forEach((name, j) => {
       const view = loaded[j];
+      const kind = kinds[j];
       fnScope.get(name)!.view = typed ? (kind !== null ? { ...view, kind } : view) : null;
     });
     nums.forEach((name, j) => {
@@ -1089,6 +1106,8 @@ proto.versionedBody = function (cx, src, views, nums, stmts, small) {
     // ones may index views only this copy has).
     const savedFnScope = cx.fnScope;
     cx.fnScope = cx.scopes.length - 1;
+    const versioned = cx.noLoopVersions;
+    if (rare && !typed) cx.noLoopVersions = true;
     try {
       hoistVars(cx, stmts, paramNames);
       this.predeclare(cx, stmts, "no");
@@ -1096,6 +1115,7 @@ proto.versionedBody = function (cx, src, views, nums, stmts, small) {
     } finally {
       cx.scopes.pop();
       cx.fnScope = savedFnScope;
+      cx.noLoopVersions = versioned;
     }
     if (!fb.isTerminated()) fb.br(end);
     budgetEnd = Math.max(budgetEnd, cx.inlined);
@@ -1451,8 +1471,10 @@ proto.numericAssign = function (cx, b, e) {
 // `Math.sqrt(x)` and the rest of numeric.ts's MATH_INLINE are computed
 // inline while Math is as the runtime made it (jsos_math_pristine, which
 // object.c clears when anything changes Math). The flag is read before the
-// arguments are evaluated, as the spec gets the function first; otherwise
-// the call is the generic one, and a replacement that returns something
+// arguments are evaluated, as the spec gets the function first; if it's
+// cleared, that's got then, and called with them. The arguments are compiled
+// once, before the two ways part: compiled in both, code would double with
+// each call in another's arguments. A replacement that returns something
 // other than a number traps, since code may treat the result as a number.
 
 proto.tryMathCall = function (cx, call) {
@@ -1466,11 +1488,17 @@ proto.tryMathCall = function (cx, call) {
   const fast = fb.label("math_inline");
   const slow = fb.label("math_call");
   const done = fb.label("math_done");
+  let pristine = "";
+  let replaced = "";
   if (!unguarded) {
-    fb.cbr("jsos_math_pristine != 0", fast, slow);
-    fb.block(fast);
+    pristine = fb.value("int", "jsos_math_pristine != 0");
+    replaced = fb.value("jsval", `${pristine} ? JS_UNDEFINED : jsos_get(jsos_global_Math, ${this.stringConst(cx, name)})`);
   }
   const args: Val[] = call.arguments.map((a: Node) => this.texpr(cx, a));
+  if (!unguarded) {
+    fb.cbr(pristine, fast, slow);
+    fb.block(fast);
+  }
   const arg = (i: number): Val => args[i] ?? { k: "boxed", v: "JS_UNDEFINED" };
   const unary = (f: string) => fb.value("double", `${f}(${this.asF64(cx, arg(0))})`);
   let r: string;
@@ -1548,14 +1576,10 @@ proto.tryMathCall = function (cx, call) {
   fb.br(done);
 
   fb.block(slow);
-  const v = this.call(cx, call);
-  const numL = fb.label("math_number");
-  const badL = fb.label("math_replaced");
-  fb.cbr(`jsosc_number(${v})`, numL, badL);
-  fb.block(badL);
-  this.trap(cx, `Math.${name} was replaced by a function that returned a non-number (not supported)`);
-  fb.block(numL);
-  fb.emit(`${out} = jsosc_bits_double(${v});`);
+  const [argc, argv] = this.argv(cx, args.map((a) => this.boxVal(cx, a)));
+  const notNumber = this.module.cstring(`Math.${name} was replaced by a function that returned a non-number (not supported)`);
+  fb.emit(`${out} = jsos_math_replaced(${replaced}, ${argc}, ${argv}, ${this.calleeText(call.callee)}, ${notNumber});`);
+  fb.br(done);
   fb.block(done);
   return { k: "f64", v: fb.value("double", out) };
 };

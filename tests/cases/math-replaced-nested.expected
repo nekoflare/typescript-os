@@ -1,0 +1,7 @@
+7 abc 17 abc NaN abc
+6.581
+10 abc[2:true] 20 abc[2:true]
+8.408
+3 -100
+TypeError true
+RangeError no
