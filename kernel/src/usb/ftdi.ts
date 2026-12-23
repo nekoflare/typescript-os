@@ -99,6 +99,13 @@ const IDS: ReadonlySet<string> = new Set([
   "0403:6011", // FTDI SERIAL 4232H
   "0403:6014", // FTDI 232H
   "0403:6015", // FTDI 232EX
+  "0403:6040", // FTDI FT2233HP
+  "0403:6041", // FTDI FT4233HP
+  "0403:6042", // FTDI FT2232HP
+  "0403:6043", // FTDI FT4232HP
+  "0403:6044", // FTDI FT233HP
+  "0403:6045", // FTDI FT232HP
+  "0403:6048", // FTDI FT4232HA
   "0403:8372", // FTDI SERIAL 8U100AX
   "0403:8a98", // FTDI TIAO
   "0403:9378", // FTDI GENERIC
@@ -768,7 +775,7 @@ const DATA_BREAK = 0x4000;
 const LATENCY_MS = 16;
 const READ_PACKETS = 8;
 
-/** The chip, from bcdDevice (and whether it has a serial number: an FT232B without an EEPROM says 2.00, as an FT232A does); null for the first chip of all (SIO), which takes no divisors. */
+/** The chip, from bcdDevice (and whether it has a serial number: an FT232B without an EEPROM says 2.00, as an FT232A does), or the one it works as; null for the first chip of all (SIO), which takes no divisors. */
 export function ftdiVariant(
   release: number,
   hasSerial: boolean,
@@ -783,10 +790,17 @@ export function ftdiVariant(
     case 0x0600:
       return "FT232R";
     case 0x0700:
+    case 0x2800: // FT2233HP
+    case 0x3000: // FT2232HP
       return "FT2232H";
     case 0x0800:
+    case 0x2900: // FT4233HP
+    case 0x3100: // FT4232HP
+    case 0x3600: // FT4232HA
       return "FT4232H";
     case 0x0900:
+    case 0x3200: // FT233HP
+    case 0x3300: // FT232HP
       return "FT232H";
     case 0x1000:
       return "FT230X";
@@ -811,6 +825,8 @@ const EIGHTHS = [0, 3, 2, 4, 1, 5, 6, 7];
 /** The eighths the FT232A has (AN_120 3: 0, 1/8, 1/4, 1/2), and the others'. */
 const EIGHTHS_232A = [0, 1, 2, 4];
 const ALL_EIGHTHS = [0, 1, 2, 3, 4, 5, 6, 7];
+/** The largest whole part a divisor has. */
+const WHOLE_MAX = 0x3fff;
 
 /**
  * SET_BAUD_RATE's divisor for `rate` (bits 13-0 the whole number, 16-14
@@ -821,12 +837,12 @@ const ALL_EIGHTHS = [0, 1, 2, 3, 4, 5, 6, 7];
 export function ftdiDivisor(v: FtdiVariant, rate: number): number | null {
   const fast = fastClock(v) && rate >= 1200;
   const clock = fast ? 12_000_000 : 3_000_000;
-  if (!(rate > 0) || rate > clock) return null;
-  const whole = Math.floor(clock / rate);
+  if (!(rate > 0)) return null;
+  const whole = Math.min(Math.floor(clock / rate), WHOLE_MAX);
   let best = 0;
   for (const w of [whole, whole + 1])
     for (const e of v === "FT232A" ? EIGHTHS_232A : ALL_EIGHTHS) {
-      if (w === 1 && e !== 0 && e !== 4) continue;
+      if (w === 0 || w > WHOLE_MAX || (w === 1 && e !== 0 && e !== 4)) continue;
       const d = w * 8 + e;
       if (
         best === 0 ||
@@ -835,8 +851,7 @@ export function ftdiDivisor(v: FtdiVariant, rate: number): number | null {
         best = d;
     }
   const actual = (clock * 8) / best;
-  if (actual < rate * 0.97 || actual > rate * 1.03 || best >> 3 > 0x3fff)
-    return null;
+  if (actual < rate * 0.97 || actual > rate * 1.03) return null;
   const value =
     best >> 3 === 1
       ? (best & 7) === 0
@@ -882,6 +897,7 @@ class Ftdi implements Chip {
   private data(line: LineSettings): number {
     if (line.dataBits !== 7 && line.dataBits !== 8)
       throw new RangeError(`${line.dataBits} data bits`);
+    if (line.stopBits === 1.5) throw new RangeError("1.5 stop bits");
     return (
       line.dataBits |
       (parityCode(line) << 8) |

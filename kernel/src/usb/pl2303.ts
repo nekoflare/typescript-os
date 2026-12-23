@@ -6,17 +6,18 @@
 // the value in wValue and wIndex), and the G series' writes (80h). Those
 // tell:
 //
-// - which variant it is: the first PL2303, the HX, the HXD and those after
-//   it, or the G series. bcdDevice, the device class and the default
-//   pipe's packets say as much as they can, and one that looks like an HX
+// - which variant it is: the first PL2303, the HX, the HXD, the TA, the TB,
+//   or the G series. bcdUSB, bcdDevice, the device class and the default
+//   pipe's packets say as much as they can, and one that may still be a G
 //   is asked a register the G series refuses;
 // - how it's set up: a sequence of reads and writes, the same for all but
 //   the G series, once, and as it's opened its data pipes reset;
 // - RTS/CTS flow control.
 //
-// Rates it has a name for are written as they are; others, on all but the
-// first PL2303, as a mantissa and an exponent of 4 that divide 383.3856
-// MHz. What changes on the lines comes on the interrupt endpoint, as CDC's
+// Rates it has a name for are written as they are, and all of a G's;
+// others, on all but the first PL2303, as a mantissa and an exponent of 4
+// (of 2 on a TA or TB) that divide 384 MHz. What changes on the lines comes
+// on the interrupt endpoint, as CDC's
 // UART state bitmap (byte 8), with CTS in its bit 7. Some have their data
 // endpoints on a second interface.
 //
@@ -118,8 +119,15 @@ const IDS: ReadonlySet<string> = new Set([
   "6189:2068", // SITECOM SERIAL
 ]);
 
-/** The first PL2303, the HX, the HXD and later ones, and the G series (GC, GB, GT, GL, GE, GS). */
-export type Pl2303Variant = "PL2303" | "PL2303HX" | "PL2303HXD" | "PL2303G";
+/** The first PL2303, the HX, the HXD, the TA, the TB, and the G series (GC, GB, GT, GL, GE, GS). */
+export type Pl2303Variant =
+  "PL2303" | "PL2303HX" | "PL2303HXD" | "PL2303TA" | "PL2303TB" | "PL2303G";
+
+/** The G series' bcdDevices, in devices of USB 2.0. */
+const G_RELEASES: ReadonlySet<number> = new Set([
+  0x0100, 0x0105, 0x0305, 0x0400, 0x0405, 0x0505, 0x0600, 0x0605, 0x0700,
+  0x0705, 0x0905, 0x1005,
+]);
 
 // Vendor requests.
 const REGISTER = 0x01;
@@ -155,56 +163,56 @@ const RATE_MAX: Record<Pl2303Variant, number> = {
   PL2303: 1_228_800,
   PL2303HX: 6_000_000,
   PL2303HXD: 12_000_000,
+  PL2303TA: 6_000_000,
+  PL2303TB: 12_000_000,
   PL2303G: 12_000_000,
 };
 
 /** Where the divisor form's mantissa and exponent divide from. */
-const DIVISOR_BASE = 383_385_600;
+const DIVISOR_BASE = 384_000_000;
 const DIVISOR_FORM = 0x80000000;
 
-/** The variant as the device descriptor tells it (an HX may turn out to be a G). */
+/** The variant as the device descriptor tells it (one of USB 2.0 that isn't a G by that may turn out to be one). */
 export function pl2303Variant(
+  usb: number,
   release: number,
   deviceClass: number,
   maxPacket0: number,
 ): Pl2303Variant {
-  if (release === 0x0300) return "PL2303HX";
-  if (release === 0x0400 || release === 0x0500) return "PL2303HXD";
-  if (deviceClass === 0x02) return "PL2303";
-  return maxPacket0 === 64 ? "PL2303HX" : "PL2303";
+  if (deviceClass === 0x02 || maxPacket0 !== 64) return "PL2303";
+  if (usb !== 0x0200) return release === 0x0400 ? "PL2303HXD" : "PL2303HX";
+  if (release === 0x0300) return "PL2303TA";
+  if (release === 0x0500) return "PL2303TB";
+  return G_RELEASES.has(release) ? "PL2303G" : "PL2303HX";
 }
 
 /** What SET_LINE_CODING's dwDTERate is for `rate`, or null if the variant can't. */
 export function pl2303Rate(v: Pl2303Variant, rate: number): number | null {
   if (rate < 1 || rate > RATE_MAX[v]) return null;
-  if (NAMED_RATES.has(rate)) return rate;
+  if (v === "PL2303G" || NAMED_RATES.has(rate)) return rate;
   if (v === "PL2303") return null;
-  // rate = 383385600 / (mantissa * 4^exponent): 9 bits of mantissa, 3 of
-  // exponent; the pair whose rate is nearest (31250 baud: 192 x 4^3,
-  // 31200 baud, rather than 191's 31363). A rate slower than the slowest
-  // there is (about 46 baud) can't be had.
-  let best: { mantissa: number; exponent: number; error: number } | null = null;
-  for (let exponent = 0; exponent <= 7; exponent++) {
-    const mantissa = Math.round(DIVISOR_BASE / (rate * 4 ** exponent));
-    if (mantissa < 1 || mantissa > 511) continue;
-    const error = Math.abs(DIVISOR_BASE / (mantissa * 4 ** exponent) - rate);
-    if (best === null || error < best.error)
-      best = { mantissa, exponent, error };
+  // rate = 384000000 / (mantissa * 4^exponent), 9 bits of mantissa and 3 of
+  // exponent; a TA's and a TB's 2^exponent, 11 bits and 4, whose lowest
+  // goes apart. The smallest exponent there's a mantissa for comes nearest.
+  // A rate slower than the slowest there is (46 baud, 6 on those two)
+  // can't be had.
+  const wide = v === "PL2303TA" || v === "PL2303TB";
+  const [base, exponents, most] = wide ? [2, 16, 2047] : [4, 8, 511];
+  for (let e = 0; e < exponents; e++) {
+    const mantissa = Math.round(DIVISOR_BASE / (rate * base ** e));
+    if (mantissa > most) continue;
+    const exponent = wide ? ((e & 1) << 16) | ((e >> 1) << 13) : e << 9;
+    return (DIVISOR_FORM | exponent | mantissa) >>> 0;
   }
-  if (best === null) return null;
-  const { mantissa, exponent } = best;
-  return (
-    (DIVISOR_FORM |
-      (((exponent << 1) | (mantissa >> 8)) << 8) |
-      (mantissa & 0xff)) >>>
-    0
-  );
+  return null;
 }
 
 class Pl2303 implements Chip {
   constructor(
     private readonly usb: UsbDevice,
     private variant: Pl2303Variant,
+    /** It may be a G for all it says: it's asked. */
+    private readonly maybeG: boolean,
     /** The interface with the data, which CDC's requests go to. */
     private readonly data: number,
   ) {}
@@ -221,8 +229,8 @@ class Pl2303 implements Chip {
   }
 
   async start(): Promise<void> {
-    // A G looks like an HX, but refuses an HX's register read.
-    if (this.variant === "PL2303HX") {
+    // A G refuses the others' register read.
+    if (this.maybeG) {
       try {
         await this.usb.controlIn(VENDOR_IN, REGISTER, 0x8080, this.data, 1);
       } catch (e) {
@@ -325,13 +333,15 @@ export const pl2303Driver: Driver = {
         return null;
       data = second;
     }
+    const variant = pl2303Variant(d.usb, d.release, d.class, d.maxPacket0);
     const serial = new UsbSerial(
       usb,
       dev,
       data,
       new Pl2303(
         usb,
-        pl2303Variant(d.release, d.class, d.maxPacket0),
+        variant,
+        d.usb === 0x0200 && variant !== "PL2303" && variant !== "PL2303G",
         data.number,
       ),
       "ttyUSB",

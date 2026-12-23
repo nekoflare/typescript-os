@@ -149,8 +149,8 @@ const entry = `
   export { quirksOf } from "./src/usb/quirks";
   export { STORAGE_QUIRKS, STORAGE_QUIRK_NAMES } from "./src/usb/storagequirks";
   export { parseString, parseConfiguration } from "./src/usb/descriptors";
-  export { ftdiDriver, ftdiDivisor } from "./src/usb/ftdi";
-  export { pl2303Driver, pl2303Rate } from "./src/usb/pl2303";
+  export { ftdiDriver, ftdiDivisor, ftdiVariant } from "./src/usb/ftdi";
+  export { pl2303Driver, pl2303Rate, pl2303Variant } from "./src/usb/pl2303";
   export { ch34xDriver, ch34xRate } from "./src/usb/ch34x";
   export { cp210xDriver } from "./src/usb/cp210x";
   export { acmDriver } from "./src/usb/acm";
@@ -8972,6 +8972,16 @@ for (const d of [
     [0x8006, 0x4006].includes(k.ftdiDivisor("FT232A", 470588)),
     k.ftdiDivisor("FT232A", 470588)?.toString(16),
   );
+  check(
+    "a rate at the ends, within 3% of the largest divisor or of 1; the HP chips are what they work as",
+    k.ftdiDivisor("FT232R", 180) === 0x3fff + (6 << 14) + (1 << 14) &&
+      k.ftdiDivisor("FT232R", 3050000) === 0 &&
+      k.ftdiDivisor("FT232R", 150) === null &&
+      [0x2800, 0x3600, 0x3300, 0x0700, 0x1000]
+        .map((x) => k.ftdiVariant(x, true))
+        .join() === "FT2232H,FT4232H,FT232H,FT2232H,FT230X",
+    k.ftdiDivisor("FT232R", 180)?.toString(16),
+  );
 }
 
 // --- An FT232R: its requests, its packets' status, its data both ways, and what it may keep.
@@ -9161,6 +9171,7 @@ for (const d of [
   const pl = new SerialModel({
     vid: 0x067b,
     pid: 0x2303,
+    usb: 0x0110,
     release: 0x0300,
     speed: "full",
     intr: 0x81,
@@ -9181,15 +9192,11 @@ for (const d of [
   await settled();
   const port = k.findSerial("ttyUSB0");
   check(
-    "a PL2303HX: asked the register a G refuses, then set up",
+    "a PL2303HX (USB 1.1's): set up",
     /PL2303HX/.test(port?.describe() ?? "") &&
-      json(pl.asked().slice(0, 2)) ===
-        json([
-          [0xc0, 1, 0x8080, 0],
-          [0xc0, 1, 0x8484, 0],
-        ]) &&
+      json(pl.asked()[0]) === json([0xc0, 1, 0x8484, 0]) &&
       json(pl.asked().at(-1)) === json([0x40, 1, 2, 0x44]) &&
-      pl.asked().length === 12,
+      pl.asked().length === 11,
     json(pl.asked()),
   );
   const got = opener();
@@ -9211,10 +9218,10 @@ for (const d of [
   await port.setLine({ ...LINE_8N1(12345), parity: "odd", rtscts: true });
   await port.setBreak(true);
   check(
-    "12345 baud, which has no name, as a mantissa (485) and an exponent (3); RTS/CTS; a break",
+    "12345 baud, which has no name, as a mantissa (486) and an exponent (3); RTS/CTS; a break",
     json(pl.asked(at)) ===
       json([
-        [0x21, 0x20, 0, 0, [0xe5, 0x07, 0x00, 0x80, 0, 1, 8]],
+        [0x21, 0x20, 0, 0, [0xe6, 0x07, 0x00, 0x80, 0, 1, 8]],
         [0x40, 1, 0, 0x61],
         [0x21, 0x23, 0xffff, 0],
       ]) && k.pl2303Rate("PL2303", 12345) === null,
@@ -9239,7 +9246,7 @@ for (const d of [
   const g = new SerialModel({
     vid: 0x067b,
     pid: 0x23a3,
-    release: 0x0100,
+    release: 0x0800,
     speed: "full",
     intr: 0x81,
     refuse: (s) => s.request === 1 && s.value === 0x8080,
@@ -9256,7 +9263,7 @@ for (const d of [
     opener().consumer,
   );
   check(
-    "a G refuses the HX's register: no setup; its pipes reset and its flow control with its own requests",
+    "a G of a release not known, which refuses the HX's register: no setup; its pipes reset and its flow control with its own requests",
     /PL2303G/.test(gport?.describe() ?? "") &&
       g.asked().length - g.asked(at).length === 1 &&
       json(g.asked(at)) ===
@@ -9270,6 +9277,33 @@ for (const d of [
   );
   hc.unplug(3);
   await settled();
+
+  check(
+    "a TA's divisor has 11 bits, and 4 of exponent, the lowest apart; a G takes any rate as it is",
+    k.pl2303Rate("PL2303TA", 12345) === (0x80000000 | (2 << 13) | 1944) >>> 0 &&
+      k.pl2303Rate("PL2303TB", 31250) ===
+        (0x80010000 | (1 << 13) | 1536) >>> 0 &&
+      k.pl2303Rate("PL2303TA", 9600) === 9600 &&
+      k.pl2303Rate("PL2303G", 12345) === 12345,
+    [
+      k.pl2303Rate("PL2303TA", 12345)?.toString(16),
+      k.pl2303Rate("PL2303TB", 31250)?.toString(16),
+    ].join(),
+  );
+  check(
+    "which is which, by bcdUSB, bcdDevice, the class and the default pipe's packets",
+    [
+      [0x110, 0x0300, 0, 64],
+      [0x110, 0x0400, 0, 64],
+      [0x200, 0x0300, 0, 64],
+      [0x200, 0x0500, 0, 64],
+      [0x200, 0x0405, 0, 64],
+      [0x110, 0x0202, 0, 8],
+      [0x110, 0x0202, 2, 64],
+    ]
+      .map((x) => k.pl2303Variant(...x).slice(6))
+      .join() === "HX,HXD,TA,TB,G,,",
+  );
 }
 
 // --- A CH340: its version, its setup, the rate's prescaler and divisor, its lines active low.
@@ -9321,16 +9355,36 @@ for (const d of [
   await port.open(LINE_8N1(115200), true, true, got.consumer);
   const set = await port.setLine({ ...LINE_8N1(921600), rtscts: true });
   check(
-    "115200 8N1 by the reset (6 MHz / 52), 921600 as 12 MHz / 13; DTR and RTS active low; no RTS/CTS",
+    "115200 8N1 in its registers (6 MHz / 52), 921600 as 12 MHz / 13; DTR and RTS active low; no RTS/CTS",
     json(ch.asked(at)) ===
       json([
-        [0x40, 0xa1, 0xc39c, 0xcc83],
+        [0x40, 0x9a, 0x1312, 0xcc83],
+        [0x40, 0x9a, 0x2518, 0x00c3],
         [0x40, 0xa4, 0x9f, 0],
-        [0x40, 0xa1, 0xc39c, 0xf387],
+        [0x40, 0x9a, 0x1312, 0xf387],
+        [0x40, 0x9a, 0x2518, 0x00c3],
       ]) &&
       set.rtscts === false &&
       port.line.rtscts === false &&
       k.ch34xRate("CH341", 45) === null,
+    json(ch.asked(at)),
+  );
+  at = ch.requests.length;
+  await port.setLine({ ...LINE_8N1(2400), parity: "mark", stopBits: 2 });
+  const half = await port
+    .setLine({ ...LINE_8N1(2400), stopBits: 1.5 })
+    .catch((e) => e);
+  check(
+    "2400 baud is 93.75 kHz / 39 (2404), 8M2; 1.5 stop bits it hasn't",
+    json(ch.asked(at)) ===
+      json([
+        [0x40, 0x9a, 0x1312, 0xd981],
+        [0x40, 0x9a, 0x2518, 0x00ef],
+      ]) &&
+      half instanceof RangeError &&
+      // (57600: 104.17, 104; 76800: 78.1; 256000: 23.4, but 262144: 22.9, 23.)
+      k.ch34xRate("CH341", 262144) >> 8 === 256 - 23 &&
+      k.ch34xRate("CH341", 9600, 0x27) === (((256 - 78) << 8) | 2),
     json(ch.asked(at)),
   );
   at = ch.requests.length;
@@ -9350,6 +9404,86 @@ for (const d of [
     "its status, active low: CTS and DSR",
     got.status?.cts && got.status?.dsr && !got.status?.dcd && !got.status?.ri,
     json(got.status),
+  );
+  hc.unplug(3);
+  await settled();
+}
+
+{
+  // A CH340 of before the line control register, and a CH343, with flow control.
+  const old = new SerialModel({
+    vid: 0x1a86,
+    pid: 0x7523,
+    speed: "full",
+    intr: 0x81,
+    answer: (s) => (s.request === 0x5f ? bytes(0x27, 0) : null),
+    config: {
+      interfaces: [
+        {
+          number: 0,
+          cls: 0xff,
+          endpoints: [
+            ...bulkPair(0x82, 0x02, 32),
+            { addr: 0x81, type: 3, mps: 8, interval: 1 },
+          ],
+        },
+      ],
+    },
+  });
+  hc.plug(3, old);
+  await settled();
+  let port = k.findSerial("ttyUSB0");
+  let at = old.requests.length;
+  await port.open(LINE_8N1(9600), false, false, opener().consumer);
+  const seven = await port
+    .setLine({ ...LINE_8N1(9600), dataBits: 7 })
+    .catch((e) => e);
+  check(
+    "an old CH340 has its rate set, and does 8N1 alone",
+    json(old.asked(at)) ===
+      json([
+        [0x40, 0x9a, 0x1312, 0xb202],
+        [0x40, 0xa4, 0xff, 0],
+      ]) && seven instanceof RangeError,
+    json(old.asked(at)),
+  );
+  hc.unplug(3);
+  await settled();
+  const ch = new SerialModel({
+    vid: 0x1a86,
+    pid: 0x55d3,
+    speed: "full",
+    intr: 0x83,
+    answer: (s) => (s.request === 0x5f ? bytes(0x08, 0) : null),
+    config: {
+      interfaces: [
+        {
+          number: 0,
+          cls: 2,
+          sub: 2,
+          proto: 1,
+          endpoints: [{ addr: 0x83, type: 3, mps: 16, interval: 1 }],
+        },
+        { number: 1, cls: 0x0a, endpoints: bulkPair(0x82, 0x02, 32) },
+      ],
+    },
+  });
+  hc.plug(3, ch);
+  await settled();
+  port = k.findSerial("ttyUSB0");
+  at = ch.requests.length;
+  await port?.open(
+    { ...LINE_8N1(1000000), rtscts: true },
+    true,
+    false,
+    opener().consumer,
+  );
+  check(
+    "a CH343: its line by the reset, and RTS/CTS flow control with its modem lines",
+    port?.line.rtscts === true &&
+      json(ch.asked(at)[0]) === json([0x40, 0xa1, 0xc38c, 0xf407]) &&
+      json(ch.asked(at).at(-1)) === json([0x40, 0xa4, 0xff1f, 0]),
+    json(ch.asked(at)),
   );
   hc.unplug(3);
   await settled();
@@ -9379,7 +9513,9 @@ for (const d of [
   const flow = (h, r) => [
     ...[h, 0, 0, 0],
     ...[r, 0, 0, 0],
-    ...new Array(8).fill(0),
+    // (The XON limit too: what an A01 CP2102N goes by.)
+    ...[r, 0, 0, 0],
+    ...new Array(4).fill(0),
   ];
   const polled = (r) => r[1] === 0x08;
   check(
@@ -9515,6 +9651,29 @@ for (const d of [
     "a SerialState in two transfers (its header, then its data) is put together",
     between === true && got.status?.dcd === false && got.status?.dsr === false,
     json(got.status),
+  );
+  // Several in one transfer; one too long to be anything, over many; a refused line, which it says it has.
+  got.events.length = 0;
+  const state = (bits) => [0xa1, 0x20, 0, 0, 0, 0, 2, 0, bits, 0];
+  acm.status.push(bytes(state(0x05), state(0x11), [0xa1, 0x00, 0, 0]));
+  acm.status.push(bytes(0, 0, 200, 0, 1, 2, 3, 4));
+  for (let i = 0; i < 24; i++) acm.status.push(new Uint8Array(8).fill(0x20));
+  acm.status.push(bytes([5, 6, 7, 8], state(0x0a)));
+  await until(() => got.status?.ri === true);
+  check(
+    "notifications one after another in a transfer, and one that's passed over",
+    json(got.events) === json(["break", "framing"]) &&
+      got.status?.ri &&
+      got.status?.dsr &&
+      !got.status?.dcd,
+    json(got),
+  );
+  acm.o.refuse = (s) => s.request === 0x20;
+  const refused = await port.setLine(LINE_8N1(19200)).catch((e) => e.status);
+  check(
+    "a line it can set, but refuses: that's no line set",
+    refused === "stall",
+    String(refused),
   );
   hc.unplug(3);
   await settled();
@@ -9742,7 +9901,7 @@ for (const d of [
 
   // PL2303: the divisor whose rate is nearest; what's slower than the slowest isn't had.
   check(
-    "PL2303 HX: 31250 baud (MIDI) is 192 x 4^3 (31200), not 191 (31363); 40 baud can't be had",
+    "PL2303 HX: 31250 baud (MIDI) is 192 x 4^3; 40 baud can't be had",
     k.pl2303Rate("PL2303HX", 31250) === (0x80000000 | (6 << 8) | 0xc0) >>> 0 &&
       k.pl2303Rate("PL2303HX", 40) === null,
     String(k.pl2303Rate("PL2303HX", 31250)?.toString(16)),

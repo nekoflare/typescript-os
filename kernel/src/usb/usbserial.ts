@@ -29,7 +29,7 @@ import {
 } from "@/serial";
 import type { UsbDevice } from "./core";
 import type { Endpoint, Interface } from "./descriptors";
-import { UsbError, XFER_BULK } from "./hcd";
+import { HALTS, UsbError, XFER_BULK } from "./hcd";
 
 // bmRequestType: vendor and class requests, as serial chips take them.
 export const VENDOR_OUT = 0x40;
@@ -70,6 +70,8 @@ export interface Chip {
 
 /** How often a chip without an interrupt endpoint is asked for its lines (ms). */
 const POLL_MS = 250;
+/** The most a read of the interrupt endpoint asks for. */
+export const STATUS_BYTES = 64;
 /** Reads that fail in a row before reading is given up, and the pause after each (ms). */
 const READ_ERRORS = 50;
 const RETRY_MS = 20;
@@ -268,7 +270,15 @@ export class UsbSerial {
 
   private async write(bytes: Uint8Array): Promise<void> {
     if (this.opened === 0) throw new Error("it isn't open");
-    await this.usb.transfer(this.endpointOut.address, bytes);
+    const endpoint = this.endpointOut.address;
+    try {
+      await this.usb.transfer(endpoint, bytes);
+    } catch (e) {
+      // (The next write is to go again.)
+      if (e instanceof UsbError && HALTS.has(e.status))
+        await this.usb.clearHalt(endpoint).catch(() => {});
+      throw e;
+    }
   }
 
   /** Reads what comes while opening `n` lasts. */
@@ -298,9 +308,8 @@ export class UsbSerial {
           );
           return;
         }
-        if (e.status === "stall")
-          await this.usb.clearHalt(this.endpointIn.address).catch(() => {});
-        else await sleep(RETRY_MS);
+        if (e.status !== "stall") await sleep(RETRY_MS);
+        await this.usb.clearHalt(this.endpointIn.address).catch(() => {});
         continue;
       }
       errors = 0;
@@ -315,7 +324,7 @@ export class UsbSerial {
 
   /** Takes what the interrupt endpoint says while opening `n` lasts. */
   private async statusLoop(n: number, endpoint: Endpoint): Promise<void> {
-    const size = Math.min(64, endpoint.maxPacket);
+    const size = Math.min(STATUS_BYTES, endpoint.maxPacket);
     try {
       for await (const bytes of this.usb.interruptIn(endpoint.address, size)) {
         if (this.opened !== n) return;

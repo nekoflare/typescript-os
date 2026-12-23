@@ -6,23 +6,27 @@
 //
 // - its registers, read (95h: two of them, by wValue's bytes) and written
 //   (9Ah, A8h on a CH343: two, their numbers in wValue and their values in
-//   wIndex); its version (5Fh), which says how its modem lines are set;
-// - a reset (A1h), which sets the line besides: the line control register
-//   (receiver and transmitter on, data bits, parity, stop bits) in wValue's
-//   high byte, and the rate in wIndex, as a prescaler (one of 12 MHz
-//   divided by 1, 2, 16, 128 or 1024) and what's taken from 256 for the
-//   divisor of that;
-// - DTR and RTS, active low (A4h, or a register on the oldest);
+//   wIndex); its version (5Fh), which says how its line and its modem lines
+//   are set (one that doesn't say is taken for a new one);
+// - the line: the rate, as a prescaler (one of 12 MHz divided by 1, 2, 16,
+//   128 or 1024) and what's taken from 256 for the divisor of that, and a
+//   line control register (receiver and transmitter on, data bits, parity,
+//   stop bits). A CH340 or CH341 has registers for them, but the line
+//   control one, which came with version 30h: the older do 8N1 alone. A
+//   CH343's go with a reset (A1h), in its wIndex and wValue;
+// - DTR and RTS, active low (A4h, or a register on the oldest), and with
+//   them a CH343's RTS/CTS flow control;
 // - a break, which turns the transmitter off with the break register's
 //   bit (a CH343 has a register of its own for it).
 //
 // Its status comes on the interrupt endpoint: CTS, DSR, RI and DCD, active
-// low, in the low bits of its third byte (a CH343's last). It does no mark
-// or space parity, nor RTS/CTS flow control here (which is left out of the
-// line it says it set).
+// low, in the low bits of its third byte (a CH343's last). None has 1.5
+// stop bits, and only a CH343 RTS/CTS flow control (which another leaves
+// out of the line it says it set).
 //
-// The IDs, the requests and the rates are derived from FreeBSD's
-// (BSD-2-Clause: ./NOTICES.md).
+// The IDs, the requests and the rates are derived from FreeBSD's, and how a
+// CH340's or CH341's line is set from OpenBSD's (BSD-2-Clause:
+// ./NOTICES.md).
 import { print } from "jsos:intrinsics";
 import { claim } from "@/hw/device";
 import type { Driver, DriverInstance } from "@/hw/device";
@@ -66,23 +70,33 @@ const REG_DIVISOR = 0x13;
 const REG_PAD = 0x0f;
 const REG_BREAK = 0x05;
 const REG_LCR = 0x18;
+const REG_LCR2 = 0x25;
 const REG_BREAK_343 = 0x80;
 // Their bits.
 const DTR = 0x20;
 const RTS = 0x40;
+/** (A CH343's: RTS is its RTS/CTS flow control's.) */
+const RTS_CTS = 0x80;
 const BREAK_OFF = 0x01;
 const BREAK_343_OFF = 0x10;
 const LCR_RX = 0x80;
 const LCR_TX = 0x40;
-const LCR_EVEN = 0x10;
-const LCR_PARITY = 0x08;
 const LCR_STOP2 = 0x04;
-/** What the reset's wValue has besides the line control register: which registers it sets. */
-const RESET_LINE = 0x08 | 0x04;
-const RESET_LINE_341 = 0x90;
-const RESET_LINE_343 = 0x80;
-/** The version from which a CH341 sets its modem lines with SET_DTR_RTS. */
+const LCR_PARITY: Record<LineSettings["parity"], number> = {
+  none: 0,
+  odd: 0x08,
+  even: 0x18,
+  mark: 0x28,
+  space: 0x38,
+};
+/** What a CH343's reset has in its wValue besides the line control register: that it sets it, and the rate. */
+const RESET_LINE = 0x80 | 0x08 | 0x04;
+/** The versions from which a CH341 sets its modem lines with SET_DTR_RTS, has a prescaler that takes effect at once with bit 7 set, and has a line control register. */
 const VERSION_DTR_RTS = 0x20;
+const VERSION_PRESCALER = 0x28;
+const VERSION_LCR = 0x30;
+/** A chip that doesn't say its version: a new one, as most are. */
+const VERSION_UNKNOWN = 0xff;
 
 /** The fastest rate each takes. */
 const RATE_MAX: Record<Ch34xVariant, number> = {
@@ -90,11 +104,12 @@ const RATE_MAX: Record<Ch34xVariant, number> = {
   CH343: 6_000_000,
 };
 
-/**
- * The reset's wIndex for `rate`: the prescaler (bits 2-0; a CH341's with
- * bit 7 set) and 256 minus the divisor (bits 15-8); null if it can't.
- */
-export function ch34xRate(v: Ch34xVariant, rate: number): number | null {
+/** The prescaler (bits 2-0; bit 7 where a CH341's version has it) and 256 minus the divisor (bits 15-8) that come nearest to `rate`; null if it can't. */
+export function ch34xRate(
+  v: Ch34xVariant,
+  rate: number,
+  version = VERSION_UNKNOWN,
+): number | null {
   if (rate < 1 || rate > RATE_MAX[v]) return null;
   let clock: number;
   let prescaler: number;
@@ -103,18 +118,20 @@ export function ch34xRate(v: Ch34xVariant, rate: number): number | null {
   else if (rate > 2941) [clock, prescaler] = [750_000, 2];
   else if (rate > 367) [clock, prescaler] = [93_750, 1];
   else [clock, prescaler] = [11_719, 0];
-  let divisor = Math.floor(clock / rate);
+  let divisor = Math.round(clock / rate);
   if (divisor > 256) return null;
   // (921600 on a CH341: 12 MHz / 13, which the above would miss.)
   if (rate === 921600 && v === "CH341") [divisor, prescaler] = [13, 7];
-  return (
-    (((256 - divisor) & 0xff) << 8) | prescaler | (v === "CH341" ? 0x80 : 0)
-  );
+  const now = v === "CH341" && version >= VERSION_PRESCALER ? 0x80 : 0;
+  return (((256 - divisor) & 0xff) << 8) | prescaler | now;
 }
 
 class Ch34x implements Chip {
   readonly name: string;
-  private version = 0;
+  private version = VERSION_UNKNOWN;
+  private dtr = false;
+  private rts = false;
+  private rtscts = false;
 
   constructor(
     private readonly usb: UsbDevice,
@@ -142,7 +159,7 @@ class Ch34x implements Chip {
     const v = await this.usb
       .controlIn(VENDOR_IN, GET_VERSION, 0, 0, 8)
       .catch(() => new Uint8Array(0));
-    this.version = v[0] ?? 0;
+    this.version = v[0] ?? VERSION_UNKNOWN;
     if (this.variant === "CH343") return;
     await this.usb.controlOut(VENDOR_OUT, RESET, 0, 0);
     await this.registers(REG_PRESCALER, 0x82, REG_DIVISOR, 0xd9);
@@ -150,31 +167,51 @@ class Ch34x implements Chip {
   }
 
   async setLine(line: LineSettings): Promise<LineSettings> {
-    const rate = ch34xRate(this.variant, line.rate);
+    const rate = ch34xRate(this.variant, line.rate, this.version);
     if (rate === null)
       throw new RangeError(`${this.name} can't do ${line.rate} baud`);
-    if (line.parity === "mark" || line.parity === "space")
-      throw new RangeError(`${this.name} has no ${line.parity} parity`);
-    let lcr = LCR_RX | LCR_TX | (line.dataBits - 5);
-    if (line.stopBits !== 1) lcr |= LCR_STOP2;
-    if (line.parity !== "none")
-      lcr |= LCR_PARITY | (line.parity === "even" ? LCR_EVEN : 0);
-    await this.usb.controlOut(
-      VENDOR_OUT,
-      RESET,
-      RESET_LINE |
-        (this.variant === "CH343" ? RESET_LINE_343 : RESET_LINE_341) |
-        (lcr << 8),
-      rate,
-    );
+    if (line.stopBits === 1.5)
+      throw new RangeError(`${this.name} has no 1.5 stop bits`);
+    const lcr =
+      LCR_RX |
+      LCR_TX |
+      (line.dataBits - 5) |
+      (line.stopBits === 2 ? LCR_STOP2 : 0) |
+      LCR_PARITY[line.parity];
+    if (this.variant === "CH343") {
+      await this.usb.controlOut(
+        VENDOR_OUT,
+        RESET,
+        RESET_LINE | (lcr << 8),
+        rate,
+      );
+      this.rtscts = line.rtscts;
+      await this.setModem(this.dtr, this.rts);
+      return line;
+    }
+    const plain =
+      line.dataBits === 8 && line.parity === "none" && line.stopBits === 1;
+    if (this.version < VERSION_LCR && !plain)
+      throw new RangeError(`${this.name} (an old one) only does 8N1`);
+    await this.registers(REG_PRESCALER, rate & 0xff, REG_DIVISOR, rate >> 8);
+    if (this.version >= VERSION_LCR)
+      await this.registers(REG_LCR, lcr, REG_LCR2, 0);
     return { ...line, rtscts: false };
   }
 
   async setModem(dtr: boolean, rts: boolean): Promise<void> {
-    const bits = ~((dtr ? DTR : 0) | (rts ? RTS : 0)) & 0xff;
-    if (this.variant === "CH341" && this.version < VERSION_DTR_RTS)
-      await this.registers(REG_STATUS, bits, REG_STATUS, bits);
-    else await this.usb.controlOut(VENDOR_OUT, SET_DTR_RTS, bits, 0);
+    this.dtr = dtr;
+    this.rts = rts;
+    const on =
+      (dtr ? DTR : 0) |
+      (rts || this.rtscts ? RTS : 0) |
+      (this.rtscts ? RTS_CTS : 0);
+    // (A CH343 takes all 16 bits inverted.)
+    if (this.variant === "CH343")
+      await this.usb.controlOut(VENDOR_OUT, SET_DTR_RTS, ~on & 0xffff, 0);
+    else if (this.version < VERSION_DTR_RTS)
+      await this.registers(REG_STATUS, ~on & 0xff, REG_STATUS, ~on & 0xff);
+    else await this.usb.controlOut(VENDOR_OUT, SET_DTR_RTS, ~on & 0xff, 0);
   }
 
   async setBreak(on: boolean): Promise<void> {

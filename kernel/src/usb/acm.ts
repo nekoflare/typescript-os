@@ -15,9 +15,11 @@
 // descriptor says it has it), and SET_COMM_FEATURE, to say the data is
 // multiplexed where call management goes over the data interface (6.3.1).
 // SerialState notifications (6.5.4) say what changes on the lines. The line
-// matters only to a device that drives a real one: a stall of the line or
-// the modem lines' request is taken as one that doesn't care. CTS is always
-// on: its flow control is the bus's.
+// matters only to a device that drives a real one: where its ACM descriptor
+// doesn't say it has the line's and the modem lines' requests, a stall of
+// one is taken as one that doesn't care. No request sets RTS/CTS flow
+// control (which is left out of the line it says it set), nor does CTS come
+// in: it's always on, as the flow control there is is the bus's.
 //
 // Some devices are known by their IDs (ACM_QUIRKS, and the acm.quirks= boot
 // option: "1004:6000:cmoverdata,..."), and some vendors' interfaces are
@@ -37,6 +39,7 @@ import {
   SEND_BREAK,
   SET_CONTROL_LINE_STATE,
   SET_LINE_CODING,
+  STATUS_BYTES,
   UsbSerial,
   controlLines,
   endpointOf,
@@ -83,6 +86,7 @@ const UNION = 0x06;
 const CM_HANDLES = 0x01;
 const CM_OVER_DATA = 0x02;
 const ACM_COMM_FEATURE = 0x01;
+const ACM_LINE = 0x02;
 const ACM_BREAK = 0x04;
 // Requests and notifications (PSTN 1.2 6.3, 6.5).
 const SET_COMM_FEATURE = 0x02;
@@ -154,8 +158,10 @@ const NOTIFICATION_MAX = 64;
 
 class Acm implements Chip {
   readonly name = "CDC ACM";
-  /** A notification come so far: one is a transfer, which on an endpoint of 8-byte packets ends after its header, its data in the next. */
+  /** What came of a notification so far: one may be in several transfers (SerialState's 10 bytes on an endpoint of 8-byte packets), and several in one. */
   private partial: Uint8Array = new Uint8Array(0);
+  /** How much is still to come of one that's too long to be kept. */
+  private skip = 0;
 
   constructor(
     private readonly usb: UsbDevice,
@@ -167,6 +173,8 @@ class Acm implements Chip {
     private readonly quirks: Set<AcmQuirk>,
     /** The data interface's setting to put it in, if it isn't in it. */
     private readonly setting: Interface | null,
+    /** The interrupt endpoint's packets: a shorter one ends what's being sent. */
+    private readonly packet: number,
   ) {}
 
   private request(request: number, value: number, data?: Uint8Array) {
@@ -196,21 +204,27 @@ class Acm implements Chip {
       });
   }
 
-  /** A request a device that drives no real line may refuse (a stall). */
-  private async lenient(request: number, value: number, data?: Uint8Array) {
+  /** A request that sets the real line, which a device that doesn't say it has one may refuse (a stall). */
+  private async ofLine(request: number, value: number, data?: Uint8Array) {
     try {
       await this.request(request, value, data);
     } catch (e) {
-      if (!(e instanceof UsbError) || e.status !== "stall") throw e;
+      if (
+        !(e instanceof UsbError) ||
+        e.status !== "stall" ||
+        (this.acmCaps & ACM_LINE) !== 0
+      )
+        throw e;
     }
   }
 
-  async setLine(line: LineSettings): Promise<void> {
-    await this.lenient(SET_LINE_CODING, 0, lineCoding(line.rate, line));
+  async setLine(line: LineSettings): Promise<LineSettings> {
+    await this.ofLine(SET_LINE_CODING, 0, lineCoding(line.rate, line));
+    return { ...line, rtscts: false };
   }
 
   async setModem(dtr: boolean, rts: boolean): Promise<void> {
-    await this.lenient(SET_CONTROL_LINE_STATE, controlLines(dtr, rts));
+    await this.ofLine(SET_CONTROL_LINE_STATE, controlLines(dtr, rts));
   }
 
   async setBreak(on: boolean): Promise<void> {
@@ -220,30 +234,38 @@ class Acm implements Chip {
   }
 
   /**
-   * A notification: its 8-byte header, then for SerialState its UART state
-   * (PSTN 1.2 6.5.4). Its header says how long it is (wLength, CDC 1.2
-   * 6.3), so what's still to come is waited for; what's longer than any
-   * notification taken is dropped.
+   * Notifications: an 8-byte header each, then for SerialState its UART
+   * state (PSTN 1.2 6.5.4). The header says how long it is (wLength, CDC
+   * 1.2 6.3), so what's still to come is waited for, unless a short packet
+   * ended it; what's longer than any notification taken is passed over.
    */
   notified(bytes: Uint8Array): LineReport | null {
-    let b = bytes;
+    let b = bytes.subarray(Math.min(this.skip, bytes.length));
+    this.skip -= bytes.length - b.length;
     if (this.partial.length > 0) {
-      b = new Uint8Array(this.partial.length + bytes.length);
-      b.set(this.partial);
-      b.set(bytes, this.partial.length);
+      const both = new Uint8Array(this.partial.length + b.length);
+      both.set(this.partial);
+      both.set(b, this.partial.length);
+      b = both;
     }
-    const length = b.length < 8 ? NOTIFICATION_MAX : 8 + (b[6] | (b[7] << 8));
-    if (length > NOTIFICATION_MAX) {
-      this.partial = new Uint8Array(0);
-      return null;
+    let status: LineReport["status"] | null = null;
+    const events: LineReport["events"] = [];
+    while (b.length >= 8) {
+      const length = 8 + (b[6] | (b[7] << 8));
+      if (b.length < length) {
+        if (length <= NOTIFICATION_MAX) break;
+        this.skip = length - b.length;
+      } else if (b[1] === SERIAL_STATE && length >= 10) {
+        const said = uartState(b[8], true);
+        status = said.status;
+        events.push(...said.events);
+      }
+      b = b.subarray(Math.min(length, b.length));
     }
-    if (b.length < length) {
-      this.partial = b;
-      return null;
-    }
-    this.partial = new Uint8Array(0);
-    if (b.length < 10 || b[1] !== SERIAL_STATE) return null;
-    return uartState(b[8], true);
+    const ended = bytes.length < this.packet;
+    this.partial = ended ? new Uint8Array(0) : b.slice();
+    if (ended) this.skip = 0;
+    return status === null ? null : { status, events };
   }
 }
 
@@ -289,6 +311,7 @@ export const acmDriver: Driver = {
     // (Without a Call Management descriptor, call management is over the data interface.)
     const cm = functional(iface, CALL_MANAGEMENT, 5);
     const acm = functional(iface, ABSTRACT_CONTROL, 4);
+    const intr = endpointOf(iface, XFER_INTERRUPT, 0x80);
     const serial = new UsbSerial(
       usb,
       dev,
@@ -300,9 +323,10 @@ export const acmDriver: Driver = {
         acm === null ? 0 : acm[3],
         quirks,
         data === current ? null : data,
+        Math.min(STATUS_BYTES, intr?.maxPacket ?? STATUS_BYTES),
       ),
       "ttyACM",
-      endpointOf(iface, XFER_INTERRUPT, 0x80),
+      intr,
     );
     const ready = serial.start().catch((e: unknown) => {
       serial.problem = `failed: ${message(e)}`;

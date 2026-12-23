@@ -243,7 +243,13 @@ class Cp210x implements Chip {
     flow.set(
       le32((this.dtr ? DTR_ACTIVE : 0) | (this.rtscts ? CTS_HANDSHAKE : 0)),
     );
-    flow.set(le32(this.rtscts ? RTS_HANDSHAKE : this.rts ? RTS_ACTIVE : 0), 4);
+    const replace = le32(
+      this.rtscts ? RTS_HANDSHAKE : this.rts ? RTS_ACTIVE : 0,
+    );
+    flow.set(replace, 4);
+    // (The XON limit, which XON/XOFF alone would use: the first CP2102Ns,
+    // A01s, take what RTS does from it, their erratum CP2102N_E104.)
+    flow.set(replace, 8);
     await this.request(SET_FLOW, 0, flow);
   }
 
