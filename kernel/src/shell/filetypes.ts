@@ -96,9 +96,9 @@ export function kindOf(e: Seen): Kind {
   if (VIDEOS.includes(ext)) return "video";
   if (SOUNDS.includes(ext) || PLAYLISTS.includes(ext)) return "sound";
   if (ext === ".url") return "shortcut";
-  // A driver's two (/boot/drivers): never programs, though on FAT everything may be run.
+  // Libraries, and a driver's two (/boot/drivers): never programs, though on FAT everything may be run.
   if (ext === ".inf") return "text";
-  if (ext === ".sys") return "file";
+  if (ext === ".sys" || ext === ".dll") return "file";
   if (mode & 0o111) return "program";
   return ext in TEXTS ? "text" : "file";
 }
@@ -119,6 +119,8 @@ const ART: Record<Kind, Art> = {
 const ART_BY_ENDING: Record<string, Art> = {
   ".inf": SETUP_FILE,
   ".sys": SYSTEM_FILE,
+  // (As in Windows, 95 and 7 alike.)
+  ".dll": SYSTEM_FILE,
 };
 export function artOf(e: Seen): Art {
   const kind = kindOf(e);
@@ -167,9 +169,11 @@ export function describeKind(e: Seen): string {
                       ? "Program"
                       : ext === ".sys"
                         ? "System File"
-                        : ext === ""
-                          ? "File"
-                          : `${ext.slice(1).toUpperCase()} File`;
+                        : ext === ".dll"
+                          ? "Application Extension"
+                          : ext === ""
+                            ? "File"
+                            : `${ext.slice(1).toUpperCase()} File`;
   return isLinkEntry(e) && kind !== "broken" ? `Link to ${what}` : what;
 }
 
