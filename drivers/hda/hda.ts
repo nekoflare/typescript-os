@@ -241,6 +241,13 @@ const QEMU_CODECS: Record<number, string> = {
   0x32: "hda-micro",
 };
 
+/** Where in configuration space DMA is made coherent, by vendor (as FreeBSD and Linux do it). */
+const SNOOP: Record<number, { at: number; mask: number; value: number }> = {
+  0x1002: { at: 0x42, mask: 0x07, value: 0x02 },
+  0x1022: { at: 0x42, mask: 0x07, value: 0x02 },
+  0x10de: { at: 0x4e, mask: 0x0f, value: 0x0f },
+};
+
 const TWO_32 = 4294967296;
 /** The stream number on the link (1-15; 0 is "none"). */
 const STREAM_TAG = 1;
@@ -373,6 +380,13 @@ class Hda {
     this.dev.pciEnable(true);
     // Intel's: traffic class 0 (TCSEL), as Linux sets it; some boards' firmware leave another and the link clicks.
     if (f.vendorId === 0x8086) f.config.w8(0x44, f.config.u8(0x44) & 0xf8);
+    // Its DMA sees what's in the CPU's caches only where a register of the maker's says so.
+    const snoop = SNOOP[f.vendorId];
+    if (snoop !== undefined)
+      f.config.w8(
+        snoop.at,
+        (f.config.u8(snoop.at) & ~snoop.mask) | snoop.value,
+      );
 
     // Reset: DMA engines off, CRST low then high, then the codecs say they're there.
     this.w8(CORBCTL, 0);
