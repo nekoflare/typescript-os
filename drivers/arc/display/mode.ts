@@ -46,6 +46,7 @@ import { hidePlane, vblanks, waitFor } from "./plane";
 import { MAX_TMDS_KHZ, MIN_TMDS_KHZ, clockOf } from "./pll";
 import { phySelect, portIndex, portSelect } from "./state";
 import type { PortName } from "./state";
+import { namedTimings, rateOf, vicOf } from "./timings";
 import { lineTime } from "./watermarks";
 
 // ----------------------------------------------------------- which there are
@@ -72,128 +73,58 @@ export function modeRefusal(t: Timing): string | null {
   return null;
 }
 
-const timing = (
-  clock: number,
-  h: readonly [number, number, number, number],
-  v: readonly [number, number, number, number],
-  sync: string,
-): Timing => ({
-  clock,
-  width: h[0],
-  hsyncStart: h[1],
-  hsyncEnd: h[2],
-  htotal: h[3],
-  height: v[0],
-  vsyncStart: v[1],
-  vsyncEnd: v[2],
-  vtotal: v[3],
-  hsyncPositive: sync[0] === "+",
-  vsyncPositive: sync[1] === "+",
-});
-/** The timings at 60 Hz of sizes an EDID only names (VESA's Display Monitor Timings, and CTA-861's), with CTA's code where they have one. */
-const STANDARD = (): readonly {
-  readonly t: Timing;
-  readonly vic: number;
-}[] => [
-  {
-    t: timing(25175, [640, 656, 752, 800], [480, 490, 492, 525], "--"),
-    vic: 1,
-  },
-  {
-    t: timing(40000, [800, 840, 968, 1056], [600, 601, 605, 628], "++"),
-    vic: 0,
-  },
-  {
-    t: timing(65000, [1024, 1048, 1184, 1344], [768, 771, 777, 806], "--"),
-    vic: 0,
-  },
-  {
-    t: timing(74250, [1280, 1390, 1430, 1650], [720, 725, 730, 750], "++"),
-    vic: 4,
-  },
-  {
-    t: timing(83500, [1280, 1352, 1480, 1680], [800, 803, 809, 831], "-+"),
-    vic: 0,
-  },
-  {
-    t: timing(108000, [1280, 1376, 1488, 1800], [960, 961, 964, 1000], "++"),
-    vic: 0,
-  },
-  {
-    t: timing(108000, [1280, 1328, 1440, 1688], [1024, 1025, 1028, 1066], "++"),
-    vic: 0,
-  },
-  {
-    t: timing(106500, [1440, 1520, 1672, 1904], [900, 903, 909, 934], "-+"),
-    vic: 0,
-  },
-  {
-    t: timing(108000, [1600, 1624, 1704, 1800], [900, 901, 904, 1000], "++"),
-    vic: 0,
-  },
-  {
-    t: timing(146250, [1680, 1784, 1960, 2240], [1050, 1053, 1059, 1089], "-+"),
-    vic: 0,
-  },
-  {
-    t: timing(148500, [1920, 2008, 2052, 2200], [1080, 1084, 1089, 1125], "++"),
-    vic: 16,
-  },
-];
-/** For the tests. */
-export const standardTimings = (): readonly Timing[] =>
-  STANDARD().map((s) => s.t);
-
-const refresh = (t: Timing): number => (t.clock * 1000) / (t.htotal * t.vtotal);
-/** Whether they're the same but for the clock, which may be a little off. */
-export const sameTiming = (a: Timing, b: Timing): boolean =>
-  a.width === b.width &&
-  a.height === b.height &&
-  a.htotal === b.htotal &&
-  a.vtotal === b.vtotal &&
-  a.hsyncStart === b.hsyncStart &&
-  a.hsyncEnd === b.hsyncEnd &&
-  a.vsyncStart === b.vsyncStart &&
-  a.vsyncEnd === b.vsyncEnd &&
-  Math.abs(a.clock - b.clock) <= b.clock * 0.02;
-
 export type Offer = { readonly mode: Mode; readonly timing: Timing };
+const modeOf = (t: Timing): Mode => ({
+  width: t.width,
+  height: t.height,
+  bpp: 32,
+  rate: rateOf(t),
+});
 /**
- * What `m` can show, smallest first, one timing for each size: the one it's
- * in for the size it's in (`now`), else of its own the one nearest to
- * 60 Hz, else the standard one if it names the size.
+ * What `m` can show, smallest first, the slowest of a size first: the timing
+ * it's in (`now`) and the firmware's, always; its own, and those it names.
+ * One for each size and whole number of pictures a second, as nobody could
+ * tell 59.94 of them from 60: the first of those in that order.
  */
-export function offers(m: Monitor | undefined, now: Timing): Offer[] {
+export function offers(
+  m: Monitor | undefined,
+  now: Timing,
+  firmware: Timing = now,
+): Offer[] {
   const out: Offer[] = [];
-  const add = (t: Timing): void => {
+  const add = (timing: Timing): void => {
+    const mode = modeOf(timing);
     if (
-      out.some(
-        (o) => o.timing.width === t.width && o.timing.height === t.height,
+      !out.some(
+        (o) =>
+          o.mode.width === mode.width &&
+          o.mode.height === mode.height &&
+          Math.round(o.mode.rate!) === Math.round(mode.rate!),
       )
     )
-      return;
-    out.push({
-      mode: { width: t.width, height: t.height, bpp: 32 },
-      timing: t,
-    });
+      out.push({ mode, timing });
   };
   add(now);
-  const own = (m?.timings ?? []).filter((t) => modeRefusal(t) === null);
-  for (const t of [...own].sort(
-    (a, b) => Math.abs(refresh(a) - 60) - Math.abs(refresh(b) - 60),
-  ))
-    add(t);
-  for (const { t } of STANDARD())
-    if (m?.sizes.some((s) => s.width === t.width && s.height === t.height))
-      add(t);
-  // (A desktop on less than that is of no use.)
-  return out
-    .filter(
-      (o) => o.timing === now || (o.mode.width >= 640 && o.mode.height >= 480),
-    )
-    .sort(
-      (a, b) => a.mode.width * a.mode.height - b.mode.width * b.mode.height,
-    );
+  add(firmware);
+  if (m !== undefined) {
+    // (hdmi_port_clock_limit, display/intel_hdmi.c:1897.)
+    const most = m.hdmi === true ? (m.maxClock ?? MAX_TMDS_KHZ) : DVI_KHZ;
+    for (const t of [...(m.timings ?? []), ...namedTimings(m)])
+      // (A desktop on less than that is of no use.)
+      if (
+        t.width >= 640 &&
+        t.height >= 480 &&
+        t.clock <= most &&
+        modeRefusal(t) === null
+      )
+        add(t);
+  }
+  return out.sort(
+    ({ mode: a }, { mode: b }) =>
+      a.width * a.height - b.width * b.height ||
+      a.width - b.width ||
+      a.rate! - b.rate!,
+  );
 }
 
 // ---------------------------------------------------- what the monitor's told
@@ -216,8 +147,10 @@ const DVI_KHZ = 165000;
 export function signalFor(t: Timing, m: Monitor | undefined): Signal {
   if (m?.hdmi !== true) return DVI;
   if (m.selectableRange !== true && t.clock <= DVI_KHZ) return DVI;
-  const vic = STANDARD().find((s) => sameTiming(s.t, t))?.vic ?? 0;
-  return { hdmi: true, avi: aviInfoframe(t, vic, m.selectableRange === true) };
+  // (One of those that wouldn't heed it may go by the code instead: it isn't told.)
+  const selectable = m.selectableRange === true;
+  const vic = selectable ? vicOf(t) : 0;
+  return { hdmi: true, avi: aviInfoframe(t, vic, selectable) };
 }
 
 /** hdmi_avi_infoframe_pack, as intel_write_infoframe lays it out: byte 3 is the hardware's (display/intel_hdmi.c:633). */

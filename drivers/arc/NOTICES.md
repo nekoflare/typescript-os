@@ -74,6 +74,9 @@ on: `display/intel_display.c`, `intel_ddi.c`, `intel_vblank.c`,
 words, their tables and how others are worked out: `display/intel_cx0_phy.c`,
 `intel_cx0_phy_regs.h`; its levels: `display/intel_ddi_buf_trans.c`
 (`phy.ts`, `pll.ts`). HDMI's infoframe: `display/intel_hdmi.c` (`mode.ts`).
+The timings of modes that have a name or a code: `drivers/gpu/drm/drm_edid.c`,
+"Copyright (c) 2006 Luc Verhaegen (quirks list), Copyright (c) 2007-2008 Intel
+Corporation, Jesse Barnes, Copyright 2010 Red Hat, Inc." (`timings.ts`).
 The monitor's bus: `display/intel_gmbus.c` (`gmbus.ts`), and whether one is
 there: `display/intel_hotplug_irq.c` (`display.ts`). Planes and the pointer:
 `display/skl_universal_plane.c`, `intel_cursor.c` (`plane.ts`, `cursor.ts`).

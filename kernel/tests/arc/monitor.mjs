@@ -7,6 +7,9 @@ export const MODES = {
   "1920x1080": [148500, 1920, 88, 44, 148, 1080, 4, 5, 36, 1, 1],
   "1280x720": [74250, 1280, 110, 40, 220, 720, 5, 5, 20, 1, 1],
   "2560x1440": [241500, 2560, 48, 32, 80, 1440, 3, 5, 33, 1, 0],
+  // One of our own for each of the faster rates.
+  "1920x1080@85": [200380, 1920, 60, 40, 100, 1080, 3, 5, 24, 1, 0],
+  "1920x1080@100": [237440, 1920, 60, 40, 100, 1080, 3, 5, 32, 1, 0],
   "3840x2160": [594000, 3840, 176, 88, 296, 2160, 8, 10, 72, 1, 1],
 };
 /** One of them as a timing's parts. */
@@ -68,11 +71,15 @@ const sum = (b) => {
   return b;
 };
 
-/** 256 bytes: `modes` whole ones, the first the native one; `hdmi`: with HDMI's data block. */
+/** 256 bytes: `modes` whole ones, the first the native one; `vics` and `standard` (two bytes each) others it names; `hdmi`: with HDMI's data block, `most` its fastest clock in MHz; `range`: RGB's can be chosen. */
 export function edid({
   name = "SIM 27",
   modes = ["1920x1080", "1280x720", "2560x1440"],
+  vics = [0x90, 0x04],
+  standard = [],
   hdmi = true,
+  most = 340,
+  range = false,
 } = {}) {
   const a = new Array(128).fill(0);
   a.splice(0, 8, 0, 255, 255, 255, 255, 255, 255, 0);
@@ -101,6 +108,7 @@ export function edid({
   a.splice(25, 10, 0xee, 0x91, 0xa3, 0x54, 0x4c, 0x99, 0x26, 0x0f, 0x50, 0x54);
   a.splice(35, 3, 0x21, 0x08, 0); // 640x480, 800x600, 1024x768
   a.fill(1, 38, 54);
+  a.splice(38, standard.length, ...standard);
   a.splice(54, 18, ...detailed(modes[0]));
   a.splice(72, 18, ...(modes[1] ? detailed(modes[1]) : text(0x10, "")));
   a.splice(90, 18, ...text(0xfc, name));
@@ -127,9 +135,10 @@ export function edid({
   );
   a[126] = 1;
   const b = new Array(128).fill(0);
-  // CTA-861: video formats 16 (native) and 4; HDMI's block with 340 MHz at most.
-  const data = [0x42, 0x90, 0x04];
-  if (hdmi) data.push(0x67, 0x03, 0x0c, 0x00, 0x10, 0x00, 0x00, 0x44);
+  // CTA-861: video formats, 16 (native) and 4 if nothing else is said; HDMI's block.
+  const data = [0x40 + vics.length, ...vics];
+  if (hdmi) data.push(0x67, 0x03, 0x0c, 0x00, 0x10, 0x00, 0x00, most / 5);
+  if (range) data.push(0xe2, 0x00, 0x40);
   b.splice(0, 4, 2, 3, 4 + data.length, 0x40);
   b.splice(4, data.length, ...data);
   let at = 4 + data.length;

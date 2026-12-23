@@ -102,7 +102,6 @@ import {
   pipeUp,
   pipeUpAsBefore,
   portRegisters,
-  sameTiming,
   signalFor,
 } from "./mode";
 import type { Offer, Signal } from "./mode";
@@ -120,6 +119,7 @@ import {
 import { clockOf, describeWords, pllFor } from "./pll";
 import { describeTiming, portIndex, refusal } from "./state";
 import type { DisplayState, PortName } from "./state";
+import { rateOf, sameTiming } from "./timings";
 import { troubles } from "./underruns";
 import {
   allocate,
@@ -298,6 +298,8 @@ class Taken implements Display {
   private levels: Levels = DEFAULT_LEVELS;
   /** How the monitor's spoken to, once that's the driver's; null: as the firmware does. */
   private signal: Signal | null = null;
+  /** The mode the firmware set, which there's always a way back to. */
+  private firmware: Timing;
   private readonly bySize = new Map<string, Surface>();
   private adapter: DisplayAdapter | null = null;
   private withModes = false;
@@ -321,7 +323,7 @@ class Taken implements Display {
     if (s.port === null) throw new ArcError("the port isn't known");
     this.pipe = s.pipe;
     this.port = s.port;
-    this.timing = s.timing;
+    this.timing = this.firmware = s.timing;
     const v = (l: readonly Reg[]): number => was.registers.get(l[s.pipe]!) ?? 0;
     this.firmwares = {
       first: s.buffer[0],
@@ -486,6 +488,7 @@ class Taken implements Display {
           `the mode is the monitor's own, of ${t.clock} kHz (measured: ${this.timing.clock})`,
         );
         this.timing = { ...this.timing, clock: t.clock };
+        this.firmware = this.timing;
       }
     }
     if (this.node !== null) removeDevice(this.node);
@@ -700,8 +703,11 @@ class Taken implements Display {
       width: this.current!.width,
       height: this.current!.height,
       bpp: 32,
+      rate: rateOf(this.timing),
     });
-    this.offered = this.withModes ? offers(this.monitor, timing) : [];
+    this.offered = this.withModes
+      ? offers(this.monitor, timing, this.firmware)
+      : [];
     const modes = this.withModes ? this.offered.map((o) => o.mode) : [now()];
     const old = this.adapter;
     const cursor = this.guarded();
@@ -719,13 +725,19 @@ class Taken implements Display {
       monitor: this.monitor,
       set: async (m) => {
         const same = now();
-        if (m.width === same.width && m.height === same.height)
+        const rate = m.rate ?? same.rate;
+        if (
+          m.width === same.width &&
+          m.height === same.height &&
+          rate === same.rate
+        )
           return m.bpp === 32 ? this.framebuffer(this.current!) : null;
         const o = this.offered.find(
           ({ mode }) =>
             mode.width === m.width &&
             mode.height === m.height &&
-            mode.bpp === m.bpp,
+            mode.bpp === m.bpp &&
+            (m.rate === undefined || mode.rate === m.rate),
         );
         if (o === undefined) return null;
         try {
@@ -880,7 +892,11 @@ class Taken implements Display {
     this.adapter = null;
     fbPanicScreen();
     const { boot, bar2 } = this.card.facts;
-    const now: Mode = { ...this.back(), bpp: 32 };
+    const now: Mode = {
+      ...this.back(),
+      bpp: 32,
+      rate: rateOf(this.half ?? this.timing),
+    };
     const fb = { address: bar2.address + boot.vram, pitch: boot.stride };
     registerDisplayAdapter(
       {

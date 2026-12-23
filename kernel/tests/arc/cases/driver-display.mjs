@@ -1,7 +1,7 @@
 // `arc=display`, against the simulated card: the takeover, the pointer, the
 // monitor, other modes, and the way back. And what of it is only arithmetic:
 // clocks, watermarks, timings.
-import { edid as makeEdid } from "../monitor.mjs";
+import { edid as makeEdid, timing } from "../monitor.mjs";
 import { boot, load, test } from "../rig.mjs";
 import { Machine } from "../machine.mjs";
 
@@ -107,18 +107,34 @@ test("display: a PHY's words, as Linux works them out", async (t) => {
 });
 
 test("display: timings", async (t) => {
-  const { standardTimings, modeRefusal, aviInfoframe, signalFor, offers } = (
-    await modules()
-  )["display/mode"];
-  for (const s of standardTimings()) {
-    const hz = (s.clock * 1000) / (s.htotal * s.vtotal);
+  const arc = await modules();
+  const { modeRefusal, aviInfoframe, signalFor, offers } = arc["display/mode"];
+  const { knownTimings, rateOf, vicOf } = arc["display/timings"];
+  const known = knownTimings();
+  for (const s of known) {
+    const hz = rateOf(s);
     t.check(
-      `${s.width}x${s.height}`,
-      modeRefusal(s) === null && Math.abs(hz - 60) < 0.5,
-      `${modeRefusal(s)}, ${hz} Hz`,
+      `${s.width}x${s.height} at ${hz}`,
+      modeRefusal(s) === null && hz > 23.9 && hz < 121,
+      modeRefusal(s),
     );
   }
-  const t1080 = standardTimings().at(-1);
+  const t1080 = timing("1920x1080");
+  t.check(
+    "it's among them",
+    known.some((s) => JSON.stringify(s) === JSON.stringify(t1080)),
+  );
+  const fast = timing("1920x1080@100");
+  t.same("rates", [t1080, fast].map(rateOf), [60, 100]);
+  const cta = (hz) =>
+    known.find(
+      (s) => s.width === 1920 && s.height === 1080 && rateOf(s) === hz,
+    );
+  t.same(
+    "CTA's codes",
+    [t1080, cta(50), cta(100), cta(120), fast].map(vicOf),
+    [16, 31, 64, 63, 0],
+  );
   const bytes = aviInfoframe(t1080, 16, true).flatMap((w) =>
     [0, 8, 16, 24].map((s) => (w >>> s) & 0xff),
   );
@@ -137,6 +153,18 @@ test("display: timings", async (t) => {
     "HDMI above what DVI does",
     signalFor({ ...t1080, clock: 232750 }, { hdmi: true }).hdmi,
     true,
+  );
+  const selectable = { hdmi: true, selectableRange: true };
+  const vicSaid = (x, m) => (signalFor(x, m).avi[2] ?? 0) & 0xff;
+  t.same(
+    "what the monitor's told of the mode",
+    [
+      vicSaid(t1080, selectable),
+      vicSaid(cta(100), selectable),
+      vicSaid(fast, selectable),
+      vicSaid(cta(100), { hdmi: true }),
+    ],
+    [16, 64, 0, 0],
   );
   t.same("no EDID, one mode", offers(undefined, t1080).length, 1);
   t.check("300 MHz", modeRefusal({ ...t1080, clock: 300000 }) !== null);
@@ -172,24 +200,80 @@ test("display: an EDID's timings", async (t) => {
   t.same("DVI", parseEdid(makeEdid({ hdmi: false })).hdmi, false);
 });
 
+/** A monitor with three rates at its own size, whole, and others it only names: 1680x1050 at 60, 1280x1024 at 75, 1366x768 as they say it; 1080p at 50 and 120. */
+const FAST = {
+  modes: ["1920x1080", "1920x1080@85", "1920x1080@100", "1280x720"],
+  vics: [0x90, 0x1f, 0x3f],
+  standard: [0xb3, 0x00, 0x81, 0x8f, 0x8b, 0xc0],
+  range: true,
+};
+
+test("display: the rates of a monitor", async (t) => {
+  const arc = await modules();
+  const { parseEdid } = arc["kernel/edid"];
+  const { offers } = arc["display/mode"];
+  const now = timing("1920x1080");
+  const said = (o, firmware) =>
+    offers(parseEdid(makeEdid(o)), now, firmware).map(
+      ({ mode: m }) => `${m.width}x${m.height}@${Math.round(m.rate)}`,
+    );
+  t.same("which", said(FAST), [
+    "640x480@60",
+    "800x600@60",
+    "1024x768@60",
+    "1280x720@60",
+    "1366x768@60",
+    "1280x1024@75",
+    "1680x1050@60",
+    "1920x1080@50",
+    "1920x1080@60",
+    "1920x1080@85",
+    "1920x1080@100",
+    "1920x1080@120",
+  ]);
+  const at1080 = (o, firmware) =>
+    said(o, firmware)
+      .filter((s) => s.startsWith("1920x1080"))
+      .map((s) => Number(s.split("@")[1]));
+  t.same(
+    "no faster than it takes",
+    at1080({ ...FAST, most: 225 }),
+    [50, 60, 85],
+  );
+  t.same("nor than DVI does", at1080({ ...FAST, hdmi: false }), [50, 60]);
+  t.same(
+    "and the firmware's, whichever that is",
+    at1080({ modes: ["1920x1080"] }, { ...now, clock: 173250 }),
+    [60, 70],
+  );
+  const own = offers(parseEdid(makeEdid(FAST)), now).filter(
+    (o) => o.mode.width === 1920,
+  );
+  t.same(
+    "their timings are the monitor's own",
+    own.slice(2, 4).map((o) => o.timing),
+    [timing("1920x1080@85"), timing("1920x1080@100")],
+  );
+});
+
 test("display: watermarks", async (t) => {
   const arc = await modules();
   const { adjusted, allocate, allocateWhole, lineTime } =
     arc["display/watermarks"];
-  const { standardTimings } = arc["display/mode"];
   t.same("latencies", adjusted([0, 10, 8, 0, 50]), [6, 16, 16, 0, 0, 0, 0, 0]);
   t.same(
     "latencies, level 0 said",
     adjusted([5, 18, 34, 45, 60, 72]),
     [5, 18, 34, 45, 60, 72, 0, 0],
   );
-  const t1080 = standardTimings().at(-1);
+  const { knownTimings } = arc["display/timings"];
+  const t1080 = timing("1920x1080");
   t.same("a line's time", lineTime(t1080), 119);
   const l = { levels: [5, 18, 34, 45, 60, 72, 0, 0], sagv: 20, ipc: false };
-  for (const s of standardTimings()) {
+  for (const s of knownTimings()) {
     const { plane, pointer } = allocate(s, s.width, l, 0, 2048);
     t.check(
-      `${s.width}: next to each other`,
+      `${s.width}, ${s.clock} kHz: next to each other`,
       plane.first === 0 &&
         plane.end === pointer.first &&
         pointer.end === 2048 &&
@@ -197,7 +281,7 @@ test("display: watermarks", async (t) => {
     );
     for (const a of [plane, pointer])
       t.check(
-        `${s.width}: level 0 is on, and fits`,
+        `${s.width}, ${s.clock} kHz: level 0 is on, and fits`,
         a.levels[0] >= 2 ** 31 && (a.levels[0] & 0xfff) < a.end - a.first,
       );
   }
@@ -260,10 +344,11 @@ test("display: taken over", async (t) => {
   const { adapter, now, fb } = r.now;
   t.same(
     "the mode",
-    [now, adapter.modes],
+    // (As it was measured, until the EDID said it.)
+    [{ ...now, rate: Math.round(now.rate) }, adapter.modes],
     [
-      { width: 1920, height: 1080, bpp: 32 },
-      [{ width: 1920, height: 1080, bpp: 32 }],
+      { width: 1920, height: 1080, bpp: 32, rate: 60 },
+      [{ width: 1920, height: 1080, bpp: 32, rate: 60 }],
     ],
   );
   t.same("no preferred mode", adapter.preferred, undefined);
@@ -623,6 +708,68 @@ test("display: other modes", async (t) => {
         v === card.display.bootPixels[Math.floor(i / 1024) * 1920 + (i % 1024)],
     ),
   );
+});
+
+test("display: another rate of the same size", async (t) => {
+  const r = await run({ "arc.modes": "on" }, { card: { monitor: FAST } });
+  const { m, card } = r;
+  const { adapter, now, fb } = r.now;
+  const rates = adapter.modes.filter((x) => x.width === 1920);
+  t.same(
+    "which",
+    rates.map((x) => Math.round(x.rate)),
+    [50, 60, 85, 100, 120],
+  );
+  t.same("it's in the firmware's", Math.round(now.rate), 60);
+  adapter.cursor.image(new Uint32Array(16).fill(0xffffffff), 4, 4, 0, 0);
+  adapter.cursor.move(50, 60);
+  const port = card.display.ports[2];
+  let color = 0x203040;
+  for (const [rate, clock] of [
+    [100, 237440],
+    [85, 200380],
+    [120, 297000],
+    [60, 148500],
+    [50, 148500],
+    [100, 237440],
+  ]) {
+    const to = rates.find((x) => Math.round(x.rate) === rate);
+    const at = await m.run(adapter.set(to));
+    t.same(`${rate}: drawn where it was`, at, fb);
+    if (at === null) return;
+    color += 0x030507;
+    draw(r, at, 1920, 1080, color);
+    await m.pass(50);
+    const p = card.display.picture();
+    t.check(`${rate}: it's shown`, p?.width === 1920 && all(p, color));
+    t.same(`${rate}: the pointer`, [p?.pointer?.x, p?.pointer?.y], [50, 60]);
+    t.check(
+      `${rate}: its clock`,
+      Math.abs(port.clock - clock) <= 2,
+      port.clock,
+    );
+    t.check(
+      `${rate}: status`,
+      r.inst.status().includes(`1920x1080 at ${rate} Hz`),
+      r.inst.status(),
+    );
+    const writes = card.writes.length;
+    t.same(`${rate}: once more`, await m.run(adapter.set(to)), fb);
+    t.same(`${rate}: is nothing to do`, card.writes.length, writes);
+  }
+  t.same("underruns", card.display.underrunsSeen, 0);
+  // One that doesn't take: the rate before is there again.
+  card.faults.pllStuck = true;
+  const set = adapter.set(rates[2]);
+  let ended = false;
+  void set.then(() => (ended = true));
+  while (!ended && !m.log.some((l) => /Going back to/.test(l))) await m.pass(1);
+  card.faults.pllStuck = false;
+  t.same("refused", await m.run(set), null);
+  draw(r, fb, 1920, 1080, 0x112233);
+  await m.pass(50);
+  t.check("what was is there", all(card.display.picture(), 0x112233));
+  t.check("at its rate", Math.abs(port.clock - 237440) <= 2, port.clock);
 });
 
 test("display: a mode that doesn't take", async (t) => {
