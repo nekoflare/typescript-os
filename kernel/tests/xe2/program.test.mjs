@@ -133,5 +133,7 @@ is("ilt", [0xffffffff, 0], 0xffffffff);
 is("ult", [0xffffffff, 0], 0);
 is("idiv", [-7 >>> 0, 2], -3);
 is("irem", [-7 >>> 0, 2], -1);
+is("umulh", [0xffffffff, 0xffffffff], 0xfffffffe);
+is("umulh", [0x12345678, 0x9abcdef0], 0x0b00ea4e);
 is("fmin", [bitsOf(NaN), bitsOf(1)], bitsOf(1));
 done();

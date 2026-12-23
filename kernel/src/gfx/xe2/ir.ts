@@ -230,6 +230,8 @@ export const OPS = {
   // Integers; what's too much for 32 bits is cut off.
   iadd: "nn:n",
   imul: "nn:n",
+  /** The upper 32 bits of the product's 64. */
+  umulh: "uu:u",
   ineg: "n:n",
   iabs: "i:i",
   imin: "ii:i",
@@ -293,6 +295,7 @@ export const COMMUTES: ReadonlySet<OpName> = new Set<OpName>([
   "fne",
   "iadd",
   "imul",
+  "umulh",
   "imin",
   "imax",
   "umin",
@@ -452,6 +455,17 @@ export function evaluate(op: OpName, bits: readonly number[]): number {
       return (a + b) >>> 0;
     case "imul":
       return Math.imul(a, b) >>> 0;
+    case "umulh": {
+      const [low, high] = [b & 0xffff, b >>> 16];
+      const middle =
+        (a >>> 16) * low + Math.floor(((a & 0xffff) * low) / 65536);
+      const other = (a & 0xffff) * high + (middle % 65536);
+      return (
+        (a >>> 16) * high +
+        Math.floor(middle / 65536) +
+        Math.floor(other / 65536)
+      );
+    }
     case "ineg":
       return -a >>> 0;
     case "iabs":
