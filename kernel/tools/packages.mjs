@@ -122,6 +122,10 @@ const build = Object.entries(lockPackages)
   .filter((p) => p !== null)
   .sort((a, b) => a.name.localeCompare(b.name));
 
-process.stdout.write(
-  JSON.stringify({ bundled, build, ownBytes: own, totalBytes: output.bytes }),
-);
+// The kernel's own size to a tenth of a megabyte, which is what's shown. This
+// list is in the module of the globals, which every other depends on: the
+// exact size, another with every edit, had ThinLTO compile all of them anew.
+const TENTH = 100_000;
+const ownBytes = Math.round(own / TENTH) * TENTH;
+const totalBytes = ownBytes + (output.bytes - own);
+process.stdout.write(JSON.stringify({ bundled, build, ownBytes, totalBytes }));

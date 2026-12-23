@@ -24,7 +24,7 @@ declare const __JSOS_PACKAGES__: {
   bundled: BundledPackage[];
   /** What builds the kernel (devDependencies and theirs). */
   build: NpmPackage[];
-  /** Bytes of the bundle that are the kernel's own code. */
+  /** Bytes of the bundle that are the kernel's own code, roughly (tools/packages.mjs says why). */
   ownBytes: number;
   totalBytes: number;
 };
