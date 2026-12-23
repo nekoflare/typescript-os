@@ -76,7 +76,7 @@ export class Server {
   readonly gpu: () => void;
 
   constructor(
-    private readonly posix: Posix,
+    readonly posix: Posix,
     readonly send: (m: FromWayland) => void,
   ) {
     const global = <I extends Interface>(

@@ -20,6 +20,8 @@
 #   make test-ps2   ps2test
 #   make test-aero  aerotest
 #   make test-gpu   gputest
+#   make test-drm   spacetest and drmtest
+#   make test-arc   arctest: minutes, so it's no part of make test
 #   make test-font  text (src/font) on the host: metrics, shaping and glyphs
 #                   against recorded ones (fonttest.mjs)
 #   make test-flex  flextest
@@ -69,6 +71,14 @@
 #   make gputest    the native GPU on the host (virtio-gpu's driver, the layer
 #                   above it, programs' DRM), against a simulated device that
 #                   checks what it's told (SEED=n ROUNDS=n, V=1 prints all)
+#   make drmtest    programs' DRM for Intel's GPUs (posix/drm/xe.ts) and its
+#                   sync objects on the host, called as Mesa does, against a
+#                   simulated GPU (SEED=n ROUNDS=n); and programs' address
+#                   spaces (posix/space.ts), against a model
+#   make arctest    the driver of Intel's Arc B580 (drivers/arc) on the host,
+#                   against a simulated card made after Linux's driver, which
+#                   says what's done wrong (CASE="words of its name": those
+#                   of arctest.mjs alone; V=1: the driver's log)
 #   make virgltest  what @/gfx draws by virgl's commands on the host, with its
 #                   GPU (virglrenderer's virgl_test_server): the shaders'
 #                   compiler, against values worked out in JavaScript, and
@@ -226,7 +236,7 @@ define host_test
 	cd .. && node tests/$(1).mjs $(2) > "$(abspath $(RESULTS))/$(1).txt" || { cat "$(abspath $(RESULTS))/$(1).txt"; exit 1; }
 endef
 
-.PHONY: test-fs test-usb test-ata test-pwr test-ps2 test-aero test-gpu test-font test-flex test-net test-e1000 test-loader test-sdk
+.PHONY: test-fs test-usb test-ata test-pwr test-ps2 test-aero test-gpu test-drm test-arc test-font test-flex test-net test-e1000 test-loader test-sdk
 test-fs:
 	$(call host_test,fstest,1 500)
 test-usb:
@@ -242,6 +252,17 @@ test-aero:
 	$(call host_test,aerotest,1 300)
 test-gpu:
 	$(call host_test,gputest,1 16000)
+test-drm:
+	$(call host_test,spacetest,1 1500)
+	mkdir -p "$(RESULTS)/arc"
+	$(call host_test,arc/drmtest,1 3000)
+test-arc:
+	mkdir -p "$(RESULTS)/arc"
+	$(call host_test,arc/coretest)
+	$(call host_test,arc/memorytest)
+	$(call host_test,arc/guctest)
+	$(call host_test,arc/enginetest)
+	$(call host_test,arctest)
 test-font:
 	$(call host_test,fonttest)
 test-flex:
@@ -261,7 +282,7 @@ test-sdk:
 test-dom:
 	$(call host_test,domtest)
 
-.PHONY: usbtest atatest ps2test nettest e1000test loadertest sdkcompat sdkboot domtest fstest pwrtest aerotest gputest virgltest flextest
+.PHONY: usbtest atatest ps2test nettest e1000test loadertest sdkcompat sdkboot domtest fstest pwrtest aerotest gputest drmtest arctest virgltest flextest
 usbtest:
 	cd .. && node tests/usbtest.mjs $(if $(V),-v)
 ps2test:
@@ -288,6 +309,17 @@ aerotest:
 	cd .. && node tests/aerotest.mjs $(or $(SEED),1) $(or $(ROUNDS),1000) $(if $(PNG),--png "$(abspath $(PNG))")
 gputest:
 	cd .. && node tests/gputest.mjs $(or $(SEED),1) $(or $(ROUNDS),16000) $(if $(V),-v)
+drmtest:
+	cd .. && node tests/spacetest.mjs $(or $(SEED),1) $(or $(ROUNDS),3000)
+	cd .. && node tests/arc/drmtest.mjs $(or $(SEED),1) $(or $(ROUNDS),6000) $(if $(V),-v)
+arctest:
+ifndef CASE
+	cd .. && node tests/arc/coretest.mjs
+	cd .. && node tests/arc/memorytest.mjs
+	cd .. && node tests/arc/guctest.mjs
+	cd .. && node tests/arc/enginetest.mjs
+endif
+	cd .. && node tests/arctest.mjs $(CASE) $(if $(V),-v)
 virgltest:
 	cd .. && node tests/virgl/wgsltest.mjs $(SEED)
 	cd .. && node tests/virgl/gfxtest.mjs

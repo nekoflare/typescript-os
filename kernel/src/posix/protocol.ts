@@ -54,6 +54,8 @@ export type ToPosix =
       cwd?: string;
       system?: boolean;
     }
+  /** There's another GPU. */
+  | { type: "gpu" }
   | ToWayland
   | FromNet
   | FromSound

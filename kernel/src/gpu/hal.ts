@@ -8,14 +8,16 @@ import { GpuRenderer } from "@/posix/gpu";
 import { GpuClient, gpus, openVirgl } from "./client";
 
 let hal: Hal | null = null;
+/** (An Arc is there for programs only: native/.) */
+const drawable = async () => (await gpus()).filter((g) => g.kind === "virgl");
 /** (Made when it's asked for: on the web nobody does, and none of it is there.) */
 export const nativeHal = (): Hal =>
   (hal ??= {
     ...createVirglHal(async () =>
-      (await gpus()).map((g) => ({ Id: g.path, open: () => openVirgl(g) })),
+      (await drawable()).map((g) => ({ Id: g.path, open: () => openVirgl(g) })),
     ),
     async CreateRenderer(id, log, arrived) {
-      const g = (await gpus()).find((x) => id === `virgl:${x.path}`);
+      const g = (await drawable()).find((x) => id === `virgl:${x.path}`);
       if (g === undefined) throw new Error(`no adapter ${id}`);
       return new GpuRenderer(await GpuClient.open(g), g.pci, log, arrived);
     },

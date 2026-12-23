@@ -51,6 +51,7 @@ export const INTRINSICS_MODULE = "jsos:intrinsics";
 /** (name, arity). Each is `jsval jsos_intrinsic_<name>(jsval x arity)`. */
 export const INTRINSICS: ReadonlyMap<string, number> = new Map([
   ["print", 1],
+  ["kernelLog", 0],
   ["gc", 0],
   ["fbWidth", 0],
   ["fbHeight", 0],
@@ -73,6 +74,7 @@ export const INTRINSICS: ReadonlyMap<string, number> = new Map([
   ["fbFlushed", 0],
   ["fbHardwareCursor", 1],
   ["fbPanicKick", 6],
+  ["fbPanicScreen", 1],
   ["fbIconFile", 1],
   // kernel/platform/wad.c
   ["doomWad", 0],
@@ -89,6 +91,8 @@ export const INTRINSICS: ReadonlyMap<string, number> = new Map([
   ["mapPhys", 3],
   ["physRead", 2],
   ["physWrite", 3],
+  ["physWrite64", 3],
+  ["deviceMemory", 2],
   ["physCompareExchange", 3],
   ["acpiRsdp", 0],
   ["fdtAddress", 0],

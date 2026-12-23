@@ -27,7 +27,7 @@
 //
 // It knows nothing of mixing or apps: it's a Pcm (aud/pcm.ts), a ring that
 // plays, to whatever takes it (aud/mixer.ts).
-import { timeNow } from "jsos:intrinsics";
+import { bootOption, timeNow } from "jsos:intrinsics";
 import type { Device, Driver, DriverInstance } from "@/hw/device";
 import { dmaBarrier, dmaChunk, dmaPages } from "@/hw/dma";
 import type { DmaBuffer } from "@/hw/dma";
@@ -905,6 +905,14 @@ export const hdaDriver: Driver = {
     manufacturer: "(Standard system devices)",
     class: "Media",
   },
+  // (Of a card whose display another driver has, the sound of its HDMI: nobody
+  // powers it as it needs once drivers/arc sets modes. It has no sound then.)
+  accepts: (dev) =>
+    !(
+      dev.pci?.vendorId === 0x8086 &&
+      dev.pci.deviceId === 0xe2f7 &&
+      ["display", "gpu"].includes(bootOption("arc") ?? "")
+    ),
   probe(dev): DriverInstance | null {
     if (!interruptsRunning()) return null;
     const h = new Hda(dev);

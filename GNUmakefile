@@ -46,6 +46,9 @@
 #                    the kernel and its libraries, installed as kernel/GNUmakefile's install
 #                    does (DESTDIR, PREFIX): ports/build-support/mkrootfs.sh
 #                    packages it
+#   make firmware    firmware that drivers load into their devices, from this
+#                    computer's /lib/firmware (FIRMWARE_FROM=): the images have
+#                    it from then on (kernel/tools/firmware.sh)
 #   make usbtest     the USB core, hubs, HID and storage on the host, against
 #                    simulated devices
 #   make atatest     AHCI, ATA disks and CD drives on the host, against a
@@ -66,6 +69,10 @@
 #                    the host: each repaint against a whole one
 #   make gputest     the native GPU on the host: its driver, the layer above
 #                    it and programs' DRM, against a simulated virtio GPU
+#   make drmtest     programs' DRM for Intel's GPUs on the host, against a
+#                    simulated one, and programs' address spaces
+#   make arctest     the driver of Intel's Arc B580 on the host, against a
+#                    simulated card (CASE="words of a case's name", V=1)
 #   make virgltest   what @/gfx draws by virgl, with the host's GPU
 #   make flextest    flexbox layout on the host, against what Yoga made of the
 #                    same trees (CASE=name: that one, shown)
@@ -264,8 +271,8 @@ kernel/.deps-obtained:
 # The kernels the goals need, made by one make in kernel/, as two at once
 # would race.
 override GOALS := $(or $(MAKECMDGOALS),all)
-override KERNEL_TEST_GOALS := test-fs test-usb test-ata test-pwr test-ps2 test-aero test-gpu test-font test-flex test-net test-e1000 test-loader test-sdk test-dom usbtest atatest ps2test nettest e1000test domtest fstest pwrtest aerotest gputest virgltest flextest loadertest sdkcompat sdkboot
-override HOST_GOALS := clean distclean format test-format $(KERNEL_TEST_GOALS) serve-media serve-ftp start-ircserver tap \
+override KERNEL_TEST_GOALS := test-fs test-usb test-ata test-pwr test-ps2 test-aero test-gpu test-drm test-arc test-font test-flex test-net test-e1000 test-loader test-sdk test-dom usbtest atatest ps2test nettest e1000test domtest fstest pwrtest aerotest gputest drmtest arctest virgltest flextest loadertest sdkcompat sdkboot
+override HOST_GOALS := firmware clean distclean format test-format $(KERNEL_TEST_GOALS) serve-media serve-ftp start-ircserver tap \
     untap profile-view edk2-ovmf-bins limine-binary/limine kernel/.deps-obtained
 override KERNEL_GOALS := \
     $(if $(filter-out cases posix posix-amd install-kernel $(HOST_GOALS),$(GOALS)),all) \
@@ -290,6 +297,12 @@ override DRIVERS := $(wildcard kernel/bin-$(ARCH)/drivers/*.sys kernel/bin-$(ARC
 # And the parts of it that are DLLs, which are in the root's /System32.
 override DLLS := $(wildcard kernel/bin-$(ARCH)/System32/*.dll)
 $(DRIVERS) $(DLLS): kernel ;
+# Firmware for devices, which drivers find next to them, if there's any.
+override FIRMWARE := $(wildcard kernel/firmware/*)
+FIRMWARE_FROM := /lib/firmware
+.PHONY: firmware
+firmware:
+	cd kernel && sh tools/firmware.sh "$(FIRMWARE_FROM)"
 
 # $(call make_hdd,IMAGE,KERNEL,MIB,ROOT,ROOTFS,LIBRARIES): a disk image of so
 # many MiB with the kernel, its drivers, which are in the directory
@@ -319,7 +332,7 @@ define make_hdd
 	mmd -i $(1)@@$(HDD_PART_OFFSET) ::/EFI ::/EFI/BOOT ::/limine
 	mcopy -i $(1)@@$(HDD_PART_OFFSET) $(2) ::/jsos
 	$(if $(6),if [ -d $(6)/drivers ]; then \
-		mmd -i $(1)@@$(HDD_PART_OFFSET) ::/drivers && mcopy -i $(1)@@$(HDD_PART_OFFSET) $(6)/drivers/*.sys $(6)/drivers/*.inf ::/drivers; fi)
+		mmd -i $(1)@@$(HDD_PART_OFFSET) ::/drivers && mcopy -i $(1)@@$(HDD_PART_OFFSET) $(6)/drivers/*.sys $(6)/drivers/*.inf $(FIRMWARE) ::/drivers; fi)
 	mcopy -i $(1)@@$(HDD_PART_OFFSET) $(1).limine.conf ::/limine/limine.conf
 	$(if $(filter x86_64,$(ARCH)),mcopy -i $(1)@@$(HDD_PART_OFFSET) limine-binary/limine-bios.sys ::/limine)
 	mcopy -i $(1)@@$(HDD_PART_OFFSET) $(addprefix limine-binary/,$(LIMINE_EFI)) ::/EFI/BOOT
@@ -345,7 +358,7 @@ endef
 override image_root = $$(mtype -i $(1)@@$(HDD_PART_OFFSET) ::/limine/limine.conf | sed -n 's/^[ \t]*cmdline:.*\(root=[^ ]*\).*/\1/p')
 
 # The image, made anew whenever what's in it changes.
-$(IMAGE_NAME).hdd: limine-binary/limine kernel/bin-$(ARCH)/jsos $(DRIVERS) $(DLLS) limine.conf $(ROOTFS)
+$(IMAGE_NAME).hdd: limine-binary/limine kernel/bin-$(ARCH)/jsos $(DRIVERS) $(DLLS) $(FIRMWARE) limine.conf $(ROOTFS)
 	$(call make_hdd,$@,kernel/bin-$(ARCH)/jsos,$(HDD_SIZE),yes,$(ROOTFS),kernel/bin-$(ARCH))
 
 # VM=N (1-9): another machine, with a disk of its own (a copy of the image,
@@ -528,7 +541,7 @@ override QEMU_TEST = qemu-system-$(ARCH) $(QEMUFLAGS) -m $(TEST_MEMORY) $(QEMU_T
 # network stack, then the USB core's. test.passed says it all passed, for compiler/tests/run.ts,
 # whose one make does other things besides.
 .PHONY: test test-session test-format format
-test: test-format test-session test-fs test-ata test-pwr test-ps2 test-aero test-gpu test-font test-flex test-net test-e1000 test-loader test-sdk
+test: test-format test-session test-fs test-ata test-pwr test-ps2 test-aero test-gpu test-drm test-font test-flex test-net test-e1000 test-loader test-sdk
 	@# After the session: kernel/tests/usbtest.mjs runs on real time (ten
 	@# times fast), which the busiest part of compiler/tests/run.ts, at the start, can
 	@# make miss (TODO.md).

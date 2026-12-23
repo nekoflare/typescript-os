@@ -11,6 +11,7 @@
 #include "../runtime/src/exception.h"
 #include "../runtime/src/gc.h"
 #include "../runtime/src/jsstring.h"
+#include "../runtime/src/object.h"
 #include "../runtime/src/platform.h"
 #include "../runtime/src/tls.h"
 #include "../runtime/src/value.h"
@@ -27,11 +28,21 @@ void jsos_main(void);  // the compiled TypeScript
 
 // ---------------------------------------------------------------- runtime hooks
 
+// The console, and the last of what it was given, for machines where nobody
+// hears it (kernelLog). With interrupts off, as agents print too.
+#define LOG_BYTES (256u << 10)
+static char log_ring[LOG_BYTES];
+static uint64_t log_end;  // all there ever was: the last of it is before log_end % LOG_BYTES
+static void console(const char *s, size_t n) {
+  jsos_serial_write(s, n);
+  for (size_t i = 0; i < n; i++) log_ring[log_end++ % LOG_BYTES] = s[i];
+}
+
 void jsos_serial_puts(const char *s) {
   size_t n = 0;
   while (s[n]) n++;
   uint64_t flags = jsos_irq_save();
-  jsos_serial_write(s, n);
+  console(s, n);
   jsos_irq_restore(flags);
 }
 
@@ -54,9 +65,21 @@ jsval jsos_intrinsic_print(jsval v) {
   jsos_string_to_utf8(s, buf);
   buf[n] = '\n';
   uint64_t flags = jsos_irq_save();  // agents print too: whole lines
-  jsos_serial_write(buf, n + 1);
+  console(buf, n + 1);
   jsos_irq_restore(flags);
   return JS_UNDEFINED;
+}
+
+// kernelLog(): what was printed, as UTF-8, as far as it's kept (the last
+// 256 KiB), in a new Uint8Array.
+jsval jsos_intrinsic_kernelLog(void) {
+  uint64_t end = log_end, from = end > LOG_BYTES ? end - LOG_BYTES : 0;
+  jsval bytes = jsos_typed_array_new(JSOS_TA_UINT8, end - from);
+  uint8_t *out = jsos_ta_data(bytes);
+  uint64_t flags = jsos_irq_save();
+  for (uint64_t i = from; i < end; i++) out[i - from] = (uint8_t)log_ring[i % LOG_BYTES];
+  jsos_irq_restore(flags);
+  return bytes;
 }
 
 // The GC heap is carved out of the largest usable region of physical memory,

@@ -8,6 +8,9 @@
 //   const [gpu] = await gpus();          // anybody (client.ts)
 //   const c = await GpuClient.open(gpu);
 //
+// (These are GPUs that take virgl's commands. There's another kind, which is
+// drawn with by its own: native/. Agent 0 says of each which it is.)
+//
 // The driver knows contexts, resources and commands, and not whose they are.
 // Here every client has numbers of its own for them, a range of what there
 // are, so that it can give them out itself and needn't wait for an answer;
@@ -44,7 +47,15 @@ import {
   SUBMIT,
   TRANSFER,
 } from "./protocol";
-import type { Done, GpuInfo, Op, Opened, Range, Size } from "./protocol";
+import type {
+  Done,
+  GpuInfo,
+  GpuKind,
+  Op,
+  Opened,
+  Range,
+  Size,
+} from "./protocol";
 
 /** What a driver does for whoever draws. All of it in order; `done` when the device answered. */
 export type GpuOps = {
@@ -95,8 +106,8 @@ const LOOK = 1000;
 
 type Piece = { bytes: SharedArrayBuffer; phys: number; length: number };
 
-/** Shared memory by sizes, each a power of two or the middle between two. */
-class Memory {
+/** Shared memory by sizes, each a power of two or the middle between two. (native/gpu.ts has one, too.) */
+export class Memory {
   private readonly pieces = new Map<number, Piece[]>();
   private total = 0;
   private readonly most = machineInfo().memory * MEMORY_PART;
@@ -158,23 +169,38 @@ const here = new Map<number, Gpu>();
 const clients = new Map<number, Client>();
 let memory: Memory | null = null;
 let lastGpu = 0;
+let serving = false;
 let lastClient = 0;
 let looking = 0;
 
 /** A driver's GPU can be drawn with, by commands. What's returned says it can't any more. */
 export function addGpu(dev: Device, ops: GpuOps): (why: string) => void {
-  if (lastGpu === 0) serve();
-  const gpu = ++lastGpu;
+  if (!serving) serve();
+  serving = true;
   const g: Gpu = { ops, shows: null };
-  here.set(gpu, g);
-  const pci = dev.pci === null ? null : address(dev.pci);
-  tell(0, "gpu.there", gpu, dev.path(), pci, ops.screen !== null);
+  const { gpu, gone } = announce("virgl", dev, ops.screen !== null, (n) =>
+    here.set(n, g),
+  );
   return (why) => {
     here.delete(gpu);
-    tell(0, "gpu.gone", gpu);
+    gone();
     for (const [n, c] of clients)
       if (c.gpu === g && !c.ended) finish(n, c, why);
   };
+}
+
+/** Agent 0 hears of a GPU of this agent's, of either kind, once `ready` was given its number; `gone`: that there isn't one any more. */
+export function announce(
+  kind: GpuKind,
+  dev: Device,
+  screen: boolean,
+  ready: (gpu: number) => void,
+): { gpu: number; gone: () => void } {
+  const gpu = ++lastGpu;
+  ready(gpu);
+  const pci = dev.pci === null ? null : address(dev.pci);
+  tell(0, "gpu.there", gpu, dev.path(), pci, screen, kind);
+  return { gpu, gone: () => void tell(0, "gpu.gone", gpu) };
 }
 
 function serve(): void {
@@ -367,8 +393,15 @@ export function onGpu(f: () => void): void {
 }
 handle(
   "gpu.there",
-  (agent, gpu: number, path: string, pci: string | null, screen: boolean) => {
-    there.push({ agent, gpu, path, pci, screen });
+  (
+    agent,
+    gpu: number,
+    path: string,
+    pci: string | null,
+    screen: boolean,
+    kind: GpuKind,
+  ) => {
+    there.push({ kind, agent, gpu, path, pci, screen });
     for (const f of listeners) f();
   },
 );

@@ -13,3 +13,5 @@
 /fonts/windows/
 # hot.py and kprof.py import jsnames.py.
 /tools/__pycache__/
+# Firmware from the builder's system (tools/firmware.sh): not ours to commit.
+/firmware/

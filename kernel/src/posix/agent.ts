@@ -22,7 +22,8 @@ import {
 import { deserialize } from "@/clone";
 import { MEMORY } from "@/fs/protocol";
 import { CreateRenderer, EnumAdapters } from "@/gfx/device";
-import { isCard } from "./drm";
+import type { CardDriver } from "./drm/driver";
+import { VirglCard, isCard } from "./drm/virgl";
 import { onPeer } from "@/globals";
 import { Posix, SysError } from "./kernel";
 import type { Process, Tty } from "./kernel";
@@ -114,7 +115,7 @@ function begin(m: Start): void {
   posix.kernel.hostname = m.hostname;
   // (A browser takes its time to say what GPUs there are, and nothing's told
   // of one there unasked: nobody waits for it.)
-  void findGpus().then(release, release);
+  void lookForGpus().then(release);
   if (__JSOS_ARCH__ === "web") release();
   else setTimeout(release, GPUS_MS);
 }
@@ -129,22 +130,47 @@ function release(): void {
   for (const m of all) hear(m);
 }
 
+const drmLog = (line: string): void =>
+  send({ type: "log", line: `drm: ${line}` });
+/** GPUs that were found: those that come later (a driver may take its time) are looked for again. */
+const found = new Set<string>();
 async function findGpus(): Promise<void> {
-  const gpus = [];
+  const cards: CardDriver[] = [];
+  // Those that are drawn with by their own commands, and those by virgl's.
+  if (__JSOS_ARCH__ !== "web") await findNative(cards);
   for (const desc of await EnumAdapters())
-    if (isCard(desc))
-      gpus.push({
-        desc,
-        renderer: await CreateRenderer(
-          desc,
-          (line) => send({ type: "log", line: `drm: ${line}` }),
-          soon,
-        ),
-      });
-  const count = posix.gpus(gpus);
-  if (count === 0) return;
-  send({ type: "gpus", count });
-  wayland.gpu();
+    if (isCard(desc) && !found.has(desc.Id)) {
+      found.add(desc.Id);
+      cards.push(new VirglCard(desc, await CreateRenderer(desc, drmLog, soon)));
+    }
+  if (cards.length === 0) return;
+  const { drm } = posix.kernel;
+  const drew = drm.drawing >= 0;
+  send({ type: "gpus", count: posix.gpus(cards) });
+  if (!drew && drm.drawing >= 0) wayland.gpu();
+}
+async function findNative(cards: CardDriver[]): Promise<void> {
+  const { gpus } = await import("@/gpu/client");
+  for (const g of await gpus()) {
+    const id = `${g.agent}:${g.gpu}`;
+    if (g.kind !== "xe" || found.has(id)) continue;
+    found.add(id);
+    try {
+      const { openNative } = await import("@/gpu/native/client");
+      const { XeCard } = await import("./drm/xe");
+      const { pool } = posix.kernel;
+      cards.push(new XeCard(await openNative(g), pool, drmLog, soon));
+    } catch (e) {
+      drmLog(`${g.path}: ${e}`);
+    }
+  }
+}
+/** (One search after the other.) */
+let searching: Promise<void> = Promise.resolve();
+function lookForGpus(): Promise<void> {
+  return (searching = searching
+    .then(findGpus)
+    .catch((e: unknown) => drmLog(String(e))));
 }
 
 /** Somebody logged on: windows are theirs from now on. */
@@ -332,6 +358,8 @@ function receive(m: Exclude<ToPosix, Start>): void {
     case "hostname":
       posix.kernel.hostname = m.name;
       return;
+    case "gpu":
+      return void lookForGpus();
     case "open":
       return open(m);
     case "launch":

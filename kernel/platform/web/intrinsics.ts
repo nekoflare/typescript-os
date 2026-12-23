@@ -67,6 +67,8 @@ export function print(value: unknown): void {
   toPage({ type: "print", agent: self(), text: String(value) });
 }
 
+export const kernelLog = (): Uint8Array => new Uint8Array(0);
+
 export function gc(): void {}
 
 export function gcStats() {
@@ -206,6 +208,7 @@ export function fbCursorImage(
 
 export function fbHardwareCursor(_on: boolean): void {}
 export const fbPanicKick = (): boolean => false;
+export const fbPanicScreen = (): boolean => false;
 export const fbAttach = (): boolean => false;
 export const fbSetMode = (): boolean => false;
 export const fbPalette = (): Uint32Array | undefined => undefined;
@@ -278,6 +281,8 @@ export function machineInfo() {
 export const mapPhys = (): void => unsupported("mapPhys");
 export const physRead = (): number => unsupported("physRead");
 export const physWrite = (): void => unsupported("physWrite");
+export const physWrite64 = (): void => unsupported("physWrite64");
+export const deviceMemory = (): Uint8Array | undefined => undefined;
 export const physCompareExchange = (): number =>
   unsupported("physCompareExchange");
 export const dmaAlloc = (): never => unsupported("dmaAlloc");

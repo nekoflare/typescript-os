@@ -1,12 +1,13 @@
 // Buffers a GPU drew (linux-dmabuf): a client gives the server a descriptor
 // of one it has from the DRM device (posix/drm.ts), and what's in it is read
-// back when it's shown, as everything's composited in memory. That takes the
-// GPU a moment: a commit with such a buffer is applied when it's there
+// back when it's shown, as everything's composited in memory. How is the
+// device's driver's to know (posix/drm/driver.ts Shown). That takes the GPU a
+// moment: a commit with such a buffer is applied when it's there
 // (surface.ts), and those after it wait for it.
 import type { SharedBuffer } from "@/posix/drm";
 import { RENDER, SharedBuffer as Shared } from "@/posix/drm";
 import { DRM, device } from "@/fs/devices";
-import type { Memory } from "@/posix/renderer";
+import type { Rows, Shown } from "@/posix/drm/driver";
 import {
   wl_buffer as bufferType,
   zwp_linux_buffer_params_v1 as paramsType,
@@ -23,14 +24,11 @@ import type { Server } from "./server";
 import { Buffer, SIDE, copyPixels, readFile } from "./surface";
 import type { Rect } from "./surface";
 
-// <drm_fourcc.h>'s: 8 bits a color, blue first, with alpha and without; and
-// that how a buffer lies is between who made it and who reads it.
+// <drm_fourcc.h>'s: 8 bits a color, blue first, with alpha and without. How a
+// buffer lies is what its driver says.
 const ARGB8888 = 0x34325241;
 const XRGB8888 = 0x34325258;
 const FORMATS = [ARGB8888, XRGB8888];
-const IMPLICIT = [0x00ffffff, 0xffffffff] as const;
-/** The buffers' formats (virgl's) those are of. */
-const BGRA = [1, 2, 100, 101];
 
 /** zwp_linux_buffer_params_v1's errors. */
 const ALREADY_USED = 0;
@@ -44,12 +42,12 @@ const INVALID_WL_BUFFER = 7;
 const SAMPLING = 2;
 
 class GpuBuffer extends Buffer {
-  /** What was in it when it was last committed, unless that's in its own memory. */
-  private pixels: Uint32Array | null = null;
+  /** Where what was in it when it was last committed can be read; null: nowhere. */
+  private rows: Rows | null = null;
 
   constructor(
     resource: Resource<typeof wl_buffer>,
-    private readonly file: SharedBuffer,
+    private readonly shown: Shown,
     width: number,
     height: number,
     format: number,
@@ -57,75 +55,40 @@ class GpuBuffer extends Buffer {
   ) {
     super(resource, width, height, format === XRGB8888);
     resource.data = this;
-    resource.onEnd(() => file.unref());
+    resource.onEnd(() => shown.end());
   }
 
   override fetch(done: () => void): boolean {
-    const { buffer } = this.file;
-    // (It's there until then, whatever its client does.)
-    const end = buffer.begin();
-    if (buffer.renderer.direct) {
-      // To its own memory, which is read where it is.
-      this.download(buffer.backing, () => {
-        // (It's read where it is: only then may it go.)
-        done();
-        end();
-      });
-      return true;
-    }
-    const pixels = new Uint32Array(this.width * this.height);
-    const bytes = new Uint8Array(pixels.buffer);
-    const to: Memory = {
-      read: () => 0,
-      write: (data, pos) => {
-        bytes.set(data, pos);
-        return data.length;
-      },
-    };
-    this.download(to, () => {
-      this.pixels = pixels;
-      end();
+    this.shown.fetch((rows) => {
+      this.rows = rows;
       done();
     });
     return true;
   }
-  private download(to: Memory, done: () => void): void {
-    const { renderer, resource } = this.file.buffer;
-    renderer.download(
-      resource,
-      to,
-      {
-        level: 0,
-        box: { x: 0, y: 0, z: 0, w: this.width, h: this.height, d: 1 },
-        offset: 0,
-        stride: this.width * 4,
-        layerStride: 0,
-      },
-      done,
-    );
-  }
 
   read(to: Uint32Array, r: Rect): void {
-    const { renderer, memory } = this.file.buffer;
-    if (renderer.direct) {
-      const stride = this.width * 4;
-      if (this.flipped)
-        readFile(this, to, r, memory, (this.height - 1) * stride, -stride);
-      else readFile(this, to, r, memory, 0, stride);
+    const { rows, flipped } = this;
+    if (rows === null) return;
+    if ("memory" in rows) {
+      const { memory, offset, stride } = rows;
+      if (flipped) {
+        const last = offset + (this.height - 1) * stride;
+        readFile(this, to, r, memory, last, -stride);
+      } else readFile(this, to, r, memory, offset, stride);
       return;
     }
-    if (this.pixels === null) return;
+    const { pixels } = rows;
     const or = this.opaque ? 0xff000000 : 0;
-    if (or === 0 && !this.flipped && r.x0 === 0 && r.x1 === this.width) {
+    if (or === 0 && !flipped && r.x0 === 0 && r.x1 === this.width) {
       const [from, end] = [r.y0 * this.width, r.y1 * this.width];
-      return void to.set(this.pixels.subarray(from, end), from);
+      return void to.set(pixels.subarray(from, end), from);
     }
     for (let y = r.y0; y < r.y1; y++) {
-      const from = this.flipped ? this.height - 1 - y : y;
+      const from = flipped ? this.height - 1 - y : y;
       copyPixels(
         to,
         y * this.width + r.x0,
-        this.pixels,
+        pixels,
         from * this.width + r.x0,
         r.x1 - r.x0,
         or,
@@ -146,11 +109,12 @@ export function bindDmabuf(
     get_surface_feedback: (id) =>
       feedback(server, card, r.make(feedbackType, id)),
   });
+  const { modifier } = server.posix.kernel.drm.driver(card);
   // (From version 4 on, a feedback says it.)
   if (r.version < 4)
     for (const f of FORMATS) {
       r.send("format", f);
-      if (r.version >= 3) r.send("modifier", f, ...IMPLICIT);
+      if (r.version >= 3) r.send("modifier", f, ...modifier);
     }
 }
 
@@ -159,11 +123,12 @@ function feedback(
   card: number,
   f: Resource<typeof zwp_linux_dmabuf_feedback_v1>,
 ): void {
+  const { modifier } = server.posix.kernel.drm.driver(card);
   const table = new DataView(new ArrayBuffer(FORMATS.length * 16));
   FORMATS.forEach((format, i) => {
     table.setUint32(i * 16, format, true);
-    table.setUint32(i * 16 + 8, IMPLICIT[1], true);
-    table.setUint32(i * 16 + 12, IMPLICIT[0], true);
+    table.setUint32(i * 16 + 8, modifier[1], true);
+    table.setUint32(i * 16 + 12, modifier[0], true);
   });
   const file = server.sharedFile(new Uint8Array(table.buffer));
   f.send("format_table", file, table.byteLength);
@@ -181,16 +146,22 @@ function feedback(
 }
 
 function bindParams(p: Resource<typeof zwp_linux_buffer_params_v1>): void {
-  let plane: SharedBuffer | null = null;
+  /** The one there can be, and how what's in it lies. */
+  let plane: {
+    file: SharedBuffer;
+    offset: number;
+    stride: number;
+    modifier: readonly [number, number];
+  } | null = null;
   let used = false;
-  p.onEnd(() => plane?.unref());
+  p.onEnd(() => plane?.file.unref());
 
   /** Takes the buffer; null if it isn't one that can be shown. */
   const take = (
     width: number,
     height: number,
     format: number,
-  ): SharedBuffer | null => {
+  ): Shown | null => {
     if (used) p.error(ALREADY_USED, "the parameters were used");
     used = true;
     if (plane === null) return p.error(INCOMPLETE, "there's no plane 0");
@@ -198,23 +169,14 @@ function bindParams(p: Resource<typeof zwp_linux_buffer_params_v1>): void {
       p.error(INVALID_FORMAT, `invalid format 0x${format.toString(16)}`);
     if (width <= 0 || height <= 0 || width > SIDE || height > SIDE)
       p.error(INVALID_DIMENSIONS, "invalid width or height");
-    const { desc } = plane.buffer;
-    const f = plane;
-    if (
-      !BGRA.includes(desc.format) ||
-      width > desc.width ||
-      height > desc.height ||
-      desc.samples > 1
-    )
-      return null;
-    plane = null;
-    return f;
+    const { file, offset, stride, modifier } = plane;
+    return file.shared.show({ width, height, offset, stride, modifier });
   };
   /** (y_invert is the first flag.) */
   const flipped = (flags: number): boolean => (flags & 1) !== 0;
 
   p.on({
-    add: (file, index) => {
+    add: (file, index, offset, stride, high, low) => {
       if (used || index !== 0 || plane !== null) {
         file.unref();
         if (used) p.error(ALREADY_USED, "the parameters were used");
@@ -225,7 +187,7 @@ function bindParams(p: Resource<typeof zwp_linux_buffer_params_v1>): void {
         file.unref();
         return p.error(INVALID_WL_BUFFER, "not a GPU's buffer");
       }
-      plane = file;
+      plane = { file, offset, stride, modifier: [high, low] };
     },
     create: (width, height, format, flags) => {
       const f = take(width, height, format);

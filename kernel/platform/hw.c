@@ -79,6 +79,38 @@ jsval jsos_intrinsic_physWrite(jsval vaddr, jsval vwidth, jsval vvalue) {
   return JS_UNDEFINED;
 }
 
+// physWrite64(addr, lo, hi): one store of 64 bits, in two halves, at an
+// address that's a multiple of 8 (mapped): a page table entry that a device
+// reads, which mustn't be seen half written.
+jsval jsos_intrinsic_physWrite64(jsval vaddr, jsval vlo, jsval vhi) {
+  uint64_t a = jsos_to_phys(vaddr);
+  if (a & 7) jsos_trap("physWrite64: the address must be 8-byte aligned");
+  *(volatile uint64_t *)(a + hhdm) = (uint64_t)jsos_to_uint32(vhi) << 32 | jsos_to_uint32(vlo);
+  return JS_UNDEFINED;
+}
+
+// deviceMemory(addr, bytes): whole pages of a device's memory, mapped
+// write-combined, as a Uint8Array over them; undefined if any of it is RAM
+// (or anything the memory map has but a framebuffer), or was mapped another
+// way before: a page's first mapping stays.
+jsval jsos_intrinsic_deviceMemory(jsval vaddr, jsval vbytes) {
+  uint64_t at = jsos_to_phys(vaddr), n = jsos_to_phys(vbytes);
+  if (!n || ((at | n) & 4095)) jsos_trap("deviceMemory: whole pages only");
+  for (uint32_t i = 0; i < jsos_boot.memmap_count; i++) {
+    const struct jsos_mem_range *r = &jsos_boot.memmap[i];
+    if (r->type != JSOS_MEM_FRAMEBUFFER && r->type != JSOS_MEM_RESERVED && r->type != JSOS_MEM_RESERVED_NOMAP &&
+        at < r->base + r->length && r->base < at + n)
+      return JS_UNDEFINED;
+  }
+  for (uint64_t p = at; p < at + n; p += 4096) {
+    uint64_t flags = jsos_irq_save();
+    int combined = jsos_arch_map_combined(p);
+    jsos_irq_restore(flags);
+    if (!combined) return JS_UNDEFINED;
+  }
+  return jsos_typed_array_external(JSOS_TA_UINT8, (void *)(at + hhdm), n);
+}
+
 // physCompareExchange(addr, expected, desired): the 32 bits at addr
 // (aligned, mapped: mapPhys) replaced with desired if they're expected,
 // atomically; what they were. The firmware's ACPI global lock is one.

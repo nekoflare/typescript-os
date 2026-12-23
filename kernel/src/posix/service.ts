@@ -5,6 +5,7 @@ import { cardNodes } from "@/devnodes";
 import { print } from "jsos:intrinsics";
 import { attach, detach, filesAgent } from "@/fs/client";
 import { startFilesystem } from "@/fs/service";
+import { onGpu } from "@/gpu/gpu";
 import { Worker } from "@/globals";
 import { NetService } from "./netservice";
 import type {
@@ -99,8 +100,16 @@ const isSerial = (m: FromPosix): m is ToSerial => m.type.startsWith("serial-");
 /** Why it couldn't be loaded the last time. */
 let told = "";
 
+/** GPUs whose drivers take their time come when programs run already. */
+let forGpus = false;
 function start(): void {
   if (worker !== null) return;
+  if (__JSOS_ARCH__ !== "web" && !forGpus) {
+    forGpus = true;
+    onGpu(() => {
+      if (worker !== null) post({ type: "gpu" });
+    });
+  }
   // (The web has all there is from the start.)
   const w =
     __JSOS_ARCH__ === "web"

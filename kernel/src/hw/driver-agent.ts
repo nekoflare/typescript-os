@@ -20,7 +20,7 @@
 //
 // The layers' halves in this agent (net/nic.ts, aud/pcm.ts, block/disk.ts,
 // hw/input/inputdev.ts, display.ts) pass what drivers give them on to agent 0.
-import { irqWait, timeNow } from "jsos:intrinsics";
+import { irqWait, print, timeNow } from "jsos:intrinsics";
 import { setHost } from "@/globals";
 import type {
   DeviceInfo,
@@ -322,6 +322,16 @@ export function serveDrivers(drivers: Driver[]): void {
     said.delete(path);
     const p = dev.parent!;
     p.children.splice(p.children.indexOf(dev), 1);
+  });
+
+  handle("power.down", () => {
+    eachDevice((d) => {
+      try {
+        d.instance?.powerDown?.();
+      } catch (e) {
+        print(`power down: ${d.path()}: ${e instanceof Error ? e.message : e}`);
+      }
+    });
   });
 
   // Real time (drivers' timers are devices'), and this agent's interrupts.

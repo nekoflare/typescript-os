@@ -307,7 +307,7 @@ Driver=${d.name}
 ServiceBinary=${word(name)}.sys
 Module=${main}
 Sha256=${sha256}
-${agent !== null ? `Agent=${agent}\n` : ""}${a.class !== about.class ? `Class=${word(a.class)}\n` : ""}`);
+${a.firmware?.length ? `Firmware=${a.firmware.map(word).join(", ")}\n` : ""}${agent !== null ? `Agent=${agent}\n` : ""}${a.class !== about.class ? `Class=${word(a.class)}\n` : ""}`);
   }
   const makers = [...models].map(([manufacturer, lines], i) => ({
     name: define(i ? `Mfg.${i + 1}` : "Mfg", manufacturer),

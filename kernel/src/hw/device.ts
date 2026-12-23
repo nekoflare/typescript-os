@@ -95,6 +95,8 @@ export type DriverInfo = {
   manufacturer: string;
   /** Windows' name of the class of what it drives: "Net". */
   class: string;
+  /** Files of firmware it may ask for (hw/firmware.ts), which are next to it (the .inf's Firmware=). */
+  firmware?: string[];
 };
 
 export interface DriverInstance {
@@ -102,6 +104,12 @@ export interface DriverInstance {
   status?(): string;
   /** Lets go of the device (its interrupts are freed after). */
   remove?(): void;
+  /**
+   * The power goes, or the machine starts again: what the device does by
+   * itself ends before this returns (agent 0 waits a second for it, once
+   * everything's written to the disks). For one that writes to memory on its own.
+   */
+  powerDown?(): void;
   /**
    * A part of a device (a USB interface): the device was reset, which
    * another part's driver asked for, and is configured as it was. Sets this

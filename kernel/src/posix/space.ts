@@ -205,6 +205,8 @@ export class AddressSpace {
   /** Pages with a frame of their own or a file's: the resident set. */
   resident = 0;
   users = 1;
+  /** Stretches of it whose private pages a device has (Pool.pin). */
+  pins = 0;
   /** The last table that was walked to, and what it's for. */
   private lastReach = -1;
   private lastTable = 0;
@@ -402,7 +404,11 @@ export class AddressSpace {
       this.set(at, page, frame, can2);
       return frame;
     }
-    if (frame !== ZERO_FRAME && pool.refs[frame] === 1) {
+    // (A device that has it goes on having the one the program has.)
+    if (
+      frame !== ZERO_FRAME &&
+      (pool.refs[frame] === 1 || pool.refs[frame] - pool.pinned(frame) === 1)
+    ) {
       pool.ref(frame);
       this.set(at, page, frame, can2);
       return frame;
@@ -689,6 +695,7 @@ export class AddressSpace {
     };
     try {
       copy(this.root, s.root, TOP, 3);
+      if (this.pins > 0) this.keepPinned(s);
     } catch (e) {
       s.destroy();
       throw e;
@@ -699,6 +706,31 @@ export class AddressSpace {
     s.mappings = this.mappings.map((m) => ({ ...m }));
     for (const m of s.mappings) m.source?.mapped(1);
     return s;
+  }
+
+  /** What a device has of this one's stays this one's, to be written as before; the child, `s`, has copies. */
+  private keepPinned(s: AddressSpace): void {
+    const { pool } = this;
+    const { i32, first } = pool;
+    for (const m of this.mappings) {
+      if (m.shared) continue;
+      this.each(m.start, m.end, (at, addr) => {
+        const lo = i32[at];
+        const hi = i32[at + 1];
+        if (!isEntry(lo, hi)) return;
+        const frame = pfnOf(lo, hi) - first;
+        if (pool.pinned(frame) === 0) return;
+        const can = canOf(lo, hi);
+        const theirs = s.entry(addr, true);
+        s.set(theirs, addr, pool.copy(frame), can & ~Access.Write);
+        if (
+          m.prot & PROT_WRITE &&
+          can !== 0 &&
+          pool.refs[frame] - pool.pinned(frame) === 1
+        )
+          i32[at] = lowWord(first + frame, can | Access.Write);
+      });
+    }
   }
 
   /** Forgets everything (the process ended, or is becoming another program). */

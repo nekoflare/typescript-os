@@ -18,9 +18,12 @@ import { firmwareMonitor } from "./display";
 import { drawingSelfTest } from "./drawing-selftest";
 import { firstBoot } from "./firstboot";
 import { hasUserland, serveNetwork } from "./fs/service";
+import { powerDownDrivers } from "./hw/agent";
 import { settleDevices } from "./hw/device";
 import { startRamfb } from "./hw/display/ramfb";
+import { holdDriverLogs, logOption, startDriverLogs } from "./hw/driverlogs";
 import { interruptsRunning } from "./hw/irq/irq";
+import { onPowerOff } from "./hw/power";
 import { waitFor } from "./hw/wait";
 import { startDriverFiles } from "./loader/loader";
 import { dhcpSettled, startDhcp } from "./net/dhcp";
@@ -55,9 +58,12 @@ export function startSystem(problems: string[]): void {
   noteProblems(problems);
   if (interruptsRunning()) print(drawingSelfTest());
   // The drivers that are files, for the devices that have none yet.
+  onPowerOff(powerDownDrivers);
   if (__JSOS_ARCH__ === "x86_64") {
+    startDriverLogs();
     waitFor(startDriverFiles(), 5000);
-    if (!settleDevices(10000))
+    // (With log=, they're all to be seen before the desktop.)
+    if (!settleDevices(logOption() === null ? 10000 : 180000))
       print("devices: some drivers are still being loaded or starting");
   }
   // A system's first boot has its packages configured, while the desktop starts. (Not on
@@ -84,4 +90,6 @@ export function startSystem(problems: string[]): void {
   // The monitor, as the firmware saw it, where no display driver read it.
   const monitor = firmwareMonitor();
   if (monitor !== null) print(monitor);
+  // What drivers said is on the screen, for as long as log= says.
+  if (__JSOS_ARCH__ === "x86_64") holdDriverLogs();
 }

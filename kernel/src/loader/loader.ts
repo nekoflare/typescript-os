@@ -40,6 +40,7 @@ import type { Entry } from "@/fs/client";
 import { ROOT } from "@/fs/vnode";
 import { Worker } from "@/globals";
 import {
+  firmwareOf,
   forgetJoiningDrivers,
   registerAgentDrivers,
   registerJoiningDrivers,
@@ -47,6 +48,7 @@ import {
 } from "@/hw/agent";
 import { forgetDrivers, takeOver } from "@/hw/device";
 import type { DriverSource, NotTaken } from "@/hw/device";
+import { FIRMWARE } from "@/hw/firmware";
 import { handle } from "@/hw/link";
 import { noteProblems } from "@/shell/problems";
 import { LibraryError, link } from "./elf";
@@ -66,6 +68,7 @@ import { libraries as system32 } from "./system32";
 
 const MAX_FILES = 1024;
 const MAX_LIBRARY = 64 << 20;
+const MAX_FIRMWARE = 16 << 20;
 
 const files = new Files(ROOT);
 /** What went wrong with a file (the filesystem's errors name it already). */
@@ -150,16 +153,32 @@ function place(name: string, lib: Linked, room: Room): void {
   for (const [symbol, at] of lib.literals) literals.set(symbol, at);
 }
 
-/** Where a file is, by the name it has in its directory, whatever its case (FAT's are in either). */
-async function whereIsFile(file: string): Promise<string> {
+/** Where a file is, by the name it has in its directory, whatever its case (FAT's are in either); null if there's none. */
+async function find(file: string): Promise<string | null> {
   const path = `${DRIVERS}/${file}`;
   const slash = path.lastIndexOf("/");
   const lower = path.slice(slash + 1).toLowerCase();
   const entry = (await files.list(path.slice(0, slash))).find(
     (e) => e.name.toLowerCase() === lower,
   );
-  if (entry === undefined) throw new Error("there's no such file");
-  return `${path.slice(0, slash)}/${entry.name}`;
+  return entry === undefined ? null : `${path.slice(0, slash)}/${entry.name}`;
+}
+async function whereIsFile(file: string): Promise<string> {
+  const path = await find(file);
+  if (path === null) throw new Error("there's no such file");
+  return path;
+}
+
+/** A firmware file, for a driver of the system's whose .inf names it (hw/firmware.ts); null if there's none. */
+async function firmware(name: string): Promise<Uint8Array | null> {
+  const path = await find(name);
+  if (path === null) return null;
+  const bytes = await files.readFile(path, MAX_FIRMWARE + 1);
+  if (bytes.length > MAX_FIRMWARE) throw new Error(`${path}: too big`);
+  print(
+    `drivers: firmware ${path}, ${bytes.length} bytes, SHA-256 ${bytesToHex(sha256(bytes))}`,
+  );
+  return bytes;
 }
 
 /** Bytes read at once. */
@@ -354,6 +373,11 @@ export async function startDriverFiles(): Promise<void> {
       throw new Error("not a driver's file");
     return moduleOf(name);
   });
+  handle(FIRMWARE, (from, name: unknown) => {
+    if (typeof name !== "string" || !firmwareOf(from).includes(name))
+      throw new Error(`${name}: the driver's .inf doesn't name it`);
+    return firmware(name);
+  });
   let there: Entry[];
   try {
     there = await files.list(DRIVERS);
@@ -482,6 +506,7 @@ async function register(drivers: Provided[]): Promise<void> {
           from: sourceOf(d),
         })),
         load: () => loadDriver(l[0]),
+        firmware: l.flatMap((d) => d.firmware),
       };
     }),
   );

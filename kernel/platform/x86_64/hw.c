@@ -74,6 +74,28 @@ void jsos_arch_map_page(uint64_t phys, int kind) {
   map_page(phys + jsos_boot.hhdm, phys, PTE_WRITE | nx | caching);
 }
 
+// The bootloader maps its framebuffer itself, maybe in large pages, whose
+// PAT bit is another one.
+#define PTE_LARGE_PAT 0x1000ull
+int jsos_arch_map_combined(uint64_t phys) {
+  jsos_arch_map_page(phys, JSOS_PAGE_WRITE_COMBINING);
+  uint64_t cr3, virt = phys + jsos_boot.hhdm;
+  __asm__ volatile("mov %%cr3, %0" : "=r"(cr3));
+  uint64_t *t = table_at(cr3 & PTE_ADDR);
+  for (int shift = 39;; shift -= 9) {
+    uint64_t e = t[virt >> shift & 511], size = 1ull << shift;
+    if (!(e & PTE_PRESENT)) return 0;
+    int leaf = shift == 12 || (shift < 39 && (e & PTE_HUGE));
+    if (!leaf) {
+      t = table_at(e & PTE_ADDR);
+      continue;
+    }
+    uint64_t pat = shift == 12 ? PTE_PAT : PTE_LARGE_PAT;
+    uint64_t base = e & PTE_ADDR & ~(size - 1);
+    return base == (phys & ~(size - 1)) && (e & PTE_WRITE) && (e & pat) && (e & PTE_PWT) && !(e & PTE_PCD);
+  }
+}
+
 // A page of a library's (library.c), once what it holds is written: never
 // both writable and executable.
 void jsos_x86_map_library_page(uint64_t virt, uint64_t phys, int executable, int writable) {

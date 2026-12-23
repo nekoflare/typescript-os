@@ -29,7 +29,7 @@ export async function createCompositor(
 ): Promise<Compositor | null> {
   if (__JSOS_ARCH__ === "web") return null;
   try {
-    const gpu = (await gpus()).find((g) => g.screen);
+    const gpu = (await gpus()).find((g) => g.kind === "virgl" && g.screen);
     if (gpu === undefined) return null;
     const virgl = await openVirgl(gpu);
     const c = new Capabilities(virgl.capabilities);

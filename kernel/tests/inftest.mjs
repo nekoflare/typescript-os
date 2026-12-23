@@ -79,6 +79,7 @@ const good = {
       agent: null,
       class: "Net",
       sha256: SUM,
+      firmware: [],
       matches: [
         { pci: { vendor: 0x8086, device: 0x100e } },
         { pci: { vendor: 0x8086, device: 0x10d3 } },
@@ -379,6 +380,26 @@ refused(
   "drivers/e1000",
   "/drivers//e1000",
 );
+{
+  const with_ = (line) => GOOD.replace("Sha256=", `${line}\nSha256=`);
+  const of = (line) => parse(with_(line)).drivers[0].firmware;
+  same("no firmware", parse(GOOD).drivers[0].firmware, []);
+  same("firmware", of("Firmware=a_70.bin"), ["a_70.bin"]);
+  same("two files", of('firmware=a.bin, "b.bin"'), ["a.bin", "b.bin"]);
+  for (const bad of ["../jsos", "a/b", "", "x.sys", "X.INF", ".x"])
+    refused(
+      `firmware ${bad}`,
+      /line 19: Firmware isn't/,
+      "Sha256=",
+      `Firmware=${bad}\nSha256=`,
+    );
+  refused(
+    "firmware twice",
+    /line 20: \[e1000\] has Firmware already/,
+    "Sha256=",
+    "Firmware=a\nFirmware=b\nSha256=",
+  );
+}
 refused("half a sum", /line 19: Sha256 isn't/, "Sha256=0", "Sha256=");
 refused(
   "twice",

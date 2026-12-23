@@ -70,7 +70,9 @@ import {
   tellDriverAgents,
 } from "./link";
 import { controllerFor, pciQuiet } from "./pci/msi";
-import { pciDevices } from "./pci/pci";
+import { BRIDGES } from "./pci/bridges";
+import type { BridgeCommand } from "./pci/bridges";
+import { COMMAND_BUS_MASTER, address, pciCommand, pciDevices } from "./pci/pci";
 import { emptyVirtioSlot } from "./virtio/mmio";
 import type { Bar, Capability, PciFunction } from "./pci/pci";
 import type { Irq, Resource } from "./resource";
@@ -166,6 +168,8 @@ export type MirrorInfo = {
 
 /** How long a probe may take. */
 const PROBE_MS = 10000;
+/** How long an agent has to end what its devices do by themselves before the power goes. */
+const DOWN_MS = 1000;
 
 /** Drivers that share an agent. */
 export type AgentDrivers = {
@@ -176,6 +180,8 @@ export type AgentDrivers = {
   drivers: Pick<Driver, "name" | "matches" | "from">[];
   /** Where their code isn't in the kernel: gets it. */
   load?: () => Promise<void>;
+  /** The firmware their .inf names (firmware.ts). */
+  firmware?: string[];
 };
 
 /** A driver in a file (`path`), for what the drivers of an agent that's in the kernel find. */
@@ -197,6 +203,8 @@ type Agent = {
   outside: boolean;
   /** Why it ended, if it has: it isn't started again. */
   ended: string | null;
+  /** What its drivers may ask for (firmwareOf). */
+  firmware: readonly string[];
 };
 
 /** By their names, all that drivers were registered for. */
@@ -215,6 +223,23 @@ export function driverAgents(): number[] {
   return [...agents.keys()];
 }
 
+/** The firmware that agent's drivers may ask for. */
+export function firmwareOf(agent: number): readonly string[] {
+  return agents.get(agent)?.firmware ?? [];
+}
+
+/** Before the power goes, or the machine starts again, when nothing else is to be done: drivers whose devices do things by themselves end that (DriverInstance.powerDown). */
+export function powerDownDrivers(): void {
+  for (const [agent, a] of agents) {
+    if (!agentAlive(agent)) continue;
+    try {
+      askNow(agent, "power.down", [], DOWN_MS);
+    } catch (e) {
+      print(`power down: ${a.name}: ${e instanceof Error ? e.message : e}`);
+    }
+  }
+}
+
 function agentOf(a: Agent): number {
   if (a.ended !== null) throw new Error(a.ended);
   if (a.worker === null) {
@@ -222,8 +247,12 @@ function agentOf(a: Agent): number {
     w.onerror = (e) => {
       print(`${a.name}: ${e.message}`);
       e.preventDefault();
-      // (It ran out of memory.)
-      if (!agentAlive(w.agent)) ended(a, `its agent ended: ${e.message}`);
+      // (It ran out of memory; and it says so before it's gone.)
+      const gone = (): void => {
+        if (!agentAlive(w.agent)) ended(a, `its agent ended: ${e.message}`);
+      };
+      gone();
+      void sleep(20).then(gone);
     };
     a.worker = w;
     agents.set(w.agent, a);
@@ -313,7 +342,16 @@ const newAgent = (
   name: string,
   spawn: () => Worker,
   outside: boolean,
-): Agent => ({ name, spawn, worker: null, files: [], outside, ended: null });
+  firmware: readonly string[] = [],
+): Agent => ({
+  name,
+  spawn,
+  worker: null,
+  files: [],
+  outside,
+  ended: null,
+  firmware,
+});
 
 function pciInfo(f: PciFunction): PciInfo {
   if (!(f.config instanceof Phys))
@@ -436,9 +474,9 @@ function probe(a: Agent, driver: string, dev: Device): AgentInstance | null {
  */
 export function registerAgentDrivers(list: AgentDrivers[]): void {
   const all: Driver[] = [];
-  for (const { name, spawn, drivers, load } of list) {
+  for (const { name, spawn, drivers, load, firmware = [] } of list) {
     const outside = drivers.some((d) => d.from?.outside === true);
-    const a = newAgent(name, spawn, outside);
+    const a = newAgent(name, spawn, outside, firmware);
     // (A file's doesn't take the place of the kernel's: those came first.)
     if (!named.has(name)) named.set(name, a);
     const need = load !== undefined ? needing(load) : null;
@@ -572,6 +610,18 @@ handle("pci.functions", (from): PciIds[] => {
     subclass: f.subclass,
     progIf: f.progIf,
   }));
+});
+
+handle(BRIDGES, (from, path: string, master: boolean): BridgeCommand[] => {
+  const dev = deviceAt(path);
+  if (dev === null || dev.pci === null || agentHaving(dev) !== from)
+    throw new Error(`${path}: not a PCI function of that agent's`);
+  const out: BridgeCommand[] = [];
+  for (let up = dev.pci.upstream; up !== null; up = up.upstream) {
+    const before = pciCommand(up, master ? COMMAND_BUS_MASTER : 0);
+    out.unshift({ address: address(up), before, after: up.config.u16(4) });
+  }
+  return out;
 });
 
 handle("irq.mask", (from, v: number, masked: boolean) => {

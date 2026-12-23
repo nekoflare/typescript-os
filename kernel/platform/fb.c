@@ -35,6 +35,7 @@
 #include "bootinfo.h"
 #include "cpu.h"
 #include "hw.h"
+#include "machine.h"
 #ifdef __x86_64__
 #include "x86_64/io.h"
 #endif
@@ -717,6 +718,54 @@ static void panic_kicks(void) {
   }
 }
 
+// A display whose driver shows memory of its own (drivers/arc), maybe
+// through a cache of the device's, says which registers to write for the
+// panic screen to be seen: [0, address, value] writes 32 bits,
+// [1, address, mask] waits until those bits are 0, 10 ms at most.
+#define PANIC_WRITES 32
+static struct {
+  uint64_t at;
+  uint32_t value;
+  int wait;
+} panic_list[PANIC_WRITES];
+static int panic_list_count;
+
+// fbPanicScreen(writes): those (a Float64Array of threes), in place of what
+// was given before, or none; false, and none, if they can't be taken.
+jsval jsos_intrinsic_fbPanicScreen(jsval vwrites) {
+  panic_list_count = 0;
+  if (vwrites == JS_UNDEFINED) return JS_TRUE;
+  if (!jsos_is_typed_array(vwrites)) return JS_FALSE;
+  uint64_t n = jsos_ta_length(vwrites);
+  if (n % 3 || n / 3 > PANIC_WRITES) return JS_FALSE;
+  int count = (int)(n / 3);
+  for (int i = 0; i < count; i++) {
+    double v[3];
+    for (int k = 0; k < 3; k++) v[k] = jsos_ta_get(vwrites, (uint64_t)(i * 3 + k));
+    if ((v[0] != 0 && v[0] != 1) || !(v[1] > 0 && v[1] < 4503599627370496.0) || v[1] != (double)(uint64_t)v[1] || ((uint64_t)v[1] & 3) ||
+        !(v[2] >= 0 && v[2] <= 4294967295.0))
+      return JS_FALSE;
+    panic_list[i].wait = v[0] == 1;
+    panic_list[i].at = (uint64_t)v[1];
+    panic_list[i].value = (uint32_t)v[2];
+  }
+  panic_list_count = count;
+  return JS_TRUE;
+}
+
+static void panic_writes(void) {
+  jsos_memory_barrier();  // (what was drawn is on its way, too)
+  for (int i = 0; i < panic_list_count; i++) {
+    volatile uint32_t *at = (volatile uint32_t *)(panic_list[i].at + jsos_boot.hhdm);
+    if (!panic_list[i].wait) {
+      *at = panic_list[i].value;
+      continue;
+    }
+    uint64_t end = jsos_ticks() + jsos_ticks_hz() / 100;
+    while ((*at & panic_list[i].value) && jsos_ticks() < end) jsos_cpu_relax();
+  }
+}
+
 // The glyphs (obj-ARCH/panicfont.c); weak: a test case's kernel has none, and
 // its panic screen no text.
 __attribute__((weak)) extern const jsos_panic_font jsos_panic_fonts[JSOS_PANIC_FONTS];
@@ -789,6 +838,7 @@ jsval jsos_intrinsic_fbMessage(jsval vheading, jsval vtext) {
   panic_lines(x, y, js_char, &vtext, jsos_string_length(vtext));
   present_rect(0, 0, width, height);
   panic_kicks();
+  panic_writes();
   return JS_UNDEFINED;
 }
 
@@ -801,6 +851,7 @@ static void panic_end(int x, int y) {
   panic_text(x, y, "The machine is halted.", 22, 0x9399b2, 16, 0);
   present_rect(0, 0, width, height);
   panic_kicks();
+  panic_writes();
 }
 
 void jsos_fb_panic(const char *title, const char *details) {

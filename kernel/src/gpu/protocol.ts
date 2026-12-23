@@ -10,8 +10,11 @@ export type Range = { phys: number; length: number };
 export type Done = (error: string | null) => void;
 export type Size = { width: number; height: number };
 
-/** A GPU as agent 0 says it: the agent that has it, its number there, its device's place in the tree, and on PCI ("0000:00:01.0"; null: it isn't), and whether it has the screen, so that what it draws can be shown there. */
+/** How a GPU is drawn with: by virgl's commands (gpu.ts), or by its own, which are an Intel Arc's (native/, for programs' xe drivers). */
+export type GpuKind = "virgl" | "xe";
+/** A GPU as agent 0 says it: how it's drawn with, the agent that has it, its number there, its device's place in the tree, and on PCI ("0000:00:01.0"; null: it isn't), and whether it has the screen, so that what it draws can be shown there. */
 export type GpuInfo = {
+  kind: GpuKind;
   agent: number;
   gpu: number;
   path: string;

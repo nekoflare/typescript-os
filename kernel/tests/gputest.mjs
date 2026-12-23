@@ -132,6 +132,10 @@ const shims = {
     b.onResolve({ filter: /^(jsos:|@\/|\.\/calls$)/ }, (a) =>
       a.path in contents ? { path: a.path, namespace: "shim" } : undefined,
     );
+    b.onResolve({ filter: /^\.\.\/calls$/ }, () => ({
+      path: "./calls",
+      namespace: "shim",
+    }));
     b.onResolve(
       { filter: /^\.\/(fb|input|hw\/device|hw\/driver-agent)$/ },
       (a) =>
@@ -161,6 +165,7 @@ await esbuild.build({
       export { GpuClient, gpus, openVirgl } from "./src/gpu/client";
       export { GpuRenderer } from "./src/posix/gpu";
       export { Drm, RENDER } from "./src/posix/drm";
+      export { VirglCard } from "./src/posix/drm/virgl";
       export { Pool } from "./src/posix/pool";
       export { MemoryFile } from "./src/posix/vfs";
       export * as errno from "./src/posix/errno";
@@ -853,7 +858,9 @@ async function posix(M, frames = 4096) {
     },
   );
   const drm = new k.Drm();
-  drm.attach([{ desc: { DriverType: "HAL", Software: false }, renderer }]);
+  drm.attach([
+    new k.VirglCard({ DriverType: "HAL", Software: false }, renderer),
+  ]);
   const free = pool.available;
   return {
     ...a,
@@ -1522,7 +1529,7 @@ await test("a buffer that's shown after everybody let go of it", async () => {
   const p = new Program(P);
   const other = await p.create(PAGE);
   const h = await p.create(4 * PAGE);
-  const { buffer } = p.share(h);
+  const { shared: buffer } = p.share(h);
   p.close(h);
   for (const f of p.fds.splice(0)) f.unref();
   let there = 0;
@@ -1850,14 +1857,14 @@ for (let part = 0; part < 4; part++) {
           if (shared.length > 0) {
             const f = pick(shared);
             const n = await p.take(f);
-            p.handles.set(n, Math.min(PAGE, f.buffer.size));
+            p.handles.set(n, Math.min(PAGE, f.shared.size));
           }
           break;
         case 10: {
           // Shown, as the Wayland server does it; and maybe its file closed right away.
           if (shared.length === 0) break;
           const f = pick(shared);
-          const { buffer } = f;
+          const { shared: buffer } = f;
           const end = buffer.begin();
           showing++;
           buffer.renderer.download(

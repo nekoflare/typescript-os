@@ -82,6 +82,8 @@ export class GpuClient {
     connections.set(`${agent}:${opened.client}`, this);
   }
   static async open(g: GpuInfo): Promise<GpuClient> {
+    if (g.kind !== "virgl")
+      throw new Error("it isn't drawn with by virgl's commands");
     listen();
     return new GpuClient(
       g.agent,

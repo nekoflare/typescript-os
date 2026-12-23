@@ -29,6 +29,9 @@
 // here: its drivers are had for the devices that are, so that those can say what
 // it needs (elf.ts refuses the .sys), and what's wrong with it is only that.
 //
+// A driver that loads firmware into its device has a Firmware=NAME, ...: files
+// in the same directory (hw/firmware.ts), which may be missing.
+//
 // A driver of devices that another's agent finds (USB's) has Agent=usb: it
 // joins that agent. One of another class than the file's has a Class= of
 // its own.
@@ -70,6 +73,8 @@ export type InfDriver = {
   class: string;
   /** What the file's bytes have to hash to (hexadecimal, lower case), or null. */
   sha256: string | null;
+  /** The firmware it may ask for: files' names, in the .inf's directory. */
+  firmware: string[];
   matches: Match[];
   models: InfModel[];
 };
@@ -221,6 +226,11 @@ export function matchOf(id: string): Match | null {
 export const isDriverFile = (name: string): boolean =>
   /^[A-Za-z0-9_][A-Za-z0-9_.+-]{0,63}\.sys$/i.test(name);
 
+/** Whether that's the name of a file of firmware: nothing but a name, and no driver's. */
+export const isFirmwareFile = (name: string): boolean =>
+  /^[A-Za-z0-9_][A-Za-z0-9_.+-]{0,63}$/.test(name) &&
+  !/\.(sys|inf)$/i.test(name);
+
 /** Reads an .inf. Throws an InfError. */
 export function parseInf(bytes: Uint8Array): Inf {
   const later = { needs: 0 };
@@ -323,6 +333,20 @@ function parse(bytes: Uint8Array, later: { needs: number }): Inf {
     if (atAgent > 0 && sdk) fail(atAgent, "Agent isn't for one with Interface");
     if (atAgent > 0 && !/^[\w-]{1,32}$/.test(agent))
       fail(atAgent, "Agent isn't an agent's name");
+    const firmware: string[] = [];
+    for (const l of sections.get(section.toLowerCase()) ?? []) {
+      if (l.key.toLowerCase() !== "firmware") continue;
+      if (firmware.length > 0)
+        fail(l.number, `[${section}] has Firmware already`);
+      if (sdk) fail(l.number, "Firmware isn't for one with Interface");
+      for (const v of l.values) {
+        const file = expand(v, l.number);
+        if (!isFirmwareFile(file))
+          fail(l.number, "Firmware isn't names of files");
+        firmware.push(file);
+      }
+      if (firmware.length > 16) fail(l.number, "more than 16 files");
+    }
     const d: InfDriver = {
       name,
       file,
@@ -331,6 +355,7 @@ function parse(bytes: Uint8Array, later: { needs: number }): Inf {
       agent: atAgent > 0 ? agent : null,
       class: value(section, "Class", inf.class)[0],
       sha256: atSum > 0 ? sum.toLowerCase() : null,
+      firmware,
       matches: [],
       models: [],
     };

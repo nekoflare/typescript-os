@@ -29,10 +29,11 @@
 #   make tests     both
 #   make test-fs, test-usb, test-ata, test-pwr, test-ps2, test-aero, test-gpu, test-font, test-flex,
 #                test-net, test-e1000, test-loader, test-sdk, test-dom, fstest, usbtest, atatest, ps2test, nettest, e1000test, domtest, pwrtest,
-#                aerotest, gputest, virgltest, flextest, loadertest
+#                test-drm, test-arc, aerotest, gputest, drmtest, arctest, virgltest, flextest, loadertest
 #                  the host's tests (tests/GNUmakefile says what they are)
 #   make install   the kernel as $(DESTDIR)$(PREFIX)/share/jsos/jsos-$(ARCH),
-#                  and its libraries in $(DESTDIR)$(PREFIX)/share/jsos/drivers-$(ARCH)/
+#                  and its libraries (and firmware/, if there's any: the top level's
+#                  make firmware) in $(DESTDIR)$(PREFIX)/share/jsos/drivers-$(ARCH)/
 #                  and System32-$(ARCH)/
 #
 # riscv64 doesn't build yet (the platform layer's #errors say what it needs).
@@ -126,7 +127,7 @@ WINFONTS := /mnt/c/Windows/Fonts
 # tests/GNUmakefile's goals, made through it (below): the test kernels, made
 # of what's made here, and the host's tests, which need nothing of it.
 override TEST_KERNEL_GOALS := cases posix
-override TEST_HOST_GOALS := test-fs test-usb test-ata test-pwr test-ps2 test-aero test-gpu test-font test-flex test-net test-e1000 test-loader test-sdk test-dom fstest usbtest atatest ps2test nettest e1000test domtest pwrtest aerotest gputest virgltest flextest loadertest sdkcompat sdkboot
+override TEST_HOST_GOALS := test-fs test-usb test-ata test-pwr test-ps2 test-aero test-gpu test-drm test-arc test-font test-flex test-net test-e1000 test-loader test-sdk test-dom fstest usbtest atatest ps2test nettest e1000test domtest pwrtest aerotest gputest drmtest arctest virgltest flextest loadertest sdkcompat sdkboot
 
 # The goals other than cleaning, uninstalling and the host's tests, which
 # need neither the dependencies nor a toolchain.
@@ -759,7 +760,7 @@ install: all
 	rm -rf "$(DESTDIR)$(PREFIX)/share/$(OUTPUT)/drivers-$(ARCH)"
 ifneq ($(DRIVER_FILES),)
 	mkdir "$(DESTDIR)$(PREFIX)/share/$(OUTPUT)/drivers-$(ARCH)"
-	cp $(filter bin-$(ARCH)/drivers/%,$(LIBRARY_FILES)) "$(DESTDIR)$(PREFIX)/share/$(OUTPUT)/drivers-$(ARCH)"
+	cp $(filter bin-$(ARCH)/drivers/%,$(LIBRARY_FILES)) $(wildcard firmware/*) "$(DESTDIR)$(PREFIX)/share/$(OUTPUT)/drivers-$(ARCH)"
 	chmod 644 "$(DESTDIR)$(PREFIX)/share/$(OUTPUT)/drivers-$(ARCH)"/*
 endif
 	rm -rf "$(DESTDIR)$(PREFIX)/share/$(OUTPUT)/System32-$(ARCH)"

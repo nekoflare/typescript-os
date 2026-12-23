@@ -8,13 +8,30 @@
 // established and standard timings, and the other detailed ones), as
 // sizes; and from CTA-861 extensions (a TV's, an HDMI monitor's), their
 // detailed timings and the sizes of the video formats they list by code
-// (VICs). Refresh rates aren't kept, as nothing here sets one; other
-// kinds of extension block are skipped.
+// (VICs). What's timed whole (the detailed timings) is kept so, too, for a
+// driver that times the picture itself (drivers/arc); of the rest, refresh
+// rates aren't kept. Other kinds of extension block are skipped.
 //
 // A display adapter's driver reads it, gives it to ../../display with the
 // adapter (`monitor`), and puts the monitor in the tree under the adapter
 // (addMonitor), where Devices lists it under Monitors.
 import { Device, addDevice } from "@/hw/device";
+
+/** A mode as a display's own registers want it (a detailed timing descriptor's), in pixels and lines from the picture's first. */
+export type Timing = {
+  /** Pixels a second, in thousands. */
+  clock: number;
+  width: number;
+  hsyncStart: number;
+  hsyncEnd: number;
+  htotal: number;
+  height: number;
+  vsyncStart: number;
+  vsyncEnd: number;
+  vtotal: number;
+  hsyncPositive: boolean;
+  vsyncPositive: boolean;
+};
 
 /** A monitor, as its EDID describes it. */
 export type Monitor = {
@@ -34,6 +51,12 @@ export type Monitor = {
   preferred: { width: number; height: number } | null;
   /** The sizes it lists, the preferred one first. */
   sizes: { width: number; height: number }[];
+  /** The modes it gives whole, in its order, interlaced ones not (for drivers/arc, which sets modes itself). */
+  timings?: Timing[];
+  /** Whether it speaks HDMI (a data block of HDMI's), not only DVI (the same). */
+  hdmi?: boolean;
+  /** Whether it heeds what it's told of RGB's range, 0 to 255 or 16 to 235 (CTA-861's video capabilities; the same). */
+  selectableRange?: boolean;
 };
 
 const HEADER = [0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00];
@@ -41,6 +64,11 @@ const BLOCK = 128;
 /** CTA-861's extension block, and its data blocks' tag for video. */
 const CTA = 0x02;
 const VIDEO_DATA = 2;
+/** Its others': a vendor's, by its IEEE number (HDMI's here), and those with a second tag, of which video capabilities are 0. */
+const VENDOR_DATA = 3;
+const HDMI_OUI = 0x000c03;
+const EXTENDED_DATA = 7;
+const VIDEO_CAPABILITY = 0;
 
 /**
  * CTA-861's video formats by code (VIC), as ranges [first, last, width,
@@ -99,6 +127,43 @@ function detailed(d: Uint8Array): { width: number; height: number } | null {
   return { width: w, height: d[17] & 0x80 ? h * 2 : h };
 }
 
+/** A detailed timing descriptor's timing, whole; null if `d` is another kind, interlaced, in stereo, or makes no sense. */
+function wholeTiming(d: Uint8Array): Timing | null {
+  const clock = (d[0] | (d[1] << 8)) * 10;
+  if (clock === 0 || (d[17] & 0x80) !== 0 || (d[17] & 0x60) !== 0) return null;
+  const width = d[2] | ((d[4] & 0xf0) << 4);
+  const hblank = d[3] | ((d[4] & 0x0f) << 8);
+  const height = d[5] | ((d[7] & 0xf0) << 4);
+  const vblank = d[6] | ((d[7] & 0x0f) << 8);
+  const hsyncStart = width + (d[8] | ((d[11] & 0xc0) << 2));
+  const hsyncEnd = hsyncStart + (d[9] | ((d[11] & 0x30) << 4));
+  const vsyncStart = height + ((d[10] >> 4) | ((d[11] & 0x0c) << 2));
+  const vsyncEnd = vsyncStart + ((d[10] & 0x0f) | ((d[11] & 0x03) << 4));
+  const [htotal, vtotal] = [width + hblank, height + vblank];
+  if (
+    width === 0 ||
+    height === 0 ||
+    hsyncEnd === hsyncStart ||
+    vsyncEnd === vsyncStart ||
+    hsyncEnd > htotal ||
+    vsyncEnd > vtotal
+  )
+    return null;
+  return {
+    clock,
+    width,
+    hsyncStart,
+    hsyncEnd,
+    htotal,
+    height,
+    vsyncStart,
+    vsyncEnd,
+    vtotal,
+    hsyncPositive: (d[17] & 0x02) !== 0,
+    vsyncPositive: (d[17] & 0x04) !== 0,
+  };
+}
+
 /** The established timings (bytes 35-37), bit 7 of byte 35 first. */
 const ESTABLISHED: [number, number][] = [
   [720, 400],
@@ -143,6 +208,14 @@ export function parseEdid(b: Uint8Array): Monitor | null {
       sizes.push({ width, height });
   };
 
+  const timings: Timing[] = [];
+  const keep = (d: Uint8Array): void => {
+    const t = wholeTiming(d);
+    if (t !== null) timings.push(t);
+  };
+  let hdmi = false;
+  let selectableRange = false;
+
   // The descriptors: detailed timings, or (pixel clock 0) text and the like.
   let name: string | null = null;
   let serialText: string | null = null;
@@ -165,6 +238,7 @@ export function parseEdid(b: Uint8Array): Monitor | null {
         }
       }
       add(t.width, t.height);
+      keep(d);
       continue;
     }
     const text = (): string => {
@@ -220,12 +294,21 @@ export function parseEdid(b: Uint8Array): Monitor | null {
           const r = VICS.find(([a, z]) => vic >= a && vic <= z);
           if (r !== undefined) add(r[2], r[3]);
         }
+      if (
+        tag === VENDOR_DATA &&
+        len >= 5 &&
+        (e[at + 1] | (e[at + 2] << 8) | (e[at + 3] << 16)) === HDMI_OUI
+      )
+        hdmi = true;
+      if (tag === EXTENDED_DATA && len >= 2 && e[at + 1] === VIDEO_CAPABILITY)
+        selectableRange = (e[at + 2] & 0x40) !== 0;
       at += 1 + len;
     }
     for (let at = dtds; dtds >= 4 && at + 18 <= 127; at += 18) {
       const t = detailed(e.subarray(at, at + 18));
       if (t === null) break;
       add(t.width, t.height);
+      keep(e.subarray(at, at + 18));
     }
   }
 
@@ -250,6 +333,9 @@ export function parseEdid(b: Uint8Array): Monitor | null {
     heightMm,
     preferred,
     sizes,
+    timings,
+    hdmi,
+    selectableRange,
   };
 }
 

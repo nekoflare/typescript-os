@@ -13,8 +13,7 @@ import type { Host, Process } from "./process";
 import { Sound } from "./oss";
 import { Drm } from "./drm";
 import { Serial } from "./serial";
-import type { AdapterDesc } from "@/gfx/device";
-import type { Renderer } from "./renderer";
+import type { CardDriver } from "./drm/driver";
 import { SIG } from "./signals";
 import type { FromNet, FromSerial, FromSound } from "./protocol";
 import { fileCalls } from "./files";
@@ -144,11 +143,9 @@ export class Posix {
     this.kernel.serial.receive(m);
   }
 
-  /** These are the GPUs programs may have: how many of them have a device. */
-  gpus(
-    gpus: readonly { desc: AdapterDesc; renderer: Renderer | null }[],
-  ): number {
-    return this.kernel.drm.attach(gpus);
+  /** Programs may have these GPUs, too: how many there are now. */
+  gpus(cards: readonly CardDriver[]): number {
+    return this.kernel.drm.attach(cards);
   }
 
   /** A session of the desktop's is over: what was started in it is to end, and soon has to. */

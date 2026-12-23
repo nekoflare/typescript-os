@@ -44,6 +44,11 @@ export function onPowerDown(
   downHooks.push(before);
   downMs = Math.max(downMs, ms);
 }
+let last: () => void = () => {};
+/** `f` runs after all that, right before the machine goes off or starts again: devices end what they do by themselves. */
+export function onPowerOff(f: () => void): void {
+  last = f;
+}
 /** Runs what must happen before the power goes (disks' caches written back). */
 function powerDown(): void {
   if (going) return;
@@ -60,6 +65,7 @@ function powerDown(): void {
   }
   if (waits.length && !waitFor(Promise.all(waits), downMs))
     print(`power down: gave up waiting after ${downMs / 1000} s`);
+  last();
 }
 
 const SLP_EN = 1 << 13;

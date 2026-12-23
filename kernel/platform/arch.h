@@ -26,6 +26,13 @@ enum { JSOS_PAGE_CACHED = 0, JSOS_PAGE_DEVICE = 1, JSOS_PAGE_WRITE_COMBINING = 2
 // Maps the 4 KiB page at physical `page` at page + hhdm, as `kind`
 // (JSOS_PAGE_*), unless something maps it already.
 void jsos_arch_map_page(uint64_t page, int kind);
+// The same, write-combined: whether it is now (else something maps it
+// already, and another way; or the architecture can't tell).
+#if defined(__x86_64__)
+int jsos_arch_map_combined(uint64_t page);
+#else
+static inline int jsos_arch_map_combined(uint64_t page) { return (void)page, 0; }
+#endif
 // Maps the `bytes` of memory at physical `phys` for a stack: what's below it
 // isn't mapped. Where, or 0 if it can't.
 void *jsos_arch_map_stack(uint64_t phys, uint64_t bytes);

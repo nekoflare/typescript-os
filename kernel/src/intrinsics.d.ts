@@ -2,6 +2,8 @@
 declare module "jsos:intrinsics" {
   /** Writes ToString(value) and a newline to the console (COM1 in the kernel). */
   export function print(value: unknown): void;
+  /** What was printed, as UTF-8, as far as it's kept (the last 256 KiB). */
+  export function kernelLog(): Uint8Array;
   /** Forces a garbage collection. */
   export function gc(): void;
 
@@ -46,6 +48,15 @@ declare module "jsos:intrinsics" {
     how?: number,
     value?: number,
   ): boolean;
+  /**
+   * What else the panic screen takes, for a display whose driver shows memory
+   * of its own (drivers/arc): after it's drawn, `writes` are done in order,
+   * each three numbers: [0, address, value] writes 32 bits there,
+   * [1, address, mask] waits until those bits are 0, 10 ms at most. The
+   * addresses are of mapped registers; at most 32 of them. No arguments:
+   * nothing any more. False if they can't be taken.
+   */
+  export function fbPanicScreen(writes?: Float64Array): boolean;
   /** Icon file `id` (fb.c's ICON_FILES) as a view of its bytes in .rodata (never write it), or undefined. */
   export function fbIconFile(id: number): Uint8Array | undefined;
   /** Doom's shareware IWAD (kernel/platform/wad.c), a view of its bytes in .rodata (never write it). */
@@ -145,6 +156,19 @@ declare module "jsos:intrinsics" {
     width: 8 | 16 | 32,
     value: number,
   ): void;
+  /** One store of 64 bits, in two unsigned halves, at an address that's a multiple of 8 (a page table entry a device reads, which mustn't be seen half written). */
+  export function physWrite64(addr: number, lo: number, hi: number): void;
+  /**
+   * [addr, addr + bytes) of a device's memory (whole pages), mapped
+   * write-combined, as bytes: what's written goes out in lines, and is slow
+   * to read. The same again gives the same mapping. Undefined if any of it is
+   * RAM, or was mapped another way already: a page's first mapping stays (the
+   * bootloader's of its framebuffer is write-combined, too). x86-64's only.
+   */
+  export function deviceMemory(
+    addr: number,
+    bytes: number,
+  ): Uint8Array | undefined;
   /**
    * The 32 bits of physical memory at `addr` (4-byte aligned, mapped with
    * mapPhys) replaced with `desired` if they're `expected`, atomically (the

@@ -51,7 +51,9 @@ jobs:
             run: cd compiler && node tests/run.ts --only cases-loongarch64
           - name: Kernel's code, on the host
             packages: dosfstools
-            run: make -k -j2 ROOTFS= test-format test-fs test-ata test-pwr test-ps2 test-aero test-gpu test-font test-flex test-net test-e1000 test-loader test-sdk test-dom
+            run: make -k -j2 ROOTFS= test-format test-fs test-ata test-pwr test-ps2 test-aero test-gpu test-drm test-arc test-font test-flex test-net test-e1000 test-loader test-sdk test-dom
+          - name: The Arc B580's driver, against a simulated card
+            run: make ROOTFS= test-arc
           # On its own: it counts milliseconds.
           - name: USB, on the host
             run: make ROOTFS= test-usb

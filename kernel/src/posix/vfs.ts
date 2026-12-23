@@ -294,7 +294,7 @@ export abstract class OpenFile {
   mapping(
     _offset: number,
     _length: number,
-  ): { source: PagedInode; offset: number } | null {
+  ): { source: PageSource; offset: number } | null {
     return null;
   }
   /** What ioctl asks of it: `data` is what the request's argument has in it, and what goes there. */

@@ -124,6 +124,24 @@ export class Pool {
       this.source.give(Int32Array.from(this.free.splice(KEEP / 2)));
   }
 
+  /** Frames a device reads and writes where they are, whatever's mapped there: how often each. Each time is a reference, too. */
+  private readonly pins = new Map<number, number>();
+  pin(frame: number): void {
+    this.pins.set(frame, this.pinned(frame) + 1);
+  }
+  unpin(frame: number): void {
+    const n = this.pinned(frame) - 1;
+    if (n > 0) this.pins.set(frame, n);
+    else this.pins.delete(frame);
+  }
+  pinned(frame: number): number {
+    return this.pins.get(frame) ?? 0;
+  }
+  /** Whether a frame is this pool's, and not the filesystem's. */
+  mine(frame: number): boolean {
+    return this.refs[frame] < OWNED;
+  }
+
   /** Where a frame is, as the machine's intrinsics want it: the lower half of its address, and the upper one. */
   lo(frame: number): number {
     return (this.memory.lo + frame * PAGE) % 4294967296;
