@@ -1,6 +1,8 @@
 // The code our compiler makes of the desktop's shaders, read by Mesa's
 // disassembler and Intel's, judged by Mesa's validator, and its text
 // assembled again: that it's code the hardware has, not that it's right.
+// MODES=all in the environment: also what it makes with few registers, without
+// the optimizer, and with a wait after everything.
 import { counting, load } from "../load.mjs";
 import { assembled, disassembled, ofIntel, plain, there } from "./gentool.mjs";
 
@@ -13,14 +15,16 @@ if (!there) {
   console.log("(Mesa's gentool isn't here: nothing is tried)");
   done();
 }
+const modes = [{}];
+if (process.env.MODES === "all")
+  modes.push({ registers: 48 }, { optimize: false }, { waits: "all" });
 let [total, without] = [0, 0];
-for (const s of shaders()) {
-  const name = `${s.name} (${s.samples})`;
+for (const [s, mode] of shaders().flatMap((s) => modes.map((m) => [s, m]))) {
+  const name = `${s.name} (${s.samples})${Object.entries(mode).join()}`;
   let made;
   try {
     made = compileShader(s.module, s.entryPoint, {
-      samples: s.samples,
-      text: true,
+      ...{ samples: s.samples, text: true, ...mode },
     });
   } catch {
     // (../shaders.test.mjs says why.)

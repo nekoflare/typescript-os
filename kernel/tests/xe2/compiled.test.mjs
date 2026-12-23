@@ -6,9 +6,13 @@
 //   node tests/xe2/compiled.test.mjs [NAME...]     (from kernel/)
 //
 // NAME: only shaders whose name has it. In the environment: SHOW=1, each
-// one's numbers; SEEDS and THREADS, more of each; WAITS=all, REGISTERS=40,
-// OPTIMIZE=0: the compiler's options. As long as a part of the compiler isn't
-// written there's nothing to be tried.
+// one's numbers, and SHOW=2, which instructions no lane came by; SEEDS and
+// THREADS, more of each; FRAMES, how many times frames made at random
+// (random-frames.ts) are drawn besides; WAITS=all, REGISTERS=40, OPTIMIZE=0:
+// the compiler's options.
+//
+// Every thread is run a second time with something else in the registers that
+// nobody wrote to: that has to change nothing.
 import { counting, load } from "./load.mjs";
 
 const g = await load(
@@ -26,6 +30,7 @@ const {
   SHOW,
   SEEDS = "1",
   THREADS = "2",
+  FRAMES = "3",
   WAITS = "needed",
   REGISTERS = "128",
   OPTIMIZE = "1",
@@ -48,19 +53,29 @@ for (const s of g.shaders()) {
   }
   const told = { lanes: 0, alive: 0, hanging: 0, worst: 0, steps: 0 };
   const early = new Set();
-  for (let seed = 1; seed <= Number(SEEDS); seed++)
+  const seen = new Uint32Array(shader.code.length / 4);
+  const turns = [];
+  for (let seed = 1; seed <= Number(SEEDS); seed++) turns.push([seed, 0]);
+  for (let n = 1; n <= Number(FRAMES); n++) turns.push([n, n]);
+  for (const [seed, frames] of turns)
     for (const { world, given, name: of } of g.scenes(s, seed, {
       threads: Number(THREADS),
+      frames,
     }))
       for (let at = 0; at < given.length; at += 16) {
         const some = given.slice(at, at + 16);
+        const run = (outputs, more) =>
+          g.runThread(shader, outputs, world, some, {
+            ...{ samples: s.samples, exact: true, ...more },
+          });
         let c;
+        let again;
         try {
-          c = g.compared(s, world, some, (outputs) =>
-            g.runThread(shader, outputs, world, some, {
-              ...{ samples: s.samples, exact: true },
-            }),
-          );
+          c = g.compared(s, world, some, (outputs) => {
+            const left = (b) => Math.imul(b + at + 1, 0x9e3779b1) >>> 24;
+            again = run(outputs, { left });
+            return run(outputs, { seen });
+          });
         } catch (e) {
           ok(false, `${name}, ${of}: ${e.message}`);
           continue;
@@ -72,6 +87,10 @@ for (const s of g.shaders()) {
             `${name}, ${of}: instruction ${f.at}, line ${f.line}: ${f.what}`,
           );
         for (const w of c.wrong) ok(false, `${name}, ${of}: ${w}`);
+        ok(
+          JSON.stringify(again.results) === JSON.stringify(c.ran.results),
+          `${name}, ${of}: it comes to what was left in the registers`,
+        );
         ok(true);
         // (It may be that nothing comes of it: WGSL's text says what does.)
         for (const n of never)
@@ -83,11 +102,26 @@ for (const s of g.shaders()) {
         told.steps += steps;
       }
   ok(told.alive > 0, `${name}: nothing lived`);
+  // (Of what's right one in a hundred does, at most: mostly where a texture
+  // begins again, or two triangles meet.)
+  ok(
+    told.hanging <= Math.max(3, told.lanes / 50),
+    `${name}: ${told.hanging} of ${told.lanes} lanes hang on rounding`,
+  );
   if (SHOW) {
     console.log(
       `${name}: ${shader.code.length / 4} instructions, ${shader.statistics.registers} registers, ${shader.statistics.spilled} spilled; ${told.lanes} lanes, ${told.alive} alive, ${told.hanging} hang on rounding, ${told.worst.toExponential(1)} apart at most, ${told.steps} instructions done`,
     );
     for (const e of [...early].slice(0, 5)) console.log(`  ${e}`);
+    const never = [...seen.keys()].filter((n) => seen[n] === 0);
+    console.log(`  ${never.length} instructions that no lane came by`);
+    if (SHOW === "2") {
+      const lines = new Map();
+      for (const n of never)
+        lines.set(shader.lines[n], (lines.get(shader.lines[n]) ?? 0) + 1);
+      const by = [...lines].sort(([a], [b]) => a - b);
+      console.log(`  by line: ${by.map(([l, n]) => `${l}: ${n}`).join(", ")}`);
+    }
   }
 }
 if (unwritten !== "") console.log(`(So far: ${unwritten})`);

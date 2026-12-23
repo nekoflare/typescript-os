@@ -7,7 +7,7 @@
 //   node tests/xe2/eu/mesa.test.mjs [NAME...]     (from kernel/)
 //
 // NAME: only shaders whose name has it. SEEDS, THREADS in the environment:
-// more of each. SHOW=1: each shader's numbers. Mesa's code is what the
+// more of each; FRAMES: frames made at random as well. SHOW=1: each shader's numbers. Mesa's code is what the
 // yardstick leaves in out-pull (../YARDSTICK.md); without it there's nothing
 // to be tried.
 import fs from "node:fs";
@@ -37,6 +37,13 @@ const { ok, done } = counting("eu/mesa");
 const names = process.argv.slice(2);
 const seeds = Number(process.env.SEEDS ?? 1);
 const threads = Number(process.env.THREADS ?? 2);
+const turns = [
+  ...Array.from({ length: seeds }, (_, n) => [n + 1, 0]),
+  ...Array.from({ length: Number(process.env.FRAMES ?? 0) }, (_, n) => [
+    n + 1,
+    n + 1,
+  ]),
+];
 
 /** All pipelines of the yardstick's. Mesa compiles a pair of shaders together, so that code is of use only where both are the same. */
 const pipelines = fs
@@ -125,8 +132,8 @@ for (const s of g.shaders()) {
       early: new Set(),
       a0: new Set(),
     };
-    for (let seed = 1; seed <= seeds; seed++)
-      for (const scene of g.scenes(s, seed, { threads })) {
+    for (const [seed, frames] of turns)
+      for (const scene of g.scenes(s, seed, { threads, frames })) {
         const { shader, constants } = codeFor(scene);
         const world =
           constants === null

@@ -35,6 +35,7 @@ import {
 import type { SceneLayer } from "../../src/scene";
 import { JudgeDevice } from "./judge/device";
 import type { Drawn, Fragment } from "./judge/device";
+import { randomFrames } from "./random-frames";
 import type { Shader } from "./shaders";
 import type { Given, World } from "./world";
 
@@ -53,7 +54,7 @@ export type Scene = {
 };
 
 /** Numbers from 0 to 1, always the same for a seed. */
-function numbers(seed: number): () => number {
+export function numbers(seed: number): () => number {
   let s = seed >>> 0;
   return () => {
     s = (s + 0x6d2b79f5) >>> 0;
@@ -72,7 +73,7 @@ export type Frame = {
 };
 
 /** A cube, whose corners have normals of their own on each side. */
-function cube(): Mesh {
+export function cube(): Mesh {
   const vertices: number[] = [];
   const indices: number[] = [];
   for (let axis = 0; axis < 3; axis++)
@@ -100,8 +101,11 @@ function cube(): Mesh {
   };
 }
 
-const pixels = (w: number, h: number, f: (x: number, y: number) => number) =>
-  Uint32Array.from({ length: w * h }, (_, i) => f(i % w, Math.floor(i / w)));
+export const pixels = (
+  w: number,
+  h: number,
+  f: (x: number, y: number) => number,
+) => Uint32Array.from({ length: w * h }, (_, i) => f(i % w, Math.floor(i / w)));
 
 function meshes(): Frame {
   const mesh = cube();
@@ -185,7 +189,7 @@ function capsules(SampleCount: 1 | 4): Frame {
   };
 }
 
-type Side = {
+export type Side = {
   flags?: number;
   emission?: number;
   mirror?: number;
@@ -194,7 +198,7 @@ type Side = {
   down?: number;
 };
 /** Boxes' sides, two triangles each. */
-function sides(
+export function sides(
   all: [number, number[], number[], number[], Side?][],
 ): TriangleAccelerationStructure {
   const list: number[] = [];
@@ -369,10 +373,30 @@ export function judgeHal(): { hal: HalDevice; gpu: JudgeDevice } {
   return { hal, gpu };
 }
 
-/** Windows over each other, with all that the compositor has for them; and what's on the screen then. */
-export function composited(): { gpu: JudgeDevice; screen: Uint32Array } {
+/** Windows' layers, one over the other. */
+export type Layers = { width: number; height: number; layers: SceneLayer[] };
+export const layer = (
+  [x, y, w, h]: number[],
+  f: (x: number, y: number) => number,
+  more: Partial<SceneLayer> = {},
+): SceneLayer => {
+  const s = surface(w, h);
+  s.pixels.set(pixels(w, h, (px, py) => f(px, py) >>> 0));
+  const rect = { x, y, w, h };
+  return {
+    ...{ key: {}, surface: s, rect, box: rect, damage: [] },
+    ...{ opaque: false, glass: null, opacity: 1, motion: null },
+    ...more,
+  };
+};
+
+/** Those by the compositor on the judge's GPU; and what's on the screen then. */
+export function composited(of: Layers = windows()): {
+  gpu: JudgeDevice;
+  screen: Uint32Array;
+} {
   const gpu = new JudgeDevice();
-  const [width, height] = [56, 40];
+  const { width, height } = of;
   let screen: Uint32Array = new Uint32Array(0);
   const presenter: Presenter = {
     CreateScreen: (w, h): GPUTexture =>
@@ -390,21 +414,13 @@ export function composited(): { gpu: JudgeDevice; screen: Uint32Array } {
       throw new Error(why);
     },
   });
+  c.present(of);
+  return { gpu, screen };
+}
+
+/** Windows over each other, with all that the compositor has for them. */
+function windows(): Layers {
   const random = numbers(7);
-  const layer = (
-    [x, y, w, h]: number[],
-    f: (x: number, y: number) => number,
-    more: Partial<SceneLayer> = {},
-  ): SceneLayer => {
-    const s = surface(w, h);
-    s.pixels.set(pixels(w, h, (px, py) => f(px, py) >>> 0));
-    const rect = { x, y, w, h };
-    return {
-      ...{ key: {}, surface: s, rect, box: rect, damage: [] },
-      ...{ opaque: false, glass: null, opacity: 1, motion: null },
-      ...more,
-    };
-  };
   const glass = {
     ...{ color: 0x74b8fc, alpha: 0.3, afterglow: 0.3 },
     ...{ blur: 3, saturation: 0.6, streaks: 0.4, radius: 4 },
@@ -418,8 +434,8 @@ export function composited(): { gpu: JudgeDevice; screen: Uint32Array } {
     ...{ x: x + 2, y: y + 2 },
     ...{ w: w - 4, h: h - 4 },
   });
-  c.present({
-    ...{ width, height },
+  return {
+    ...{ width: 56, height: 40 },
     layers: [
       layer(
         [0, 0, 56, 40],
@@ -446,25 +462,28 @@ export function composited(): { gpu: JudgeDevice; screen: Uint32Array } {
       }),
       layer([2, 14, 26, 20], framed(26, 20), { motion: { scale: 0.4, x: -4 } }),
     ],
-  });
-  return { gpu, screen };
+  };
 }
 
 // ---------------------------------------------------------------- what's given
 
-let all: { of: string; drawn: Drawn }[] | null = null;
-/** Every draw there is, in the order they were drawn; made once. */
-function draws(): { of: string; drawn: Drawn }[] {
-  if (all !== null) return all;
-  all = [];
-  for (const f of frames()) {
+type Draw = { of: string; drawn: Drawn };
+const known = new Map<number, Draw[]>();
+/** Every draw there is, in the order they were drawn; made once. 0: of the frames above, else of the nth of those made at random. */
+function draws(nth: number): Draw[] {
+  const made = known.get(nth);
+  if (made !== undefined) return made;
+  const all: Draw[] = [];
+  const more = nth === 0 ? null : randomFrames(nth);
+  for (const f of more?.frames ?? frames()) {
     const { hal, gpu } = judgeHal();
     // (All of it is done before the promise is given.)
     void drawnBy(hal, f);
     for (const drawn of gpu.drawn) all.push({ of: f.name, drawn });
   }
-  for (const drawn of composited().gpu.drawn)
-    all.push({ of: "windows", drawn });
+  for (const drawn of composited(more?.windows).gpu.drawn)
+    all.push({ of: `windows${nth || ""}`, drawn });
+  known.set(nth, all);
   return all;
 }
 
@@ -494,15 +513,15 @@ function squares(
   return out;
 }
 
-/** Some for a shader, always the same for a seed: of up to `most` draws, up to `threads` of each. */
+/** Some for a shader, always the same for a seed: of up to `most` draws, up to `threads` of each. `frames`: 0, or which of those at random (random-frames.ts); in these it may be that nothing is drawn with it. */
 export function scenes(
   shader: Shader,
   seed = 1,
-  { most = 6, threads = 2 } = {},
+  { most = 6, threads = 2, frames = 0 } = {},
 ): Scene[] {
   const random = numbers(seed);
   const { source, stage, entryPoint, samples } = shader;
-  const mine = draws().filter(
+  const mine = draws(frames).filter(
     ({ drawn: d }) =>
       d.source === source &&
       d[stage] === entryPoint &&
@@ -513,12 +532,16 @@ export function scenes(
   // what gather has, and lamplight's pixels, on the same half of a chessboard.)
   if (mine.length === 0 && entryPoint === "faint_mirror") {
     const like = (name: string) =>
-      draws().find(
+      draws(frames).find(
         ({ drawn: d }) => d.source === source && d.fragment === name,
-      )!;
-    const { triangles } = like("lamplight").drawn;
-    const { of, drawn } = like("gather");
-    mine.push({ of, drawn: { ...drawn, triangles, fragment: entryPoint } });
+      );
+    const [half, whole] = [like("lamplight"), like("gather")];
+    // (One at random may have no bounced light.)
+    if (half !== undefined && whole !== undefined) {
+      const { triangles } = half.drawn;
+      const drawn = { ...whole.drawn, triangles, fragment: entryPoint };
+      mine.push({ of: whole.of, drawn });
+    }
   }
   const out: Scene[] = [];
   for (const { of, drawn } of mine) {
@@ -542,7 +565,7 @@ export function scenes(
     for (const { t } of list)
       out.push({ ...about, given: squares(t, random, threads) });
   }
-  if (out.length === 0)
+  if (out.length === 0 && frames === 0)
     throw new Error(`nothing is drawn with ${shader.name} (${samples})`);
   return out
     .map((s) => ({ s, turn: random() }))

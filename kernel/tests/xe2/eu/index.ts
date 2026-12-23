@@ -84,6 +84,10 @@ export type RunOptions = {
   brw?: boolean;
   /** What wasn't waited for is told, but does no harm. */
   trusted?: boolean;
+  /** One for each instruction: how many lanes it ran for is added. */
+  seen?: Uint32Array;
+  /** What each byte of the registers is before anything's written to it: what the thread before left. */
+  left?: (byte: number) => number;
 };
 
 const SIZES: Partial<Record<RegType, number>> = {
@@ -201,6 +205,7 @@ class Thread {
     private readonly units: Units,
     brw: boolean,
     private readonly trusted: boolean,
+    private readonly seen: Uint32Array | null,
   ) {
     this.board = new Board(brw);
     const known = read.get(shader.code) ?? this.read(shader.code);
@@ -401,7 +406,12 @@ class Thread {
 
   // -------------------------------------------------------------- running
 
-  start(given: readonly (Given | null)[]): void {
+  start(
+    given: readonly (Given | null)[],
+    left?: (byte: number) => number,
+  ): void {
+    if (left !== undefined)
+      for (let b = 0; b < BYTES; b++) this.memory[b] = left(b);
     const { start, covered } = begin(this.shader, given);
     for (const [nr, words] of start)
       words.forEach((w, n) => {
@@ -467,6 +477,8 @@ class Thread {
       }
     }
     this.view.setUint32(MASK, running, true);
+    if (this.seen !== null)
+      for (let m = running; m !== 0; m &= m - 1) this.seen[this.now]++;
     // Lanes of this instruction, by its own count.
     const lanes = i.noMask ? 0xffffffff : running >>> i.first;
     let mask =
@@ -1067,12 +1079,14 @@ export function runThread(
     exact = false,
     brw = false,
     trusted = false,
+    seen,
+    left,
   }: RunOptions = {},
 ): Ran {
   if (given.length > 16) throw new Error("a thread has 16 lanes");
   const units = new Units(shader, world, samples > 1, exact);
-  const t = new Thread(shader, units, brw, trusted);
-  t.start(given);
+  const t = new Thread(shader, units, brw, trusted, seen ?? null);
+  t.start(given, left);
   t.run(most);
   const vertex = shader.stage === "vertex";
   if (vertex)

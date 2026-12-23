@@ -40,10 +40,10 @@ export type JudgeOptions = {
   /** Texture samples aren't rounded to where the hardware can be between texels. */
   exact?: boolean;
   /**
-   * Not 0: every float that's worked out is off by one in its last place, or
-   * isn't, by chance (always the same for a number). A lane that comes out
-   * otherwise by that hangs on how things are rounded, which WGSL leaves
-   * open: nobody can be blamed for it.
+   * Not 0: every float that's rounded, and every quotient, is off by one in
+   * its last place, or isn't, by chance (always the same for a number). A
+   * lane that comes out otherwise by that hangs on how things are rounded,
+   * which WGSL leaves open: nobody can be blamed for it.
    */
   shaky?: number;
 };
@@ -83,12 +83,29 @@ const float = new Float32Array(bits.buffer);
 let round: (x: number) => number = Math.fround;
 function shaken(x: number): number {
   float[0] = x;
+  // (Zeros, infinities and whole numbers that are exact stay as they are.)
+  return moved(float[0] !== x);
+}
+/** What `float` has, or one off by one. */
+function moved(may: boolean): number {
   chance = (Math.imul(chance, 1664525) + 1013904223) >>> 0;
   const how = chance >>> 30;
-  // (Zeros, infinities and whole numbers that are exact stay as they are.)
-  if (how < 2 || float[0] === x || !Number.isFinite(float[0])) return float[0];
-  bits[0] += how === 2 ? 1 : -1;
+  if (how >= 2 && may && Number.isFinite(float[0]))
+    bits[0] += how === 2 ? 1 : -1;
   return float[0];
+}
+/**
+ * WGSL lets a quotient be off by 2.5 in its last place, also one that would
+ * come out even: a GPU multiplies by what 1 / b is rounded to, and 41 / 41 is
+ * then a bit less than 1. Where b is a power of two that's exact.
+ */
+function quotient(a: number, b: number): number {
+  const x = a / b;
+  if (round === Math.fround || x === 0) return round(x);
+  float[0] = b;
+  const even = (bits[0] & 0x7fffff) === 0;
+  float[0] = x;
+  return moved(!even || float[0] !== x);
 }
 function step(): void {
   if (++steps > most) throw new Error(`more than ${most} steps`);
@@ -324,7 +341,7 @@ function arithmetic(op: string, s: Scalar): (a: number, b: number) => number {
       case "*":
         return (a, b) => round(a * b);
       case "/":
-        return (a, b) => round(a / b);
+        return quotient;
       case "%":
         return (a, b) => round(a - b * Math.trunc(a / b));
     }
@@ -896,8 +913,9 @@ export function judge(
   steps = 0;
   most = options.most ?? 2e6;
   exact = options.exact ?? false;
-  chance = options.shaky ?? 0;
-  round = chance === 0 ? Math.fround : shaken;
+  // (Stirred, so that numbers next to each other have nothing in common.)
+  chance = Math.imul((options.shaky ?? 0) ^ 0x5bd1e995, 0x9e3779b1) >>> 0;
+  round = options.shaky ? shaken : Math.fround;
   privates = new Map();
   for (const v of privatesOf(module)) {
     const init = v.init as (Expr & { k: "constant" }) | null;
