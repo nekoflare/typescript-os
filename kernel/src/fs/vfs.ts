@@ -1,6 +1,6 @@
 // What's the same whatever the filesystem: paths, through links and mounts, and what
 // changes directories, once permissions allow it.
-import { fail } from "./errors";
+import { FsError, fail } from "./errors";
 import {
   Directory,
   Mount,
@@ -179,21 +179,34 @@ export function pathOf(d: Directory, root: Directory): string {
 
 /** A directory has that entry: who watches it hears of the node. */
 function belongs(dir: Directory, name: string, node: Vnode): Vnode {
-  node.parents.add(dir);
   if (node instanceof Directory) {
+    // (A damaged disk may say so. Nobody would come to an end in there.)
+    if (isIn(dir, node))
+      throw new FsError("EIO", `directory ${node.ino} is in itself`);
     node.parent = dir;
     node.name = name;
   }
+  node.parents.add(dir);
   return node;
+}
+/** Whether a directory is `node`, or in it (on the same filesystem). */
+function isIn(dir: Directory, node: Directory): boolean {
+  for (let d = dir; ; d = d.parent) {
+    if (d === node) return true;
+    if (d.parent === d) return false;
+  }
 }
 export function find(dir: Directory, name: string): Vnode | undefined {
   const node = dir.find(name);
   return node === undefined ? undefined : belongs(dir, name, node);
 }
 export function list(dir: Directory): { name: string; node: Vnode }[] {
-  const all = dir.list();
-  for (const e of all) belongs(dir, e.name, e.node);
-  return all;
+  return dir.list().filter((e) => {
+    // (What would be an error by itself is just not there.)
+    if (e.node instanceof Directory && isIn(dir, e.node)) return false;
+    belongs(dir, e.name, e.node);
+    return true;
+  });
 }
 function changed(dir: Directory): void {
   dir.saveAttributes();
@@ -393,8 +406,7 @@ export function rename(
   if (b.name !== toName && !(node instanceof Directory)) fail("ENOTDIR");
   if (a.dir.fs !== b.dir.fs) fail("EXDEV");
   checkRemoval(w.who, a.dir, node);
-  if (b.dir.fs.readOnly) fail("EROFS");
-  b.dir.check(w.who, W_OK | X_OK);
+  mayAdd(w.who, b.dir);
   const old = find(b.dir, toName);
   if (old !== undefined) {
     if (old === node) return null;
@@ -408,10 +420,7 @@ export function rename(
   // A directory can't go into itself.
   if (node instanceof Directory) {
     if (node.mountedHere !== null) fail("EBUSY");
-    for (let d = b.dir; ; d = d.parent) {
-      if (d === node) fail("EINVAL");
-      if (d.parent === d) break;
-    }
+    if (isIn(b.dir, node)) fail("EINVAL");
   }
   a.dir.move(a.name, node, b.dir, toName, old);
   node.parents.delete(a.dir);

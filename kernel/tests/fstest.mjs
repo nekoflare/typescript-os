@@ -5,7 +5,8 @@
 // volume is unmounted, fsck.fat -n or e2fsck -fn checks the image, and it's mounted
 // again to see that everything lasted. And trees that mke2fs put on an ext2 are read.
 // And the disk a browser keeps (platform/web/disk.ts), ended at every point of a flush.
-// First come cases of their own (CASES): disks that fail, are slow, or are pulled out.
+// First come cases of their own (CASES, and ext2's in ext2cases.mjs): disks that fail,
+// are slow, or are pulled out, and the power going.
 //
 //   node tests/fstest.mjs [SEED] [OPS] [WHICH]     (from kernel/; needs dosfstools, mtools and e2fsprogs)
 //
@@ -19,6 +20,7 @@ import { execFileSync, spawnSync } from "child_process";
 import fs from "fs";
 import os from "os";
 import path from "path";
+import { ext2Cases } from "./ext2cases.mjs";
 
 const seed = Number(process.argv[2] ?? 1);
 const OPS = Number(process.argv[3] ?? 1500);
@@ -1780,6 +1782,18 @@ for (const [name, run] of Object.entries(CASES)) {
       failed = true;
       console.log(`${name}, ${kind}: FAILED: ${e.stack ?? e}`);
     }
+}
+// (A round of cuts for so many operations.)
+const own = ext2Cases(k, tmp, rand, Math.ceil(OPS / 100));
+for (const [name, run] of Object.entries(own)) {
+  if (!`ext2: ${name}`.includes(WHICH)) continue;
+  try {
+    await run();
+    console.log(`ext2: ${name}: as it should be`);
+  } catch (e) {
+    failed = true;
+    console.log(`ext2: ${name}: FAILED: ${e.stack ?? e}`);
+  }
 }
 if ("the disk a browser keeps".includes(WHICH))
   try {

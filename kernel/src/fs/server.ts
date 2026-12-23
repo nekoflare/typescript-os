@@ -370,7 +370,7 @@ export class FileServer {
 
   list(_c: Client, id: number): Listing {
     const d = this.directory(id);
-    d.atime = now();
+    d.wasRead();
     const all = d.listing();
     const covered = new Map<string, number>();
     for (const e of d.known())
@@ -388,7 +388,7 @@ export class FileServer {
   read(_c: Client, id: number, pos: number, length: number): number {
     const n = this.file(id);
     const done = n.read(this.frames.transfer(length), pos);
-    n.atime = now();
+    n.wasRead();
     return done;
   }
   /** Writes at `pos`, or (-1) at the end: how much, and where it ends. */
@@ -435,7 +435,10 @@ export class FileServer {
   }
   lend(c: Client, count: number, root: boolean): Int32Array {
     const out = this.frames.lend(count, root);
-    if (out.length === 0 && this.frames.available > 0) {
+    if (
+      out.length === 0 &&
+      (this.frames.available > 0 || this.frames.arriving.size > 0)
+    ) {
       const cleaned = this.frames.clean();
       if (cleaned !== null) throw new Wait(cleaned);
     }
@@ -532,7 +535,7 @@ export class FileServer {
       Math.max(0, Math.min(length, IO_MAX, n.size - pos)),
     );
     const got = n.read(data, pos);
-    n.atime = now();
+    n.wasRead();
     return {
       data: got < data.length ? data.slice(0, got) : data,
       size: n.size,

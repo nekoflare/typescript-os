@@ -92,6 +92,8 @@ export type Geometry = {
   firstInode: number;
   /** Directory entries say what they're of. */
   fileType: boolean;
+  /** Only some groups have a copy of the superblock (hasSuper()). */
+  sparse: boolean;
   /** Some of what it uses isn't known well enough to write it. */
   readOnly: boolean;
   revision: number;
@@ -122,7 +124,8 @@ export function parseSuper(b: Uint8Array, bytes: number): Geometry | string {
     inodeSize: dynamic ? u16(b, S.inodeSize) : GOOD_OLD,
     firstInode: dynamic ? u32(b, S.firstInode) : 11,
     fileType: (incompat & INCOMPAT_FILETYPE) !== 0,
-    readOnly: (ro & ~(RO_SPARSE | RO_LARGE | RO_BTREE)) !== 0,
+    sparse: (ro & RO_SPARSE) !== 0,
+    readOnly: revision > 1 || (ro & ~(RO_SPARSE | RO_LARGE | RO_BTREE)) !== 0,
     revision,
   };
   // (A bitmap is a block.)
@@ -168,6 +171,16 @@ export function identity(b: Uint8Array): {
 }
 
 // ------------------------------------------------------------ groups
+
+/** Whether a group has a copy of the superblock, if not all have: 0, 1, and powers of 3, 5 and 7. */
+export function hasSuper(group: number): boolean {
+  if (group < 2) return true;
+  return [3, 5, 7].some((n) => {
+    let p = n;
+    while (p < group) p *= n;
+    return p === group;
+  });
+}
 
 /** A group's descriptor. */
 export const G = {
@@ -318,7 +331,7 @@ export class Inode {
     const s = u32(this.raw, at) | 0;
     if (!this.fits(extraAt)) return s * 1000;
     const x = u32(this.raw, extraAt);
-    return (s + (x & 3) * 4294967296) * 1000 + Math.floor((x >>> 2) / 1e6);
+    return (s + (x & 3) * 4294967296) * 1000 + (x >>> 2) / 1e6;
   }
   private setTime(at: number, extraAt: number, ms: number): void {
     const s = Math.floor(ms / 1000);
@@ -331,7 +344,9 @@ export class Inode {
       0,
       Math.min(3, Math.floor((t - (t | 0)) / 4294967296)),
     );
-    put32(this.raw, extraAt, epoch | (Math.floor((ms - s * 1000) * 1e6) << 2));
+    // (To the nanosecond, so that it's read as it was given.)
+    const ns = Math.min(999999999, Math.round((ms - s * 1000) * 1e6));
+    put32(this.raw, extraAt, epoch | (ns << 2));
   }
   get atime(): number {
     return this.time(I.atime, I.atimeExtra);

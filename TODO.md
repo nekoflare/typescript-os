@@ -217,7 +217,7 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 - [ ] ATA/AHCI, left: no NCQ, hotplug (a device put into a port later isn't seen; one that's swapped for another only goes), port multipliers or power management; one PRD entry per command (128 KiB bounce buffer) rather than scatter-gather; the error and recovery paths, and what's done about controllers' errata, were tried only against kernel/tests/atatest.mjs's simulated controller, never on real ones; ports are numbered `ata<n>` across controllers in the order they're found
 - [ ] Legacy IDE (skipped for now: AHCI covers the disks we need): PIIX bus-master DMA, PIO through `rep insw/outsw` intrinsics, compatibility and native modes, IRQ 14/15. `make test` gets a second image on `-device piix3-ide`
 - [ ] FAT, left: no backup boot sector when sector 0 is bad (FAT32's at 6 is only written by mkfs); no symlinks or hard links (EPERM), chown is kept in memory only (the mount's owner is what's written); a directory's vnodes are kept as long as it is (nothing trims them); no crash ordering: a sync writes data, then entries, the FAT and FSInfo, sorted by block; renaming to the same name in another case does nothing (the VFS finds the same entry); disks' sizes over 2^53 bytes, and sectors over 4 KiB, aren't handled
-- [ ] ext2, left: no check of one that wasn't unmounted (a warning only: e2fsck is the host's); no journal (ext3's that needs replaying is refused), extents or other things of ext4's; extended attributes are kept and not understood; a directory's index is dropped when it's changed; new blocks are the first free ones after the file's last (nothing is set aside for files that grow together)
+- [ ] ext2, left: no check of one that wasn't unmounted (a warning only: e2fsck is the host's); no journal (ext3's that needs replaying is refused), extents or other things of ext4's; extended attributes are kept and not understood; a directory's index is dropped when it's changed; the flags that make a file immutable or append-only are kept and not honoured (nothing here could clear them); new blocks are the first free ones after the file's last (nothing is set aside for files that grow together)
 - [ ] Next: ISO 9660 for sr0; Doom saves, and Minesweeper's best times
 - [ ] TRIM
 - [ ] virtio-blk has no driver, so a root there isn't found (`virt` machines boot from a USB stick)
@@ -228,6 +228,7 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 
 ## Filesystem
 
+- [ ] What's written into a page where it's mapped moves the file's mtime only the first time, not after a sync (the POSIX kernel would have to take the right to write away again)
 - [ ] Quotas; files' holes (`SEEK_DATA`, `SEEK_HOLE`); noexec
 - [ ] A watch tells that something changed, not what
 - [ ] Reclaiming: a disk's pages that are mapped stay in memory, as do those the POSIX kernel remembers of up to 256 files nobody has open (an eighth of the memory for files, at the most); a running program's are never given up

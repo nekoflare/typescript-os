@@ -279,6 +279,10 @@ export abstract class Vnode {
   willRun(): void {}
   /** What's above (mode, owner, times) was changed: to be noted, not yet written. */
   saveAttributes(): void {}
+  /** It was read. */
+  wasRead(): void {
+    this.atime = now();
+  }
   /** It has no names, and nobody keeps it. */
   protected destroy(): void {}
 
@@ -319,6 +323,10 @@ export abstract class Vnode {
   /** A name or a hold went. */
   released(): void {
     if (this.nlink <= 0 && this.holds === 0) this.destroy();
+  }
+  /** Whoever keeps it won't for long, as the system ends: it goes now, if it has no names. */
+  letGo(): void {
+    if (this.nlink <= 0) this.destroy();
   }
   /** Something about it changed. */
   notify(): void {
@@ -439,6 +447,11 @@ export abstract class RegularFile extends Vnode {
 
   // ---- For BlockFile to say
 
+  /** What has a place or none is so many bytes together (which divide a page, or are pages). */
+  protected get unit(): number {
+    return PAGE;
+  }
+
   /** What's in it is brought from where it's kept. */
   protected get kept(): boolean {
     return false;
@@ -555,6 +568,8 @@ export abstract class RegularFile extends Vnode {
   /** Page `index` is about to be written where it's mapped. */
   touched(index: number): void {
     this.mayChange();
+    // (It was cut meanwhile: what's written there is nowhere.)
+    if (this.frame(index) === 0) return;
     this.reserve(index, 1, this.size, false);
     this.dirty(index, true);
     this.changed();
@@ -632,14 +647,23 @@ export abstract class RegularFile extends Vnode {
           );
           break;
         } catch (e) {
-          // (Less of it may have a place.)
-          if (n <= PAGE || !(e instanceof FsError) || e.code !== "ENOSPC")
+          // (Less of it may have a place: half of its pages, or of one what's in fewer blocks.)
+          const more = Math.floor((pos + n - 1) / PAGE) - first;
+          const to =
+            more > 0
+              ? (first + Math.ceil(more / 2)) * PAGE
+              : (Math.ceil((pos + n) / this.unit) - 1) * this.unit;
+          if (to <= pos || !(e instanceof FsError) || e.code !== "ENOSPC")
             throw e;
-          n = Math.max(
-            1,
-            (Math.floor(pos / PAGE) + Math.ceil(have / 2)) * PAGE - pos,
-          );
-          have = Math.ceil(have / 2);
+          n = to - pos;
+          // (What's after it in its page stays, then.)
+          if (
+            to < was &&
+            to % PAGE !== 0 &&
+            this.frame(first) === 0 &&
+            this.bring(first, 1, 1) === 0
+          )
+            this.full();
         }
       }
       if (pos + n > was) {

@@ -24,8 +24,8 @@ export type Supply = {
 
 /** A file whose pages are kept elsewhere too (block.ts), so that memory can do without those that are there as they are here. */
 export interface Keeper {
-  /** Forgets up to `count` pages that are kept elsewhere as they are: how many. */
-  evict(count: number): number;
+  /** Forgets up to `count` pages that are kept elsewhere as they are: how many. (`awaited`: also those that somebody waits for, who hasn't seen them yet.) */
+  evict(count: number, awaited?: boolean): number;
   /** Writes the pages that changed to where they're kept (all that did until it's asked): it rejects if some couldn't be, which are still changed then. */
   writeBack(): Promise<void>;
   /** Settles when what's being written of it now is (null: nothing is). */
@@ -38,6 +38,8 @@ export interface Keeper {
   readonly resident: number;
 }
 
+/** Promise jobs it takes, at the most, until who waits for pages has made his call again. */
+const TURNS = 8;
 /** Pages that are looked for at once, when there's no free frame. */
 const RECLAIM = 64;
 
@@ -55,6 +57,8 @@ export class Frames {
   /** Files with pages that are kept elsewhere too, the one something was read of longest ago first; and those of them with pages that changed, or that are being written. */
   readonly keepers = new Set<Keeper>();
   readonly changed = new Set<Keeper>();
+  /** Reads into frames that are in no file yet: they can't go before that's done. */
+  readonly arriving = new Set<Promise<void>>();
   /** Such pages (those of files that are mapped aside), and how many of all changed. */
   private spare = 0;
   dirty = 0;
@@ -99,20 +103,28 @@ export class Frames {
   }
   /** Forgets pages that are kept elsewhere as they are: whether there were any. */
   private reclaim(count: number): boolean {
+    // (Many who wait would take each other's pages for ever: so what somebody waits for
+    // goes only when nothing's on its way, and then whoever took it has his.)
+    return (
+      this.forget(count, false) ||
+      (this.arriving.size === 0 && this.forget(count, true))
+    );
+  }
+  private forget(count: number, awaited: boolean): boolean {
     let n = 0;
     let left = this.keepers.size;
     for (const k of this.keepers) {
       if (n >= count || left-- <= 0) break;
       // (What it keeps comes to the end of the line.)
       this.keepers.delete(k);
-      n += k.evict(count - n);
+      n += k.evict(count - n, awaited);
       if (k.resident > 0) this.keepers.add(k);
     }
     return n > 0;
   }
   /**
-   * Writes pages that changed, so that they can go: what to wait for (null: there are
-   * none, or none that can be written). Where there `must` be some, what can't be
+   * Writes pages that changed, so that they can go: what to wait for, which may be what's
+   * on its way already (null: there's nothing). Where there `must` be some, what can't be
    * written is given up, once there's nothing else.
    */
   clean(must = true): Promise<void> | null {
@@ -123,9 +135,20 @@ export class Frames {
       else if (k.failing) failing ??= k;
       else return k.writeBack();
     }
+    for (const p of this.arriving) leaving ??= p;
     if (leaving !== null || failing === null || !must) return leaving;
     failing.giveUp();
     return Promise.resolve();
+  }
+  /** Pages are on their way into frames, until that settles. */
+  arrives(ready: Promise<void>): void {
+    const seen = async (): Promise<void> => {
+      await ready;
+      // (Who waits for them has the first turn.)
+      for (let i = 0; i < TURNS; i++) await null;
+    };
+    const over = seen().finally(() => void this.arriving.delete(over));
+    this.arriving.add(over);
   }
   /** A READY was posted: whoever runs programs looks for it. */
   posted(): void {

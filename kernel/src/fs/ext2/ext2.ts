@@ -9,9 +9,23 @@
 // - Blocks of bitmaps, inodes, directories and those that say where files' are go
 //   through the block cache; files' pages don't (block.ts's BlockFile).
 // - What takes blocks finds them all first (Plan), and then takes them in one go.
-// - A file that's cut short or deleted is so at once; its blocks are freed after that,
-//   piece by piece (`work`), as that may mean reading a great deal. Whoever needs to
-//   know of them, or the room, waits for it.
+// - A file that's cut short or deleted is so at once; its blocks are let go of after
+//   that, piece by piece (`work`), as that may mean reading a great deal. Whoever needs
+//   to know of them, or the room, waits for it.
+//
+// The power may go at any time, and there's no journal. So flush() writes in rounds, and
+// each round in steps, a step being on the disk for good before the next is written:
+//
+// - what's written into files, bitmaps, and blocks that nothing on the disk leads to yet;
+// - inodes, and blocks that say where others are;
+// - directories' entries.
+//
+// What a round leads to is there before what leads to it, then. What takes something
+// away waits for a round (Staged): a name that was moved goes once the new one is there;
+// an inode has one link less, and goes, once the name is gone; and its blocks and number
+// are free, and can be somebody else's, once nothing leads to them. After a power cut
+// there may be room that nobody has, or a link too many, but no name of what isn't there,
+// and nobody's bytes in another's file.
 import { BlockCache, BlockFile, NotedDevice, VnodeCache } from "@/fs/block";
 import type { Extent } from "@/fs/block";
 import { loaded, registerDriver } from "@/fs/driver";
@@ -57,6 +71,7 @@ import {
   TYPES,
   VALID,
   entryLength,
+  hasSuper,
   identity,
   parseSuper,
   put16,
@@ -68,8 +83,6 @@ import type { Geometry } from "./layout";
 
 /** Bytes a file can have: so many 512-byte blocks can be counted. */
 const SIZE_MAX = 2 ** 41;
-/** How often freeing something is tried. */
-const FREE_TRIES = 3;
 
 /** Throws one Wait for all that `steps` wait for, if any does. */
 function all(steps: (() => void)[]): void {
@@ -148,6 +161,48 @@ function mount(
 
 type Ext2Vnode = Ext2File | Ext2Directory | Ext2Symlink | Ext2Special;
 
+/** What's to be let go of: an inode's blocks from `keep` on, and then the inode itself, if it's to go. */
+type Owed = {
+  keep: number;
+  inode: boolean;
+  /** That being done (null: it isn't, as it failed). */
+  job: Promise<void> | null;
+  error: unknown;
+  /** Somebody waits for it who had it tried again. */
+  asked: boolean;
+};
+
+/** What a round of flush() is to be on the disk for, and what the disk has to be given in which order. */
+type Staged = {
+  /** Vnodes of which a name was taken away: they have a link less then. */
+  taken: Ext2Vnode[];
+  /** Entries whose vnodes have names in other blocks: they can go then. */
+  moved: { dir: Ext2Directory; slot: Slot; node: Vnode }[];
+  /** Something that was there has another name: entries that go wait for that one, like `moved`. */
+  linked: boolean;
+  /** What nothing leads to then: it's free. */
+  blocks: number[];
+  inodes: { ino: number; directory: boolean }[];
+  /** Blocks that nothing on the disk leads to before; and those with entries that changed. */
+  fresh: Set<number>;
+  entries: Set<number>;
+};
+const nothing = (): Staged => ({
+  taken: [],
+  moved: [],
+  linked: false,
+  blocks: [],
+  inodes: [],
+  fresh: new Set(),
+  entries: new Set(),
+});
+/** Rounds it takes, at the most, until there's nothing left of what was there at first: a name moved, the old one gone, its links and blocks, and bitmaps. */
+const ROUNDS = 4;
+/** Vnodes that were only read, whose times are written along with something else, or once there are so many. */
+const READ_MAX = 1024;
+/** Blocks freed in one go. */
+const FREE_STEP = 1 << 15;
+
 /** Blocks found for something, which commit() takes. */
 type Plan = {
   /** Those for an inode's, by their numbers there; and those that weren't for any. */
@@ -171,20 +226,36 @@ export class Ext2Fs extends FileSystem {
   private readonly changedGroups = new Set<number>();
   /** Vnodes whose inodes are to be written. */
   readonly changedInodes = new Set<Ext2Vnode>();
-  /** What's being freed. */
-  private readonly jobs = new Set<Promise<void>>();
+  /** Those that were only read. */
+  private readonly read = new Set<Ext2Vnode>();
+  /** What waits for the next round, and what the round that's under way is for. */
+  staged = nothing();
+  private writing: Staged | null = null;
+  /** Names the disk still has of vnodes, or may have, besides their links. */
+  private readonly late = new Map<Ext2Vnode, number>();
+  /** Vnodes that go once it hasn't. */
+  private readonly dying = new Set<Ext2Vnode>();
+  private readonly owed = new Map<Ext2Vnode, Owed>();
+  /** Numbers of inodes that aren't in use, but have names. */
+  readonly lost = new Set<number>();
+  /** Files are given no blocks until this settles. */
+  private closed: Promise<void> | null = null;
+  /** The last flush failed. */
+  private stuck = false;
   private free: number;
   private freeInodes: number;
   /** Where to look for a directory's group next. */
   private nextGroup = 0;
   /** Set once it's marked as in use (as it's written to): when the disk says so. */
   private marked: Promise<void> | null = null;
-  /** What couldn't be freed, to be tried again: how, how often it was, and why. */
-  readonly unfreed = new Map<
-    Ext2Vnode,
-    { again: () => void; tries: number; why: unknown }
-  >();
   override readonly unclean: boolean;
+  /** The longest a file can be. */
+  readonly most: number;
+  /** Blocks of the superblock and the descriptors, and the groups that begin with a copy of those. */
+  private readonly heads: number;
+  private readonly headed: readonly boolean[];
+  /** Blocks of a group's inodes. */
+  private readonly tableBlocks: number;
 
   constructor(
     override readonly device: NotedDevice,
@@ -203,8 +274,22 @@ export class Ext2Fs extends FileSystem {
       this.bs,
       Math.max(1024, Math.floor((16 << 20) / this.bs)),
     );
-    this.free = u32(l.superblock, S.freeBlocks);
-    this.freeInodes = u32(l.superblock, S.freeInodes);
+    this.most = Math.min(
+      SIZE_MAX,
+      (DIRECT + this.per + this.per ** 2 + this.per ** 3) * this.bs,
+    );
+    this.heads = 1 + Math.ceil((g.groups * GROUP_BYTES) / this.bs);
+    this.headed = Array.from(
+      { length: g.groups },
+      (_, k) => !g.sparse || hasSuper(k),
+    );
+    this.tableBlocks = Math.ceil((g.inodesPerGroup * g.inodeSize) / this.bs);
+    // (The superblock's counts may be old: Linux doesn't go by them, either.)
+    this.free = this.freeInodes = 0;
+    for (let at = 0; at < g.groups * GROUP_BYTES; at += GROUP_BYTES) {
+      this.free += u16(l.groups, at + G.freeBlocks);
+      this.freeInodes += u16(l.groups, at + G.freeInodes);
+    }
     const state = u16(l.superblock, S.state);
     this.unclean = (state & VALID) === 0 || (state & ERRORS) !== 0;
     this.root = this.vnodes.get(
@@ -216,12 +301,25 @@ export class Ext2Fs extends FileSystem {
     const pages = (blocks: number): number =>
       Math.floor((blocks * this.bs) / PAGE);
     const reserved = u32(this.superblock, S.reserved);
+    // (With what's about to be free.)
+    let free = this.free;
+    let files = this.freeInodes;
+    for (const s of [this.staged, this.writing]) {
+      free += s?.blocks.length ?? 0;
+      files += s?.inodes.length ?? 0;
+    }
+    for (const v of new Set([...this.dying, ...this.owed.keys()])) {
+      if (v.nlink > 0) continue;
+      free += Math.floor((v.inode.blocks * 512) / this.bs);
+      files++;
+    }
+    free = Math.min(free, this.g.blocks);
     return {
       total: pages(this.g.blocks),
-      free: pages(this.free),
-      available: pages(Math.max(0, this.free - reserved)),
+      free: pages(free),
+      available: pages(Math.max(0, free - reserved)),
       files: this.g.inodes,
-      filesFree: this.freeInodes,
+      filesFree: files,
     };
   }
   override get label(): string {
@@ -241,24 +339,27 @@ export class Ext2Fs extends FileSystem {
       at % this.bs,
     ];
   }
-  /** The vnode of an inode that's in use. */
-  vnode(ino: number): Ext2Vnode {
-    return this.vnodes.get(ino, () => this.read(ino)) as Ext2Vnode;
+  /** The vnode of an inode that a name leads to. */
+  vnode(ino: number): Vnode {
+    return this.vnodes.get(ino, () => this.load(ino));
   }
-  private read(ino: number): Vnode {
+  private load(ino: number): Vnode {
     if (
-      ino < 1 ||
-      ino > this.g.inodes ||
-      (ino < this.g.firstInode && ino !== ROOT_INO)
-    )
-      throw new FsError("EIO", `there's no inode ${ino}`);
-    const [block, at] = this.place(ino);
-    const i = new Inode(
-      ino,
-      this.cache.get(block).slice(at, at + this.g.inodeSize),
-    );
-    if (i.links === 0) throw new FsError("EIO", `inode ${ino} isn't in use`);
-    return this.make(i);
+      ino >= 1 &&
+      ino <= this.g.inodes &&
+      (ino >= this.g.firstInode || ino === ROOT_INO)
+    ) {
+      const [block, at] = this.place(ino);
+      const i = new Inode(
+        ino,
+        this.cache.get(block).slice(at, at + this.g.inodeSize),
+      );
+      if (i.links > 0 && TYPES[(i.mode & S_IFMT) >> 12] !== 0)
+        return this.make(i);
+    }
+    this.damaged();
+    this.lost.add(ino);
+    return new Ext2Lost(this, ino);
   }
   /** The vnode of an inode. */
   make(i: Inode): Ext2Vnode {
@@ -286,6 +387,7 @@ export class Ext2Fs extends FileSystem {
           .map((n) => this.place(n)[0]),
       ),
     ].sort((a, b) => a - b);
+    this.cache.room(blocks.length);
     all(
       runsOf(blocks).map(
         ([first, count]) =>
@@ -294,21 +396,43 @@ export class Ext2Fs extends FileSystem {
       ),
     );
   }
-  /** Writes a vnode's inode into its block. */
+  /** Whether a vnode has to stay in memory. */
+  needs(v: Ext2Vnode): boolean {
+    return (
+      this.changedInodes.has(v) ||
+      this.read.has(v) ||
+      this.late.has(v) ||
+      this.owed.has(v)
+    );
+  }
+  /** A vnode was read, which only its atime tells of. */
+  wasRead(v: Ext2Vnode): void {
+    if (this.unwritable || this.changedInodes.has(v)) return;
+    this.read.add(v);
+    if (this.read.size > READ_MAX) this.noteRead();
+  }
+  private noteRead(): void {
+    for (const v of this.read) this.changedInodes.add(v);
+    this.read.clear();
+  }
+  /** Writes a vnode's inode into its block (unless it's gone). */
   private save(v: Ext2Vnode): void {
     const i = v.inode;
-    const [block, at] = this.place(i.ino);
-    const b = this.cache.get(block);
-    v.describe();
-    i.saveWords();
-    b.set(i.raw, at);
-    this.cache.changed(block);
+    if (this.vnodes.peek(i.ino) === v) {
+      const [block, at] = this.place(i.ino);
+      const b = this.cache.get(block);
+      v.describe();
+      i.links = v.nlink + (this.late.get(v) ?? 0);
+      i.saveWords();
+      b.set(i.raw, at);
+      this.cache.changed(block);
+    }
     this.changedInodes.delete(v);
   }
   /** A free inode's number, for something in a directory (its group's, or one with room); the bitmap it's in is there. */
   pickInode(parent: number, directory: boolean): number {
     const g = this.g;
-    if (this.freeInodes === 0) fail("ENOSPC");
+    if (this.freeInodes === 0) this.full();
     const home = Math.floor((parent - 1) / g.inodesPerGroup);
     const order = directory ? this.roomiest() : home;
     for (let k = 0; k < g.groups; k++) {
@@ -322,11 +446,14 @@ export class Ext2Fs extends FileSystem {
         n++
       ) {
         if (bits[n >> 3] === 0xff) n |= 7;
-        else if ((bits[n >> 3] & (1 << (n & 7))) === 0)
+        else if (
+          (bits[n >> 3] & (1 << (n & 7))) === 0 &&
+          !this.lost.has(group * g.inodesPerGroup + n + 1)
+        )
           return group * g.inodesPerGroup + n + 1;
       }
     }
-    return fail("ENOSPC");
+    return this.full();
   }
   /** The group for a new directory: of those with more free inodes than most, the one with the most free blocks. */
   private roomiest(): number {
@@ -354,8 +481,9 @@ export class Ext2Fs extends FileSystem {
     const at = group * GROUP_BYTES;
     const block = u32(this.groups, at + G.inodeBitmap);
     const bits = this.cache.get(block);
-    if (used) bits[bit >> 3] |= 1 << (bit & 7);
-    else bits[bit >> 3] &= ~(1 << (bit & 7));
+    const mask = 1 << (bit & 7);
+    if (((bits[bit >> 3] & mask) !== 0) === used) return;
+    bits[bit >> 3] ^= mask;
     this.cache.changed(block);
     const d = used ? -1 : 1;
     this.freeInodes += d;
@@ -387,20 +515,64 @@ export class Ext2Fs extends FileSystem {
   private bitmapOf(group: number): number {
     return u32(this.groups, group * GROUP_BYTES + G.blockBitmap);
   }
-  /** Whether a block can be a file's. */
+  /** Whether a block can be a file's: it's there, and none of the filesystem's own. */
   private valid(block: number): boolean {
-    return block > this.g.firstData && block < this.g.blocks;
+    const { firstData, blocks, blocksPerGroup } = this.g;
+    if (block <= firstData || block >= blocks) return false;
+    const group = this.groupOf(block);
+    if (
+      this.headed[group] &&
+      block - firstData - group * blocksPerGroup < this.heads
+    )
+      return false;
+    const table = u32(this.groups, group * GROUP_BYTES + G.inodeTable);
+    return (
+      !this.isBitmap(block, group) &&
+      (block < table || block >= table + this.tableBlocks)
+    );
+  }
+  private isBitmap(block: number, group: number): boolean {
+    const at = group * GROUP_BYTES;
+    return (
+      block === u32(this.groups, at + G.blockBitmap) ||
+      block === u32(this.groups, at + G.inodeBitmap)
+    );
+  }
+  /** Something of it is wrong: it's to be checked, however it's unmounted. */
+  private damaged(): void {
+    const b = this.superblock;
+    if (this.unwritable || u16(b, S.state) & ERRORS) return;
+    put16(b, S.state, u16(b, S.state) | ERRORS);
+    this.superChanged = true;
+  }
+  /** There's no room, but there may be once what's to be free is, which a flush does. */
+  private full(): never {
+    const { staged } = this;
+    if (
+      !this.stuck &&
+      !this.over &&
+      (this.writing !== null ||
+        this.owed.size > 0 ||
+        this.dying.size > 0 ||
+        staged.blocks.length > 0 ||
+        staged.inodes.length > 0)
+    )
+      throw new Wait(this.sync(true));
+    return fail("ENOSPC");
+  }
+  /** A block that's something's from now on, which is zeros so far. */
+  blank(block: number): Uint8Array {
+    this.staged.fresh.add(block);
+    return this.cache.blank(block);
   }
   /** `count` free blocks, from `goal` on if they're there; their bitmaps are. */
   private pick(count: number, goal: number, root: boolean): number[] {
     const g = this.g;
-    if (this.free - count < (root ? 0 : u32(this.superblock, S.reserved))) {
-      // (There may be more once what's being freed is.)
-      if (this.jobs.size > 0) throw new Wait(Promise.all(this.jobs));
-      fail("ENOSPC");
-    }
+    if (this.free - count < (root ? 0 : u32(this.superblock, S.reserved)))
+      this.full();
     const out: number[] = [];
-    const start = this.valid(goal) ? goal : g.firstData + 1;
+    const start =
+      goal > g.firstData && goal < g.blocks ? goal : g.firstData + 1;
     const first = this.groupOf(start);
     // (The first group twice: from the goal on, and at last before it.)
     for (let k = 0; k <= g.groups && out.length < count; k++) {
@@ -418,11 +590,12 @@ export class Ext2Fs extends FileSystem {
         n++
       ) {
         if (bits[n >> 3] === 0xff) n |= 7;
-        else if ((bits[n >> 3] & (1 << (n & 7))) === 0) out.push(base + n);
+        else if ((bits[n >> 3] & (1 << (n & 7))) === 0 && this.valid(base + n))
+          out.push(base + n);
       }
     }
-    if (out.length < count)
-      throw new FsError("EIO", "the count of free blocks is wrong");
+    // (Or the groups' counts are wrong.)
+    if (out.length < count) this.full();
     return out;
   }
   private use(blocks: readonly number[], used: boolean): void {
@@ -437,20 +610,15 @@ export class Ext2Fs extends FileSystem {
       this.cache.changed(bitmap);
       this.count(group * GROUP_BYTES + G.freeBlocks, used ? -1 : 1);
       this.free += used ? -1 : 1;
-      // (What was written into it as something else's is nobody's.)
-      if (!used) this.cache.forget(block);
     }
     this.superChanged = true;
   }
-  /** They can be freed: their bitmaps are there, and none is still being written (which could be over what it's given to next). */
+  /** Their bitmaps are there (of those that can be somebody's). */
   private needBitmaps(blocks: readonly number[]): void {
-    for (const b of blocks) {
-      if (!this.valid(b)) throw new FsError("EIO", `there's no block ${b}`);
-      const written = this.cache.beingWritten(b);
-      if (written !== null) throw new Wait(written);
-    }
+    const groups = new Set<number>();
+    for (const b of blocks) if (this.valid(b)) groups.add(this.groupOf(b));
     all(
-      [...new Set(blocks.map((b) => this.groupOf(b)))].map(
+      [...groups].map(
         (group) => () => void this.cache.get(this.bitmapOf(group)),
       ),
     );
@@ -496,6 +664,10 @@ export class Ext2Fs extends FileSystem {
     if (b !== 0 && !this.valid(b))
       throw new FsError("EIO", `inode ${i.ino} has a block ${b}`);
     return b;
+  }
+  /** Files may be given blocks now. */
+  mayGive(): void {
+    if (this.closed !== null) throw new Wait(this.closed);
   }
   /** Finds blocks for those of an inode's that are missing, and `more` besides. */
   plan(
@@ -550,7 +722,7 @@ export class Ext2Fs extends FileSystem {
       commit: () => {
         this.use(found, true);
         for (const { path, block, leaf } of all_) {
-          if (!leaf) this.cache.blank(block);
+          if (!leaf) this.blank(block);
           if (path.length === 1) i.block[path[0]] = block;
           else {
             let b = i.block[path[0]];
@@ -567,35 +739,73 @@ export class Ext2Fs extends FileSystem {
 
   // ---- freeing
 
-  /** Frees an inode's blocks from `keep` on, in pieces, and then the inode itself if it's to go. If that can't be done, `again` does it when it's time to try again. */
-  work(
-    v: Ext2Vnode,
-    keep: number,
-    inode: boolean,
-    again: () => void,
-  ): Promise<void> {
-    const job = (async () => {
-      await null;
-      while (await settle(() => this.trim(v.inode, keep))) v.saveAttributes();
-      v.saveAttributes();
-      if (inode) await settle(() => this.remove(v));
-    })();
-    job.then(
-      () => this.unfreed.delete(v),
-      (why: unknown) => {
-        const tries = (this.unfreed.get(v)?.tries ?? 0) + 1;
-        this.unfreed.set(v, { again, tries, why });
-        if (tries === FREE_TRIES) this.failure ??= why;
-      },
-    );
-    this.wait(job);
-    return job;
+  /** A vnode has a name less, which the disk has until it's `taken`. */
+  lose(v: Vnode): void {
+    if (v instanceof Ext2Lost) return;
+    const x = v as Ext2Vnode;
+    this.late.set(x, (this.late.get(x) ?? 0) + 1);
   }
-  /** That's being freed, too. */
-  wait(job: Promise<void>): void {
-    this.jobs.add(job);
-    const done = (): void => void this.jobs.delete(job);
-    job.then(done, done);
+  /** Its entry isn't in its block any more. */
+  taken(v: Vnode): void {
+    if (!(v instanceof Ext2Lost)) this.staged.taken.push(v as Ext2Vnode);
+  }
+  /** It has no names, and nobody keeps it: it goes, as soon as the disk has no name of it either. */
+  die(v: Ext2Vnode): void {
+    if (this.vnodes.peek(v.ino) !== v) return;
+    if (this.late.has(v)) this.dying.add(v);
+    else this.owe(v, 0, true);
+  }
+  /** An inode's blocks from `keep` on are to go, and then it itself, if `inode`. */
+  owe(v: Ext2Vnode, keep: number, inode: boolean): void {
+    let o = this.owed.get(v);
+    if (o === undefined) {
+      o = { keep, inode, job: null, error: null, asked: false };
+      this.owed.set(v, o);
+    } else {
+      o.keep = Math.min(o.keep, keep);
+      o.inode ||= inode;
+    }
+    if (o.job === null) this.work(v, o);
+  }
+  /** Those have gone, so that it can be given others: it's tried again where that failed. */
+  settled(v: Ext2Vnode): void {
+    const o = this.owed.get(v);
+    if (o === undefined) return;
+    if (o.job === null) {
+      const { asked, error } = o;
+      o.asked = !asked;
+      if (asked) throw error;
+      this.work(v, o);
+    }
+    throw new Wait(o.job!);
+  }
+  /** Does what's owed, in pieces. */
+  private work(v: Ext2Vnode, o: Owed): void {
+    o.error = null;
+    o.job = (async () => {
+      await null;
+      // (What's being written of it is, where it was.)
+      if (v instanceof Ext2File) await v.written();
+      let done = false;
+      for (let tries = 0; !done && tries < 2;)
+        try {
+          done = await settle(() => this.piece(v, o));
+        } catch (e) {
+          o.error = e;
+          tries++;
+        }
+      if (done) o.error = null;
+      o.job = null;
+    })();
+  }
+  /** Does some of it: whether that was all. */
+  private piece(v: Ext2Vnode, o: Owed): boolean {
+    const more = !v.bare && this.trim(v.inode, o.keep);
+    v.saveAttributes();
+    if (more) return false;
+    if (o.inode) this.remove(v);
+    this.owed.delete(v);
+    return true;
   }
   /** Frees some of an inode's blocks from `keep` on: whether there may be more. */
   private trim(i: Inode, keep: number): boolean {
@@ -606,6 +816,11 @@ export class Ext2Fs extends FileSystem {
       const span = p ** depth;
       if (i.block[slot] !== 0 && base + span > keep) {
         const b = i.block[slot];
+        if (!this.valid(b)) {
+          this.damaged();
+          i.block[slot] = 0;
+          return true;
+        }
         if (this.trimUnder(i, b, depth, base, keep)) return true;
         // (Nothing of it is left.)
         if (base >= keep) {
@@ -634,8 +849,6 @@ export class Ext2Fs extends FileSystem {
     base: number,
     keep: number,
   ): boolean {
-    if (!this.valid(block))
-      throw new FsError("EIO", `inode ${i.ino} has a block ${block}`);
     const p = this.per;
     const words = this.cache.get(block);
     const span = p ** (depth - 1);
@@ -656,9 +869,11 @@ export class Ext2Fs extends FileSystem {
       if (lo + span <= keep) break;
       const b = u32(words, 4 * n);
       if (b === 0) continue;
-      if (this.trimUnder(i, b, depth - 1, lo, keep)) return true;
-      if (lo < keep) continue;
-      this.needBitmaps([b]);
+      if (!this.valid(b)) this.damaged();
+      else if (this.trimUnder(i, b, depth - 1, lo, keep)) return true;
+      // (A block that can't be one has nothing under it.)
+      else if (lo < keep) continue;
+      else this.needBitmaps([b]);
       put32(words, 4 * n, 0);
       this.cache.changed(block);
       this.release(i, [b]);
@@ -666,17 +881,34 @@ export class Ext2Fs extends FileSystem {
     }
     return false;
   }
+  /** Blocks aren't an inode's any more (their bitmaps are there): they're free once the disk has that. */
   private release(i: Inode, blocks: readonly number[]): void {
-    this.use(blocks, false);
     i.blocks = Math.max(0, i.blocks - blocks.length * (this.bs / 512));
+    for (const b of blocks) {
+      // (One that can't be, or is free already, is left as it is.)
+      if (!this.valid(b) || !this.isUsed(b)) {
+        this.damaged();
+        continue;
+      }
+      // (What was written into it as something else's is nobody's.)
+      this.cache.forget(b);
+      this.staged.fresh.delete(b);
+      this.staged.entries.delete(b);
+      this.staged.blocks.push(b);
+    }
+  }
+  private isUsed(block: number): boolean {
+    const group = this.groupOf(block);
+    const n = block - this.g.firstData - group * this.g.blocksPerGroup;
+    const bits = this.cache.get(this.bitmapOf(group));
+    return (bits[n >> 3] & (1 << (n & 7))) !== 0;
   }
   /** An inode nothing names any more goes, its blocks having gone. */
   private remove(v: Ext2Vnode): void {
     const i = v.inode;
-    const [block] = this.place(i.ino);
-    this.cache.get(block);
-    this.cache.get(this.inodeBitmap(i.ino));
-    if (i.acl !== 0) {
+    const [block, at] = this.place(i.ino);
+    const b = this.cache.get(block);
+    if (i.acl !== 0 && this.valid(i.acl)) {
       // Its attributes may be others', too.
       this.needBitmaps([i.acl]);
       const a = this.cache.get(i.acl);
@@ -685,56 +917,192 @@ export class Ext2Fs extends FileSystem {
         put32(a, 4, others);
         this.cache.changed(i.acl);
       } else this.release(i, [i.acl]);
-      i.acl = 0;
     }
+    i.acl = 0;
+    i.links = 0;
     i.dtime = now();
-    v.nlink = 0;
-    this.save(v);
-    this.useInode(i.ino, false, v instanceof Directory);
+    i.size = 0;
+    i.blocks = 0;
+    i.block.fill(0);
+    i.saveWords();
+    b.set(i.raw, at);
+    this.cache.changed(block);
+    this.changedInodes.delete(v);
+    this.read.delete(v);
     this.vnodes.delete(i.ino);
+    this.staged.inodes.push({ ino: i.ino, directory: v instanceof Directory });
   }
 
   // ---- writing
 
   override get unsynced(): boolean {
+    return super.unsynced || this.owed.size > 0 || this.unwritten;
+  }
+  /** There's something for a round to write, or that waits for one. */
+  private get unwritten(): boolean {
+    const { staged } = this;
     return (
-      super.unsynced ||
       this.changedInodes.size > 0 ||
-      this.jobs.size > 0 ||
-      [...this.unfreed.values()].some((u) => u.tries < FREE_TRIES) ||
       this.superChanged ||
       this.changedGroups.size > 0 ||
-      this.cache.dirty
+      this.cache.dirty ||
+      this.writing !== null ||
+      staged.taken.length > 0 ||
+      staged.moved.length > 0 ||
+      staged.blocks.length > 0 ||
+      staged.inodes.length > 0
     );
   }
   protected override async flush(): Promise<void> {
     if (this.unwritable) return;
-    for (const u of [...this.unfreed.values()])
-      if (u.tries < FREE_TRIES) u.again();
-    while (this.jobs.size > 0)
-      await Promise.all([...this.jobs].map((j) => j.catch(() => {})));
-    if (!this.unsynced) return;
+    this.noteRead();
+    for (const [v, o] of this.owed) if (o.job === null) this.work(v, o);
+    // (Files' pages that can't be written are tried again by the next, but whoever syncs hears of it.)
+    let fault: unknown = null;
+    try {
+      for (let n = 0; n < ROUNDS; n++) {
+        await this.worked();
+        if (!this.unwritten) break;
+        await this.round((e) => void (fault ??= e));
+      }
+      await this.worked();
+      for (const o of this.owed.values()) if (o.error !== null) throw o.error;
+      this.stuck = false;
+    } catch (e) {
+      this.stuck = true;
+      throw e;
+    }
+    if (fault !== null) throw fault;
+  }
+  private async worked(): Promise<void> {
+    await Promise.all([...this.owed.values()].map((o) => o.job));
+  }
+  /** Writes what's changed, as it is at one time, step by step; and then does what waited for that. What can't be written doesn't keep the rest from it, but what waits. */
+  private async round(lost: (e: unknown) => void): Promise<void> {
     await this.begin();
-    // (What changes meanwhile goes with the rest, so that what's written is as it was at
-    // one time.)
-    do {
-      for (const v of [...this.changedInodes])
-        await settle(() =>
-          this.changedInodes.has(v) ? this.save(v) : undefined,
+    let failure: unknown = null;
+    const failed = (e: unknown): void => void (failure ??= e);
+    // Files' blocks have what was written into them before an inode leads there: so
+    // nobody gets any from here on until what's to be written is copied.
+    let open = (): void => {};
+    this.closed = new Promise<void>((resolve) => (open = resolve));
+    let written: Promise<void>;
+    const unsaved = new Set<Ext2Vnode>();
+    try {
+      await Promise.all(
+        [...this.changedFiles].map((f) => f.writeBack().catch(lost)),
+      );
+      ({ written } = await settle(() => this.copy(unsaved, failed)));
+      written.catch(() => {});
+    } finally {
+      this.closed = null;
+      open();
+    }
+    const staged = this.writing!;
+    await written.catch(failed);
+    if (failure !== null) {
+      this.putBack(staged, true);
+      throw failure;
+    }
+    // What waited for that. (What fails waits on, for the next.)
+    for (const v of staged.taken) {
+      const n = this.late.get(v)! - 1;
+      if (n > 0) this.late.set(v, n);
+      else this.late.delete(v);
+      v.saveAttributes();
+      if (n === 0 && this.dying.delete(v)) this.owe(v, 0, true);
+    }
+    staged.taken = [];
+    try {
+      for (let m = staged.moved[0]; m !== undefined; m = staged.moved[0]) {
+        await settle(() => m.dir.erase(m.slot, true));
+        this.taken(m.node);
+        staged.moved.shift();
+      }
+      const { blocks } = staged;
+      for (let n = 0; n < blocks.length; n += FREE_STEP) {
+        const some = blocks.slice(n, n + FREE_STEP);
+        staged.blocks = blocks.slice(n);
+        await settle(() => {
+          this.needBitmaps(some);
+          this.use(some, false);
+        });
+      }
+      staged.blocks = [];
+      await settle(() => {
+        all(
+          staged.inodes.map(
+            ({ ino }) =>
+              () =>
+                void this.cache.get(this.inodeBitmap(ino)),
+          ),
         );
-      await this.gather();
-    } while (
-      this.changedInodes.size > 0 ||
-      this.superChanged ||
-      this.changedGroups.size > 0
+        for (const { ino, directory } of staged.inodes)
+          this.useInode(ino, false, directory);
+      });
+      staged.inodes = [];
+    } finally {
+      this.putBack(staged, false);
+    }
+  }
+  /** Puts all that's changed where it goes in the cache, and gives that to the disk: what it settles with is what's there then. */
+  private copy(
+    unsaved: Set<Ext2Vnode>,
+    failed: (e: unknown) => void,
+  ): { written: Promise<void> } {
+    // (An inode that can't be written doesn't keep the others from it.)
+    all(
+      [...this.changedInodes].map((v) => () => {
+        if (unsaved.has(v)) return;
+        try {
+          this.save(v);
+        } catch (e) {
+          if (e instanceof Wait) throw e;
+          unsaved.add(v);
+          failed(e);
+        }
+      }),
     );
-    await this.cache.write();
+    this.gather();
+    const { fresh, entries } = (this.writing = this.staged);
+    this.staged = nothing();
+    const written = this.cache.write((block) =>
+      block < this.g.firstData + this.heads ||
+      this.isBitmap(block, this.groupOf(block)) ||
+      fresh.has(block)
+        ? 0
+        : entries.has(block)
+          ? 2
+          : 1,
+    );
+    return { written };
+  }
+  /** A round is over: what's left of what it was for waits for the next, which is to write it all again if this one `failed`. */
+  private putBack(s: Staged, failed: boolean): void {
+    const t = this.staged;
+    if (failed)
+      for (const which of ["fresh", "entries"] as const)
+        for (const b of s[which]) if (this.cache.isChanged(b)) t[which].add(b);
+    this.staged = {
+      taken: s.taken.concat(t.taken),
+      moved: s.moved.concat(t.moved),
+      linked: t.linked || (failed && s.linked) || s.moved.length > 0,
+      blocks: s.blocks.concat(t.blocks),
+      inodes: s.inodes.concat(t.inodes),
+      fresh: t.fresh,
+      entries: t.entries,
+    };
+    this.writing = null;
   }
   override async finish(): Promise<void> {
-    if (this.unwritable || this.marked === null) return;
+    if (this.unwritable) return;
+    // (What has no names, but is open, goes now or never.)
+    for (const v of this.vnodes.all()) if (v.nlink <= 0) v.letGo();
+    while (this.unsynced) await this.sync();
+    if (this.marked === null) return;
     this.marked = null;
     this.mark(false);
-    await this.gather();
+    await settle(() => this.gather());
     await this.cache.write();
   }
   /** The disk says it's in use before anything else on it changes: then whoever finds it so, the power having gone, knows. */
@@ -764,16 +1132,14 @@ export class Ext2Fs extends FileSystem {
     const b = this.superblock;
     if (inUse) put16(b, S.mounts, u16(b, S.mounts) + 1);
     const state = u16(b, S.state);
-    // (Nor is it clean with what couldn't be freed: a check has to.)
-    const valid = !inUse && !this.unclean && this.unfreed.size === 0;
-    put16(b, S.state, valid ? state | VALID : state & ~VALID);
+    put16(b, S.state, inUse || this.unclean ? state & ~VALID : state | VALID);
     if (inUse) put32(b, S.mtime, Math.floor(now() / 1000));
     this.superChanged = true;
   }
   /** Puts the superblock and the groups' descriptors into the cache. */
-  private async gather(): Promise<void> {
+  private gather(): void {
     const at = Math.floor(SUPER_AT / this.bs);
-    await settle(() => this.cache.get(at));
+    const own = this.cache.get(at);
     for (const k of this.changedGroups)
       this.cache
         .blank(this.g.firstData + 1 + k)
@@ -784,10 +1150,8 @@ export class Ext2Fs extends FileSystem {
     put32(b, S.freeBlocks, this.free);
     put32(b, S.freeInodes, this.freeInodes);
     put32(b, S.wtime, Math.floor(now() / 1000));
-    await settle(() => {
-      this.cache.get(at).set(b, SUPER_AT % this.bs);
-      this.cache.changed(at);
-    });
+    own.set(b, SUPER_AT % this.bs);
+    this.cache.changed(at);
     this.superChanged = false;
   }
   /** Files as long as that are something others have to know of. */
@@ -837,8 +1201,8 @@ function give(v: Vnode, i: Inode): void {
 // ------------------------------------------------------------ files
 
 export class Ext2File extends BlockFile {
-  /** What's being freed of it (null: nothing). */
-  private job: Promise<void> | null = null;
+  /** It's gone: what there was of it is in its inode, for as long as the disk has its name. */
+  private over = false;
 
   constructor(
     readonly ext: Ext2Fs,
@@ -858,16 +1222,18 @@ export class Ext2File extends BlockFile {
   override get blocks(): number {
     return this.inode.blocks;
   }
+  /** (It has blocks, and they're where i_block says.) */
+  readonly bare = false;
   override get pinned(): boolean {
-    return (
-      this.ext.changedInodes.has(this) ||
-      this.job !== null ||
-      this.ext.unfreed.has(this)
-    );
+    return this.ext.needs(this);
   }
   describe(): void {
     give(this, this.inode);
-    this.inode.size = this.length;
+    if (!this.over) this.inode.size = this.length;
+  }
+  override wasRead(): void {
+    super.wasRead();
+    this.ext.wasRead(this);
   }
   override saveAttributes(): void {
     this.ext.changedInodes.add(this);
@@ -894,7 +1260,7 @@ export class Ext2File extends BlockFile {
     return out;
   }
   private checkSize(size: number): void {
-    if (size > SIZE_MAX || (size >= 2 ** 31 && !this.ext.large()))
+    if (size > this.ext.most || (size >= 2 ** 31 && !this.ext.large()))
       fail("EFBIG");
   }
   protected allocate(
@@ -904,7 +1270,7 @@ export class Ext2File extends BlockFile {
     root: boolean,
   ): void {
     this.checkSize(size);
-    this.freed();
+    this.ext.settled(this);
     const { bs } = this.ext;
     const end = Math.ceil(Math.min(size, (first + count) * PAGE) / bs);
     const missing: number[] = [];
@@ -918,60 +1284,32 @@ export class Ext2File extends BlockFile {
       ),
     );
     if (missing.length === 0) return;
+    this.ext.mayGive();
     this.ext.plan(this.inode, missing, 0, root).commit();
     this.saveAttributes();
   }
   protected resize(length: number): void {
     this.checkSize(length);
-    if (length > this.length) {
-      // (What it grows by must be nowhere.)
-      this.freed();
-    } else if (length < this.length)
-      this.cut(Math.ceil(length / this.ext.bs), false);
+    // (What it grows by must be nowhere.)
+    if (length > this.length) this.ext.settled(this);
+    else if (length < this.length)
+      this.ext.owe(this, Math.ceil(length / this.ext.bs), false);
     this.length = length;
     this.saveAttributes();
   }
-  /** What was past its end is freed, or a Wait. Where it couldn't be, who asks is told, and the next has it tried again. */
-  private freed(): void {
-    const u = this.ext.unfreed.get(this);
-    if (this.job === null && u !== undefined) {
-      const { why } = u;
-      u.why = null;
-      if (why !== null) throw why;
-      u.again();
-    }
-    if (this.job !== null) throw new Wait(this.job);
-  }
-  /** Its blocks from `keep` on are to be freed. */
-  private cut(keep: number, inode: boolean): void {
-    const before = this.job;
-    const job = (async () => {
-      if (before !== null) await before.catch(() => {});
-      // (What's still being written to them could be over what they're given to next.)
-      if (inode) await this.written();
-      await this.ext.work(this, keep, inode, () => this.cut(keep, inode));
-    })().finally(() => {
-      if (this.job === job) this.job = null;
-    });
-    job.catch(() => {});
-    this.job = job;
-    this.ext.wait(job);
+  override written(): Promise<void> {
+    return super.written();
   }
   protected override destroy(): void {
     super.destroy();
+    if (!this.over) this.inode.size = this.length;
+    this.over = true;
     this.length = 0;
-    this.saveAttributes();
-    this.cut(0, true);
+    this.ext.die(this);
   }
 }
 
 // ------------------------------------------------------------ links and the rest
-
-/** Frees what has no pages when its last name goes. */
-const removed = (v: Ext2Directory | Ext2Symlink | Ext2Special): void => {
-  v.saveAttributes();
-  void v.ext.work(v, 0, true, () => removed(v)).catch(() => {});
-};
 
 export class Ext2Symlink extends Symlink {
   constructor(
@@ -991,17 +1329,17 @@ export class Ext2Symlink extends Symlink {
     return this.inode.blocks;
   }
   override get pinned(): boolean {
-    return this.ext.changedInodes.has(this);
+    return this.ext.needs(this);
   }
-  /** Whether the target is in the inode itself. */
-  private get fast(): boolean {
+  /** Whether the target is in the inode itself (and isn't block numbers). */
+  get bare(): boolean {
     return (
       this.inode.blocks - (this.inode.acl !== 0 ? this.ext.bs / 512 : 0) === 0
     );
   }
   get target(): string {
-    const n = Math.min(this.inode.size, this.fast ? FAST_LINK : this.ext.bs);
-    const b = this.fast
+    const n = Math.min(this.inode.size, this.bare ? FAST_LINK : this.ext.bs);
+    const b = this.bare
       ? this.inode.words
       : this.ext.cache.get(this.ext.block(this.inode, 0));
     let s = "";
@@ -1015,13 +1353,13 @@ export class Ext2Symlink extends Symlink {
     this.ext.changedInodes.add(this);
   }
   protected override destroy(): void {
-    // (A target isn't block numbers.)
-    if (this.fast) this.inode.block.fill(0);
-    removed(this);
+    this.ext.die(this);
   }
 }
 
 export class Ext2Special extends Special {
+  /** (Its inode says no blocks.) */
+  readonly bare = true;
   constructor(
     readonly ext: Ext2Fs,
     readonly inode: Inode,
@@ -1037,7 +1375,7 @@ export class Ext2Special extends Special {
     return this.inode.ino;
   }
   override get pinned(): boolean {
-    return this.ext.changedInodes.has(this);
+    return this.ext.needs(this);
   }
   describe(): void {
     give(this, this.inode);
@@ -1050,9 +1388,24 @@ export class Ext2Special extends Special {
     this.ext.changedInodes.add(this);
   }
   protected override destroy(): void {
-    this.rdev = 0;
-    this.inode.block.fill(0);
-    removed(this);
+    this.ext.die(this);
+  }
+}
+
+/** What a name leads to whose inode isn't in use, or is nonsense: it can be seen, and taken away, and that's all. */
+class Ext2Lost extends Special {
+  constructor(
+    private readonly ext: Ext2Fs,
+    private readonly number: number,
+  ) {
+    super(ext, S_IFREG, 0, 0);
+  }
+  override get ino(): number {
+    return this.number;
+  }
+  protected override destroy(): void {
+    this.ext.lost.delete(this.number);
+    this.ext.vnodes.delete(this.number);
   }
 }
 
@@ -1062,7 +1415,10 @@ export class Ext2Special extends Special {
 type Slot = { ino: number; type: number; block: number; at: number };
 
 export class Ext2Directory extends Directory {
+  readonly bare = false;
+  /** (It has no entry of those that are to be erased, though their blocks do.) */
   private entries: Map<string, Slot> | null = null;
+  private leaving = 0;
   constructor(
     readonly ext: Ext2Fs,
     readonly inode: Inode,
@@ -1080,13 +1436,17 @@ export class Ext2Directory extends Directory {
     return this.inode.blocks;
   }
   override get pinned(): boolean {
-    return this.ext.changedInodes.has(this);
+    return this.leaving > 0 || this.ext.needs(this);
   }
   describe(): void {
     give(this, this.inode);
   }
   override saveAttributes(): void {
     this.ext.changedInodes.add(this);
+  }
+  override wasRead(): void {
+    super.wasRead();
+    this.ext.wasRead(this);
   }
 
   // ---- its blocks
@@ -1095,7 +1455,8 @@ export class Ext2Directory extends Directory {
   private own(): number[] {
     const { ext } = this;
     const count = Math.ceil(this.inode.size / ext.bs);
-    ext.cache.room(count);
+    // (With those that say where they are.)
+    ext.cache.room(count + Math.ceil(count / ext.per) + 2);
     const out: number[] = [];
     all(
       Array.from({ length: count }, (_, n) => () => {
@@ -1230,7 +1591,7 @@ export class Ext2Directory extends Directory {
       plan.commit();
       if (room === null) {
         block = plan.blocks.get(n)!;
-        ext.cache.blank(block);
+        ext.blank(block);
         inode.size += ext.bs;
       } else {
         ({ block, at } = room);
@@ -1254,7 +1615,7 @@ export class Ext2Directory extends Directory {
       if (ext.g.fileType) b[at + E.type] = type;
       for (let i = 0; i < name.length; i++)
         b[at + E.name + i] = name.charCodeAt(i);
-      ext.cache.changed(block);
+      this.changedAt(block);
       this.entries!.set(name, { ino, type, block, at });
       this.touch();
     };
@@ -1265,9 +1626,30 @@ export class Ext2Directory extends Directory {
     this.mtime = this.ctime = now();
     this.saveAttributes();
   }
-  /** Takes an entry out, which is there with the block it's in. */
-  private drop(name: string): void {
-    const e = this.entries!.get(name)!;
+  /** Entries in a block of it changed. */
+  private changedAt(block: number): void {
+    this.ext.cache.changed(block);
+    this.ext.staged.entries.add(block);
+  }
+  /** Takes a name of `node`'s away, which is there with the block it's in: on the disk, not before what has another name has it there. */
+  private drop(name: string, node: Vnode): void {
+    const { ext } = this;
+    const slot = this.entries!.get(name)!;
+    this.entries!.delete(name);
+    ext.lose(node);
+    if (ext.staged.linked) {
+      this.leaving++;
+      ext.staged.moved.push({ dir: this, slot, node });
+    } else {
+      this.erase(slot, false);
+      ext.taken(node);
+    }
+    this.touch();
+  }
+  /** Takes an entry out of its block (`late`, as was put off by drop()). */
+  erase(e: Slot, late: boolean): void {
+    // (One that's gone has none, and its blocks may be others' already.)
+    if (late && this.nlink === 0) return;
     const b = this.ext.cache.get(e.block);
     let before = -1;
     this.walk(e.block, b, (at) => {
@@ -1283,9 +1665,8 @@ export class Ext2Directory extends Directory {
         u16(b, before + E.length) + u16(b, e.at + E.length),
       );
     put32(b, e.at, 0);
-    this.ext.cache.changed(e.block);
-    this.entries!.delete(name);
-    this.touch();
+    this.changedAt(e.block);
+    if (late) this.leaving--;
   }
   /** An entry of it is there, with the block it's in. */
   private at(name: string): Slot {
@@ -1335,7 +1716,7 @@ export class Ext2Directory extends Directory {
       i.blocks = ext.bs / 512;
     }
     if (directory) {
-      const b = ext.cache.blank(spare[0]);
+      const b = ext.blank(spare[0]);
       const put = (
         at: number,
         n: number,
@@ -1353,7 +1734,7 @@ export class Ext2Directory extends Directory {
       i.size = ext.bs;
       this.nlink++;
     } else if (type === S_IFLNK) {
-      const b = block ? ext.cache.blank(spare[0]) : i.words;
+      const b = block ? ext.blank(spare[0]) : i.words;
       for (let k = 0; k < target.length; k++) b[k] = target.charCodeAt(k);
       if (!block)
         for (let k = 0; k < i.block.length; k++) i.block[k] = u32(b, 4 * k);
@@ -1367,14 +1748,17 @@ export class Ext2Directory extends Directory {
   link(name: string, node: Vnode, who: Credentials): void {
     Ext2Directory.check(name);
     if (node.nlink >= LINK_MAX) fail("EMLINK");
+    if (node instanceof Ext2Lost)
+      throw new FsError("EIO", `inode ${node.ino} isn't in use`);
     this.prepare(name, 0, who.uid === 0).add(node.ino, TYPES[node.type >> 12]);
+    this.ext.staged.linked = true;
     node.nlink++;
     node.ctime = now();
     node.saveAttributes();
   }
   unlink(name: string, node: Vnode): void {
     this.at(name);
-    this.drop(name);
+    this.drop(name, node);
     node.ctime = now();
     if (node instanceof Directory) {
       node.nlink = 0;
@@ -1411,7 +1795,7 @@ export class Ext2Directory extends Directory {
       const b = ext.cache.get(e!.block);
       put32(b, e!.at, node.ino);
       if (ext.g.fileType) b[e!.at + E.type] = TYPES[node.type >> 12];
-      ext.cache.changed(e!.block);
+      there.changedAt(e!.block);
       there.entries!.set(toName, {
         ...e!,
         ino: node.ino,
@@ -1419,8 +1803,19 @@ export class Ext2Directory extends Directory {
       });
       there.touch();
     }
-    this.drop(name);
+    // (In the same block, both are done at once.)
+    const slot = this.entries!.get(name)!;
+    if (slot.block === there.entries!.get(toName)!.block) {
+      this.erase(slot, false);
+      this.entries!.delete(name);
+      this.touch();
+    } else {
+      ext.staged.linked = true;
+      this.drop(name, node);
+    }
     if (old !== undefined) {
+      ext.lose(old);
+      ext.taken(old);
       old.ctime = now();
       if (old instanceof Directory) {
         old.nlink = 0;
@@ -1431,7 +1826,7 @@ export class Ext2Directory extends Directory {
     if (up !== null) {
       const b = ext.cache.get(up.block);
       put32(b, up.at, there.ino);
-      ext.cache.changed(up.block);
+      (node as Ext2Directory).changedAt(up.block);
       (node as Ext2Directory).entries!.set("..", { ...up, ino: there.ino });
       this.nlink--;
       there.nlink++;
@@ -1440,7 +1835,7 @@ export class Ext2Directory extends Directory {
   }
   protected override destroy(): void {
     this.entries = new Map();
-    removed(this);
+    this.ext.die(this);
   }
 }
 

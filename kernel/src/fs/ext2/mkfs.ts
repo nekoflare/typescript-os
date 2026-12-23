@@ -12,6 +12,7 @@ import {
   SUPER_AT,
   SUPER_BYTES,
   VALID,
+  hasSuper,
   put16,
   put32,
 } from "./layout";
@@ -48,15 +49,6 @@ export type FormatOptions = {
   at: number;
 };
 
-/** Whether a group has a copy of the superblock: 0, 1, and powers of 3, 5 and 7. */
-function hasSuper(group: number): boolean {
-  if (group < 2) return true;
-  return [3, 5, 7].some((n) => {
-    let p = n;
-    while (p < group) p *= n;
-    return p === group;
-  });
-}
 const setBits = (b: Uint8Array, from: number, to: number): void => {
   for (let i = from; i < to; i++) b[i >> 3] |= 1 << (i & 7);
 };
@@ -209,10 +201,10 @@ export async function formatExt2(
     b[S.label + i] = label.charCodeAt(i);
   for (let g = groups - 1; g >= 0; g--) {
     if (!hasSuper(g)) continue;
-    const head = new Uint8Array(BLOCK + descriptors.length);
+    const head = new Uint8Array(BLOCK);
     put16(b, MORE.group, g);
     head.set(b, g === 0 ? SUPER_AT : 0);
-    head.set(descriptors, BLOCK);
+    await write(g * PER_GROUP + 1, descriptors);
     if (g === 0) await disk.flush();
     await write(g * PER_GROUP, head);
   }
