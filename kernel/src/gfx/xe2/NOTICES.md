@@ -65,3 +65,10 @@ isn't the one above is named with its own. Paths are of `src/intel/`.
 - `compiler/brw/brw_lower_scoreboard.cpp`: those where it's more careful, and
   which pipe runs what.
 - `compiler/jay/jay_assign_accumulators.c`: what's in acc0 and acc1.
+
+## optimize/divide.ts
+
+- `src/compiler/nir/nir_lower_idiv.c` (Copyright © 2015 Red Hat; itself after
+  LLVM's AMDGPU backend) and `nir_opt_idiv_const.c` (Copyright © 2018
+  Intel Corporation), under the same license: how divisions are made of
+  products.
