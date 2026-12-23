@@ -91,7 +91,11 @@ async function run(): Promise<void> {
     now: timeNow,
     wallClock,
     files: new LocalPort(files, memory),
-    memory: (n) => rawMemory(n)!,
+    memory: (n) => {
+      const m = rawMemory(n)!;
+      m.bytes.fill(0);
+      return m;
+    },
     contextBytes: userBegin(),
     random: (b) => void b.fill(7),
     log: (line) => void logged.push(line),

@@ -33,16 +33,17 @@ static jsval memory(void *p, uint64_t n) {
 
 static uint64_t pages(jsval v) {
   uint64_t n = jsos_to_phys(v);
-  if (n == 0 || n > 0xfffff000ull) jsos_trap("rawMemory: size must be between 1 byte and 4 GiB");
+  if (n == 0) jsos_trap("rawMemory: size must be at least a byte");
   return (n + 4095) & ~4095ull;
 }
 static uint64_t address(jsval lo, jsval hi) { return (uint64_t)jsos_to_uint32(hi) << 32 | jsos_to_uint32(lo); }
 
-// rawMemory(bytes): page-aligned, zeroed, contiguous memory that's never
-// freed, or undefined if there isn't that much.
+// rawMemory(bytes): page-aligned, contiguous memory that's never freed, or
+// undefined if there isn't that much. What's in it is whatever was there: the
+// filesystem's is gigabytes, which took long to zero as the system starts.
 jsval jsos_intrinsic_rawMemory(jsval vbytes) {
   uint64_t n = pages(vbytes);
-  void *p = jsos_platform_alloc(n, 4096);
+  void *p = jsos_memory_take(n, 4096);
   return p ? memory(p, n) : JS_UNDEFINED;
 }
 

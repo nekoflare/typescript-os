@@ -5,6 +5,8 @@
 // Page tables are frames like others.
 
 export const PAGE = 4096;
+/** A frame's 32-bit words. */
+export const WORDS = PAGE / 4;
 export const ZERO_FRAME = 1;
 
 /** Memory the machine knows by its address: the frames, the threads' contexts. */
@@ -62,8 +64,10 @@ export class Pool {
     this.memory = source.memory;
     const b = this.memory.bytes;
     this.u8 = b;
-    this.i32 = new Int32Array(b.buffer, b.byteOffset, b.length >> 2);
-    this.u32 = new Uint32Array(b.buffer, b.byteOffset, b.length >> 2);
+    // (It may be more than 32 bits can count: no shifts.)
+    const words = Math.floor(b.length / 4);
+    this.i32 = new Int32Array(b.buffer, b.byteOffset, words);
+    this.u32 = new Uint32Array(b.buffer, b.byteOffset, words);
     this.frames = Math.floor(b.length / PAGE);
     this.first = this.memory.phys / PAGE;
     this.reserve = Math.min(8192, this.frames >> 4);
@@ -91,7 +95,7 @@ export class Pool {
   }
 
   private clear(frame: number): void {
-    this.i32.fill(0, frame << 10, (frame + 1) << 10);
+    this.i32.fill(0, frame * WORDS, (frame + 1) * WORDS);
   }
 
   /** A frame with one reference, its contents whatever they were. */
@@ -110,7 +114,7 @@ export class Pool {
   /** A copy of `frame`, with one reference. */
   copy(frame: number): number {
     const f = this.alloc();
-    this.i32.copyWithin(f << 10, frame << 10, (frame + 1) << 10);
+    this.i32.copyWithin(f * WORDS, frame * WORDS, (frame + 1) * WORDS);
     return f;
   }
   ref(frame: number): void {

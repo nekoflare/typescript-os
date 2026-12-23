@@ -15,7 +15,7 @@ import { deserialize } from "@/clone";
 import { onPeer, postPeer } from "@/globals";
 import { mountTable, startFiles, writeMountTable } from "./boot";
 import { codeOf } from "./errors";
-import { PAGE } from "./frames";
+import { blockBytes } from "./frames";
 import type { Supply } from "./frames";
 import {
   allDisks,
@@ -93,12 +93,11 @@ let shared: SharedArrayBuffer | undefined;
 const WEB_MEMORY = 768 * MIB;
 const WEB_ADDRESS = 0x10000000;
 /**
- * With a userland, whose programs' memory it is too, a block of less than half of the
- * machine's, and not more than a frame number can say. Without, what's needed, up to a
+ * With a userland, whose programs' memory it is too, a block (blockBytes). Without, what's needed, up to a
  * quarter.
  */
 function memory(userland: boolean): Uint8Array | Supply {
-  const total = machineInfo().memory;
+  const { memory: total, largest } = machineInfo();
   if (!userland)
     return { bytes: total / 4, take: (bytes) => rawMemory(bytes)?.bytes };
   if (__JSOS_ARCH__ === "web") {
@@ -108,9 +107,7 @@ function memory(userland: boolean): Uint8Array | Supply {
     block = { bytes, lo: WEB_ADDRESS, hi: 0, phys: WEB_ADDRESS };
     return bytes;
   }
-  block = rawMemory(
-    Math.floor(Math.min(1536 * MIB, total * 0.45) / PAGE) * PAGE,
-  );
+  block = rawMemory(blockBytes(total, largest));
   if (block === undefined) throw new Error("no memory for files");
   return block.bytes;
 }

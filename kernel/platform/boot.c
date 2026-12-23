@@ -136,6 +136,7 @@ static void heap_init(void) {
   }
   if (!best_len) jsos_trap("no usable memory");
   low_init(&best_base, &best_len);
+  jsos_heap_memory = best_len;
   heap_next = best_base + jsos_boot.hhdm;
   heap_end = heap_next + best_len;
   free_bytes = heap_end - heap_next;
@@ -172,12 +173,18 @@ static void release(uintptr_t p, size_t bytes) {
 // Every agent allocates: interrupts are off inside (agent.h).
 static void *alloc_locked(size_t bytes, size_t align);
 
-void *jsos_platform_alloc(size_t bytes, size_t align) {
+void *jsos_memory_take(size_t bytes, size_t align) {
   uint64_t flags = jsos_irq_save();
   void *p = free_bytes < reserve_bytes + bytes && !jsos_agent_may_use_reserve() ? 0 : alloc_locked(bytes, align);
   if (p) free_bytes -= bytes;
   jsos_irq_restore(flags);
   return p;
+}
+
+// (Usable memory isn't zeroed by the bootloader, nor when it's given back.)
+void *jsos_platform_alloc(size_t bytes, size_t align) {
+  void *p = jsos_memory_take(bytes, align);
+  return p ? memset(p, 0, bytes) : 0;
 }
 
 static void *alloc_locked(size_t bytes, size_t align) {
@@ -189,14 +196,12 @@ static void *alloc_locked(size_t bytes, size_t align) {
     *link = r->next;
     release(start, p - start);        // the part before the alignment
     release(p + bytes, end - p - bytes);  // and after the block
-    memset((void *)p, 0, bytes);
     return (void *)p;
   }
   uintptr_t p = (heap_next + align - 1) & ~(uintptr_t)(align - 1);
   if (p < heap_next || p > heap_end || heap_end - p < bytes) return 0;
   release(heap_next, p - heap_next);
   heap_next = p + bytes;
-  memset((void *)p, 0, bytes);  // usable memory isn't zeroed by the bootloader
   return (void *)p;
 }
 

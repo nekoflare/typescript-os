@@ -118,6 +118,7 @@ function put(lib: Pick<Linked, "segments" | "size" | "tls">, room: Room): void {
   const memory = rawMemory(lib.size);
   if (memory === undefined)
     throw new LibraryError("there isn't enough memory for it");
+  memory.bytes.fill(0);
   for (const s of lib.segments) memory.bytes.set(s.bytes, s.address - room.at);
   for (const s of lib.segments)
     libraryMap(

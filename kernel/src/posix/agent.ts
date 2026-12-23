@@ -74,9 +74,11 @@ function begin(m: Start): void {
     memory: (n) => {
       const m = rawMemory(n);
       if (m === undefined) throw new OutOfMemory("out of memory (POSIX)");
+      m.bytes.fill(0);
       return m;
     },
     contextBytes,
+    ...(__JSOS_ARCH__ !== "web" && { physical: machineInfo().memory }),
     random: (b) => {
       for (let i = 0; i < b.length; i += 65536)
         crypto.getRandomValues(

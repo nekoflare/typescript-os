@@ -84,10 +84,11 @@ int jsos_platform_entropy(void *buf, size_t n) {
 // ---------------------------------------------------------------- what we're running on
 
 static char cpu_brand[64];
-uint64_t jsos_usable_memory;  // set by boot.c
+uint64_t jsos_usable_memory, jsos_heap_memory;  // set by boot.c
 
 JSOS_STATIC_STRING(s_cpu, "cpu");
 JSOS_STATIC_STRING(s_memory, "memory");
+JSOS_STATIC_STRING(s_largest, "largest");
 JSOS_STATIC_STRING(s_tsc_hz, "tscHz");
 JSOS_STATIC_STRING(s_firmware, "firmware");
 JSOS_STATIC_STRING(s_bios, "bios");
@@ -105,7 +106,7 @@ JSOS_STATIC_STRING(s_max_pause_ms, "maxPauseMs");
 JSOS_STATIC_STRING(s_max_sweep_ms, "maxSweepMs");
 JSOS_STATIC_STRING(s_last_pause_ms, "lastPauseMs");
 
-// machineInfo(): {cpu, memory (usable bytes), tscHz (the tick counter's rate, whatever the architecture),
+// machineInfo(): {cpu, memory (usable bytes), largest (the piece of them that's allocated from), tscHz (the tick counter's rate, whatever the architecture),
 // firmware ("bios", "uefi", or null when the bootloader didn't say),
 // bootPartition (the kernel's file's, as root= would name it, or null)}.
 jsval jsos_intrinsic_machineInfo(void) {
@@ -116,6 +117,7 @@ jsval jsos_intrinsic_machineInfo(void) {
   while (b[n]) n++;
   jsos_define(o, JSOS_STR(s_cpu), jsos_string_latin1((const uint8_t *)b, (uint32_t)n), JSOS_ATTR_DEFAULT);
   jsos_define(o, JSOS_STR(s_memory), js_from_double((double)jsos_usable_memory), JSOS_ATTR_DEFAULT);
+  jsos_define(o, JSOS_STR(s_largest), js_from_double((double)jsos_heap_memory), JSOS_ATTR_DEFAULT);
   jsos_define(o, JSOS_STR(s_tsc_hz), js_from_double((double)ticks_hz), JSOS_ATTR_DEFAULT);
   jsval f = jsos_boot.firmware == JSOS_FIRMWARE_BIOS   ? JSOS_STR(s_bios)
             : jsos_boot.firmware == JSOS_FIRMWARE_UEFI ? JSOS_STR(s_uefi)

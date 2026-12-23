@@ -11,7 +11,7 @@
 // theirs is ever copied. Processes share them, write-combined, and the
 // kernel itself doesn't touch them: a system call given an address there
 // fails with EFAULT.
-import { OutOfMemory, PAGE, ZERO_FRAME } from "./pool";
+import { OutOfMemory, PAGE, WORDS, ZERO_FRAME } from "./pool";
 import type { Pool } from "./pool";
 
 export const PROT_READ = 1;
@@ -227,7 +227,7 @@ export class AddressSpace {
   /** The table of a table's entry: made, if it's to be, or 0. */
   private next(table: number, index: number, make: boolean): number {
     const { pool } = this;
-    const at = (table << 10) + (index << 1);
+    const at = table * WORDS + (index << 1);
     const lo = pool.i32[at];
     if ((lo & VALID) !== 0) return pfnOf(lo, pool.i32[at + 1]) - pool.first;
     if (!make) return 0;
@@ -249,7 +249,7 @@ export class AddressSpace {
       this.lastReach = reach;
       this.lastTable = t;
     }
-    return (this.lastTable << 10) + (page << 1);
+    return this.lastTable * WORDS + (page << 1);
   }
   private flush(addr: number): void {
     if (loaded === this && !this.stale) machine.flush(addr);
@@ -667,8 +667,8 @@ export class AddressSpace {
       entries: number,
       levels: number,
     ): void => {
-      const a = from << 10;
-      const b = to << 10;
+      const a = from * WORDS;
+      const b = to * WORDS;
       for (let i = 0; i < 2 * entries; i += 2) {
         const lo = i32[a + i];
         const hi = i32[a + i + 1];
@@ -740,7 +740,7 @@ export class AddressSpace {
     machine.forget(pool.lo(this.root), pool.hi(this.root));
     if (loaded === this) loaded = null;
     const drop = (table: number, entries: number, levels: number): void => {
-      const at = table << 10;
+      const at = table * WORDS;
       for (let i = 0; i < 2 * entries; i += 2) {
         const lo = i32[at + i];
         const hi = i32[at + i + 1];

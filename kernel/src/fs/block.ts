@@ -430,6 +430,8 @@ const RUN = REQUEST_MAX / PAGE;
 /** Of all memory for files, how much may be changed pages before they're written, and before that's waited for. */
 const DIRTY_SOON = 0.2;
 const DIRTY_MAX = 0.4;
+/** And of at most so many pages (1.5 GB): a slow disk would take minutes for what fits in more, as the system ends. */
+const DIRTY_OF = (1536 << 20) / PAGE;
 
 /** Pages on their way: it never fails, but leaves why it did (BlockFile.failures). */
 type Fetch = { ready: Promise<void> };
@@ -682,8 +684,9 @@ export abstract class BlockFile extends RegularFile implements Keeper {
     root: boolean,
   ): void {
     const { frames } = this.fs;
-    if (frames.dirty > frames.total * DIRTY_SOON) {
-      const must = frames.dirty > frames.total * DIRTY_MAX;
+    const most = Math.min(frames.total, DIRTY_OF);
+    if (frames.dirty > most * DIRTY_SOON) {
+      const must = frames.dirty > most * DIRTY_MAX;
       const cleaned = frames.clean(must);
       if (cleaned !== null && must) throw new Wait(cleaned);
     }

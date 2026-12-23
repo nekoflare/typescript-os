@@ -123,6 +123,8 @@ POSIX makes of it. What's behind some of them:
   give), `tcsetctty`, `interfaces` and `interface_addresses` (the network's,
   and their IPv6 addresses) and `system` (memory, processes) aren't POSIX's.
   `<tsos/system.h>` declares functions for `interfaces`, `system` and `power`.
+  `system`'s `memory` is all the machine has, `memory_free` what programs can
+  still get, which is less than what isn't used: the kernel keeps a part.
 
 There is no brk, clone, epoll, memfd, netlink or getrandom, and no /proc or
 /sys. glibc's `flock()` locks the file as `F_OFD_SETLK` does, and its

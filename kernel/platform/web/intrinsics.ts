@@ -271,6 +271,7 @@ export function machineInfo() {
   return {
     cpu: nav?.userAgent ?? "a browser",
     memory: (nav?.deviceMemory ?? 4) * 2 ** 30,
+    largest: (nav?.deviceMemory ?? 4) * 2 ** 30,
     tscHz: 0,
     firmware: null,
     bootPartition: null,

@@ -13,6 +13,22 @@ export const TRANSFER_FRAME = 2;
 export const TRANSFER_BYTES = 1 << 20;
 const FIRST = TRANSFER_FRAME + TRANSFER_BYTES / PAGE;
 
+const MIB = 1 << 20;
+/**
+ * How big the block is that files and programs share, on a machine with
+ * `memory` bytes of which the `largest` piece is what's allocated from: less
+ * than half of that, or of all, up to 1.5 GB, where it's in pieces. At the
+ * most just under 16 GiB: its 32-bit words are elements of a typed array
+ * (page tables' entries: posix/space.ts), whose index is below 2^32 - 1.
+ */
+export function blockBytes(memory: number, largest: number): number {
+  const bytes = Math.max(
+    Math.min(1536 * MIB, memory * 0.45),
+    Math.min(largest * 0.45, 2 ** 34 - MIB),
+  );
+  return Math.floor(bytes / PAGE) * PAGE;
+}
+
 /** Frames whose memory is taken together. */
 const PIECE = 256;
 
@@ -79,6 +95,7 @@ export class Frames {
             Math.min(memory.length, (f + PIECE) * PAGE),
           ),
         );
+      this.clear(0);
       this.clear(ZERO_FRAME);
     } else {
       this.supply = memory;

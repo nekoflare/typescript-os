@@ -520,10 +520,12 @@ export type Host = {
   wallClock(): number;
   /** The filesystem, and the memory it lends frames of. */
   files: FilePort;
-  /** Memory for contexts. */
+  /** Memory for contexts, zeroed. */
   memory(bytes: number): HostMemory;
   /** What a thread's context takes (platform/user.h's struct jsos_user: userBegin's). */
   contextBytes: number;
+  /** Bytes of memory the machine has (without it: what the filesystem has of it, which is programs'). */
+  physical?: number | undefined;
   random(into: Uint8Array): void;
   log(line: string): void;
   /** Asks something of the network (its answers go to Kernel.inet); without it there's only this machine. */

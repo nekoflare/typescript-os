@@ -112,7 +112,10 @@ declare module "jsos:intrinsics" {
   export function bootOption(name: string): string | undefined;
   export function machineInfo(): {
     cpu: string;
+    /** Bytes of memory there are to be used. */
     memory: number;
+    /** The largest piece of it, which all that's allocated is from. */
+    largest: number;
     tscHz: number;
     firmware: "bios" | "uefi" | null;
     /** The partition the kernel was read from, as `root=` would name it (fs/disks.ts), or null when the bootloader didn't say. */
@@ -199,7 +202,7 @@ declare module "jsos:intrinsics" {
   ): { bytes: SharedArrayBuffer; phys: number } | undefined;
   // Running programs (kernel/platform/user.c).
 
-  /** `bytes` of zeroed, page-aligned, contiguous memory, its address (two unsigned halves) and its physical one; never freed. Undefined if there isn't that much. */
+  /** `bytes` of page-aligned, contiguous memory, with whatever was in it, its address (two unsigned halves) and its physical one; never freed. Undefined if there isn't that much. */
   export function rawMemory(
     bytes: number,
   ): { bytes: Uint8Array; lo: number; hi: number; phys: number } | undefined;

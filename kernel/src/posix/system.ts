@@ -43,7 +43,8 @@ export function systemCalls(k: Kernel): void {
       t.writeBytes(
         ulong(c, 0),
         SYSTEM.encode({
-          memory: k.pool.frames * PAGE,
+          // (What the machine has; and what of it programs can still get.)
+          memory: k.host.physical ?? k.pool.frames * PAGE,
           memory_free: k.pool.available * PAGE,
           processes: k.processes.size,
           runnable,

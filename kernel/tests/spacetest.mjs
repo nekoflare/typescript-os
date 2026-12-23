@@ -4,7 +4,9 @@
 // forked and forgotten, for x86-64's page tables and aarch64's. After each
 // step the tables are walked, as the CPU would, and compared with a model:
 // what each page leads to, what's allowed there and how it's cached; at the
-// end every frame has been given back.
+// end every frame has been given back. It's done with a small block of memory,
+// and with frames all over the largest one there can be (src/fs/frames.ts),
+// whose numbers are beyond what shifts and signed offsets can say.
 //
 //   node tests/spacetest.mjs [SEED] [ROUNDS]     (from kernel/)
 import esbuild from "esbuild";
@@ -48,7 +50,7 @@ async function load(arch) {
   const out = path.join(dir, `${arch}.mjs`);
   await esbuild.build({
     stdin: {
-      contents: `export * from "./src/posix/space"; export * from "./src/posix/pool";`,
+      contents: `export * from "./src/posix/space"; export * from "./src/posix/pool"; export { blockBytes } from "./src/fs/frames";`,
       resolveDir: process.cwd(),
       loader: "ts",
     },
@@ -94,12 +96,31 @@ const decode = {
   },
 };
 
-for (const arch of ["x86_64", "aarch64"]) {
-  label = arch;
+/** The memory of a block: a small one, or the largest, of which only the frames that are used are ever there. */
+const small = new Uint8Array(FRAMES * PAGE);
+let large = null;
+for (const [arch, big] of [
+  ["x86_64", false],
+  ["aarch64", false],
+  ["x86_64", true],
+]) {
+  label = big ? `${arch}, the largest block` : arch;
   const S = await load(arch);
-  const bytes = new Uint8Array(FRAMES * PAGE);
+  if (big) {
+    const GIB = 2 ** 30;
+    const size = (memory, largest) => S.blockBytes(memory, largest) / GIB;
+    const near = (x, y) => Math.abs(x - y) < 0.01;
+    check("a block of 1 GiB's", near(size(GIB, GIB), 0.45));
+    check("a block of 32 GiB's", near(size(32 * GIB, 29 * GIB), 13.05));
+    check("a block of memory in two", near(size(4 * GIB, 2 * GIB), 1.5));
+    large = new Uint8Array(S.blockBytes(2 ** 40, 2 ** 40));
+    check("the largest block", large.length === 2 ** 34 - 2 ** 20);
+  }
+  const bytes = big ? large : small.fill(0);
   const free = [];
-  for (let f = FRAMES - 1; f > 1; f--) free.push(f);
+  const frames = bytes.length / PAGE;
+  for (let i = FRAMES - 1; i > 1; i--)
+    free.push(big ? frames - 1 - (i - 2) * Math.floor(frames / FRAMES) : i);
   const pool = new S.Pool({
     memory: { bytes, lo: 0, hi: 0, phys: POOL },
     lend: (n) => Int32Array.from(free.splice(-n)),
@@ -156,8 +177,8 @@ for (const arch of ["x86_64", "aarch64"]) {
       let table = this.space.root;
       for (let level = 3; level >= 0; level--) {
         const i = Math.floor(addr / PAGE / 512 ** level) % 512;
-        const lo = pool.i32[(table << 10) + i * 2];
-        const hi = pool.i32[(table << 10) + i * 2 + 1];
+        const lo = pool.i32[table * 1024 + i * 2];
+        const hi = pool.i32[table * 1024 + i * 2 + 1];
         if (level === 0) return decode[arch](lo, hi);
         if ((lo & 1) === 0) return null;
         const pfn = (hi & 0xffff) * 0x100000 + (lo >>> 12);
@@ -184,7 +205,7 @@ for (const arch of ["x86_64", "aarch64"]) {
           check("nothing's run there", (e.can & EXEC) === 0);
         } else {
           const frame = e.pfn - POOL / PAGE;
-          check("a frame is the pool's", frame > 0 && frame < FRAMES);
+          check("a frame is the pool's", frame > 0 && frame < frames);
           check("it's cached", e.caching === "wb", e.caching);
           check("somebody has it", pool.refs[frame] > 0);
           if (p.of instanceof Shared)
