@@ -347,10 +347,12 @@ new file mode 100644
 index 0000000..e10ead2
 --- /dev/null
 +++ fastfetch-workdir/src/detection/gpu/gpu_tsos.c
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,188 @@
 +#include "gpu.h"
 +#include "common/io.h"
++#include "common/mallocHelper.h"
 +#include "common/strutil.h"
++#include "intel_drm.h"
 +
 +#include <drm.h>
 +#include <webgpu_drm.h>
@@ -399,6 +401,85 @@ index 0000000..e10ead2
 +    }
 +}
 +
++// What the header above hasn't: which device it is, and how many EUs a core of Xe2's has.
++#define XE_QUERY_CONFIG 2
++#define XE_CONFIG_DEVICE 0
++#define XE_TOPO_EU_PER_DSS_16 5
++
++struct XeConfig {
++    uint32_t count, pad;
++    uint64_t info[];
++};
++
++// To be freed; null if the driver doesn't say.
++static void* askXe(int fd, uint32_t what, uint32_t* size) {
++    struct drm_xe_device_query query = { .query = what };
++    if (ioctl(fd, DRM_IOCTL_XE_DEVICE_QUERY, &query) < 0 || query.size == 0) {
++        return nullptr;
++    }
++    void* buffer = calloc(1, query.size);
++    query.data = (uintptr_t) buffer;
++    if (buffer && ioctl(fd, DRM_IOCTL_XE_DEVICE_QUERY, &query) < 0) {
++        free(buffer);
++        return nullptr;
++    }
++    *size = query.size;
++    return buffer;
++}
++
++static uint32_t countBits(const uint8_t* mask, uint32_t bytes) {
++    uint32_t n = 0;
++    for (uint32_t i = 0; i < bytes; ++i) {
++        n += (uint32_t) __builtin_popcount(mask[i]);
++    }
++    return n;
++}
++
++static void detectXe(FFGPUResult* gpu, int fd) {
++    uint32_t size = 0;
++    ffStrbufSetStatic(&gpu->vendor, FF_GPU_VENDOR_NAME_INTEL);
++
++    FF_AUTO_FREE struct XeConfig* config = askXe(fd, XE_QUERY_CONFIG, &size);
++    if (config && config->count > XE_CONFIG_DEVICE) {
++        uint32_t device = config->info[XE_CONFIG_DEVICE] & 0xffff;
++        // There's no pci.ids here, and one card the driver is for.
++        if (device == 0xe20b) {
++            ffStrbufSetStatic(&gpu->name, "Arc B580");
++        } else {
++            ffStrbufSetF(&gpu->name, "Device %04X", (unsigned) device);
++        }
++    }
++
++    FF_AUTO_FREE struct drm_xe_query_mem_regions* memory = askXe(fd, DRM_XE_DEVICE_QUERY_MEM_REGIONS, &size);
++    for (uint32_t i = 0; memory && i < memory->num_mem_regions; ++i) {
++        const struct drm_xe_mem_region* region = &memory->mem_regions[i];
++        FFGPUMemory* to = region->mem_class == DRM_XE_MEM_REGION_CLASS_VRAM ? &gpu->dedicated : &gpu->shared;
++        to->total = region->total_size;
++        to->used = region->used;
++        if (to == &gpu->dedicated) {
++            gpu->type = FF_GPU_TYPE_DISCRETE;
++        }
++    }
++
++    FF_AUTO_FREE uint8_t* topology = askXe(fd, DRM_XE_DEVICE_QUERY_GT_TOPOLOGY, &size);
++    uint32_t cores = 0, eus = 0;
++    for (uint32_t at = 0; topology && at + sizeof(struct drm_xe_query_topology_mask) <= size;) {
++        const struct drm_xe_query_topology_mask* t = (const void*) (topology + at);
++        at += (uint32_t) sizeof(*t) + t->num_bytes;
++        if (at > size) {
++            break;
++        }
++        if (t->type == DRM_XE_TOPO_DSS_COMPUTE) {
++            cores = countBits(t->mask, t->num_bytes);
++        } else if (t->type == XE_TOPO_EU_PER_DSS_16) {
++            eus = countBits(t->mask, t->num_bytes);
++        }
++    }
++    if (cores * eus > 0) {
++        gpu->coreCount = (int32_t) (cores * eus);
++    }
++}
++
 +const char* ffDetectGPUImpl([[maybe_unused]] const FFGPUOptions* options, FFlist* gpus) {
 +    FF_AUTO_CLOSE_DIR DIR* dirp = opendir("/dev/dri/");
 +    if (dirp == nullptr) {
@@ -443,6 +524,10 @@ index 0000000..e10ead2
 +
 +        if (ffStrEquals(driverName, "webgpu")) {
 +            detectWebgpu(gpu, fd);
++        } else if (ffStrEquals(driverName, "xe")) {
++            detectXe(gpu, fd);
++        } else if (ffStrEquals(driverName, "virtio_gpu")) {
++            ffStrbufSetStatic(&gpu->name, "Virtio GPU");
 +        }
 +        if (gpu->name.length == 0) {
 +            ffStrbufSetS(&gpu->name, driverName);
