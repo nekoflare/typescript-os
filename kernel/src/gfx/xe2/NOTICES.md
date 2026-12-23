@@ -1,0 +1,42 @@
+# Notices
+
+This compiler and the state that goes with it follow Mesa's drivers for the
+same hardware (`src/intel/`), as of Mesa 26.3.1: how instructions, messages,
+payloads and state are laid out, tables of values and workarounds are taken
+from them, and some functions are ports of theirs to TypeScript. Those files
+are under the MIT license:
+
+```text
+Copyright © 2006-2026 Intel Corporation
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of this software and associated documentation files (the "Software"),
+to deal in the Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, sublicense,
+and/or sell copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice (including the next
+paragraph) shall be included in all copies or substantial portions of the
+Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+```
+
+What's taken from which file is below, by part. A file whose copyright line
+isn't the one above is named with its own. Paths are of `src/intel/`.
+
+## machine.ts
+
+- `compiler/gen/gen_enums.h`, `gen_types.h`: the instruction's fields, types,
+  message units.
+
+## waits/
+
+- `compiler/jay/jay_lower_scoreboard.c`: the rules.

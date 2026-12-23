@@ -1,0 +1,105 @@
+// WGSL to machine code for Xe2 GPUs (graphics 20.01, the Arc B580): from the
+// tree that virgl/wgsl-check.ts makes of a shader's text, by way of ir.ts and
+// machine.ts, to what device.ts gives the hardware. It has no more to know of
+// than @/gfx's own shaders and the compositor's: nobody else has any.
+//
+//   front/      the tree to a Program (ir.ts)
+//   optimize/   a Program to a better one
+//   select/     a Program to instructions on virtual registers (machine.ts),
+//   messages/   with those that go to other units, and what a thread begins with
+//   registers/  virtual registers to real ones
+//   waits/      what each instruction has to wait for
+//   encode/     instructions to words, and back, and as text
+//
+// It's plain TypeScript, and runs under node as in the kernel.
+import { check } from "../virgl/wgsl-check";
+import type { Checked } from "../virgl/wgsl-check";
+import { samplersOf, surfacesOf } from "./compiled";
+import type { CompiledShader } from "./compiled";
+import { encode, text } from "./encode";
+import { lower } from "./front";
+import { verify } from "./ir";
+import type { Program } from "./ir";
+import type { Code } from "./machine";
+import { factsOf } from "./messages/payload";
+import { optimize } from "./optimize";
+import { uniformity } from "./optimize/uniform";
+import { allocate } from "./registers";
+import { select } from "./select";
+import { addWaits } from "./waits";
+
+export type Options = {
+  /** Of the targets a fragment shader is for: with one, the hardware can't be given a sample mask (front/ makes `alive` of it). */
+  samples: 1 | 4;
+  /**
+   * "all": each instruction waits for all that came before it. It's slow, and
+   * only to find faults: what's right so and wrong with "needed" is waits/'s.
+   */
+  waits: "needed" | "all";
+  /** False: a program is taken as front/ made it, and all its values are each lane's. */
+  optimize: boolean;
+  /** How many registers there are to give: fewer, to try spilling. */
+  registers: number;
+  /** Looks at what each part has made, and throws a CompilerError if it can't be. */
+  check: boolean;
+  /** Has the code as text, too. */
+  text: boolean;
+  /** Told what each part has made: "front", "optimize", "select" and so on. */
+  watch: ((part: string, made: Program | Code) => void) | null;
+};
+export const OPTIONS: Options = {
+  samples: 1,
+  waits: "needed",
+  optimize: true,
+  registers: 128,
+  check: false,
+  text: false,
+  watch: null,
+};
+
+export type WgslModule = Checked;
+/** Throws a WgslError. */
+export const parseWgsl = (source: string): WgslModule => check(source);
+
+/** Throws a WgslError if it's something of WGSL we don't have, and a CompilerError if it's our fault. */
+export function compileShader(
+  module: WgslModule,
+  entryPoint: string,
+  options: Partial<Options> = {},
+): CompiledShader {
+  const o = { ...OPTIONS, ...options };
+  const program = lower(module, entryPoint, o.samples);
+  if (o.check) verify(program, "front");
+  o.watch?.("front", program);
+  if (o.optimize) {
+    optimize(program);
+    if (o.check) verify(program, "optimize");
+    uniformity(program);
+    o.watch?.("optimize", program);
+  }
+  const code = select(program);
+  o.watch?.("select", code);
+  const used = allocate(code, o.registers, o.check);
+  o.watch?.("registers", code);
+  addWaits(code, o.waits);
+  o.watch?.("waits", code);
+  const real = code.insts.filter((i) => i.op !== "do");
+  const words = encode(code.insts);
+  const scratch =
+    code.scratch === 0
+      ? 0
+      : Math.max(1024, 2 ** Math.ceil(Math.log2(code.scratch)));
+  return {
+    stage: program.stage,
+    entryPoint,
+    code: words,
+    surfaces: surfacesOf(program),
+    samplers: samplersOf(program),
+    scratch,
+    start: code.payload.start,
+    ...factsOf(program),
+    lines: Uint16Array.from(real, (i) => i.line),
+    statistics: used,
+    text: o.text ? text(real, words) : null,
+  };
+}
