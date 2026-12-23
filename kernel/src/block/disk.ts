@@ -537,6 +537,24 @@ handle("disk.flush", (_from, id: number) => opsOf(id).flush?.());
 handle("disk.eject", (_from, id: number) => opsOf(id).eject?.());
 handle("disk.stop", (_from, id: number) => opsOf(id).stop?.());
 
+/** In a driver's agent: `f` runs before the power goes, once every disk was stopped (for a controller, which may have none). */
+export function onDisksStopped(f: () => Promise<unknown>): void {
+  handle("disks.stopped", async () => void (await f()));
+  tell(0, "disks.controllers");
+}
+
+/** Agent 0: the drivers' agents that asked for that. */
+const controllers = new Set<number>();
+handle("disks.controllers", (from) => void controllers.add(from));
+
+/** Stops every disk, and then what they're on, before the power goes. */
+export async function stopDisks(): Promise<void> {
+  await Promise.allSettled(disks.map((d) => d.stop()));
+  await Promise.allSettled(
+    [...controllers].map((agent) => ask(agent, "disks.stopped")),
+  );
+}
+
 /** Agent 0: the disks drivers' agents have, by agent and number. */
 const fromAgents = new Map<string, Disk>();
 

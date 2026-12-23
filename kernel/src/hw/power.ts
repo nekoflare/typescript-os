@@ -34,9 +34,15 @@ import { waitFor } from "./wait";
 
 const downHooks: (() => Promise<void> | null)[] = [];
 let going = false;
-/** `before` runs, and what it returns is waited for (up to 5 s in all), before every power off and restart; null: nothing to wait for. */
-export function onPowerDown(before: () => Promise<void> | null): void {
+/** How long they're waited for, all together: what the one that needs longest says. */
+let downMs = 0;
+/** `before` runs, and what it returns is waited for (up to `ms`), before every power off and restart; null: nothing to wait for. */
+export function onPowerDown(
+  before: () => Promise<void> | null,
+  ms = 5000,
+): void {
   downHooks.push(before);
+  downMs = Math.max(downMs, ms);
 }
 /** Runs what must happen before the power goes (disks' caches written back). */
 function powerDown(): void {
@@ -52,8 +58,8 @@ function powerDown(): void {
         ),
       );
   }
-  if (waits.length && !waitFor(Promise.all(waits), 5000))
-    print("power down: gave up waiting after 5 s");
+  if (waits.length && !waitFor(Promise.all(waits), downMs))
+    print(`power down: gave up waiting after ${downMs / 1000} s`);
 }
 
 const SLP_EN = 1 << 13;
