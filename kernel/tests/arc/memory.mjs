@@ -85,6 +85,8 @@ export class Memory {
     this.kept = [];
     this.sinceDrain = 0;
     this.entriesThere = true;
+    /** Those written since: nobody may use them yet, though others may be used meanwhile. */
+    this.pending = new Set();
     this.ggttTlb = new Map();
     /** GGTT pages of contexts GuC knows: see guc.mjs. */
     this.pinned = new Map();
@@ -261,6 +263,7 @@ export class Memory {
         `${at}: more than 1100 entries were written without a write of GMD_ID (Wa_22019338487)`,
       );
     this.entriesThere = false;
+    this.pending.add(page);
     if (this.kept.some((k) => page >= k.from && page < k.to))
       return this.m.fail(`${at} is written: the firmware's picture is there`);
     if (va < GGTT_START || va >= GGTT_END)
@@ -310,6 +313,7 @@ export class Memory {
   drain(gmdId) {
     if (gmdId) this.sinceDrain = 0;
     this.entriesThere = true;
+    this.pending.clear();
   }
   forgetGgtt() {
     this.ggttTlb.clear();
@@ -320,7 +324,7 @@ export class Memory {
     const lo = this.entries[page * 2];
     const hi = this.entries[page * 2 + 1];
     if (e === undefined) {
-      if (!this.entriesThere)
+      if (this.pending.has(page))
         this.m.fail(
           `${who} uses the GGTT at ${hex(page * PAGE, 8)}: entries were written, and nothing after them (GMD_ID, VF_CAP_REG)`,
         );

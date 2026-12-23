@@ -803,7 +803,8 @@ export function GpuInfo({ id, arg, width, height }: AppProps) {
       if (!live) return;
       const cards = parseCards(arg);
       const cardOf = (a: AdapterDesc): Card | null =>
-        cards.find((c) => a.Id === `virgl:${c.path}`) ?? null;
+        cards.find((c) => /^(virgl|xe):(.*)/.exec(a.Id)?.[2] === c.path) ??
+        null;
       const known = found.map(cardOf);
       setEntries([
         ...cards.filter((c) => !known.includes(c)).map(entryOf),

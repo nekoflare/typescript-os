@@ -142,6 +142,8 @@ export class Engines {
       };
     /** How many commands were done, for cases: by an MI command's opcode, others' upper 16 bits. */
     this.done = new Map();
+    /** Drawing isn't simulated, and its commands aren't known. A case that has something else to try sets this: they're passed over then, and it's told of each 3DPRIMITIVE_EXTENDED, with the space it draws in. */
+    this.draws = null;
   }
   get memory() {
     return this.card.memory;
@@ -839,7 +841,10 @@ export class Engines {
         this.m.fail(
           `${e.name}, context ${c.id}: PIPE_CONTROL ${hex(flags)} has flags that need a 3D pipeline (${hex(flags & ONLY_3D)})`,
         );
-      if ((flags & bit(20)) === 0)
+      // (What a program draws may only invalidate what's read: Mesa's do.)
+      const reads = [2, 3, 4, 10, 11, 18].reduce((v, n) => v + bit(n), 0);
+      const only = this.draws !== null && c.hw.batch !== null;
+      if ((flags & bit(20)) === 0 && !(only && (flags & ~reads) === 0))
         this.m.fail(
           `${e.name}, context ${c.id}: PIPE_CONTROL ${hex(flags)} without a CS stall`,
         );
@@ -866,9 +871,22 @@ export class Engines {
           )
         )
           return null;
+      } else if (post === 3) {
+        // (The timestamp.)
+        const now = this.card.timestamp();
+        const words = Engines.bytes(now % 2 ** 32, Math.floor(now / 2 ** 32));
+        const own = (flags & bit(24)) === 0;
+        if (!this.store(e, c, !own, whole(w[2], w[3]), words)) return null;
       } else if (post !== 0)
         return this.unknown(e, c, w[0], `with a post-sync operation ${post}`);
       return COMMAND_MS;
+    }
+    if (this.draws !== null && gucClass === 0 && c.hw.batch !== null) {
+      // ("hang": it never ends.)
+      if (what !== 0x7b00 || this.draws(c.hw.space, w) !== "hang")
+        return COMMAND_MS;
+      c.hw.stuck = true;
+      return null;
     }
     const length = STATE_COMMANDS.get(what);
     if (length === undefined || gucClass !== 0)

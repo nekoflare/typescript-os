@@ -114,9 +114,9 @@ const MAKERS: Record<string, number> = {
   Qualcomm: 0x5143,
 };
 
-/** Whether that's a GPU there's a device for. */
+/** Whether that's a GPU there's a device for. (One that's drawn with by its own commands has another: xe.ts.) */
 export const isCard = (a: AdapterDesc): boolean =>
-  a.DriverType === "HAL" && !a.Software;
+  a.DriverType === "HAL" && !a.Software && !a.Id.startsWith("xe:");
 
 /** A GPU, and who draws with it. */
 export class VirglCard implements CardDriver {

@@ -18,20 +18,25 @@ import {
   END_QUEUE,
   END_SPACE,
   FREE,
+  HIDE,
   MAKE_QUEUE,
   MAKE_SPACE,
   RUN,
+  SHOW,
 } from "./protocol";
 import type {
   Bind,
   CopyRows,
   Kind,
   NativeFacts,
+  NativeMade,
   NativeOp,
   NativeOpened,
+  Picture,
   QueueOptions,
   Range,
   Token,
+  Where,
 } from "./protocol";
 
 /** What the driver does. The numbers are of what it made; a promise rejects with why. */
@@ -56,6 +61,13 @@ export interface NativeOps {
   run(queue: number, batch: number | null): Promise<void>;
   copy(from: number, to: number, r: CopyRows): Promise<void>;
   used(): number;
+  /** If it has the screen. */
+  screen: {
+    /** Resolves once a buffer's picture is what's shown, or was passed over, as it isn't the screen's size. One that's freed isn't shown any more. */
+    show(buffer: number, p: Picture): Promise<void>;
+    /** The framebuffer again. */
+    hide(): void;
+  } | null;
 }
 
 const CLIENTS_MAX = 1000;
@@ -116,7 +128,12 @@ class Buffer extends Thing {
   }
 }
 
-type Gpu = { ops: NativeOps; gone: string | null };
+type Gpu = {
+  ops: NativeOps;
+  gone: string | null;
+  /** Whose picture was last put on the screen. */
+  shows: Client | null;
+};
 
 const here = new Map<number, Gpu>();
 const clients = new Map<number, Client>();
@@ -137,6 +154,8 @@ class Client {
   private lastToken = 0;
   /** What isn't done, and who waits for it. */
   private readonly pending = new Map<Token, (() => void)[]>();
+  /** Pictures are shown in the order they're said. */
+  private showing: Promise<unknown> = Promise.resolve();
   /** What was done since the last word of it. */
   private finished: [Token, string | null][] = [];
   ended = false;
@@ -210,8 +229,8 @@ class Client {
   async make(
     n: number,
     size: number,
-    where: "vram" | "system",
-  ): Promise<{ ranges: Range[] } | { full: string }> {
+    where: Where,
+  ): Promise<NativeMade | { full: string }> {
     this.fresh(this.buffers, n, BUFFERS_MAX);
     if (!Number.isSafeInteger(size) || size < 1)
       throw new RangeError(`a buffer of ${size} bytes`);
@@ -236,8 +255,9 @@ class Client {
     const pieces: Piece[] = [];
     const ranges: Range[] = [];
     try {
+      const most = where === "shared" ? pages : PIECE;
       for (let left = pages; left > 0;) {
-        const p = memory.take(Math.min(left, PIECE));
+        const p = memory.take(Math.min(left, most));
         pieces.push(p);
         new Uint8Array(p.bytes).fill(0);
         const length = Math.min(left, p.length);
@@ -246,7 +266,9 @@ class Client {
       }
       const made = Promise.resolve(ops.adopt(ranges));
       this.buffers.set(n, new Buffer(made, pieces));
-      return { ranges };
+      return where === "shared"
+        ? { ranges, bytes: pieces[0].bytes }
+        : { ranges };
     } catch (e) {
       for (const p of pieces) memory.give(p);
       if (e instanceof RangeError) return { full: e.message };
@@ -291,7 +313,10 @@ class Client {
         return;
       }
       case MAKE_QUEUE: {
-        const [, n, space, kind, o] = op;
+        const [, n, space, kind] = op;
+        // (What shows the screen comes before what's in its windows.)
+        const least = this.agent === 0 ? 0 : 2;
+        const o = { ...op[4], priority: Math.max(least, op[4].priority) };
         this.fresh(this.queues, n, QUEUES_MAX);
         const s = this.of(this.spaces, space, "space");
         const made = s.number().then((id) =>
@@ -369,6 +394,33 @@ class Client {
         this.track(t, p);
         return;
       }
+      case SHOW:
+      case HIDE: {
+        const { screen } = ops;
+        if (screen === null || this.agent !== 0)
+          throw new Nonsense("the screen isn't its");
+        if (op[0] === HIDE) {
+          // (Not what another client shows by now.)
+          if (this.gpu.shows === this) screen.hide();
+          return;
+        }
+        const [, buffer, picture, waits, token] = op;
+        const b = this.of(this.buffers, buffer, "buffer");
+        const ready = this.after(waits);
+        const t = this.token(token);
+        const p = this.showing
+          .then(() => ready)
+          .then(async () => {
+            const id = await b.made;
+            if (this.ended || b.ended) return;
+            this.gpu.shows = this;
+            await screen.show(id, picture);
+          });
+        this.showing = p.catch(() => {});
+        b.during(p);
+        this.track(t, p);
+        return;
+      }
       default:
         throw new Nonsense(`says ${String((op as unknown[])[0])}`);
     }
@@ -432,6 +484,8 @@ class Client {
     if (this.ended) return;
     this.ended = true;
     let unknown: string | null = null;
+    if (this.gpu.shows === this && this.gpu.gone === null)
+      this.gpu.ops.screen?.hide();
     try {
       await Promise.all([...this.spaces.values()].map((s) => this.endSpace(s)));
       await Promise.all([...this.buffers.values()].map((b) => this.free(b)));
@@ -468,8 +522,10 @@ export function addNativeGpu(
 ): (why: string) => void {
   if (!serving) serve();
   serving = true;
-  const g: Gpu = { ops, gone: null };
-  const { gpu, gone } = announce("xe", dev, false, (n) => here.set(n, g));
+  const g: Gpu = { ops, gone: null, shows: null };
+  const { gpu, gone } = announce("xe", dev, ops.screen !== null, (n) =>
+    here.set(n, g),
+  );
   return (why) => {
     if (g.gone !== null) return;
     g.gone = why;
@@ -511,7 +567,7 @@ function serve(): void {
   });
   handle(
     "native.make",
-    (from, n: number, buffer: number, size: number, where: "vram" | "system") =>
+    (from, n: number, buffer: number, size: number, where: Where) =>
       of(from, n).make(buffer, size, where),
   );
   handle("native.used", (from, n: number) => of(from, n).gpu.ops.used());

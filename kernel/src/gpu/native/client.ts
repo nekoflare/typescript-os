@@ -10,9 +10,11 @@ import {
   END_QUEUE,
   END_SPACE,
   FREE,
+  HIDE,
   MAKE_QUEUE,
   MAKE_SPACE,
   RUN,
+  SHOW,
 } from "./protocol";
 import type {
   Bind,
@@ -20,11 +22,14 @@ import type {
   Done,
   Kind,
   NativeFacts,
+  NativeMade,
   NativeOp,
   NativeOpened,
+  Picture,
   QueueOptions,
   Range,
   Token,
+  Where,
 } from "./protocol";
 
 export interface NativeClient {
@@ -41,11 +46,8 @@ export interface NativeClient {
   /** With its queues' work done or not: they're stopped first. */
   endSpace(n: number): void;
 
-  /** Memory, all zeroes, and where its pages are (a client maps them itself). Rejects with a RangeError if there isn't that much. */
-  make(
-    size: number,
-    where: "vram" | "system",
-  ): Promise<{ buffer: number; ranges: Range[] }>;
+  /** Memory, all zeroes, and where its pages are (a client maps them itself, but for "shared"). Rejects with a RangeError if there isn't that much. */
+  make(size: number, where: Where): Promise<{ buffer: number } & NativeMade>;
   /** The client's own pages, as a buffer: the machine's memory only. */
   adopt(ranges: readonly Range[]): number;
   /** It's unbound everywhere, and `done` once the GPU can't reach it any more: only then may its pages be another's. If that never comes to be known, `done` is told so (an error), and they never may. */
@@ -79,6 +81,16 @@ export interface NativeClient {
     waits: readonly Token[],
     done: Done,
   ): Token;
+  /**
+   * Only agent 0's, where the driver has the screen (GpuInfo.screen): what's
+   * in a buffer of video memory is what the screen shows, after `waits`, from
+   * a vblank on, until something else is shown or it's freed. `done` then:
+   * what was shown before isn't looked at any more. A picture that hasn't the
+   * screen's size (any more) is passed over.
+   */
+  show(buffer: number, p: Picture, waits: readonly Token[], done: Done): Token;
+  /** It's the framebuffer again, if this client's picture is there. */
+  hide(): void;
   /** What was said is on its way: at the latest when this agent's turn is over. */
   flush(): void;
   /** Bytes of video memory in use, all clients' together. */
@@ -180,8 +192,8 @@ class Connection implements NativeClient {
   }
   async make(
     size: number,
-    where: "vram" | "system",
-  ): Promise<{ buffer: number; ranges: Range[] }> {
+    where: Where,
+  ): Promise<{ buffer: number } & NativeMade> {
     if (this.lost !== null) throw new Error(this.lost);
     // (What it freed before is said first: there may be no room without.)
     this.flush();
@@ -193,9 +205,9 @@ class Connection implements NativeClient {
       buffer,
       size,
       where,
-    )) as { ranges: Range[] } | { full: string };
+    )) as NativeMade | { full: string };
     if ("full" in made) throw new RangeError(made.full);
-    return { buffer, ranges: made.ranges };
+    return { buffer, ...made };
   }
   adopt(ranges: readonly Range[]): number {
     const all = new Float64Array(ranges.length * 2);
@@ -248,6 +260,14 @@ class Connection implements NativeClient {
     const n = this.token(done);
     this.say([COPY_ROWS, from, to, r, waits, n]);
     return n;
+  }
+  show(buffer: number, p: Picture, waits: readonly Token[], done: Done): Token {
+    const n = this.token(done);
+    this.say([SHOW, buffer, p, waits, n]);
+    return n;
+  }
+  hide(): void {
+    this.say([HIDE]);
   }
   async used(): Promise<number> {
     if (this.lost !== null) throw new Error(this.lost);

@@ -43,6 +43,9 @@ export class Machine {
     this.nextTimer = 1;
     this.ram = new Uint8Array(new ArrayBuffer(RAM_SIZE));
     this.dma = [];
+    this.shared = [];
+    /** Time passes while the driver has nothing to do, and not in the middle of what it does. */
+    this.idle = false;
     this.nextPhys = RAM;
     /** Ranges mapPhys and deviceMemory mapped: { at, size, how }. */
     this.mapped = [];
@@ -175,11 +178,10 @@ export class Machine {
       let next = this.events[0]?.at ?? Infinity;
       for (const s of this.sleepers) next = Math.min(next, s.at);
       for (const t of this.timers.values()) next = Math.min(next, t.at);
-      if (next > end) {
-        this.advance(Math.max(0, end - this.now));
-        return false;
-      }
-      this.advance(Math.max(0, next - this.now));
+      this.idle = true;
+      this.advance(Math.max(0, Math.min(next, end) - this.now));
+      this.idle = false;
+      if (next > end) return false;
     }
   }
   /** What `p` comes to, within `ms` (else it throws). */
@@ -206,13 +208,19 @@ export class Machine {
 
   // ----------------------------------------------------------------- memory
 
-  dmaAlloc(bytes, below4G) {
+  /** (`shared`: a SharedArrayBuffer of its own, which other agents may have, too.) */
+  dmaAlloc(bytes, below4G, shared = false) {
     const size = Math.ceil(bytes / PAGE) * PAGE;
     if (below4G) return undefined;
     // (A page between any two: what goes past its end is seen.)
     if (this.nextPhys + size + PAGE > RAM + RAM_SIZE) return undefined;
     const phys = this.nextPhys;
     this.nextPhys += size + PAGE;
+    if (shared) {
+      const own = new SharedArrayBuffer(size);
+      this.dma.push({ phys, size, own: new Uint8Array(own) });
+      return { bytes: own, phys };
+    }
     this.dma.push({ phys, size });
     const at = phys - RAM;
     return { bytes: this.ram.subarray(at, at + size), phys };
@@ -222,9 +230,19 @@ export class Machine {
     const b = this.dma.find(
       (b) => phys >= b.phys && phys + n <= b.phys + b.size,
     );
-    return b === undefined
-      ? null
-      : this.ram.subarray(phys - RAM, phys - RAM + n);
+    if (b === undefined) return null;
+    if (b.own !== undefined)
+      return b.own.subarray(phys - b.phys, phys - b.phys + n);
+    return this.ram.subarray(phys - RAM, phys - RAM + n);
+  }
+  /** SharedArrayBuffers go from agent to agent by numbers. */
+  sharedHandle(b) {
+    let n = this.shared.indexOf(b);
+    if (n < 0) n = this.shared.push(b) - 1;
+    return n;
+  }
+  sharedAdopt(n) {
+    return this.shared[n];
   }
   mapPhys(at, size, uncached) {
     const card = this.card;

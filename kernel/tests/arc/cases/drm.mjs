@@ -4,9 +4,6 @@
 // engines carry out what programs put into their batches: real commands, in
 // their own address spaces. (What's asked wrongly, and everything at random,
 // is drmtest.mjs's, on a GPU that's quicker to have.)
-import fs from "fs";
-import os from "os";
-import path from "path";
 import { makeFirmware } from "../guc.mjs";
 import {
   COMPUTE,
@@ -18,6 +15,7 @@ import {
   System,
   is,
 } from "../programs.mjs";
+import { link, peers } from "../peers.mjs";
 import { boot, test } from "../rig.mjs";
 
 const FILE = makeFirmware();
@@ -25,35 +23,6 @@ const G4 = 2 ** 32;
 /** The driver's agent, and the POSIX kernel's. */
 const DRIVER = 1;
 const POSIX = 5;
-
-/**
- * The rig's kernel has nobody to write to: its driver's agent has from now
- * on (`peers`, by its machine). The bundle is the rig's, made with the first
- * machine, and loaded anew for each.
- */
-let linked = false;
-const peers = (globalThis.__arcpeers = { hears: null, post: () => true });
-async function link() {
-  if (linked) return;
-  await boot({});
-  const file = path.join(os.tmpdir(), `jsos-arctest-${process.pid}.mjs`);
-  let s = fs.readFileSync(file, "utf8");
-  for (const [from, to] of [
-    [
-      /^var onPeer = \(\) => \{\n\};$/m,
-      "var onPeer = (f) => void (globalThis.__arcpeers.hears = f);",
-    ],
-    [
-      /^var postPeer = \(\) => \{\n\};$/m,
-      "var postPeer = (...a) => globalThis.__arcpeers.post(...a);",
-    ],
-  ]) {
-    if (!from.test(s)) throw new Error("the rig's bundle isn't as it was");
-    s = s.replace(from, to);
-  }
-  fs.writeFileSync(file, s);
-  linked = true;
-}
 
 /** Programs' kernel, in time with the driver's machine. */
 class Kernel extends System {

@@ -60,7 +60,14 @@
       "modules": ["font/", "text"]
     },
     "gfxcore": {
-      "modules": ["gfx/", "gpu/client", "gpu/hal", "posix/gpu"]
+      "modules": [
+        "gfx/",
+        "gpu/client",
+        "gpu/hal",
+        "gpu/native/client",
+        "gpu/native/hal",
+        "posix/gpu"
+      ]
     },
     "mediacore": {
       "modules": ["media/"],
@@ -117,6 +124,10 @@
     "webp": {
       "modules": ["webp/", "npm/@stacksjs/ts-webp/"],
       "except": ["webp/later"],
+      "load": "used"
+    },
+    "xe2core": {
+      "modules": ["gfx/xe2/"],
       "load": "used"
     }
   }

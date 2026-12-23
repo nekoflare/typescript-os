@@ -76,6 +76,9 @@ export type CopyRows = {
   pat: number;
 };
 
+/** A picture in a buffer, from its beginning on, for the screen: XRGB8888, linear, `stride` bytes a row, a multiple of 64. */
+export type Picture = { width: number; height: number; stride: number };
+
 /** What a queue is made with. `priority` 0 is the highest, 3 the lowest. */
 export type QueueOptions = {
   instance: number;
@@ -94,6 +97,8 @@ export const END_QUEUE = 5; // queue
 export const BIND = 6; // space, binds, waits, token
 export const RUN = 7; // queue, batch, waits, token
 export const COPY_ROWS = 8; // from, to, rows, waits, token
+export const SHOW = 9; // buffer, picture, waits, token
+export const HIDE = 10;
 export type NativeOp =
   | [typeof MAKE_SPACE, number, boolean]
   | [typeof END_SPACE | typeof END_QUEUE, number]
@@ -102,7 +107,14 @@ export type NativeOp =
   | [typeof MAKE_QUEUE, number, number, Kind, QueueOptions]
   | [typeof BIND, number, readonly Bind[], readonly Token[], Token]
   | [typeof RUN, number, number | null, readonly Token[], Token]
-  | [typeof COPY_ROWS, number, number, CopyRows, readonly Token[], Token];
+  | [typeof COPY_ROWS, number, number, CopyRows, readonly Token[], Token]
+  | [typeof SHOW, number, Picture, readonly Token[], Token]
+  | [typeof HIDE];
+
+/** Where a buffer is: in video memory; in pages of the machine's, wherever there are some; or in one stretch of those, which its client has as memory, too. */
+export type Where = "vram" | "system" | "shared";
+/** What a client is told of a buffer: where its pages are, and `shared` ones' bytes. */
+export type NativeMade = { ranges: Range[]; bytes?: SharedArrayBuffer };
 
 /** What a client is given when it opens one. */
 export type NativeOpened = { client: number; facts: NativeFacts };

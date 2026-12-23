@@ -6,6 +6,7 @@
 import { address } from "@/hw/pci/pci";
 import { addNativeGpu } from "@/gpu/native/gpu";
 import type { NativeOps } from "@/gpu/native/gpu";
+import type { Picture } from "@/gpu/native/protocol";
 import {
   COMPUTE as KIND_COMPUTE,
   COPY as KIND_COPY,
@@ -26,13 +27,14 @@ import {
   patCoherent,
 } from "./cache";
 import { COPIER_ASID, cut, partOf } from "./copy";
+import type { Display } from "./display/display";
 import { COMPUTE, COPY, RENDER, topologyOf } from "./engines";
 import type { Priority } from "./guc/guc";
 import type { Gpu, Queue } from "./queue";
 import { openSpace } from "./space";
 import type { Space } from "./space";
 import { ArcError } from "./types";
-import type { Block, Piece } from "./types";
+import type { Block, Mapped, Piece } from "./types";
 
 const PAGE = 4096;
 const MIB = 1024 * 1024;
@@ -67,6 +69,8 @@ type Memory = {
   readonly size: number;
   /** Where it was bound, and may be still. */
   readonly spaces: Set<Addresses>;
+  /** Where the display reads it, once it was shown. */
+  mapped: Mapped | null;
 };
 
 /** An address space, and what's bound in it: in order, and nothing twice. */
@@ -145,6 +149,7 @@ class Table<T> {
 
 class Native implements NativeOps {
   readonly facts: NativeFacts;
+  readonly screen: NativeOps["screen"];
   private readonly spaces = new Table<Addresses>("address space");
   private readonly memory = new Table<Memory>("buffer");
   private readonly queues = new Table<Opened>("queue");
@@ -152,7 +157,17 @@ class Native implements NativeOps {
   private readonly asids = new Set<number>();
   private bytes = 0;
 
-  constructor(private readonly g: Gpu) {
+  constructor(
+    private readonly g: Gpu,
+    private readonly display: Display | null,
+  ) {
+    this.screen =
+      display === null
+        ? null
+        : {
+            show: (n, p) => this.show(n, p),
+            hide: () => display.hidePicture(),
+          };
     const { card, guc, engines } = g;
     const { facts, vram, dev } = card;
     const t = topologyOf(card);
@@ -363,6 +378,7 @@ class Native implements NativeOps {
         blocks,
         size,
         spaces: new Set(),
+        mapped: null,
       });
       return {
         buffer,
@@ -390,11 +406,21 @@ class Native implements NativeOps {
       return { at: phys, size: length, system: true };
     });
     if (size === 0) throw new ArcError("a buffer of nothing");
-    return this.memory.add({ pieces, blocks: [], size, spaces: new Set() });
+    return this.memory.add({
+      ...{ pieces, blocks: [], size },
+      ...{ spaces: new Set(), mapped: null },
+    });
   }
   async free(n: number): Promise<void> {
     const m = this.memory.take(n);
     this.usable();
+    const { mapped } = m;
+    if (mapped !== null) {
+      m.mapped = null;
+      await this.display!.forget(mapped);
+      await this.g.card.ggtt.unmap(mapped);
+      this.usable();
+    }
     const tables: Block[] = [];
     for (const s of m.spaces)
       for (const b of s.bound.filter((x) => x.buffer === m)) {
@@ -409,6 +435,32 @@ class Native implements NativeOps {
   }
   used(): number {
     return this.bytes;
+  }
+
+  // ----------------------------------------------------------- the screen
+
+  private async show(n: number, p: Picture): Promise<void> {
+    this.usable();
+    const m = this.memory.get(n);
+    const { width, height, stride } = p;
+    if (
+      ![width, height, stride].every(Number.isInteger) ||
+      !(width >= 1 && height >= 1 && stride >= width * 4) ||
+      stride % 64 !== 0 ||
+      stride * height > m.size
+    )
+      throw new ArcError(
+        `no picture is ${width}x${height}, ${stride} bytes a row, in ${m.size}`,
+      );
+    if (m.blocks.length === 0) throw new ArcError("only video memory is shown");
+    m.mapped ??= this.g.card.ggtt.map(
+      m.pieces,
+      "display",
+      `a picture for the screen, ${width}x${height}`,
+    );
+    await this.display!.showPicture({
+      ...{ mapped: m.mapped, width, height, stride },
+    });
   }
 
   // ----------------------------------------------------------- queues
@@ -485,9 +537,12 @@ class Native implements NativeOps {
 const text = (e: unknown): string =>
   e instanceof Error ? e.message : String(e);
 
-/** Step `native`: there's a GPU of the kind "xe" from now on. What's returned says that there isn't any more: the GPU is given up with it, as its clients take back memory of theirs then. */
-export function serveNative(g: Gpu): (why: string) => void {
-  const n = new Native(g);
+/** Step `native`: there's a GPU of the kind "xe" from now on. What's returned says that there isn't any more: the GPU is given up with it, as its clients take back memory of theirs then. `display`: null if the screen isn't the driver's. */
+export function serveNative(
+  g: Gpu,
+  display: Display | null = null,
+): (why: string) => void {
+  const n = new Native(g, display);
   const { facts } = n;
   const gone = addNativeGpu(g.card.dev, n);
   g.card.log.say(
@@ -495,6 +550,8 @@ export function serveNative(g: Gpu): (why: string) => void {
   );
   return (why) => {
     g.giveUp(why);
+    // (What fb.c has is there before anybody draws into it again.)
+    display?.hidePicture();
     gone(why);
   };
 }

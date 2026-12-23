@@ -510,7 +510,7 @@ export const BODIES: Readonly<
     return came ? "they come" : "none came: it goes on polling";
   },
   native(r) {
-    r.unserve = serveNative(made(r.gpu));
+    r.unserve = serveNative(made(r.gpu), r.registered ? r.display : null);
   },
 };
 

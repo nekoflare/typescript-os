@@ -77,8 +77,8 @@ export interface Reach {
 
 export type Xe2 = {
   readonly device: gpu.GPUDevice & gpu.Readback;
-  /** Null: what's drawn can't be shown without being read back (so far). */
-  readonly presenter: gpu.Presenter | null;
+  /** Only for who may show something: agent 0, where the GPU's driver has the screen. */
+  readonly presenter: gpu.Presenter;
 };
 
 /** Who makes machine code of a shader: compile.ts, or a test, which has it from elsewhere. */
@@ -659,7 +659,7 @@ type Frame = {
   writes: Write[];
 };
 
-class Device implements gpu.GPUDevice, gpu.Readback {
+class Device implements gpu.GPUDevice, gpu.Readback, gpu.Presenter {
   readonly features = { has: () => true };
   readonly lost: Promise<{ reason: string; message: string }>;
   onuncapturederror: gpu.GPUDevice["onuncapturederror"] = null;
@@ -1170,6 +1170,59 @@ class Device implements gpu.GPUDevice, gpu.Readback {
     this.finished(frame.batch);
     return queries === null ? null : this.time(queries);
   }
+
+  /** (The display reads linear pictures, whose rows are as many bytes as layOf has them.) */
+  CreateScreen(width: number, height: number): Texture {
+    return this.createTexture({
+      size: [width, height],
+      format: "bgra8unorm",
+      usage: 0,
+    });
+  }
+  async Show(
+    _encoder: gpu.GPUCommandEncoder,
+    texture: gpu.GPUTexture,
+    _box: Rect,
+    times: gpu.GPUQuerySet | null,
+  ): Promise<number | null> {
+    if (this.why !== null) throw new Error(this.why);
+    const { block, lay } = texture as Texture;
+    const queries = times as Queries | null;
+    this.uses(block);
+    if (queries !== null) this.uses(queries.block);
+    const frame = this.take();
+    this.running.add(frame.batch);
+    const sent = this.turn.then(() => this.send(frame));
+    this.turn = sent.catch((e: unknown) =>
+      this.fail(e instanceof Error ? e.message : String(e)),
+    );
+    const { token, done } = await sent;
+    const { client, undone } = this;
+    const { width, height, pitch: stride } = lay;
+    const shown = new Promise<void>((resolve, reject) => {
+      const waits = undone.of([token]);
+      undone.follow((over) =>
+        client.show(
+          block.buffer!,
+          { width, height, stride },
+          waits,
+          (error) => {
+            over(error);
+            if (error === null) resolve();
+            else reject(new Error(error));
+          },
+        ),
+      );
+    });
+    await Promise.all([done, shown]);
+    if (this.why !== null) throw new Error(this.why);
+    this.finished(frame.batch);
+    return queries === null ? null : this.time(queries);
+  }
+  Hide(): void {
+    if (this.why === null) this.client.hide();
+  }
+
   /** Milliseconds between a pair of times. */
   private time({ block }: Queries): number {
     const { buffer, byteOffset } = block.bytes!;
@@ -1207,7 +1260,7 @@ export async function createDevice(
     device.destroy();
     throw e;
   }
-  return { device, presenter: null };
+  return { device, presenter: device };
 }
 /** compile.ts, which reads a module once for all of its shaders. */
 function compiling(options: Partial<Options>): Compile {

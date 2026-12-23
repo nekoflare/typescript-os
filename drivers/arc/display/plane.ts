@@ -94,6 +94,30 @@ export function programPlane(
   arm(card, pipe, SHOW, s.mapped.at);
 }
 
+/** Another picture of the same size and kind as the plane's, from the next vblank on, and not a word of it in the log: it's done for each frame. */
+export function flipPlane(
+  card: Card,
+  pipe: number,
+  s: Pick<Surface, "stride" | "mapped">,
+): void {
+  const { regs } = card;
+  const [c, a] = [PLANE_CTL[pipe]!, PLANE_SURF[pipe]!];
+  regs.quietly(() => {
+    // (It waits for PLANE_SURF, as those do.)
+    regs.write(PLANE_STRIDE[pipe]!, planeStride(s));
+    beforeVblank(card, pipe);
+    regs.together(() => {
+      regs.write(c, SHOW);
+      regs.write(a, s.mapped.at);
+    });
+  });
+}
+/** What's scanned out now. */
+export const live = (card: Card, pipe: number): number =>
+  card.regs.quietly(
+    () => card.regs.read(PLANE_SURFLIVE[pipe]!) & 0xfffff000,
+  ) >>> 0;
+
 /** Off, and its part of the display's buffer given back, from the next vblank on (icl_plane_disable_arm, :912). */
 export function hidePlane(card: Card, pipe: number): void {
   card.regs.write(PLANE_CUS_CTL[pipe]!, 0);

@@ -110,6 +110,8 @@ import type { Levels, Pll } from "./phy";
 import {
   SHOW,
   beforeVblank,
+  flipPlane,
+  live,
   planeSize,
   planeStride,
   programPlane,
@@ -137,6 +139,9 @@ export type Surface = {
   readonly height: number;
   readonly stride: number;
 };
+
+/** A picture that the GPU draws into, as a surface is. */
+export type Picture = Omit<Surface, "block">;
 
 /** What every register that `display` may write was before it wrote any. */
 export type Snapshot = {
@@ -256,6 +261,19 @@ export interface Display {
   /** Another mode (`arc.modes=on`, only after rehearse()): off, the PLL, and on again. If it fails, what was is set again, and it throws; if that does too, it says so. */
   setMode(t: Timing): Promise<Surface>;
   /**
+   * What a client drew (native.ts) is shown instead of the surface that fb.c
+   * draws into: whoever composites the desktop's, a frame after another.
+   * Resolves once it's scanned out and what was before isn't: a vblank later
+   * at the most. One that hasn't the mode's size (any more), or that comes
+   * while a mode is set, is passed over. Throws if it isn't there in 100 ms,
+   * or the display isn't the driver's any more.
+   */
+  showPicture(p: Picture): Promise<void>;
+  /** fb.c's surface again, if one of a client's is there. Doesn't wait. */
+  hidePicture(): void;
+  /** Resolves once those addresses aren't scanned out, nor will be. */
+  forget(m: Mapped): Promise<void>;
+  /**
    * The firmware's picture again: pointer off, the plane's registers as they
    * were, PLANE_SURF last. Doesn't wait (5 ms at the most, for a vblank to
    * pass). After another mode was set that stays, as going back takes
@@ -286,6 +304,9 @@ class Taken implements Display {
   private readonly port: PortName;
   /** What the plane shows, and with what of the display's buffer; null: the firmware's picture, as far as is known. */
   private current: Surface | null = null;
+  /** A client's that's shown instead, for now. */
+  private guest: Picture | null = null;
+  private guests = 0;
   /** The plane was written to: whatever came of it, restore() has something to put back. */
   private touched = false;
   private room: Allocation;
@@ -395,6 +416,7 @@ class Taken implements Display {
     card.regs.post();
     this.touched = true;
     if (this.adapter === null) this.tellPanic();
+    this.guest = null;
     programPlane(card, pipe, s, a);
     await shown(card, pipe, s.mapped.at);
     this.current = s;
@@ -403,6 +425,54 @@ class Taken implements Display {
   }
   async flip(s: Surface): Promise<void> {
     await this.show(s, this.room);
+  }
+
+  // ------------------------------------------------------- clients' pictures
+
+  async showPicture(p: Picture): Promise<void> {
+    const { card, pipe, current } = this;
+    if (this.over || current === null)
+      throw new ArcError("the display isn't the driver's any more");
+    if (
+      this.busy > 0 ||
+      p.width !== current.width ||
+      p.height !== current.height
+    )
+      return;
+    if (this.guests++ === 0)
+      card.log.say(
+        "the screen is composited by the GPU, a picture after another",
+      );
+    // What was drawn has to be where the display reads.
+    flushL2(card);
+    if (l2On(card) !== this.panicFlushes) this.tellPanic();
+    this.guest = p;
+    flipPlane(card, pipe, p);
+    const start = timeNow();
+    // (Unless something else is shown meanwhile.)
+    while (this.guest === p && live(card, pipe) !== p.mapped.at) {
+      if (timeNow() - start > 100)
+        throw new ArcError("a picture isn't shown within 100 ms");
+      await sleep(1);
+    }
+  }
+  hidePicture(): void {
+    const { card, pipe, current } = this;
+    if (this.guest === null || current === null) return;
+    this.guest = null;
+    if (this.over || card.regs.gone) return;
+    flushL2(card);
+    flipPlane(card, pipe, current);
+  }
+  async forget(m: Mapped): Promise<void> {
+    const { card, pipe } = this;
+    if (this.guest?.mapped.at === m.at) this.hidePicture();
+    const start = timeNow();
+    while (live(card, pipe) === m.at) {
+      if (timeNow() - start > 100)
+        throw new ArcError("a picture is still shown after 100 ms");
+      await sleep(1);
+    }
   }
 
   /** `n` frames without trouble, or an ArcError. */

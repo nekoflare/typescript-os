@@ -907,7 +907,8 @@ export class Guc {
       return no(E.parameter, `a TLB invalidation ${hex(w[2])}`);
     this.later(0.03, () => {
       if (kind === 3) {
-        if (!memory.entriesThere)
+        // (The driver may be at others: it tells of those after them.)
+        if (!memory.entriesThere && this.m.idle)
           this.m.fail(
             "the GGTT's TLB is told, and entries written before aren't drained",
           );

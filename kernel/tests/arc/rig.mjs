@@ -43,6 +43,8 @@ const contents = {
     export const physWrite64 = (at, lo, hi) => M.physWrite64(at, lo, hi);
     export const deviceMemory = (at, n) => M.deviceMemory(at, n);
     export const dmaAlloc = (n, low, shared) => M.dmaAlloc(n, low, shared);
+    export const sharedHandle = (b) => M.sharedHandle(b);
+    export const sharedAdopt = (n) => M.sharedAdopt(n);
     export const irqEnable = (on) => M.irqEnable(on);
     export const fbPanicScreen = (w) => M.fbPanicScreen(w);
     export const machineInfo = () => ({ cpu: "simulated", memory: 32 * 2 ** 30, tscHz: 4e9, firmware: "uefi", bootPartition: null });
