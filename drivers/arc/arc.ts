@@ -47,7 +47,12 @@ import {
   takeDisplay,
 } from "./display/display";
 import type { Display, Snapshot, Surface } from "./display/display";
-import { describeTiming, lookAtDisplay, provePicture } from "./display/state";
+import {
+  describeTiming,
+  lookAtDisplay,
+  provePicture,
+  refusals,
+} from "./display/state";
 import type { DisplayState } from "./display/state";
 import { watchPipe } from "./display/underruns";
 import { holdWells } from "./display/wells";
@@ -71,6 +76,7 @@ import { startSlpc } from "./guc/slpc";
 import { startInterrupts, stopInterrupts } from "./irq";
 import { openLog } from "./log";
 import {
+  clearErrors,
   health,
   isAlive,
   lookAtHealth,
@@ -337,6 +343,15 @@ export const BODIES: Readonly<
         ? "the firmware gave no EDID"
         : `the monitor, as the firmware read it: ${monitorName(m)} (${m.manufacturer}), ${m.sizes.map((s) => `${s.width}x${s.height}`).join(" ")}`,
     );
+    // (Before a boot is spent on it.)
+    const { errors } = made(r.alive);
+    const no = refusals(made(r.state));
+    if (errors !== null) no.unshift(`it had ${errors}`);
+    r.log.say(
+      no.length === 0
+        ? "arc=display can take this display over"
+        : `arc=display would leave this display alone: ${no.join("; ")}`,
+    );
     return health(regs);
   },
 
@@ -344,6 +359,7 @@ export const BODIES: Readonly<
     r.was = snapshot(made(r.card), made(r.state));
   },
   underruns(r) {
+    clearErrors(made(r.regs), r.log);
     watchPipe(made(r.card), made(r.state).pipe);
   },
   wells: (r) => holdWells(made(r.card), made(r.state)),
@@ -430,7 +446,8 @@ export const BODIES: Readonly<
       r.log.say("its table doesn't say how many cores a group has");
     else {
       r.log.say(`${n} cores to a group`);
-      steerBy(card.regs, made(card.topology), n);
+      card.topology = { ...made(card.topology), coresAGroup: n };
+      steerBy(card.regs, card.topology);
       // What was read back, and what GuC is given of it, went by 4.
       if (n !== 4) r.saved = setUpEngines(card, r.engines);
     }
@@ -584,6 +601,10 @@ export function start(dev: Device, o: Options): Arc {
   /** What status() says it's doing, why it stopped, and why the GPU is of no use. */
   let doing = "starting";
   let stopped: string | null = null;
+  /** The same with the step's number, for people; what of what's optional failed; and whether arc.until ended it. */
+  let stoppedAt = "";
+  const failed: string[] = [];
+  let reached = false;
   let lost: string | null = null;
   /** It was let go of, or the power goes. */
   let over = false;
@@ -666,8 +687,12 @@ export function start(dev: Device, o: Options): Arc {
       log.stop(why(e));
       if (!(e instanceof ArcError) && e instanceof Error && e.stack)
         log.say(e.stack.split("\n").slice(0, 6).join(" / "));
-      if (s.optional === true && !gone) return true;
+      if (s.optional === true && !gone) {
+        failed.push(s.name);
+        return true;
+      }
       stopped = `stopped at ${s.name}: ${why(e)}`;
+      stoppedAt = `STOPPED at step ${number(s.name)}, ${s.name}: ${why(e)}`;
       return false;
     }
   };
@@ -687,7 +712,8 @@ export function start(dev: Device, o: Options): Arc {
       }
       if (no !== null) {
         stopped = `${level} not begun: ${no}`;
-        log.stop(stopped);
+        stoppedAt = `${LEVELS[LEVELS.indexOf(level) - 1]} is done, but ${level} was NOT BEGUN: ${no}`;
+        log.stop(`not begun: ${no}`, level);
         return false;
       }
     }
@@ -703,10 +729,31 @@ export function start(dev: Device, o: Options): Arc {
       if (over) return false;
       if (o.until === s.name) {
         log.say(`that's all, by arc.until=${s.name}`);
+        reached = true;
         return false;
       }
     }
     return true;
+  };
+
+  /** What came of it, in a sentence. */
+  const outcome = (): string => {
+    if (over) return "ended before all steps were done";
+    if (stopped !== null) return stoppedAt === "" ? stopped : stoppedAt;
+    const done = reached
+      ? `done up to the step ${o.until}, as arc.until wants`
+      : `${o.level}: done`;
+    const no = [
+      ...(lost !== null ? [`the engines ended: ${lost}`] : []),
+      ...(failed.length > 0
+        ? [`these did not work: ${failed.join(", ")}`]
+        : []),
+      ...(r.alive !== null && r.alive.errors !== null ? [r.alive.errors] : []),
+    ];
+    if (no.length > 0) return `${done}, but ${no.join("; ")}`;
+    if (o.level === "look" && r.state !== null && refusals(r.state).length > 0)
+      return `${done}, but arc=display would not take this display: ${refusals(r.state).join("; ")}`;
+    return `${done}, and all as expected`;
   };
 
   let ready: () => void = () => {};
@@ -735,7 +782,10 @@ export function start(dev: Device, o: Options): Arc {
       stopped = why(e);
       log.stop(stopped);
     })
-    .finally(ready);
+    .finally(() => {
+      log.over(outcome());
+      ready();
+    });
 
   let healthy = "";
   let looked = -Infinity;

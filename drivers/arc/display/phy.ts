@@ -17,6 +17,7 @@ import {
 import type { Reg } from "../regs";
 import { ArcError } from "../types";
 import type { Card } from "../types";
+import { waitFor } from "./plane";
 import { describeWords } from "./pll";
 import type { PllWords } from "./pll";
 import { portIndex } from "./state";
@@ -313,15 +314,16 @@ async function powerdown(
   card: Card,
   port: PortName,
   state: number,
+  anyway = false,
 ): Promise<void> {
   const { regs } = card;
   const i = portIndex(port);
   const ctl2 = PORT_BUF_CTL2[i]!;
   regs.modify(ctl2, POWERDOWN_STATES, state * 0x110000);
   for (const lane of LANES)
-    await regs.wait(PORT_M2P_MSGBUS_CTL[lane][i]!, PENDING, 0, 1);
+    await waitFor(card, anyway, PORT_M2P_MSGBUS_CTL[lane][i]!, PENDING, 0, 1);
   regs.modify(ctl2, 0, POWERDOWN_UPDATE);
-  await regs.wait(ctl2, POWERDOWN_UPDATE, 0, 2);
+  await waitFor(card, anyway, ctl2, POWERDOWN_UPDATE, 0, 2);
 }
 
 /** The PLL off (intel_cx0pll_disable, :3493), and on with those words (intel_cx0pll_enable, :3171). */
@@ -344,31 +346,34 @@ async function resetLanes(
   card: Card,
   port: PortName,
   clocked: Lane,
+  anyway: boolean,
 ): Promise<void> {
   const { regs } = card;
   const i = portIndex(port);
   const ctl2 = PORT_BUF_CTL2[i]!;
   const clock = PORT_CLOCK_CTL[i]!;
-  await regs.wait(PORT_BUF_CTL1[i]!, PHY_READY, PHY_READY, 0.1);
+  await waitFor(card, anyway, PORT_BUF_CTL1[i]!, PHY_READY, PHY_READY, 0.1);
   regs.modify(ctl2, 0, PIPE_RESET);
   // (Linux: 10 µs, and the reference clock's, too.)
-  await regs.wait(ctl2, IN_RESET, IN_RESET, 0.1);
+  await waitFor(card, anyway, ctl2, IN_RESET, IN_RESET, 0.1);
   regs.modify(clock, ofBoth(refRequest), refRequest(clocked));
-  await regs.wait(clock, ofBoth(refAck), refAck(clocked), 0.1);
-  await powerdown(card, port, P2);
+  await waitFor(card, anyway, clock, ofBoth(refAck), refAck(clocked), 0.1);
+  await powerdown(card, port, P2, anyway);
   // intel_cx0_setup_powerdown: P2 is ready, P0 active, no delay between lanes.
   regs.modify(ctl2, 0xf0, P2 * 16);
   regs.modify(PORT_BUF_CTL3[i]!, 0xff0f, 0);
   regs.modify(ctl2, PIPE_RESET, 0);
-  await regs.wait(ctl2, IN_RESET, 0, 15);
+  await waitFor(card, anyway, ctl2, IN_RESET, 0, 15);
 }
 
+/** The PLL on with `words`; `anyway`: as waitFor() has it, and what the PHY was given isn't read back. */
 export async function startPll(
   card: Card,
   port: PortName,
   kHz: number,
   words: PllWords,
   reversed: boolean,
+  anyway = false,
 ): Promise<void> {
   const { regs, log } = card;
   const i = portIndex(port);
@@ -385,8 +390,8 @@ export async function startPll(
     (reversed ? LANE1_CLOCK : 0) + UNGATED + MAX_PCLK,
   );
   // 2, 3. Out of reset, and ready.
-  await resetLanes(card, port, lane);
-  await powerdown(card, port, P2);
+  await resetLanes(card, port, lane, anyway);
+  await powerdown(card, port, P2, anyway);
   // 5. intel_c20_pll_program (:2828): the context that isn't in use is written, and put in use.
   const b = bus.read(0, SERDES_RATE) & CONTEXT;
   const into = 1 - b;
@@ -397,11 +402,13 @@ export async function startPll(
   store(CMN, words.cmn);
   store(MPLLB, words.mpllb);
   // (Linux goes by its messages having been answered. It costs little to look.)
-  const back = [
-    [TX, words.tx],
-    [CMN, words.cmn],
-    [MPLLB, words.mpllb],
-  ] as const;
+  const back = anyway
+    ? []
+    : ([
+        [TX, words.tx],
+        [CMN, words.cmn],
+        [MPLLB, words.mpllb],
+      ] as const);
   for (const [at, w] of back)
     w.forEach((v, n) => {
       const is = bus.load(at[into]! - n);
@@ -421,7 +428,7 @@ export async function startPll(
   regs.write(DDI_CLK_VALFREQ[i]!, kHz);
   regs.modify(clock, ofBoth(pllRequest), pllRequest(lane));
   // (Linux: 3200 µs.)
-  await regs.wait(clock, ofBoth(pllAck), pllAck(lane), 4);
+  await waitFor(card, anyway, clock, ofBoth(pllAck), pllAck(lane), 4);
 }
 
 /** The transmitters' levels for TMDS (intel_cx0_phy_set_signal_levels, :479): `levels`, or Linux's (swing 48, no emphasis). */

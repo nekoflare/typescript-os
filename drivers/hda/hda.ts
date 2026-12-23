@@ -906,12 +906,14 @@ export const hdaDriver: Driver = {
     class: "Media",
   },
   // (Of a card whose display another driver has, the sound of its HDMI: nobody
-  // powers it as it needs once drivers/arc sets modes. It has no sound then.)
+  // powers it as it needs once drivers/arc sets modes, and at arc=look nothing
+  // of the card is written. No option, or one there isn't, is `look`, as it is
+  // there. It has no sound then.)
   accepts: (dev) =>
     !(
       dev.pci?.vendorId === 0x8086 &&
       dev.pci.deviceId === 0xe2f7 &&
-      ["display", "gpu"].includes(bootOption("arc") ?? "")
+      bootOption("arc")?.trim().toLowerCase() !== "off"
     ),
   probe(dev): DriverInstance | null {
     if (!interruptsRunning()) return null;

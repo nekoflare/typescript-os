@@ -238,6 +238,23 @@ test("drm: batches on every engine", async (t) => {
   await clean(t, rig);
 });
 
+test("drm: batches at the top of the address space, where iris has them", async (t) => {
+  const rig = await whole();
+  const { k } = rig;
+  const p = await drawer(k);
+  p.next = 2 ** 48 - 64 * MIB;
+  const batch = await p.buffer(65536);
+  const target = await p.buffer(PAGE);
+  // (Its bit 47 goes on to the top, in the call too.)
+  batch.va += 0xffff * 2 ** 48;
+  for (const kind of [RENDER, COPY, COMPUTE]) {
+    await p.draw(batch, [store(target.va + 8, 0x100 + kind)], kind);
+    t.same(`${kind}: it ran`, p.peek(target.at + 8), 0x100 + kind);
+  }
+  p.kill();
+  await clean(t, rig);
+});
+
 test("drm: a queue waits for another, and what's unbound for both", async (t) => {
   const rig = await whole();
   const { k } = rig;

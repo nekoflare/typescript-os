@@ -239,6 +239,22 @@ export const PIPE_CHICKEN = pipes(
   "display/intel_display_regs.h:1788",
   some(0x40008080),
 );
+/** 31 and 30: a table before and after the color conversion. */
+export const GAMMA_MODE = pipes(
+  "GAMMA_MODE",
+  0x4a480,
+  "display/intel_color_regs.h:71",
+  mode,
+  0x800,
+);
+/** 31: colors are converted; 30: and once more, on their way out, as for a TV's range. */
+export const PIPE_CSC_MODE = pipes(
+  "PIPE_CSC_MODE",
+  0x49028,
+  "display/intel_color_regs.h:92",
+  mode,
+  0x100,
+);
 /** The line that's shown, and how many frames were. */
 export const PIPEDSL = pipes(
   "PIPEDSL",

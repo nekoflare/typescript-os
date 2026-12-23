@@ -7,7 +7,7 @@
 // holdWells(), takeDisplay() and surface(), firstFlip(), registerAdapter(),
 // givePointer(), readEdid(), rehearse(), and registerAdapter() again with
 // `modes`. Whatever of them changes what agent 0 was told tells it.
-import { deviceMemory, fbEdid, fbPanicScreen } from "jsos:intrinsics";
+import { deviceMemory, fbEdid, fbPanicScreen, timeNow } from "jsos:intrinsics";
 import { displayModesChanged, registerDisplayAdapter } from "@/display-adapter";
 import type {
   DisplayAdapter,
@@ -15,6 +15,7 @@ import type {
   HardwareCursor,
   Mode,
 } from "@/display-adapter";
+import { driverLog } from "@/hw/driverlog";
 import { removeDevice } from "@/hw/device";
 import type { Device } from "@/hw/device";
 import { addMonitor, monitorName, parseEdid } from "@/hw/display/edid";
@@ -38,10 +39,12 @@ import {
   DE_PIPE_IER,
   DE_PIPE_IIR,
   DE_PIPE_IMR,
+  GAMMA_MODE,
   HSW_NDE_RSTWRN_OPT,
   HSW_PWR_WELL_CTL2,
   PIPESRC,
   PIPE_CHICKEN,
+  PIPE_CSC_MODE,
   PIPE_MISC,
   PLANE_BUF_CFG,
   PLANE_COLOR_CTL,
@@ -161,6 +164,8 @@ const OF_PIPE: readonly (readonly Reg[])[] = [
   CHICKEN_TRANS,
   PIPE_MISC,
   PIPE_CHICKEN,
+  GAMMA_MODE,
+  PIPE_CSC_MODE,
   VIDEO_DIP_CTL,
   ...VIDEO_DIP_AVI_DATA,
   VIDEO_DIP_GCP,
@@ -279,9 +284,13 @@ class Taken implements Display {
   monitor: Monitor | undefined = undefined;
   private readonly pipe: number;
   private readonly port: PortName;
-  /** What the plane shows, and with what of the display's buffer; null: the firmware's picture. */
+  /** What the plane shows, and with what of the display's buffer; null: the firmware's picture, as far as is known. */
   private current: Surface | null = null;
+  /** The plane was written to: whatever came of it, restore() has something to put back. */
+  private touched = false;
   private room: Allocation;
+  /** What the firmware's plane had of it. */
+  private readonly firmwares: Allocation;
   private latencies: Latencies | null = null;
   private pointer: Pointer | null = null;
   /** The firmware's PLL and levels, once rehearsed. */
@@ -314,12 +323,13 @@ class Taken implements Display {
     this.port = s.port;
     this.timing = s.timing;
     const v = (l: readonly Reg[]): number => was.registers.get(l[s.pipe]!) ?? 0;
-    this.room = {
+    this.firmwares = {
       first: s.buffer[0],
       end: s.buffer[1],
       levels: PLANE_WM.map(v),
       transition: v(PLANE_WM_TRANS),
     };
+    this.room = this.firmwares;
   }
 
   get cursor(): HardwareCursor | null {
@@ -381,6 +391,8 @@ class Taken implements Display {
     // What the CPU drew has to be where the display reads.
     flushL2(card);
     card.regs.post();
+    this.touched = true;
+    if (this.adapter === null) this.tellPanic();
     programPlane(card, pipe, s, a);
     await shown(card, pipe, s.mapped.at);
     this.current = s;
@@ -544,6 +556,29 @@ class Taken implements Display {
     this.pll = pll;
   }
 
+  /**
+   * The display's buffer shared out for a picture that wide in mode `t`. In
+   * the firmware's own mode what the firmware had will do, if Linux's sums
+   * want more.
+   */
+  private roomFor(
+    t: Timing,
+    width: number,
+  ): { plane: Allocation; pointer: Allocation | null } {
+    if (this.pointer !== null) return this.split(t, width);
+    this.latencies ??= readLatencies(this.card.regs);
+    const { buffer, timing, width: theirs } = this.was.state;
+    try {
+      return {
+        plane: allocateWhole(t, width, this.latencies, buffer[0], buffer[1]),
+        pointer: null,
+      };
+    } catch (e) {
+      if (width !== theirs || !sameTiming(t, timing)) throw e;
+      return { plane: this.firmwares, pointer: null };
+    }
+  }
+
   setMode(t: Timing): Promise<Surface> {
     // One after another.
     const done = this.setting.then(() => this.change(t));
@@ -563,16 +598,9 @@ class Taken implements Display {
     const words = pllFor(t.clock);
     const signal = signalFor(t, this.monitor);
     const to = this.surfaceFor(t);
-    const roomFor = (t: Timing, width: number) => {
-      if (this.pointer !== null) return this.split(t, width);
-      this.latencies ??= readLatencies(regs);
-      const [first, end] = this.was.state.buffer;
-      return {
-        plane: allocateWhole(t, width, this.latencies, first, end),
-        pointer: null,
-      };
-    };
-    const rooms = roomFor(t, to.width);
+    const rooms = this.roomFor(t, to.width);
+    // For the way back, too: once the picture's gone it'd be too late.
+    const roomsBack = this.roomFor(this.timing, current.width);
     const picture = async (s: Surface, r: typeof rooms): Promise<void> => {
       await this.show(s, r.plane);
       await vblanks(card, pipe, 2);
@@ -604,12 +632,13 @@ class Taken implements Display {
         if (regs.gone || this.over) throw e;
         const what = `${describeTiming(t)} didn't take: ${(e as Error).message}`;
         log.say(`${what}. Going back to ${describeTiming(before.timing)}`);
-        const rooms = roomFor(before.timing, current.width);
         for (let tries = 1; ; tries++)
           try {
             this.pointer?.pause();
-            await this.upAgain(before, pll);
-            await picture(current, rooms);
+            // (From the second time on as Linux does it: what doesn't answer in
+            // time is told, and passed over.)
+            await this.upAgain(before, pll, tries > 1);
+            await picture(current, roomsBack);
             this.half = null;
             break;
           } catch (again) {
@@ -630,16 +659,17 @@ class Taken implements Display {
   private async upAgain(
     before: { timing: Timing; signal: Signal | null },
     pll: Pll,
+    anyway: boolean,
   ): Promise<void> {
     const { card, pipe, port, was, levels } = this;
     const { timing, signal } = before;
     await pipeDown(card, pipe, port, true);
     this.alive();
     this.half = timing;
-    if (signal === null) await pipeUpAsBefore(card, was, pll, levels);
+    if (signal === null) await pipeUpAsBefore(card, was, pll, levels, anyway);
     else {
       const ours = { words: pllFor(timing.clock), reversed: pll.reversed };
-      await pipeUp(card, pipe, port, timing, ours, signal, levels);
+      await pipeUp(card, pipe, port, timing, ours, signal, levels, anyway);
     }
     this.alive();
   }
@@ -758,10 +788,26 @@ class Taken implements Display {
     put(PLANE_SURF[pipe]!, s.mapped.at);
     return Float64Array.from(out);
   }
+  /** The writes that put the firmware's picture back, with no pointer over it, all from the snapshot. */
+  private firmwareWrites(): Float64Array {
+    const { card, pipe, was } = this;
+    const out: number[] = [];
+    const put = (l: readonly Reg[], v: number): void =>
+      void out.push(0, card.facts.bar0 + l[pipe]!.at, v);
+    for (const l of [CURCNTR, CURPOS, CURBASE]) put(l, 0);
+    for (const l of [...OF_PLANE, PLANE_CTL, PLANE_SURF])
+      put(l, was.registers.get(l[pipe]!) ?? 0);
+    return Float64Array.from(out);
+  }
   private tellPanic(): void {
-    if (this.adapter === null || this.current === null || this.over) return;
+    if (this.over) return;
     this.panicFlushes = l2On(this.card);
-    if (!fbPanicScreen(this.panicWrites(this.current)))
+    let writes: Float64Array;
+    // Until agent 0 is told of our surface, fb.c draws into the firmware's picture.
+    if (this.adapter === null) writes = this.firmwareWrites();
+    else if (this.current !== null) writes = this.panicWrites(this.current);
+    else return;
+    if (!fbPanicScreen(writes))
       this.card.log.say("display: the panic screen doesn't take its writes");
   }
 
@@ -771,9 +817,11 @@ class Taken implements Display {
     if (this.over) return;
     this.over = true;
     const { card } = this;
-    if (this.current === null || card.regs.gone) return;
+    if (!this.touched || card.regs.gone) return;
     try {
       this.putBack();
+      // (With an adapter, its writes go when agent 0 has another: handBack.)
+      if (this.adapter === null) fbPanicScreen();
     } catch (e) {
       // (Whoever takes the driver away has more to do.)
       card.log.say(`display: it can't be given back: ${(e as Error).message}`);
@@ -792,18 +840,23 @@ class Taken implements Display {
       );
     if (this.signal !== null || this.half !== null) {
       const { width, height } = this.back();
-      const [first, end] = was.state.buffer;
-      const a = allocateWhole(
-        this.half ?? this.timing,
-        width,
-        (this.latencies ??= readLatencies(regs)),
-        first,
-        end,
-      );
       regs.write(PLANE_SIZE[pipe]!, planeSize({ width, height }));
-      PLANE_WM.forEach((l, i) => regs.write(l[pipe]!, a.levels[i] ?? 0));
-      regs.write(PLANE_WM_TRANS[pipe]!, a.transition);
-      regs.write(PLANE_BUF_CFG[pipe]!, bufferConfig(a));
+      const [first, end] = was.state.buffer;
+      try {
+        const a = allocateWhole(
+          this.half ?? this.timing,
+          width,
+          (this.latencies ??= readLatencies(regs)),
+          first,
+          end,
+        );
+        PLANE_WM.forEach((l, i) => regs.write(l[pipe]!, a.levels[i] ?? 0));
+        regs.write(PLANE_WM_TRANS[pipe]!, a.transition);
+        regs.write(PLANE_BUF_CFG[pipe]!, bufferConfig(a));
+      } catch (e) {
+        // A picture that may flicker is better than none: the firmware's own share stays.
+        card.log.say(`display: ${(e as Error).message}`);
+      }
     }
     beforeVblank(card, pipe);
     regs.together(() => {
@@ -877,7 +930,8 @@ async function copyPicture(card: Card, s: Surface): Promise<boolean> {
  * of its own, and it's flipped to. So a boot that ends here shows the
  * desktop's boot with a number, not black. No underrun or fault for 10
  * frames, or restore() and a throw. With `back`, as arc.until=flip has it,
- * it goes back by itself after 10 s.
+ * it goes back by itself after 10 s, in which the log, that fb.c still draws
+ * into the firmware's picture, is copied into ours every second.
  */
 export async function firstFlip(
   card: Card,
@@ -890,11 +944,13 @@ export async function firstFlip(
     log.say(
       "the picture there is can't be read: ours is black but for a number",
     );
-  drawNumber(
-    card.vram.words(s.block),
-    s,
-    STEPS.findIndex((x) => x.name === "flip") + 1,
-  );
+  const number = (): void =>
+    drawNumber(
+      card.vram.words(s.block),
+      s,
+      STEPS.findIndex((x) => x.name === "flip") + 1,
+    );
+  number();
   const { pipe } = facts.boot;
   troubles(card, pipe);
   try {
@@ -909,7 +965,18 @@ export async function firstFlip(
   }
   if (!back) return;
   log.say("it stays for 10 s, and then the firmware's picture is there again");
-  await sleep(10000);
+  // (That it worked is on the disk before anything else can go wrong.)
+  await driverLog("arc")
+    .kept()
+    .catch(() => {});
+  const until = timeNow() + 10000;
+  while (timeNow() < until && !card.regs.gone) {
+    if (await copyPicture(card, s)) {
+      number();
+      card.regs.post();
+    }
+    await sleep(Math.max(0, Math.min(1000, until - timeNow())));
+  }
   d.restore();
   await shown(card, pipe, facts.boot.surface);
   log.say("the firmware's picture is there again");

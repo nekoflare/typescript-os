@@ -86,7 +86,7 @@ export interface Registers {
 export interface Log {
   /**
    * A step begins: "arc: 05 proof". Returns once that and all before is on
-   * the disk (driverlog.ts). If that takes 5 s, a step that writes anything
+   * the disk (driverlog.ts). If that takes 30 s, a step that writes anything
    * to the card isn't begun (an ArcError), unless arc.nolog=on.
    */
   step(name: string): Promise<void>;
@@ -94,8 +94,10 @@ export interface Log {
   say(line: string): void;
   /** It's done: "arc: 05 ok: ...". */
   ok(result?: string): void;
-  /** It isn't: "arc: 05 STOP: ...". */
-  stop(why: string): void;
+  /** It isn't: "arc: 05 STOP: ...", or with a level's name for the number, where its first step isn't begun. */
+  stop(why: string, instead?: string): void;
+  /** All steps are done, or as far as they go: what came of it, for whoever photographs the screen. */
+  over(result: string): void;
 }
 
 /** The picture the firmware left, as the display's registers and the GGTT have it, proven to be the bootloader's. */
@@ -147,6 +149,8 @@ export type Topology = {
   readonly ccs: number;
   /** The timestamps' clock. */
   readonly clockHz: number;
+  /** Cores to a group, for steering, once GuC's table has said it: 4 until then. */
+  readonly coresAGroup?: number;
 };
 
 /** The card, for all parts that do something with it. */

@@ -187,13 +187,13 @@ const CORES_A_GROUP = 4;
 /**
  * The copy of a steered register that's sure to be there: xe/xe_gt_mcr.c's
  * tables for 20.01, looked through in its order. Four cores to a group,
- * until GuC's table says it (`coresAGroup`). Null: it isn't in any, or its
+ * until GuC's table says it (`t.coresAGroup`). Null: it isn't in any, or its
  * copies are known only by the fuses, which haven't been read (`t` null).
  */
 export function steeringOf(
   t: Topology | null,
   r: Reg,
-  coresAGroup = CORES_A_GROUP,
+  coresAGroup = t?.coresAGroup ?? CORES_A_GROUP,
 ): { group: number; instance: number } | null {
   const of = STEERING.find((s) =>
     s.ranges.some(([from, to]) => r.at >= from && r.at <= to),

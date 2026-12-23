@@ -333,7 +333,7 @@ class Engine {
         root: s[0x31] * 2 ** 32 + (ldw - (ldw % PAGE)),
         asid: s[0x2f],
       };
-      // (0 is the driver's own copier's.)
+      // (The last is the driver's own copier's.)
       const other = this.w.asids.get(c.space.asid);
       if (other !== undefined && other !== c.space.root)
         this.fail(`two spaces are number ${c.space.asid} in the TLB`);
@@ -675,11 +675,9 @@ class Guc {
     }
     await this.wait(0.05);
     const { memory } = this.w.card;
-    memory.forgetGgtt();
-    if (what === "all") {
-      memory.forget();
-      this.w.asids.clear();
-    }
+    if (what === "ggtt") return memory.forgetGgtt();
+    memory.forget(what);
+    this.w.asids.delete(what);
   }
   close(why) {
     this.closed ??= why;

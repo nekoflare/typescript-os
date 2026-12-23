@@ -1,6 +1,7 @@
 // The driver's core (registers.ts, look.ts, pcode.ts, gt.ts and arc.ts's
 // steps) against the whole card. What it refuses, and each of its functions
 // by itself, are coretest.mjs's.
+import { makeFirmware } from "../guc.mjs";
 import { boot, test } from "../rig.mjs";
 
 /** A boot of the driver with these options, until its steps are done. */
@@ -36,10 +37,84 @@ test("core: arc=look finds nothing wrong, and changes nothing", async (t) => {
   t.check("the firmware's picture", firmwares(card));
 });
 
-test("core: a card with errors is only looked at", async (t) => {
+test("core: errors from before are cleared, and it goes on", async (t) => {
+  const errors = { fatal: 4, nonfatal: 1, correctable: 1 };
+  const looks = await drive({}, { card: { faults: { errors } } });
+  t.check("look goes on", said(looks.m, /^arc: 06 ok/));
+  t.check("and has them told", said(looks.m, /a fatal hardware error/));
+  t.same("they stay", looks.card.faults.errors, errors);
+  t.same("nothing was written", looks.card.writes, []);
+  const { m, card } = await drive(
+    { arc: "display" },
+    { card: { faults: { errors } } },
+  );
+  t.check("they're logged", said(m, /from before, and cleared: a correct/));
+  t.same("and gone", card.faults.errors, {});
+  t.check("display goes on", said(m, /^arc: 15 ok/));
+  const clean = await drive({ arc: "display" });
+  t.check(
+    "nothing is written to clear nothing",
+    !said(clean.m, /w (DEV_ERR|GFX_MSTR)/),
+  );
+});
+
+test("core: look says whether display could go on", async (t) => {
+  t.check(
+    "it can",
+    said((await drive({})).m, /arc=display can take this display over/),
+  );
+  // PS_CTRL(A, 0): a scaler is on.
+  const { m, card } = await drive(
+    {},
+    { card: { faults: { reads: { 0x68180: 0x80000000 } } } },
+  );
+  t.check(
+    "or why not",
+    said(m, /would leave this display alone: the picture is scaled/),
+    m.log.filter((l) => /arc=display/.test(l)).join(),
+  );
+  t.check("and it's no stop", said(m, /^arc: 06 ok/) && !said(m, /STOP/));
+  t.same("nothing was written", card.writes, []);
+});
+
+test("core: registers that Linux only writes may read as they like", async (t) => {
+  // XEHPC_L3CLOS_MASK(3), CCS_MODE, and rcs0's RING_HWS_PGA.
+  const { m, driver } = await drive(
+    { arc: "gpu", log: "10" },
+    {
+      files: { "bmg_guc_70.bin": makeFirmware() },
+      card: { faults: { reads: { 0xb1ac: 0, 0x14804: 0, 0x2080: 0 } } },
+    },
+  );
+  t.check("told", said(m, /XEHPC_L3CLOS_MASK3 reads 0x0/), "the first");
+  t.check("told", said(m, /CCS_MODE reads 0x00000000/), "the second");
+  t.check("told", said(m, /RING_HWS_PGA.* reads 0x00000000/), "the third");
+  t.check("all the way", said(m, /^arc: 36 ok/), driver.status());
+});
+
+test("core: eight cores to a group, as GuC's table says", async (t) => {
+  // The first there is: 1, 1 as long as it's taken for four, and then 0, 5.
+  const { m, card, arc, driver } = await drive(
+    { arc: "gpu", "arc.until": "goldens", log: "10" },
+    {
+      files: { "bmg_guc_70.bin": makeFirmware() },
+      card: { coresAGroup: 8, geometry: 0xfffe0, compute: 0xfffe0 },
+    },
+  );
+  t.check("it's known", said(m, /8 cores to a group/));
+  t.check("all goes on", said(m, /^arc: 31 ok/), driver.status());
+  const { HALF_SLICE_CHICKEN7 } = arc["regs/index"];
+  t.same(
+    "where GuC is to read it",
+    card.guc.ads.copies.get(HALF_SLICE_CHICKEN7.at),
+    "0,5",
+  );
+});
+
+test("core: a card whose own firmware failed is only looked at", async (t) => {
   const { m, driver } = await drive(
     { arc: "gpu" },
-    { card: { faults: { errors: { nonfatal: 1, correctable: 1 } } } },
+    { card: { faults: { errors: { nonfatal: 1 << 17 } } } },
   );
   t.check("look goes on", said(m, /^arc: 06 ok/));
   t.check("display isn't begun", !said(m, /^arc: 07/));

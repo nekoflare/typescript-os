@@ -5,7 +5,7 @@
 // isn't touched here.
 import { pciVectors } from "@/hw/pci/msi";
 import { COMPUTE, COPY, RENDER } from "./engines";
-import { errorsIn } from "./look";
+import { clearErrors, errorsIn } from "./look";
 import {
   BCS_RSVD_INTR_MASK,
   CCS0_CCS1_INTR_MASK,
@@ -178,9 +178,11 @@ function serve(card: Card, users: InterruptUsers): boolean {
       }
     regs.write(GT_INTR_DW[bank], which);
   }
-  const { all, fatal } = errorsIn(regs, master);
+  // (Each is cleared where it's from, too, or it might come for ever.)
+  const { all, firmwares, fatal, latched } = errorsIn(regs, master);
   for (const e of all) log.say(e);
-  if (fatal) throw new ArcError(all.join("; "));
+  for (const [r, v] of latched) if (v !== 0) regs.write(r, v);
+  if (fatal || firmwares !== null) throw new ArcError(all.join("; "));
 
   // (Whom they're for may do much: only once all are acknowledged.)
   for (const who of came) {
@@ -207,6 +209,7 @@ function serve(card: Card, users: InterruptUsers): boolean {
  */
 export function startInterrupts(card: Card, users: InterruptUsers): void {
   const { dev, regs, log } = card;
+  clearErrors(regs, log);
   reset(regs);
   const state = { on: true };
   let nobodys = 0;

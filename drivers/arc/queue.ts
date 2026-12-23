@@ -15,6 +15,7 @@ import { endGt } from "./gt";
 import type { Guc, Priority } from "./guc/guc";
 import { BEGUN_AT, CLOCK_AT, FINISHED_AT, jobWords } from "./ring";
 import type { Job } from "./ring";
+import { changedSpaces } from "./space";
 import type { Space } from "./space";
 import { ArcError } from "./types";
 import type { Block, Card } from "./types";
@@ -336,6 +337,8 @@ class EngineGpu implements Gpu {
   /** Tables to be given back, and whether the TLB is being asked. */
   private retired: Block[] = [];
   private asking = false;
+  /** What the TLB was asked to forget, and hasn't yet. */
+  private readonly forgetting = new Set<Promise<void>>();
 
   constructor(
     readonly card: Card,
@@ -464,8 +467,18 @@ class EngineGpu implements Gpu {
   }
   async forget(): Promise<void> {
     this.usable();
+    // A space at a time, as Linux does. What was asked before may be on its
+    // way still, and is waited for: its spaces aren't among the changed now.
+    const spaces = changedSpaces(this.card);
+    for (const asid of spaces) {
+      const told = this.guc.invalidate(asid);
+      const done = (): void => void this.forgetting.delete(told);
+      this.forgetting.add(told);
+      told.then(done, done);
+    }
+    spaces.clear();
     try {
-      await this.guc.invalidate("all");
+      await Promise.all(this.forgetting);
     } catch (e) {
       this.giveUp(message(e));
       throw e;

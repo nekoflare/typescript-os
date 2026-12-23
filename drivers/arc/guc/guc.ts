@@ -50,8 +50,8 @@ export interface Guc {
   tell(words: readonly number[], room?: number): Promise<void>;
   /** Reads what it said: at an interrupt. (It's looked every 100 ms besides, and every ms while something's expected.) */
   poll(): void;
-  /** The TLB forgets the GGTT, or everything. Resolves when it says so; if it doesn't in 2250 ms, that's onLost, and it rejects: what was mapped stays taken then. */
-  invalidate(what: "ggtt" | "all"): Promise<void>;
+  /** The TLB forgets the GGTT, or all of the address space of that number. Resolves when it says so; if it doesn't in 2250 ms, that's onLost, and it rejects: what was mapped stays taken then. */
+  invalidate(what: "ggtt" | number): Promise<void>;
   /** A context: `descriptor` is of context.ts, `id` ours (0 to 65534), `mask` its engines of the class, by their logical numbers. */
   register(c: {
     id: number;
@@ -155,9 +155,16 @@ export async function firstLoad(card: Card, f: GucFile): Promise<Uint8Array> {
 
 // Messages (xe/abi/guc_actions_abi.h).
 const INVALIDATE = 0x7000;
-const INVALIDATE_ALL = 0x7002;
-/** Everything in flight is done first (15:8 = 0), and caches are flushed (31); 7:0 is what: all, or 3, the GGTT for GuC. */
+/**
+ * Everything in flight is done first (15:8 = 0), and caches are flushed (31);
+ * 7:0 is what: 3, the GGTT for GuC; 1, addresses of a space: its number, where
+ * they begin, and the power of two of the pages. Linux says nothing else on a
+ * B580 (xe/xe_guc_tlb_inval.c:174, xe/xe_tlb_inval.c:356): there's a kind 0,
+ * all, too, and a message 0x7002, which a B580's GuC doesn't know.
+ */
 const FLUSH = 0x80000000;
+/** All 48 bits of addresses, in pages: 2^36. */
+const SPACE_PAGES = 36;
 const OPT_IN = 0x550e;
 /** A bad address's type is said (0x4001), and a context waiting for a semaphore makes way for others (0x4003): xe/xe_guc.c:630. */
 const OPT_INS = [0x40010000, 0x40030000] as const;
@@ -307,7 +314,7 @@ class Running implements Guc {
     this.channel?.poll();
   }
 
-  async invalidate(what: "ggtt" | "all"): Promise<void> {
+  async invalidate(what: "ggtt" | number): Promise<void> {
     const { ring } = this;
     do this.tlb = (this.tlb % TLB_LAST) + 1;
     while (this.forgetting.has(this.tlb));
@@ -318,9 +325,9 @@ class Running implements Guc {
     );
     try {
       await ring.tell(
-        what === "all"
-          ? [INVALIDATE_ALL, n, FLUSH]
-          : [INVALIDATE, n, FLUSH + 3],
+        what === "ggtt"
+          ? [INVALIDATE, n, FLUSH + 3]
+          : [INVALIDATE, n, FLUSH + 1, what, 0, 0, SPACE_PAGES],
         ROOM.tlb,
       );
       const did = await Promise.race([forgot, t.done.then(() => false)]);

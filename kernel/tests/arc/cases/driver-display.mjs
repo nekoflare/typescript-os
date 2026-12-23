@@ -351,6 +351,11 @@ test("display: what stops it leaves the firmware's picture", async (t) => {
   for (const [what, faults, like] of [
     ["flips that don't happen", { flipStuck: true }, /STOP: PLANE_SURFLIVE/],
     [
+      "flips that happen, though PLANE_SURFLIVE says otherwise",
+      { surfLiveOdd: true },
+      /STOP: PLANE_SURFLIVE/,
+    ],
+    [
       "underruns",
       { underruns: true },
       /STOP: with a surface of ours: an underrun/,
@@ -535,6 +540,25 @@ test("display: the panic screen", async (t) => {
   t.same("without the pointer", p.pointer, null);
 });
 
+test("display: the panic screen before agent 0 draws into our surface", async (t) => {
+  const r = await boot({ options: { arc: "display", "arc.until": "flip" } });
+  const { m, card, screen } = r;
+  const inst = r.arc.arc.arcDriver.probe(r.dev);
+  await m.pass(3000);
+  // The log goes on in the firmware's picture, and is seen in ours.
+  const theirs = { address: screen.address, pitch: 1920 * 4 };
+  draw(r, theirs, 1920, 1080, 0x111111);
+  await m.pass(1500);
+  const p = card.display.picture();
+  t.check("what's drawn meanwhile is seen", p.pixels[1080 * 960] === 0x111111);
+  m.panic(() => draw(r, theirs, 1920, 1080, 0x0000aa));
+  await m.pass(50);
+  t.check("a panic, too", all(card.display.picture(), 0x0000aa));
+  m.atOnce(() => inst.remove());
+  await m.pass(100);
+  t.same("no writes for one after", m.panicWrites.length, 0);
+});
+
 // ------------------------------------------------------------------- modes
 
 test("display: other modes", async (t) => {
@@ -636,6 +660,60 @@ test("display: a mode that doesn't take", async (t) => {
       `${p?.width}x${p?.height}; ${m.log.slice(-4).join("; ")}`,
     );
   }
+});
+
+test("display: a bit that never comes", async (t) => {
+  // Linux only warns of it, and there's a picture; here the mode is given up,
+  // and on the way back, at the latest, it's done as Linux does.
+  const r = await run({ "arc.modes": "on" });
+  const { m, card } = r;
+  card.faults.linkQuiet = true;
+  m.expect(/the link to the pipes \(D2D\) isn't up/, true);
+  t.same("refused", await m.run(r.now.adapter.set(mode(1280, 720))), null);
+  t.check("and passed over", r.said(/On, all the same/));
+  draw(r, r.now.fb, 1920, 1080, 0x445566);
+  await m.pass(50);
+  t.check("what was is there", all(card.display.picture(), 0x445566));
+});
+
+test("display: a firmware that gave its plane little of the buffer", async (t) => {
+  // Enough for a smaller mode, and by Linux's sums too little for its own.
+  const before = ({ card }) => {
+    card.poke(0x7027c, 149 * 65536);
+    card.poke(0x70240, 0x80000000 + 3 * 16384 + 40);
+  };
+  const first = await run({ "arc.modes": "on" }, { before });
+  t.check("no pointer", first.said(/STOP: the display's buffer is too small/));
+  for (const fails of [true, false]) {
+    const r = fails ? await run({ "arc.modes": "on" }, { before }) : first;
+    const { m, card } = r;
+    const { adapter } = r.now;
+    card.faults.pllStuck = fails;
+    const set = adapter.set(mode(1024, 768));
+    let ended = false;
+    void set.then(() => (ended = true));
+    while (!ended && !m.log.some((l) => /Going back to/.test(l)))
+      await m.pass(1);
+    card.faults.pllStuck = false;
+    const fb = await m.run(set);
+    t.same(`${fails}: whether it's refused`, fb === null, fails);
+    const back = fails ? r.now.fb : await m.run(adapter.set(mode(1920, 1080)));
+    t.check(`${fails}: its own mode again`, back !== null, m.log.at(-1));
+    if (back === null) continue;
+    draw(r, back, 1920, 1080, 0x778899);
+    await m.pass(50);
+    t.check(`${fails}: and it's seen`, all(card.display.picture(), 0x778899));
+  }
+});
+
+test("display: a firmware's colors for a TV", async (t) => {
+  const r = await run(
+    { "arc.modes": "on" },
+    { before: ({ card }) => card.poke(0x49028, 0x40000000) },
+  );
+  const { m, card } = r;
+  await m.run(r.now.adapter.set(mode(1280, 720)));
+  t.same("not in a mode of ours", card.peek(0x49028), 0);
 });
 
 test("display: a PHY that isn't understood", async (t) => {

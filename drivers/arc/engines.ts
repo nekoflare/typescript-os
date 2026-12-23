@@ -248,11 +248,10 @@ export function setUpEngines(
 
     const page = mapped.at + i * PAGE;
     regs.write(r.statusPage, page);
+    // (Linux only writes it: that it reads otherwise is told, and no more.)
     const is = regs.read(r.statusPage);
     if (is !== page)
-      throw new ArcError(
-        `${r.statusPage.name} is ${hex(is)}, and not ${hex(page)}`,
-      );
+      log.say(`${r.statusPage.name} reads ${hex(is)}, not ${hex(page)}`);
     save(r.statusPage);
     save(r.interruptMask);
     if (e.gucClass === RENDER && engines.some((x) => x.gucClass === COMPUTE))
@@ -281,15 +280,14 @@ export function sliceModes(ccs: number): number {
   return mode;
 }
 
-/** All slices are ccs0's: after GuC is loaded, before the first compute job. */
+/** All slices are ccs0's: after GuC is loaded, before the first compute job (which shows whether it was taken; Linux only writes it). */
 export function computeMode(card: Card): void {
   const { ccs } = topologyOf(card);
   if (ccs === 0) return;
   const mode = sliceModes(ccs);
   card.regs.masked(CCS_MODE, 0xfff, mode);
   const is = card.regs.read(CCS_MODE) & 0xfff;
-  if (is !== mode)
-    throw new ArcError(`CCS_MODE is ${hex(is)}, and not ${hex(mode)}`);
+  if (is !== mode) card.log.say(`CCS_MODE reads ${hex(is)}, not ${hex(mode)}`);
 }
 
 export const hex = (n: number): string =>

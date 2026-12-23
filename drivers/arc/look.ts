@@ -40,6 +40,7 @@ import {
   STOLEN_RESERVED,
   VF_CAP_REG,
 } from "./regs";
+import type { Reg } from "./regs";
 import { ArcError } from "./types";
 import type { BootPicture, Card, Facts, Halves, Log, Registers } from "./types";
 
@@ -147,16 +148,22 @@ export const ERRORS = [
 const FIRMWARE_ERROR = 17;
 
 /**
- * What errors GFX_MSTR_IRQ says there were: all of them for the log,
- * `worst` the one that's worse than correctable, if any, and whether that
- * ends everything. Only reads.
+ * What errors GFX_MSTR_IRQ says there were: all of them for the log; the
+ * card's own firmware's, after which only the power off helps, if any;
+ * whether one is fatal; and what's in which register. Only reads.
  */
 export function errorsIn(
   regs: Registers,
   master: number,
-): { all: string[]; worst: string | null; fatal: boolean } {
+): {
+  all: string[];
+  firmwares: string | null;
+  fatal: boolean;
+  latched: [Reg, number][];
+} {
   const all: string[] = [];
-  let worst: string | null = null;
+  const latched: [Reg, number][] = [];
+  let ofFirmware: string | null = null;
   let fatal = false;
   for (const { bit, kind, reg } of ERRORS) {
     if (field(master, bit, bit) === 0) continue;
@@ -164,19 +171,36 @@ export function errorsIn(
     const firmwares = field(from, FIRMWARE_ERROR, FIRMWARE_ERROR) === 1;
     const line = `a ${kind} hardware error (${reg.name} ${hex8(from)}${firmwares ? ": the card's firmware's" : ""})`;
     all.push(line);
-    if (kind !== "correctable" || firmwares) worst = line;
-    if (kind === "fatal" || firmwares) fatal = true;
+    latched.push([reg, from]);
+    if (firmwares) ofFirmware = line;
+    if (kind === "fatal") fatal = true;
   }
-  return { all, worst, fatal };
+  return { all, firmwares: ofFirmware, fatal, latched };
+}
+
+/**
+ * Before anything of `display`'s: errors from before the driver, which stay
+ * until somebody clears them, are logged and cleared, as Linux does on this
+ * card without a word (xe/xe_hw_error.c process_hw_errors). Nothing is
+ * written if there are none.
+ */
+export function clearErrors(regs: Registers, log: Log): void {
+  const master = regs.read(GFX_MSTR_IRQ);
+  const { all, latched } = errorsIn(regs, master);
+  if (all.length === 0) return;
+  log.say(`from before, and cleared: ${all.join("; ")}`);
+  for (const [r, v] of latched) if (v !== 0) regs.write(r, v);
+  regs.write(GFX_MSTR_IRQ, master & (7 << 26));
 }
 
 /**
  * Step `alive`: VF_CAP_REG, PCODE_SCRATCH0, GU_CNTL, the three GMD_IDs,
  * GFX_MSTR_IRQ and, if that says there were errors, DEV_ERR_STAT_*. Throws
  * unless it's graphics 20.01, media 13.01 and display 14.01 with video
- * memory initialized. Errors: correctable ones are logged; others too, and
- * are what's returned, as `display` and `gpu` don't go on with them; a fatal
- * one, or the firmware's (bit 17), throws. None is cleared.
+ * memory initialized. Errors are logged, and none is cleared (clearErrors
+ * does): they may be old, and Linux goes on with them. The card's own
+ * firmware's (bit 17) is what's returned: `display` and `gpu` don't begin
+ * with it.
  */
 export function isAlive(
   regs: Registers,
@@ -205,10 +229,15 @@ export function isAlive(
       "it should be graphics 20.01, media 13.01, display 14.01",
     );
 
-  const { all, worst, fatal } = errorsIn(regs, regs.read(GFX_MSTR_IRQ));
+  const { all, firmwares } = errorsIn(regs, regs.read(GFX_MSTR_IRQ));
   for (const e of all) log.say(e);
-  if (fatal) throw new ArcError(`${worst}: only the power off can help`);
-  return { graphics, media, displayIp, errors: worst };
+  return {
+    graphics,
+    media,
+    displayIp,
+    errors:
+      firmwares === null ? null : `${firmwares}: only the power off can help`,
+  };
 }
 
 /** Step `memory`: SG_TILE_ADDR_RANGE, GSMBASE, DSMBASE, STOLEN_RESERVED. Throws unless it begins at 0, both bases are inside it, and BAR 2 has all of it. */

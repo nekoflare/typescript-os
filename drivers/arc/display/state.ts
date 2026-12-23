@@ -16,6 +16,7 @@ import {
   DDI_BUF_CTL,
   DDI_CLK_VALFREQ,
   DISP_ARB_CTL2,
+  GAMMA_MODE,
   GU_CNTL_PROTECTED,
   HSW_PWR_WELL_CTL1,
   HSW_PWR_WELL_CTL2,
@@ -27,6 +28,7 @@ import {
   PIPEDSL,
   PIPESRC,
   PIPE_FRMCOUNT,
+  PIPE_CSC_MODE,
   PIPE_MBUS_DBOX_CTL,
   PIPE_MISC,
   PLANE_BUF_CFG,
@@ -252,6 +254,8 @@ export function lookAtDisplay(regs: Registers, log: Log): DisplayState {
   const vs = read(TRANS_VSYNC);
   const source = read(PIPESRC);
   read(PIPE_MISC);
+  read(GAMMA_MODE);
+  read(PIPE_CSC_MODE);
   read(TRANS_SET_CONTEXT_LATENCY);
   read(TRANS_VRR_CTL);
   const scaler = read(PS_CTRL_1) >= ON || read(PS_CTRL_2) >= ON;
@@ -441,31 +445,50 @@ export function provePicture(
 }
 
 /**
- * Why the driver mustn't take this display over, or null: the port isn't
- * HDMI's or DVI's on TC1 to TC4, a scaler or another plane is on, the
- * picture isn't plain XRGB8888 that fills the screen, or CDCLK isn't
- * 652.8 MHz.
+ * Why the driver mustn't take this display over, all of it at once, each in
+ * plain words (none: it may): the port isn't HDMI's or DVI's on TC1 to TC4,
+ * a scaler or another plane is on, the picture isn't plain XRGB8888 that
+ * fills the screen, or CDCLK isn't 652.8 MHz.
  */
-export function refusal(s: DisplayState): string | null {
+export function refusals(s: DisplayState): string[] {
+  const why: string[] = [];
   if (s.protocol !== "hdmi" && s.protocol !== "dvi")
-    return `the monitor is on ${s.protocol === "dp" ? "DisplayPort" : "something else than HDMI"}, which this doesn't do`;
-  if (s.port === null) return "the monitor is on none of the ports TC1 to TC4";
+    why.push(
+      `the monitor is on ${s.protocol === "dp" ? "DisplayPort" : "something else than HDMI"}, which this doesn't do`,
+    );
+  if (s.port === null)
+    why.push("the monitor is on none of the ports TC1 to TC4");
   if (s.fancy)
-    return "the signal is scrambled, or deeper than 8 bits a color, which this doesn't do";
-  if (s.scaler) return "the picture is scaled";
-  if (s.otherPlanes) return "more than one plane is on";
-  if (!s.linear) return "the picture is tiled";
-  if (!s.plain) return "the picture isn't plain XRGB8888";
-  if (s.offset !== 0) return "the picture begins inside its memory";
+    why.push(
+      "the signal is scrambled, or deeper than 8 bits a color, which this doesn't do",
+    );
+  if (s.scaler)
+    why.push(
+      "the picture is scaled (is `resolution:` in limine.conf the monitor's own?)",
+    );
+  if (s.otherPlanes) why.push("more than one plane is on");
+  if (!s.linear) why.push("the picture is tiled");
+  if (!s.plain) why.push("the picture isn't plain XRGB8888");
+  if (s.offset !== 0) why.push("the picture begins inside its memory");
   if (
     s.position !== 0 ||
     s.width !== s.timing.width ||
     s.height !== s.timing.height
   )
-    return "the picture doesn't fill the screen";
+    why.push(
+      `the picture, ${s.width}x${s.height}, doesn't fill the screen, ${s.timing.width}x${s.timing.height}`,
+    );
   if (s.cdclk !== CDCLK_KHZ)
-    return `the display's clock is ${s.cdclk / 1000} MHz, not ${CDCLK_KHZ / 1000}`;
+    why.push(
+      `the display's clock is ${s.cdclk / 1000} MHz, not ${CDCLK_KHZ / 1000}`,
+    );
   if (!(s.buffer[1] > s.buffer[0]))
-    return "the plane has no part of the display's buffer";
-  return null;
+    why.push("the plane has no part of the display's buffer");
+  return why;
+}
+
+/** The same as one sentence, or null. */
+export function refusal(s: DisplayState): string | null {
+  const why = refusals(s);
+  return why.length === 0 ? null : why.join("; ");
 }

@@ -43,21 +43,27 @@ export const PCODE_SCRATCH0 = reg(
   0x138320,
   "xe/xe_pcode_api.h:89",
 );
+
+/** A bit that's written goes off (look.ts clearErrors). */
+const latched = { write: "display", bits: ALL } as const;
 /** Errors the hardware had, a bit a source: 17 is the card's own firmware's. Read, never cleared. */
 export const DEV_ERR_STAT_FATAL = reg(
   "DEV_ERR_STAT_FATAL",
   0x100174,
   "xe/regs/xe_hw_error_regs.h:39",
+  latched,
 );
 export const DEV_ERR_STAT_NONFATAL = reg(
   "DEV_ERR_STAT_NONFATAL",
   0x100178,
   "xe/regs/xe_hw_error_regs.h:37",
+  latched,
 );
 export const DEV_ERR_STAT_CORRECTABLE = reg(
   "DEV_ERR_STAT_CORRECTABLE",
   0x10017c,
   "xe/regs/xe_hw_error_regs.h:38",
+  latched,
 );
 
 // ------------------------------------------- the power controller's mailbox
@@ -342,7 +348,7 @@ export const GFX_MSTR_IRQ = reg(
   "GFX_MSTR_IRQ",
   0x190010,
   "xe/regs/xe_irq_regs.h:18",
-  irq,
+  latched,
 );
 /** Which engines of a bank. */
 export const GT_INTR_DW = each(

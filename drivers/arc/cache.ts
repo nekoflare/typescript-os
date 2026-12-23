@@ -133,7 +133,7 @@ const l2 = new WeakMap<Card, { late: number; over: boolean }>();
  * pointer's image before CURBASE, the panic screen (Display.panicWrites).
  */
 export function hostL2(card: Card): void {
-  const { regs } = card;
+  const { regs, log } = card;
   // Before the first write: if the step fails half way, flushes are needed
   // all the same.
   l2.set(card, { late: 0, over: false });
@@ -142,10 +142,11 @@ export function hostL2(card: Card): void {
   regs.write(XEHPC_L3CLOS_MASK3, 0xf);
   const ctrl = regs.read(XE2_GAMREQSTRM_CTRL);
   const mask = regs.read(XEHPC_L3CLOS_MASK3);
-  if ((ctrl & bit) === 0 || (mask & 0xf) !== 0xf)
-    throw new ArcError(
-      `the L2 isn't set up: ${hex(ctrl)} without bit 6, or ${hex(mask)} without 0xf`,
-    );
+  if ((ctrl & bit) === 0)
+    throw new ArcError(`the L2 isn't set up: ${hex(ctrl)} without bit 6`);
+  // (Linux only writes it, so whether it can be read is nobody's word.)
+  if ((mask & 0xf) !== 0xf)
+    log.say(`${XEHPC_L3CLOS_MASK3.name} reads ${hex(mask)}, not 0xf`);
   flushL2(card);
   if (l2.get(card)!.late > 0)
     throw new ArcError("the L2 isn't written back within 1 ms");

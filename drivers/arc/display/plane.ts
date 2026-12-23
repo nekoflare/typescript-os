@@ -110,6 +110,23 @@ export async function shown(
   await card.regs.wait(PLANE_SURFLIVE[pipe]!, 0xfffff000, surface, 100);
 }
 
+/** registers.ts' wait(); with `anyway`, what doesn't come in time is told and passed over, as Linux does while it sets a mode. */
+export async function waitFor(
+  card: Card,
+  anyway: boolean,
+  r: Reg,
+  mask: number,
+  value: number,
+  ms: number,
+): Promise<void> {
+  try {
+    await card.regs.wait(r, mask, value, ms);
+  } catch (e) {
+    if (!anyway || !(e instanceof ArcError) || card.regs.gone) throw e;
+    card.log.say(`${e.message}. On, all the same`);
+  }
+}
+
 const frames = (card: Card, pipe: number): number =>
   card.regs.quietly(() => card.regs.read(PIPE_FRMCOUNT[pipe]!));
 

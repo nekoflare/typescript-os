@@ -55,7 +55,6 @@ class Opened implements Registers {
   /** What pipeAwake() and steerBy() said. */
   pipes: { readonly wells: number } | null = null;
   topology: Topology | null = null;
-  coresAGroup: number | undefined = undefined;
   /** together()'s: what was written, for the log after, and what wasn't let. */
   private readonly batch = {
     on: false,
@@ -184,7 +183,7 @@ class Opened implements Registers {
 
   /** The copy of a steered one that's read. */
   private copyOf(r: Reg): { group: number; instance: number } {
-    const s = steeringOf(this.topology, r, this.coresAGroup);
+    const s = steeringOf(this.topology, r);
     if (s === null)
       throw new ArcError(
         `${named(r)} refused: ${this.topology === null ? "which copy of it is there isn't known yet" : "it's in no steering table"}`,
@@ -468,14 +467,9 @@ export function pipeAwake(
   (regs as Opened).pipes = s;
 }
 
-/** From now on steered registers are read at a copy that `t` says is there (gt.ts readTopology); `coresAGroup` once GuC's table has said that. */
-export function steerBy(
-  regs: Registers,
-  t: Topology,
-  coresAGroup?: number,
-): void {
+/** From now on steered registers are read at a copy that `t` says is there (gt.ts readTopology; again once GuC's table has said how many cores a group has). */
+export function steerBy(regs: Registers, t: Topology): void {
   (regs as Opened).topology = t;
-  (regs as Opened).coresAGroup = coresAGroup;
 }
 
 /** Whether what's read and written is logged: during the steps, not after them. */

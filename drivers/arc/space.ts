@@ -24,7 +24,7 @@ export type BindOptions = {
 };
 
 export interface Space {
-  /** Its root table's address (tableEntry() of it is what a context has), and its number in the TLB (0: the driver's own). */
+  /** Its root table's address (tableEntry() of it is what a context has), and its number in the TLB. */
   readonly root: number;
   readonly asid: number;
   /**
@@ -221,6 +221,14 @@ class Nothing implements Source {
   }
 }
 
+/** Numbers of spaces whose tables have said something else since the TLB was last told: forget() asks it to forget those, whole (queue.ts). */
+const changed = new WeakMap<Card, Set<number>>();
+export function changedSpaces(card: Card): Set<number> {
+  let all = changed.get(card);
+  if (all === undefined) changed.set(card, (all = new Set()));
+  return all;
+}
+
 /** With `scratch`, what isn't bound reads as 0 (programs', if they ask for it); without, touching it is a fault. */
 export function openSpace(
   card: Card,
@@ -388,7 +396,10 @@ export function openSpace(
       if (gone.has(w.t)) continue;
       // The card may be reading it: all 64 bits at once.
       physWrite64(base + w.t.block.at + w.i * 8, w.lo, w.hi);
-      if (o.scratch || w.t.kinds[w.i] !== EMPTY) space.stale = true;
+      if (o.scratch || w.t.kinds[w.i] !== EMPTY) {
+        space.stale = true;
+        changedSpaces(card).add(o.asid);
+      }
       w.t.set(w.i, w.lo, w.hi, w.kind, w.below);
     }
     if (writes.length > 0) regs.quietly(() => regs.post());
@@ -427,6 +438,7 @@ export function openSpace(
     end() {
       if (ended) return [];
       ended = true;
+      changedSpaces(card).add(o.asid);
       const all: Block[] = [];
       const add = (t: Table): void => {
         all.push(t.block);

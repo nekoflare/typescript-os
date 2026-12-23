@@ -233,6 +233,8 @@ export class Display {
       },
     });
     reg(0x70030 + base, "PIPE_MISC", 0, mine);
+    reg(0x4a480 + p.i * 0x800, "GAMMA_MODE", 0, mine);
+    reg(0x49028 + p.i * 0x100, "PIPE_CSC_MODE", 0, mine);
     reg(0x70038 + base, "PIPE_CHICKEN", 0, { bits: 0x40008080 });
     reg(0x7003c + base, "PIPE_MBUS_DBOX_CTL", 0x4040);
     reg(0x70000 + base, "PIPEDSL", 0, { read: () => this.scanline(p) });
@@ -268,7 +270,10 @@ export class Display {
       write: (v) => this.arm(p, "plane", v),
     });
     reg(0x701ac + base, "PLANE_SURFLIVE", 0, {
-      read: () => p.plane?.surface ?? 0,
+      read: () =>
+        this.card.faults.surfLiveOdd && this.flips > 0
+          ? 0xfffff000
+          : (p.plane?.surface ?? 0),
     });
     for (const n of [2, 3, 4, 5])
       reg(0x70080 + n * 0x100 + base, `PLANE_CTL_${n}`);
@@ -1041,6 +1046,7 @@ export class Display {
           wrong("the link goes down, and its buffer isn't idle");
         if (link && !q.locked)
           wrong("the link goes up, and its PLL isn't locked");
+        if (link && this.card.faults.linkQuiet) return;
         m.later(0.02, () => poke(base, link ? 0 : bit(28), link ? bit(28) : 0));
       },
     });

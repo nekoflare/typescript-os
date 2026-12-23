@@ -661,9 +661,12 @@ export class Engines {
           );
         if (mine && hw.space === null)
           return this.unknown(e, c, w[0], "and it has no space of its own");
+        // Bit 47 goes on to the top, as Mesa has it, and so Linux.
+        if (w[2] >>> 16 !== ((w[2] >>> 15) & 1 ? 0xffff : 0))
+          return this.unknown(e, c, w[0], `to ${hex(w[2])}:${hex(w[1])}`);
         // (A batch that starts another doesn't come back: no second level here.)
         hw.batch = {
-          at: at(w[1], w[2]),
+          at: at(w[1], w[2] & 0xffff),
           space: mine ? hw.space : null,
           privileged: !mine,
         };

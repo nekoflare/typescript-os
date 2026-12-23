@@ -73,6 +73,8 @@ const contents = {
         if (M.keeps) M.kept = M.log.length;
         return M.keeps;
       },
+      lost: "it takes too long",
+      over: (s) => { M.over = s; M.line("arc: " + s); },
     });`,
   "@/hw/firmware": `${M}
     export const firmware = async (name) => {
@@ -396,6 +398,7 @@ export async function runCases(filter = "") {
   let failed = 0;
   let checks = 0;
   const waiting = [];
+  let before = [];
   for (const { name, f } of cases) {
     if (!name.includes(filter)) continue;
     if (verbose) console.log(`---- ${name}`);
@@ -445,9 +448,14 @@ export async function runCases(filter = "") {
         bad.push(`interrupts were off for ${m.longestOff.toFixed(3)} ms`);
       if (!m.interrupts) bad.push("interrupts are still off");
     }
+    // (Modules are never unloaded, and a driver's keep their machine: what's
+    // in that goes, or each case would keep its card's memory for good. The
+    // case before's, as what a case began may still end after it.)
+    for (const m of before) for (const k of Object.keys(m)) m[k] = null;
+    before = machines;
     if (process.argv.includes("-t"))
       console.log(
-        `${(performance.now() - began).toFixed(0).padStart(6)} ms  ${name}`,
+        `${(performance.now() - began).toFixed(0).padStart(6)} ms ${(process.memoryUsage().rss / 2 ** 20).toFixed(0).padStart(5)} MB  ${name}`,
       );
     if (bad.length > 0) {
       failed++;

@@ -25,7 +25,7 @@ import {
   patAllowed,
   patCoherent,
 } from "./cache";
-import { cut, partOf } from "./copy";
+import { COPIER_ASID, cut, partOf } from "./copy";
 import { COMPUTE, COPY, RENDER, topologyOf } from "./engines";
 import type { Priority } from "./guc/guc";
 import type { Gpu, Queue } from "./queue";
@@ -41,8 +41,8 @@ const BIG = 2 * MIB;
 const VA_END = 2 ** 48;
 /** Video memory that clients don't get: for page tables and contexts. */
 const RESERVE = 128 * MIB;
-/** Address spaces' numbers in the TLB are 1 to this (xe/xe_vm.c:1832); each is used again as late as can be. */
-const ASIDS = 2 ** 20 - 1;
+/** Address spaces' numbers in the TLB are 1 to this (xe/xe_vm.c:1832), below the copier's; each is used again as late as can be. */
+const ASIDS = COPIER_ASID - 1;
 
 const KINDS: readonly (readonly [Kind, number])[] = [
   [KIND_RENDER, RENDER],

@@ -151,10 +151,12 @@ const FAULTS = {
   gmbusStuck: [true],
   badEdid: [true],
   flipStuck: [true],
+  surfLiveOdd: [true],
   underruns: [true],
   phyDeaf: [true],
   pllStuck: [true],
   pipeStuck: [true],
+  linkQuiet: [true],
   demandStuck: [true],
 };
 test("whole: every fault is in the list", (t) =>

@@ -61,6 +61,22 @@ test("look: a card as it should be", async (t) => {
   t.same("nothing was written", r.writes, []);
 });
 
+test("look: errors from before are told, and stay", async (t) => {
+  for (const [errors, ofFirmware] of [
+    [{ fatal: 2, correctable: 1 }, false],
+    [{ nonfatal: 1 << 17 }, true],
+  ]) {
+    const r = await look({ card: { faults: { errors } } });
+    t.check(
+      "the firmware's only",
+      ofFirmware ? /power off/.test(r.alive.errors) : r.alive.errors === null,
+      r.alive.errors,
+    );
+    t.same("they're there", r.card.faults.errors, errors);
+    t.same("nothing was written", r.writes, []);
+  }
+});
+
 test("look: another pipe, port and place", async (t) => {
   const r = await look({
     card: { pipe: 1, port: 0, pictureVram: 0x4000000, pictureGgtt: 0x100000 },
@@ -75,11 +91,6 @@ test("look: another pipe, port and place", async (t) => {
 test("look: what stops it", async (t) => {
   const stops = (what, o, like) => t.throws(what, () => look(o), like);
   await stops("gone", { card: { faults: { goneAt: 0 } } }, /all ones/);
-  await stops(
-    "a fatal error",
-    { card: { faults: { errors: { fatal: 1 << 17 } } } },
-    /fatal/,
-  );
   await stops(
     "BAR 2 too small",
     { card: { bar2Size: 256 << 20 } },

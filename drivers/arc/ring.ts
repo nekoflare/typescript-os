@@ -87,6 +87,9 @@ const SCRATCH = 0xd0;
 /** The lower and upper halves of an address. */
 export const lower = (at: number): number => at % 4294967296;
 export const upper = (at: number): number => Math.floor(at / 4294967296);
+/** The upper half of an address of 48 bits as programs' drivers give it: bit 47 goes on to the top (Mesa's intel_canonical_address). iris' batches are all up there, and Linux hands on what it's given. */
+const signed = (at: number): number =>
+  at < 2 ** 47 ? upper(at) : upper(at) + 0xffff0000;
 
 /** A job's words: `numbers` is the GGTT address of the context's sequence numbers, `n` this one's. An even number of them. */
 export function jobWords(
@@ -145,7 +148,7 @@ export function jobWords(
     w.push(
       MI_BATCH_GGTT | (j.ggtt ? 0 : MI_BATCH_SPACE),
       lower(j.batch),
-      upper(j.batch),
+      signed(j.batch),
     );
   // Nothing takes the engine from it until it has said that it's done.
   w.push(MI_ARB_OFF);

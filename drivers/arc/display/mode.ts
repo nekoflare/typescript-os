@@ -8,9 +8,11 @@ import {
   CHICKEN_TRANS,
   DDI_BUF_CTL,
   DDI_CLK_VALFREQ,
+  GAMMA_MODE,
   GEN12_DCPR_STATUS_1,
   PIPESRC,
   PIPE_CHICKEN,
+  PIPE_CSC_MODE,
   PIPE_MISC,
   PMDEMAND_1,
   PORT_BUF_CTL1,
@@ -40,7 +42,7 @@ import { hideCursor } from "./cursor";
 import type { Snapshot } from "./display";
 import { DEFAULT_LEVELS, setLevels, startPll, stopPll } from "./phy";
 import type { Levels, Pll } from "./phy";
-import { hidePlane, vblanks } from "./plane";
+import { hidePlane, vblanks, waitFor } from "./plane";
 import { MAX_TMDS_KHZ, MIN_TMDS_KHZ, clockOf } from "./pll";
 import { phySelect, portIndex, portSelect } from "./state";
 import type { PortName } from "./state";
@@ -332,6 +334,9 @@ type Values = {
   readonly vrr: number;
   readonly source: number;
   readonly misc: number;
+  /** The pipe's gamma table and color conversion: 0 is neither. The firmware may have one that makes the range a TV's. */
+  readonly gamma: number;
+  readonly csc: number;
   /** TRANS_*, in the order they're written. */
   readonly timings: readonly (readonly [readonly Reg[], number])[];
   readonly mult: number;
@@ -360,6 +365,8 @@ export function valuesFor(port: PortName, t: Timing, s: Signal): Values {
     source: both(t.width, t.height),
     // 8 bits a color; PIPE_MISC_HDR_MODE_PRECISION, PIPE_MISC_PIXEL_ROUNDING_TRUNC.
     misc: (1 << 23) + (1 << 8),
+    gamma: 0,
+    csc: 0,
     timings: [
       [TRANS_SET_CONTEXT_LATENCY, 0],
       [TRANS_VSYNCSHIFT, 0],
@@ -394,6 +401,8 @@ function valuesBefore(was: Snapshot, pipe: number, pll: Pll): Values {
     vrr: v(TRANS_VRR_CTL),
     source: v(PIPESRC),
     misc: v(PIPE_MISC),
+    gamma: v(GAMMA_MODE),
+    csc: v(PIPE_CSC_MODE),
     timings: [
       TRANS_SET_CONTEXT_LATENCY,
       TRANS_VSYNCSHIFT,
@@ -429,7 +438,7 @@ export async function demand(card: Card, kHz: number): Promise<void> {
   await regs.wait(PMDEMAND_1, ON, 0, 10);
 }
 
-/** hsw_crtc_enable, display/intel_display.c:1652, with intel_ddi_pre_enable_hdmi and intel_ddi_enable_hdmi, display/intel_ddi.c:2993, 3417. */
+/** `anyway`: as waitFor() has it. hsw_crtc_enable, display/intel_display.c:1652, with intel_ddi_pre_enable_hdmi and intel_ddi_enable_hdmi, display/intel_ddi.c:2993, 3417. */
 async function bringUp(
   card: Card,
   pipe: number,
@@ -437,12 +446,13 @@ async function bringUp(
   v: Values,
   pll: Pll,
   levels: Levels,
+  anyway: boolean,
 ): Promise<void> {
   const { regs } = card;
   const i = portIndex(port);
   const w = (list: readonly Reg[], value: number): void =>
     regs.write(list[pipe]!, value);
-  await startPll(card, port, v.kHz, pll.words, pll.reversed);
+  await startPll(card, port, v.kHz, pll.words, pll.reversed, anyway);
   w(TRANS_CLK_SEL, phySelect(port) * 2 ** 28);
 
   // The infoframes, while the port's function is off (hsw_set_infoframes, hsw_write_infoframe).
@@ -460,6 +470,9 @@ async function bringUp(
   w(TRANSCONF, 0);
   w(WM_LINETIME, v.line);
   regs.modify(PIPE_CHICKEN[pipe]!, 0, PIPE_BITS);
+  // (icl_color_commit_arm, display/intel_color.c:1160.)
+  w(GAMMA_MODE, v.gamma);
+  w(PIPE_CSC_MODE, v.csc);
 
   w(TRANS_DDI_FUNC_CTL2, v.func2);
   w(TRANS_DDI_FUNC_CTL, v.func);
@@ -469,13 +482,13 @@ async function bringUp(
 
   // The link, the transmitters' levels, and the port itself.
   regs.modify(PORT_BUF_CTL1[i]!, 0, LINK);
-  await regs.wait(PORT_BUF_CTL1[i]!, LINKED, LINKED, 0.1);
+  await waitFor(card, anyway, PORT_BUF_CTL1[i]!, LINKED, LINKED, 0.1);
   await setLevels(card, port, levels);
   const reversed = pll.reversed ? REVERSED : 0;
   regs.modify(PORT_BUF_CTL1[i]!, WIDTH + REVERSED, FOUR_LANES + reversed);
   regs.write(DDI_BUF_CTL[i]!, ON + FOUR_LANES + reversed);
-  await regs.wait(PORT_BUF_CTL1[i]!, IDLE, 0, 10);
-  await regs.wait(TRANSCONF[pipe]!, RUNS, RUNS, 100);
+  await waitFor(card, anyway, PORT_BUF_CTL1[i]!, IDLE, 0, 10);
+  await waitFor(card, anyway, TRANSCONF[pipe]!, RUNS, RUNS, 100);
   await vblanks(card, pipe, 2);
 }
 
@@ -488,13 +501,22 @@ export async function pipeUp(
   pll: Pll,
   signal: Signal,
   levels: Levels = DEFAULT_LEVELS,
+  anyway = false,
 ): Promise<void> {
   const why = modeRefusal(t);
   if (why !== null) throw new ArcError(why);
   card.log.say(
     `up: ${t.width}x${t.height}, ${t.clock} kHz, as ${signal.hdmi ? "HDMI" : "DVI"}`,
   );
-  await bringUp(card, pipe, port, valuesFor(port, t, signal), pll, levels);
+  await bringUp(
+    card,
+    pipe,
+    port,
+    valuesFor(port, t, signal),
+    pll,
+    levels,
+    anyway,
+  );
 }
 
 /** pipeUp with the snapshot's registers and the PLL's words that were read. */
@@ -503,11 +525,20 @@ export async function pipeUpAsBefore(
   was: Snapshot,
   pll: Pll,
   levels: Levels = DEFAULT_LEVELS,
+  anyway = false,
 ): Promise<void> {
   const { pipe, port } = was.state;
   if (port === null) throw new ArcError("the firmware's port isn't known");
   card.log.say("up: as the firmware had it");
-  await bringUp(card, pipe, port, valuesBefore(was, pipe, pll), pll, levels);
+  await bringUp(
+    card,
+    pipe,
+    port,
+    valuesBefore(was, pipe, pll),
+    pll,
+    levels,
+    anyway,
+  );
 }
 
 /** The registers of a port that valuesBefore doesn't have, for the snapshot. */

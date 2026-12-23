@@ -6,8 +6,13 @@ import { driverLog } from "@/hw/driverlog";
 import { ArcError } from "./types";
 import type { Log } from "./types";
 
-/** How long a step's first line may take to the disk, ms. */
+/**
+ * How long a step's first line may take to the disk, ms: one that isn't
+ * begun without it has more patience, as the system's first boot writes a
+ * lot to the same stick meanwhile.
+ */
 const KEPT_MS = 5000;
+const NEEDED_MS = 30000;
 
 /**
  * `mustKeep`: whether a step that writes to the card needs its line on the
@@ -29,22 +34,25 @@ export function openLog(o: {
       out.line(`arc: ${now} ${name}`);
       const needed = o.mustKeep && o.writes(name);
       if (lost && !needed) return;
-      const kept = await out.kept(KEPT_MS).catch(() => false);
+      const kept = await out.kept(needed ? NEEDED_MS : KEPT_MS);
       if (kept) {
         lost = false;
         return;
       }
       if (needed)
         throw new ArcError(
-          "the log isn't on the disk, and this step writes to the card (arc.nolog=on does it all the same)",
+          `the log isn't on the disk (${out.lost}), and this step writes to the card (arc.nolog=on does it all the same)`,
         );
       lost = true;
-      out.line("arc:   (the log isn't on the disk: only the screen has it)");
+      out.line(
+        `arc:   (the log isn't on the disk, only the screen has it: ${out.lost})`,
+      );
     },
     say: (line) => out.line(`arc:   ${line}`),
     ok: (result) =>
       out.line(`arc: ${now} ok${result === undefined ? "" : `: ${result}`}`),
-    stop: (why) => out.line(`arc: ${now} STOP: ${why}`),
+    stop: (why, instead) => out.line(`arc: ${instead ?? now} STOP: ${why}`),
+    over: (result) => out.over(result),
   };
 }
 

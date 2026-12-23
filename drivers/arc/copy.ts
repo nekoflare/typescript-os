@@ -17,6 +17,8 @@ import { ArcError } from "./types";
 import type { Block, Piece } from "./types";
 
 const PAGE = 4096;
+/** The copier's number in the TLB: none that programs get (native.ts). (Not 0, which GuC is never told of by Linux.) */
+export const COPIER_ASID = 2 ** 20 - 1;
 const MIB = 1024 * 1024;
 const GIB = 1024 * MIB;
 /** Where video memory is in the copier's space, and where it is again, to be read as it may be compressed. */
@@ -452,7 +454,7 @@ export async function openCopier(g: Gpu): Promise<Copier> {
   if (e === undefined) throw new ArcError("no copy engine of the driver's own");
   if (vram.limit > 12 * GIB)
     throw new ArcError(`${vram.limit} bytes of video memory`);
-  const space = openSpace(card, { asid: 0, scratch: false });
+  const space = openSpace(card, { asid: COPIER_ASID, scratch: false });
   const all = [{ at: 0, size: vram.limit, system: false }];
   g.retire(
     space.bind(LINEAR_AT, all, vram.limit, {

@@ -606,11 +606,19 @@ class Guc {
       case 0x509:
         this.policy = w.slice(1);
         return ok();
+      case 0x7002: // (The real one's answer, too.)
+        return no(0x30);
       case 0x7000:
-      case 0x7002:
         if (w[1] < 1 || w[1] > 0xfffff)
           this.m.fail(`the TLB's number is ${w[1]}`);
-        if (w[2] !== (action === 0x7000 ? 0x80000003 : 0x80000000))
+        if (
+          w[2] === 0x80000003
+            ? w.length !== 3
+            : w[2] !== 0x80000001 ||
+              w.length !== 7 ||
+              w[3] === 0 ||
+              w.slice(4).join() !== "0,0,36"
+        )
           this.m.fail(`the TLB is told ${hex(w[2])}`);
         this.mem.drain(false);
         this.mem.forgetGgtt();
@@ -1257,10 +1265,12 @@ test("rings that go round", async () => {
   same("and nothing else", b.guc.heard.length - from, 4000);
   for (let i = 0; i < 11500; i += 500)
     await b.m.run(
-      Promise.all(Array.from({ length: 500 }, () => g.invalidate("all"))),
+      Promise.all(Array.from({ length: 500 }, () => g.invalidate(5))),
       1e6,
     );
-  const n = b.guc.heard.filter((w) => w[0] === 0x7002).map((w) => w[1]);
+  const n = b.guc.heard
+    .filter((w) => w[0] === 0x7000 && w[2] === 0x80000001)
+    .map((w) => w[1]);
   same(
     "the TLB's numbers",
     [n.length, n.every((v, i) => i === 0 || v === n[i - 1] + 1)],
@@ -1411,7 +1421,7 @@ test("what GuC says makes no sense", async () => {
     const g = await b.full();
     f(b.guc);
     g.poll();
-    const waits = g.invalidate("all").then(
+    const waits = g.invalidate(5).then(
       () => null,
       (e) => e,
     );
@@ -1450,14 +1460,9 @@ test("what GuC says makes no sense", async () => {
 test("the TLB isn't forgotten", async () => {
   const b = boot();
   const g = await b.full();
-  b.guc.silent.add(0x7002);
+  b.guc.silent.add(0x7000);
   const t = b.m.now;
-  await rejects(
-    b,
-    "it says so",
-    g.invalidate("all"),
-    /doesn't forget in 2250 ms/,
-  );
+  await rejects(b, "it says so", g.invalidate(5), /doesn't forget in 2250 ms/);
   check("in time", b.m.now - t > 2200 && b.m.now - t < 2400, `${b.m.now - t}`);
   same("lost once", b.lost.length, 1);
   await rejects(b, "for good", g.invalidate("ggtt"), /doesn't forget/);

@@ -84,12 +84,16 @@ export const NO_FAULTS = {
   badEdid: false,
   /** Flips never get there. */
   flipStuck: false,
+  /** They do, but PLANE_SURFLIVE says something else. */
+  surfLiveOdd: false,
   /** The display runs out of pixels, after every flip. */
   underruns: false,
   /** The PHY doesn't answer its message bus; its PLL doesn't lock; a transcoder never starts. */
   phyDeaf: false,
   pllStuck: false,
   pipeStuck: false,
+  /** A port's link works, but never says that it's up. */
+  linkQuiet: false,
   /** The power controller takes no wish of the display's. */
   demandStuck: false,
 };
@@ -265,7 +269,7 @@ export class Card {
     /** MEM_COPY's strides are the other way round than Linux's names say. */
     this.swapStrides = o.swapStrides ?? false;
     /** Cores to a group, as GuC's table says it. */
-    this.coresAGroup = 4;
+    this.coresAGroup = o.coresAGroup ?? 4;
 
     /** offset -> { name, value, bits, needs, steered, copies, masked, only, read, write } */
     this.regs = new Map();
@@ -542,14 +546,20 @@ export class Card {
     this.reg(0x101010, "GU_CNTL", bit(7));
     this.reg(0x10100c, "GU_CNTL_PROTECTED", bit(9));
     this.reg(0x138320, "PCODE_SCRATCH0", 0);
-    const errors = (kind) => () => this.faults.errors?.[kind] ?? 0;
-    this.reg(0x100174, "DEV_ERR_STAT_FATAL", 0, { read: errors("fatal") });
-    this.reg(0x100178, "DEV_ERR_STAT_NONFATAL", 0, {
-      read: errors("nonfatal"),
+    // What's written goes; GFX_MSTR_IRQ has the kind's bit for as long as one is there.
+    const errors = (kind) => ({
+      bits: ONES,
+      read: () => this.faults.errors?.[kind] ?? 0,
+      write: (v) => {
+        const { [kind]: is = 0, ...others } = this.faults.errors ?? {};
+        const left = (is & ~v) >>> 0;
+        this.faults.errors = left === 0 ? others : { ...others, [kind]: left };
+        return 0;
+      },
     });
-    this.reg(0x10017c, "DEV_ERR_STAT_CORRECTABLE", 0, {
-      read: errors("correctable"),
-    });
+    this.reg(0x100174, "DEV_ERR_STAT_FATAL", 0, errors("fatal"));
+    this.reg(0x100178, "DEV_ERR_STAT_NONFATAL", 0, errors("nonfatal"));
+    this.reg(0x10017c, "DEV_ERR_STAT_CORRECTABLE", 0, errors("correctable"));
 
     const mem = this.memory;
     this.reg(0x1083a0, "SG_TILE_ADDR_RANGE", (mem.size / GIB) << 8);

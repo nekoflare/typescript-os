@@ -76,6 +76,8 @@ const shims = {
         await T.m.sleep(ms);
         return false;
       },
+      lost: "it takes too long",
+      over: (s) => { T.m.over = s; T.m.line("arc: " + s); },
     });`,
   "@/hw/firmware": `export const firmware = async (name) => T.m.files[name] ?? null;`,
   "@/hw/wait": `
@@ -251,15 +253,16 @@ const AWAKE = [0xd8c, 0xc60, GT_ACK, RENDER_ACK, 0xa188, 0xa278];
 const STEERED = [
   0x4148, 0x8828, 0xb0c8, 0xb104, 0xb108, 0xb158, 0xe7cc, 0x8800, 0x8804,
 ];
-/** What this part of the driver may write at `gpu`, and how, by Linux: xe_force_wake.c, xe_gt_mcr.c, xe_pcode.c, xe_gt.c, xe_wa.c, xe_tuning.c, xe_irq.c. */
+/** What this part of the driver may write at `gpu`, and how, by Linux: xe_force_wake.c, xe_gt_mcr.c, xe_pcode.c, xe_gt.c, xe_wa.c, xe_tuning.c, xe_irq.c, xe_hw_error.c. */
 const WRITTEN = new Set([
   0xa188, 0xa278, 0xfd0, 0xfd4, 0x138124, 0x138128, 0x13812c, 0x941c, 0x1901f8,
   0x4148, 0x8828, 0xb0c8, 0xb104, 0xb108, 0xb158, 0xe7cc, 0xd8c, 0xcf7c, 0xcf80,
-  0x44200, 0x444e4, 0x444e8, 0x444ec, 0x444f4, 0x444f8, 0x444fc, 0x190008,
-  0x190010, 0x190018, 0x19001c, 0x190030, 0x190034, 0x190038, 0x19003c,
-  0x190040, 0x190044, 0x190048, 0x190060, 0x190064, 0x190070, 0x190074,
-  0x190090, 0x1900a0, 0x1900a8, 0x1900ac, 0x1900d0, 0x1900e4, 0x1900e8,
-  0x1900ec, 0x1900f0, 0x1900f4, 0x190100, 0x190104, 0x19011c,
+  0x100174, 0x100178, 0x10017c, 0x44200, 0x444e4, 0x444e8, 0x444ec, 0x444f4,
+  0x444f8, 0x444fc, 0x190008, 0x190010, 0x190018, 0x19001c, 0x190030, 0x190034,
+  0x190038, 0x19003c, 0x190040, 0x190044, 0x190048, 0x190060, 0x190064,
+  0x190070, 0x190074, 0x190090, 0x1900a0, 0x1900a8, 0x1900ac, 0x1900d0,
+  0x1900e4, 0x1900e8, 0x1900ec, 0x1900f0, 0x1900f4, 0x190100, 0x190104,
+  0x19011c,
 ]);
 
 class Card {
@@ -407,7 +410,7 @@ class Card {
       else this.raised = (this.raised & ~v) >>> 0;
       return this.deliver();
     }
-    if (off === 0x190010)
+    if ([0x190010, 0x100174, 0x100178, 0x10017c].includes(off))
       return void this.regs.set(off, (this.get(off) & ~v) >>> 0);
     if (off === 0x190070 || off === 0x190074) {
       const bank = (off - 0x190070) / 4;
@@ -724,7 +727,10 @@ const cases = {
     same("a node's", at(d.LSN_VC_REG2), "1,0");
     same("a core's", at(d.LSC_CHICKEN_BIT_0_UDW), "1,2");
     same("anyone's", at(d.CCCHKNREG1), "0,0");
-    const eight = d.steeringOf(t, d.LSC_CHICKEN_BIT_0_UDW, 8);
+    const eight = d.steeringOf(
+      { ...t, coresAGroup: 8 },
+      d.LSC_CHICKEN_BIT_0_UDW,
+    );
     same("with 8 to a group", `${eight.group},${eight.instance}`, "0,6");
     same(
       "a high core",
@@ -910,7 +916,8 @@ const cases = {
       off: () => void heard.push("off"),
       gone: (why) => void heard.push(`gone: ${why}`),
     };
-    c.regs.set(0x190010, 0x10003);
+    c.regs.set(0x190010, 0x10003 + (1 << 27));
+    c.regs.set(0x100178, 0x40);
     c.raised = 1;
     d.startInterrupts(card, users);
     same("only an MSI", T.vectors.o.kinds.join(), "msi");
@@ -929,6 +936,7 @@ const cases = {
       "80000000 7fffffff",
     );
     same("what was there before is gone", c.get(0x190010) + c.raised, 0);
+    same("an error's bit, too", c.get(0x100178), 0);
     await m.pass(1);
     same("so nothing's heard", heard.length, 0);
     lines.length = 0;
@@ -956,6 +964,18 @@ const cases = {
       /interrupt 3 of bank 1/.test(lines.at(-1)),
       lines.at(-1),
     );
+    // (A correctable one is told, and cleared where it's from.)
+    c.regs.set(0x10017c, 0x20);
+    c.regs.set(0x190010, 1 << 26);
+    c.raised = 1;
+    c.deliver();
+    await m.pass(1);
+    check(
+      "a correctable error is told",
+      heard.length === 0 && /a correctable hardware error/.test(lines.at(-1)),
+      lines.at(-1),
+    );
+    same("and gone", c.get(0x10017c), 0);
     c.regs.set(0x100174, 1);
     c.regs.set(0x190010, 1 << 28);
     c.raised = 1;
@@ -1129,18 +1149,6 @@ cases["arc=look, with something wrong"] = async () => {
       set([0x101010, 0]),
     ],
     ["a reset under way", "alive", /under way/, set([0x101010, 0x80000080])],
-    [
-      "a fatal error",
-      "alive",
-      /power off/,
-      set([0x190010, 1 << 28], [0x100174, 2]),
-    ],
-    [
-      "the firmware's error",
-      "alive",
-      /power off/,
-      set([0x190010, 1 << 26], [0x10017c, 1 << 17]),
-    ],
     ["a card that's gone", "alive", /is gone/, (c) => (c.gone = true)],
     [
       "memory elsewhere",
@@ -1216,7 +1224,7 @@ cases["errors that only `look` lives with"] = async () => {
   const { m, log, arc } = await look(
     (c) => {
       c.regs.set(0x190010, (1 << 27) | (1 << 26));
-      c.regs.set(0x100178, 1);
+      c.regs.set(0x100178, 1 << 17);
       c.regs.set(0x10017c, 0x10000);
     },
     { options: { arc: "display" } },
@@ -1235,6 +1243,10 @@ cases["errors that only `look` lives with"] = async () => {
     !log.some((l) => /^arc: 07/.test(l)) &&
       /display not begun: it had a nonfatal/.test(arc.status()),
     arc.status(),
+  );
+  check(
+    "look said it would",
+    log.some((l) => /would leave this display alone: it had a nonf/.test(l)),
   );
   clean(m);
 };

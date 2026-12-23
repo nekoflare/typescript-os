@@ -137,7 +137,12 @@ export class Guc {
     this.heard = [];
     this.contexts = new Map();
     this.table = Uint32Array.from(
-      TABLE.flatMap(([k, v]) => [k, v.length, ...v]),
+      TABLE.flatMap(([k, v]) => [
+        k,
+        v.length,
+        // (The most cores there might be, by the slices: how many a group has.)
+        ...(k === 70 ? [5 * this.card.coresAGroup] : v),
+      ]),
     );
     this.registers();
     this.forget();
@@ -422,6 +427,8 @@ export class Guc {
 
     // What it keeps of each engine: {offset, value, flags, mask}.
     const kept = new Map();
+    /** Of each steered register, the copy it's kept from. */
+    const copies = new Map();
     for (const e of list) {
       const at = ADS.registers + (e.info.gucClass * 32 + e.info.instance) * 8;
       const [address, count] = [u(at), u(at + 4)];
@@ -469,6 +476,8 @@ export class Guc {
         if (regs.includes(offset))
           wrong(`${r.name} is in ${e.name}'s list twice`, 0x74);
         regs.push(offset);
+        if (steered)
+          copies.set(offset, `${field(flags, 16, 12)},${field(flags, 23, 20)}`);
       }
       kept.set(e.name, regs);
     }
@@ -540,7 +549,7 @@ export class Guc {
         }
       }
     }
-    this.ads = { list, kept, goldens };
+    this.ads = { list, kept, copies, goldens };
     return error;
   }
 
@@ -765,9 +774,9 @@ export class Guc {
           return no(E.parameter, "that's not Linux's");
         this.share = w.slice(2);
         return ok();
+      // (0x7002, all of it, a B580's GuC 70 doesn't know: it's refused below.)
       case 0x7000:
-      case 0x7002:
-        return this.invalidate(action, w, no);
+        return this.invalidate(w, no);
       case 0x4502: {
         // REGISTER_CONTEXT, xe/xe_guc_submit.c __register_exec_queue.
         if (!words(12)) return;
@@ -878,32 +887,32 @@ export class Guc {
   }
 
   /** xe/xe_guc_tlb_inval.c. */
-  invalidate(action, w, no) {
+  invalidate(w, no) {
     const { memory } = this;
     const kind = w[2] & 0xff;
-    if (action === 0x7002) {
-      if (w.length !== 3) return no(E.parameter, "its words");
-    } else if (kind === 1) {
+    if (kind === 1) {
       if (w.length !== 7) return no(E.parameter, "its words");
+      if (w[3] === 0 || w[3] >= 2 ** 20)
+        return no(E.parameter, `a space number ${w[3]}`);
       const [from, size] = [whole(w[4], w[5]), PAGE * 2 ** w[6]];
       if (from % size !== 0 || (size > 0x200000 && size < 0x1000000))
         return no(
           E.parameter,
           `the TLB can't forget ${hex(size)} at ${hex(from)}`,
         );
-    } else if ((kind !== 0 && kind !== 3) || w.length !== 3)
+    } else if (kind !== 3 || w.length !== 3)
+      // (Kind 0, all, is in the interface, but Linux never says it here.)
       return no(E.parameter, `a TLB invalidation of kind ${kind}`);
     if ((w[2] & 0x7fffff00) !== 0)
       return no(E.parameter, `a TLB invalidation ${hex(w[2])}`);
     this.later(0.03, () => {
-      if (kind === 3 || action === 0x7002) {
+      if (kind === 3) {
         if (!memory.entriesThere)
           this.m.fail(
             "the GGTT's TLB is told, and entries written before aren't drained",
           );
         memory.forgetGgtt();
       }
-      if (kind === 0) memory.forget();
       if (kind === 1) memory.forget(w[3], whole(w[4], w[5]), PAGE * 2 ** w[6]);
       if (w[2] >= bit(31)) memory.writeBack();
       this.news(0x7001, w[1]);
