@@ -1,5 +1,6 @@
-// What the hardware hasn't got: division of integers, and pow. They're made
-// of what it has. The ways are those of Mesa's nir_lower_idiv.c and
+// What the hardware hasn't got: division of integers, and pow; and taking
+// bits out, as its bfe gives 0 if it's to take all 32. They're made of what it
+// has. The ways are those of Mesa's nir_lower_idiv.c and
 // nir_opt_idiv_const.c (see NOTICES.md).
 import { blocksOf, Builder, float, i32, u32 } from "../ir";
 import type { Block, Program, Value } from "../ir";
@@ -26,10 +27,17 @@ export function divide(p: Program): boolean {
   return any;
 }
 
-function made(b: Builder, op: string, [x, y]: Value[]): Value | null {
+function made(b: Builder, op: string, [x, y, z]: Value[]): Value | null {
   switch (op) {
     case "fpow":
       return b.op("fexp2", [b.op("fmul", [b.op("flog2", [x]), y])]);
+    case "ubfe":
+    case "ibfe": {
+      // (From 0 to 31, all of them.)
+      const above = less(b, u32(32), z);
+      const top = b.op("shl", [x, less(b, above, y)]);
+      return b.op(op === "ubfe" ? "shr" : "asr", [top, above]);
+    }
     case "udiv":
       return unsigned(b, x, y);
     case "urem":

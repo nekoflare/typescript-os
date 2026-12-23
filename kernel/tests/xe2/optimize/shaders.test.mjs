@@ -62,7 +62,7 @@ for (const s of more.shaders()) {
     `  ${a.loops} > ${b.loops}`,
   );
   if (process.env.SHOW) console.log(ir.print(all));
-  ok(b.nodes < a.nodes, `${what} has ${b.nodes} nodes, and had ${a.nodes}`);
+  ok(b.nodes <= a.nodes, `${what} has ${b.nodes} nodes, and had ${a.nodes}`);
   for (const { name, world, given } of scenes(s, 1, { most: 6, threads: 2 }))
     for (let first = 0; first < given.length; first += 16) {
       const thread = given.slice(first, first + 16).filter((g) => g !== null);

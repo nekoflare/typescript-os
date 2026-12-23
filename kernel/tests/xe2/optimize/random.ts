@@ -197,6 +197,12 @@ export function program(random: () => number, kind: Kind): Program {
       return;
     }
     switch (name) {
+      case "flog2":
+      case "frsq":
+      case "fsqrt":
+        // (Nobody says what they are of less than nothing.)
+        args[0] = b.op("fmax", [args[0], float(1e-6)]);
+        break;
       case "idiv":
       case "irem":
         args[1] = chance(0.7)
@@ -215,8 +221,15 @@ export function program(random: () => number, kind: Kind): Program {
       case "ubfe":
       case "ibfe": {
         const from = below(32);
+        const count = 1 + below(32 - from);
         args[1] = u32(from);
-        args[2] = u32(1 + below(32 - from));
+        args[2] = u32(count);
+        if (chance(0.5)) break;
+        args[1] = b.op("umin", [any(h, "u32"), args[1]]);
+        args[2] = b.op("umax", [
+          b.op("umin", [any(h, "u32"), args[2]]),
+          u32(1),
+        ]);
       }
     }
     const t = put(h, b.op(name, args));

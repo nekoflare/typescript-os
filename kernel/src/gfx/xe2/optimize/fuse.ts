@@ -1,4 +1,6 @@
-// One fmad of an fmul and an fadd, if nobody else wants the product.
+// One fmad of an fmul and an fadd, if nobody else wants the product. fmad's
+// constants have to be in registers, where the two have theirs in themselves:
+// with two of them that's only worth it in a loop, which they're loaded before.
 import { argsOf, blocksOf } from "../ir";
 import type { Block, Program, Temp, Value } from "../ir";
 import type { OpNode } from "./algebra";
@@ -15,7 +17,7 @@ export function fuse(p: Program): boolean {
   };
   count(p.body);
 
-  const walk = (block: Block): void => {
+  const walk = (block: Block, inLoop: boolean): void => {
     /** The ops of this block only: a product from outside of a loop is worked out once. */
     const made = new Map<number, OpNode>();
     const by = (v: Value, op: OpNode["op"]): OpNode | null => {
@@ -24,9 +26,9 @@ export function fuse(p: Program): boolean {
     };
     const out: Block = [];
     for (const n of block) {
-      blocksOf(n).forEach(walk);
+      blocksOf(n).forEach((b) => walk(b, inLoop || n.k === "loop"));
       if (n.k === "op") {
-        if (n.op === "fadd") join(n, by, out);
+        if (n.op === "fadd") join(n, by, out, inLoop);
         made.set(n.dst.id, n);
       }
       out.push(n);
@@ -37,6 +39,7 @@ export function fuse(p: Program): boolean {
     n: OpNode,
     by: (v: Value, op: OpNode["op"]) => OpNode | null,
     out: Block,
+    inLoop: boolean,
   ): void => {
     // (The later of two products: the earlier one is there by then.)
     for (const side of [1, 0]) {
@@ -45,6 +48,8 @@ export function fuse(p: Program): boolean {
       const product = by(minus?.args[0] ?? v, "fmul");
       if (product === null) continue;
       let [a, b] = product.args;
+      const other = n.args[1 - side];
+      if (!inLoop && b.k === "const" && other.k === "const") return;
       if (minus !== null && b.k === "const")
         b = { ...b, bits: (b.bits ^ 0x80000000) >>> 0 };
       else if (minus !== null) {
@@ -53,12 +58,12 @@ export function fuse(p: Program): boolean {
         a = node.dst;
       }
       n.op = "fmad";
-      n.args = [a, b, n.args[1 - side]];
+      n.args = [a, b, other];
       any = true;
       return;
     }
   };
-  walk(p.body);
+  walk(p.body, false);
   return any;
 }
 function negated(p: Program, a: Value, line: number): OpNode {
