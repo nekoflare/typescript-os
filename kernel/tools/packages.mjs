@@ -8,29 +8,15 @@
 import fs from "fs";
 import path from "path";
 import esbuild from "esbuild";
-import { bundleOptions, withoutDeadImports } from "./bundle.mjs";
+import { bundleOptions, kernelDir } from "./bundle.mjs";
 
 const [js, arch] = process.argv.slice(2);
-const options = bundleOptions(js, arch, "null");
 const { metafile: meta } = await esbuild.build({
-  ...options,
-  entryPoints: [`${js}/main.js`],
+  ...bundleOptions(js, arch, "null"),
+  entryPoints: [`${kernelDir(js)}/main.js`],
   outfile: "/bundle.js",
   write: false,
   metafile: true,
-  plugins: [
-    {
-      name: "drivers",
-      setup(build) {
-        const own = path.resolve(js, "drivers") + "/";
-        build.onLoad({ filter: /\/drivers\/[^/]*\.js$/ }, async (args) => {
-          if (!args.path.startsWith(own)) return undefined;
-          const text = fs.readFileSync(args.path, "utf8");
-          return { contents: await withoutDeadImports(text, options) };
-        });
-      },
-    },
-  ],
 });
 const lock = JSON.parse(fs.readFileSync("package-lock.json", "utf8"));
 const lockPackages = lock.packages ?? {};

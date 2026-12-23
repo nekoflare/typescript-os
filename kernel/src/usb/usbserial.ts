@@ -1,5 +1,5 @@
 // What USB serial ports have in common, whatever the chip: CDC ACM's
-// (acm.ts) and converters' (ftdi.ts, pl2303.ts, ch34x.ts, cp210x.ts). A
+// (drivers/acm) and converters' (drivers/ftdi, pl2303, ch34x, cp210x). A
 // driver says how its chip sets the line, the modem lines and a break (its
 // Chip), what its packets say of the lines that come in, and which
 // endpoints carry what; UsbSerial does the rest, and is the port's

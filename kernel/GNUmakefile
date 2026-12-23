@@ -10,7 +10,7 @@
 #
 #   make           the kernel, bin-$(ARCH)/jsos (its debug information in
 #                  bin-$(ARCH)/jsos.debug, which it names)
-#                  and on x86_64 what libraries.json lists, the libraries the
+#                  and on x86_64 the drivers libraries.json lists, which the
 #                  kernel loads while it runs, in bin-$(ARCH)/drivers/:
 #                  NAME.sys (its debug information in NAME.sys.debug), and
 #                  NAME.inf, which says what it is and what devices it's for
@@ -402,7 +402,8 @@ override MOD_OBJ := $(MODULES:%=obj-$(ARCH)/mods/%.c.o)
 # compiled TypeScript.
 override OBJ := $(BASE_OBJ) $(call obj,$(FONTDATA)) obj-$(ARCH)/panicfont.c.o $(MOD_OBJ)
 
-# The libraries (libraries.json): modules the kernel loads while it runs, by
+# The libraries (the drivers libraries.json lists, whose sources are in
+# ../drivers/, where they're files): modules the kernel loads while it runs, by
 # relocating them (LIBRARY_NAME, in mods.mk, lists each one's). They're
 # linked by themselves, and to the kernel by exports.S: the kernel's symbols
 # they use (tools/libraries.mjs). So editing a library's module links that
@@ -450,12 +451,12 @@ override PACKAGES_BUILT := ../packages/acpi.js/dist/index.js
 ../packages/acpi.js/dist/index.js: $(shell find ../packages/acpi.js/src -name '*.ts') ../packages/acpi.js/tsconfig.json
 	node_modules/.bin/tsc -p ../packages/acpi.js
 
-# What tsc makes of src/. From scratch: a deleted source's old .js would
+# What tsc makes of src/ and ../drivers/, each at its path in the repository. From scratch: a deleted source's old .js would
 # otherwise stay and still be bundled (apps/minesweeper.js shadowed
 # apps/minesweeper/index.js). The same for every architecture (__JSOS_ARCH__
 # is esbuild's to define), so the functions' names, which hot.txt lists, are.
 override JS := obj-js
-$(JS)/main.js: $(shell find src -name '*.ts' -o -name '*.tsx') tsconfig.json $(PACKAGES_BUILT)
+$(JS)/kernel/src/main.js: $(shell find src ../drivers -name '*.ts' -o -name '*.tsx') tsconfig.json $(PACKAGES_BUILT)
 	rm -rf $(JS)
 	node_modules/.bin/tsc -p . --outDir $(JS)
 
@@ -463,7 +464,7 @@ $(JS)/main.js: $(shell find src -name '*.ts' -o -name '*.tsx') tsconfig.json $(P
 # sees only ES modules importing each other by relative paths
 # (tools/bundle.mjs has its options). A first bundle says what npm packages
 # are in the kernel (__JSOS_PACKAGES__, for the Packages app).
-obj-$(ARCH)/packages.json: $(JS)/main.js tools/packages.mjs tools/bundle.mjs package-lock.json
+obj-$(ARCH)/packages.json: $(JS)/kernel/src/main.js tools/packages.mjs tools/bundle.mjs package-lock.json
 	mkdir -p obj-$(ARCH)
 	node tools/packages.mjs $(JS) $(ARCH) > $@
 
@@ -479,7 +480,7 @@ obj-$(ARCH)/packages.json: $(JS)/main.js tools/packages.mjs tools/bundle.mjs pac
 #
 # Rewritten whenever the bundle's inputs change; mods.mk only when the list
 # of modules does (and each ID.js only when its code does).
-obj-$(ARCH)/mods.mk: $(JS)/main.js package-lock.json obj-$(ARCH)/packages.json tools/modules.mjs tools/bundle.mjs libraries.json
+obj-$(ARCH)/mods.mk: $(JS)/kernel/src/main.js package-lock.json obj-$(ARCH)/packages.json tools/modules.mjs tools/drivers.mjs tools/bundle.mjs libraries.json
 	mkdir -p obj-$(ARCH)/mods
 	node tools/modules.mjs obj-$(ARCH)/mods $(ARCH) obj-$(ARCH)/packages.json $(JS)
 	touch $@
@@ -566,7 +567,7 @@ $(foreach l,$(LIBRARIES),$(eval $(call library,$(l))))
 
 # Their .infs, all at once, which are only written when they change, too:
 # whenever the library does, as each has its hash.
-obj-$(ARCH)/inf.stamp: $(LIBRARIES:%=bin-$(ARCH)/drivers/%.sys) obj-$(ARCH)/abi.S $(JS)/main.js libraries.json tools/libraries.mjs tools/bundle.mjs GNUmakefile
+obj-$(ARCH)/inf.stamp: $(LIBRARIES:%=bin-$(ARCH)/drivers/%.sys) obj-$(ARCH)/abi.S $(JS)/kernel/src/main.js libraries.json tools/libraries.mjs tools/drivers.mjs tools/bundle.mjs GNUmakefile
 	node tools/libraries.mjs inf bin-$(ARCH)/drivers obj-$(ARCH)/abi.S $(JS) $(ARCH)
 	touch $@
 $(LIBRARIES:%=bin-$(ARCH)/drivers/%.inf): obj-$(ARCH)/inf.stamp ;

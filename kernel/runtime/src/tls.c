@@ -59,7 +59,7 @@ static intptr_t data_offset(const struct jsos_tls_image *img) {
 size_t jsos_tls_block_size(const struct jsos_tls_image *img) {
   size_t a = jsos_tls_block_align(img);
 #if defined(__x86_64__)
-  return ALIGN_UP(img->room + ALIGN_UP(img->size, img->align) + 8, a);  // and the self pointer
+  return ALIGN_UP(ALIGN_UP(img->size, img->align) + 8, a);  // and the self pointer
 #else
   return ALIGN_UP(ALIGN_UP(TCB_SIZE, img->align) + img->size, a);
 #endif
@@ -68,7 +68,7 @@ size_t jsos_tls_block_size(const struct jsos_tls_image *img) {
 uintptr_t jsos_tls_block_init(const struct jsos_tls_image *img, void *mem) {
   uint8_t *m = mem;
 #if defined(__x86_64__)
-  uintptr_t tp = (uintptr_t)m + img->room + ALIGN_UP(img->size, img->align);
+  uintptr_t tp = (uintptr_t)m + ALIGN_UP(img->size, img->align);
   *(uintptr_t *)tp = tp;
 #else
   uintptr_t tp = (uintptr_t)m;

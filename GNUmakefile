@@ -27,7 +27,7 @@
 #                    test-usb, test-pwr, test-aero, test-gpu, test-font,
 #                    test-flex, test-net and test-loader)
 #                    and check that the sources are as Prettier formats them
-#   make format      format the sources with Prettier (kernel/'s, and
+#   make format      format the sources with Prettier (kernel/'s, drivers/'s and
 #                    packages/*/'s, each with its .prettierrc.json)
 #   make cases       boot each tests/cases/*.js's kernel: test-$(ARCH)/cases/
 #                    NAME.serial gets its serial output, NAME.status QEMU's exit
@@ -278,7 +278,7 @@ override CASES := $(patsubst tests/cases/%.js,%,$(wildcard tests/cases/*.js))
 kernel/bin-$(ARCH)/jsos kernel/bin-$(ARCH)/Image kernel/tests/bin-$(ARCH)/posix/jsos kernel/tests/bin-$(ARCH)/posix/Image \
 $(CASES:%=kernel/tests/bin-$(ARCH)/cases/%): kernel ;
 
-# The libraries the kernel loads while it runs (kernel/libraries.json), which
+# The drivers the kernel loads while it runs (drivers/, kernel/libraries.json), which
 # the images have in the boot partition's /drivers. (Those there are when make
 # starts: when there's another, the kernel has changed too.)
 override DRIVERS := $(wildcard kernel/bin-$(ARCH)/drivers/*.sys kernel/bin-$(ARCH)/drivers/*.inf)
@@ -375,7 +375,7 @@ override QEMU_MORE_DISKS = $(if $(DISK),$(call qemu_disk,1,$(DISK)))
 # ramfb for edk2 to hand Limine (UEFI GOP), and no ACPI, as edk2 hands over a
 # device tree only without ACPI tables, and the platform C (the GIC or the
 # EIOINTC, the UART) knows only the device tree (TODO.md). The Image has
-# bochs-display (kernel/src/hw/display/bochs.ts) instead, whose dirty-page
+# bochs-display (drivers/bochs-display/bochs.ts) instead, whose dirty-page
 # tracking lets QEMU redraw only what changed (ramfb's every refresh is the
 # whole screen, which under TCG starves the guest: TODO.md).
 override QEMU_DISK_DEVICES :=
@@ -534,11 +534,13 @@ test-session: $(TEST_DISKS) $(QEMU_TEST_FW_FILES)
 # The sources as Prettier formats them (make format to make them so).
 test-format:
 	cd kernel && node_modules/.bin/prettier --check . --log-level warn
+	cd drivers && ../kernel/node_modules/.bin/prettier --check . --log-level warn
 	cd packages/acpi.js && ../../kernel/node_modules/.bin/prettier --check . --log-level warn
 	cd packages/piecemeal.js && ../../kernel/node_modules/.bin/prettier --check . --log-level warn
 	cd packages/x86-64.js && ../../kernel/node_modules/.bin/prettier --check . --log-level warn
 format:
 	cd kernel && node_modules/.bin/prettier --write . --log-level warn
+	cd drivers && ../kernel/node_modules/.bin/prettier --write . --log-level warn
 	cd packages/acpi.js && ../../kernel/node_modules/.bin/prettier --write . --log-level warn
 	cd packages/piecemeal.js && ../../kernel/node_modules/.bin/prettier --write . --log-level warn
 	cd packages/x86-64.js && ../../kernel/node_modules/.bin/prettier --write . --log-level warn

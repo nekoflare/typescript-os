@@ -292,7 +292,7 @@ function deliver(events: InputEvent[]): void {
 
 /**
  * The event loop's Host: the TSC's clock, and the input drivers (the PS/2
- * one, bound at boot: src/hw/input/ps2.ts) into react-fb. With interrupts
+ * one, bound at boot: drivers/ps2/) into react-fb. With interrupts
  * running, their interrupts deliver input and the loop halts while there's
  * nothing to do (they and the LAPIC timer wake it); without, it polls them.
  * Drivers' sleeps (hw/wait.ts) are resolved here too.

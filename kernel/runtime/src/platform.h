@@ -15,6 +15,10 @@ _Noreturn void jsos_out_of_memory(const char *what);
 void *jsos_platform_alloc(size_t bytes, size_t align);
 // Give back exactly a range returned by jsos_platform_alloc.
 void jsos_platform_free(void *p, size_t bytes);
+// Has memory where a library's thread-local variables are in the current
+// agent (library.h: `bytes` from `at`), which is only needed once the agent
+// has the library. 0 when out of memory.
+int jsos_platform_tls_room(void *at, size_t bytes);
 // A monotonic clock in milliseconds (any origin), for the GC's pause stats.
 double jsos_platform_time_ms(void);
 // The time of day: milliseconds since 1970-01-01 UTC, for Date. The kernel's

@@ -55,7 +55,7 @@ Abi=x86_64-1
 [e1000]
 Driver=e1000
 ServiceBinary=e1000.sys
-Module=drivers/e1000
+Module=drivers/e1000/main
 Sha256=${SUM.toUpperCase()}
 
 [Strings]
@@ -73,7 +73,9 @@ const good = {
     {
       name: "e1000",
       file: "e1000.sys",
-      module: "drivers/e1000",
+      module: "drivers/e1000/main",
+      agent: null,
+      class: "Net",
       sha256: SUM,
       matches: [
         { pci: { vendor: 0x8086, device: 0x100e } },
@@ -122,8 +124,8 @@ same(
 same(
   "a section in two parts",
   parse(
-    GOOD.replace("Module=drivers/e1000\n", "") +
-      "[E1000]\nModule=drivers/e1000\n",
+    GOOD.replace("Module=drivers/e1000/main\n", "") +
+      "[E1000]\nModule=drivers/e1000/main\n",
   ),
   good,
 );
@@ -147,7 +149,22 @@ same(
       ["xhci", "usb.sys", 3],
     ],
   );
+  same(
+    "each one's class",
+    two.drivers.map((d) => d.class),
+    ["Net", "Net"],
+  );
   same("a string and a %", two.drivers[1].models[0].name, "TypeScriptOS 100%");
+}
+{
+  const [d] = parse(
+    GOOD.replace("Driver=e1000\n", "Driver=e1000\nAgent=usb\nClass=Ports\n"),
+  ).drivers;
+  same(
+    "one that joins an agent, of a class of its own",
+    [d.agent, d.class],
+    ["usb", "Ports"],
+  );
 }
 
 for (const [id, want] of [
@@ -213,6 +230,12 @@ function refused(what, why, from, to) {
   }
 }
 refused("nothing", /no Signature/, () => "");
+refused(
+  "an agent that's a path",
+  /Agent isn't/,
+  "Driver=e1000\n",
+  "Driver=e1000\nAgent=a/b\n",
+);
 refused(
   "another signature",
   /line 3: Signature is \$CHICAGO\$/,

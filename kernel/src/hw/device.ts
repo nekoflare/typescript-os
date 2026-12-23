@@ -26,7 +26,8 @@
 //
 // Binding is first come: devices in tree order, each one's IDs in order
 // (an ACPI _HID before its _CIDs, the first compatible string first), and
-// drivers in the order they registered.
+// drivers in the order they registered, but for PCI and USB, where one that
+// says more of the device goes first (its own IDs, then its class).
 import { print, timeNow } from "jsos:intrinsics";
 import type { Node } from "./acpi/aml";
 import type { FdtNode } from "./fdt";
@@ -87,7 +88,7 @@ export type Match = (
   name?: string;
 };
 
-/** What the .inf of a driver that's a library (kernel/libraries.json) says of it besides. */
+/** What the .inf of a driver that's a file (kernel/libraries.json) says of it besides; for those of one file, the first says it, unless one has its own. */
 export type DriverInfo = {
   /** The driver's own name, for people: "Intel PRO/1000 Ethernet". */
   title: string;
@@ -120,12 +121,15 @@ export type Driver = {
   name: string;
   matches: Match[];
   about?: DriverInfo;
+  /** It stands in for the driver of that name in a file (hw/driver-agent.ts), which takes its place once it's loaded. */
+  standsIn?: boolean;
   /** Takes the device, or declines with null. A throw declines too (printed, and kept as the device's problem). */
   probe(dev: Device): DriverInstance | null;
   /**
-   * For a driver in an agent of its own (agent.ts): a look agent 0 takes
-   * before starting the agent, for devices whose IDs don't say enough
-   * (a virtio-mmio slot says what's in it in a register). False declines.
+   * For devices whose IDs don't say enough (a virtio-mmio slot says what's
+   * in it in a register): the driver's agent (driver-agent.ts) asks before
+   * it probes one. False declines, and the next driver that matches may
+   * have it.
    */
   accepts?(dev: Device): boolean;
 };
@@ -142,6 +146,32 @@ export class NotYet extends Error {
   ) {
     super(message);
   }
+}
+
+/**
+ * For drivers whose code may not be there yet: what a probe calls first,
+ * with what the driver is called. Once `load` is done (it's called once,
+ * when a device first matches) that does nothing; until then it throws
+ * NotYet, and if `load` failed, why.
+ */
+export function needing(
+  load: () => Promise<unknown>,
+): (driver: string) => void {
+  let state: "loading" | "there" | "failed" = "loading";
+  let loaded: Promise<void> | null = null;
+  let why = "";
+  return (driver) => {
+    if (state === "there") return;
+    if (state === "failed") throw new Error(why);
+    loaded ??= load().then(
+      () => void (state = "there"),
+      (e: unknown) => {
+        state = "failed";
+        why = e instanceof Error ? e.message : String(e);
+      },
+    );
+    throw new NotYet(`Its driver, ${driver}, is being loaded.`, loaded);
+  };
 }
 
 /** A port range a driver was given: offsets from its base, checked. */
@@ -355,6 +385,24 @@ function matchesId(m: Match, dev: Device, id: string): boolean {
   return false;
 }
 
+/** How much a PCI or USB match says: one of a device's own IDs goes before one of its vendor's, that before one of its class. */
+const says = (m: PciMatch & UsbMatch): number =>
+  1 +
+  (m.device !== undefined || m.product !== undefined ? 16 : 0) +
+  (m.vendor !== undefined ? 8 : 0) +
+  (m.classCode !== undefined || m.class !== undefined ? 4 : 0) +
+  (m.subclass !== undefined ? 2 : 0) +
+  (m.progIf !== undefined || m.protocol !== undefined ? 1 : 0);
+
+/** The drivers that match a PCI function or a USB interface, whose match says most first; otherwise as they registered. */
+function byMatch(matching: (m: Match) => number): Driver[] {
+  return drivers
+    .map((d) => ({ d, n: Math.max(0, ...d.matches.map(matching)) }))
+    .filter((x) => x.n > 0)
+    .sort((a, b) => b.n - a.n)
+    .map((x) => x.d);
+}
+
 /** The drivers that match `dev`, best first. */
 function candidates(dev: Device): Driver[] {
   const out: Driver[] = [];
@@ -365,20 +413,16 @@ function candidates(dev: Device): Driver[] {
   }
   const f = dev.pci;
   if (f !== null)
-    for (const d of drivers)
-      if (
-        out.indexOf(d) < 0 &&
-        d.matches.some((m) => "pci" in m && pciMatches(m.pci, f))
-      )
-        out.push(d);
+    for (const d of byMatch((m) =>
+      "pci" in m && pciMatches(m.pci, f) ? says(m.pci) : 0,
+    ))
+      if (out.indexOf(d) < 0) out.push(d);
   const u = dev.usb;
   if (u !== null)
-    for (const d of drivers)
-      if (
-        out.indexOf(d) < 0 &&
-        d.matches.some((m) => "usb" in m && usbMatches(m.usb, u))
-      )
-        out.push(d);
+    for (const d of byMatch((m) =>
+      "usb" in m && usbMatches(m.usb, u) ? says(m.usb) : 0,
+    ))
+      if (out.indexOf(d) < 0) out.push(d);
   return out;
 }
 
@@ -408,11 +452,13 @@ export function onUnbind(f: (dev: Device) => void): void {
   unbindHooks.push(f);
 }
 
-/** Finds `dev` a driver, among those that match it (or `only` those). */
-function tryBind(dev: Device, only?: Driver): boolean {
+/** Finds `dev` a driver, among those that match it (`only` those of them). */
+function tryBind(dev: Device, only?: Driver[]): boolean {
   if (dev.driver !== null) return true;
   if (dev.mirror) return false;
-  const cands = only === undefined || held.has(dev) ? candidates(dev) : [only];
+  let cands = candidates(dev);
+  if (only !== undefined && !held.has(dev))
+    cands = cands.filter((d) => only.includes(d));
   if (cands.length && probeGate !== null) {
     const why = probeGate(dev);
     if (why !== null) {
@@ -425,11 +471,12 @@ function tryBind(dev: Device, only?: Driver): boolean {
   for (const d of cands) {
     let inst: DriverInstance | null = null;
     try {
-      inst = d.probe(dev);
+      inst = d.accepts?.(dev) === false ? null : d.probe(dev);
     } catch (e) {
       if (e instanceof NotYet) {
         dev.problem = e.message;
         waitForDriver(dev, e.ready);
+        watcher?.bound(dev);
         return false;
       }
       dev.problem = `${d.name}: ${e instanceof Error ? e.message : String(e)}`;
@@ -474,13 +521,24 @@ export function eachDevice(
 
 let started = false;
 
-/** Adds a driver, and probes it with every unbound device it matches (once devices are bound at all). */
-export function registerDriver(d: Driver): void {
-  drivers.push(d);
+/**
+ * Adds drivers, and probes them with every unbound device they match (once
+ * devices are bound at all). One takes the place of what stands in for it.
+ */
+export function registerDrivers(ds: Driver[]): void {
+  for (const d of ds) {
+    const i = drivers.findIndex((x) => x.standsIn && x.name === d.name);
+    if (i >= 0) drivers[i] = d;
+    else drivers.push(d);
+  }
+  // (Those waiting for a driver to be loaded are probed once it is.)
   if (started)
     eachDevice((dev) => {
-      if (candidates(dev).includes(d)) tryBind(dev, d);
+      if (!loading.has(dev)) tryBind(dev, ds);
     });
+}
+export function registerDriver(d: Driver): void {
+  registerDrivers([d]);
 }
 
 /** Adds `dev` under `parent` and, once binding has started, finds it a driver. */
@@ -532,6 +590,16 @@ export function unbind(dev: Device): void {
   if (had) for (const f of unbindHooks) f(dev);
 }
 
+/** What's still starting of `dev` and what's under it: drivers' `ready`, and those being loaded. */
+export function starting(dev: Device = root): Promise<void>[] {
+  const out: Promise<void>[] = [];
+  eachDevice((d) => {
+    const r = loading.get(d) ?? d.instance?.ready;
+    if (r !== undefined) out.push(r);
+  }, dev);
+  return out;
+}
+
 /**
  * Waits (at boot: running interrupts and promise jobs, hw/wait.ts) until
  * every driver's `ready` has settled, those being loaded too, or `ms`
@@ -542,12 +610,7 @@ export function settleDevices(ms: number): boolean {
   const seen = new Set<Promise<void>>();
   const until = timeNow() + ms;
   for (;;) {
-    const pending: Promise<void>[] = [];
-    for (const r of loading.values()) if (!seen.has(r)) pending.push(r);
-    eachDevice((d) => {
-      const r = d.instance !== null ? d.instance.ready : undefined;
-      if (r !== undefined && !seen.has(r)) pending.push(r);
-    });
+    const pending = starting().filter((r) => !seen.has(r));
     if (pending.length === 0) return true;
     for (const r of pending) seen.add(r);
     if (!waitFor(Promise.all(pending), Math.max(0, until - timeNow())))

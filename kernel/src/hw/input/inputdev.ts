@@ -1,8 +1,9 @@
-// Between input drivers (ps2.ts) and what consumes their events (input.ts,
-// which hands them to react-fb): drivers register a source and emit events
-// from their interrupt handlers; the consumer sets the sink. Events that
-// come before there's a sink are dropped (nobody is looking yet). Without
-// interrupts, the consumer polls the sources.
+// Between input drivers (usb/hid.ts, and PS/2's: ../../../../drivers/ps2/)
+// and what consumes their events (input.ts, which hands them to react-fb):
+// drivers register a source and emit events from their interrupt handlers;
+// the consumer sets the sink. Events that come before there's a sink are
+// dropped (nobody is looking yet). Without interrupts, the consumer polls
+// the sources.
 //
 // Drivers report what their device does, not where the pointer is: a mouse
 // moves it (relative), a tablet or vmmouse puts it somewhere (absolute, as

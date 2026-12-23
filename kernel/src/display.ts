@@ -1,5 +1,5 @@
 // The display: the modes the display adapter's driver can set (a driver
-// that can registers itself: hw/display/bochs.ts), and the one it is in, in a
+// that can registers itself: drivers/bochs-display), and the one it is in, in a
 // zustand store the desktop follows (its size) and Display Properties
 // changes (setDisplayMode). Without such a driver the screen stays as the
 // bootloader or a fixed driver (ramfb) left it, and there is one mode.
@@ -51,7 +51,7 @@ export type Framebuffer = { address: number; pitch: number };
 export type DisplayAdapter = {
   /** What Windows would call it ("Standard VGA (Bochs display)"). */
   name: string;
-  /** Its driver's source, for Display Properties ("hw/display/bochs.ts"). */
+  /** Its driver's source, for Display Properties ("drivers/bochs-display/bochs.ts"). */
   file: string;
   /** The modes it can set, smallest first. */
   modes: Mode[];
@@ -269,6 +269,8 @@ export function registerDisplayAdapter(
     size: logical(),
   });
   hook(a);
+  // (Its driver may be loaded while the desktop is there already.)
+  if (fb !== null && pointerNow !== undefined) clampPointer();
 }
 
 /** An adapter's modes are these now, it would rather be in `preferred`, and its monitor is `monitor`: the display follows if it was in the one it preferred before. */

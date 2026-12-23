@@ -5,7 +5,7 @@
 // layout, and virtqueues, through which buffers go to it and come back.
 //
 // A transport (pci.ts: virtio over PCI's vendor capabilities) says how to
-// reach those; a device's driver (net/virtio-net.ts) brings it up the way
+// reach those; a device's driver (drivers/virtio-net/) brings it up the way
 // §3.1.1 has it:
 //
 //   const t = new VirtioPci(dev);               // reset
@@ -20,7 +20,7 @@
 // sees: 32 bits of features and no FEATURES_OK, rings in one block whose
 // used ring is page aligned, of the size the device says, a net header
 // 2 bytes shorter without mergeable buffers, and the header in a
-// descriptor of its own unless ANY_LAYOUT was taken (net/virtio-net.ts).
+// descriptor of its own unless ANY_LAYOUT was taken (drivers/virtio-net/).
 //
 // Virtqueues are split ones (§2.7): a descriptor table, an available ring
 // the driver writes heads of descriptor chains to, a used ring the device

@@ -63,6 +63,7 @@ typedef struct agent {
   size_t stack_bytes;
   void *tls;  // 0 for agent 0 and idle (not freed)
   size_t tls_bytes;
+  void *tls_at;  // where it's mapped
   int id, state, priority;
   int app;  // an app's, or started by one: kept out of the reserve (machine.h)
   uint64_t slice_left;  // of its turn, when one with a higher priority ran in between (ticks; 0: its turn begins)
@@ -294,6 +295,7 @@ static void reap(void) {
     }
     *link = z->next;
     give_stack(z->stack);
+    jsos_arch_unmap_tls(z->tls_at);
     jsos_platform_free(z->tls, z->tls_bytes);
     jsos_platform_free(z, 4096);
   }
@@ -622,6 +624,9 @@ _Noreturn void jsos_out_of_memory(const char *what) {
   end("RangeError: Out of memory");
 }
 
+// The runtime's (platform.h).
+int jsos_platform_tls_room(void *at, size_t bytes) { return jsos_arch_tls_room(at, bytes); }
+
 int jsos_agent_may_use_reserve(void) { return !current->app; }
 
 int jsos_agent_kill(int id) {
@@ -640,6 +645,7 @@ int jsos_agent_kill(int id) {
   jsos_runtime_teardown();
   jsos_set_thread_pointer(current->tp);
   give_stack(a->stack);
+  jsos_arch_unmap_tls(a->tls_at);
   jsos_platform_free(a->tls, a->tls_bytes);
   jsos_platform_free(a, 4096);
   jsos_irq_restore(flags);
@@ -690,15 +696,17 @@ int jsos_agent_spawn(const char *module, size_t len, int priority, int app) {
   a->tls_bytes = tls_bytes;
   size_t align = jsos_tls_block_align(&tls_image);
   a->tls = jsos_platform_alloc(a->tls_bytes, align < 4096 ? 4096 : align);
-  if (!a->stack || !a->tls) {
+  if (a->tls) a->tls_at = jsos_arch_map_tls(a->tls, a->tls_bytes);
+  if (!a->stack || !a->tls_at) {
     uint64_t flags = jsos_irq_save();
     if (a->stack) give_stack(a->stack);
     jsos_irq_restore(flags);
+    if (a->tls_at) jsos_arch_unmap_tls(a->tls_at);
     if (a->tls) jsos_platform_free(a->tls, a->tls_bytes);
     jsos_platform_free(a, 4096);
     return -2;
   }
-  a->tp = jsos_tls_block_init(&tls_image, a->tls);
+  a->tp = jsos_tls_block_init(&tls_image, a->tls_at);
   a->priority = priority == JSOS_AGENT_DRIVER ? PRIORITY_DRIVER : priority == JSOS_AGENT_SERVICE ? PRIORITY_SERVICE : PRIORITY_WORKER;
   a->app = app;
   a->state = RUNNABLE;

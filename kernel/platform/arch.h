@@ -32,12 +32,22 @@ void *jsos_arch_map_stack(uint64_t phys, uint64_t bytes);
 // Makes the page at `at`, the lowest of agent 0's stack, one nobody can
 // touch, where that can be done.
 void jsos_arch_guard_page(void *at);
-// Room for libraries' thread-local variables in every agent's block
-// (runtime/src/library.h): x86-64 has libraries (x86_64/library.c).
+// Room for libraries' thread-local variables below every agent's TLS block
+// (runtime/src/library.h), of all libraries there are together: x86-64 has
+// libraries (x86_64/library.c). It's addresses, which an agent has memory at
+// only where the libraries are that it uses (jsos_arch_tls_room, false when
+// there's none left). So the block isn't used where its memory is, but where
+// it's mapped (jsos_arch_map_tls: 0 if it can't be), until the agent ends
+// (jsos_arch_unmap_tls, which gives back the room's memory, not the block's).
 #if defined(__x86_64__)
-#define JSOS_LIBRARY_TLS ((size_t)256 << 10)
+#define JSOS_LIBRARY_TLS ((size_t)16 << 20)
+void *jsos_arch_map_tls(void *memory, size_t bytes);
+void jsos_arch_unmap_tls(void *at);
+int jsos_arch_tls_room(void *at, size_t bytes);
 #else
-#define JSOS_LIBRARY_TLS 0
+static inline void *jsos_arch_map_tls(void *memory, size_t bytes) { return (void)bytes, memory; }
+static inline void jsos_arch_unmap_tls(void *at) { (void)at; }
+static inline int jsos_arch_tls_room(void *at, size_t bytes) { return (void)at, (void)bytes, 0; }
 #endif
 // Whether the scheduler's timer fires at a tick count (else irqWait spins
 // for a deadline).

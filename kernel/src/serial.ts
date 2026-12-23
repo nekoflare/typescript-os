@@ -1,7 +1,7 @@
 // Serial ports, whatever their driver: the one thing what uses them (a
 // POSIX program's terminal: posix/serial.ts, through posix/serialservice.ts)
 // knows of the hardware, as net/nic.ts is for the network and aud/pcm.ts
-// for sound. A serial driver (usb/ftdi.ts, usb/acm.ts, ...) moves bytes and
+// for sound. A serial driver (drivers/acm/acm.ts, drivers/ftdi/ftdi.ts, ...) moves bytes and
 // nothing more: it adds a SerialPort for each port it can drive, with how to
 // open and close it, set its line (the rate, data bits, parity, stop bits
 // and RTS/CTS flow control), its modem lines (DTR and RTS, which go out) and

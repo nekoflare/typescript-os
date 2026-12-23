@@ -15,11 +15,15 @@
 //   [e1000]
 //   Driver=e1000
 //   ServiceBinary=e1000.sys
-//   Module=drivers/e1000
+//   Module=drivers/e1000/main
 //   Sha256=<of the .sys>
 //   [Strings]
 //   TSOS="TypeScriptOS"
 //   ...
+//
+// A driver of devices that another's agent finds (USB's) has Agent=usb: it
+// joins that agent. One of another class than the file's has a Class= of
+// its own.
 //
 // [Manufacturer] names sections of models, a model names the section that
 // says which driver it has, and the hardware IDs it has that driver for.
@@ -49,6 +53,10 @@ export type InfDriver = {
   file: string;
   /** The ID of the module in it that serves the driver. */
   module: string;
+  /** The kernel's agent it joins, or null: it has one of its own. */
+  agent: string | null;
+  /** What it drives, as Windows names it: "Net". */
+  class: string;
   /** What the file's bytes have to hash to (hexadecimal, lower case), or null. */
   sha256: string | null;
   matches: Match[];
@@ -273,10 +281,15 @@ export function parseInf(bytes: Uint8Array): Inf {
     const [sum, atSum] = value(section, "Sha256", "");
     if (atSum > 0 && !/^[0-9a-f]{64}$/i.test(sum))
       fail(atSum, "Sha256 isn't 64 hexadecimal digits");
+    const [agent, atAgent] = value(section, "Agent", "");
+    if (atAgent > 0 && !/^[\w-]{1,32}$/.test(agent))
+      fail(atAgent, "Agent isn't an agent's name");
     const d: InfDriver = {
       name,
       file,
       module,
+      agent: atAgent > 0 ? agent : null,
+      class: value(section, "Class", inf.class)[0],
       sha256: atSum > 0 ? sum.toLowerCase() : null,
       matches: [],
       models: [],

@@ -10,9 +10,9 @@
     "noEmitOnError": true,
     "removeComments": true,
     "sourceMap": true,
-    "rootDir": "src",
+    "rootDir": "..",
     "outDir": "obj-js",
     "paths": { "@/*": ["./src/*"] }
   },
-  "include": ["src"]
+  "include": ["src", "../drivers"]
 }

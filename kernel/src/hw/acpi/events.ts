@@ -148,7 +148,7 @@ export function onNotify(
   otherNotify = handler;
 }
 
-/** The power button was pressed (`how`: which event said so): the handler, or power off. Also gpio-keys' KEY_POWER (gpio.ts). */
+/** The power button was pressed (`how`: which event said so): the handler, or power off. Also gpio-keys' KEY_POWER (drivers/gpio/gpio.ts). */
 export function powerButton(how: string): void {
   // (A driver's agent's button: gpio-keys.)
   if (isDriverAgent()) return void tell(0, "power.button", how);

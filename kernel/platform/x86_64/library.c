@@ -61,7 +61,7 @@ static jsval latin1(const char *s) {
 
 // libraryArea(): {abi, at, room, tlsEnd, tlsRoom, tlsAlign}: the kernel's
 // jsos_abi ("" if it has none), and the room there is for libraries, before
-// any is loaded: from the address `at` on; and in each agent's TLS block,
+// any is loaded: from the address `at` on; and below each agent's TLS block,
 // the `tlsRoom` bytes that end at `tlsEnd` from the thread pointer.
 jsval jsos_intrinsic_libraryArea(void) {
   size_t align = (size_t)__tls_align, image = (size_t)(__tbss_end - __tdata_start);

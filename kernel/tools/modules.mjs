@@ -1,7 +1,7 @@
 // Cuts the kernel into its modules, for jsosc to compile one at a time:
 //   node tools/modules.mjs OUT_DIR ARCH PACKAGES_JSON JS_DIR
-// JS_DIR is what tsc made of src/ (GNUmakefile: obj-js). esbuild
-// bundles JS_DIR/main.js with every module it reaches as an entry
+// JS_DIR is what tsc made of the repository's sources (GNUmakefile: obj-js),
+// src/'s in its kernel/src/. esbuild bundles main.js there with every module it reaches as an entry
 // point too, and code splitting: so each module's code lands in a chunk of
 // its own (an import cycle's modules share one), with esbuild still doing
 // what bundling does (resolving packages, CommonJS interop, the injected
@@ -16,9 +16,9 @@
 // with (globals.ts Worker, agentSpawn). A worker's entry imports globals.js
 // first, whatever it references: that gives it its event loop.
 //
-// Libraries: what libraries.json lists for ARCH, the entries (module IDs) of
-// files the kernel loads while it runs (drivers, /boot/drivers), each named
-// after its entry's last part. A library has the modules only it needs; what
+// Libraries: the drivers libraries.json lists that are files for ARCH, which
+// the kernel loads while it runs (/boot/drivers); the others it lists are put
+// in the kernel (drivers.mjs, both). A library has the modules only it needs; what
 // the kernel needs too, or another library, is the kernel's. Nothing in the
 // kernel may need an entry itself: a `new Worker` of one doesn't count.
 //
@@ -29,8 +29,8 @@
 // and all they import, is DYNAMIC_MODULES, which jsosc compiles with
 // --dynamic.
 //
-// Writes OUT_DIR/ID.js for each module (ID: its path without .js; the
-// entry is "main"), only when its contents change (make goes by mtimes),
+// Writes OUT_DIR/ID.js for each module (ID: its path without .js, in src/, or
+// drivers/NAME/FILE; the entry is "main"), only when its contents change (make goes by mtimes),
 // removes modules that are gone, and writes OUT_DIR.mk with MODULES := IDs,
 // the kernel's; DYNAMIC_MODULES := those of all that import() can evaluate;
 // LIBRARIES := NAMES, and for each LIBRARY_NAME := IDs, its
@@ -44,24 +44,28 @@
 import esbuild from "esbuild";
 import fs from "fs";
 import path from "path";
-import {
-  bundleOptions,
-  libraryEntries as libraryIds,
-  withoutDeadImports,
-} from "./bundle.mjs";
+import { bundleOptions, kernelDir } from "./bundle.mjs";
+import { builtInModules, listedDrivers } from "./drivers.mjs";
 
 const [outDir, arch, packagesFile, jsDir] = process.argv.slice(2);
-const JS = path.normalize(jsDir) + "/";
+const ALL = path.join(jsDir, "/");
+const JS = kernelDir(jsDir) + "/";
 const ENTRY = JS + "main.js";
-const LIBRARIES = libraryIds(arch).map((id) => ({
-  name: path.basename(id),
-  entry: `${JS}${id}.js`,
-  modules: [],
-}));
+const LIBRARIES = listedDrivers(arch)
+  .filter((d) => d.file)
+  .map(({ name, main }) => ({
+    name,
+    entry: `${ALL}${main}.js`,
+    modules: [],
+  }));
 const libraryEntries = LIBRARIES.map((l) => l.entry);
 
 const packages = fs.readFileSync(packagesFile, "utf8").trim();
 const options = bundleOptions(jsDir, arch, packages);
+
+const builtIn = await builtInModules(jsDir, arch);
+/** What a file of tsc's is, or what's in its place. */
+const textOf = (file) => builtIn.get(file) ?? fs.readFileSync(file, "utf8");
 
 /** A string as it reads in a regular expression. */
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
@@ -85,30 +89,24 @@ function workerFile(file, spec) {
 const workers = {
   name: "workers",
   setup(build) {
-    build.onLoad(
-      { filter: new RegExp(`${escape(JS)}.*\\.js$`) },
-      async (args) => {
-        const text = fs.readFileSync(args.path, "utf8");
-        const file = path.relative(".", args.path);
-        let contents = text.replace(
-          WORKER,
-          (_, _q, spec) =>
-            `new Worker(${JSON.stringify(idOf(workerFile(file, spec)))}`,
-        );
-        if (
-          file !== ENTRY &&
-          (entries.includes(file) || libraryEntries.includes(file))
-        ) {
-          let rel = path.relative(path.dirname(file), JS + "globals.js");
-          if (!rel.startsWith(".")) rel = "./" + rel;
-          // (On the first line, which keeps the lines tsc's source map has.)
-          contents = `import ${JSON.stringify(rel)}; ` + contents;
-        }
-        if (LIBRARIES.length && file.startsWith(JS + "drivers/"))
-          contents = await withoutDeadImports(contents, options);
-        return { contents, loader: "js" };
-      },
-    );
+    build.onLoad({ filter: new RegExp(`${escape(ALL)}.*\\.js$`) }, (args) => {
+      const file = path.relative(".", args.path);
+      let contents = textOf(file).replace(
+        WORKER,
+        (_, _q, spec) =>
+          `new Worker(${JSON.stringify(idOf(workerFile(file, spec)))}`,
+      );
+      if (
+        file !== ENTRY &&
+        (entries.includes(file) || libraryEntries.includes(file))
+      ) {
+        let rel = path.relative(path.dirname(file), JS + "globals.js");
+        if (!rel.startsWith(".")) rel = "./" + rel;
+        // (On the first line, which keeps the lines tsc's source map has.)
+        contents = `import ${JSON.stringify(rel)}; ` + contents;
+      }
+      return { contents, loader: "js" };
+    });
   },
 };
 options.plugins = [workers];
@@ -133,9 +131,8 @@ for (;;) {
   inputs = await reach(entries);
   const found = new Set();
   for (const f of inputs) {
-    if (!f.startsWith(JS)) continue;
-    for (const m of fs.readFileSync(f, "utf8").matchAll(WORKER))
-      found.add(workerFile(f, m[2]));
+    if (!f.startsWith(ALL)) continue;
+    for (const m of textOf(f).matchAll(WORKER)) found.add(workerFile(f, m[2]));
   }
   const added = [...found].filter(
     (w) => !entries.includes(w) && !libraryEntries.includes(w),
@@ -183,10 +180,11 @@ const split = await esbuild.build({
   metafile: true,
 });
 
-/** "JS_DIR/shell/ui.js" -> "shell/ui", "node_modules/react/index.js" -> "npm/react/index" */
+/** "JS_DIR/kernel/src/shell/ui.js" -> "shell/ui", "JS_DIR/drivers/ftdi/main.js" -> "drivers/ftdi/main", "node_modules/react/index.js" -> "npm/react/index" */
 function idOf(input) {
   const noExt = input.replace(/\.[cm]?js$/, "");
   if (noExt.startsWith(JS)) return noExt.slice(JS.length);
+  if (noExt.startsWith(ALL)) return noExt.slice(ALL.length);
   const i = noExt.lastIndexOf("node_modules/");
   if (i >= 0) return "npm/" + noExt.slice(i + "node_modules/".length);
   return "other/" + noExt.replace(/^(\.\.\/)+/, "");

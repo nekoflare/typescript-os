@@ -127,6 +127,11 @@ void *jsos_platform_alloc(size_t bytes, size_t align) {
 }
 
 void jsos_platform_free(void *p, size_t bytes) { syscall6(SYS_munmap, (long)p, (long)bytes, 0, 0, 0, 0); }
+// (Whoever registers a library here has memory where it says its variables are.)
+int jsos_platform_tls_room(void *at, size_t bytes) {
+  (void)at, (void)bytes;
+  return 1;
+}
 
 double jsos_platform_time_ms(void) {
   enum { CLOCK_MONOTONIC = 1 };

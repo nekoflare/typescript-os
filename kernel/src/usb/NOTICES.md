@@ -1,7 +1,8 @@
 # Notices
 
 The USB host stack here (`kernel/src/usb/`: the host controller drivers, the
-core and hubs, and the class drivers) is in part a port of Tendril, a USB host
+core and hubs, and the class drivers, of which those that are files of their
+own are in `drivers/`) is in part a port of Tendril, a USB host
 stack in C, to TypeScript, under Tendril's license:
 
 ```text

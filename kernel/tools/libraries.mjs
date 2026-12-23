@@ -15,14 +15,14 @@
 //     OUT_DIR/NAME.inf for each NAME.sys there: what the library is and what
 //     devices its drivers are for (kernel/src/loader/inf.ts reads it). It's
 //     made of what the library's entry gives serveDrivers (the drivers'
-//     `name`, `matches` and `about`: hw/device.ts), run here with intrinsics
-//     that do nothing. Removes what's of no library any more.
+//     `name`, `matches` and `about`: hw/device.ts; drivers.mjs). Removes
+//     what's of no library any more.
 //
 // Files are only written when they change.
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
-import { bundleOptions, libraryEntries } from "./bundle.mjs";
+import { areUsb, listedDrivers, servedBy } from "./drivers.mjs";
 
 function writeIfChanged(file, text) {
   if (!fs.existsSync(file) || fs.readFileSync(file, "utf8") !== text)
@@ -127,42 +127,6 @@ ${strings}
 
 // ------------------------------------------------------------------ inf
 
-/** The drivers a library's entry (a module ID) serves. */
-async function driversOf(id, js, arch) {
-  const { default: esbuild } = await import("esbuild");
-  const here = (f) => path.resolve(js, f);
-  const stubs = {
-    name: "stubs",
-    setup(build) {
-      build.onLoad({ filter: /hw\/driver-agent\.js$/ }, (args) =>
-        args.path === here("hw/driver-agent.js")
-          ? {
-              contents:
-                "export const serveDrivers = (d) => served.push(...d);" +
-                "export const bootScreen = () => null;",
-              loader: "js",
-            }
-          : undefined,
-      );
-    },
-  };
-  const { outputFiles } = await esbuild.build({
-    ...bundleOptions(js, arch, "null"),
-    entryPoints: [here(`${id}.js`)],
-    write: false,
-    // (Imports of what's external are calls of `require` then.)
-    format: "cjs",
-    inject: [],
-    plugins: [stubs],
-  });
-  const served = [];
-  const intrinsics = new Proxy({}, { get: () => () => 0 });
-  const run = new Function("require", "module", "served", outputFiles[0].text);
-  run(() => intrinsics, { exports: {} }, served);
-  if (!served.length) throw new Error(`${id}: serves no drivers`);
-  return served;
-}
-
 const hex = (n, digits) => {
   if (!Number.isInteger(n) || n < 0 || n >= 16 ** digits)
     throw new Error(`${n} isn't ${digits} hexadecimal digits`);
@@ -229,42 +193,50 @@ function word(s) {
   return s;
 }
 
-function infOf(id, drivers, { abi, sha256 }) {
+function infOf(name, main, drivers, { abi, sha256 }) {
   const { about } = drivers[0];
   if (about === undefined) throw new Error("its driver has no `about`");
-  const name = path.basename(id);
-  const strings = new Map([
-    ["TSOS", "TypeScriptOS"],
-    ["Mfg", about.manufacturer],
-  ]);
-  const models = [];
+  const agent = areUsb(drivers) ? "usb" : null;
+  const strings = new Map([["TSOS", "TypeScriptOS"]]);
+  const define = (key, text) => {
+    if ((strings.get(key) ?? text) !== text)
+      throw new Error(`two names for ${key}`);
+    strings.set(key, text);
+    return `%${word(key)}%`;
+  };
+  /** By manufacturer: the lines of its section of models. */
+  const models = new Map();
   const sections = [];
   for (const d of drivers) {
-    if (d.accepts !== undefined)
-      throw new Error(`${d.name}: a library's driver has no \`accepts\``);
     const a = d.about ?? about;
-    if (a.manufacturer !== about.manufacturer || a.class !== about.class)
-      throw new Error("its drivers' manufacturers or classes differ");
     if (!d.matches.length) throw new Error(`${d.name}: matches nothing`);
-    if (/^(version|manufacturer|models|strings)$/i.test(d.name))
+    if (/^(version|manufacturer|models(\.\d+)?|strings)$/i.test(d.name))
       throw new Error(`${d.name}: a section of another meaning`);
+    if (!models.has(a.manufacturer)) models.set(a.manufacturer, []);
     for (const m of d.matches) {
       const [hardware, short] = hardwareId(m);
-      const key = `${d.name}.${short.replace(/[^\w.]/g, "_")}`;
-      const title = m.name ?? a.title;
-      if ((strings.get(key) ?? title) !== title)
-        throw new Error(`two names for ${key}`);
-      strings.set(key, title);
-      models.push(`%${word(key)}%=${word(d.name)}, ${hardware}`);
+      // (Those without a name of their own are called what the driver is.)
+      const title =
+        m.name !== undefined
+          ? define(`${d.name}.${short.replace(/[^\w.]/g, "_")}`, m.name)
+          : define(d.name, a.title);
+      models
+        .get(a.manufacturer)
+        .push(`${title}=${word(d.name)}, ${hardware}\n`);
     }
     sections.push(`[${word(d.name)}]
 Driver=${d.name}
 ServiceBinary=${word(name)}.sys
-Module=${id}
+Module=${main}
 Sha256=${sha256}
-`);
+${agent !== null ? `Agent=${agent}\n` : ""}${a.class !== about.class ? `Class=${word(a.class)}\n` : ""}`);
   }
-  return `; ${about.title}. Made by the build from src/${id}.ts.
+  const makers = [...models].map(([manufacturer, lines], i) => ({
+    name: define(i ? `Mfg.${i + 1}` : "Mfg", manufacturer),
+    section: i ? `Models.${i + 1}` : "Models",
+    lines,
+  }));
+  return `; ${about.title}. Made by the build from ${main}.ts.
 [Version]
 Signature="$TypeScriptOS$"
 Class=${word(about.class)}
@@ -272,11 +244,8 @@ Provider=%TSOS%
 Abi=${abi}
 
 [Manufacturer]
-%Mfg%=Models
-
-[Models]
-${models.join("\n")}
-
+${makers.map((m) => `${m.name}=${m.section}\n`).join("")}
+${makers.map((m) => `[${m.section}]\n${m.lines.join("")}\n`).join("")}
 ${sections.join("\n")}
 [Strings]
 ${[...strings].map(([k, v]) => `${k}=${quoted(v)}`).join("\n")}
@@ -285,20 +254,19 @@ ${[...strings].map(([k, v]) => `${k}=${quoted(v)}`).join("\n")}
 
 async function inf(dir, abiFile, js, arch) {
   const files = new Set();
-  for (const id of libraryEntries(arch)) {
-    const file = path.join(dir, path.basename(id));
+  for (const { name, main } of listedDrivers(arch).filter((d) => d.file)) {
+    const file = path.join(dir, name);
     const library = fs.readFileSync(`${file}.sys`);
     const sha256 = crypto.createHash("sha256").update(library).digest("hex");
-    const drivers = await driversOf(id, js, arch);
+    const drivers = await servedBy(main, js, arch);
     let text;
     try {
-      text = infOf(id, drivers, { abi: abiOf(abiFile), sha256 });
+      text = infOf(name, main, drivers, { abi: abiOf(abiFile), sha256 });
     } catch (e) {
-      throw new Error(`${id}'s .inf: ${e.message}`);
+      throw new Error(`${name}'s .inf: ${e.message}`);
     }
     writeIfChanged(`${file}.inf`, text);
-    for (const ext of [".sys", ".sys.debug", ".inf"])
-      files.add(path.basename(id) + ext);
+    for (const ext of [".sys", ".sys.debug", ".inf"]) files.add(name + ext);
   }
   for (const f of fs.readdirSync(dir))
     if (!files.has(f)) fs.rmSync(path.join(dir, f));

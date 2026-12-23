@@ -1,10 +1,11 @@
 // PCM outputs, whatever their driver: the one thing the audio stack
 // (mixer.ts) knows of the hardware, as net/nic.ts is for the network. A
-// sound driver (hw/sound/hda.ts) plays a ring of samples and nothing more: it adds
-// a Pcm for each output it can drive, says what formats it takes, and, once
-// started, plays the ring over and over, telling the Pcm every time a
-// period of it has gone by. Who fills the ring (the mixer, or anything else
-// that takes a Pcm for itself) watches Pcms come and go with onPcm.
+// sound driver (../../../drivers/hda/) plays a ring of samples and nothing
+// more: it adds a Pcm for each output it can drive, says what formats it
+// takes, and, once started, plays the ring over and over, telling the Pcm
+// every time a period of it has gone by. Who fills the ring (the mixer, or
+// anything else that takes a Pcm for itself) watches Pcms come and go with
+// onPcm.
 //
 //   const pcm = addPcm(dev, { describe, rates: [48000, 44100], channels: 2, start, position, stop });
 //   pcm.elapsed();   // from the interrupt handler, every period

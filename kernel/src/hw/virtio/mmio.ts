@@ -65,6 +65,11 @@ export const VIRTIO_MMIO_MATCHES = [
   { acpi: "LNRO0005" },
 ];
 
+/** Whether `dev` is such a slot with nothing in it, which no driver need be asked about (QEMU's virt has 32). */
+export const emptyVirtioSlot = (dev: Device): boolean =>
+  (dev.ids.includes("virtio,mmio") || dev.ids.includes("LNRO0005")) &&
+  virtioMmioId(dev) === 0;
+
 export class VirtioMmio extends TransportBase implements Transport {
   readonly legacy: boolean;
   private readonly regs: Phys;

@@ -37,14 +37,9 @@ agents: a worker rendered React into shared memory (frame 0,0,200,30)
 agents: a worker's exception reached its creator: Uncaught Error: thrown on purpose
 agents: terminated a worker stuck in a loop
 acpi events: SCI on ISA IRQ 9 (GSI 9), fixed power button, GPEs _E02 _E01
-bochs-display 00:01.0: 1280x800 at 0xfd000000, 16 MiB, QEMU Monitor (the bootloader's)
 devices: 39 from ACPI, 9 PCI, 0 from the device tree; device tree: none
-devices: /PCI0/00:01.0 (VGA compatible controller: QEMU Standard VGA (Bochs display)): bochs-display, 1280x800 at 0xfd000000, 16 MiB, QEMU Monitor
 devices: /PCI0/00:03.0 (USB controller: Red Hat (QEMU) QEMU XHCI host controller): xhci, starting
-devices: /PCI0/00:04.0 (Audio device: Intel 82801I (ICH9) HD Audio): hda, starting
 devices: /PCI0/00:05.0 (NVM controller: Red Hat (QEMU) QEMU NVM Express controller): nvme, starting
-devices: /PCI0/00:1f.0/KBD (PNP0303): i8042, keyboard
-devices: /PCI0/00:1f.0/MOU (PNP0F13): i8042-mouse, mouse (wheel), vmmouse
 devices: /PCI0/00:1f.2 (SATA controller: Intel 82801IR/IO/IH (ICH9R) SATA AHCI controller): ahci, starting
 xhci 00:03.0: xHCI 1.0, 64 slots, 8 ports (USB 2.0: 5-8, USB 3.0: 1-4), 32-byte contexts, MSI-X; No-Op command completed
 usb 1-5: QEMU USB Keyboard (QEMU, 0627:0001), high speed, address 1, 1 interface
@@ -56,7 +51,11 @@ hub 1-7: 8 ports, USB 1.1, self-powered
 usb 1-7.1: QEMU USB Mouse (QEMU, 0627:0001), full speed, address 4, 1 interface
 usbhid 1-7.1:1.0: mouse (5 buttons, wheel)
 filesystem: the root is /dev/sda2 (ext2)
+drivers: loaded /boot/drivers/bochs-display.sys
+bochs-display 00:01.0: 1280x800 at 0xfd000000, 16 MiB, QEMU Monitor (the bootloader's)
 drivers: loaded /boot/drivers/e1000.sys
+drivers: loaded /boot/drivers/hda.sys
+drivers: loaded /boot/drivers/ps2.sys
 eth0: Intel 82574L Gigabit Ethernet, 52:54:00:12:34:56
 eth0: link up, 1000 Mb/s full duplex
 eth0: DHCP: 10.0.2.15/24, gateway 10.0.2.2, DNS 10.0.2.3, lease 86400 s (from 10.0.2.2)

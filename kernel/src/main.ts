@@ -35,7 +35,7 @@ import { settled6 } from "./net/ip6";
 import { flushNetLog, startNet } from "./net/stack";
 import { startTcp } from "./net/tcp";
 import { desktop } from "./shell";
-import { registerDrivers } from "./drivers";
+import { registerKernelDrivers } from "./drivers";
 import { startDriverFiles } from "./loader/loader";
 
 const tables = acpi();
@@ -101,7 +101,7 @@ startBlock();
 startPower();
 registerPciHosts();
 registerPowerDrivers();
-registerDrivers();
+registerKernelDrivers();
 for (const line of startDevices()) print(line);
 for (const line of describePower()) print(line);
 // Drivers that start asynchronously (controllers being reset) finish first.

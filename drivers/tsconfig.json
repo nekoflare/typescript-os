@@ -1,0 +1,5 @@
+{
+  "extends": "../kernel/tsconfig.json",
+  "compilerOptions": { "noEmit": true },
+  "include": [".", "../kernel/src/*.d.ts"]
+}

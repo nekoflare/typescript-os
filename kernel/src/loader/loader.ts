@@ -3,8 +3,10 @@
 // as the kernel is but linked only when it's needed (elf.ts). Agent 0 reads
 // the .inf files once /boot is there, and registers what they list
 // (hw/agent.ts); when a device first matches one, it loads the .sys, and
-// starts the driver's agent from the module in it. A driver that can't be
-// had costs the devices it's for, which say why, and nothing else.
+// starts the driver's agent from the module in it. Those for USB's devices
+// join the agent USB's controllers have, which is told of them, and imports
+// one when a device it found matches. A driver that can't be had costs the
+// devices it's for, which say why, and nothing else.
 //
 // Only agent 0 loads code, and only from there: another agent's
 // import("/boot/drivers/NAME.sys") asks it (imports.ts). A library is
@@ -23,7 +25,7 @@ import { bytesToHex } from "@noble/hashes/utils.js";
 import { Files } from "@/fs/client";
 import { ROOT } from "@/fs/vnode";
 import { Worker } from "@/globals";
-import { registerAgentDrivers } from "@/hw/agent";
+import { registerAgentDrivers, registerJoiningDrivers } from "@/hw/agent";
 import { handle } from "@/hw/link";
 import { LibraryError, link } from "./elf";
 import type { Kernel, Linked, SegmentKind } from "./elf";
@@ -53,6 +55,8 @@ type Library = {
 const known = new Map<string, InfDriver>();
 /** Those loaded, or being loaded, by their names in lower case. */
 const libraries = new Map<string, Promise<Library>>();
+/** The one that was asked for last. */
+let last: Promise<unknown> = Promise.resolve();
 
 type Room = Omit<Kernel, "find" | "literal">;
 /** What's left of the room for libraries (null: all of it). */
@@ -138,15 +142,19 @@ async function read(name: string): Promise<Library> {
   }
 }
 
-/** Loads a file of /boot/drivers, once. */
+/**
+ * Loads a file of /boot/drivers, once. They're loaded one after another, as
+ * they're asked for: so devices get their drivers in the tree's order, and
+ * have the same names each time (eth0, eth1), whichever file is bigger.
+ */
 function load(name: string): Promise<Library> {
   const key = name.toLowerCase();
   let l = libraries.get(key);
   if (l === undefined) {
-    l = read(name);
+    l = last.then(() => read(name));
     libraries.set(key, l);
     // (It may be another file the next time.)
-    l.catch(() => libraries.delete(key));
+    last = l.catch(() => libraries.delete(key));
   }
   return l;
 }
@@ -187,36 +195,59 @@ export async function startDriverFiles(): Promise<void> {
   const infs = names
     .filter((n) => /\.inf$/i.test(n))
     .sort((a, b) => (a.toLowerCase() < b.toLowerCase() ? -1 : 1));
+  const drivers: InfDriver[] = [];
   for (const name of infs.slice(0, MAX_FILES)) {
     try {
-      const inf = parseInf(
-        await files.readFile(`${DRIVERS}/${name}`, MAX_INF + 1),
+      drivers.push(
+        ...parseInf(await files.readFile(`${DRIVERS}/${name}`, MAX_INF + 1))
+          .drivers,
       );
-      register(inf.drivers);
     } catch (e) {
       print(`drivers: ${failure(`${DRIVERS}/${name}`, e)}`);
     }
   }
+  await register(drivers);
 }
 
-function register(drivers: InfDriver[]): void {
-  // Drivers of one module are one agent's.
-  const byModule = new Map<string, InfDriver[]>();
+/** Registers them all at once, so that a device that several match gets the one that suits it best. */
+async function register(drivers: InfDriver[]): Promise<void> {
+  // Those of one module share an agent, their own; the others join one that's the kernel's.
+  const own = new Map<string, InfDriver[]>();
+  const joining = new Map<string, InfDriver[]>();
   for (const d of drivers) {
     const file = d.file.toLowerCase();
     if (!known.has(file)) known.set(file, d);
-    const key = `${file} ${d.module}`;
-    const l = byModule.get(key);
+    const [to, key] =
+      d.agent !== null ? [joining, d.agent] : [own, `${file} ${d.module}`];
+    const l = to.get(key);
     if (l !== undefined) l.push(d);
-    else byModule.set(key, [d]);
+    else to.set(key, [d]);
   }
-  for (const [d, ...more] of byModule.values()) {
-    const name = d.file.replace(/\.sys$/i, "");
-    registerAgentDrivers(
-      name,
-      () => new Worker(d.module, { name, driver: true }),
-      [d, ...more],
-      () => loadDriver(d),
-    );
+  registerAgentDrivers(
+    [...own.values()].map((l) => {
+      const name = l[0].file.replace(/\.sys$/i, "");
+      return {
+        name,
+        spawn: () => new Worker(l[0].module, { name, driver: true }),
+        drivers: l,
+        load: () => loadDriver(l[0]),
+      };
+    }),
+  );
+  for (const [agent, l] of joining) {
+    try {
+      await registerJoiningDrivers(
+        agent,
+        l.map((d) => ({
+          name: d.name,
+          matches: d.matches,
+          path: `${DRIVERS}/${d.file}`,
+        })),
+      );
+    } catch (e) {
+      print(
+        `drivers: ${l.map((d) => d.file).join(", ")}: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
   }
 }

@@ -80,7 +80,9 @@ struct jsos_library {
   size_t tls_data_size, tls_size;
   // Where they are in each agent: from the thread pointer to the first byte
   // (negative on x86-64), the same for all. Aligned as the image needs, a
-  // multiple of 8 at least, within every agent's block, and nobody else's.
+  // multiple of 8 at least, within the room every agent has for them, and
+  // nobody else's. There's memory there in the agents that have the library
+  // (platform.h, jsos_platform_tls_room).
   intptr_t tls_offset;
 };
 

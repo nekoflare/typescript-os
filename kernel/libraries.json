@@ -1,3 +1,25 @@
 {
-  "x86_64": ["drivers/e1000"]
+  "files": ["x86_64"],
+  "drivers": {
+    "ps2": {
+      "arch": ["x86_64"]
+    },
+    "e1000": {},
+    "virtio-net": {},
+    "fw_cfg": {
+      "arch": ["aarch64", "loongarch64", "riscv64"]
+    },
+    "bochs-display": {},
+    "virtio-gpu": {},
+    "gpio": {
+      "arch": ["aarch64", "loongarch64", "riscv64"]
+    },
+    "hda": {},
+    "ftdi": {},
+    "pl2303": {},
+    "ch34x": {},
+    "cp210x": {},
+    "acm": {},
+    "cdcnet": {}
+  }
 }

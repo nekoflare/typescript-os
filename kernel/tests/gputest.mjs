@@ -1,4 +1,4 @@
-// The native GPU on the host: virtio-gpu's driver (hw/display/virtio-gpu.ts
+// The native GPU on the host: virtio-gpu's driver (drivers/virtio-gpu/virtio-gpu.ts
 // and virtio-gpu-3d.ts), the layer through which others draw with it
 // (src/gpu/), and programs' way to it (posix/gpu.ts, posix/drm.ts), against a
 // simulated device behind real virtqueues. Each runs in an agent of its own,
@@ -117,7 +117,7 @@ const out = path.join(os.tmpdir(), `jsos-gputest-${process.pid}.mjs`);
 await esbuild.build({
   stdin: {
     contents: `
-      export { virtioGpuDriver } from "./src/hw/display/virtio-gpu";
+      export { virtioGpuDriver } from "../drivers/virtio-gpu/virtio-gpu";
       export * as gpu from "./src/gpu/gpu";
       export * as protocol from "./src/gpu/protocol";
       export { GpuClient, gpus, openVirgl } from "./src/gpu/client";

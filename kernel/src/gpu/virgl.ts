@@ -2,7 +2,7 @@
 // as TGSI's text), as whoever draws with it has it: a context of its own on
 // it, the resources it made, and memory that both can reach, through which
 // what's in a resource goes there and back. A virtio GPU is one
-// (hw/display/virtio-gpu.ts), whose commands the host's virglrenderer
+// (drivers/virtio-gpu/virtio-gpu.ts), whose commands the host's virglrenderer
 // carries out; the tests' is that alone (tests/virgl/vtest.ts).
 //
 // What it's told is done in order. Nothing is answered but what's waited for

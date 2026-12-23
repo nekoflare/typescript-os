@@ -90,6 +90,91 @@ void *jsos_arch_map_stack(uint64_t phys, uint64_t bytes) {
   return (void *)at;
 }
 
+// Agents' TLS blocks, above the stacks' addresses, each in a slot of its own
+// with the room for libraries' variables below it. A block is as far into a
+// large page as its memory is, so that large pages map most of it.
+#define TLS_BASE 0xfffff04000000000ull
+#define TLS_SLOTS 2048
+#define TLS_SLOT (64ull << 20)
+#define LARGE (2ull << 20)
+_Static_assert(JSOS_LIBRARY_TLS % LARGE == 0, "the room is whole large pages");
+static uint64_t tls_slots[TLS_SLOTS / 64];
+
+// The entries of a slot's large pages (of one table: 16 slots are 1 GiB).
+static volatile uint64_t *tls_slot_entries(uint64_t slot) {
+  uint64_t cr3, virt = TLS_BASE + slot * TLS_SLOT;
+  __asm__ volatile("mov %%cr3, %0" : "=r"(cr3));
+  uint64_t *pdpt = next_table(&table_at(cr3 & PTE_ADDR)[virt >> 39 & 511]);
+  return &next_table(&pdpt[virt >> 30 & 511])[virt >> 21 & 511];
+}
+
+static void find_nx(void) { nx = rdmsr(EFER) & (1u << 11) ? PTE_NX : 0; }
+
+void *jsos_arch_map_tls(void *memory, size_t bytes) {
+  uint64_t flags = jsos_irq_save(), slot = 0, phys = (uint64_t)memory - jsos_boot.hhdm;
+  find_nx();  // (Agent 0's is mapped before jsos_arch_hw_init.)
+  if (JSOS_LIBRARY_TLS + LARGE + bytes > TLS_SLOT) jsos_trap("a TLS block is too big for its slot");
+  while (slot < TLS_SLOTS && tls_slots[slot / 64] >> (slot % 64) & 1) slot++;
+  if (slot == TLS_SLOTS) {
+    jsos_irq_restore(flags);
+    return 0;
+  }
+  tls_slots[slot / 64] |= 1ull << (slot % 64);
+  uint64_t at = TLS_BASE + slot * TLS_SLOT + JSOS_LIBRARY_TLS + (phys & (LARGE - 1));
+  volatile uint64_t *large = tls_slot_entries(slot);
+  for (uint64_t o = 0; o < bytes;) {
+    if ((phys + o) % LARGE == 0 && bytes - o >= LARGE) {
+      large[(at + o) % TLS_SLOT / LARGE] = (phys + o) | PTE_PRESENT | PTE_WRITE | PTE_HUGE | nx;
+      o += LARGE;
+    } else {
+      map_page(at + o, phys + o, PTE_WRITE | nx);
+      o += 4096;
+    }
+  }
+  jsos_irq_restore(flags);
+  return (void *)at;
+}
+
+int jsos_arch_tls_room(void *at, size_t bytes) {
+  uint64_t end = (uint64_t)at + bytes;
+  int all = 1;
+  uint64_t flags = jsos_irq_save();
+  for (uint64_t virt = (uint64_t)at & ~4095ull; all && virt < end; virt += 4096) {
+    volatile uint64_t *large = &tls_slot_entries((virt - TLS_BASE) / TLS_SLOT)[virt % TLS_SLOT / LARGE];
+    if (*large & PTE_PRESENT) {
+      if (table_at(*large & PTE_ADDR)[virt >> 12 & 511] & PTE_PRESENT) continue;
+    } else {
+      // (Not map_page's to make: without memory for it, only this agent ends.)
+      uint64_t *t = jsos_platform_alloc(4096, 4096);
+      if (!t) all = 0;
+      else *large = ((uint64_t)t - jsos_boot.hhdm) | PTE_PRESENT | PTE_WRITE;
+    }
+    void *page = all ? jsos_platform_alloc(4096, 4096) : 0;
+    if (page) map_page(virt, (uint64_t)page - jsos_boot.hhdm, PTE_WRITE | nx);
+    else all = 0;
+  }
+  jsos_irq_restore(flags);
+  return all;
+}
+
+void jsos_arch_unmap_tls(void *at) {
+  uint64_t flags = jsos_irq_save(), slot = ((uint64_t)at - TLS_BASE) / TLS_SLOT, start = (uint64_t)at % TLS_SLOT;
+  volatile uint64_t *large = tls_slot_entries(slot);
+  for (uint64_t i = 0; i < TLS_SLOT / LARGE; i++) {
+    uint64_t e = large[i];
+    large[i] = 0;
+    if (!(e & PTE_PRESENT) || (e & PTE_HUGE)) continue;
+    uint64_t *t = table_at(e & PTE_ADDR);
+    for (uint64_t j = 0; j < 512; j++)
+      if ((t[j] & PTE_PRESENT) && i * LARGE + j * 4096 < start) jsos_platform_free(table_at(t[j] & PTE_ADDR), 4096);
+    jsos_platform_free(t, 4096);
+  }
+  uint64_t cr3;
+  __asm__ volatile("mov %%cr3, %0; mov %0, %%cr3" : "=r"(cr3)::"memory");
+  tls_slots[slot / 64] &= ~(1ull << (slot % 64));
+  jsos_irq_restore(flags);
+}
+
 void jsos_arch_guard_page(void *at) {
   uint64_t cr3, virt = (uint64_t)at;
   __asm__ volatile("mov %%cr3, %0" : "=r"(cr3));
@@ -172,7 +257,7 @@ void jsos_arch_hw_init(void) {
     __asm__ volatile("wrmsr" ::"c"(IA32_PAT), "a"((uint32_t)PAT_VALUE), "d"((uint32_t)(PAT_VALUE >> 32)) : "memory");
     __asm__ volatile("wbinvd; mov %0, %%cr3" ::"r"(cr3) : "memory");
   }
-  nx = rdmsr(EFER) & (1u << 11) ? PTE_NX : 0;
+  find_nx();
   uint64_t cr4;
   __asm__ volatile("mov %%cr4, %0" : "=r"(cr4));
   if (cr4 & (1u << 12)) jsos_trap("5-level paging is not supported");

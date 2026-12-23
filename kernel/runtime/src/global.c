@@ -206,8 +206,9 @@ int jsos_library_attach(const struct jsos_library *lib) {
   while (i < n && libraries[i] != lib) i++;
   if (i == n) return 0;
   if (attached[i]) return 1;
-  attached[i] = 1;
   uint8_t *vars = (uint8_t *)(jsos_thread_pointer() + (uintptr_t)lib->tls_offset);
+  if (lib->tls_size && !jsos_platform_tls_room(vars, lib->tls_size)) jsos_out_of_memory("out of memory (a library's variables)");
+  attached[i] = 1;
   if (lib->tls_data_size) __builtin_memcpy(vars, lib->tls_data, lib->tls_data_size);
   if (lib->tls_size > lib->tls_data_size) __builtin_memset(vars + lib->tls_data_size, 0, lib->tls_size - lib->tls_data_size);
   if (lib->tls_size) jsos_gc_add_range(vars, vars + lib->tls_size);

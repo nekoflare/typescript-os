@@ -1,7 +1,13 @@
 // Drivers' agents, the agent's side (agent 0's is agent.ts). A driver's
-// agent's entry (src/drivers/) registers its drivers and serves them:
+// agent's entry (src/drivers/, or drivers/NAME/main.ts) registers its drivers and serves them:
 //
 //   serveDrivers([e1000Driver]);
+//
+// It may be called again, by the entry of a driver that joins an agent
+// that's running: those for what this agent's drivers find (USB's class
+// drivers), when they're files (/boot/drivers). Agent 0 says which there are
+// and what they match (drivers.files); something stands in for each until a
+// device matches, which waits while import() gets the file.
 //
 // Agent 0 asks it to probe a device (probe: what the device is, which is
 // made a Device of this agent's own, under the same path, with its PCI
@@ -16,15 +22,23 @@
 // hw/input/inputdev.ts, display.ts) pass what drivers give them on to agent 0.
 import { irqWait, timeNow } from "jsos:intrinsics";
 import { setHost } from "@/globals";
-import type { DeviceInfo, MirrorInfo, PciInfo, UsbInfo } from "./agent";
+import type {
+  DeviceInfo,
+  FileDriver,
+  MirrorInfo,
+  PciInfo,
+  UsbInfo,
+} from "./agent";
 import {
   Device,
   bindDrivers,
   deviceAt,
   eachDevice,
-  registerDriver,
+  needing,
+  registerDrivers,
   removeDevice,
   root,
+  starting,
   unbind,
   watchTree,
 } from "./device";
@@ -155,11 +169,7 @@ function sayStatuses(): void {
 async function settled(dev: Device): Promise<void> {
   const seen = new Set<Promise<void>>();
   for (;;) {
-    const pending: Promise<void>[] = [];
-    eachDevice((d) => {
-      const r = d.instance !== null ? d.instance.ready : undefined;
-      if (r !== undefined && !seen.has(r)) pending.push(r);
-    }, dev);
+    const pending = starting(dev).filter((r) => !seen.has(r));
     if (!pending.length) return;
     for (const r of pending) seen.add(r);
     await Promise.allSettled(pending);
@@ -168,10 +178,33 @@ async function settled(dev: Device): Promise<void> {
 
 // ---------------------------------------------------------------- serving
 
-/** This agent's entry: serves `drivers`, which agent 0 matched (agent.ts registerAgentDrivers). */
+/** What's registered in place of a driver that's in a file until a device matches it. */
+function standIn({ name, matches, path }: FileDriver): Driver {
+  const need = needing(() => import(/* @vite-ignore */ path));
+  return {
+    name,
+    matches,
+    standsIn: true,
+    probe() {
+      need(name);
+      throw new Error(`${path}: there's no driver ${name} in it`);
+    },
+  };
+}
+
+/** The drivers served; null before there are any. */
+let serving: Driver[] | null = null;
+
+/** This agent's entry: serves `drivers`, which agent 0 matched (agent.ts registerAgentDrivers); or, in an agent that's running, those that join it. */
 export function serveDrivers(drivers: Driver[]): void {
+  if (serving !== null) {
+    serving.push(...drivers);
+    registerDrivers(drivers);
+    return;
+  }
+  const all = (serving = [...drivers]);
   becomeDriverAgent();
-  for (const d of drivers) registerDriver(d);
+  registerDrivers(drivers);
   // Devices its drivers add are bound as they come.
   bindDrivers();
   setIrqRouter({
@@ -224,7 +257,7 @@ export function serveDrivers(drivers: Driver[]): void {
 
   handle("probe", (_from, name: string, info: DeviceInfo) => {
     machine = { interrupts: info.interrupts, screen: info.screen };
-    const driver = drivers.find((d) => d.name === name);
+    const driver = all.find((d) => d.name === name);
     if (driver === undefined) throw new Error(`no driver ${name} here`);
     const dev = place(info);
     const drop = (): void => {
@@ -234,7 +267,7 @@ export function serveDrivers(drivers: Driver[]): void {
     };
     let inst;
     try {
-      inst = driver.probe(dev);
+      inst = driver.accepts?.(dev) === false ? null : driver.probe(dev);
     } catch (e) {
       drop();
       throw e;
@@ -250,6 +283,12 @@ export function serveDrivers(drivers: Driver[]): void {
     if (inst.ready !== undefined)
       void settled(dev).then(() => tell(0, "ready", info.path));
     return { status, ready: inst.ready !== undefined };
+  });
+
+  // (Answered once those that devices were waiting for have started.)
+  handle("drivers.files", (_from, files: FileDriver[]) => {
+    registerDrivers(files.map(standIn));
+    return settled(root);
   });
 
   handle("remove", (_from, path: string) => {

@@ -15,7 +15,11 @@
 // it (NICs, PCM outputs, disks, input, the display) comes as calls and news
 // too, which each layer's agent-0 half handles (net/nic.ts, ...).
 //
-//   registerAgentDrivers("e1000", () => new Worker(new URL("../drivers/e1000.ts", import.meta.url), { name: "e1000", driver: true }), [e1000Driver]);
+//   registerAgentDrivers([{
+//     name: "nvme",
+//     spawn: () => new Worker(new URL("../drivers/nvme.ts", import.meta.url), { name: "nvme", driver: true }),
+//     drivers: [nvmeDriver],
+//   }]);
 import {
   fbAddress,
   fbScreenHeight,
@@ -27,10 +31,10 @@ import type { Worker } from "@/globals";
 import { screen } from "@/fb";
 import {
   Device,
-  NotYet,
   deviceAt,
   memoryOwner,
-  registerDriver,
+  needing,
+  registerDrivers,
   removeDevice,
 } from "./device";
 import type { Bus, Driver, DriverInstance, Match } from "./device";
@@ -42,9 +46,10 @@ import {
 } from "./irq/irq";
 import type { Line } from "./irq/irq";
 import { Phys } from "./io";
-import { addDriverAgent, askNow, handle } from "./link";
+import { addDriverAgent, ask, askNow, handle, tell } from "./link";
 import { controllerFor } from "./pci/msi";
 import { pciDevices } from "./pci/pci";
+import { emptyVirtioSlot } from "./virtio/mmio";
 import type { Bar, Capability, PciFunction } from "./pci/pci";
 import type { Irq, Resource } from "./resource";
 import type { Interface } from "@/usb/descriptors";
@@ -139,8 +144,30 @@ export type MirrorInfo = {
 /** How long a probe may take. */
 const PROBE_MS = 10000;
 
-type Agent = { name: string; spawn: () => Worker; worker: Worker | null };
+/** Drivers that share an agent. */
+export type AgentDrivers = {
+  /** The agent's name. */
+  name: string;
+  /** Starts it (once, when a device first matches one of its drivers). */
+  spawn: () => Worker;
+  drivers: Pick<Driver, "name" | "matches">[];
+  /** Where their code isn't in the kernel: gets it. */
+  load?: () => Promise<void>;
+};
 
+/** A driver in a file (`path`), for what the drivers of an agent that's in the kernel find. */
+export type FileDriver = { name: string; matches: Match[]; path: string };
+
+type Agent = {
+  name: string;
+  spawn: () => Worker;
+  worker: Worker | null;
+  /** Those that join its own drivers, when a device it finds matches. */
+  files: FileDriver[];
+};
+
+/** By their names, all that drivers were registered for. */
+const named = new Map<string, Agent>();
 /** Drivers' agents by number. */
 const agents = new Map<number, Agent>();
 /** What their drivers say of how they're going, by device path. */
@@ -165,6 +192,7 @@ function agentOf(a: Agent): number {
     a.worker = w;
     agents.set(w.agent, a);
     addDriverAgent(w.agent);
+    if (a.files.length) tell(w.agent, "drivers.files", a.files);
   }
   return a.worker.agent;
 }
@@ -264,49 +292,47 @@ function probe(a: Agent, driver: string, dev: Device): AgentInstance | null {
 }
 
 /**
- * Drivers that run in an agent `spawn` starts (once, when a device first
- * matches one of them): each matched here by its `name` and `matches`, and
- * probed there. (Only those for devices agent 0 finds: what drivers there
- * find, the agent's other drivers bind.) Where the drivers' code isn't in
- * the kernel, `load` gets it, once, when a device first matches: that
+ * Drivers that run in agents of their own: each matched here by its `name`
+ * and `matches`, and probed there. (Only those for devices agent 0 finds:
+ * what drivers there find, the agent's other drivers bind.) Where the
+ * drivers' code has to be loaded, that's when a device first matches: that
  * device, and others that come meanwhile, wait for it.
  */
-export function registerAgentDrivers(
-  name: string,
-  spawn: () => Worker,
-  drivers: Pick<Driver, "name" | "matches" | "accepts">[],
-  load?: () => Promise<void>,
-): void {
-  const a: Agent = { name, spawn, worker: null };
-  let state: "to load" | "loading" | "there" | "failed" =
-    load === undefined ? "there" : "to load";
-  let loaded: Promise<void> | null = null;
-  let why = "";
-  const need = (driver: string): void => {
-    if (state === "there") return;
-    if (state === "failed") throw new Error(why);
-    if (state === "to load") {
-      state = "loading";
-      loaded = load!().then(
-        () => void (state = "there"),
-        (e: unknown) => {
-          state = "failed";
-          why = e instanceof Error ? e.message : String(e);
+export function registerAgentDrivers(list: AgentDrivers[]): void {
+  const all: Driver[] = [];
+  for (const { name, spawn, drivers, load } of list) {
+    const a: Agent = { name, spawn, worker: null, files: [] };
+    // (A file's doesn't take the place of the kernel's: those came first.)
+    if (!named.has(name)) named.set(name, a);
+    const need = load !== undefined ? needing(load) : null;
+    for (const d of drivers)
+      all.push({
+        name: d.name,
+        matches: d.matches,
+        probe: (dev) => {
+          if (emptyVirtioSlot(dev)) return null;
+          need?.(d.name);
+          return probe(a, d.name, dev);
         },
-      );
-    }
-    throw new NotYet(`Its driver, ${driver}, is being loaded.`, loaded!);
-  };
-  for (const d of drivers)
-    registerDriver({
-      name: d.name,
-      matches: d.matches as Match[],
-      probe: (dev) => {
-        if (d.accepts !== undefined && !d.accepts(dev)) return null;
-        need(d.name);
-        return probe(a, d.name, dev);
-      },
-    });
+      });
+  }
+  registerDrivers(all);
+}
+
+/**
+ * Drivers that are files, for what the drivers of agent `name` find (USB's
+ * controllers, interfaces): that agent has them loaded, and serves them
+ * besides its own. Settles once those that devices were waiting for have
+ * started.
+ */
+export async function registerJoiningDrivers(
+  name: string,
+  files: FileDriver[],
+): Promise<void> {
+  const a = named.get(name);
+  if (a === undefined) throw new Error(`no drivers' agent is called ${name}`);
+  a.files.push(...files);
+  if (a.worker !== null) await ask(a.worker.agent, "drivers.files", files);
 }
 
 // ---------------------------------------------------------------- what agents ask
