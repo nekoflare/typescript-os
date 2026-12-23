@@ -144,7 +144,7 @@ const shims = {
 };
 
 const entry = `
-  export { usbAddHost, usbDevices, lsusb } from "./src/usb/core";
+  export { usbAddHost, usbDropHost, usbDevices, lsusb } from "./src/usb/core";
   export { hubDriver } from "./src/usb/hub";
   export { hidDriver } from "./src/usb/hid";
   export { storageDriver } from "./src/usb/storage";
@@ -632,7 +632,8 @@ class HubModel extends Model {
           if (port.child.speed === "low") port.status |= 1 << 9;
           if (port.child.speed === "high") port.status |= 1 << 10;
         }
-        port.change |= warm ? 1 << 5 : 1 << 4;
+        // (A warm reset has the link connect anew.)
+        port.change |= warm ? (1 << 5) | 1 : 1 << 4;
         port.child.reset();
         this.notify(p);
       }, 2);
@@ -908,7 +909,7 @@ class FloppyModel extends Model {
 
 // A stick on Bulk-Only, with faults to inject: what the CSW says
 // ("stall-data", "phase", "bad-csw", "hang", "short": half the data and a
-// residue of 0, { check: [key, asc, ascq] }: a failed command), units that
+// residue of 0, { check: [key, asc, ascq], deferred }: a failed command), units that
 // don't answer (deadLuns), and the like of the quirks' devices.
 class StickModel extends Model {
   constructor(o = {}) {
@@ -943,6 +944,7 @@ class StickModel extends Model {
     this.cdbs = [];
     /** What REQUEST SENSE says next: [key, asc, ascq], or null. */
     this.sense = null;
+    this.deferred = false;
     this.started = !o.needsStart;
     this.becoming = o.becoming ?? 0;
   }
@@ -990,6 +992,7 @@ class StickModel extends Model {
     this.cdbs.push({ lun, cdb: Uint8Array.from(c) });
     const check = (key, asc, ascq = 0) => {
       this.sense = [key, asc, ascq];
+      this.deferred = false;
       status = 1;
     };
     if (dead && c[0] !== 0x03) status = 1;
@@ -1011,7 +1014,7 @@ class StickModel extends Model {
           const s = this.sense ?? [0, 0, 0];
           const d = new Uint8Array(18);
           if (!dead) {
-            d[0] = 0x70;
+            d[0] = this.deferred ? 0x71 : 0x70;
             d[2] = s[0];
             d[7] = 10;
             d[12] = s[1];
@@ -1028,7 +1031,7 @@ class StickModel extends Model {
           }
           this.data = bytes(
             this.o.type ?? 0,
-            0x80,
+            this.o.fixed ? 0 : 0x80,
             6,
             2,
             31,
@@ -1067,7 +1070,8 @@ class StickModel extends Model {
     // A check condition injected: the data goes as it would if it's only NO SENSE or RECOVERED ERROR.
     if (fault !== null && fault.check) {
       check(...fault.check);
-      if (fault.check[0] > 1) this.data = this.out = null;
+      this.deferred = fault.deferred === true;
+      if (fault.check[0] > 1 || this.deferred) this.data = this.out = null;
     }
     // A failed command's data that won't come (or go): its pipe stalls (BOT 6.7.2, 6.7.3).
     if (status === 1 && length > 0 && this.data === null && this.out === null)
@@ -1124,7 +1128,9 @@ class StickModel extends Model {
 // status pipe says when a command's data can go (Read and Write Ready
 // IUs); at SuperSpeed a command's data and status are on its tag's
 // stream. Faults: "hang" (a command never answered), "check" (a read that
-// fails, its data never coming). Task management is recorded, and
+// fails, its data never coming), "response" (a Response IU: it doesn't take
+// the command), "data-error" (its data lost, which halts the data IN pipe,
+// every stream of it, until it's cleared). Task management is recorded, and
 // answered with abortCode (ABORT TASK) and resetCode (LOGICAL UNIT RESET).
 class UasModel extends Model {
   constructor(o = {}) {
@@ -1182,7 +1188,16 @@ class UasModel extends Model {
     this.resets = 0;
     this.queues();
   }
+  async control(s, data) {
+    if (s.requestType === 2 && s.request === 1 && s.index === 0x83) {
+      this.halted = false;
+      this.clears++;
+    }
+    return super.control(s, data);
+  }
   queues() {
+    this.halted = false;
+    this.clears = 0;
     this.running = new Set();
     // By stream (0: none): status IUs, data to send, writes waited for.
     this.status = new Map();
@@ -1230,6 +1245,17 @@ class UasModel extends Model {
     const count = (c[7] << 8) | c[8];
     const fault = this.faults.shift() ?? null;
     if (fault === "hang") return;
+    if (fault === "response") {
+      status.push(bytes(0x04, 0, tag >> 8, tag & 0xff, 0, 0, 0, 0x02));
+      return;
+    }
+    if (fault === "data-error") {
+      this.halted = true;
+      for (const key of [...this.slot.inFlight.keys()])
+        if (key % 256 === 0x83)
+          this.slot.failAll(new k.UsbError("transaction", "lost"), key);
+      return;
+    }
     // More commands than it has room for (`room`): TASK SET FULL.
     if (this.running.size >= (this.o.room ?? Infinity)) {
       this.full++;
@@ -1330,6 +1356,7 @@ class UasModel extends Model {
           this.running.delete((iu[2] << 8) | iu[3]);
         return iu;
       });
+    if (ep === 0x83 && this.halted) return Promise.reject(stall());
     if (ep === 0x83)
       return this.waiting(this.queue(this.dataIn, s).take(), async (d) => {
         if (this.o.room) await sleep(20);
@@ -1450,6 +1477,7 @@ class Slot {
   async configure(eps) {
     this.check();
     this.endpoints = eps.map((e) => e.address);
+    (this.configured ??= []).push(this.endpoints);
   }
   async setStreams(eps, n) {
     this.streams = n;
@@ -3358,11 +3386,13 @@ const keyEvents = () =>
     let ok = true;
     s.faults.push({ check: [1, 0x17, 1] });
     await disk.read(1, 1, b).catch(() => (ok = false));
-    s.faults.push({ check: [0, 0, 0] });
+    const reads = () => s.commands.filter((c) => c === 0x28).length;
+    const before = reads();
+    s.faults.push({ check: [0, 0x5d, 0] });
     await disk.read(2, 1, b).catch(() => (ok = false));
     check(
-      "a failed CSW whose sense is RECOVERED ERROR, or NO SENSE, went through",
-      ok && b[0] === 7,
+      "a failed CSW whose sense is RECOVERED ERROR, or NO SENSE with something to say, went through",
+      ok && b[0] === 7 && reads() === before + 1,
     );
     s.faults.push({ check: [0x0b, 0x47, 0] });
     await disk.read(3, 1, b).catch(() => (ok = false));
@@ -3844,10 +3874,10 @@ const keyEvents = () =>
   const d = device("1-7.2");
   const order = [];
   const { classRequest } = hs;
-  let cleared = null;
+  const cleared = [];
   hs.classRequest = async (s, data) => {
     if (s.request !== 8) return classRequest.call(hs, s, data);
-    cleared = s.value;
+    cleared.push(s.value);
     order.push("clearing");
     await sleep(100);
     order.push("cleared");
@@ -3862,10 +3892,10 @@ const keyEvents = () =>
   await lost;
   await d.controlIn(0x40, 2, 0, 0, 1);
   check(
-    "a lost control transfer's TT buffer is cleared (the default pipe's, IN), and the device's next request waits for it",
-    order.join() === "lost,clearing,cleared,next" &&
-      cleared === ((d.address << 4) | (1 << 15)),
-    `${order.join()} ${cleared}`,
+    "a lost control transfer's TT buffers are cleared (the default pipe's, both ways), and the device's next request waits for that",
+    order.join() === "lost,clearing,cleared,clearing,cleared,next" &&
+      cleared.join() === `${(d.address << 4) | (1 << 15)},${d.address << 4}`,
+    `${order.join()} ${cleared.join()}`,
   );
   hc.unplug(7);
   await settled();
@@ -11042,6 +11072,456 @@ for (const d of [
     k.pl2303Rate("PL2303HX", 31250) === (0x80000000 | (6 << 8) | 0xc0) >>> 0 &&
       k.pl2303Rate("PL2303HX", 40) === null,
     String(k.pl2303Rate("PL2303HX", 31250)?.toString(16)),
+  );
+}
+
+// --- Bugs an audit of the drivers found: fixed.
+{
+  const diskOn = (port) =>
+    k
+      .allDisks()
+      .find(
+        (d) => d.device?.path().includes(`1-${port}:`) && d.parent === null,
+      );
+  const outcome = (p) =>
+    p.then(
+      () => "ok",
+      (e) => e.fault ?? e.message,
+    );
+  const sent = (s, op) => s.commands.filter((c) => c === op).length;
+  const sector = () => new Uint8Array(512).fill(0x77);
+
+  // A card swapped between two polls: the poll's TEST UNIT READY hears of it, once.
+  let s = new StickModel({ product: "Reader" });
+  hc.plug(8, s);
+  await settled();
+  let disk = diskOn(8);
+  s.faults.push({ check: [6, 0x29, 0] });
+  await until(() => s.faults.length === 0, 5000);
+  await sleep(300);
+  check(
+    "a poll that hears of a reset (29h) keeps the disk",
+    disk !== undefined && !disk.gone,
+  );
+  s.faults.push({ check: [6, 0x28, 0] });
+  check(
+    "a poll that hears of another medium (28h) takes the disk away, and makes another",
+    (await until(() => disk.gone && diskOn(8) !== undefined, 8000)) &&
+      diskOn(8) !== disk,
+  );
+  disk = diskOn(8);
+  s.faults.push({ check: [6, 0x28, 0] });
+  const flushed = await outcome(disk.flush());
+  check(
+    "and so does a flush that does, which fails as gone",
+    flushed === "gone" && disk.gone,
+    flushed,
+  );
+  await until(() => diskOn(8) !== undefined, 8000);
+
+  // Commands that fail with empty sense data.
+  disk = diskOn(8);
+  const empty = { check: [0, 0, 0] };
+  s.faults.push(empty);
+  let was = sent(s, 0x2a);
+  let how = await outcome(disk.write(5, 1, sector()));
+  check(
+    "a failed write with empty sense data is sent again",
+    how === "ok" && sent(s, 0x2a) === was + 2 && s.media[5 * 512] === 0x77,
+    how,
+  );
+  s.faults.push(empty, empty, empty, empty);
+  how = await outcome(disk.write(6, 1, sector()));
+  check("one that keeps failing so isn't done", how === "io", how);
+  s.faults.push(empty, empty, empty, empty);
+  how = await outcome(disk.flush());
+  check("nor is such a flush", how === "io", how);
+
+  // Deferred errors.
+  s.faults.push({ check: [1, 0x0c, 0], deferred: true });
+  was = sent(s, 0x2a);
+  how = await outcome(disk.write(7, 1, sector()));
+  check(
+    "a write that hears of an earlier one's recovered error is sent again",
+    how === "ok" && sent(s, 0x2a) === was + 2 && s.media[7 * 512] === 0x77,
+    how,
+  );
+  s.faults.push({ check: [3, 0x0c, 0], deferred: true });
+  how = await outcome(disk.write(8, 1, sector()));
+  const flushes = [await outcome(disk.flush()), await outcome(disk.flush())];
+  check(
+    "one that hears of an earlier write that was lost too, and the next flush fails",
+    how === "ok" && s.media[8 * 512] === 0x77 && flushes.join() === "media,ok",
+    `${how} ${flushes.join()}`,
+  );
+  hc.unplug(8);
+  await settled();
+
+  // TEST UNIT READY that always fails, without a reason.
+  class Mute extends StickModel {
+    cbw(b) {
+      if (b[15] === 0x00) this.faults.unshift(empty);
+      super.cbw(b);
+    }
+  }
+  hc.plug(8, new Mute({ product: "Mute" }));
+  await settled();
+  await until(() => diskOn(8) !== undefined, 3000);
+  check(
+    "a stick whose TEST UNIT READY always fails without a reason: READ CAPACITY says",
+    diskOn(8) !== undefined,
+  );
+  hc.unplug(8);
+  await settled();
+
+  // A disk that isn't removable.
+  s = new StickModel({ product: "Fixed", fixed: true });
+  hc.plug(8, s);
+  await settled();
+  disk = diskOn(8);
+  s.faults.push({ check: [6, 0x28, 0] });
+  how = await outcome(disk.write(9, 1, sector()));
+  check(
+    "a unit attention 28h from a disk that isn't removable: the write is sent again",
+    how === "ok" && !disk.gone && s.media[9 * 512] === 0x77,
+    how,
+  );
+  hc.unplug(8);
+  await settled();
+
+  // A bad medium in it as it's plugged in, then a good one.
+  class Unreadable extends StickModel {
+    bad = true;
+    cbw(b) {
+      if (b[15] === 0x25 && this.bad)
+        this.faults.unshift({ check: [3, 0x30, 0] });
+      super.cbw(b);
+    }
+  }
+  s = new Unreadable({ product: "Bad Card" });
+  hc.plug(8, s);
+  await settled();
+  how = node("1-8:1.0")?.instance?.status();
+  s.bad = false;
+  check(
+    "a reader plugged in with a medium that can't be read is asked again",
+    /MEDIUM ERROR/.test(how) &&
+      (await until(() => diskOn(8) !== undefined, 8000)),
+    how,
+  );
+  hc.unplug(8);
+  await settled();
+
+  // UAS with streams: a Response IU, and a data pipe that halts under several commands.
+  const u = new UasModel({ product: "UAS", speed: "super" });
+  hc.plug(6, u);
+  await settled();
+  disk = diskOn(6);
+  const b = new Uint8Array(512);
+  u.faults.push("response");
+  how = await outcome(disk.read(3, 1, b));
+  check(
+    "a Response IU to a command: its data transfer is called off, and it's sent again",
+    how === "ok" &&
+      b[0] === ((3 * 512 * 3) & 0xff) &&
+      [...u.slot.inFlight.keys()].every((key) => key % 256 !== 0x83),
+    `${how} ${[...u.slot.inFlight.keys()].join()}`,
+  );
+  const { resets } = u;
+  u.clears = 0;
+  u.faults.push(null, "hang", "data-error");
+  const t0 = performance.now();
+  const all = await Promise.all(
+    [20, 21, 22].map(async (lba) => {
+      const into = new Uint8Array(512);
+      const r = await outcome(disk.read(lba, 1, into));
+      return r === "ok" && into[0] === ((lba * 512 * 3) & 0xff);
+    }),
+  );
+  const ms = (performance.now() - t0) * SPEED;
+  check(
+    "a data pipe that halts under three commands: cleared once, and they go again at once",
+    all.every((x) => x) && u.clears === 1 && u.resets === resets && ms < 10000,
+    `${all.join()}, ${u.clears} clears, ${u.resets - resets} resets, ${Math.round(ms)} ms`,
+  );
+  hc.unplug(6);
+  await settled();
+
+  // A SuperSpeed port enables itself: a replug it only says as a change.
+  const ss = new HubModel({
+    speed: "super",
+    ports: 2,
+    selfPowered: true,
+    product: "SS Hub",
+  });
+  hc.plug(7, ss);
+  await settled();
+  let from = T.log.length;
+  ss.plug(1, new VendorModel({ product: "First", speed: "super" }), {
+    stuck: true,
+  });
+  await until(() => device("1-7.1") !== null);
+  await settled();
+  check(
+    "a SuperSpeed device that took a warm reset, and so connected again, is enumerated once",
+    device("1-7.1")?.product === "First" &&
+      !T.log.slice(from).some((l) => /1-7\.1: disconnected/.test(l)),
+    T.log.slice(from).join(" | "),
+  );
+  ss.ports[1].child = new VendorModel({ product: "Second", speed: "super" });
+  ss.ports[1].change |= 1;
+  ss.notify(1);
+  await until(() => device("1-7.1")?.product === "Second");
+  await settled();
+  check(
+    "one replaced before its port was looked at is enumerated anew",
+    device("1-7.1")?.product === "Second",
+    device("1-7.1")?.product,
+  );
+
+  // A hub whose requests fail now and then goes on.
+  const { classRequest } = ss;
+  let failing = 1;
+  ss.classRequest = async (r, data) => {
+    if (r.request === 0 && (r.requestType & 0x1f) === 3 && failing-- > 0)
+      throw new k.UsbError("transaction", "lost");
+    return classRequest.call(ss, r, data);
+  };
+  ss.plug(2, new VendorModel({ product: "Third", speed: "super" }));
+  await until(() => device("1-7.2") !== null);
+  await settled();
+  check(
+    "a port's status that can't be read once: what's on it is found",
+    device("1-7.2")?.product === "Third",
+  );
+  ss.classRequest = classRequest;
+  ss.unplug(2);
+  await settled();
+  check("and the hub's ports are still watched", device("1-7.2") === null);
+  ss.slot.resetEndpoint = async () => {
+    delete ss.slot.resetEndpoint;
+    throw new Error("Configure Endpoint: no");
+  };
+  ss.slot.failAll(new k.UsbError("transaction", "lost"), 0x81);
+  // (The model still waits for that one, which would take the next change.)
+  ss.changes.push(0);
+  await sleep(500);
+  ss.plug(2, new VendorModel({ product: "Fourth", speed: "super" }));
+  await until(() => device("1-7.2") !== null);
+  await settled();
+  check(
+    "so they are after the controller failed to clear its status change endpoint",
+    device("1-7.2")?.product === "Fourth",
+  );
+
+  // One device the controller fails to release as its hub goes.
+  ss.ports[1].child.slot.release = async () => {
+    throw new Error("Disable Slot: no");
+  };
+  hc.unplug(7);
+  await settled();
+  check(
+    "a hub unplugged, one of whose devices the controller fails to release: they all go",
+    ["1-7", "1-7.1", "1-7.2"].every((n) => node(n) === null) &&
+      logged(/1-7\.1: releasing it: Disable Slot: no/),
+  );
+
+  // Endpoints two configurations, or settings, have.
+  const pair = (alt, addr) => ({
+    number: 0,
+    alt,
+    cls: 0xff,
+    endpoints: [{ addr, type: 2, mps: 512 }],
+  });
+  const two = new VendorModel({
+    product: "Two",
+    configs: [
+      { interfaces: [pair(0, 0x02)] },
+      { interfaces: [pair(0, 0x02), pair(1, 0x02)] },
+    ],
+  });
+  hc.plug(7, two);
+  await settled();
+  two.slot.configured = [];
+  await device("1-7").chooseConfiguration(2);
+  await device("1-7").setInterface(0, 1);
+  check(
+    "an endpoint both configurations have is dropped and added, its toggle starting over; so is one both settings have",
+    json(two.slot.configured) === "[[],[2],[],[2]]",
+    json(two.slot.configured),
+  );
+  hc.unplug(7);
+  await settled();
+
+  // Interfaces listed twice, and an endpoint two have.
+  const twice = k
+    .parseConfiguration(
+      configuration(
+        {
+          interfaces: [
+            { number: 0, cls: 3, endpoints: [{ addr: 0x81, type: 3 }] },
+            {
+              number: 0,
+              cls: 8,
+              extra: [[3, 0x24, 1]],
+              endpoints: [{ addr: 0x82, type: 2 }],
+            },
+            {
+              number: 1,
+              cls: 3,
+              endpoints: [
+                { addr: 0x81, type: 3 },
+                { addr: 0x83, type: 3 },
+              ],
+            },
+            { number: 1, alt: 1, cls: 3, endpoints: [{ addr: 0x83, type: 3 }] },
+          ],
+        },
+        1,
+      ),
+      "high",
+    )
+    .interfaces.map(
+      (i) =>
+        `${i.number}.${i.alternate}:${i.endpoints.map((e) => e.address).join("+")}/${i.extra.length}`,
+    );
+  check(
+    "an interface's setting listed twice is the first; an endpoint is the first interface's that has it",
+    twice.join() === "0.0:129/0,1.0:131/0,1.1:131/0",
+    twice.join(),
+  );
+
+  // Report descriptors that would take all the memory there is.
+  const parse = (...parts) => {
+    try {
+      return k.parseReportDescriptor(bytes(...parts));
+    } catch (e) {
+      return e.message;
+    }
+  };
+  const bit = [0x75, 1, 0x95, 1];
+  const many = (n, x) => Array.from({ length: n }, () => x);
+  const deep = parse(bit, many(2000, 0xa0), many(2000, 0x80));
+  const wide = parse(bit, many(2000, 0x80));
+  const used = parse(
+    bit,
+    many(60, [0x85, 1]).flatMap((x, i) => [
+      x[0],
+      i + 1,
+      0x19,
+      0,
+      0x2a,
+      0xff,
+      0xff,
+      0x81,
+      2,
+    ]),
+  );
+  const fine = parse(bit, 0xa1, 1, many(200, 0x80), 0xc0);
+  check(
+    "report descriptors nested too deep, with too many fields or usages are refused",
+    /collections deep/.test(deep) &&
+      /more than 256 fields/.test(wide) &&
+      /more than 65536 usages/.test(used),
+    [deep, wide, used].map((x) => json(x).slice(0, 80)).join(" | "),
+  );
+  check(
+    "fields in the same collections share the list of them",
+    fine.reports?.[0].fields.length === 200 &&
+      fine.reports[0].fields[0].within.length === 1 &&
+      fine.reports[0].fields.every(
+        (f) => f.within === fine.reports[0].fields[0].within,
+      ),
+  );
+
+  // A keyboard whose interrupt OUT endpoint stalls once, and whose reports fail for a while with a key held.
+  class Flaky extends HidModel {
+    stalls = 0;
+    halted = false;
+    failing = 0;
+    async control(r, data) {
+      if (r.requestType === 2 && r.request === 1 && r.index === 2)
+        this.halted = false;
+      return super.control(r, data);
+    }
+    async transfer(ep, data) {
+      if (ep === 0x02 && (this.halted || this.stalls-- > 0)) {
+        this.halted = true;
+        throw stall();
+      }
+      if (ep === 0x81 && this.failing > 0) {
+        this.failing--;
+        throw new k.UsbError("transaction", "lost");
+      }
+      return super.transfer(ep, data);
+    }
+    reset() {
+      super.reset();
+      this.resets = (this.resets ?? 0) + 1;
+    }
+  }
+  const kbd = new Flaky({
+    speed: "full",
+    product: "Flaky Keyboard",
+    boot: 1,
+    report: bootKeyboard(),
+    out: true,
+  });
+  hc.plug(7, kbd);
+  await settled();
+  const lights = (capsLock) =>
+    T.leds({ numLock: false, capsLock, scrollLock: false });
+  kbd.stalls = 1;
+  kbd.outs.length = 0;
+  lights(true);
+  await sleep(200);
+  const control = kbd.sets.filter((x) => x.request === 0x09);
+  lights(false);
+  await sleep(200);
+  check(
+    "a keyboard's lights that its OUT endpoint stalls go by SET_REPORT, the next by the endpoint again",
+    control.length === 1 &&
+      control[0].data?.[0] === 2 &&
+      kbd.outs.length === 1 &&
+      kbd.outs[0][0] === 0,
+    `${json(control)} ${json(kbd.outs)}`,
+  );
+  T.input.length = 0;
+  const had = kbd.resets;
+  kbd.failing = 12;
+  kbd.send(0, 0, 4, 0, 0, 0, 0, 0);
+  await until(() => kbd.resets > had, 5000);
+  const held = keyEvents().join(" ");
+  await settled();
+  kbd.send(0, 0, 5, 0, 0, 0, 0, 0);
+  await sleep(100);
+  check(
+    "a keyboard whose reports keep failing lets go of its keys, is reset, and goes on",
+    held === "KeyA+ KeyA-" && keyEvents().join(" ") === `${held} KeyB+`,
+    `${held} | ${keyEvents().join(" ")}`,
+  );
+  hc.unplug(7);
+  await settled();
+
+  // A controller started again while a device on it fails its last attempt.
+  const other = new FakeHc(2);
+  const at = k.addDevice(k.root, new k.Device("pci", "00:04.0", "another"));
+  let tries = 0;
+  let disabled = 0;
+  other.disablePort = async () => void disabled++;
+  class Hopeless extends VendorModel {
+    async control(r, data) {
+      if (r.request === 6 && r.length === 18 && ++tries === 3)
+        k.usbDropHost(other);
+      return super.control(r, data);
+    }
+  }
+  other.plug(1, new Hopeless({ product: "Hopeless", failEnumerations: 9 }));
+  await k.usbAddHost(other, at);
+  check(
+    "a device given up on as its controller is started again: the port is left to the new one",
+    tries === 3 && disabled === 0 && at.children.length === 0,
+    `${tries} tries, disabled ${disabled} times, ${at.children.length} nodes`,
   );
 }
 

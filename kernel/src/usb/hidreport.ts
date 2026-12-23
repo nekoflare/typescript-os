@@ -16,7 +16,9 @@
 // usage page of its own for its end, a usage page given after the usages
 // it's for, a field too big to be one. One that can't be read (a data
 // field's range backwards, report ID 0, a report longer than 64 KiB, no
-// reports with anything in them) throws.
+// reports with anything in them) throws, and so does one that would take
+// more memory than any device's needs (its collections nested too deep, too
+// many fields or usages): it's the device that says how much that is.
 
 export type ReportKind = "input" | "output" | "feature";
 
@@ -94,6 +96,10 @@ const MAX_COUNT = 4096;
 const MAX_SIZE = 32;
 /** The most bits a report may have: more is a broken descriptor's. */
 const MAX_REPORT_BITS = 65536 * 8;
+/** The most collections open at once, fields of a report, and usages of all fields together. */
+const MAX_COLLECTIONS = 32;
+const MAX_FIELDS = 256;
+const MAX_ALL_USAGES = 65536;
 
 export const usage = (page: number, id: number): number => page * 65536 + id;
 export const usagePage = (u: number): number => Math.floor(u / 65536);
@@ -128,6 +134,9 @@ export function parseReportDescriptor(d: Uint8Array): ReportDescriptor {
   let named = false;
   const collections: { usage: number; id: number; application: boolean }[] = []; // the open ones
   let collectionIds = 0;
+  // The open ones as the fields in them have them: one list for all of those (null: not made yet).
+  let within: HidField["within"] | null = null;
+  let allUsages = 0;
   const applications: number[] = [];
   const reports: HidReport[] = [];
   let numbered = false;
@@ -297,7 +306,7 @@ export function parseReportDescriptor(d: Uint8Array): ReportDescriptor {
           nullState: (u & 0x40) !== 0,
           usages: resolved,
           application: application(),
-          within: collections.slice(),
+          within: (within ??= collections.slice()),
         };
         r.bits += bits;
         if (r.bits > MAX_REPORT_BITS)
@@ -307,16 +316,28 @@ export function parseReportDescriptor(d: Uint8Array): ReportDescriptor {
           field.count > 0 &&
           field.size <= MAX_SIZE &&
           field.count <= MAX_COUNT
-        )
+        ) {
+          if (r.fields.length === MAX_FIELDS)
+            throw new Error(
+              `${kind} report ${r.id} has more than ${MAX_FIELDS} fields`,
+            );
+          allUsages += resolved.length;
+          if (allUsages > MAX_ALL_USAGES)
+            throw new Error(`more than ${MAX_ALL_USAGES} usages`);
           r.fields.push(field);
+        }
       } else if (tag === 10) {
         // Collection: 1 is Application.
+        if (collections.length === MAX_COLLECTIONS)
+          throw new Error(`more than ${MAX_COLLECTIONS} collections deep`);
         const cu = resolved.length ? resolved[0] : 0;
         const app = (u & 0xff) === 1;
         if (app) applications.push(cu);
         collections.push({ usage: cu, id: ++collectionIds, application: app });
+        within = null;
       } else if (tag === 12) {
         collections.pop();
+        within = null;
       }
       usages = [];
       usageMin = null;

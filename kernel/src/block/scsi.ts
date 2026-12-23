@@ -2,23 +2,27 @@
 // layer over a transport (USB's Bulk-Only, UAS and CBI ones, usb/storage.ts),
 // after SPC and SBC. A transport moves commands (one at a time, or as many as
 // its depth), with their data, and says how they ended (a SenseError: why the
-// device refused one; a BusyError: it's busy; a GoneError: it's unplugged);
-// this layer knows what to send.
+// device refused one; an UnsaidError: it failed one, and doesn't say why; a
+// BusyError: it's busy; a GoneError: it's unplugged); this layer knows what
+// to send.
 //
 // INQUIRY says what's there; TEST UNIT READY and READ CAPACITY whether there's
 // a medium, and how big. With one it's a Disk (block/disk.ts): sda, sdb, ...,
 // or sr0, sr1, ... (read-only). Media that come and go (card readers) are asked
 // after every two seconds; one that changed takes the disk away, and what's in
-// now makes another. A medium is ejected (PREVENT ALLOW MEDIUM REMOVAL, then
-// START STOP UNIT), and a disk spun down before the power goes.
+// now makes another; one that can't be read is asked after again, too. A
+// medium is ejected (PREVENT ALLOW MEDIUM REMOVAL, then START STOP UNIT), and
+// a disk spun down before the power goes.
 //
 // A unit that's busy, or not ready yet (NOT READY, but for a medium that
 // isn't there), is asked again every 100 ms, for up to 20 s; one that says
 // it has to be started (NOT READY, 04h/02h: a disk that spun down) is sent
 // START STOP UNIT first. A unit attention, an aborted command or one that
 // couldn't be carried is tried again a few times; the rest fail, a request
-// to a unit that's gone as "gone". A unit that hangs on being asked whether
-// it's write protected is only asked that once.
+// to a unit that's gone as "gone". A deferred error is an earlier command's
+// (a write the cache had taken): the command that hears of it wasn't carried
+// out and goes again, and the next flush fails. A unit that hangs on being
+// asked whether it's write protected is only asked that once.
 import type { Device } from "@/hw/device";
 import { sleep } from "@/hw/wait";
 import { BlockError, addDisk, diskLog, formatSize, removeDisk } from "./disk";
@@ -75,6 +79,8 @@ export class SenseError extends Error {
     readonly key: number,
     readonly asc: number,
     readonly ascq: number,
+    /** It's of an earlier command (SPC-4 4.5.5): the one it came in answer to wasn't carried out. */
+    readonly deferred = false,
   ) {
     super(
       `${SENSE_KEYS[key] || `sense key ${key}`}, ASC/ASCQ ${asc.toString(16).padStart(2, "0")}/${ascq.toString(16).padStart(2, "0")}`,
@@ -82,6 +88,17 @@ export class SenseError extends Error {
     this.name = "SenseError";
   }
 }
+
+/** A command the device failed without saying why. */
+export class UnsaidError extends Error {
+  constructor() {
+    super("the command failed, and it doesn't say why");
+    this.name = "UnsaidError";
+  }
+}
+
+/** A medium that can't be a disk. */
+class MediumError extends Error {}
 
 /** A command that ended in status BUSY or TASK SET FULL: it's sent again a little later. */
 export class BusyError extends Error {
@@ -173,14 +190,27 @@ function put32(b: Uint8Array, at: number, v: number): void {
  */
 export function senseOf(b: Uint8Array): SenseError | null {
   const code = b.length > 0 ? b[0] & 0x7f : 0;
+  const deferred = (code & 1) !== 0;
   if ((code === 0x72 || code === 0x73) && b.length >= 2)
-    return new SenseError(b[1] & 0xf, b[2] ?? 0, b[3] ?? 0);
+    return new SenseError(b[1] & 0xf, b[2] ?? 0, b[3] ?? 0, deferred);
   if ((code === 0x70 || code === 0x71) && b.length >= 3)
     return b.length >= 14
-      ? new SenseError(b[2] & 0xf, b[12], b[13])
-      : new SenseError(b[2] & 0xf, 0, 0);
+      ? new SenseError(b[2] & 0xf, b[12], b[13], deferred)
+      : new SenseError(b[2] & 0xf, 0, 0, deferred);
   return null;
 }
+
+/** Whether a unit says that its medium is another than it was. */
+const mediumChanged = (e: unknown): boolean =>
+  e instanceof SenseError &&
+  e.key === SENSE_UNIT_ATTENTION &&
+  e.asc === ASC_MEDIUM_CHANGED;
+
+/** Whether a unit says that it has no medium. */
+const noMedium = (e: unknown): boolean =>
+  e instanceof SenseError &&
+  e.key === SENSE_NOT_READY &&
+  e.asc === ASC_NO_MEDIUM;
 
 /** Whether a unit says it has to be started (a disk that spun down). */
 const needsStart = (e: unknown): boolean =>
@@ -192,9 +222,7 @@ const needsStart = (e: unknown): boolean =>
 /** Whether a command is worth waiting for: the unit's busy, or on its way to being ready (or has to be started). */
 const notReady = (e: unknown): boolean =>
   e instanceof BusyError ||
-  (e instanceof SenseError &&
-    e.key === SENSE_NOT_READY &&
-    e.asc !== ASC_NO_MEDIUM);
+  (e instanceof SenseError && e.key === SENSE_NOT_READY && !noMedium(e));
 
 /** A logical unit: a disk or a drive, with or without a medium. */
 export class ScsiDrive {
@@ -210,6 +238,8 @@ export class ScsiDrive {
   /** It has mode parameters to ask for, as far as is known. */
   private modes = true;
   private state = "starting";
+  /** What a deferred error said of a write that had counted as done: the next flush fails with it. */
+  private lost: SenseError | null = null;
 
   constructor(
     private readonly t: ScsiTransport,
@@ -255,7 +285,23 @@ export class ScsiDrive {
     this.model =
       `${text(b.subarray(8, 16))} ${text(b.subarray(16, 32))}`.trim();
     if (this.t.vpd) this.serial = (await this.unitSerial()) || this.serial;
-    await this.look();
+    try {
+      await this.look();
+    } catch (e) {
+      // (A medium that won't do may be taken out for one that does; a unit that can't be reached is given up on.)
+      if (
+        !this.removable ||
+        !(
+          e instanceof SenseError ||
+          e instanceof UnsaidError ||
+          e instanceof BusyError ||
+          e instanceof MediumError
+        )
+      )
+        throw e;
+      this.state = message(e);
+      diskLog("scsi", `${this.model}, ${this.t.where}: ${this.state}`);
+    }
     if (this.removable) void this.poll();
     return true;
   }
@@ -282,14 +328,26 @@ export class ScsiDrive {
   private drop(): void {
     if (this.disk !== null) removeDisk(this.disk);
     this.disk = null;
+    this.lost = null;
+  }
+
+  /** Whether `e` is a deferred error: what it says of an earlier write is kept for the next flush, and the command it came in answer to is to go again. */
+  private deferred(e: unknown): boolean {
+    if (!(e instanceof SenseError) || !e.deferred) return false;
+    if (e.key !== SENSE_NO_SENSE && e.key !== SENSE_RECOVERED_ERROR) {
+      this.lost = e;
+      diskLog(this.disk?.name ?? "scsi", `an earlier write: ${e.message}`);
+    }
+    return true;
   }
 
   /**
    * Runs `op`, again where that may help: a few times where the device only
-   * had something to say first (a unit attention, but a medium changed),
-   * aborted it, or it couldn't be carried (unless `carried`: it's one that
-   * devices hang on); every 100 ms, for up to READY_MS, while it's busy or
-   * not ready yet, once started if it says it has to be.
+   * had something to say first (a unit attention, but a removable medium
+   * changed; a deferred error), aborted it, or it couldn't be carried
+   * (unless `carried`: it's one that devices hang on); every 100 ms, for up
+   * to READY_MS, while it's busy or not ready yet, once started if it says
+   * it has to be.
    */
   private async retried<T>(op: () => Promise<T>, carried = false): Promise<T> {
     let started = false;
@@ -298,7 +356,8 @@ export class ScsiDrive {
         return await op();
       } catch (e) {
         if (e instanceof GoneError || this.node === null) throw e;
-        if (notReady(e)) {
+        const deferred = this.deferred(e);
+        if (!deferred && notReady(e)) {
           if (waited >= READY_MS) throw e;
           if (needsStart(e) && !started) {
             started = true;
@@ -313,8 +372,10 @@ export class ScsiDrive {
           throw e;
         if (
           e instanceof SenseError &&
+          !deferred &&
           e.key !== SENSE_ABORTED_COMMAND &&
-          (e.key !== SENSE_UNIT_ATTENTION || e.asc === ASC_MEDIUM_CHANGED)
+          (e.key !== SENSE_UNIT_ATTENTION ||
+            (this.removable && mediumChanged(e)))
         )
           throw e;
       }
@@ -335,9 +396,10 @@ export class ScsiDrive {
     }
   }
 
-  /** Whether there's a medium, once it's ready (or started). */
+  /** Whether there's a medium, once it's ready (or started): the one the disk is, while there's a disk (it's said once that it changed). */
   private async ready(): Promise<boolean> {
     let started = false;
+    let unsaid = 0;
     for (let waited = 0; ; waited += 100) {
       try {
         await this.t.command(
@@ -348,9 +410,16 @@ export class ScsiDrive {
         );
         return true;
       } catch (e) {
+        if (e instanceof UnsaidError) {
+          // (One that keeps failing it without a reason may still answer READ CAPACITY.)
+          if (++unsaid > RETRIES) return true;
+          await sleep(100);
+          continue;
+        }
         if (!(e instanceof SenseError || e instanceof BusyError)) throw e;
+        if (waited < READY_MS && this.deferred(e)) continue;
         if (e instanceof SenseError) {
-          if (e.key === SENSE_NOT_READY && e.asc === ASC_NO_MEDIUM)
+          if (noMedium(e) || (this.disk !== null && mediumChanged(e)))
             return false;
           // (One that has no TEST UNIT READY may still answer READ CAPACITY.)
           if (e.key === SENSE_ILLEGAL_REQUEST) return true;
@@ -436,8 +505,8 @@ export class ScsiDrive {
     // (Some drives say 2352, or 0, of audio discs: data is read in 2048s.)
     if (this.type === TYPE_CD && size !== 512 && size !== 4096) size = 2048;
     if (!(size >= 512 && size <= 65536 && (size & (size - 1)) === 0))
-      throw new Error(`blocks of ${size} bytes`);
-    if (!Number.isSafeInteger(last + 1)) throw new Error("it's too big");
+      throw new MediumError(`blocks of ${size} bytes`);
+    if (!Number.isSafeInteger(last + 1)) throw new MediumError("it's too big");
     this.sectors = last + 1;
     this.sectorSize = size;
   }
@@ -523,10 +592,11 @@ export class ScsiDrive {
       await sleep(POLL_MS);
       if (this.node === null) return;
       try {
+        if (this.disk !== null && !(await this.ready())) this.drop();
         if (this.disk === null) await this.look();
-        else if (!(await this.ready())) this.drop();
-      } catch {
+      } catch (e) {
         // (It's asked again.)
+        this.state = message(e);
       }
     }
   }
@@ -558,15 +628,6 @@ export class ScsiDrive {
       if (done < data.length)
         throw new Error(`only ${done} of ${data.length} bytes came`);
     } catch (e) {
-      const changed =
-        e instanceof SenseError &&
-        (e.key === SENSE_UNIT_ATTENTION ||
-          (e.key === SENSE_NOT_READY && e.asc === ASC_NO_MEDIUM));
-      if (changed && this.removable) {
-        const name = this.disk?.name ?? "scsi";
-        this.drop();
-        throw new BlockError(name, "gone", lba, "the medium was changed");
-      }
       throw this.failure(e, lba);
     }
   }
@@ -583,11 +644,18 @@ export class ScsiDrive {
         this.cached = false;
       else throw this.failure(e, -1);
     }
+    const { lost } = this;
+    this.lost = null;
+    if (lost !== null) throw this.failure(lost, -1);
   }
 
-  /** A command that failed, as the disk's BlockError: as its sense key says, or "gone" where the unit is. */
+  /** A command that failed, as the disk's BlockError: as its sense key says, or "gone" where the unit is, or its medium (the disk goes then). */
   private failure(e: unknown, lba: number): BlockError {
     const name = this.disk?.name ?? "scsi";
+    if (this.removable && (mediumChanged(e) || noMedium(e))) {
+      this.drop();
+      return new BlockError(name, "gone", lba, "the medium was changed");
+    }
     if (e instanceof GoneError)
       return new BlockError(name, "gone", lba, e.message);
     if (!(e instanceof SenseError))

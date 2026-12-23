@@ -209,7 +209,9 @@ function endpointOf(
 /**
  * A configuration descriptor and everything after it (wTotalLength bytes),
  * for a device at `speed`. What's malformed past the header ends it: what
- * came before is kept.
+ * came before is kept. An interface's setting listed twice is the first (what
+ * follows the other goes with it), an endpoint two interfaces list the first
+ * one's: two drivers on the same endpoints would take each other's data.
  */
 export function parseConfiguration(
   b: Uint8Array,
@@ -238,6 +240,9 @@ export function parseConfiguration(
   let ifaceStart = 0;
   let ep: Endpoint | null = null;
   const seen = new Set<number>();
+  /** The settings there were (number << 8 | alternate), and each endpoint's interface. */
+  const settings = new Set<number>();
+  const owners = new Map<number, number>();
   const close = (end: number): void => {
     if (iface !== null) iface.descriptors = b.slice(ifaceStart, end);
   };
@@ -247,6 +252,14 @@ export function parseConfiguration(
     const type = d[1];
     if (type === DESC_INTERFACE && d.length >= 9) {
       close(at);
+      iface = null;
+      ep = null;
+      const setting = (d[2] << 8) | d[3];
+      if (settings.has(setting)) {
+        at += d.length;
+        continue;
+      }
+      settings.add(setting);
       iface = {
         number: d[2],
         alternate: d[3],
@@ -260,7 +273,6 @@ export function parseConfiguration(
       };
       ifaceStart = at;
       config.interfaces.push(iface);
-      ep = null;
       seen.clear();
     } else if (type === DESC_INTERFACE_ASSOCIATION && d.length >= 8) {
       config.associations.push({
@@ -273,11 +285,12 @@ export function parseConfiguration(
       });
     } else if (type === DESC_ENDPOINT && d.length >= 7 && iface !== null) {
       ep = null;
-      // Endpoint 0 isn't one an interface has, nor is an endpoint it has already.
+      // Endpoint 0 isn't one an interface has, nor is an endpoint it has already, or another has.
       const addr = d[2] & 0x8f;
       if (
         (addr & 0xf) !== 0 &&
         !seen.has(addr) &&
+        (owners.get(addr) ?? iface.number) === iface.number &&
         iface.endpoints.length < MAX_ENDPOINTS
       ) {
         const c = all[k + 1];
@@ -296,6 +309,7 @@ export function parseConfiguration(
             : null;
         ep = endpointOf(d, companion, ssp, speed);
         seen.add(addr);
+        owners.set(addr, iface.number);
         iface.endpoints.push(ep);
       }
     } else if (

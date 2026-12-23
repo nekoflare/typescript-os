@@ -47,7 +47,7 @@ import {
 } from "./core";
 import type { HubHandle, HubPorts, UsbDevice } from "./core";
 import type { Interface } from "./descriptors";
-import { UsbError, XFER_INTERRUPT } from "./hcd";
+import { UsbError, XFER_CONTROL, XFER_INTERRUPT } from "./hcd";
 import type { PortState, UsbSpeed } from "./hcd";
 
 const RECIPIENT_OTHER = 3; // a hub's port
@@ -56,6 +56,9 @@ const DESC_SS_HUB = 0x2a;
 const REQ_SET_HUB_DEPTH = 12;
 const REQ_CLEAR_TT_BUFFER = 8;
 const REQ_RESET_TT = 9;
+// CLEAR_TT_BUFFER's wValue (USB 2.0 Table 11-18): the endpoint's type, and its direction.
+const TT_TYPE_SHIFT = 11;
+const TT_IN = 1 << 15;
 /** The hub class's protocol for a high speed hub with a TT per port, in its device descriptor and alternate setting. */
 const PROTOCOL_MULTI_TT = 2;
 
@@ -572,12 +575,16 @@ class UsbHub implements HubPorts {
       // (What's asked meanwhile is sent too: a Map's iteration takes it in.)
       for (const [p, w] of this.ttWaiting) {
         this.ttWaiting.delete(p);
-        if (!this.stopped)
+        // (A control endpoint's transactions go both ways, and each way has a buffer: bit 15.)
+        const both =
+          !w.reset && ((w.value >> TT_TYPE_SHIFT) & 3) === XFER_CONTROL;
+        for (const value of both ? [w.value, w.value ^ TT_IN] : [w.value]) {
+          if (this.stopped) break;
           await this.usb
             .controlOut(
               TYPE_CLASS | RECIPIENT_OTHER,
               w.reset ? REQ_RESET_TT : REQ_CLEAR_TT_BUFFER,
-              w.value,
+              value,
               this.multiTT ? p : 1,
             )
             .catch((e: unknown) => {
@@ -586,6 +593,7 @@ class UsbHub implements HubPorts {
                   `hub ${this.usb.name}: port ${p}: ${w.reset ? "RESET_TT" : "CLEAR_TT_BUFFER"}: ${e instanceof Error ? e.message : String(e)}`,
                 );
             });
+        }
         for (const f of w.done) f();
       }
     } finally {
@@ -604,17 +612,46 @@ class UsbHub implements HubPorts {
   /** The status change endpoint: which ports changed, as they do (read again after a pause whatever goes wrong). */
   private async watch(): Promise<void> {
     const length = Math.max(1, Math.ceil((this.ports + 1) / 8));
+    // What a request failed for (0: the hub itself), with the changes it was
+    // about (-1: not known). Those that aren't cleared are reported again; one
+    // that was cleared before the failure isn't, so the core looks at the port
+    // all the same, but once for the same changes, as it's said once.
+    const failing = new Map<number, number>();
+    const failed = async (p: number, change: number, e: unknown) => {
+      if (this.stopped || this.usb.gone) return;
+      const before = failing.get(p);
+      failing.set(p, change);
+      if (before === undefined)
+        print(
+          `hub ${this.usb.name}: ${p === 0 ? "its status" : `port ${p}'s status`}: ${e instanceof Error ? e.message : String(e)}; trying on`,
+        );
+      if (p > 0 && before !== change) this.handle?.changed(p);
+      await sleep(STATUS_RETRY);
+    };
     for await (const bitmap of this.usb.interruptIn(this.endpoint, length, {
       errors: Infinity,
       pause: STATUS_RETRY,
     })) {
       if (this.stopped) break;
-      if (bitmap[0] & 1) await this.hubChange();
+      if (bitmap[0] & 1)
+        try {
+          await this.hubChange();
+          failing.delete(0);
+        } catch (e) {
+          await failed(0, -1, e);
+        }
       for (let p = 1; p <= this.ports; p++) {
         if (((bitmap[p >> 3] ?? 0) & (1 << (p & 7))) === 0) continue;
-        const [st, change] = await this.status(p);
-        await this.acknowledge(p, st, change);
-        if (this.handle !== null) this.handle.changed(p);
+        let st = 0;
+        let change = -1;
+        try {
+          [st, change] = await this.status(p);
+          await this.acknowledge(p, st, change);
+          failing.delete(p);
+          this.handle?.changed(p);
+        } catch (e) {
+          await failed(p, change, e);
+        }
       }
     }
   }

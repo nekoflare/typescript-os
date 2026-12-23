@@ -545,7 +545,10 @@ export class UsbDevice {
   /**
    * Sets up the configuration's endpoints (each interface in alternate
    * setting 0, or the first it lists if it has none) with the controller,
-   * then SET_CONFIGURATION (null: unconfigured, value 0).
+   * then SET_CONFIGURATION (null: unconfigured, value 0). Those of the one
+   * it was in go first: the request starts the device's toggles at DATA0
+   * (USB 2.0 9.1.1.5), and the controller would leave an endpoint that both
+   * have as it was, its toggle too.
    */
   async setConfiguration(config: Configuration | null): Promise<void> {
     await this.ready();
@@ -559,13 +562,13 @@ export class UsbDevice {
       for (const i of config.interfaces)
         for (const e of i.endpoints) this.endpointTypes.set(e.address, e.type);
     }
-    await this.hc.configure(
-      config === null
-        ? []
-        : config.interfaces
-            .filter((i) => i.alternate === this.alternates.get(i.number))
-            .flatMap((i) => i.endpoints),
-    );
+    await this.hc.configure([]);
+    if (config !== null)
+      await this.hc.configure(
+        config.interfaces
+          .filter((i) => i.alternate === this.alternates.get(i.number))
+          .flatMap((i) => i.endpoints),
+      );
     await this.controlOut(
       TYPE_STANDARD | RECIPIENT_DEVICE,
       REQ_SET_CONFIGURATION,
@@ -577,8 +580,9 @@ export class UsbDevice {
 
   /**
    * Puts interface `number` in alternate setting `alternate`: the
-   * controller's endpoints first (the interface's old ones dropped, its
-   * new ones added), then SET_INTERFACE. Its node's link says the setting
+   * controller's endpoints first (the interface's old ones dropped, then its
+   * new ones added: one both settings have starts at DATA0, as it does on
+   * the device), then SET_INTERFACE. Its node's link says the setting
    * from then on. What the interface's endpoints had in flight fails.
    */
   async setInterface(number: number, alternate: number): Promise<Interface> {
@@ -597,10 +601,13 @@ export class UsbDevice {
       );
     const was = this.alternates.get(number) ?? 0;
     this.alternates.set(number, alternate);
-    let asked = false;
     try {
+      await this.hc.configure(
+        this.interfaces()
+          .filter((i) => i.number !== number)
+          .flatMap((i) => i.endpoints),
+      );
       await this.hc.configure(this.endpoints());
-      asked = true;
       await this.controlOut(
         TYPE_STANDARD | RECIPIENT_INTERFACE,
         REQ_SET_INTERFACE,
@@ -620,13 +627,11 @@ export class UsbDevice {
         // controller, while the device's toggles weren't touched (it kept
         // that setting, after a stall at least): CLEAR_FEATURE(ENDPOINT_HALT)
         // starts them at DATA0 too (USB 2.0 9.4.5).
-        if (asked) {
-          const old = cfg?.interfaces.find(
-            (i) => i.number === number && i.alternate === was,
-          );
-          for (const ep of old?.endpoints ?? [])
-            await this.clearHalt(ep.address).catch(() => {});
-        }
+        const old = cfg?.interfaces.find(
+          (i) => i.number === number && i.alternate === was,
+        );
+        for (const ep of old?.endpoints ?? [])
+          await this.clearHalt(ep.address).catch(() => {});
         throw e;
       }
     }
@@ -759,13 +764,15 @@ export class UsbDevice {
           print(
             `usb ${this.name}: endpoint ${hex(endpoint)} keeps failing (${what}); trying on`,
           );
+        const pause = options.pause ?? 10 * Math.min(errors, 10);
+        if (!(e instanceof UsbError && e.status === "stall"))
+          await sleep(pause);
         try {
-          if (!(e instanceof UsbError && e.status === "stall"))
-            await sleep(options.pause ?? 10 * Math.min(errors, 10));
           await this.clearHalt(endpoint);
-        } catch (again) {
-          if (this.gone || errors > most) return;
-          if (!(again instanceof UsbError)) throw again;
+        } catch {
+          // (It's still halted then, which the next transfer says at once.)
+          if (this.gone) return;
+          await sleep(pause);
         }
         continue;
       }
@@ -806,6 +813,18 @@ export class UsbDevice {
     return done;
   }
 
+  /** The nodes of its interfaces that have a driver, but interface `but`'s. */
+  private others(but: number): Device[] {
+    return (this.node?.children ?? []).filter(
+      (c) => c.driver !== null && c.usb?.interface?.number !== but,
+    );
+  }
+
+  /** Whether the drivers of its interfaces but `by` can go on after a reset. */
+  resettable(by: number): boolean {
+    return this.others(by).every((c) => c.instance?.reset !== undefined);
+  }
+
   /**
    * Its port reset, as the last thing that may make it answer again: it's
    * addressed anew, has to be the same device (its device descriptor and
@@ -817,10 +836,6 @@ export class UsbDevice {
    * Waits for the bus (other enumerations).
    */
   reset(by: number): Promise<void> {
-    const drivers = (): Device[] =>
-      (this.node?.children ?? []).filter(
-        (c) => c.driver !== null && c.usb?.interface?.number !== by,
-      );
     const done = exclusive(this.host, async () => {
       if (this.gone) throw new UsbError("gone", `${this.name} is unplugged`);
       print(`usb ${this.name}: resetting it`);
@@ -838,6 +853,7 @@ export class UsbDevice {
               ? "the port didn't come up"
               : `it came back at ${speed} speed`,
           );
+        await takeResetChange(this.hub, this.port);
         await sleep(RESET_RECOVERY);
         this.suspended = false;
         this.armed = false;
@@ -905,7 +921,7 @@ export class UsbDevice {
                 ))
                   throw e;
               });
-        for (const c of drivers())
+        for (const c of this.others(by))
           if (c.instance?.reset === undefined)
             throw new Error(`${c.name}'s driver can't go on with it`);
       } catch (e) {
@@ -921,7 +937,7 @@ export class UsbDevice {
       } finally {
         release();
       }
-      for (const c of drivers()) c.instance?.reset?.();
+      for (const c of this.others(by)) c.instance?.reset?.();
     });
     this.resetting = done;
     const clear = (): void => {
@@ -1434,7 +1450,14 @@ async function detach(hub: Hub, port: number): Promise<void> {
   d.gone = true;
   if (d.node !== null) removeDevice(d.node);
   print(`usb ${d.name}: disconnected`);
-  await d.hc.release();
+  // (What the controller makes of it doesn't keep the rest of a hub's tree from going.)
+  await d.hc
+    .release()
+    .catch((e: unknown) =>
+      print(
+        `usb ${d.name}: releasing it: ${e instanceof Error ? e.message : String(e)}`,
+      ),
+    );
 }
 
 async function detachAll(hub: Hub): Promise<void> {
@@ -1460,6 +1483,15 @@ async function debounce(hub: Hub, port: number): Promise<boolean> {
   return false;
 }
 
+/**
+ * A SuperSpeed port was reset, which may have had its link connect anew (a
+ * warm reset): that change is taken, before the device is talked to, so that
+ * one seen later is another device's (checkPort).
+ */
+async function takeResetChange(hub: Hub, port: number): Promise<void> {
+  if (hub.ports.superSpeedPort(port)) await hub.ports.portState(port);
+}
+
 /** One go at enumerating what's on `port`: the device, or a throw. */
 async function enumerateOnce(
   hub: Hub,
@@ -1472,6 +1504,7 @@ async function enumerateOnce(
     if (!(await hub.ports.portState(port)).connected) return null;
     throw new Error("the port didn't come up after its reset");
   }
+  await takeResetChange(hub, port);
   await sleep(RESET_RECOVERY);
   if (hub.gone) return null;
   const mps0 = packet0(speed);
@@ -1575,6 +1608,11 @@ async function connect(hub: Hub, port: number): Promise<void> {
     try {
       const d = await enumerateOnce(hub, port);
       if (d === null) return;
+      if (hub.gone) {
+        d.gone = true;
+        await d.hc.release().catch(() => {});
+        return;
+      }
       hub.children[port] = d;
       const n = d.interfaces().length;
       print(
@@ -1591,6 +1629,8 @@ async function connect(hub: Hub, port: number): Promise<void> {
       }
     }
   }
+  // (Its controller may have been started again: the port is another hub's now.)
+  if (hub.gone) return;
   print(`usb ${name}: enumeration failed: ${error}; port disabled`);
   await giveUp(hub, port, `its enumeration failed: ${error}`);
 }
@@ -1601,8 +1641,11 @@ async function checkPort(hub: Hub, port: number): Promise<void> {
   const st = await hub.ports.portState(port);
   const d = hub.children[port];
   // A disconnect disables the port: a device whose port isn't enabled is gone (or was replaced).
+  // A SuperSpeed port enables itself again: what connected there since is a device nobody has talked to yet.
   const left =
-    (d !== null && !(st.connected && st.enabled)) ||
+    (d !== null &&
+      (!(st.connected && st.enabled) ||
+        (st.changed && hub.ports.superSpeedPort(port)))) ||
     (hub.failed[port] !== null && (!st.connected || st.changed));
   if (left) {
     await detach(hub, port);

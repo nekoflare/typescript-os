@@ -61,6 +61,7 @@ import {
   SENSE_UNIT_ATTENTION,
   ScsiDrive,
   SenseError,
+  UnsaidError,
   senseOf,
 } from "@/block/scsi";
 import type { Direction, ScsiTransport } from "@/block/scsi";
@@ -203,8 +204,8 @@ type Command = {
   ms: number;
 };
 
-/** How a command ended, as a transport has it: the bytes of its data that counted, and if it failed, the sense data (null: it passed). */
-type Result = { done: number; sense: Uint8Array | null };
+/** How a command ended, as a transport has it: the bytes of its data that counted, and if it failed, or may have, the sense data (null: it passed); `failed`: its status said so, whatever the sense data does. */
+type Result = { done: number; sense: Uint8Array | null; failed?: boolean };
 
 /** A transport: what carries the commands of the device's units. */
 interface Transport {
@@ -317,9 +318,8 @@ class BulkOnly implements Transport {
       data: sense,
       ms: SENSE_MS,
     });
-    if (!s.passed)
-      throw new Error("the command failed, and it doesn't say why");
-    return { done: r.done, sense: sense.subarray(0, s.done) };
+    if (!s.passed) throw new UnsaidError();
+    return { done: r.done, sense: sense.subarray(0, s.done), failed: true };
   }
 
   /** A command, with the reset recovery after it if it couldn't be carried (then its error is thrown). */
@@ -452,6 +452,8 @@ const REPORT_LUNS = 0xa0;
 const UAS_DEPTH = 32;
 /** How long task management may take (ms). */
 const TASK_MS = 5000;
+/** How long a command's status may take once the data pipe stalled, with streams (ms). */
+const STALLED_MS = 2000;
 
 /** How often REPORT LUNS is asked again of a unit that has something to say first, or is busy. */
 const LUNS_TRIES = 5;
@@ -507,6 +509,8 @@ class Uas implements Transport {
   private readonly inFlight = new Map<number, InFlight>();
   /** Each unit's share of the tags. */
   private readonly shares = new Map<number, Share>();
+  /** Pipes being cleared: a halt ends what's on every stream of one, and it's cleared once for all of them (again, it would call off what's been queued since). */
+  private readonly clearing = new Map<number, Promise<void>>();
   /** A reset going on: commands wait for it. */
   private recovering: Promise<void> | null = null;
   private stopped = false;
@@ -695,7 +699,7 @@ class Uas implements Transport {
     return iu;
   }
 
-  /** A transfer on one of its pipes. Without streams, one that halts its pipe clears it too: whatever comes next, task management too, is to go there. */
+  /** A transfer on one of its pipes. One that halts its pipe clears it too: whatever comes next, task management too, is to go there. */
   private async pipe(
     endpoint: number,
     data: number | Uint8Array,
@@ -704,10 +708,20 @@ class Uas implements Transport {
     try {
       return await this.usb.transfer(endpoint, data, options);
     } catch (e) {
-      if (this.streams === 0 && e instanceof UsbError && HALTS.has(e.status))
-        await this.usb.clearHalt(endpoint).catch(() => {});
+      if (e instanceof UsbError && HALTS.has(e.status))
+        await this.clear(endpoint);
       throw e;
     }
+  }
+
+  private clear(endpoint: number): Promise<void> {
+    let c = this.clearing.get(endpoint);
+    if (c === undefined) {
+      const over = (): void => void this.clearing.delete(endpoint);
+      c = this.usb.clearHalt(endpoint).then(over, over);
+      this.clearing.set(endpoint, c);
+    }
+    return c;
   }
 
   /** The status IU (or Response IU) for `tag`, on its stream if there are streams; late ones of commands called off are passed over. */
@@ -728,6 +742,7 @@ class Uas implements Transport {
     const length = c.data === null ? 0 : c.data.length;
     const stream = this.streams > 0 ? tag : undefined;
     const pipe = c.dir === "in" ? this.dataIn : this.dataOut;
+    let stalled = false;
     const moveData = async (): Promise<number> => {
       if (c.data === null || length === 0) return 0;
       try {
@@ -739,12 +754,37 @@ class Uas implements Transport {
         await this.pipe(pipe, c.data, { ms: c.ms, stream });
         return length;
       } catch (e) {
-        // A stall ends the data early: the status still comes, once the pipe's cleared.
+        // A stall ends the data early: the status still comes, now that the pipe's cleared.
         if (!(e instanceof UsbError && e.status === "stall")) throw e;
-        if (stream !== undefined) await usb.clearHalt(pipe);
+        stalled = true;
         return 0;
       }
     };
+    // The status, unless the data is lost first: a device that waits for it
+    // sends none. With streams a stall may have been another command's data,
+    // whose halt ended this one's too: then none comes either.
+    const outcome = (
+      status: Promise<Uint8Array>,
+      moved: Promise<number> | null,
+    ): Promise<Uint8Array> =>
+      moved === null
+        ? status
+        : new Promise((resolve, reject) => {
+            status.then(resolve, reject);
+            moved.then(
+              async () => {
+                if (!stalled || stream === undefined) return;
+                await sleep(STALLED_MS);
+                reject(new Error("its data stalled, and no status came"));
+              },
+              (e: unknown) => {
+                if (!(e instanceof UsbError && e.status === "cancelled"))
+                  reject(e);
+              },
+            );
+          });
+    // (Its data is to be on the pipe, where it can be called off, before the command goes.)
+    await this.clearing.get(pipe);
     // The data (with streams) and the status wait on the command's tag; then the command goes.
     let moved: Promise<number> | null =
       stream !== undefined ? moveData() : null;
@@ -753,7 +793,7 @@ class Uas implements Transport {
     moved?.catch(() => {});
     status.catch(() => {});
     await this.pipe(this.command, this.commandIu(tag, c), { ms: c.ms });
-    let iu = await status;
+    let iu = await outcome(status, moved);
     while (iu[0] === IU_READ_READY || iu[0] === IU_WRITE_READY) {
       // Without streams the device says when the data can go (with them it needn't, and it's passed over).
       if (stream === undefined) {
@@ -770,10 +810,16 @@ class Uas implements Transport {
         moved = moveData();
         moved.catch(() => {});
       } else status = this.statusOf(tag, c.ms);
-      iu = await status;
+      iu = await outcome(status, moved);
     }
-    if (iu[0] === IU_RESPONSE)
+    if (iu[0] === IU_RESPONSE) {
+      // (Nothing of it may be left on the stream, for the next command with this tag.)
+      if (moved !== null) {
+        await usb.cancel(pipe, stream).catch(() => {});
+        await moved.catch(() => {});
+      }
       throw new Finished(`it didn't take the command (response code ${iu[7]})`);
+    }
     if (iu[0] !== IU_SENSE || iu.length < 16)
       throw new Error(`an IU of type ${iu[0]}`);
     const scsi = iu[6];
@@ -950,7 +996,7 @@ class Cbi implements Transport {
       (c.cdb[0] === INQUIRY && r.status === "unknown")
     ) {
       if (r.status === "unknown") return { done: r.done, sense: null };
-      throw new Error("the command failed, and it doesn't say why");
+      throw new UnsaidError();
     }
     const sense = new Uint8Array(SENSE_BYTES);
     const s = await this.recovered({
@@ -960,9 +1006,12 @@ class Cbi implements Transport {
       data: sense,
       ms: SENSE_MS,
     });
-    if (s.status === "failed")
-      throw new Error("the command failed, and it doesn't say why");
-    return { done: r.done, sense: sense.subarray(0, s.done) };
+    if (s.status === "failed") throw new UnsaidError();
+    return {
+      done: r.done,
+      sense: sense.subarray(0, s.done),
+      failed: r.status === "failed",
+    };
   }
 
   private async recovered(c: Command): Promise<Said> {
@@ -1140,13 +1189,26 @@ class Unit implements ScsiTransport {
     }
     if (r.sense !== null) {
       const e = senseOf(r.sense);
-      if (e === null)
-        throw new Error("the command failed, and it doesn't say why");
-      // NO SENSE and RECOVERED ERROR went through (and NO SENSE is all CB says of a command that did).
+      if (e === null) throw new UnsaidError();
+      // NO SENSE and RECOVERED ERROR went through (and NO SENSE is all CB says
+      // of a command that did), but a deferred error is an earlier command's,
+      // and this one wasn't carried out; nor is there anything in empty sense
+      // data to make one that failed by its status go through.
+      if (
+        r.failed === true &&
+        !e.deferred &&
+        e.key === SENSE_NO_SENSE &&
+        e.asc === 0 &&
+        e.ascq === 0
+      )
+        throw new UnsaidError();
       const through =
-        e.key === SENSE_NO_SENSE ||
-        e.key === SENSE_RECOVERED_ERROR ||
-        (e.key === SENSE_UNIT_ATTENTION && op === INQUIRY && q.has("stickyua"));
+        !e.deferred &&
+        (e.key === SENSE_NO_SENSE ||
+          e.key === SENSE_RECOVERED_ERROR ||
+          (e.key === SENSE_UNIT_ATTENTION &&
+            op === INQUIRY &&
+            q.has("stickyua")));
       if (!through) throw e;
     }
     // (The block count, where the last block's number belongs.)

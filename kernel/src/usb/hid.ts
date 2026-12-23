@@ -54,7 +54,7 @@ import type { InputEvent, Leds } from "@/hw/input/inputdev";
 import { RECIPIENT_INTERFACE, TYPE_CLASS } from "./core";
 import type { UsbDevice } from "./core";
 import type { Endpoint, Interface } from "./descriptors";
-import { UsbError, XFER_INTERRUPT } from "./hcd";
+import { HALTS, UsbError, XFER_INTERRUPT } from "./hcd";
 import {
   BOOT_KEYBOARD,
   BOOT_MOUSE,
@@ -96,6 +96,10 @@ const BOOT_KEYBOARD_PROTOCOL = 1;
 const BOOT_MOUSE_PROTOCOL = 2;
 /** How long a GET_REPORT may take (ms): it's only ever asked in passing. */
 const GET_REPORT_MS = 1000;
+/** How long an output report on an interrupt OUT endpoint may take (ms). */
+const OUTPUT_MS = 5000;
+/** How often a device whose reports keep failing is reset before one comes again. */
+const RESETS = 3;
 
 const PAGE_DESKTOP = 0x01;
 const PAGE_KEYBOARD = 0x07;
@@ -715,15 +719,26 @@ class HidDevice {
     return data;
   }
 
-  /** A report to the device, its ID byte first if reports are numbered: an output report on its interrupt OUT endpoint if it has one (HID 1.11 4.4), else SET_REPORT (7.2.2). */
+  /** A report to the device, its ID byte first if reports are numbered: an output report on its interrupt OUT endpoint if it has one (HID 1.11 4.4); else, or if that fails, SET_REPORT (7.2.2). */
   private async setReport(
     kind: ReportKind,
     id: number,
     data: Uint8Array,
   ): Promise<void> {
     if (kind === "output" && this.output !== null) {
-      await this.usb.transfer(this.output.address, data);
-      return;
+      const { address } = this.output;
+      try {
+        await this.usb.transfer(address, data, { ms: OUTPUT_MS });
+        return;
+      } catch (e) {
+        if (!(
+          e instanceof UsbError &&
+          (HALTS.has(e.status) || e.status === "timeout")
+        ))
+          throw e;
+        // (It's halted until it's cleared, for the next report.)
+        await this.usb.clearHalt(address).catch(() => {});
+      }
     }
     await this.usb.controlOut(
       TYPE_CLASS | RECIPIENT_INTERFACE,
@@ -799,7 +814,7 @@ class HidDevice {
     }
   }
 
-  /** Reads its interrupt IN endpoint until it goes (or the driver does). */
+  /** Reads its interrupt IN endpoint until it goes (or the driver does). One that keeps failing lets go of what it held, and its device is reset, which may make it answer again (RESETS times without a report, and not if that would end another interface's driver). */
   async run(): Promise<void> {
     if (this.stopped) return;
     let length = this.input.maxPacket;
@@ -807,9 +822,34 @@ class HidDevice {
       if (r.kind === "input")
         length = Math.max(length, reportBytes(this.descriptor, r));
     this.reading = true;
-    for await (const data of this.usb.interruptIn(this.input.address, length)) {
-      if (this.stopped) break;
-      this.report(data);
+    for (let resets = 0; ;) {
+      try {
+        for await (const data of this.usb.interruptIn(
+          this.input.address,
+          length,
+        )) {
+          if (this.stopped) break;
+          resets = 0;
+          this.report(data);
+        }
+        return;
+      } catch (e) {
+        if (this.stopped || this.usb.gone) return;
+        this.letGo();
+        if (++resets > RESETS || !this.usb.resettable(this.iface.number))
+          throw e;
+        print(
+          `usbhid ${this.usb.name}: its reports: ${e instanceof Error ? e.message : String(e)}`,
+        );
+      }
+      try {
+        await this.usb.reset(this.iface.number);
+        await this.setUpAgain();
+      } catch (e) {
+        // (A device that didn't come back from its reset is taken away, and found anew.)
+        if (this.stopped || this.usb.gone) return;
+        throw e;
+      }
     }
   }
 
