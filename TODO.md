@@ -164,6 +164,12 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 - [ ] aarch64 by Limine has QEMU's ramfb as its screen, which can't say what changed: QEMU repaints all of it at every refresh, which under TCG starves the guest (`make run-image` has bochs-display instead)
 - [ ] Never run on real aarch64 hardware: the Linux boot protocol entry, the Qualcomm splash
 
+## Drivers as files
+
+- [ ] A driver SDK, once our own drivers are files in `/boot/drivers` (`.sys` and `.inf`): a package to write, build and try a driver with outside this repository (the layers' types, the build, a template, documentation)
+- [ ] Open, for the SDK: what of the kernel drivers may count on from one version to the next. As planned a `.sys` runs only on the kernel it was built with (one hash of all that compiled code depends on), so others' drivers would have to be built anew for each
+- [ ] Installing a driver from a disk ("Have Disk…") in the Devices app
+
 ## Hardware: ACPI, PCI, USB
 
 - [ ] acpi.js: no parser for vendors' tables whose fields nothing names: Lenovo's BATB (a GUID, two addresses and a size) and POAT, AMI's OEMB ("POST data") and ASRock's AAFT (records naming UEFI variables), 62, 29, 17 and 23 of the corpus's machines; no layout of them is published
