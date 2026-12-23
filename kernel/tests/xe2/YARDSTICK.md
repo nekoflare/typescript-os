@@ -85,8 +85,9 @@ instruction (`noopt`, `nosched`, `strict`: its README).
 - `discard` is a demotion to a helper, as WGSL has it. A sample mask counts
   with one sample, too.
 - Reads beyond a buffer's end aren't guarded against in the code.
-- The GLSL hasn't been run. That it says the same as the WGSL was read, not
-  measured; the simulated EU can tell, by running Mesa's code.
+- That the GLSL says the same as the WGSL is measured: `eu/mesa.test.mjs` runs
+  the code of `out-pull`, by both compilers, on a simulated EU, and compares it
+  with what the WGSL's text comes to.
 
 ## Reading and checking code
 

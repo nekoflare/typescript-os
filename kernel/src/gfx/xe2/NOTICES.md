@@ -89,3 +89,12 @@ isn't the one above is named with its own. Paths are of `src/intel/`.
   `dev/intel_device_info.c`: `limits.ts`.
 - `common/intel_guardband.h`, `common/intel_sample_positions.c`: the viewport,
   and where samples are.
+
+## The simulated EU (kernel/tests/xe2/eu/)
+
+- `compiler/jay/jay_lower_scoreboard.c`, `compiler/brw/brw_lower_scoreboard.cpp`:
+  `waits.ts`.
+- `compiler/brw/brw_thread_payload.cpp`, `compiler/jay/jay_from_nir.c`:
+  `start.ts`, and what a target's message has in it.
+- `compiler/brw/brw_eu.h`, `brw_sampler.c`, `compiler/gen/gen_enums.h`,
+  `gen_encoding.cpp`: `units.ts`, the bits of descriptors.

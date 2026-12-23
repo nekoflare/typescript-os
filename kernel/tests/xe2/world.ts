@@ -127,9 +127,11 @@ export function differs(
     if (type === "f32") {
       [x, y] = [toFloat(x), toFloat(y)];
       const far = Math.abs(x - y);
+      // (An infinity is only like itself.)
       same ||=
         (Number.isNaN(x) && Number.isNaN(y)) ||
-        far <= within * Math.max(1, Math.abs(x), Math.abs(y));
+        (Number.isFinite(far) &&
+          far <= within * Math.max(1, Math.abs(x), Math.abs(y)));
     }
     if (!same) return `${JSON.stringify(o)}: ${x}, ${y}`;
   }

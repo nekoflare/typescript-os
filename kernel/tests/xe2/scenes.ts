@@ -41,6 +41,9 @@ import type { Given, World } from "./world";
 export type Scene = {
   /** Which draw it is of, for people. */
   name: string;
+  /** The entry points it was drawn with, both. */
+  vertex: string;
+  fragment: string;
   world: World;
   /**
    * Lanes, 16 to a thread. A fragment shader's are pixels of one triangle, in
@@ -515,11 +518,12 @@ export function scenes(
       )!;
     const { triangles } = like("lamplight").drawn;
     const { of, drawn } = like("gather");
-    mine.push({ of, drawn: { ...drawn, triangles } });
+    mine.push({ of, drawn: { ...drawn, triangles, fragment: entryPoint } });
   }
   const out: Scene[] = [];
   for (const { of, drawn } of mine) {
-    const { world, vertices, triangles } = drawn;
+    const { world, vertices, triangles, vertex, fragment } = drawn;
+    const about = { name: of, vertex, fragment, world };
     if (stage === "vertex") {
       const list: (Given | null)[] = vertices
         .map((given) => ({ given, turn: random() }))
@@ -527,7 +531,7 @@ export function scenes(
         .slice(0, threads * 16)
         .map((v) => v.given);
       while (list.length % 16 !== 0) list.push(null);
-      out.push({ name: of, world, given: list });
+      out.push({ ...about, given: list });
       continue;
     }
     // (The bigger a triangle, the more often it's its turn.)
@@ -536,7 +540,7 @@ export function scenes(
       .sort((a, b) => a.turn - b.turn)
       .slice(0, 4);
     for (const { t } of list)
-      out.push({ name: of, world, given: squares(t, random, threads) });
+      out.push({ ...about, given: squares(t, random, threads) });
   }
   if (out.length === 0)
     throw new Error(`nothing is drawn with ${shader.name} (${samples})`);
