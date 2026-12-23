@@ -4,13 +4,16 @@
 // bits set. Like uACPI's event.c: ACPI mode is switched on (SMI_CMD), every
 // event is disabled and cleared, then the power button and the GPEs that
 // have a handler method (\_GPE._Lxx for level-triggered GPE xx, _Exx for
-// edge) are enabled, and the embedded controller's, which runs its query
+// edge) are enabled, but for those that only wake the machine from sleep,
+// and the embedded controller's, which runs its query
 // events' _Qxx instead. The SCI's handler runs from the event loop
 // (src/hw/irq/irq.ts): for a fixed event it clears the status bit and acts, for
 // a GPE it runs the method (an edge's status is cleared first, a level's
 // after, so it doesn't fire again at once). Methods may Notify devices; a
 // power button device (PNP0C0C) notified with 0x80 counts as a press too.
 import { physRead, physWrite, print } from "jsos:intrinsics";
+import { wakeDevices } from "acpi.js";
+import type { Interpreter } from "acpi.js";
 import { acpi } from "./acpi";
 import type { Fadt, Gas } from "./acpi";
 import { aml, embeddedController, evaluateNode, hardwareId } from "./aml";
@@ -226,6 +229,25 @@ function service(): void {
   }
 }
 
+/** Buttons and lids: what they wake the machine with says they were pressed, too. */
+const BUTTONS = ["PNP0C0C", "PNP0C0D", "PNP0C0E"];
+
+/**
+ * The GPEs that are for waking the machine from sleep: those that devices'
+ * _PRWs name (but buttons'). They stay off while it's awake, as ACPICA and
+ * uACPI leave them: their methods only say which device it was, and don't
+ * clear what raised them, so that a level one would come again at once.
+ */
+function wakeGpes(it: Interpreter): Set<number> {
+  const out = new Set<number>();
+  const buttons = new Set<number>();
+  for (const w of wakeDevices(it))
+    if (w.block === null)
+      (BUTTONS.includes(hardwareIdOf(w.device)) ? buttons : out).add(w.gpe);
+  for (const n of buttons) out.delete(n);
+  return out;
+}
+
 /**
  * Takes the events from the firmware: ACPI mode, everything off and
  * cleared, then the power button and the GPEs with methods on, and the
@@ -256,10 +278,12 @@ export function startEvents(): string[] {
   // \_GPE's _Lxx and _Exx methods.
   const scope = it.find("\\_GPE");
   if (scope !== null) {
+    const wake = wakeGpes(it);
     for (const [name, node] of scope.children) {
       if ((name[1] !== "L" && name[1] !== "E") || name[0] !== "_") continue;
       const n = parseInt(name.slice(2), 16);
       if (!(n >= 0) || name.slice(2).toUpperCase() !== name.slice(2)) continue;
+      if (wake.has(n)) continue;
       gpes.set(n, { number: n, method: node, edge: name[1] === "E", count: 0 });
     }
   }
