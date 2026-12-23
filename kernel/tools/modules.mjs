@@ -214,7 +214,15 @@ function prune(dir) {
     const p = path.join(dir, e.name);
     if (e.isDirectory()) prune(p);
     else if (p.endsWith(".js") && !wanted.has(path.resolve(p))) {
-      for (const ext of [".js", ".js.map", ".ll", ".o", ".jsi", ".d"])
+      for (const ext of [
+        ".js",
+        ".js.map",
+        ".c",
+        ".jsi",
+        ".jsd",
+        ".c.o",
+        ".c.d",
+      ])
         fs.rmSync(p.replace(/\.js$/, ext), { force: true });
     }
   }
@@ -222,21 +230,23 @@ function prune(dir) {
 prune(outDir);
 
 // Depfiles naming a module that's gone would have make look for it: drop
-// them (their modules imported it, so their sources changed: they're
-// compiled again, which writes new ones).
+// them, and their modules' C, so that those are compiled again, which
+// writes new ones.
 function pruneDeps(dir) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     const p = path.join(dir, e.name);
     if (e.isDirectory()) pruneDeps(p);
-    else if (p.endsWith(".d")) {
+    else if (p.endsWith(".jsd")) {
       const deps = fs
         .readFileSync(p, "utf8")
         .split(/\s+/)
         .filter((d) => d.endsWith(".jsi"));
       if (
         deps.some((d) => !wanted.has(path.resolve(d.replace(/\.jsi$/, ".js"))))
-      )
+      ) {
         fs.rmSync(p);
+        fs.rmSync(p.replace(/\.jsd$/, ".c"), { force: true });
+      }
     }
   }
 }
