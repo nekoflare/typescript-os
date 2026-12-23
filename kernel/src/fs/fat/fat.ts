@@ -261,7 +261,7 @@ export class FatFs extends FileSystem {
   readonly unzeroed = new Set<FatFile>();
 
   constructor(
-    readonly device: BlockDevice,
+    override readonly device: BlockDevice,
     l: Loaded,
     frames: Frames,
     o: { uid: number; gid: number; fmask: number; dmask: number },

@@ -20,6 +20,7 @@
 import { device } from "./devices";
 import { FsError, fail } from "./errors";
 import { PAGE } from "./frames";
+import type { BlockDevice } from "./driver";
 import type { Frames, Keeper } from "./frames";
 
 /** A node's type and permissions, as every Unix has them. */
@@ -114,6 +115,8 @@ export abstract class FileSystem {
   // ---- For a driver to say
 
   abstract readonly root: Directory;
+  /** What it's kept on, if that has blocks. */
+  readonly device: BlockDevice | null = null;
   /** It wasn't unmounted as it should be, the last time. */
   readonly unclean: boolean = false;
   /** What it calls itself. */
@@ -165,6 +168,9 @@ export abstract class FileSystem {
       let e: unknown = null;
       try {
         await this.flush?.();
+        // (What's written where it's mapped, or before a flush that failed, is
+        // no change flush() knows of.)
+        if (this.device?.unkept) await this.device.flush();
       } catch (x) {
         e = x;
       }

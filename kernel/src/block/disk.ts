@@ -497,13 +497,19 @@ function addRemote(
     stop: ops.stop !== undefined,
   };
   remoteOps.set(id, ops);
-  const name = askNow(0, "disk.add", [
-    id,
-    device !== null ? device.path() : null,
-    kind,
-    info,
-    number ?? null,
-  ]) as string;
+  let name: string;
+  try {
+    name = askNow(0, "disk.add", [
+      id,
+      device !== null ? device.path() : null,
+      kind,
+      info,
+      number ?? null,
+    ]) as string;
+  } catch (e) {
+    remoteOps.delete(id);
+    throw e;
+  }
   const disk = new Disk(name, device, ops);
   remoteIds.set(disk, id);
   return disk;

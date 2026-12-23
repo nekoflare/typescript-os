@@ -118,6 +118,7 @@ const diskOf = (image) => ({
     image.set(data, block * 512);
   },
   flush: later,
+  unkept: false,
 });
 let device;
 const memory = new Uint8Array(Number(process.env.FSTEST_KIB ?? 65536) << 10);
@@ -844,7 +845,67 @@ function keptDisk() {
   );
 }
 
+/**
+ * What a disk was given is flushed before sync says that it's kept: also where the flush
+ * before that failed, or the disk was given it without the filesystem knowing of a change.
+ */
+async function flushes() {
+  const image = new Uint8Array(8 << 20);
+  const disk = k.addDisk(null, "ram", {
+    sectorSize: 512,
+    sectors: image.length / 512,
+    read: async (lba, n, into) =>
+      into.set(image.subarray(lba * 512, (lba + n) * 512)),
+    write: async (lba, n, data) => image.set(data, lba * 512),
+  });
+  await k.formatExt2(disk, {
+    uuid: new Uint8Array(16).fill(1),
+    label: "",
+    at: Date.now(),
+  });
+  const on = diskOf(image);
+  let broken = false;
+  device = {
+    ...on,
+    write: async (block, data) => {
+      await on.write(block, data);
+      device.unkept = true;
+    },
+    flush: async () => {
+      if (broken) throw new Error("the flush failed");
+      device.unkept = false;
+    },
+  };
+  await api.mkdir("/mnt/flush");
+  await api.mount("/mnt/flush", "ext2");
+  await api.writeFile("/mnt/flush/a", new Uint8Array(10000).fill(1));
+  broken = true;
+  for (let i = 0; i < 2; i++)
+    if (
+      await call("sync").then(
+        () => true,
+        () => false,
+      )
+    )
+      fail(`sync ${i + 1} says that it's kept, though no flush worked`);
+  broken = false;
+  await call("sync");
+  if (device.unkept) fail("sync didn't flush after a flush that failed");
+  await device.write(4000, new Uint8Array(512));
+  await call("sync");
+  if (device.unkept) fail("sync didn't flush what it knew no change of");
+  await api.umount("/mnt/flush");
+  console.log("flushes: every sync that worked had one that worked");
+}
+
 let failed = false;
+if ("flushes".includes(WHICH))
+  try {
+    await flushes();
+  } catch (e) {
+    failed = true;
+    console.log(`flushes: FAILED: ${e.stack ?? e}`);
+  }
 if ("the disk a browser keeps".includes(WHICH))
   try {
     keptDisk();

@@ -69,7 +69,7 @@ static uint64_t free_bytes, reserve_bytes;
 // else uses, or the start of the heap's own if that is below. A bump pointer:
 // it's never given back (hw.c dmaAlloc).
 #define LOW_END 0x100000000ull
-#define LOW_BYTES (16ull << 20)
+#define LOW_BYTES (32ull << 20)
 static uintptr_t low_next, low_end;
 
 // A free range; the header lives in the range itself (all are >= 4 KiB).

@@ -149,6 +149,8 @@ export class BlockCache {
   private nextRead = -1;
   private syncing: Promise<void> | null = null;
   private timer = false;
+  /** Pages were written that the disk wasn't yet told to keep. */
+  private unkept = false;
 
   constructor(readonly disk: Disk) {
     if (disk.sectorSize > PAGE)
@@ -460,6 +462,7 @@ export class BlockCache {
           bytes / this.disk.sectorSize,
           buf,
         );
+        this.unkept = true;
         for (let j = 0; j < n; j++)
           if (run[j].gen === gens[j]) run[j].dirty = false;
       } catch (e) {
@@ -469,6 +472,13 @@ export class BlockCache {
       }
     }
     if (failure !== null) throw failure;
-    if (dirty.length) await this.disk.flush();
+    if (!this.unkept) return;
+    this.unkept = false;
+    try {
+      await this.disk.flush();
+    } catch (e) {
+      this.unkept = true;
+      throw e;
+    }
   }
 }

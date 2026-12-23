@@ -30,6 +30,8 @@ export class DiskFile extends BlockFile {
   private gone = false;
   /** Written since the disk was last told to keep it. */
   unkept = false;
+  /** It couldn't: only who syncs has it told again. */
+  refused = false;
 
   constructor(
     private readonly devfs: DevFs,
@@ -195,7 +197,10 @@ export class DevFs extends Tmpfs {
   /** (Its own devices' writing.) */
   write(by: DiskInfo, write: () => Promise<void>): Promise<void> {
     const node = this.disks.get(by.name);
-    if (node !== undefined) node.unkept = true;
+    if (node !== undefined) {
+      node.unkept = true;
+      node.refused = false;
+    }
     this.writer = by;
     try {
       return write();
@@ -213,14 +218,24 @@ export class DevFs extends Tmpfs {
         d.stale = true;
   }
   protected override async flush(): Promise<void> {
+    let failure: unknown = null;
     for (const d of this.disks.values()) {
       if (!d.unkept) continue;
       d.unkept = false;
-      await d.device.flush();
+      try {
+        await d.device.flush();
+      } catch (e) {
+        d.unkept = d.refused = true;
+        failure ??= e;
+      }
     }
+    if (failure !== null) throw failure;
   }
   override get unsynced(): boolean {
-    return super.unsynced || [...this.disks.values()].some((d) => d.unkept);
+    return (
+      super.unsynced ||
+      [...this.disks.values()].some((d) => d.unkept && !d.refused)
+    );
   }
 }
 

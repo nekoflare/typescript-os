@@ -195,7 +195,7 @@ export class Ext2Fs extends FileSystem {
   override readonly unclean: boolean;
 
   constructor(
-    readonly device: BlockDevice,
+    override readonly device: BlockDevice,
     l: Loaded,
     frames: Frames,
   ) {

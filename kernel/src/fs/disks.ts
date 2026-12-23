@@ -152,6 +152,9 @@ export function diskDevice(source: string): BlockDevice | null {
   if (d === undefined) return null;
   const had = devices.get(name);
   if (had !== undefined) return had;
+  // Writes that ended, and how many of them a flush that worked came after.
+  let written = 0;
+  let kept = 0;
   const dev: BlockDevice = {
     number: diskNumber(name),
     blockSize: d.sectorSize,
@@ -161,9 +164,18 @@ export function diskDevice(source: string): BlockDevice | null {
       (await ask([nextId++, name, "read", block, count]))!,
     write: (block, data) => {
       onWrite(name, d.disk);
-      return ask([nextId++, name, "write", block, data]).then(() => {});
+      return ask([nextId++, name, "write", block, data]).then(
+        () => void written++,
+      );
     },
-    flush: async () => void (await ask([nextId++, name, "flush"])),
+    flush: async () => {
+      const upTo = written;
+      await ask([nextId++, name, "flush"]);
+      kept = Math.max(kept, upTo);
+    },
+    get unkept() {
+      return written > kept;
+    },
   };
   devices.set(name, dev);
   return dev;

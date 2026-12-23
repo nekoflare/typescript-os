@@ -11,12 +11,18 @@
 // - ATAPI drives (CD/DVD): IDENTIFY PACKET DEVICE, then SCSI commands in
 //   PACKETs: TEST UNIT READY, READ CAPACITY(10), READ(10) of 2048-byte
 //   sectors, REQUEST SENSE when one ends in a check condition. A read-only
-//   Disk: sr0, sr1, ... A UNIT ATTENTION (the medium changed) takes the
-//   disk away and adds it again with what's in the drive now.
+//   Disk: sr0, sr1, ..., of no sectors while there's no medium in. The drive
+//   is asked every two seconds: another medium takes the disk away and adds
+//   it again with what's in the drive now. A UNIT ATTENTION that only tells
+//   of a reset (which a retry begins with), and a drive that isn't ready yet,
+//   are no other medium: the command is sent again.
 //
 // A command that fails is retried (after a reset of the device) up to three
-// times, unless the device refused it (ABRT): that won't change. Commands
-// time out after 10 s, flushes after 30 s.
+// times, unless the device refused it (ABRT, but not for a CRC error): that
+// won't change. Nor is a flush that the device says failed: what it couldn't
+// write is lost, and another flush would succeed without it. Commands time
+// out after 30 s, IDENTIFY after 10 s.
+import { clockVirtual, timeNow } from "jsos:intrinsics";
 import type { Device } from "@/hw/device";
 import { sleep } from "@/hw/wait";
 import {
@@ -27,7 +33,7 @@ import {
   removeDisk,
 } from "@/block/disk";
 import type { BlockFault, Disk } from "@/block/disk";
-import { SenseError } from "@/block/scsi";
+import { GoneError, SenseError, senseOf } from "@/block/scsi";
 
 /** An ATA command's registers (48-bit LBA as a double). */
 export type TaskFile = {
@@ -41,7 +47,11 @@ export type TaskFile = {
 /** Which way a command's data goes. */
 export type Direction = "none" | "in" | "out";
 
-/** What carries commands to one device (an AHCI port, an IDE master or slave). */
+/**
+ * What carries commands to one device (an AHCI port, an IDE master or slave).
+ * After a command that timed out it has reset the device. It throws a
+ * GoneError when there's no device any more, or not the one there was.
+ */
 export interface AtaTransport {
   /** "AHCI port 0", for people. */
   readonly where: string;
@@ -54,14 +64,14 @@ export interface AtaTransport {
     data: Uint8Array | null,
     ms: number,
   ): Promise<void>;
-  /** Runs an ATAPI packet (a SCSI CDB of 12 bytes), by DMA if `dma`. Throws an AtaError. */
+  /** Runs an ATAPI packet (a SCSI CDB of 12 bytes) with the PACKET command's features (PACKET_DMA, ...): how many bytes came. Throws an AtaError. */
   packet(
     cdb: Uint8Array,
     dir: Direction,
     data: Uint8Array | null,
-    dma: boolean,
+    features: number,
     ms: number,
-  ): Promise<void>;
+  ): Promise<number>;
   /** Resets the device (and the link to it) after a failure. */
   reset(): Promise<void>;
 }
@@ -132,12 +142,17 @@ const WRITE_SECTORS_EXT = 0x34;
 const WRITE_DMA_EXT = 0x35;
 const READ_DMA = 0xc8;
 const WRITE_DMA = 0xca;
+const STANDBY_IMMEDIATE = 0xe0;
 const FLUSH_CACHE = 0xe7;
 const FLUSH_CACHE_EXT = 0xea;
 
 const DEVICE_LBA = 0x40;
-const COMMAND_MS = 10000;
-const FLUSH_MS = 30000;
+// PACKET's features: by DMA, and (for drives that ask to be told) to the host.
+const PACKET_DMA = 0x01;
+const PACKET_TO_HOST = 0x04;
+/** A disk may be waking up, or trying to read a bad sector for long. */
+const COMMAND_MS = 30000;
+const IDENTIFY_MS = 10000;
 const RETRIES = 3;
 
 /** What IDENTIFY (PACKET) DEVICE says. */
@@ -150,6 +165,8 @@ export type Identity = {
   sectors: number;
   sectorSize: number;
   physicalSectorSize: number;
+  /** An ATA device (word 0 bit 15 clear) with LBA (word 49 bit 9): those from before 1996 have CHS only. */
+  lba: boolean;
   lba48: boolean;
   dma: boolean;
   /** The fastest Ultra DMA mode it has, or -1. */
@@ -162,6 +179,8 @@ export type Identity = {
   removable: boolean;
   /** ATAPI: the SCSI peripheral type (5: CD/DVD). */
   packetType: number;
+  /** ATAPI: PACKET by DMA has to say which way (bridges to parallel ATA). */
+  packetWay: boolean;
 };
 
 /** A string IDENTIFY keeps in words `from`..`to`: each word's two bytes swapped, trailing spaces dropped. */
@@ -190,6 +209,8 @@ export function parseIdentify(b: Uint8Array, atapi: boolean): Identity {
     !atapi && valid106 && w106 & (1 << 13)
       ? sectorSize << (w106 & 0xf)
       : sectorSize;
+  // Word 80: the versions of the standard it follows, a bit each. DMADIR is ATA/ATAPI-7's.
+  const versions = w(80) === 0xffff ? 0 : w(80);
   let udma = -1;
   if (w(53) & (1 << 2))
     for (let m = 0; m < 7; m++) if (w(88) & (1 << m)) udma = m;
@@ -201,6 +222,7 @@ export function parseIdentify(b: Uint8Array, atapi: boolean): Identity {
     sectors,
     sectorSize,
     physicalSectorSize,
+    lba: !atapi && (w(0) & (1 << 15)) === 0 && (w(49) & (1 << 9)) !== 0,
     lba48,
     dma: (w(49) & (1 << 8)) !== 0,
     udma,
@@ -211,27 +233,50 @@ export function parseIdentify(b: Uint8Array, atapi: boolean): Identity {
     ssd: !atapi && w(217) === 1,
     removable: (w(0) & (1 << 7)) !== 0,
     packetType: atapi ? (w(0) >> 8) & 0x1f : 0,
+    packetWay: atapi && versions >= 1 << 7 && (w(62) & (1 << 15)) !== 0,
   };
 }
 
-/** Runs `op`, retrying after a reset when it failed in a way that might not happen again. */
-async function retried<T>(t: AtaTransport, op: () => Promise<T>): Promise<T> {
+/** Whether what's identified as `a` and as `b` is one device. */
+export const sameDevice = (a: Identity, b: Identity): boolean =>
+  a.atapi === b.atapi &&
+  a.model === b.model &&
+  a.serial === b.serial &&
+  (a.atapi || a.sectors === b.sectors);
+
+/** Whether the device won't have a command (ABRT; but it ends one whose data came damaged with that, too, and ICRC). */
+const refused = (e: AtaError): boolean =>
+  (e.status & ST_ERR) !== 0 &&
+  (e.error & ER_ABRT) !== 0 &&
+  (e.error & ER_ICRC) === 0;
+/** Whether the device says that it failed (not the way there). */
+const failed = (e: AtaError): boolean => (e.status & (ST_ERR | ST_DF)) !== 0;
+
+/** Runs `op`, retrying after a reset when it failed in a way that might not happen again (`final`: how it would). */
+async function retried<T>(
+  t: AtaTransport,
+  op: () => Promise<T>,
+  final = refused,
+): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     try {
       return await op();
     } catch (e) {
-      // What isn't the transport's failure (a sense key: the device's answer) isn't retried.
-      const refused =
-        !(e instanceof AtaError) ||
-        (!e.timeout && e.status & ST_ERR && e.error & ER_ABRT);
-      if (refused || attempt === RETRIES) throw e;
-      await t.reset().catch(() => {});
+      // What isn't the transport's failure (a sense key: the device's answer; no device) isn't retried.
+      if (!(e instanceof AtaError) || attempt === RETRIES) throw e;
+      if (e.timeout) continue;
+      if (final(e)) throw e;
+      // (One whose IDENTIFY fails is reset again before the next command.)
+      await t.reset().catch((x: unknown) => {
+        if (!(x instanceof AtaError)) throw x;
+      });
     }
   }
 }
 
 /** The fault a failed ATA command is. */
 function faultOf(e: unknown): BlockFault {
+  if (e instanceof GoneError) return "gone";
   if (e instanceof AtaError) {
     if (e.timeout) return "timeout";
     if (e.error & (ER_UNC | ER_AMNF | ER_IDNF)) return "media";
@@ -252,25 +297,42 @@ export interface AtaDrive {
   status(): string;
 }
 
-/** IDENTIFY (PACKET) DEVICE on `t`; null when what answers isn't a device this layer drives. */
+/** IDENTIFY (PACKET) DEVICE, by `command`. */
+export async function identify(
+  command: (
+    tf: TaskFile,
+    dir: Direction,
+    data: Uint8Array,
+    ms: number,
+  ) => Promise<unknown>,
+  atapi: boolean,
+): Promise<Identity> {
+  const b = new Uint8Array(512);
+  await command(
+    { command: atapi ? IDENTIFY_PACKET : IDENTIFY },
+    "in",
+    b,
+    IDENTIFY_MS,
+  );
+  return parseIdentify(b, atapi);
+}
+
+/** What's on `t`, identified; null when what answers isn't a device this layer drives. */
 export async function identifyDrive(
   t: AtaTransport,
   atapi: boolean,
 ): Promise<AtaDrive | null> {
-  const b = new Uint8Array(512);
-  await retried(t, () =>
-    t.command(
-      { command: atapi ? IDENTIFY_PACKET : IDENTIFY },
-      "in",
-      b,
-      COMMAND_MS,
-    ),
+  const id = await retried(t, () =>
+    identify((tf, dir, data, ms) => t.command(tf, dir, data, ms), atapi),
   );
-  const id = parseIdentify(b, atapi);
   if (atapi) return id.packetType === 5 ? new AtapiDrive(t, id) : null;
-  // Word 0 bit 15 clear: an ATA device. No LBA (word 49 bit 9): CHS only, from before 1996.
-  if ((b[1] & 0x80) !== 0 || (b[99] & 0x02) === 0 || id.sectors === 0)
-    return null;
+  if (!id.lba || id.sectors === 0) return null;
+  // (Storage arrays' disks have sectors of 520 or 528.)
+  const ss = id.sectorSize;
+  if (ss < 512 || ss > 65536 || (ss & (ss - 1)) !== 0)
+    throw new Error(`${id.model}: sectors of ${ss} bytes`);
+  if (!Number.isSafeInteger(id.sectors))
+    throw new Error(`${id.model}: ${id.sectors} sectors`);
   return new AtaDisk(t, id);
 }
 
@@ -301,6 +363,7 @@ class AtaDisk implements AtaDrive {
       read: (lba, count, into) => this.transfer(false, lba, count, into),
       write: (lba, count, data) => this.transfer(true, lba, count, data),
       flush: () => this.flush(),
+      stop: () => this.standby(),
       describe: () => `ATA ${id.model}, ${this.t.where}`,
     });
     this.disk = disk;
@@ -390,19 +453,37 @@ class AtaDisk implements AtaDrive {
     const id = this.identity;
     if (!id.writeCache) return;
     try {
-      await retried(this.t, () =>
-        this.t.command(
-          {
-            command: id.flushExt ? FLUSH_CACHE_EXT : FLUSH_CACHE,
-            device: DEVICE_LBA,
-          },
-          "none",
-          null,
-          FLUSH_MS,
-        ),
+      await retried(
+        this.t,
+        () =>
+          this.t.command(
+            {
+              command: id.flushExt ? FLUSH_CACHE_EXT : FLUSH_CACHE,
+              device: DEVICE_LBA,
+            },
+            "none",
+            null,
+            COMMAND_MS,
+          ),
+        failed,
       );
     } catch (e) {
       this.fail(e, -1);
+    }
+  }
+
+  /** Before the power goes: what its cache holds written, its heads parked (an SSD: its tables written). */
+  private async standby(): Promise<void> {
+    await this.flush();
+    try {
+      await this.t.command(
+        { command: STANDBY_IMMEDIATE, device: DEVICE_LBA },
+        "none",
+        null,
+        COMMAND_MS,
+      );
+    } catch (e) {
+      if (!(e instanceof AtaError && refused(e))) this.fail(e, -1);
     }
   }
 }
@@ -418,8 +499,25 @@ const READ_10 = 0x28;
 const SENSE_NOT_READY = 2;
 const SENSE_MEDIUM_ERROR = 3;
 const SENSE_UNIT_ATTENTION = 6;
-const ASC_NO_MEDIUM = 0x3a;
 const ASC_BECOMING_READY = 0x04;
+const ASC_MEDIUM_CHANGED = 0x28;
+const ASC_NO_MEDIUM = 0x3a;
+
+/** How often it's looked whether there's another medium (ms). */
+const POLL_MS = 2000;
+/** How long a medium may take to be ready for a read, and for its drive to be added with it (ms). */
+const READY_MS = 20000;
+const SOON_MS = 1000;
+
+const noMedium = (e: SenseError): boolean =>
+  e.key === SENSE_NOT_READY && e.asc === ASC_NO_MEDIUM;
+const gettingReady = (e: SenseError): boolean =>
+  e.key === SENSE_NOT_READY && e.asc === ASC_BECOMING_READY;
+const changed = (e: SenseError): boolean =>
+  e.key === SENSE_UNIT_ATTENTION && e.asc === ASC_MEDIUM_CHANGED;
+
+type Medium = { blocks: number; blockSize: number };
+const NONE: Medium = { blocks: 0, blockSize: 2048 };
 
 function cdb(op: number): Uint8Array {
   const c = new Uint8Array(12);
@@ -428,11 +526,9 @@ function cdb(op: number): Uint8Array {
 }
 
 class AtapiDrive implements AtaDrive {
+  /** What's in, as far as it knows (of no sectors: nothing); null while another medium gets ready. */
   disk: Disk | null = null;
-  /** Whether a medium was in when it last looked, and its size. */
-  private medium = false;
-  private blocks = 0;
-  private blockSize = 2048;
+  private medium: Medium = NONE;
   private node: Device | null = null;
   private checking = false;
 
@@ -441,83 +537,132 @@ class AtapiDrive implements AtaDrive {
     readonly identity: Identity,
   ) {}
 
-  /** A packet; a check condition becomes a SenseError (from REQUEST SENSE). */
+  /** A packet: how many bytes came. A check condition becomes a SenseError (from REQUEST SENSE). */
   private async packet(
     c: Uint8Array,
-    dir: Direction,
     data: Uint8Array | null,
-  ): Promise<void> {
+  ): Promise<number> {
+    const send = (c: Uint8Array, data: Uint8Array | null): Promise<number> => {
+      const id = this.identity;
+      // (Many drives take DMA only in multiples of 16 bytes.)
+      const dma = id.dma && data !== null && data.length % 16 === 0;
+      const way = id.packetWay ? PACKET_TO_HOST : 0;
+      return this.t.packet(
+        c,
+        data !== null ? "in" : "none",
+        data,
+        dma ? PACKET_DMA | way : 0,
+        COMMAND_MS,
+      );
+    };
     try {
-      await this.t.packet(c, dir, data, this.identity.dma, COMMAND_MS);
+      return await send(c, data);
     } catch (e) {
       if (!(e instanceof AtaError) || e.timeout || (e.status & ST_ERR) === 0)
         throw e;
       const sense = new Uint8Array(18);
       const rs = cdb(REQUEST_SENSE);
       rs[4] = sense.length;
-      try {
-        await this.t.packet(rs, "in", sense, this.identity.dma, COMMAND_MS);
-      } catch {
-        throw new SenseError(e.error >> 4, 0, 0);
-      }
-      throw new SenseError(sense[2] & 0xf, sense[12], sense[13]);
+      const got = await send(rs, sense).catch(() => 0);
+      throw (
+        senseOf(sense.subarray(0, got)) ?? new SenseError(e.error >> 4, 0, 0)
+      );
     }
   }
 
-  /** TEST UNIT READY until it says ready or no medium (a unit attention or two come first), then READ CAPACITY. */
-  private async look(): Promise<void> {
-    this.medium = false;
-    this.blocks = 0;
-    for (let i = 0; i < 50; i++) {
+  /** A packet that fills `data`, again where the drive only had something to say first (that it was reset), or isn't ready yet. */
+  private async fill(c: Uint8Array, data: Uint8Array): Promise<void> {
+    for (let again = 0; ; again++) {
       try {
-        await this.packet(cdb(TEST_UNIT_READY), "none", null);
+        return await retried(this.t, async () => {
+          const got = await this.packet(c, data);
+          if (got < data.length)
+            throw new AtaError(
+              0,
+              0,
+              false,
+              `only ${got} of ${data.length} bytes came`,
+            );
+        });
+      } catch (e) {
+        if (
+          !(e instanceof SenseError) ||
+          !(gettingReady(e) || e.key === SENSE_UNIT_ATTENTION) ||
+          changed(e) ||
+          this.node === null ||
+          again >= READY_MS / 100
+        )
+          throw e;
+        if (gettingReady(e)) await sleep(100);
+      }
+    }
+  }
+
+  /** What's in (NONE: nothing), or null while the drive gets it ready. The disk goes if it's of another medium. */
+  private async look(): Promise<Medium | null> {
+    for (let i = 0; ; i++) {
+      try {
+        await this.packet(cdb(TEST_UNIT_READY), null);
         break;
       } catch (e) {
         if (!(e instanceof SenseError)) throw e;
-        if (e.key === SENSE_NOT_READY && e.asc === ASC_NO_MEDIUM) return;
-        if (e.key === SENSE_NOT_READY && e.asc === ASC_BECOMING_READY)
-          await sleep(100);
-        else if (e.key !== SENSE_UNIT_ATTENTION) throw e;
-        if (i === 49) return;
+        if (noMedium(e)) return NONE;
+        if (gettingReady(e)) return null;
+        // (One or two unit attentions come first.)
+        if (e.key !== SENSE_UNIT_ATTENTION || i === 9) throw e;
+        if (changed(e)) this.drop();
       }
     }
+    if (this.disk !== null && this.medium !== NONE) return this.medium;
     const cap = new Uint8Array(8);
-    await this.packet(cdb(READ_CAPACITY), "in", cap);
+    await this.fill(cdb(READ_CAPACITY), cap);
     const be = (at: number): number =>
       ((cap[at] << 24) |
         (cap[at + 1] << 16) |
         (cap[at + 2] << 8) |
         cap[at + 3]) >>>
       0;
-    this.blocks = be(0) + 1;
     const size = be(4);
     // Some drives say 2352 or 0 for audio discs: data is read in 2048s.
-    this.blockSize = size === 512 || size === 4096 ? size : 2048;
-    this.medium = true;
+    return {
+      blocks: be(0) + 1,
+      blockSize: size === 512 || size === 4096 ? size : 2048,
+    };
   }
 
   async attach(node: Device): Promise<void> {
     this.node = node;
+    const soon = timeNow() + SOON_MS;
     try {
-      await this.look();
+      let medium = await this.look();
+      while (medium === null && timeNow() < soon) {
+        await sleep(100);
+        medium = await this.look();
+      }
+      this.medium = medium ?? NONE;
     } catch (e) {
       diskLog(
         "sr",
         `${this.identity.model}: the drive didn't answer (${message(e)})`,
       );
     }
+    // (Its controller may have been stopped meanwhile.)
+    if (this.node === null) return;
     this.add();
+    void this.poll();
   }
 
   private add(): void {
     const id = this.identity;
+    const { blocks, blockSize } = this.medium;
+    const what = this.medium === NONE ? "no medium" : "a medium is in";
     const disk = addDisk(this.node, "sr", {
-      sectorSize: this.blockSize,
-      sectors: this.blocks,
+      sectorSize: blockSize,
+      sectors: blocks,
       readOnly: true,
       removable: true,
       partitioned: false,
-      maxSectors: Math.min(Math.floor(this.t.maxBytes / this.blockSize), 65535),
+      maxSectors: Math.min(Math.floor(this.t.maxBytes / blockSize), 65535),
       model: id.model,
       serial: id.serial,
       read: (lba, count, into) => this.read(lba, count, into),
@@ -530,37 +675,54 @@ class AtapiDrive implements AtaDrive {
         );
       },
       describe: () =>
-        `ATAPI ${id.model}${this.medium ? "" : " (no medium)"}, ${this.t.where}`,
+        `ATAPI ${id.model}${blocks > 0 ? "" : " (no medium)"}, ${this.t.where}`,
     });
     this.disk = disk;
-    diskLog(
-      disk.name,
-      `ATAPI ${id.model}, CD/DVD, ${this.medium ? "a medium is in" : "no medium"}, ${this.t.where}`,
-    );
+    diskLog(disk.name, `ATAPI ${id.model}, CD/DVD, ${what}, ${this.t.where}`);
+  }
+
+  private drop(): void {
+    if (this.disk !== null) removeDisk(this.disk);
+    this.disk = null;
   }
 
   detach(): void {
-    if (this.disk !== null) removeDisk(this.disk);
-    this.disk = null;
     this.node = null;
+    this.drop();
   }
 
   status(): string {
     if (this.disk === null) return "identified";
-    return `${this.disk.name}, ${this.medium ? formatSize(this.disk.size) : "no medium"}`;
+    return `${this.disk.name}, ${this.medium !== NONE ? formatSize(this.disk.size) : "no medium"}`;
   }
 
-  /** The medium changed: the disk goes, and comes again with what's in now. */
-  private async changed(): Promise<void> {
+  /** Looks what's in now: another medium is another disk. */
+  private async check(): Promise<void> {
     if (this.checking || this.node === null) return;
     this.checking = true;
     try {
-      if (this.disk !== null) removeDisk(this.disk);
-      this.disk = null;
-      await this.look().catch(() => {});
-      if (this.node !== null) this.add();
+      const medium = await this.look();
+      if (
+        medium === null ||
+        this.node === null ||
+        (this.disk !== null && medium === this.medium)
+      )
+        return;
+      this.drop();
+      this.medium = medium;
+      this.add();
+    } catch {
+      // (It's asked again.)
     } finally {
       this.checking = false;
+    }
+  }
+
+  /** Looks every now and then. Not in the scripted session: it waits until no agent has a timer, and nobody changes a medium there. */
+  private async poll(): Promise<void> {
+    while (this.node !== null && !clockVirtual()) {
+      await sleep(POLL_MS);
+      await this.check();
     }
   }
 
@@ -576,23 +738,24 @@ class AtapiDrive implements AtaDrive {
     c[5] = lba & 0xff;
     c[7] = (count >>> 8) & 0xff;
     c[8] = count & 0xff;
-    const name = this.disk !== null ? this.disk.name : "sr";
+    const disk = this.disk;
+    const name = disk !== null ? disk.name : "sr";
+    const gone = (): BlockError =>
+      new BlockError(name, "gone", lba, "the medium changed");
     try {
-      await retried(this.t, () =>
-        this.packet(c, "in", into.subarray(0, count * this.blockSize)),
-      );
+      await this.fill(c, into.subarray(0, count * this.medium.blockSize));
     } catch (e) {
-      if (e instanceof SenseError) {
-        if (e.key === SENSE_UNIT_ATTENTION) {
-          void this.changed();
-          throw new BlockError(name, "gone", lba, "the medium changed");
-        }
-        const media =
-          e.key === SENSE_MEDIUM_ERROR ||
-          (e.key === SENSE_NOT_READY && e.asc === ASC_NO_MEDIUM);
-        throw new BlockError(name, media ? "media" : "io", lba, e.message);
+      if (!(e instanceof SenseError))
+        throw new BlockError(name, faultOf(e), lba, message(e));
+      if (changed(e) || noMedium(e)) {
+        if (this.disk === disk) this.drop();
+        void this.check();
+        throw gone();
       }
-      throw new BlockError(name, faultOf(e), lba, message(e));
+      const media = e.key === SENSE_MEDIUM_ERROR;
+      throw new BlockError(name, media ? "media" : "io", lba, e.message);
     }
+    // (What came may be the next medium's.)
+    if (this.disk !== disk) throw gone();
   }
 }

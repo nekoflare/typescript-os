@@ -14,6 +14,7 @@
 #   make            both
 #   make test-fs    fstest, briefly (500 operations)
 #   make test-usb   usbtest
+#   make test-ata   atatest
 #   make test-pwr   pwrtest
 #   make test-ps2   ps2test
 #   make test-aero  aerotest
@@ -216,11 +217,13 @@ define host_test
 	cd .. && node tests/$(1).mjs $(2) > "$(abspath $(RESULTS))/$(1).txt" || { cat "$(abspath $(RESULTS))/$(1).txt"; exit 1; }
 endef
 
-.PHONY: test-fs test-usb test-pwr test-ps2 test-aero test-gpu test-font test-flex test-net test-e1000 test-loader
+.PHONY: test-fs test-usb test-ata test-pwr test-ps2 test-aero test-gpu test-font test-flex test-net test-e1000 test-loader
 test-fs:
 	$(call host_test,fstest,1 500)
 test-usb:
 	$(call host_test,usbtest)
+test-ata:
+	$(call host_test,atatest)
 test-pwr:
 	$(call host_test,pwrtest,1 2000)
 test-ps2:
@@ -243,7 +246,7 @@ test-loader:
 test-dom:
 	$(call host_test,domtest)
 
-.PHONY: usbtest ps2test nettest e1000test loadertest domtest fstest pwrtest aerotest gputest virgltest flextest
+.PHONY: usbtest atatest ps2test nettest e1000test loadertest domtest fstest pwrtest aerotest gputest virgltest flextest
 usbtest:
 	cd .. && node tests/usbtest.mjs $(if $(V),-v)
 ps2test:

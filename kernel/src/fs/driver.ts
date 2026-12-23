@@ -18,6 +18,8 @@ export interface BlockDevice {
   write(block: number, data: Uint8Array): Promise<void>;
   /** Settles once all that was written would survive the power going. */
   flush(): Promise<void>;
+  /** Something was written to it since flush() last worked. */
+  readonly unkept?: boolean;
 }
 
 /** What mount was told besides (mode=755). */
