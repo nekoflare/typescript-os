@@ -8331,7 +8331,14 @@ const keyEvents = () =>
       this.resets = 0;
       /** (command type) => whether it never ends. */
       this.hangs = () => false;
-      /** What becomes of isochronous TDs, in turn: "ok", "missed" (an event with no TRB), "silent". */
+      /** (command type) => the completion code it fails with, or 0. */
+      this.refuses = () => 0;
+      /** An endpoint's doorbell takes effect after so many more commands, or in 2 ms (null: at once). */
+      this.lag = null;
+      this.late = [];
+      /** Until when nothing may touch its registers, as it's being reset. */
+      this.quiet = 0;
+      /** What becomes of isochronous TDs, in turn: "ok", "missed" (an event with no TRB), "named" (missed, with its TRB), "silent". */
       this.fates = [];
       this.ports = [];
       for (let p = 0; p <= 2 * pairs; p++)
@@ -8358,6 +8365,7 @@ const keyEvents = () =>
     // Registers.
     read(o) {
       if (this.absent) return 0xffffffff;
+      this.touched();
       if (o < OP)
         return [
           (this.version << 16) | OP,
@@ -8387,8 +8395,13 @@ const keyEvents = () =>
       if (r >= 0x400) return this.ports[((r - 0x400) >> 4) + 1].sc >>> 0;
       return { 0: this.cmd, 4: this.sts, 8: 1, 0x18: this.crr ? 8 : 0 }[r] ?? 0;
     }
+    touched() {
+      if (performance.now() * SPEED < this.quiet)
+        this.wrong.push("a register touched within 1 ms of a reset");
+    }
     write(o, v) {
       if (this.absent) return;
+      this.touched();
       if (o >= DB) return this.doorbell((o - DB) >> 2, v & 0xff);
       if (o === RT + 0x20) return void (this.iman = v & 2);
       if (o === RT + 0x28) return void (this.erst.size = v & 0xffff);
@@ -8405,6 +8418,7 @@ const keyEvents = () =>
           if (!(this.sts & 1)) this.wrong.push("reset while it ran");
           this.resets++;
           this.reset();
+          this.quiet = performance.now() * SPEED + 1;
           for (let p = 1; p < this.ports.length; p++) {
             const { dev } = this.ports[p];
             this.ports[p] = { dev: null, sc: PP | (5 << 5) };
@@ -8471,8 +8485,19 @@ const keyEvents = () =>
         ring.at = r64(ring.at);
       }
     }
-    doorbell(n, target) {
+    doorbell(n, target, late = false) {
       if (this.sts & 1) return;
+      if (n > 0 && this.lag !== null && !late) {
+        const bell = { after: this.lag, ring: () => {} };
+        bell.ring = () => {
+          bell.ring = () => {};
+          this.late = this.late.filter((b) => b !== bell);
+          this.doorbell(n, target, true);
+        };
+        this.late.push(bell);
+        setTimeout(() => bell.ring(), 2);
+        return;
+      }
       if (n > 0) {
         const s = this.slots.get(n);
         const e = s?.eps[target];
@@ -8493,7 +8518,9 @@ const keyEvents = () =>
         this.commandsSeen.push({ type, c: t.c });
         if (this.hangs(type)) return void (this.stuck = t);
         const slot = { n: t.c >>> 24 };
-        const code = this.execute(type, t, slot);
+        for (const b of this.late) if (b.after-- === 0) b.ring();
+        const code = this.refuses(type) || this.execute(type, t, slot);
+        this.commandsSeen.at(-1).code = code;
         this.crcr.at += 16;
         this.post(t.at, code << 24, (slot.n << 24) | (33 << 10));
       }
@@ -8639,9 +8666,14 @@ const keyEvents = () =>
       const e = s.eps[i];
       if (e.pumping) return;
       e.pumping = true;
-      for (let ran = false; s.eps[i] === e && e.state === RUNNING; ran = true) {
+      const runs = () =>
+        s.eps[i] === e &&
+        e.state === RUNNING &&
+        this.slots.get(s.number) === s &&
+        !(this.sts & 1);
+      for (let ran = false; runs(); ran = true) {
         await new Promise((r) => setImmediate(r));
-        if (e.state !== RUNNING || s.eps[i] !== e) break;
+        if (!runs()) break;
         const g = this.gather(e);
         if (g === null) {
           // An isochronous ring that ran dry says so.
@@ -8662,8 +8694,7 @@ const keyEvents = () =>
       }
       e.pumping = false;
       // (Its doorbell may have been rung as it stopped.)
-      if (s.eps[i] === e && e.state === RUNNING && this.gather(e) !== null)
-        void this.pump(s, i);
+      if (runs() && this.gather(e) !== null) void this.pump(s, i);
     }
     async isoch(s, i, e, g, op) {
       const last = g.td[g.td.length - 1];
@@ -8672,6 +8703,7 @@ const keyEvents = () =>
       const fate = this.fates.shift() ?? "ok";
       if (fate === "silent") return;
       if (fate === "missed") return this.transferEvent(s, i, 0, 23, 0);
+      if (fate === "named") return this.transferEvent(s, i, last.at, 23, 0);
       const x = new Uint8Array(g.sum).fill(++e.count || (e.count = 1));
       let o = 0;
       for (const t of g.td) {
@@ -8743,9 +8775,11 @@ const keyEvents = () =>
     pair(p) {
       return p > this.pairs ? p - this.pairs : p + this.pairs;
     }
+    /** (An event only for the first change bit that's set, xHCI 4.19.2.) */
     changed(p, bits) {
+      const had = this.ports[p].sc & 0x00fe0000;
       this.ports[p].sc |= bits;
-      if (!(this.sts & 1)) this.post(p * 2 ** 24, 1 << 24, 34 << 10);
+      if (!(this.sts & 1) && !had) this.post(p * 2 ** 24, 1 << 24, 34 << 10);
     }
     /** `dev` on port `p`; `stuck`: its link can't be trained, but by a warm reset. */
     plug(p, dev, stuck = null) {
@@ -8774,7 +8808,7 @@ const keyEvents = () =>
       const connected = port.sc & CCS;
       const off = ((port.sc >> 5) & 15) === 4;
       port.dev = null;
-      port.sc = PP | ((off ? 4 : 5) << 5);
+      port.sc = (port.sc & 0x00fe0000) | PP | ((off ? 4 : 5) << 5);
       if (connected) this.changed(p, CSC);
     }
     portWrite(p, v) {
@@ -8956,6 +8990,65 @@ const keyEvents = () =>
     ok,
   );
 
+  // One called off right after another: the endpoint's doorbell, rung in between, takes a moment.
+  const slot = [...x.slots.values()][0];
+  const TR_DEQUEUE = 16;
+  for (const [lag, how] of [
+    [0, "its context still says it's stopped"],
+    [1, "it refuses to be stopped, as it isn't running yet"],
+  ]) {
+    sim.lag = lag;
+    g.hang = true;
+    const from = sim.commandsSeen.length;
+    const three = [1, 2, 3].map(() =>
+      d.transfer(0x81, 64, { ms: 5000 }).catch((e) => e.status),
+    );
+    await sleep(50);
+    const why = new k.UsbError("cancelled", "called off");
+    await slot.callOff(slot.liveOf(3).slice(0, 1), why);
+    await slot.callOff(slot.liveOf(3).slice(0, 1), why);
+    g.hang = false;
+    const was = g.counter;
+    const [a, b, c] = await Promise.all(three);
+    const cs = sim.commandsSeen.slice(from);
+    check(
+      `two called off, one right after the other, where ${how}: both are off the ring, and the third is next`,
+      a === "cancelled" &&
+        b === "cancelled" &&
+        c instanceof Uint8Array &&
+        same(c, numbered(was + 1, 64)) &&
+        cs.every((q) => q.type !== TR_DEQUEUE || q.code === 1),
+      `${a} ${b} ${c}; ${cs.map((q) => `${q.type}:${q.code}`).join(" ")}`,
+    );
+  }
+  sim.lag = null;
+
+  // More queued at once than the ring holds (254 TRBs), a large one among small ones.
+  g.sink = [];
+  const queued = await Promise.all(
+    Array.from({ length: 400 }, (_, i) =>
+      d
+        .transfer(0x02, numbered(i, i === 253 ? 200000 : 1 + (i & 7)), {
+          ms: 5000,
+        })
+        .then(
+          () => "ok",
+          (e) => e.message,
+        ),
+    ),
+  );
+  const odd = queued.find((q) => q !== "ok");
+  check(
+    "400 transfers queued at once wait for room on their ring, and go out in order",
+    odd === undefined &&
+      g.sink.length === 400 &&
+      g.sink.every((q, i) => q[0] === (i & 0xff)) &&
+      g.sink[253].length === 200000 &&
+      sim.wrong.length === 0,
+    odd ?? g.sink.map((q) => q[0]).join(),
+  );
+  g.sink = [];
+
   // Transaction errors: tried again in place.
   const resets = seen(sim, RESET_EP);
   g.failures = 2;
@@ -8980,6 +9073,19 @@ const keyEvents = () =>
     (await d.transfer(0x81, 64, { ms: 2000 }).catch(() => null)) !== null,
   );
 
+  x.quirks.add("nosoftretry");
+  g.failures = 1;
+  const once = await d.transfer(0x81, 64).catch((e) => e.status);
+  await d.clearHalt(0x81);
+  check(
+    "where soft retries break endpoints, it fails at once, and is cleared as after a stall",
+    once === "transaction" &&
+      !(sim.commandsSeen.findLast((c) => c.type === RESET_EP).c & (1 << 9)) &&
+      (await d.transfer(0x81, 64, { ms: 2000 }).catch(() => null)) !== null,
+    String(once),
+  );
+  x.quirks.delete("nosoftretry");
+
   // Isochronous: a packet across 64 KiB, where the first of its two TRBs would be the last before the link; and packets that are missed.
   const iso = (n, ms = 3000) =>
     d.isochronous(0x84, Array(n).fill(1000), { ms }).catch((e) => e.status);
@@ -9002,6 +9108,14 @@ const keyEvents = () =>
     "a missed interval that names no TRB is the oldest packet's; one the controller says nothing of was missed, too",
     some.packets.map((p) => p.status).join() === "ok,missed,ok,missed,ok",
     some.packets.map((p) => p.status).join(),
+  );
+  sim.fates = ["ok", "named", "ok"];
+  const named = await d.isochronous(0x84, Array(3).fill(100), { ms: 3000 });
+  check(
+    "nothing came of a missed packet, though its event says no byte was left",
+    named.packets.map((p) => `${p.status} ${p.data.length}`).join() ===
+      "ok 100,missed 0,ok 100",
+    named.packets.map((p) => `${p.status} ${p.data.length}`).join(),
   );
   sim.fates = ["ok", "silent", "silent"];
   const dry = await d
@@ -9036,6 +9150,23 @@ const keyEvents = () =>
   await until(() => find(x, "Gadget") !== null);
   check("and what's on it found again", find(x, "Gadget") !== null);
 
+  // One that fails: what was called off may be the controller's yet, and doesn't end until that's halted.
+  const before = sim.resets;
+  sim.refuses = (type) => (type === STOP_EP ? 5 : 0);
+  g.hang = true;
+  let halted = null;
+  const refused = await find(x, "Gadget")
+    .transfer(0x81, 64, { ms: 100 })
+    .catch((e) => ((halted = sim.resets > before), e.status));
+  sim.refuses = () => 0;
+  g.hang = false;
+  await until(() => find(x, "Gadget") !== null);
+  check(
+    "one that can't be called off ends once the controller was halted, and it's started again",
+    refused === "gone" && halted === true && find(x, "Gadget") !== null,
+    `${refused} ${halted}`,
+  );
+
   // Suspending.
   const v = find(x, "Gadget");
   check(
@@ -9060,7 +9191,46 @@ const keyEvents = () =>
       sim.wrong.length === 0,
     sim.wrong.join("; "),
   );
+
+  // A slot that can't be disabled.
+  g.hang = true;
+  const kept = v.transfer(0x81, 64).catch((e) => e.status);
+  await sleep(50);
+  const free = x.freeBuffers.get(4096).length;
+  sim.refuses = (type) => (type === 10 ? 5 : 0);
   sim.unplug(1);
+  check(
+    "a slot that can't be disabled: its transfer fails, and its buffer isn't given to another",
+    (await kept) === "gone" && x.freeBuffers.get(4096).length === free,
+    `${await kept} ${free} ${x.freeBuffers.get(4096).length}`,
+  );
+  sim.refuses = () => 0;
+  // (It's over there after all.)
+  for (const s of sim.slots.values()) for (const e of s.eps) sim.drop(e);
+  sim.slots.clear();
+  g.hang = false;
+  await settled();
+
+  // A port that changes again as its change is seen to.
+  const read = sim.read;
+  sim.read = (o) => {
+    const now = read.call(sim, o);
+    if (o === OP + 0x410 && now & CSC) {
+      sim.read = read;
+      sim.changed(2, PLC);
+    }
+    return now;
+  };
+  sim.plug(2, new Gadget({ product: "Twice" }));
+  await until(() => find(x, "Twice") !== null);
+  await settled();
+  const bits = sim.ports[2].sc & 0x00fe0000;
+  sim.unplug(2);
+  check(
+    "a change that comes as another is seen to is cleared too: the port goes on telling of what's next",
+    bits === 0 && (await until(() => find(x, "Twice") === null)),
+    bits.toString(16),
+  );
   await settled();
 
   // USB 3 ports.
@@ -9105,6 +9275,25 @@ const keyEvents = () =>
     sim.wrong.length === 0 && (sim.sts & 1) === 1,
     sim.wrong.join("; "),
   );
+
+  // Removed while it starts.
+  {
+    const { sim, node } = make();
+    const x = new k.Xhci(node);
+    const irqs = T.irqs.length;
+    const up = x.bringUp().then(
+      () => "up",
+      (e) => e.message,
+    );
+    await until(() => sim.resets === 1);
+    x.stop();
+    const how = await up;
+    check(
+      "removed while it's being reset: its start ends there, with no interrupt taken and the controller not running",
+      how === "it was removed" && (sim.cmd & 1) === 0 && T.irqs.length === irqs,
+      `${how}, USBCMD ${sim.cmd}, ${T.irqs.length - irqs} interrupts`,
+    );
+  }
 
   // xHCI 0.96's TD Size.
   const old = await start({ version: 0x96 });

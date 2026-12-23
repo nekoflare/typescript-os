@@ -108,6 +108,8 @@ export type HcQuirk =
   | "ctrlstep"
   /** xHCI: at most 4000 interrupts a second rather than 8000. */
   | "slowimod"
+  /** xHCI: a transfer lost to a transaction error can't be tried again in place (it breaks the endpoint). */
+  | "nosoftretry"
   /** EHCI: its interrupts get lost: it's looked at again shortly after each. */
   | "lostinterrupts";
 
@@ -120,5 +122,6 @@ export const HC_QUIRK_NAMES: readonly HcQuirk[] = [
   "nostreams",
   "ctrlstep",
   "slowimod",
+  "nosoftretry",
   "lostinterrupts",
 ];
