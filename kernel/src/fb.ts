@@ -1447,7 +1447,8 @@ export const ICONS = [
   "speaker_muted",
   "mixer",
   // Files, places and people (shell/art.ts). Windows 95's shell32 (folder, folder_open, file,
-  // program_file, disk, script_file: an MS-DOS batch file's, shortcut: the arrow of a link), and
+  // program_file, disk, script_file: an MS-DOS batch file's, setup_file: an .inf's (w95_59),
+  // system_file: a .sys's (w95_62), shortcut: the arrow of a link), and
   // Windows 98's: keys (Passwords), users (Users), user and admin (the address book's and Users'
   // with a key), no, text_file (Notepad's), picture_file (Paint's), video_file (Media Player's),
   // sound_file (Sound Recorder's), home (the address book's house)
@@ -1461,6 +1462,8 @@ export const ICONS = [
   "file",
   "text_file",
   "script_file",
+  "setup_file",
+  "system_file",
   "picture_file",
   "video_file",
   "sound_file",
@@ -1496,8 +1499,6 @@ export const ICONS = [
   // github.com/elated-emu/KDE-Win7-Icons, and the flag, on its orb, from
   // github.com/B00merang-Artwork/Windows-7: PNGs, put into .ico files with their pixels as they were
   // mIRC's is mIRC 7.86's own (mirc.exe's first)
-  // Internet Explorer's home and page are the ieframe.dll's (100 and 110), and its globe the
-  // inetcpl.cpl's (1313), of Internet Explorer 8 (IE8-WindowsXP-x86-ENU.exe, download.microsoft.com)
   "aero_calculator",
   "aero_card",
   "aero_cdrom",
@@ -1566,6 +1567,7 @@ export const ICONS = [
   "aero_screensaver",
   "aero_script_file",
   "aero_search",
+  "aero_setup_file",
   "aero_shield",
   "aero_shortcut",
   "aero_sound_file",
@@ -1578,6 +1580,7 @@ export const ICONS = [
   "aero_start_orb_hot",
   "aero_start_orb_pressed",
   "aero_system_disk",
+  "aero_system_file",
   "aero_system_sounds",
   "aero_text_file",
   "aero_tray_flag",

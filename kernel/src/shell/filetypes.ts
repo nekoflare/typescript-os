@@ -10,7 +10,9 @@ import {
   PICTURE_FILE,
   PROGRAM_FILE,
   SCRIPT_FILE,
+  SETUP_FILE,
   SOUND_FILE,
+  SYSTEM_FILE,
   TEXT_FILE,
   VIDEO_FILE,
   linked,
@@ -42,6 +44,7 @@ const TEXTS: Record<string, string> = {
   ".conf": "Settings",
   ".cfg": "Settings",
   ".ini": "Settings",
+  ".inf": "Setup Information",
   ".json": "JSON File",
   ".xml": "XML File",
   ".html": "HTML Document",
@@ -93,6 +96,9 @@ export function kindOf(e: Seen): Kind {
   if (VIDEOS.includes(ext)) return "video";
   if (SOUNDS.includes(ext) || PLAYLISTS.includes(ext)) return "sound";
   if (ext === ".url") return "shortcut";
+  // A driver's two (/boot/drivers): never programs, though on FAT everything may be run.
+  if (ext === ".inf") return "text";
+  if (ext === ".sys") return "file";
   if (mode & 0o111) return "program";
   return ext in TEXTS ? "text" : "file";
 }
@@ -109,14 +115,22 @@ const ART: Record<Kind, Art> = {
   other: DEVICE_FILE,
   broken: FILE,
 };
+/** Those of a kind that have an icon of their own, by their endings. */
+const ART_BY_ENDING: Record<string, Art> = {
+  ".inf": SETUP_FILE,
+  ".sys": SYSTEM_FILE,
+};
 export function artOf(e: Seen): Art {
   const kind = kindOf(e);
+  const ext = extension(e.name);
   const a =
-    kind === "program" && extension(e.name) in TEXTS
-      ? SCRIPT_FILE
-      : kind === "other" && (reached(e) & S_IFMT) === 0o060000
-        ? DISK
-        : ART[kind];
+    (kind === "text" || kind === "file") && ext in ART_BY_ENDING
+      ? ART_BY_ENDING[ext]
+      : kind === "program" && ext in TEXTS
+        ? SCRIPT_FILE
+        : kind === "other" && (reached(e) & S_IFMT) === 0o060000
+          ? DISK
+          : ART[kind];
   return isLinkEntry(e) ? linked(a) : a;
 }
 
@@ -151,9 +165,11 @@ export function describeKind(e: Seen): string {
                     ? TEXTS[ext]
                     : kind === "program"
                       ? "Program"
-                      : ext === ""
-                        ? "File"
-                        : `${ext.slice(1).toUpperCase()} File`;
+                      : ext === ".sys"
+                        ? "System File"
+                        : ext === ""
+                          ? "File"
+                          : `${ext.slice(1).toUpperCase()} File`;
   return isLinkEntry(e) && kind !== "broken" ? `Link to ${what}` : what;
 }
 

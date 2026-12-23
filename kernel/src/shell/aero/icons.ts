@@ -57,6 +57,8 @@ const AERO: Partial<Record<IconName, IconName>> = {
   file: "aero_file",
   text_file: "aero_text_file",
   script_file: "aero_script_file",
+  setup_file: "aero_setup_file",
+  system_file: "aero_system_file",
   picture_file: "aero_picture_file",
   video_file: "aero_video_file",
   sound_file: "aero_sound_file",

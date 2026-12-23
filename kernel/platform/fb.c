@@ -787,7 +787,8 @@ void jsos_fb_panic(const char *title, const char *details) {
   X(dev_processor) X(dev_infrared) X(dev_pcmcia) X(dev_other) \
   X(speaker) X(speaker_muted) X(mixer) \
   X(keys) X(users) X(user) X(admin) X(no) X(folder) X(folder_open) X(file) X(text_file) \
-  X(script_file) X(picture_file) X(video_file) X(sound_file) X(program_file) X(disk) X(home) X(shortcut) \
+  X(script_file) X(setup_file) X(system_file) X(picture_file) X(video_file) X(sound_file) X(program_file) \
+  X(disk) X(home) X(shortcut) \
   X(recycle_empty) X(recycle_full) \
   X(dialup) X(dialup_conn) X(dialup_new) X(dialup_idle) X(dialup_tx) X(dialup_rx) X(dialup_both) \
   X(graphics_card) X(joystick) \
@@ -804,16 +805,16 @@ void jsos_fb_panic(const char *title, const char *details) {
   X(aero_performance) X(aero_personalization) X(aero_picture_file) X(aero_pictures) X(aero_plug) \
   X(aero_power) X(aero_powershell) X(aero_preview_pane) X(aero_printer) X(aero_program) \
   X(aero_recycle_empty) X(aero_recycle_full) X(aero_refresh) X(aero_screensaver) \
-  X(aero_script_file) X(aero_search) X(aero_shield) X(aero_shortcut) X(aero_sound_file) \
-  X(aero_sound_off) X(aero_sound_on) X(aero_speaker) X(aero_speakers) X(aero_star) \
-  X(aero_start_orb) X(aero_start_orb_hot) X(aero_start_orb_pressed) X(aero_system_disk) \
-  X(aero_system_sounds) X(aero_text_file) X(aero_tray_flag) X(aero_tray_flag_alert) \
-  X(aero_tray_network) X(aero_tray_network_limited) X(aero_tray_network_none) \
-  X(aero_tray_speaker_0) X(aero_tray_speaker_1) X(aero_tray_speaker_2) X(aero_tray_speaker_3) \
-  X(aero_tray_speaker_muted) X(aero_tray_speaker_none) X(aero_usb) X(aero_user) \
-  X(aero_user_folder) X(aero_users) X(aero_video_file) X(aero_view_details) X(aero_view_icons) \
-  X(aero_view_list) X(aero_warning) X(aero_wmp_library) X(aero_wmp_music) X(aero_wmp_pictures) \
-  X(aero_wmp_playlist) X(aero_wmp_videos)
+  X(aero_script_file) X(aero_search) X(aero_setup_file) X(aero_shield) X(aero_shortcut) \
+  X(aero_sound_file) X(aero_sound_off) X(aero_sound_on) X(aero_speaker) X(aero_speakers) \
+  X(aero_star) X(aero_start_orb) X(aero_start_orb_hot) X(aero_start_orb_pressed) \
+  X(aero_system_disk) X(aero_system_file) X(aero_system_sounds) X(aero_text_file) \
+  X(aero_tray_flag) X(aero_tray_flag_alert) X(aero_tray_network) X(aero_tray_network_limited) \
+  X(aero_tray_network_none) X(aero_tray_speaker_0) X(aero_tray_speaker_1) X(aero_tray_speaker_2) \
+  X(aero_tray_speaker_3) X(aero_tray_speaker_muted) X(aero_tray_speaker_none) X(aero_usb) \
+  X(aero_user) X(aero_user_folder) X(aero_users) X(aero_video_file) X(aero_view_details) \
+  X(aero_view_icons) X(aero_view_list) X(aero_warning) X(aero_wmp_library) X(aero_wmp_music) \
+  X(aero_wmp_pictures) X(aero_wmp_playlist) X(aero_wmp_videos)
 
 #define ICON_FILE(name)                       \
   __asm__(".section .rodata\n"                \

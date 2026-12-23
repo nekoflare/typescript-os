@@ -95,6 +95,9 @@ export const FOLDER_OPEN = ico("folder_open");
 export const FILE = ico("file");
 export const TEXT_FILE = ico("text_file");
 export const SCRIPT_FILE = ico("script_file");
+/** A driver's .inf, "Setup Information", and its .sys. */
+export const SETUP_FILE = ico("setup_file");
+export const SYSTEM_FILE = ico("system_file");
 export const PICTURE_FILE = ico("picture_file");
 export const VIDEO_FILE = ico("video_file");
 export const SOUND_FILE = ico("sound_file");
