@@ -30,6 +30,7 @@
 import { deviceAt, root } from "@/hw/device";
 import type { Device } from "@/hw/device";
 import { askNow, handle, isDriverAgent, tell } from "@/hw/link";
+import { sleep } from "@/hw/wait";
 
 /**
  * What's asked of the card for a frame: its transport checksum, from
@@ -319,9 +320,29 @@ handle(
 );
 handle(
   "nic.tx",
-  (_from, id: number, frame: Uint8Array, offload: Offload | undefined) =>
-    void remoteNics.get(id)?.send(frame, offload),
+  (_from, id: number, frame: Uint8Array, offload: Offload | undefined) => {
+    const nic = remoteNics.get(id);
+    if (nic !== undefined && !nic.send(frame, offload))
+      refused(id, frame.length);
+  },
 );
+/** Frames cards refused that agent 0, which counted them as sent, is still to be told of: how many, and their bytes, by card. */
+const refusals = new Map<number, { frames: number; bytes: number }>();
+function refused(id: number, bytes: number): void {
+  const r = refusals.get(id);
+  if (r !== undefined) {
+    r.frames++;
+    r.bytes += bytes;
+    return;
+  }
+  const first = { frames: 1, bytes };
+  refusals.set(id, first);
+  // (They come many at a time: once a turn of the event loop.)
+  void sleep(0).then(() => {
+    refusals.delete(id);
+    tell(0, "nic.refused", id, first.frames, first.bytes);
+  });
+}
 
 /** Agent 0: the cards drivers' agents have, by agent and number. */
 const fromAgents = new Map<string, Nic>();
@@ -361,6 +382,13 @@ handle("nic.announce", (from, id: number) => at(from, id)?.announce());
 handle("nic.dropped", (from, id: number, n: number) =>
   at(from, id)?.droppedByCard(n),
 );
+handle("nic.refused", (from, id: number, frames: number, bytes: number) => {
+  const stats = at(from, id)?.stats;
+  if (stats === undefined) return;
+  stats.txPackets -= frames;
+  stats.txBytes -= bytes;
+  stats.txDropped += frames;
+});
 handle("nic.remove", (from, id: number) => {
   const nic = at(from, id);
   fromAgents.delete(`${from}:${id}`);

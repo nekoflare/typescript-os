@@ -113,13 +113,9 @@ jsval jsos_intrinsic_dmaAlloc(jsval vbytes, jsval vbelow, jsval vshared) {
   n = (n + 4095) & ~4095ull;
   int shared = jsos_truthy(vshared);
   uint64_t extra = shared ? 4096 : 0;
-  uint8_t *p = jsos_platform_alloc(n + extra, 4096);
+  uint8_t *p = jsos_truthy(vbelow) ? jsos_alloc_below_4g(n + extra) : jsos_platform_alloc(n + extra, 4096);
   if (!p) return JS_UNDEFINED;
   uint64_t phys = (uint64_t)p + extra - hhdm;
-  if (jsos_truthy(vbelow) && phys + n > 0x100000000ull) {
-    jsos_platform_free(p, n + extra);
-    return JS_UNDEFINED;
-  }
   jsval o = jsos_object_new();
   jsval bytes = shared ? jsos_shared_fixed(p + extra, n) : jsos_typed_array_external(JSOS_TA_UINT8, p, n);
   jsos_define(o, JSOS_STR(s_bytes), bytes, JSOS_ATTR_DEFAULT);

@@ -64,6 +64,14 @@ jsval jsos_intrinsic_print(jsval v) {
 static uintptr_t heap_next, heap_end;
 static uint64_t free_bytes, reserve_bytes;
 
+// Where devices that have only 32-bit addresses get memory, when the heap's
+// region goes beyond 4 GiB: the largest other region below, which nothing
+// else uses, or the start of the heap's own if that is below. A bump pointer:
+// it's never given back (hw.c dmaAlloc).
+#define LOW_END 0x100000000ull
+#define LOW_BYTES (16ull << 20)
+static uintptr_t low_next, low_end;
+
 // A free range; the header lives in the range itself (all are >= 4 KiB).
 typedef struct free_range {
   size_t bytes;
@@ -84,8 +92,21 @@ static void heap_init(void) {
   if (!best_len) jsos_trap("no usable memory");
   heap_next = best_base + jsos_boot.hhdm;
   heap_end = heap_next + best_len;
-  free_bytes = best_len;
-  reserve_bytes = best_len / 8;
+  if (best_base + best_len > LOW_END) {
+    if (best_base + LOW_BYTES <= LOW_END) {
+      low_next = heap_next;
+      low_end = heap_next += LOW_BYTES;
+    } else {
+      for (uint32_t i = 0; i < jsos_boot.memmap_count; i++) {
+        const struct jsos_mem_range *e = &jsos_boot.memmap[i];
+        if (e->type != JSOS_MEM_USABLE || e->base + e->length > LOW_END || e->length <= low_end - low_next) continue;
+        low_next = e->base + jsos_boot.hhdm;
+        low_end = low_next + e->length;
+      }
+    }
+  }
+  free_bytes = heap_end - heap_next;
+  reserve_bytes = free_bytes / 8;
 }
 
 uint64_t jsos_memory_free(void) { return free_bytes; }
@@ -144,6 +165,16 @@ static void *alloc_locked(size_t bytes, size_t align) {
   heap_next = p + bytes;
   memset((void *)p, 0, bytes);  // usable memory isn't zeroed by the bootloader
   return (void *)p;
+}
+
+void *jsos_alloc_below_4g(size_t bytes) {
+  if (heap_end <= jsos_boot.hhdm + LOW_END) return jsos_platform_alloc(bytes, 4096);
+  uint64_t flags = jsos_irq_save();
+  uintptr_t p = (low_next + 4095) & ~(uintptr_t)4095;
+  int fits = p <= low_end && low_end - p >= bytes;
+  if (fits) low_next = p + bytes;
+  jsos_irq_restore(flags);
+  return fits ? memset((void *)p, 0, bytes) : 0;
 }
 
 void jsos_platform_free(void *p, size_t bytes) {

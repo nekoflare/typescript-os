@@ -2,6 +2,7 @@
 #ifndef JSOS_MACHINE_H
 #define JSOS_MACHINE_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 // The tick counter's rate, the RTC. Early: everything else may use time.
@@ -19,5 +20,7 @@ extern uint64_t jsos_usable_memory;
 // everything runs out (and ends: agent.c) before the system does.
 uint64_t jsos_memory_free(void);
 uint64_t jsos_memory_reserve(void);
+// Whole pages below 4 GiB, zeroed, for devices with 32-bit addresses (0: there are none left). Never freed.
+void *jsos_alloc_below_4g(size_t bytes);
 
 #endif
