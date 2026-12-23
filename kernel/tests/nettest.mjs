@@ -5,7 +5,8 @@
 // what's here, and loaded twice) have a card each on links made here, with
 // a router between them that's made here too, down to its bytes. Time is
 // virtual: it passes when nothing is left to do, so nothing here is slow or
-// depends on how busy the machine is.
+// depends on how busy the machine is. And virtio-net's driver
+// (drivers/virtio-net/), against a device made here.
 //
 //   node tests/nettest.mjs [-v]     (from kernel/; -v prints what the kernel prints)
 import esbuild from "esbuild";
@@ -112,6 +113,69 @@ await esbuild.build({
   plugins: [shims],
   logLevel: "error",
 });
+const outDriver = path.join(
+  os.tmpdir(),
+  `jsos-nettest-virtio-${process.pid}.mjs`,
+);
+{
+  // virtio-net's driver, over a transport of the device's (below).
+  const T = "globalThis.__nettest";
+  const contents = {
+    "jsos:intrinsics": `
+      export const print = (s) => void ${T}.log.push(s);
+      export const timeNow = () => ${T}.clock.now;
+      export const dmaAlloc = (bytes) => ${T}.dmaAlloc(bytes);
+      export const asm = { volatile() {} };`,
+    "@/hw/wait": `
+      export const sleep = ${T}.sleep;
+      export const timer = (ms) => ({ done: sleep(ms), cancel() {} });`,
+    "@/hw/link": `
+      export const isDriverAgent = () => false;
+      export const handle = () => {};
+      export const tell = () => false;
+      export const askNow = () => {};`,
+    "@/hw/device": `export const root = {}; export const deviceAt = () => root;`,
+    "@/hw/irq/irq": `export const interruptsRunning = () => true;`,
+    "@/hw/virtio/mmio": `
+      export const VIRTIO_MMIO_MATCHES = [], virtioMmioId = () => 0;
+      export class VirtioMmio {}`,
+    "@/hw/virtio/pci": `
+      export const virtioPciIds = () => [];
+      export const virtioPci = (dev) => dev.transport;`,
+  };
+  await esbuild.build({
+    stdin: {
+      contents: `
+        export { virtioNetDriver } from "../drivers/virtio-net/virtio-net";
+        export { Features, Virtqueue } from "./src/hw/virtio/virtio";
+        export { allNics, onNic } from "./src/net/nic";`,
+      resolveDir: process.cwd(),
+      loader: "ts",
+    },
+    bundle: true,
+    format: "esm",
+    platform: "node",
+    define: { __JSOS_ARCH__: '"x86_64"', __JSOS_USER_ARCH__: '"x86_64"' },
+    outfile: outDriver,
+    plugins: [
+      {
+        name: "shims",
+        setup(b) {
+          b.onResolve({ filter: /^(jsos:|@\/)/ }, (a) =>
+            a.path in contents
+              ? { path: a.path, namespace: "shim" }
+              : undefined,
+          );
+          b.onLoad({ filter: /.*/, namespace: "shim" }, (a) => ({
+            contents: contents[a.path],
+            loader: "js",
+          }));
+        },
+      },
+    ],
+    logLevel: "error",
+  });
+}
 const load = (n) => import(`${pathToFileURL(out)}?${n}`);
 const [A, B] = [await load(1), await load(2)];
 fs.unlinkSync(out);
@@ -1697,6 +1761,243 @@ same(
   );
 }
 void [LL_B, r2, b];
+
+// ---------------------------------------------------------------- virtio-net
+
+{
+  let nextPhys = 0x100000;
+  const memory = [];
+  globalThis.__nettest.dmaAlloc = (size) => {
+    const m = { bytes: new Uint8Array((size + 4095) & ~4095), phys: nextPhys };
+    nextPhys += m.bytes.length;
+    memory.push(m);
+    return m;
+  };
+  const at = (phys, length) => {
+    const m = memory.find(
+      (m) => phys >= m.phys && phys + length <= m.phys + m.bytes.length,
+    );
+    return m.bytes.subarray(phys - m.phys, phys - m.phys + length);
+  };
+  const r16 = (b, off) => b.u8[off] | (b.u8[off + 1] << 8);
+  const V = await import(pathToFileURL(outDriver));
+  fs.unlinkSync(outDriver);
+  /** A queue's next chain the device hasn't taken: its buffers. */
+  const next = (s) => {
+    if (r16(s.q.avail, 2) === s.taken) return null;
+    const head = r16(s.q.avail, 4 + 2 * (s.taken % s.q.size));
+    s.taken = (s.taken + 1) & 0xffff;
+    const pieces = [];
+    for (let d = head; ; d = r16(s.q.desc, d * 16 + 14)) {
+      const flags = r16(s.q.desc, d * 16 + 12);
+      pieces.push({
+        write: (flags & 2) !== 0,
+        bytes: at(s.q.desc.r64(d * 16), s.q.desc.r32(d * 16 + 8)),
+      });
+      if (!(flags & 1)) return { head, pieces };
+    }
+  };
+  const use = (s, head, length) => {
+    const n = s.used % s.q.size;
+    s.q.used.w32(4 + 8 * n, head);
+    s.q.used.w32(8 + 8 * n, length);
+    s.used = (s.used + 1) & 0xffff;
+    s.q.used.w32(0, s.used << 16);
+  };
+
+  /** A device with a control queue, which takes `slow(n)` ms over command n. */
+  const device = ({ legacy = false, slow = () => 0 } = {}) => {
+    const MAC = 5,
+      CTRL_VQ = 17,
+      CTRL_RX = 18,
+      VERSION_1 = 32;
+    const d = { queues: [], commands: [], live: false, busy: false };
+    const offered = new V.Features([
+      MAC,
+      CTRL_VQ,
+      CTRL_RX,
+      ...(legacy ? [] : [VERSION_1]),
+    ]);
+    const work = () => {
+      const c = d.busy || !d.live ? null : next(d.queues[2]);
+      if (c === null) return;
+      d.busy = true;
+      void sleep(slow(d.commands.length)).then(() => {
+        d.busy = false;
+        if (!d.live) return;
+        const read = c.pieces.filter((p) => !p.write).map((p) => [...p.bytes]);
+        d.commands.push(read);
+        const [cls] = read[0];
+        // (As such devices check: the command, then its data in one, or a table each.)
+        const good = !legacy || read.length === (cls === 1 ? 3 : 2);
+        c.pieces.at(-1).bytes[0] = good ? 0 : 1;
+        use(d.queues[2], c.head, 1);
+        d.interrupt({ config: false, queue: 2 });
+        work();
+      });
+    };
+    d.transport = {
+      offered,
+      accepted: new V.Features(),
+      legacy,
+      negotiate(wanted) {
+        this.accepted = offered.and(wanted(offered));
+      },
+      interrupts: (_name, _n, f) => void (d.interrupt = f),
+      describeInterrupts: () => "simulated",
+      queue(index) {
+        const q = new V.Virtqueue(
+          index,
+          64,
+          () => index === 2 && work(),
+          legacy,
+        );
+        d.queues[index] = { q, taken: 0, used: 0 };
+        return q;
+      },
+      ready: () => void (d.live = true),
+      reset: () => void (d.live = false),
+      config: (f) => f({ u8: (n) => [2, 0, 0, 0, 0, 9][n], u16: () => 1 }),
+    };
+    return d;
+  };
+  const probe = (d) =>
+    V.virtioNetDriver.probe({
+      name: "net",
+      pci: {},
+      transport: d.transport,
+      path: () => "/net",
+    });
+  const GROUP = [0x33, 0x33, 0xff, 0, 0, 1];
+  const table = (...macs) => [macs.length, 0, 0, 0, ...macs.flat()];
+  const all = (d) => JSON.stringify(d.commands);
+
+  {
+    // The index the device may read between any two stores of the driver's.
+    const q = new V.Virtqueue(0, 256, () => {});
+    let torn = 0;
+    let last = 0;
+    const bytes = q.avail.u8;
+    const watched = (array) =>
+      new Proxy(array, {
+        get: (t, k) => t[k],
+        set(t, k, v) {
+          t[k] = v;
+          const idx = r16({ u8: bytes }, 2);
+          if (idx !== last && idx !== ((last + 1) & 0xffff)) torn++;
+          last = idx;
+          return true;
+        },
+      });
+    const s = { q, used: 0 };
+    q.avail.u8 = watched(bytes);
+    q.avail.u32 = watched(q.avail.u32);
+    for (let i = 0; i < 70000; i++) {
+      const head = q.add([{ phys: 0, length: 1, write: false }]);
+      if (i % 3 === 0) q.quiet(i % 2 === 0);
+      q.kick();
+      use(s, head, 0);
+      q.takeUsed();
+    }
+    same("a queue's index is never half written", torn, 0);
+    const before = r16({ u8: bytes }, 2);
+    q.add([{ phys: 0, length: 1, write: false }]);
+    q.quiet(true);
+    same("nor published before it's kicked", r16({ u8: bytes }, 2), before);
+  }
+  for (const legacy of [false, true]) {
+    const d = device({ legacy });
+    const inst = probe(d);
+    await pass(100);
+    const nic = V.allNics()[0];
+    nic?.multicast([GROUP]);
+    await pass(100);
+    const expected = legacy
+      ? [
+          [[0, 0], [0]],
+          [[0, 1], [0]],
+          [[1, 0], table(), table(GROUP)],
+        ]
+      : [[[0, 0, 0]], [[0, 1, 0]], [[1, 0, ...table(), ...table(GROUP)]]];
+    same(
+      `the receive filter is set${legacy ? " as a legacy device takes it" : ""}`,
+      all(d),
+      JSON.stringify(expected),
+    );
+    check(
+      "and the card isn't promiscuous",
+      !inst.status().includes("promiscuous"),
+      inst.status(),
+    );
+    inst.remove();
+    same("a card removed is gone", V.allNics().length, 0);
+  }
+  {
+    // One that's slow with the first command, and with one later.
+    const d = device({ slow: (n) => (n === 0 || n === 3 ? 5000 : 0) });
+    const inst = probe(d);
+    await pass(1500);
+    const nic = V.allNics()[0];
+    check("a card starts though a command isn't answered", nic !== undefined);
+    nic?.multicast([]);
+    nic?.multicast([GROUP]);
+    await pass(5000);
+    same(
+      "what it's told meanwhile, it's told when it has answered",
+      all(d),
+      JSON.stringify([
+        [[0, 0, 0]],
+        [[0, 1, 0]],
+        [[1, 0, ...table(), ...table(GROUP)]],
+      ]),
+    );
+    check(
+      "and it isn't promiscuous then",
+      !inst.status().includes("promiscuous"),
+      inst.status(),
+    );
+    nic?.multicast([]);
+    await pass(1500);
+    nic?.multicast([GROUP]);
+    nic?.multicast([GROUP, GROUP]);
+    await pass(6000);
+    same(
+      "of groups said while it's busy, the last count",
+      JSON.stringify(d.commands.slice(3)),
+      JSON.stringify([
+        [[1, 0, ...table(), ...table()]],
+        [[1, 0, ...table(), ...table(GROUP, GROUP)]],
+      ]),
+    );
+    inst.remove();
+  }
+  {
+    // Removed in the middle of a command, and while its card is added.
+    const d = device({ slow: () => 5000 });
+    const inst = probe(d);
+    let ready = false;
+    void inst.ready.then(() => (ready = true));
+    await pass(100);
+    inst.remove();
+    await pass(0);
+    check("a start ends when the device is removed", ready);
+    let added = 0;
+    let going = null;
+    V.onNic(
+      () => {
+        added++;
+        going?.remove();
+      },
+      () => added--,
+    );
+    going = probe(device());
+    await pass(100);
+    check(
+      "a card whose device goes while it's added is taken away",
+      V.allNics().length === 0 && added === 0,
+    );
+  }
+}
 
 console.log(`${checks} checks, ${failures} failed`);
 process.exit(failures ? 1 : 0);

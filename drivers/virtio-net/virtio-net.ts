@@ -42,12 +42,14 @@
 // - announcements: after a virtual machine migrated, the device asks (a
 //   status bit) for a gratuitous ARP, which the Nic passes on to the
 //   stack, and is told when it's been sent.
+// Nothing takes a command back from the device, however long it is about it:
+// those after it wait, but the card's start only for so long.
 import { print } from "jsos:intrinsics";
 import type { Device, Driver, DriverInstance } from "@/hw/device";
 import { dmaPages } from "@/hw/dma";
 import type { DmaBuffer } from "@/hw/dma";
 import { interruptsRunning } from "@/hw/irq/irq";
-import { sleep } from "@/hw/wait";
+import { sleep, timer } from "@/hw/wait";
 import {
   VIRTIO_MMIO_MATCHES,
   VirtioMmio,
@@ -55,7 +57,12 @@ import {
 } from "@/hw/virtio/mmio";
 import { virtioPci, virtioPciIds } from "@/hw/virtio/pci";
 import { F_ANY_LAYOUT, Features } from "@/hw/virtio/virtio";
-import type { Transport, Virtqueue, VirtioCause } from "@/hw/virtio/virtio";
+import type {
+  Chunk,
+  Transport,
+  Virtqueue,
+  VirtioCause,
+} from "@/hw/virtio/virtio";
 import { TSO_MAX_FRAME, addNic, finishChecksum, removeNic } from "@/net/nic";
 import type { Nic, Offload } from "@/net/nic";
 
@@ -97,7 +104,7 @@ const CTRL_MAC_ADDR_SET = 1;
 const CTRL_ANNOUNCE = 3;
 const CTRL_ANNOUNCE_ACK = 0;
 const CTRL_OK = 0;
-/** How long a command may take before the control queue is given up on. */
+/** How long the card's start waits for the receive filter to be set. */
 const CTRL_TIMEOUT = 1000;
 
 const RXQ = 0;
@@ -125,18 +132,15 @@ const VLAN = 4;
 
 /** The most a filter's table may be here (bytes). */
 const CTRL_TABLE_MAX = 2046;
-/** What MAC_TABLE_SET takes: unicast addresses, then multicast ones, each list after its length (32 bits). */
-function macTable(unicast: Uint8Array[], multicast: Uint8Array[]): Uint8Array {
-  const out: number[] = [];
-  for (const list of [unicast, multicast])
-    out.push(
-      list.length & 0xff,
-      list.length >>> 8,
-      0,
-      0,
-      ...list.flatMap((mac) => [...mac]),
-    );
-  return Uint8Array.from(out);
+/** One of the two tables MAC_TABLE_SET takes (unicast addresses, then multicast ones): the addresses after how many there are (32 bits). */
+function macTable(list: Uint8Array[]): Uint8Array {
+  return Uint8Array.of(
+    list.length & 0xff,
+    list.length >>> 8,
+    0,
+    0,
+    ...list.flatMap((mac) => [...mac]),
+  );
 }
 
 /** A frame coming in pieces (mergeable buffers): what's come so far, and how many buffers are still to. */
@@ -171,12 +175,17 @@ class VirtioNet {
   private assembly: Assembly | null = null;
   private ctrl: Virtqueue | null = null;
   private ctrlBuffer: DmaBuffer | null = null;
-  /** The command in flight's ack, when the device has used it; commands wait their turn on `ctrlChain`. */
-  private ctrlDone: (() => void) | null = null;
+  /** Told of the command in flight: that the device has used it, or (false) never will; commands wait their turn on `ctrlChain`. */
+  private ctrlDone: ((used: boolean) => void) | null = null;
   private ctrlChain: Promise<unknown> = Promise.resolve();
   private announcing = false;
   /** What the device filters on: promiscuous mode off (or why not). */
   private filtering = "";
+  /** Settles once filter() is through. */
+  private filtered: Promise<void> = Promise.resolve();
+  /** The multicast addresses the device is still to be told, and whether multicast() is at it. */
+  private groups: Uint8Array[] | null = null;
+  private telling = false;
   /** Its address, where the filter's table has to have it. */
   private unicast: Uint8Array[] = [];
   private going = false;
@@ -251,9 +260,12 @@ class VirtioNet {
     const mac = this.mac();
     t.ready();
     rx.kick();
-    await this.filter(mac);
+    this.filtered = this.filter(mac);
+    const late = timer(CTRL_TIMEOUT);
+    await Promise.race([this.filtered, late.done]);
+    late.cancel();
     if (this.stopped) return;
-    this.nic = addNic(this.dev, {
+    const nic = addNic(this.dev, {
       mac,
       mtu: this.mtu,
       offloads: {
@@ -265,6 +277,9 @@ class VirtioNet {
       transmit: (frame, offload) => this.transmit(frame, offload),
       describe: () => "Virtio network device",
     });
+    // (Agent 0 may have had the device removed while it added the card.)
+    if (this.stopped) return removeNic(nic);
+    this.nic = nic;
     this.updateLink();
   }
 
@@ -294,6 +309,7 @@ class VirtioNet {
       this.filtering = "no receive filter";
       return;
     }
+    this.filtering = "promiscuous (the device hasn't answered yet)";
     let known = t.accepted.has(F_MAC);
     if (!known && t.accepted.has(F_CTRL_MAC_ADDR))
       known = await this.command(CTRL_MAC, CTRL_MAC_ADDR_SET, mac);
@@ -302,7 +318,8 @@ class VirtioNet {
       known = await this.command(
         CTRL_MAC,
         CTRL_MAC_TABLE_SET,
-        macTable(this.unicast, []),
+        macTable(this.unicast),
+        macTable([]),
       );
     }
     if (!known) {
@@ -315,54 +332,66 @@ class VirtioNet {
     this.filtering = ok ? "" : "promiscuous (refused)";
   }
 
-  /** Has it take frames to these multicast addresses; to all, if it won't be told which. */
+  /** Has it take frames to these multicast addresses; to all, if it won't be told which. Of those said while it's busy, only the last count. */
   private async multicast(groups: Uint8Array[]): Promise<void> {
-    if (this.stopped || !this.t.accepted.has(F_CTRL_RX)) return;
-    const table = macTable(this.unicast, groups);
-    if (
-      table.length > CTRL_TABLE_MAX ||
-      !(await this.command(CTRL_MAC, CTRL_MAC_TABLE_SET, table))
-    )
-      await this.command(CTRL_RX, CTRL_RX_ALLMULTI, Uint8Array.of(1));
+    if (!this.t.accepted.has(F_CTRL_RX)) return;
+    this.groups = groups;
+    if (this.telling) return;
+    this.telling = true;
+    await this.filtered;
+    while (this.groups !== null && !this.stopped) {
+      const tables = [macTable(this.unicast), macTable(this.groups)];
+      this.groups = null;
+      if (
+        tables[0].length + tables[1].length > CTRL_TABLE_MAX ||
+        !(await this.command(CTRL_MAC, CTRL_MAC_TABLE_SET, ...tables))
+      )
+        await this.command(CTRL_RX, CTRL_RX_ALLMULTI, Uint8Array.of(1));
+    }
+    this.telling = false;
   }
 
   /**
-   * Sends a command on the control queue, after those before it: whether
-   * the device said OK. False if there's no control queue, or (and then
-   * never again) the device took longer than CTRL_TIMEOUT.
+   * Sends a command, with its data's parts, on the control queue, after
+   * those before it, however long they take: whether the device said OK.
+   * False if there's no control queue, or the driver has stopped.
    */
   private command(
     cls: number,
     cmd: number,
-    data: Uint8Array,
+    ...data: Uint8Array[]
   ): Promise<boolean> {
     const run = async (): Promise<boolean> => {
       const q = this.ctrl,
         b = this.ctrlBuffer;
       if (q === null || b === null || this.stopped) return false;
-      // The command and its data; the ack 2 KiB on.
+      // The command and its data; the ack 2 KiB on. A legacy device without
+      // ANY_LAYOUT wants a descriptor for the command, and one for each part.
       b.u8[0] = cls;
       b.u8[1] = cmd;
-      b.u8.set(data, 2);
       b.u8[2048] = 0xff;
+      const chunks: Chunk[] = [{ phys: b.phys, length: 2, write: false }];
+      let at = 2;
+      for (const part of data) {
+        b.u8.set(part, at);
+        if (this.apart)
+          chunks.push({
+            phys: b.phys + at,
+            length: part.length,
+            write: false,
+          });
+        else chunks[0].length += part.length;
+        at += part.length;
+      }
+      chunks.push({ phys: b.phys + 2048, length: 1, write: true });
       const done = new Promise<boolean>((resolve) => {
-        this.ctrlDone = () => resolve(true);
-        void sleep(CTRL_TIMEOUT).then(() => resolve(false));
+        this.ctrlDone = resolve;
       });
-      q.add([
-        { phys: b.phys, length: 2 + data.length, write: false },
-        { phys: b.phys + 2048, length: 1, write: true },
-      ]);
+      q.add(chunks);
       q.kick();
       // Some devices answer at once, before any interrupt.
       this.controlUsed();
-      if (!(await done)) {
-        this.ctrlDone = null;
-        this.ctrl = null;
-        print(`virtio-net ${this.dev.name}: the control queue didn't answer`);
-        return false;
-      }
-      return b.u8[2048] === CTRL_OK;
+      return (await done) && b.u8[2048] === CTRL_OK;
     };
     const p = this.ctrlChain.then(run);
     this.ctrlChain = p;
@@ -375,7 +404,7 @@ class VirtioNet {
     if (q === null || q.takeUsed() === null) return;
     const done = this.ctrlDone;
     this.ctrlDone = null;
-    done?.();
+    done?.(true);
   }
 
   private updateLink(): void {
@@ -399,11 +428,9 @@ class VirtioNet {
     if (announce && !this.announcing && this.nic !== null) {
       this.announcing = true;
       this.nic.announce();
-      void this.command(
-        CTRL_ANNOUNCE,
-        CTRL_ANNOUNCE_ACK,
-        new Uint8Array(0),
-      ).then(() => (this.announcing = false));
+      void this.command(CTRL_ANNOUNCE, CTRL_ANNOUNCE_ACK).then(
+        () => (this.announcing = false),
+      );
     }
   }
 
@@ -576,6 +603,8 @@ class VirtioNet {
     if (this.nic !== null) removeNic(this.nic);
     this.nic = null;
     this.t.reset();
+    // The command in flight comes to nothing.
+    this.ctrlDone?.(false);
   }
 
   status(): string {

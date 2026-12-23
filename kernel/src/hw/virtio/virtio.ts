@@ -191,11 +191,12 @@ export class Virtqueue {
   readonly used: DmaBuffer;
   private freeHead = 0;
   private freeCount: number;
-  /** The available ring's index as written (wraps at 2^16), and the used ring's as taken. */
+  /** The available ring's index with all that add() put in (wraps at 2^16), and the used ring's as taken. */
   private availIdx = 0;
   private usedIdx = 0;
-  /** Descriptors added since the last kick. */
-  private pending = 0;
+  /** The available ring's flags and index, as the device has them. */
+  private flags = 0;
+  private published = 0;
 
   constructor(
     readonly index: number,
@@ -230,6 +231,11 @@ export class Virtqueue {
     b.u8[off + 1] = (v >>> 8) & 0xff;
   }
 
+  /** The available ring's flags and index, in one store: the device may read them at any time, and half a new index is a wrong one. */
+  private publish(): void {
+    this.avail.w32(0, this.flags | (this.published << 16));
+  }
+
   /** Descriptors not in a chain the device has. */
   get free(): number {
     return this.freeCount;
@@ -237,7 +243,8 @@ export class Virtqueue {
 
   /** Asks the device not to interrupt when it uses this queue's buffers (a transmit queue reclaimed as it's written), or to again. */
   quiet(on: boolean): void {
-    this.w16(this.avail, 0, on ? AVAIL_NO_INTERRUPT : 0);
+    this.flags = on ? AVAIL_NO_INTERRUPT : 0;
+    this.publish();
   }
 
   /**
@@ -288,17 +295,16 @@ export class Virtqueue {
     this.freeCount -= n;
     this.w16(this.avail, 4 + 2 * (this.availIdx % this.size), head);
     this.availIdx = (this.availIdx + 1) & 0xffff;
-    this.pending++;
     return head;
   }
 
   /** Publishes what add() put in, and notifies the device if it wants to be. */
   kick(): void {
-    if (this.pending === 0) return;
-    this.pending = 0;
+    if (this.published === this.availIdx) return;
     // The ring's entries before its index, the index before the flags are read.
     dmaBarrier();
-    this.w16(this.avail, 2, this.availIdx);
+    this.published = this.availIdx;
+    this.publish();
     dmaBarrier();
     if ((this.r16(this.used, 0) & USED_NO_NOTIFY) === 0) this.notify();
   }
@@ -307,6 +313,8 @@ export class Virtqueue {
   takeUsed(): { head: number; length: number } | null {
     dmaBarrier();
     if (this.r16(this.used, 2) === this.usedIdx) return null;
+    // The index before the entry, and what's in its buffers.
+    dmaBarrier();
     const e = 4 + 8 * (this.usedIdx % this.size);
     const head = this.used.r32(e);
     const length = this.used.r32(e + 4);
