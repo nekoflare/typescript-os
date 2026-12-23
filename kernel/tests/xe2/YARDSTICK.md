@@ -30,15 +30,15 @@ and brw.
 For each pipeline (`compositor-frosted`, `hal-shade-lit`,
 `triangles4-direct`...) there is, in `$XE2_MESA/out`:
 
-| File | What |
-|---|---|
-| `NAME.wgsl`, `.pipeline.json` | the module, and its state: formats, blending, samples, depth, vertices, bind groups |
-| `NAME.vert`, `.frag`, and those with `.spv` | GLSL and SPIR-V |
-| `NAME.jay.json`, `.brw.json` | what the state needs of the code (below) |
-| `NAME.jay.vs.code`, `.fs.code` | machine code, and the same of brw |
-| `NAME.jay.vs.asm`, `.fs.asm` | that as text |
-| `NAME.jay.fs.constants` | the shader's constant arrays, if it reads any from memory |
-| `table.txt` | instructions, bytes, messages, loops, cycles (Mesa's guess), scratch |
+| File                                        | What                                                                                |
+| ------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `NAME.wgsl`, `.pipeline.json`               | the module, and its state: formats, blending, samples, depth, vertices, bind groups |
+| `NAME.vert`, `.frag`, and those with `.spv` | GLSL and SPIR-V                                                                     |
+| `NAME.jay.json`, `.brw.json`                | what the state needs of the code (below)                                            |
+| `NAME.jay.vs.code`, `.fs.code`              | machine code, and the same of brw                                                   |
+| `NAME.jay.vs.asm`, `.fs.asm`                | that as text                                                                        |
+| `NAME.jay.fs.constants`                     | the shader's constant arrays, if it reads any from memory                           |
+| `table.txt`                                 | instructions, bytes, messages, loops, cycles (Mesa's guess), scratch                |
 
 Options: `--out DIR`; `--pull` (uniforms are loaded, not pushed);
 `--nocompact` (all instructions have 16 bytes, as our encoder's); `--any`
