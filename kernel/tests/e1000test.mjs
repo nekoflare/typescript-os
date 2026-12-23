@@ -331,7 +331,7 @@ for (const id of [0x100e, 0x100f, 0x10d3]) {
   check(`${name}: its address`, String([...nic.mac]) === String(MAC));
   check(
     `${name}: its interrupt`,
-    String(T.kinds) === (card.pcie ? "msi,intx" : "intx"),
+    String(T.kinds) === (card.pcie ? "msi,intx" : "intx,msi"),
   );
   check(
     `${name}: its memory`,

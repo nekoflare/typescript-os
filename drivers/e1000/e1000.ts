@@ -221,10 +221,11 @@ class E1000 {
     this.tx = dmaPages(TX_DESCS * 16, low);
     this.txBuffers = dmaPages(TX_DESCS * BUFFER, low);
 
-    // The 8254x's MSI may corrupt the card's other writes (an erratum).
+    // The 8254x's MSI may corrupt the card's other writes (an erratum), so
+    // only where INTx can't be had (another agent's device has the line).
     // MSI-X on the 82574 needs its IVAR routing: MSI or INTx is enough here.
     this.vectors = pciVectors(this.dev, "e1000", () => this.service(), {
-      kinds: m.pcie ? ["msi", "intx"] : ["intx"],
+      kinds: m.pcie ? ["msi", "intx"] : ["intx", "msi"],
     });
     if (this.stopped) {
       for (const l of this.dev.lines.splice(0)) l.free();
