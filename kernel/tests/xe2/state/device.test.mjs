@@ -1,0 +1,313 @@
+// The device's memory (src/gfx/xe2/device.ts, state/memory.ts), at random, on
+// a GPU that takes a while for everything (gpu.mjs): what's written to
+// buffers and textures has to be there when what was recorded after it is
+// drawn, and what's written later mustn't be; what's read back is what was
+// there; and what's destroyed is given back, but not before the GPU is done
+// with it. Shaders and Mesa's tools aren't needed.
+//
+//   node tests/xe2/state/device.test.mjs [SEED]     (from kernel/)
+import { counting, load, random } from "../load.mjs";
+import { Gpu } from "./gpu.mjs";
+
+const { createDevice } = await load(
+  `export { createDevice } from "./src/gfx/xe2/device";`,
+);
+const { ok, done } = counting("device");
+const next = random(Number(process.argv[2] ?? 1));
+const below = (n) => Math.floor(next() * n);
+const bytes = (n) => Uint8Array.from({ length: n }, () => below(256));
+const none = () => {
+  throw new Error("nothing's compiled here");
+};
+const open = (gpu) => createDevice(gpu, gpu.reach, {}, none);
+
+const PIXEL = {
+  ...{ r8unorm: 1, bgra8unorm: 4, rg16uint: 4 },
+  ...{ rgba16float: 8, rgba32uint: 16 },
+};
+
+for (let round = 0; round < 12; round++) {
+  const gpu = new Gpu(() => below(round % 3 === 0 ? 2 : 9));
+  const { device } = await open(gpu);
+  const idle = gpu.buffers.size;
+  /** What there is, and what's in it as was said last: rows without what's between them. */
+  let things = [];
+  /** For each batch, in the order they're given: what has to be there. */
+  const expected = [];
+  /** A thing's bytes in the GPU's memory. */
+  const there = (t) => {
+    const b = gpu.at(t.block.address);
+    if (b === null) return null;
+    const [row, pitch, rows] = t.shape;
+    const out = new Uint8Array(row * rows);
+    for (let y = 0; y < rows; y++)
+      out.set(b.subarray(y * pitch, y * pitch + row), y * row);
+    return out;
+  };
+  gpu.onBatch = () => {
+    for (const { t, was } of expected.shift()) {
+      const is = there(t);
+      ok(
+        is !== null && Buffer.compare(is, was) === 0,
+        () => `round ${round}: ${t.name} isn't what was written to it`,
+      );
+    }
+  };
+  const make = () => {
+    if (next() < 0.5) {
+      const size = 4 * (1 + below(next() < 0.2 ? 60000 : 500));
+      const o = device.createBuffer({ size, usage: 0 });
+      things.push({
+        o,
+        name: `a buffer of ${size}`,
+        block: o.block,
+        shape: [size, size, 1],
+        is: new Uint8Array(size),
+      });
+    } else {
+      const format = Object.keys(PIXEL)[below(5)];
+      const [w, h] = [1 + below(200), 1 + below(150)];
+      const o = device.createTexture({ size: [w, h], format, usage: 0 });
+      const row = w * PIXEL[format];
+      const shape = [row, o.lay.pitch, h];
+      things.push({
+        o,
+        name: `a ${format} of ${w} by ${h}`,
+        block: o.block,
+        shape,
+        is: new Uint8Array(row * h),
+        w,
+        h,
+        pixel: PIXEL[format],
+      });
+    }
+  };
+  const write = (t) => {
+    if (t.w === undefined) {
+      const at = 4 * below(t.is.length / 4);
+      const data = bytes(4 * (1 + below((t.is.length - at) / 4)));
+      device.queue.writeBuffer(t.o, at, data);
+      t.is.set(data, at);
+      // (It was taken as it was.)
+      data.fill(0);
+      return;
+    }
+    const [x, y] = [below(t.w), below(t.h)];
+    const [w, h] = [1 + below(t.w - x), 1 + below(t.h - y)];
+    const row = w * t.pixel;
+    const bytesPerRow = row + 4 * below(8);
+    const offset = 4 * below(4);
+    const data = bytes(offset + bytesPerRow * h);
+    device.queue.writeTexture(
+      { texture: t.o, origin: [x, y] },
+      data,
+      { offset, bytesPerRow },
+      [w, h],
+    );
+    for (let i = 0; i < h; i++) {
+      const from = offset + i * bytesPerRow;
+      t.is.set(
+        data.subarray(from, from + row),
+        (y + i) * t.w * t.pixel + x * t.pixel,
+      );
+    }
+    data.fill(0);
+  };
+
+  const [width, height] = [70, 50];
+  const target = () => {
+    const o = device.createTexture({
+      size: [width, height],
+      format: "bgra8unorm",
+      usage: 0x15,
+    });
+    const row = width * 4;
+    return {
+      o,
+      name: "the target",
+      block: o.block,
+      shape: [row, o.lay.pitch, height],
+      is: new Uint8Array(row * height),
+      w: width,
+      h: height,
+      pixel: 4,
+    };
+  };
+  let shown = target();
+  const frames = [];
+  for (let step = 0; step < 120; step++) {
+    const what = next();
+    if (what < 0.25) make();
+    else if (what < 0.75 && things.length > 0)
+      write(things[below(things.length)]);
+    else if (what < 0.8) write(shown);
+    else if (what < 0.88 && things.length > 0) {
+      const [t] = things.splice(below(things.length), 1);
+      // (It's still looked at by what was given before.)
+      t.o.destroy();
+      if (next() < 0.1) t.o.destroy();
+    } else if (what < 0.97) {
+      const all = [...things, shown];
+      // (As if it were drawn from.)
+      for (const t of all) device.uses(t.block);
+      expected.push(all.map((t) => ({ t, was: t.is.slice() })));
+      const box = { x0: below(width), y0: below(height) };
+      box.x1 = box.x0 + below(width - box.x0 + 1);
+      box.y1 = box.y0 + below(height - box.y0 + 1);
+      const pixels = new Uint32Array(width * height).fill(0x12345678);
+      const was = new Uint32Array(shown.is.slice().buffer);
+      const t = shown;
+      frames.push(
+        device
+          .Submit(device.createCommandEncoder(), t.o, box, pixels, null)
+          .then(() => {
+            let right = true;
+            for (let y = 0; y < height; y++)
+              for (let x = 0; x < width; x++) {
+                const i = y * width + x;
+                const inside =
+                  x >= box.x0 && x < box.x1 && y >= box.y0 && y < box.y1;
+                if (pixels[i] !== (inside ? was[i] : 0x12345678)) right = false;
+              }
+            ok(right, `round ${round}: what's read back isn't what's there`);
+          })
+          .catch((e) => ok(false, `round ${round}: ${e.stack}`)),
+      );
+      if (next() < 0.3) await Promise.all(frames.splice(0));
+      else if (next() < 0.5) {
+        const old = shown;
+        shown = target();
+        frames.push(frames.pop().then(() => old.o.destroy()));
+      }
+    } else await new Promise((r) => setImmediate(r));
+  }
+  for (const t of things) t.o.destroy();
+  things = [];
+  await Promise.all(frames);
+  expected.push([]);
+  await device.Submit(
+    device.createCommandEncoder(),
+    shown.o,
+    { x0: 0, y0: 0, x1: 0, y1: 0 },
+    new Uint32Array(0),
+    null,
+  );
+  shown.o.destroy();
+  for (let i = 0; i < 300; i++) await new Promise((r) => setImmediate(r));
+  ok(gpu.faults.length === 0, () => gpu.faults.join("\n"));
+  ok(
+    expected.length === 0,
+    `round ${round}: ${expected.length} batches weren't run`,
+  );
+  // What the device keeps for itself: a few blocks for frames, for what's
+  // written, and for what's read.
+  ok(
+    gpu.buffers.size <= idle + 8,
+    `round ${round}: ${gpu.buffers.size} blocks are left, of ${idle} at first`,
+  );
+  device.destroy();
+  ok(
+    gpu.reach.mapped === 0,
+    `round ${round}: ${gpu.reach.mapped} are still mapped`,
+  );
+  ok((await device.lost).reason === "destroyed", "it isn't lost");
+}
+
+// ---------------------------------------------------------------- what goes wrong
+
+/** One that has drawn a frame, and its Submit. */
+async function drawing() {
+  const gpu = new Gpu();
+  const { device } = await open(gpu);
+  const t = device.createTexture({
+    size: [8, 8],
+    format: "bgra8unorm",
+    usage: 0x15,
+  });
+  const submit = () =>
+    device
+      .Submit(
+        device.createCommandEncoder(),
+        t,
+        { x0: 0, y0: 0, x1: 8, y1: 8 },
+        new Uint32Array(64),
+        null,
+      )
+      .then(
+        () => null,
+        (e) => e.message,
+      );
+  ok((await submit()) === null, "a frame isn't drawn");
+  return { gpu, device, submit };
+}
+{
+  const { gpu, device, submit } = await drawing();
+  gpu.onBatch = () => {
+    throw new Error("it hung");
+  };
+  ok((await submit()) === "it hung", "a batch that fails is drawn");
+  const l = await device.lost;
+  ok(l.reason === "unknown" && l.message === "it hung", JSON.stringify(l));
+  ok((await submit()) === "it hung", "a lost device draws");
+  device.destroy();
+}
+{
+  const { gpu, device, submit } = await drawing();
+  gpu.onLost("the card is gone");
+  ok(
+    (await device.lost).message === "the card is gone",
+    "it isn't lost with its driver",
+  );
+  ok((await submit()) === "the card is gone", "it draws without its driver");
+  device.destroy();
+}
+{
+  // No memory for a texture: it's lost, and whoever waits is told.
+  const { gpu, device, submit } = await drawing();
+  gpu.make = async () => {
+    throw new RangeError("there's no more memory");
+  };
+  device.createBuffer({ size: 100, usage: 0 });
+  ok(
+    (await submit()) === "there's no more memory",
+    "a frame is drawn without memory",
+  );
+  device.destroy();
+}
+{
+  const gpu = new Gpu();
+  gpu.make = async () => {
+    throw new RangeError("none at all");
+  };
+  const e = await open(gpu).catch((x) => x);
+  ok(
+    e.message === "none at all" && gpu.lost === "closed",
+    `a device without memory: ${e}`,
+  );
+}
+{
+  // Times: from one to the other, over the clock's end, too.
+  const { gpu, device } = await drawing();
+  const q = device.createQuerySet();
+  const t = device.createTexture({
+    size: [8, 8],
+    format: "bgra8unorm",
+    usage: 0x15,
+  });
+  gpu.onBatch = () => {
+    const b = gpu.at(q.block.address);
+    b.writeBigUInt64LE(2n ** 36n - 19200n, 0);
+    b.writeBigUInt64LE(19200n, 8);
+  };
+  const box = { x0: 0, y0: 0, x1: 0, y1: 0 };
+  const ms = await device.Submit(
+    device.createCommandEncoder(),
+    t,
+    box,
+    new Uint32Array(64),
+    q,
+  );
+  ok(Math.abs(ms - 2) < 1e-9, `2 ms are ${ms}`);
+  device.destroy();
+}
+done();

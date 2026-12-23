@@ -72,3 +72,20 @@ isn't the one above is named with its own. Paths are of `src/intel/`.
   LLVM's AMDGPU backend) and `nir_opt_idiv_const.c` (Copyright © 2018
   Intel Corporation), under the same license: how divisions are made of
   products.
+
+## state/, device.ts
+
+- `genxml/xe2.xml` and those it imports, `gen125.xml` to `gen40.xml`:
+  `packets.ts`, which `tools/genxml.mjs` makes of them (and does as
+  `genxml/gen_pack_header.py` does).
+- `gallium/drivers/iris/iris_state.c` (not of `src/intel/`; Copyright © 2017
+  Intel Corporation, the same license): what a batch begins with, what's
+  written back and forgotten when, and what a pipeline's commands say.
+- `vulkan/genX_shader.c`, `genX_gfx_state.c`, `genX_cmd_buffer.c`: system
+  values, triangles' rasterization, times, and flushes.
+- `isl/isl_surface_state.c`, `isl_emit_depth_stencil.c`, `isl_gfx20.c`,
+  `isl.c`: `surfaces.ts`.
+- `common/intel_urb_config.c`, `dev/intel_hwconfig.c`,
+  `dev/intel_device_info.c`: `limits.ts`.
+- `common/intel_guardband.h`, `common/intel_sample_positions.c`: the viewport,
+  and where samples are.
