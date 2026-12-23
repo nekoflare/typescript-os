@@ -101,7 +101,7 @@ import {
   shadow,
   target,
 } from "./fb";
-import { frameTime } from "./framerate";
+import { frameDue, frameTime } from "./framerate";
 import { glassReach } from "./glass";
 import { performance, queueMicrotask, setTimeout } from "./globals";
 import { clock, span } from "./profile";
@@ -424,7 +424,7 @@ type Layer = {
 type Container = {
   root: Box;
   frames: number;
-  /** A frame is scheduled; when the last one started. */
+  /** A frame is scheduled; when the last one was due (frameDue). */
   scheduled: boolean;
   lastFrame: number;
   onFrame: ((stats: FrameStats) => void) | undefined;
@@ -2240,7 +2240,7 @@ function drawOn(c: Container): void {
   framing = c;
   const start = performance.now();
   c.scheduled = false;
-  c.lastFrame = start;
+  c.lastFrame = frameDue(c.lastFrame, start);
   c.frames++;
   const root = c.root;
   const t0 = clock();

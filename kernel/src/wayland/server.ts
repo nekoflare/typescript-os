@@ -1,7 +1,7 @@
 // The Wayland server, and its compositor: it runs in the POSIX kernel's agent,
 // where programs' memory is, and serves a socket of the kernel's own. A
 // client's windows are the desktop's (messages.ts), drawn here.
-import { USUAL_RATE, frameTime, setFrameRate } from "@/framerate";
+import { USUAL_RATE, frameDue, frameTime, setFrameRate } from "@/framerate";
 import type { Connection } from "@/posix/sockets";
 import type { Posix } from "@/posix/kernel";
 import { MemoryFile } from "@/posix/vfs";
@@ -373,9 +373,7 @@ export class Server {
   private frame(): void {
     this.scheduled = false;
     // (By the clock, not by when it came to it: being late isn't made up of being later.)
-    const now = this.now();
-    const due = this.lastFrame + frameTime();
-    this.lastFrame = now - due < frameTime() ? due : now;
+    this.lastFrame = frameDue(this.lastFrame, this.now());
     const dirty = [...this.dirty];
     this.dirty.clear();
     for (const w of dirty) w.surface.resource.client.guard(() => w.paint());

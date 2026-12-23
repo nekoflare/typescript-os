@@ -34,7 +34,7 @@ import type {
   GPUTextureFormat,
   Presenter,
 } from "@/gfx/gpu";
-import { frameTime } from "@/framerate";
+import { frameDue, frameTime } from "@/framerate";
 import { performance, setTimeout } from "@/globals";
 import type { Compositor, Scene, SceneLayer } from "@/scene";
 import { TAPS_MAX, changes, place, plan, Region } from "./plan";
@@ -491,7 +491,7 @@ export class GpuCompositor implements Compositor {
       }, early);
       return;
     }
-    this.begun = start;
+    this.begun = frameDue(this.begun, start);
     this.fresh = false;
     const { scenes } = this;
     this.scenes = 0;
