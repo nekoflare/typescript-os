@@ -444,6 +444,15 @@ export class Uhci implements HostController {
     return this.portCount;
   }
 
+  /** Throws if its driver let go of it: a start that waited goes no further. */
+  private alive(): void {
+    if (this.dead) throw new Error("the controller was removed");
+  }
+  private async pause(ms: number): Promise<void> {
+    await sleep(ms);
+    this.alive();
+  }
+
   /** Waits until (register & mask) === value, polling every millisecond; throws after `ms`. */
   private async until(
     reg: number,
@@ -457,7 +466,7 @@ export class Uhci implements HostController {
       if (v === 0xffff) throw new Error("it doesn't answer (removed?)");
       if ((v & mask) === value) return;
       if (waited >= ms) throw new Error(`timed out waiting for ${what}`);
-      await sleep(1);
+      await this.pause(1);
     }
   }
 
@@ -487,9 +496,9 @@ export class Uhci implements HostController {
     this.sof ??= this.regs.in8(SOFMOD) & 0x7f;
     // A global reset (UHCI 1.1 2.1.1: at least 10 ms), then the controller's.
     this.regs.out16(USBCMD, CMD_GRESET);
-    await sleep(GLOBAL_RESET_MS);
+    await this.pause(GLOBAL_RESET_MS);
     this.regs.out16(USBCMD, 0);
-    await sleep(10);
+    await this.pause(10);
     this.regs.out16(USBCMD, CMD_HCRESET);
     await this.until(USBCMD, CMD_HCRESET, 0, "the reset");
     this.regs.out8(SOFMOD, this.sof);
@@ -813,12 +822,11 @@ export class Uhci implements HostController {
     return t;
   }
 
-  /** What the controller did with `q`'s transfers, oldest first: those it's done with settle. */
+  /** What the controller did with `q`'s transfers, oldest first: those it's done with settle, as they went even if they're being called off (it went on to the next ones). */
   scan(q: Queue): void {
     for (;;) {
       const t = q.list[0];
-      if (t === undefined || t.doom !== null || !this.scanTransfer(q, t))
-        return;
+      if (t === undefined || !this.scanTransfer(q, t)) return;
     }
   }
 
@@ -937,22 +945,16 @@ export class Uhci implements HostController {
   }
 
   /**
-   * With `q` off the schedule: what was called off on it fails, what's
-   * left is chained up again in order, ending at the dummy, and the queue
-   * is taken up where it should be, with the toggles that follow on.
+   * With `q` off the schedule: what finished settles, what was called off
+   * and didn't fails, what's left is chained up again in order, ending at
+   * the dummy, and the queue is taken up where it should be, with the
+   * toggles that follow on.
    */
   private sweep(q: Queue): void {
     if (q.closed) return;
     this.scan(q);
     const head = q.list[0];
     if (head === undefined) return;
-    // (A bulk or interrupt transfer that failed halted the endpoint, whatever called it off.)
-    if (
-      head.doom !== null &&
-      !head.control &&
-      head.tds.some((td) => (td.r32(TD_STATUS) & TD_ERRORS) !== 0)
-    )
-      return this.halt(q, head, head.doom);
     const restart = head.doom !== null;
     const toggle = restart ? this.toggleAfter(head) : 0;
     for (const t of [...q.list]) {
@@ -1215,7 +1217,8 @@ export class Uhci implements HostController {
   /**
    * Starts it, and has the core enumerate what's on it: a start that fails
    * stops it and tries again, RESTARTS times in all (with the restarts
-   * after errors later). Throws when it gives up.
+   * after errors later). Throws when it gives up; a start its driver let go
+   * in ends there.
    */
   async bringUp(): Promise<void> {
     for (;;) {
@@ -1225,14 +1228,17 @@ export class Uhci implements HostController {
         // (From here on, what goes wrong starts it again, while its devices are enumerated too.)
         this.starting = this.restarting = false;
         print(`${this.name}: ${this.describe()}`);
-        void this.watch(++this.generation);
+        const generation = ++this.generation;
+        void this.watch(generation);
         await ehciFirst(this.dev);
+        // (Stopped meanwhile, or started again, which goes on by itself.)
+        if (generation !== this.generation) return;
         this.runningSince = timeNow();
         await usbAddHost(this, this.dev);
         return;
       } catch (e) {
         this.starting = false;
-        if (this.dead) throw e;
+        if (this.dead) return;
         const why = e instanceof Error ? e.message : String(e);
         this.stopRunning();
         this.forget(why);

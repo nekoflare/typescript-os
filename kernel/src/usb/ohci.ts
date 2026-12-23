@@ -461,6 +461,8 @@ export class Ohci implements HostController {
   private starting = false;
   /** Removed: nothing is done any more. */
   private dead = false;
+  /** How many times it forgot everything it had (it was reset, or removed). */
+  private generation = 0;
   /** How many interrupts it has had (the Devices app). */
   interruptCount = 0;
 
@@ -497,6 +499,15 @@ export class Ohci implements HostController {
     this.regs.w32(reg, v >>> 0);
   }
 
+  /** Throws if its driver let go of it: a start that waited goes no further. */
+  private alive(): void {
+    if (this.dead) throw new Error("the controller was removed");
+  }
+  private async pause(ms: number): Promise<void> {
+    await sleep(ms);
+    this.alive();
+  }
+
   /** Waits until (register & mask) === value, polling every millisecond; throws after `ms`. */
   private async until(
     reg: number,
@@ -510,7 +521,7 @@ export class Ohci implements HostController {
       if (v === 0xffffffff) throw new Error("it doesn't answer (removed?)");
       if ((v & mask) === value >>> 0) return;
       if (waited >= ms) throw new Error(`timed out waiting for ${what}`);
-      await sleep(1);
+      await this.pause(1);
     }
   }
 
@@ -530,6 +541,7 @@ export class Ohci implements HostController {
       try {
         await this.until(CONTROL, CTL_IR, 0, "SMM to let go", HANDOFF_MS);
       } catch {
+        this.alive();
         print(`${this.name}: SMM kept it; taking it anyway`);
       }
     } else if (
@@ -537,11 +549,11 @@ export class Ohci implements HostController {
       (ctl & CTL_HCFS) !== HCFS_OPERATIONAL
     ) {
       this.w(CONTROL, (ctl & ~CTL_HCFS) | HCFS_RESUME);
-      await sleep(RESUME_MS);
+      await this.pause(RESUME_MS);
     }
     this.w(INTR_DISABLE, INT_ALL | INT_MIE);
     this.w(CONTROL, (this.r(CONTROL) & CTL_RWC) | HCFS_RESET);
-    await sleep(BUS_RESET_MS);
+    await this.pause(BUS_RESET_MS);
   }
 
   /** A skeleton ED: always skipped, there to head a list. */
@@ -647,17 +659,17 @@ export class Ohci implements HostController {
     let a = this.r(RH_DESCRIPTOR_A);
     this.w(RH_DESCRIPTOR_A, a | RHA_NOCP);
     this.w(RH_STATUS, RHS_LPSC);
-    await sleep(5);
+    await this.pause(5);
     this.w(RH_DESCRIPTOR_A, a);
     for (let i = 0; i < 10 && (a & RHA_NDP) === 0; i++) {
-      await sleep(5);
+      await this.pause(5);
       a = this.r(RH_DESCRIPTOR_A);
     }
     this.descA = a;
     this.maxPorts = Math.min(a & RHA_NDP, MAX_PORTS);
     if (this.perPortPower)
       for (let p = 1; p <= this.maxPorts; p++) this.portWrite(p, PS_PPS);
-    await sleep(Math.max((a >>> 24) * 2, 20));
+    await this.pause(Math.max((a >>> 24) * 2, 20));
   }
 
   private get perPortPower(): boolean {
@@ -692,7 +704,12 @@ export class Ohci implements HostController {
     }
   }
 
-  /** The interrupt: what it says is acknowledged and seen to. */
+  /**
+   * The interrupt: what it says is acknowledged and seen to, with its
+   * interrupts off meanwhile: MSI is only sent as there's something to
+   * interrupt for, so what's set after the status is read is only told of
+   * if they come on again after.
+   */
   service(): void {
     if (this.hcca === null || this.dead) return;
     const sts = this.r(INTR_STATUS);
@@ -704,6 +721,7 @@ export class Ohci implements HostController {
     const now = sts & INT_OURS;
     if (now === 0) return; // (another device's, on a shared line)
     this.interruptCount++;
+    this.w(INTR_DISABLE, INT_MIE);
     // (Cleared first: what's done after this is said again.)
     this.w(INTR_STATUS, now);
     if ((this.r(CONTROL) & CTL_HCFS) !== HCFS_OPERATIONAL && !this.starting) {
@@ -720,6 +738,7 @@ export class Ohci implements HostController {
       for (const ep of [...this.endpoints])
         if (ep.list.length > 0 && !ep.gone) this.scan(ep);
     if (now & INT_RHSC) this.rootHubChanged();
+    this.w(INTR_ENABLE, INT_MIE);
   }
 
   // ------------------------------------------------ root hub
@@ -1376,6 +1395,7 @@ export class Ohci implements HostController {
 
   /** Everything it had is forgotten: the core's devices taken away, their transfers failed, their memory kept for others (it isn't running). */
   private forget(why: string): void {
+    this.generation++;
     usbDropHost(this);
     const e = new UsbError("gone", why);
     for (const d of this.devices) d.forgotten();
@@ -1390,7 +1410,7 @@ export class Ohci implements HostController {
     this.w(CONTROL, (this.r(CONTROL) & CTL_RWC) | HCFS_RESET);
   }
 
-  /** Starts it, and has the core enumerate what's on it: a start that fails is tried again, RESTARTS times in all (with the restarts after errors later). Throws when it gives up. */
+  /** Starts it, and has the core enumerate what's on it: a start that fails is tried again, RESTARTS times in all (with the restarts after errors later). Throws when it gives up; a start its driver let go in ends there. */
   async bringUp(): Promise<void> {
     for (;;) {
       this.starting = true;
@@ -1399,13 +1419,16 @@ export class Ohci implements HostController {
         // (From here on, what goes wrong starts it again, while its devices are enumerated too.)
         this.starting = this.restarting = false;
         print(`${this.name}: ${this.describe()}`);
+        const generation = this.generation;
         await ehciFirst(this.dev);
+        // (Stopped meanwhile, or started again, which goes on by itself.)
+        if (generation !== this.generation) return;
         this.runningSince = timeNow();
         await usbAddHost(this, this.dev);
         return;
       } catch (e) {
         this.starting = false;
-        if (this.dead) throw e;
+        if (this.dead) return;
         const why = e instanceof Error ? e.message : String(e);
         this.resetBus();
         this.forget(why);

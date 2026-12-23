@@ -131,7 +131,7 @@ const shims = {
           w64(o, v) { this.u32[o >>> 2] = v % 4294967296; this.u32[(o >>> 2) + 1] = Math.floor(v / 4294967296); }
           clear() { this.u8.fill(0); }
         }
-        export const dmaPages = (bytes) => { const n = Math.ceil(bytes / 4096) * 4096; const b = new DmaBuffer(new Uint8Array(n), next); next += n; ${T}.dma.push(b); return b; };
+        export const dmaPages = (bytes) => { next = Math.max(next, ${T}.dmaFrom ?? 0); const n = Math.ceil(bytes / 4096) * 4096; const b = new DmaBuffer(new Uint8Array(n), next); next += n; ${T}.dma.push(b); return b; };
         export const dmaChunk = (bytes) => dmaPages(bytes);
         export const dmaBarrier = () => {};
         export const memory = () => next;`,
@@ -1357,7 +1357,10 @@ class VendorModel extends Model {
             number: 0,
             alt: 0,
             cls: 0xff,
-            endpoints: [{ addr: 0x81, type: 2, mps: 512 }],
+            endpoints: [
+              { addr: 0x81, type: 2, mps: 512 },
+              ...(o.out ? [{ addr: 0x02, type: 2, mps: 64 }] : []),
+            ],
           },
         ],
         attributes: 0xa0,
@@ -5637,7 +5640,11 @@ const keyEvents = () =>
   );
 
   // A device of a vendor's own class, driven here: transfers queued, short, timed out, called off, stalled.
-  const vend = new VendorModel({ product: "UHCI Vendor", speed: "full" });
+  const vend = new VendorModel({
+    product: "UHCI Vendor",
+    speed: "full",
+    out: true,
+  });
   const replies = new Queue();
   vend.transfer = async (ep, n) => {
     const r = await replies.take();
@@ -5713,6 +5720,36 @@ const keyEvents = () =>
     );
     const refused = await status(vd.transfer(0x81, 64));
     check("nothing goes on it until it's cleared", refused === "stall");
+    // The first of two timed out as it finished: the controller is in the second by the time their queue is off the schedule.
+    {
+      const first = vd.transfer(0x02, fill(64, 1));
+      const second = vd.transfer(0x02, fill(128, 2));
+      const q = vd.hc.queues.get(0x02);
+      await until(() => stateOf(vend).pending.get(2)?.started === true);
+      replies.push(fill(0, 0));
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+      const off = vd.hc.hc.callOff(
+        q,
+        [q.list[0]],
+        new k.UsbError("timeout", "the transfer timed out"),
+      );
+      sim.frame();
+      const ends = [status(first), status(second)];
+      await off;
+      const at = r32(q.qh.phys + 4) & ~0xf;
+      check(
+        "called off as it finished: it's done, and the queue goes on where the controller is, within the next one",
+        (await ends[0]) === "ok" && at === q.list[0]?.tds[1].phys,
+        `${at.toString(16)} ${faults()}`,
+      );
+      replies.push(fill(0, 0));
+      check(
+        "which ends too",
+        (await Promise.race([ends[1], sleep(500)])) === "ok" &&
+          sim.faults.length === 0,
+        faults(),
+      );
+    }
     await vd.clearHalt(0x81);
     replies.push(fill(64, 8));
     const cleared = await vd.transfer(0x81, 64);
@@ -5893,6 +5930,72 @@ const keyEvents = () =>
   );
   u.stop();
   sim.close();
+
+  // Let go of while it starts.
+  const starts = async (over) => {
+    const s = new SimUhci(2);
+    const dev = new k.Device("pci", "00:1b.0", "UHCI starting");
+    dev.pciEnable = () => {};
+    dev.pci = {
+      segment: 0,
+      bus: 0,
+      device: 0x1b,
+      fn: 0,
+      vendorId: 0x8086,
+      deviceId: 0x2934,
+      config: { u8: () => 0x10, w16: () => {} },
+    };
+    k.addDevice(k.root, dev);
+    const c = new k.Uhci(dev, s);
+    s.service = () => c.service();
+    await over(s, c, c.bringUp());
+    c.stop();
+    s.close();
+  };
+  await starts(async (s, c, up) => {
+    await sleep(20);
+    c.stop();
+    await up;
+    check(
+      "UHCI: removed while it starts, it isn't started",
+      !s.running && s.intr === 0 && c.status().startsWith("stopped"),
+      c.status(),
+    );
+  });
+  // It halts while it waits for its slot's EHCI controller: started again, and on one bus only.
+  const ehciFn = {
+    segment: 0,
+    bus: 0,
+    device: 0x1b,
+    fn: 7,
+    classCode: 0x0c,
+    subclass: 0x03,
+    progIf: 0x20,
+  };
+  T.pciFunctions = [ehciFn];
+  await starts(async (s, c) => {
+    s.plug(1, new VendorModel({ product: "Companion's", speed: "full" }));
+    await until(() => logged(/uhci 00:1b\.0: UHCI/));
+    s.cmd &= ~1;
+    await until(
+      () => T.log.filter((l) => /uhci 00:1b\.0: UHCI/.test(l)).length === 2,
+    );
+    const slot = new k.Device("pci", "00:1b.7", "EHCI");
+    slot.pci = { ...ehciFn, config: null };
+    k.ehciDriver.probe(slot);
+    const buses = () =>
+      k.lsusb(false).filter((l) => l.includes("uhci 00:1b.0")).length;
+    const ours = () =>
+      k.usbDevices().filter((d) => d.product === "Companion's");
+    await until(() => ours().length > 0, 4000);
+    await settled();
+    check(
+      "UHCI: started again while it waits for its slot's EHCI controller, it's one bus",
+      ours().length === 1 && buses() === 1 && s.faults.length === 0,
+      `${ours().map((d) => d.name)}, ${buses()} buses ${s.faults.join("; ")}`,
+    );
+  });
+  T.pciFunctions = null;
 }
 
 // --- OHCI (usb/ohci.ts) against a simulated controller: its registers and
@@ -6058,6 +6161,10 @@ const keyEvents = () =>
       this.resets = 0;
       this.hcrAt = null;
       this.irqPending = false;
+      /** Interrupts are messages: one as there's something to interrupt for, no more while there is. */
+      this.msi = false;
+      this.told = false;
+      this.late = 0;
       this.timer = setInterval(() => this.tick(), 1);
     }
     get nps() {
@@ -6078,8 +6185,15 @@ const keyEvents = () =>
           return this.control >>> 0;
         case 0x08:
           return this.cmd;
-        case 0x0c:
-          return this.status >>> 0;
+        case 0x0c: {
+          // (`late`: set right after it's read.)
+          const was = this.status >>> 0;
+          if (was & this.enable) {
+            this.status |= this.late;
+            this.late = 0;
+          }
+          return was;
+        }
         case 0x10:
         case 0x14:
           return this.enable >>> 0;
@@ -6123,6 +6237,7 @@ const keyEvents = () =>
           return;
         case 0x0c:
           this.status = (this.status & ~v) >>> 0;
+          this.raise();
           return;
         case 0x10:
           this.enable = (this.enable | v) >>> 0;
@@ -6130,6 +6245,7 @@ const keyEvents = () =>
           return;
         case 0x14:
           this.enable = (this.enable & ~v) >>> 0;
+          this.raise();
           return;
         case 0x18:
           this.hcca = v;
@@ -6297,13 +6413,12 @@ const keyEvents = () =>
       this.portChange(p, 4);
     }
     raise() {
-      if (
-        this.irqPending ||
-        (this.status & this.enable & 0x7fffffff) === 0 ||
-        !(this.enable & MIE)
-      )
-        return;
-      this.irqPending = true;
+      const on =
+        (this.status & this.enable & 0x7fffffff) !== 0 &&
+        (this.enable & MIE) !== 0;
+      if (!on) this.told = false;
+      if (!on || this.irqPending || (this.msi && this.told)) return;
+      this.irqPending = this.told = true;
       setTimeout(() => {
         this.irqPending = false;
         T.ohciIrq?.();
@@ -7056,6 +7171,18 @@ const keyEvents = () =>
     keyEvents().join(" "),
   );
 
+  // Something else to interrupt for, right after its status is read: with MSI, no message says so.
+  sim.msi = true;
+  sim.late = 1 << 5; // FrameNumberOverflow
+  loop.push(Uint8Array.of(1));
+  await d.transfer(0x81, 64);
+  loop.push(Uint8Array.of(2));
+  const heard = await Promise.race([d.transfer(0x81, 64), sleep(500)]);
+  check(
+    "OHCI: with MSI, what's set as its status is acknowledged isn't the last it interrupts for",
+    sim.late === 0 && heard !== undefined && same(heard, [2]),
+  );
+
   // Suspend, resume, remote wakeup.
   await until(() => sim.ports[1].pss, 6000);
   check(
@@ -7157,6 +7284,23 @@ const keyEvents = () =>
     sim.control.toString(16),
   );
   clearInterval(sim.timer);
+
+  // Let go of while it starts.
+  const sim2 = new FakeOhci(1);
+  const node2 = new o.Device("pci", "00:05.0", "fake OHCI");
+  node2.memBar = () => sim2;
+  node2.pciEnable = () => {};
+  const starting = new o.Ohci(node2);
+  const up = starting.bringUp();
+  await sleep(20);
+  starting.stop();
+  await up;
+  check(
+    "OHCI: removed while it starts, it isn't started",
+    !sim2.operational && sim2.enable === 0 && sim2.resets === 0,
+    starting.status(),
+  );
+  clearInterval(sim2.timer);
 }
 
 // --- EHCI, against a simulated controller: it walks the schedules the
@@ -7223,6 +7367,8 @@ const keyEvents = () =>
       this.chains = [];
       this.caps = new Map();
       this.iaaRung = 0;
+      /** Set in USBSTS right after it's next read with something in it. */
+      this.late = 0;
       this.timer = setInterval(() => this.tick(), 1);
     }
     reset() {
@@ -7234,6 +7380,7 @@ const keyEvents = () =>
       this.async = 0;
       this.iaa = false;
       this.stuck = null;
+      this.told = false;
       for (const op of this.pending?.values() ?? []) op.abandoned = true;
       this.pending?.clear();
       for (const p of this.ports) {
@@ -7292,7 +7439,14 @@ const keyEvents = () =>
       if (o === 8) return 0x68 << 8;
       const r = o - 0x20;
       if (r === 0x00) return this.cmd;
-      if (r === 0x04) return this.sts;
+      if (r === 0x04) {
+        const was = this.sts;
+        if (was & this.intr) {
+          this.sts |= this.late;
+          this.late = 0;
+        }
+        return was;
+      }
       if (r === 0x08) return this.intr;
       if (r === 0x0c) {
         // (The frames gone by are done with, as they would have been.)
@@ -7337,9 +7491,13 @@ const keyEvents = () =>
           this.iaaRung++;
         }
         this.cmd = (v & ~(1 << 6)) | (this.iaa ? 1 << 6 : 0);
-      } else if (r === 0x04) this.sts &= ~(v & 0x3f);
-      else if (r === 0x08) this.intr = v;
-      else if (r === 0x14) this.plb = v;
+      } else if (r === 0x04) {
+        this.sts &= ~(v & 0x3f);
+        if (!(this.sts & this.intr & 0x3f)) this.told = false;
+      } else if (r === 0x08) {
+        this.intr = v;
+        if (!(this.sts & this.intr & 0x3f)) this.told = false;
+      } else if (r === 0x14) this.plb = v;
       else if (r === 0x18) this.async = v;
       else if (r === 0x40) {
         if (v & 1 && !this.cf)
@@ -7509,9 +7667,11 @@ const keyEvents = () =>
       this.lastFrame = frame;
       return reach;
     }
+    /** A message (MSI), as there's something to interrupt for: no more while there is. */
     interrupt() {
-      if (this.sts & this.intr & 0x3f)
-        for (const { dev, h } of T.irqs) if (dev === this.pciDev) h(0);
+      if (this.told || !(this.sts & this.intr & 0x3f)) return;
+      this.told = true;
+      for (const { dev, h } of T.irqs) if (dev === this.pciDev) h(0);
     }
     /** A QH: its overlay taken on to the next qTD if it's done with its own, and the transfer from there run. */
     qh(a, periodic) {
@@ -7574,14 +7734,16 @@ const keyEvents = () =>
         this.pending.delete(a);
         if (data === null && error === null) return; // (a NAK: tried again later)
         if (error !== null) {
+          // (A stall leaves the tries that are left; `retried`: one went wrong, and the next well, before it.)
           const bits =
             error.status === "babble"
               ? 1 << 4
-              : error.status === "stall"
+              : error.status === "stall" && !found.m.retried
                 ? 0
                 : 1 << 3;
           const q = qtds[0];
-          const t = (r32(q + 8) & ~ACTIVE) | HALTED | bits;
+          const tries = error.status === "stall" ? 0 : 3 << 10;
+          const t = (r32(q + 8) & ~(ACTIVE | tries)) | HALTED | bits;
           w32(q + 8, t);
           w32(a + 0x0c, q);
           w32(a + 0x18, t);
@@ -7862,7 +8024,7 @@ const keyEvents = () =>
       (r32(em.async + 0x18) & HALTED) !== 0,
   );
   await settled();
-  const d = device("2-1");
+  let d = device("2-1");
   check(
     "a high speed device on root port 1, enumerated through SET_ADDRESS and the default pipe's QH",
     d !== null &&
@@ -7955,15 +8117,52 @@ const keyEvents = () =>
     );
     await d.clearHalt(0x81);
     check("cleared, it goes on", (await d.transfer(0x81, 64)).length === 64);
+    gadget.stallNext = gadget.retried = true;
+    const retried = await d.transfer(0x81, 512).catch((x) => x);
+    gadget.retried = false;
+    check(
+      "a stall after an error a retry got over is a stall",
+      retried.status === "stall",
+      retried.message,
+    );
+    await d.clearHalt(0x81);
+    // It stalls as it's being cleared, on its way off the schedule.
+    {
+      const own = gadget.transfer;
+      let fail;
+      gadget.transfer = () => new Promise((_, no) => (fail = no));
+      const x = d.transfer(0x81, 64).catch((err) => err.status);
+      await until(() => fail !== undefined);
+      const cleared = d.hc.resetEndpoint(0x81);
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+      fail(stall());
+      delete gadget.transfer;
+      await cleared;
+      const was = await x;
+      const then = await d.transfer(0x81, 64).catch((err) => err);
+      check(
+        "an endpoint that halts while it's cleared is cleared",
+        gadget.transfer === own && was === "stall" && then.length === 64,
+        `${was}, ${then.message}`,
+      );
+    }
+    // Another bit set right after the status is read: no message says so.
+    em.late = 1 << 1;
+    await d.transfer(0x81, 64);
+    const heard = await Promise.race([d.transfer(0x81, 64), sleep(500)]);
+    check(
+      "with MSI, what's set as its status is acknowledged isn't the last it interrupts for",
+      em.late === 0 && heard?.length === 64,
+    );
     gadget.hang = true;
     const rung = em.iaaRung;
     const late = await d.transfer(0x81, 512, { ms: 100 }).catch((x) => x);
     check(
-      "a transfer that doesn't end is called off, its QH off the schedule meanwhile",
+      "a transfer that doesn't end is called off, its QH off the schedule meanwhile, for two rounds of the doorbell",
       late instanceof k.UsbError &&
         late.status === "timeout" &&
-        em.iaaRung > rung,
-      late?.message,
+        em.iaaRung >= rung + 2,
+      `${late?.message}, ${em.iaaRung - rung} doorbells`,
     );
     gadget.hang = false;
     check(
@@ -8089,11 +8288,11 @@ const keyEvents = () =>
     const smask = caps & 0xff;
     const cmask = (caps >> 8) & 0xff;
     check(
-      "an interrupt one: a start-split after the TT's isochronous microframes, complete-splits from two later",
+      "an interrupt one: a start-split in the first four microframes, all its complete-splits from two later in the frame",
       i instanceof Uint8Array &&
         i.length === 2 &&
-        (smask === 0x10 || smask === 0x20) &&
-        cmask === ((0x100 - (smask << 2)) & 0xfe),
+        smask === 0x08 &&
+        cmask === 0xe0,
       `${i}, S-mask ${smask.toString(16)}, C-mask ${cmask.toString(16)}`,
     );
     const iso = await fd
@@ -8105,7 +8304,66 @@ const keyEvents = () =>
         iso.packets.every((p) => p.status === "ok" && p.data.length === 192),
       iso.message ?? JSON.stringify(iso.packets?.map((p) => p.status)),
     );
+
+    // What's taken off the schedule within a split transaction, which the TT has: CLEAR_TT_BUFFER, once.
+    const clears = () =>
+      hub.requests
+        .filter((r) => r.request === 8 || r.request === 9)
+        .map((r) => `${r.request} ${r.index} ${r.value.toString(16)}`)
+        .join();
+    const bulk = `8 2 ${(1 | (fd.address << 4) | (2 << 11) | (1 << 15)).toString(16)}`;
+    fs.hang = true;
+    hub.requests.length = 0;
+    const off = fd.transfer(0x81, 64).catch((x) => x.status);
+    await sleep(20);
+    await fd.cancel(0x81);
+    check(
+      "a bulk transfer called off within a split transaction: its TT's buffer is cleared",
+      (await off) === "cancelled" && clears() === bulk,
+      clears(),
+    );
+    hub.requests.length = 0;
+    const slow = fd.transfer(0x81, 64, { ms: 50 }).catch((x) => x.status);
+    check(
+      "and once for one that timed out",
+      (await slow) === "timeout" && (await sleep(100), clears() === bulk),
+      clears(),
+    );
+    hub.requests.length = 0;
+    const irq = fd.transfer(0x83, 8).catch((x) => x.status);
+    await sleep(20);
+    await fd.cancel(0x83);
+    check(
+      "not for an interrupt endpoint",
+      (await irq) === "cancelled" && clears() === "",
+      clears(),
+    );
+    fs.hang = false;
+    const goes = await fd.transfer(0x81, 64).catch((x) => x);
+    check("the endpoint goes on after", goes.length === 64, goes.message);
   }
+
+  // Its endpoints configured anew as it's released.
+  {
+    const x = device("2-1").hc;
+    const [bulkIn] = [...x.endpoints.values()].map((q) => q.info);
+    const anew = x
+      .configure([{ ...bulkIn, maxPacket: 256 }])
+      .catch((err) => err.status);
+    const gone = x.release();
+    check(
+      "a device released as its endpoints are configured gets none",
+      (await anew) === "gone" &&
+        (await gone, !e.asyncQueues.some((q) => q.device === x)),
+      String(await anew),
+    );
+    em.unplug(1);
+    await settled();
+    em.plug(1, gadget);
+    await until(() => device("2-1") !== null, 4000);
+    await settled();
+  }
+  d = device("2-1");
 
   // Suspend, resume, a remote wakeup; an over-current.
   await until(() => em.ports[1].suspend === 1, 4000);
@@ -8196,6 +8454,21 @@ const keyEvents = () =>
       device("2-3.2") !== null,
     T.log.slice(-4).join(" | "),
   );
+  // One while a port is being reset: what the reset came to isn't in the port's register any more.
+  em.unplug(1);
+  await settled();
+  em.ports[1].handedOver = false;
+  em.plug(1, gadget);
+  await until(() => em.ports[1].pr === 1, 2000);
+  em.hostSystemError();
+  em.interrupt();
+  await until(() => device("2-1") !== null, 8000);
+  await settled();
+  check(
+    "started again while a port is reset, it keeps the high speed device on it",
+    !em.ports[1].handedOver && device("2-1")?.speed === "high",
+    T.log.slice(-4).join(" | "),
+  );
   e.stop();
   check(
     "stopped, its ports go back to the companions",
@@ -8204,6 +8477,25 @@ const keyEvents = () =>
       device("2-1") === null,
   );
   em.stop();
+
+  // Let go of while it starts.
+  {
+    const em2 = new EhciModel();
+    const dev = new k.Device("pci", "00:1c.7", "EHCI starting");
+    dev.pci = { ...edev.pci, device: 0x1c, config: em2.config() };
+    dev.pciEnable = () => {};
+    dev.memBar = () => em2.regs();
+    const c = new k.Ehci(dev);
+    const up = c.bringUp();
+    c.stop();
+    await up;
+    check(
+      "removed while it starts, it isn't started",
+      !em2.running && em2.intr === 0 && em2.cf === 0,
+      c.status(),
+    );
+    em2.stop();
+  }
 
   // A companion controller waits for its slot's EHCI controller, when agent 0 says there's one.
   const fn = (device, f, progIf) => ({
@@ -10750,6 +11042,44 @@ for (const d of [
     k.pl2303Rate("PL2303HX", 31250) === (0x80000000 | (6 << 8) | 0xc0) >>> 0 &&
       k.pl2303Rate("PL2303HX", 40) === null,
     String(k.pl2303Rate("PL2303HX", 31250)?.toString(16)),
+  );
+}
+
+// --- NVIDIA's EHCI controllers want their QHs, iTDs and siTDs below 2 GiB. (Last: memory's above that from here on.)
+{
+  const nvidia = () => {
+    const dev = new k.Device("pci", "00:02.2", "nForce4 EHCI");
+    dev.pci = { vendorId: 0x10de, deviceId: 0x005b };
+    dev.pciEnable = () => {};
+    dev.memBar = () => ({ u32: (o) => [0x01000020, 2, 0][o / 4] });
+    return new k.Ehci(dev);
+  };
+  const early = nvidia();
+  T.dmaFrom = 2 ** 31;
+  const taken = [];
+  let why = null;
+  try {
+    for (let i = 0; i < 1000; i++) taken.push(early.takeQh(), early.takeItd());
+  } catch (e) {
+    why = e;
+  }
+  check(
+    "nForce EHCI: its QHs and iTDs are below 2 GiB, or not to be had",
+    taken.length >= 128 &&
+      taken.every((m) => m.phys < 2 ** 31) &&
+      why?.status === "error",
+    `${taken.length}: ${why?.message}`,
+  );
+  let refused = "";
+  try {
+    nvidia();
+  } catch (e) {
+    refused = e.message;
+  }
+  check(
+    "one with no memory there isn't started",
+    /below 2 GiB/.test(refused),
+    refused,
   );
 }
 

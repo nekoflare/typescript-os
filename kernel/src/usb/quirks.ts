@@ -111,7 +111,9 @@ export type HcQuirk =
   /** xHCI: a transfer lost to a transaction error can't be tried again in place (it breaks the endpoint). */
   | "nosoftretry"
   /** EHCI: its interrupts get lost: it's looked at again shortly after each. */
-  | "lostinterrupts";
+  | "lostinterrupts"
+  /** EHCI: its QHs, iTDs and siTDs have to be below 2 GiB (qTDs and transfers' memory needn't). */
+  | "below2g";
 
 export const HC_QUIRK_NAMES: readonly HcQuirk[] = [
   "no64bit",
@@ -124,4 +126,5 @@ export const HC_QUIRK_NAMES: readonly HcQuirk[] = [
   "slowimod",
   "nosoftretry",
   "lostinterrupts",
+  "below2g",
 ];

@@ -232,9 +232,14 @@ const FRAMES = 1024;
 const LEVELS = 9;
 /**
  * Isochronous split transactions take a TT's first four microframes, at
- * 188 full speed bytes each (USB 2.0 11.18.4); interrupt ones start after.
+ * 188 full speed bytes each (USB 2.0 11.18.4).
  */
 const FS_ISO_UFRAMES = 4;
+/**
+ * Interrupt ones start in the first four too: all their complete-splits, up
+ * to four microframes later (USB 2.0 11.18.4), are in the frame then.
+ */
+const WHOLE_UFRAMES = 4;
 /** The microframes start-splits go in, from the frame's first. */
 const SPLIT_UFRAMES = 6;
 const FS_BYTES_PER_UFRAME = 188;
@@ -243,7 +248,16 @@ const FS_BYTES_PER_UFRAME = 188;
 const QUIRKS: Readonly<Record<string, readonly HcQuirk[]>> = {
   "1002:*": ["lostinterrupts"], // ATI and AMD
   "1106:*": ["lostinterrupts"], // VIA
+  // NVIDIA's nForce3 and nForce4 (NVIDIA says so, as Linux notes).
+  "10de:003c": ["below2g"],
+  "10de:005b": ["below2g"],
+  "10de:00d8": ["below2g"],
+  "10de:00e8": ["below2g"],
 };
+/** "below2g": the QHs, iTDs and siTDs it has, taken as its driver starts, when low memory is still there to have. */
+const POOL_QHS = 128;
+const POOL_ISO = 256;
+const TWO_31 = 0x80000000;
 
 /** How long to wait for the controller to halt, reset and run (ms). */
 const TIMEOUT = 1000;
@@ -258,6 +272,8 @@ const RESUME_MS = 20;
 const ADVANCE_MS = 50;
 /** "lostinterrupts": how soon it's looked at again after an interrupt (a 128th of a second) (ms). */
 const LOST_MS = 8;
+/** How many times an interrupt's status is acknowledged, more of it coming each time. */
+const ACK_TRIES = 32;
 /** Frames between asking for an isochronous transfer and its first packet, unless it says. */
 const ISO_LEAD = 4;
 /** How many times a controller that failed is started again. */
@@ -325,6 +341,20 @@ function bestSlot(
   return best;
 }
 
+/**
+ * The microframe an interrupt split transaction of `bytes` starts in, by its
+ * TT's load: one of the first four while there's room; else the fifth or
+ * the sixth if there's less there, whose complete-splits are cut short by
+ * the frame's end.
+ */
+function splitSlot(load: readonly number[], bytes: number): number {
+  let slot = bestSlot(load, 0, WHOLE_UFRAMES, 1);
+  if (load[slot] + bytes > FS_BYTES_PER_UFRAME)
+    for (let x = WHOLE_UFRAMES; x < SPLIT_UFRAMES; x++)
+      if (load[x] < load[slot]) slot = x;
+  return slot;
+}
+
 /** The skeleton QH frame `f` starts at: the highest level whose interval divides it. */
 function levelOf(f: number): number {
   return f === 0 ? LEVELS - 1 : Math.min(31 - Math.clz32(f & -f), LEVELS - 1);
@@ -364,16 +394,23 @@ function address64(
   mem.w32(hi, Math.floor(a / TWO_32));
 }
 
-/** Why a halted qTD failed. */
+/**
+ * Why a halted qTD failed. The error bits stay set once a retry went well,
+ * so they only say why where no tries are left (CERR); with some left it's
+ * a stall, but for a missed complete-split IN, which halts at once (EHCI
+ * 3.5.3, Table 4-13).
+ */
 function haltError(token: number): UsbError {
   if (token & TOKEN_BABBLE) return new UsbError("babble", "babble detected");
+  const missed = (token & TOKEN_MMF) !== 0;
+  if ((token & TOKEN_CERR) !== 0 && !(missed && ((token >>> 8) & 3) === PID_IN))
+    return new UsbError("stall", "stall");
   if (token & TOKEN_DBE)
     return new UsbError("data buffer", "data buffer error");
-  if (token & TOKEN_MMF)
-    return new UsbError("transaction", "a complete-split was missed");
-  if (token & TOKEN_XACT)
-    return new UsbError("transaction", "USB transaction error");
-  return new UsbError("stall", "stall");
+  return new UsbError(
+    "transaction",
+    missed ? "a complete-split was missed" : "USB transaction error",
+  );
 }
 
 /** A promise, and how to settle it. */
@@ -463,6 +500,8 @@ class Queue {
   private freed = false;
   /** Times it was taken off the schedule, one after another. */
   private sweeps: Promise<void> = Promise.resolve();
+  /** Its TT being rid of what it was taken away from (leave): it goes on after. */
+  private leaving: Promise<void> | null = null;
 
   constructor(
     readonly hc: Ehci,
@@ -681,13 +720,35 @@ class Queue {
       if (this.freed) return;
       try {
         work();
+        if (!this.gone) await this.leaving;
       } finally {
+        this.leaving = null;
         if (!this.gone) this.hc.link(this);
       }
     };
     const next = this.sweeps.then(run, run);
     this.sweeps = next.catch(() => {});
     return next;
+  }
+
+  /**
+   * Off the schedule, not to go on with what the overlay has: where that's a
+   * split transaction, its TT may wait for a complete-split that won't come,
+   * and is cleared (the core does that).
+   */
+  private leave(): void {
+    dmaBarrier();
+    const token = this.qh.r32(QH_TOKEN);
+    if (
+      (token & TOKEN_ACTIVE) === 0 ||
+      this.periodic !== null ||
+      this.device.speed === "high"
+    )
+      return;
+    const number = this.info === null ? 0 : this.info.address & 0xf;
+    const dirIn = ((token >>> 8) & 3) === PID_IN;
+    this.leaving =
+      this.device.onSplitLeft?.(number | (dirIn ? 0x80 : 0)) ?? null;
   }
 
   /** Calls `ts` off with `why`: once the QH is off the schedule, they're taken out of it and fail. */
@@ -714,6 +775,8 @@ class Queue {
     const qh = this.qh;
     const current = (qh.r32(QH_CURRENT) & ~0x1f) >>> 0;
     const token = qh.r32(QH_TOKEN);
+    // (Before they fail: the core clears the TT for some errors itself.)
+    if (this.list[0]?.doom) this.leave();
     const keep: Transfer[] = [];
     for (const t of this.list) {
       if (t.doom === null) {
@@ -791,7 +854,9 @@ class Queue {
     for (const t of this.list) t.doom ??= why;
     await this.offSchedule(() => {
       this.sweep();
-      if (!this.halted && this.list.length === 0) this.reload();
+      // (It may have halted on its way off.)
+      if (this.halted) this.clearHalt();
+      else if (this.list.length === 0) this.reload();
     });
   }
 
@@ -800,7 +865,10 @@ class Queue {
     if (this.gone) return Promise.resolve();
     this.gone = true;
     if (this.periodic !== null) this.hc.adjustLoad(this.periodic, -1);
-    return this.offSchedule(() => this.forget(why));
+    return this.offSchedule(() => {
+      this.leave();
+      this.forget(why);
+    });
   }
 
   /** What's on it fails with `why` (the controller isn't on it). */
@@ -816,6 +884,7 @@ class Queue {
 
   /** Off the schedule: what's on it fails with `why`, and it's as new (its device was reset). */
   reset(why: UsbError): void {
+    this.leave();
     this.failAll(why);
     this.halted = false;
     this.reload();
@@ -946,13 +1015,19 @@ class IsoStream {
       done: false,
       ...pending(),
     };
-    for (let i = 0; i < count; i++) {
-      const frame = (start + i * step) % FRAMES;
-      t.descs.push(
-        high
-          ? this.itd(t, frame, i * perFrame, perFrame, Math.min(interval, 8))
-          : this.sitd(t, frame, i),
-      );
+    try {
+      for (let i = 0; i < count; i++) {
+        const frame = (start + i * step) % FRAMES;
+        t.descs.push(
+          high
+            ? this.itd(t, frame, i * perFrame, perFrame, Math.min(interval, 8))
+            : this.sitd(t, frame, i),
+        );
+      }
+    } catch (e) {
+      // (No memory for them all.)
+      hc.giveIso(t.descs);
+      throw e;
     }
     for (const d of t.descs) hc.linkIso(d);
     const end = (start + count * step) % TWO_32;
@@ -1255,6 +1330,10 @@ export class Ehci implements HostController {
   private running = false;
   /** Removed: nothing is done any more. */
   private dead = false;
+  /** How many times it forgot everything it had (it was reset, or removed). */
+  private generation = 0;
+  /** "below2g": its structures are those it has. */
+  private pooled = false;
   /** "lostinterrupts": a look is due shortly. */
   private relook = false;
 
@@ -1294,6 +1373,15 @@ export class Ehci implements HostController {
     }
     for (let f = 0; f < FRAMES; f++) this.frameIso.push([]);
     for (let l = 0; l < LEVELS; l++) this.levels.push([]);
+    if (this.quirks.has("below2g")) {
+      for (let i = 0; i < POOL_QHS; i++)
+        this.freeQhs.push(this.structure(QH_SIZE, 64));
+      for (let i = 0; i < POOL_ISO; i++) {
+        this.freeItds.push(this.structure(ITD_SIZE, 32));
+        this.freeSitds.push(this.structure(SITD_SIZE, 32));
+      }
+      this.pooled = true;
+    }
   }
 
   /** Transfers' memory has to be below 4 GiB (structures always are: one segment, CTRLDSSEGMENT 0). */
@@ -1306,6 +1394,15 @@ export class Ehci implements HostController {
   }
   private setOp(reg: number, v: number): void {
     this.regs.w32(this.opBase + reg, v >>> 0);
+  }
+
+  /** Throws if its driver let go of it: a start that waited goes no further. */
+  private alive(): void {
+    if (this.dead) throw new Error("the controller was removed");
+  }
+  private async pause(ms: number): Promise<void> {
+    await sleep(ms);
+    this.alive();
   }
 
   /** Waits until (operational register `reg` & mask) === value, polling every millisecond; throws after `ms`. */
@@ -1321,7 +1418,7 @@ export class Ehci implements HostController {
       if (v === 0xffffffff) throw new Error("it doesn't answer (removed?)");
       if ((v & mask) === value) return;
       if (waited >= ms) throw new Error(`timed out waiting for ${what}`);
-      await sleep(1);
+      await this.pause(1);
     }
   }
 
@@ -1338,7 +1435,7 @@ export class Ehci implements HostController {
           cfg.w8(off + 3, 1); // HC OS Owned Semaphore
           let waited = 0;
           while (cfg.u32(off) & LEGACY_BIOS_OWNED && waited++ < HANDOFF_MS)
-            await sleep(1);
+            await this.pause(1);
           if (cfg.u32(off) & LEGACY_BIOS_OWNED) {
             print(`${this.name}: the BIOS kept it; taking it anyway`);
             cfg.w8(off + 2, 0);
@@ -1376,6 +1473,7 @@ export class Ehci implements HostController {
         const smbus = (await pciFunctions()).find(
           (f) => f.vendorId === 0x1002 && f.deviceId === 0x4385,
         );
+        this.alive();
         if (
           smbus === undefined ||
           (smbus.revision !== 0x3a && smbus.revision !== 0x3b)
@@ -1406,7 +1504,10 @@ export class Ehci implements HostController {
       STS_HALTED,
       "the controller to halt",
       20,
-    ).catch(() => print(`${this.name}: it didn't halt`));
+    ).catch(() => {
+      this.alive();
+      print(`${this.name}: it didn't halt`);
+    });
     this.setOp(USBCMD, CMD_RESET);
     await this.until(USBCMD, CMD_RESET, 0, "the reset");
 
@@ -1456,10 +1557,11 @@ export class Ehci implements HostController {
         kinds: this.quirks.has("intx") ? ["intx"] : undefined,
       });
     this.setOp(USBSTS, STS_ACK);
-    this.setOp(USBINTR, INTERRUPTS);
     this.setOp(USBCMD, CMD_ITC_1 | CMD_PSE | CMD_ASE | CMD_RUN);
     await this.until(USBSTS, STS_HALTED, 0, "the controller to run");
     this.running = true;
+    // (From now on they're acknowledged.)
+    this.setOp(USBINTR, INTERRUPTS);
     this.frameLast = 0;
     // Every port is its own from now on (EHCI 4.2.1); the write's read back, so it's done.
     this.setOp(CONFIGFLAG, 1);
@@ -1470,7 +1572,7 @@ export class Ehci implements HostController {
         if ((v & PORT_PP) === 0) this.portWrite(p, v | PORT_PP);
       }
     // Power settles before connects are trusted (USB 2.0 7.1.7.3).
-    await sleep(20);
+    await this.pause(20);
     this.state = "running";
   }
 
@@ -1485,20 +1587,27 @@ export class Ehci implements HostController {
   /**
    * The interrupt (`interrupt`), or a look of our own: acknowledges what
    * it says, and sees to it: transfers that finished, the async advance,
-   * ports that changed, a host system error.
+   * ports that changed, a host system error. Acknowledged until it says
+   * nothing: MSI is only sent as the first bit is set, so one set between
+   * the read and the write would be the last it interrupts for.
    */
   private look(interrupt: boolean): void {
     if (this.dead || !this.running) return;
-    const sts = this.op(USBSTS);
-    if (sts === 0xffffffff) {
-      // (Its registers read all ones: it isn't there any more.)
-      print(`${this.name}: it doesn't answer: removed?`);
-      this.stop("it doesn't answer");
-      return;
+    let sts = 0;
+    for (let i = 0; i < ACK_TRIES; i++) {
+      const now = this.op(USBSTS);
+      if (now === 0xffffffff) {
+        // (Its registers read all ones: it isn't there any more.)
+        print(`${this.name}: it doesn't answer: removed?`);
+        this.stop("it doesn't answer");
+        return;
+      }
+      sts |= now;
+      if ((now & STS_ACK) === 0) break;
+      this.setOp(USBSTS, now & STS_ACK);
     }
     const ack = sts & STS_ACK;
-    if (ack !== 0) this.setOp(USBSTS, ack);
-    else if (interrupt) return; // (a shared line's other device)
+    if (ack === 0 && interrupt) return; // (a shared line's other device)
     if (sts & STS_HSE) {
       print(`${this.name}: host system error (USBSTS ${hex(sts)})`);
       void this.restart("host system error");
@@ -1539,7 +1648,9 @@ export class Ehci implements HostController {
   /**
    * Takes `q` off its schedule (its own link still leads on, for a
    * controller that's on it: EHCI 4.8.2); settles once the controller
-   * can't be using it: after the async advance doorbell, or two frames.
+   * can't be using it: after the async advance doorbell, twice, as Intel's
+   * controllers write to the QH and its last qTD once more after the first
+   * (which Linux found); or two frames.
    */
   async unlink(q: Queue): Promise<void> {
     if (!q.linked) return;
@@ -1556,8 +1667,10 @@ export class Ehci implements HostController {
     dmaBarrier();
     if (i >= 0) list.splice(i, 1);
     q.linked = false;
-    if (p === null) await this.asyncAdvance();
-    else await this.framesPass(2);
+    if (p === null) {
+      await this.asyncAdvance();
+      await this.asyncAdvance();
+    } else await this.framesPass(2);
   }
 
   /** Settles once the controller has let go of what was taken off the asynchronous schedule before now (the doorbell, EHCI 4.8.2). */
@@ -1610,9 +1723,9 @@ export class Ehci implements HostController {
   /**
    * Where an interrupt endpoint is polled (or a high speed isochronous one
    * served): its level in the tree by its interval, and the microframes
-   * with the least load: any for high speed, one of the first six for a
-   * split transaction, by its TT's load, its complete-splits from two
-   * microframes later to the frame's end.
+   * with the least load: any for high speed, splitSlot's for a split
+   * transaction, its complete-splits from two microframes later to the
+   * frame's end.
    */
   schedule(d: EhciDevice, info: EndpointInfo): Periodic {
     const level = Math.min(LEVELS - 1, Math.max(0, info.periodLog2 - 3));
@@ -1633,7 +1746,7 @@ export class Ehci implements HostController {
       const tt = this.ttLoadOf(d.route);
       // (Low speed bytes take eight times as long.)
       const bytes = info.bytesPerInterval * (d.speed === "low" ? 8 : 1);
-      const slot = bestSlot(tt ?? this.load, 0, SPLIT_UFRAMES, 1);
+      const slot = splitSlot(tt ?? this.load, bytes);
       p = {
         level,
         slot,
@@ -1743,8 +1856,7 @@ export class Ehci implements HostController {
     for (const d of t.descs) this.unlinkIso(d);
     if (why === null)
       t.result = { startFrame: t.start, packets: t.stream.results(t) };
-    for (const d of t.descs)
-      (d.kind === "itd" ? this.freeItds : this.freeSitds).push(d.mem);
+    this.giveIso(t.descs);
     const i = this.isoActive.indexOf(t);
     if (i >= 0) this.isoActive.splice(i, 1);
     const s = t.stream;
@@ -1757,25 +1869,44 @@ export class Ehci implements HostController {
 
   // ------------------------------------------------ memory
 
+  /** Memory for a QH, an iTD or a siTD, where the controller reaches it. */
+  private structure(bytes: number, align: number): DmaBuffer {
+    if (this.pooled)
+      throw new UsbError(
+        "error",
+        "the memory below 2 GiB it has for its schedules is taken",
+      );
+    const m = dmaChunk(bytes, align, true);
+    if (this.quirks.has("below2g") && m.phys + bytes > TWO_31)
+      throw new Error(
+        "no memory below 2 GiB, which its schedules have to be in",
+      );
+    return m;
+  }
   takeQtd(): DmaBuffer {
     const m = this.freeQtds.pop() ?? dmaChunk(QTD_SIZE, 64, true);
     m.clear();
     return m;
   }
   takeQh(): DmaBuffer {
-    const m = this.freeQhs.pop() ?? dmaChunk(QH_SIZE, 64, true);
+    const m = this.freeQhs.pop() ?? this.structure(QH_SIZE, 64);
     m.clear();
     return m;
   }
   takeItd(): DmaBuffer {
-    const m = this.freeItds.pop() ?? dmaChunk(ITD_SIZE, 32, true);
+    const m = this.freeItds.pop() ?? this.structure(ITD_SIZE, 32);
     m.clear();
     return m;
   }
   takeSitd(): DmaBuffer {
-    const m = this.freeSitds.pop() ?? dmaChunk(SITD_SIZE, 32, true);
+    const m = this.freeSitds.pop() ?? this.structure(SITD_SIZE, 32);
     m.clear();
     return m;
+  }
+
+  giveIso(ds: IsoDesc[]): void {
+    for (const d of ds)
+      (d.kind === "itd" ? this.freeItds : this.freeSitds).push(d.mem);
   }
 
   /** A buffer for transfers of up to `bytes` (a power of two from 4 KiB), page aligned. */
@@ -1911,15 +2042,18 @@ export class Ehci implements HostController {
    * Resets port `port`: 50 ms of reset, which the controller ends within
    * 2 ms; enabled after it, the device is high speed. A low speed device
    * (its line state before, K) or a full speed one (the port disabled
-   * after) is handed to the companion controller.
+   * after) is handed to the companion controller. One the controller was
+   * started again in says nothing of the device.
    */
   async resetPort(port: number): Promise<UsbSpeed | null> {
+    const generation = this.generation;
     const v = this.portStatus(port);
     if ((v & (PORT_OWNER | PORT_CCS)) !== PORT_CCS) return null;
     if ((v & PORT_PE) === 0 && (v & PORT_LINE) === PORT_LINE_K)
       return this.handOver(port, "low");
     this.portWrite(port, (v & ~PORT_PE) | PORT_PR);
     await sleep(ROOT_RESET_MS);
+    if (generation !== this.generation) return null;
     this.ending.add(port);
     let now = this.portStatus(port);
     try {
@@ -1927,6 +2061,7 @@ export class Ehci implements HostController {
       now = this.portStatus(port);
       for (let waited = 0; now & PORT_PR && waited < PORT_SETTLE_MS; waited++) {
         await sleep(1);
+        if (generation !== this.generation) return null;
         now = this.portStatus(port);
       }
     } finally {
@@ -2012,7 +2147,8 @@ export class Ehci implements HostController {
     speed: UsbSpeed,
     maxPacket0: number,
   ): Promise<HcDevice> {
-    if (this.dead) throw new UsbError("gone", "the controller is gone");
+    if (this.dead || !this.running)
+      throw new UsbError("gone", "the controller isn't running");
     const d = new EhciDevice(this, route, speed, maxPacket0);
     this.devices.add(d);
     return d;
@@ -2045,6 +2181,7 @@ export class Ehci implements HostController {
 
   /** Everything it had is forgotten: the core's devices taken away, their transfers failed, their memory kept for others. */
   private forget(why: string): void {
+    this.generation++;
     usbDropHost(this);
     for (const d of this.devices) d.forgotten(why);
     this.devices.clear();
@@ -2083,7 +2220,8 @@ export class Ehci implements HostController {
   /**
    * Starts it, and has the core enumerate what's on it: a start that fails
    * resets it and tries again, RESTARTS times in all (with the restarts
-   * after errors later). Throws when it gives up.
+   * after errors later). Throws when it gives up; a start its driver let go
+   * in ends there.
    */
   async bringUp(): Promise<void> {
     for (;;) {
@@ -2098,7 +2236,7 @@ export class Ehci implements HostController {
         return;
       } catch (e) {
         this.starting = false;
-        if (this.dead) throw e;
+        if (this.dead) return;
         const why = e instanceof Error ? e.message : String(e);
         const absent = this.op(USBSTS) === 0xffffffff;
         if (!absent) this.haltAndReset();
@@ -2151,6 +2289,7 @@ export class Ehci implements HostController {
 /** A device on the controller: what the core's HcDevice is on EHCI. */
 export class EhciDevice implements HcDevice {
   address = 0;
+  onSplitLeft: ((endpoint: number) => Promise<void>) | null = null;
   /** If it's a hub: the load on its transaction translator(s), by microframe, by port (0: the hub's one). */
   readonly ttLoad = new Map<number, number[]>();
   private readonly ep0: Queue;
@@ -2344,6 +2483,7 @@ export class EhciDevice implements HcDevice {
       drops.push(had.drop(why));
     }
     await Promise.all(drops);
+    if (this.released) throw this.gone();
     for (const [a, e] of want) {
       if (e.type === XFER_ISOCHRONOUS) {
         this.endpoints.set(a, new IsoStream(this.hc, this, e));

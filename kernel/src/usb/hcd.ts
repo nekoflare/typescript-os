@@ -219,6 +219,14 @@ export interface HostController {
 
 /** A device, as its controller handles it. */
 export interface HcDevice {
+  /**
+   * The core's: called when a control or bulk endpoint of a low or full
+   * speed device was taken off the schedule within a split transaction,
+   * which its transaction translator still has (EHCI's: it walks away from
+   * them). `endpoint` is its number, with bit 7 for IN. Settles once the
+   * translator let go of it: the endpoint goes on then.
+   */
+  onSplitLeft?: ((endpoint: number) => Promise<void>) | null;
   /** Gives it an address (SET_ADDRESS, the controller's own way); the address. */
   setAddress(): Promise<number>;
   /** After its port was reset: back at the default address, its endpoints but the default pipe gone; setAddress follows. */

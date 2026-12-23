@@ -328,6 +328,8 @@ export class UsbDevice {
   private resetting: Promise<void> | null = null;
   /** What requests and transfers wait for: a reset, or its transaction translator being cleared. */
   private held: Promise<void> | null = null;
+  /** Endpoints whose transaction translator's buffer is being cleared (0: the default pipe). */
+  private readonly clearingTT = new Map<number, Promise<void>>();
   /** Endpoints whose halt is being cleared: their transfers wait for it. */
   private readonly clearing = new Map<number, Promise<void>>();
   /** Interface number -> the endpoint descriptors' types (for which transfers clear a TT). */
@@ -346,7 +348,10 @@ export class UsbDevice {
     readonly speed: UsbSpeed,
     /** The controller's handle on it. */
     readonly hc: HcDevice,
-  ) {}
+  ) {
+    hc.onSplitLeft = (endpoint) =>
+      this.clearTT(endpoint, (endpoint & 0xf) === 0 ? XFER_CONTROL : XFER_BULK);
+  }
 
   get host(): UsbHost {
     return this.hub.host;
@@ -457,29 +462,45 @@ export class UsbDevice {
   /**
    * A control or bulk transfer that failed as one does when its packets are
    * lost: a low or full speed device's transaction translator may hold what
-   * was in flight, and is cleared (USB 2.0 11.17.5) before anything else is
-   * sent to the device. `endpoint` is its number, with DIR_IN for the
-   * direction the data went. Rethrows.
+   * was in flight, and is cleared. `endpoint` is its number, with DIR_IN for
+   * the direction the data went. Rethrows.
    */
   private failed(e: unknown, endpoint: number, type: number): never {
     if (
       e instanceof UsbError &&
       TT_ERRORS.has(e.status) &&
       (type === XFER_CONTROL || type === XFER_BULK) &&
-      !this.gone &&
-      this.route.tt !== null
-    ) {
-      const t = this.hub.translator(this.port);
-      const cleared = t?.hub.ports.clearTT?.(
-        t.port,
-        (endpoint & 0xf) |
-          ((this.address & 0x7f) << 4) |
-          ((type & 3) << 11) |
-          ((endpoint & DIR_IN) !== 0 ? 1 << 15 : 0),
-      );
-      if (cleared !== undefined) this.hold(cleared);
-    }
+      !this.gone
+    )
+      void this.clearTT(endpoint, type);
     throw e;
+  }
+
+  /**
+   * Has the hub's transaction translator let go of what it holds of a
+   * control or bulk endpoint (USB 2.0 11.17.5), before anything else is sent
+   * to the device (which may be gone, as long as the hub isn't). Settles when
+   * that's done.
+   */
+  private async clearTT(endpoint: number, type: number): Promise<void> {
+    if (this.route.tt === null) return;
+    const key = type === XFER_CONTROL ? 0 : endpoint;
+    const under = this.clearingTT.get(key);
+    if (under !== undefined) return under;
+    const t = this.hub.translator(this.port);
+    if (t === null || t.hub.gone) return;
+    const cleared = t.hub.ports.clearTT?.(
+      t.port,
+      (endpoint & 0xf) |
+        ((this.address & 0x7f) << 4) |
+        ((type & 3) << 11) |
+        ((endpoint & DIR_IN) !== 0 ? 1 << 15 : 0),
+    );
+    if (cleared === undefined) return;
+    const done = cleared.then(() => void this.clearingTT.delete(key));
+    this.clearingTT.set(key, done);
+    this.hold(done);
+    await done;
   }
 
   /** GET_DESCRIPTOR: descriptor `type` number `index`, up to `length` bytes; wIndex is a string's language, or an interface for class descriptors. */
@@ -1445,11 +1466,14 @@ async function enumerateOnce(
   port: number,
 ): Promise<UsbDevice | null> {
   const speed = await hub.ports.resetPort(port);
+  // (Its controller was started again meanwhile, say: the port is another bus's.)
+  if (hub.gone) return null;
   if (speed === null) {
     if (!(await hub.ports.portState(port)).connected) return null;
     throw new Error("the port didn't come up after its reset");
   }
   await sleep(RESET_RECOVERY);
+  if (hub.gone) return null;
   const mps0 = packet0(speed);
   const route = hub.route(port, speed);
   const d = new UsbDevice(
@@ -1559,6 +1583,7 @@ async function connect(hub: Hub, port: number): Promise<void> {
       attach(d);
       return;
     } catch (e) {
+      if (hub.gone) return;
       error = e instanceof Error ? e.message : String(e);
       if (attempt < ATTEMPTS) {
         print(`usb ${name}: enumeration failed (${error}); trying again`);
