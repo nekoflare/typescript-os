@@ -1,0 +1,51 @@
+{
+  "name": "mp4.js",
+  "version": "0.1.0",
+  "description": "A reader of MP4 files (ISO base media, QuickTime, fragmented too) in TypeScript: tracks, their samples and times; no dependencies",
+  "license": "MIT",
+  "author": "catflare",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nekoflare/typescript-os.git",
+    "directory": "packages/mp4.js"
+  },
+  "bugs": {
+    "url": "https://github.com/nekoflare/typescript-os/issues"
+  },
+  "type": "module",
+  "keywords": [
+    "mp4",
+    "isobmff",
+    "quicktime",
+    "demuxer",
+    "video"
+  ],
+  "files": [
+    "dist",
+    "src",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsc -p .",
+    "test": "npm run build && node --test \"test/*.test.js\"",
+    "prepublishOnly": "npm test"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
