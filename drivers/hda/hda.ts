@@ -74,6 +74,7 @@ const SD_FMT = 0x12;
 const SD_BDPL = 0x18;
 const SD_BDPU = 0x1c;
 
+const GCAP_64OK = 1 << 0;
 const GCTL_CRST = 1 << 0;
 const INTCTL_GIE = 1 << 31;
 const CORBRP_RST = 1 << 15;
@@ -261,6 +262,18 @@ type Widget = {
 /** Pin to DAC: the nodes, and which of its connections each takes (the next node's index in its list). */
 type Path = { nodes: Widget[]; picks: number[] };
 
+/**
+ * What plays: the codec, its DAC, the paths to the pins, and which nodes'
+ * output amplifiers are the volume (none: a path has no such) and the mute.
+ */
+type Output = {
+  codec: Codec;
+  dac: Widget;
+  paths: Path[];
+  volumes: Set<Widget>;
+  mutes: Set<Widget>;
+};
+
 type Codec = {
   addr: number;
   vendor: number;
@@ -300,7 +313,8 @@ function pinName(w: Widget): string {
 function spin(done: () => boolean, ms: number): boolean {
   const until = timeNow() + ms;
   while (!done()) {
-    if (timeNow() > until) return false;
+    // (A last look: another agent may have run since the one before.)
+    if (timeNow() > until) return done();
     dmaBarrier();
   }
   return true;
@@ -318,14 +332,10 @@ class Hda {
   /** The first output stream descriptor's index (they come after the input ones). */
   private sd = 0;
   private outputStreams = 0;
+  /** Whether it takes 32-bit addresses only. */
+  private below4G = false;
   private codecs: Codec[] = [];
-  /** What plays: the codec, its DAC, the paths to the pins, the amp that's the volume. */
-  private out: {
-    codec: Codec;
-    dac: Widget;
-    paths: Path[];
-    volume: Widget | null;
-  } | null = null;
+  private out: Output | null = null;
   private ring: DmaBuffer | null = null;
   private bdl: DmaBuffer | null = null;
   private frameBytes = 4;
@@ -373,19 +383,24 @@ class Hda {
     for (let i = 0; this.r32(GCTL) & GCTL_CRST; i++) {
       if (i === 100) throw new Error("it didn't go into reset");
       await sleep(1);
+      if (this.stopped) return;
     }
     await sleep(1);
+    if (this.stopped) return;
     this.w32(GCTL, this.r32(GCTL) | GCTL_CRST);
     for (let i = 0; (this.r32(GCTL) & GCTL_CRST) === 0; i++) {
       if (i === 100) throw new Error("it didn't come out of reset");
       await sleep(1);
+      if (this.stopped) return;
     }
     // Codecs ask for an address within 521 us of the reset ending.
     await sleep(2);
+    if (this.stopped) return;
     const present = this.r16(STATESTS) & 0x7fff;
     this.w16(STATESTS, present);
 
     const gcap = this.r16(GCAP);
+    this.below4G = (gcap & GCAP_64OK) === 0;
     const iss = (gcap >>> 8) & 0xf;
     this.outputStreams = (gcap >>> 12) & 0xf;
     this.sd = iss;
@@ -410,7 +425,11 @@ class Hda {
     this.vectors = pciVectors(this.dev, "hda", () => this.service(), {
       kinds: ["msi", "intx"],
     });
-    if (this.stopped) return;
+    if (this.stopped) {
+      // (Removed while it asked agent 0 for them.)
+      for (const l of this.dev.lines.splice(0)) l.free();
+      return;
+    }
     this.w32(INTCTL, INTCTL_GIE);
     const irq = describeVectors(this.dev, this.vectors);
     const codecs = this.codecs
@@ -444,8 +463,13 @@ class Hda {
           this.r32(SD_BASE + this.sd * SD_SIZE + SD_LPIB) / this.frameBytes,
         ),
       stop: () => this.stopStream(),
-      setVolume: o.volume !== null ? (v, m) => this.setVolume(v, m) : undefined,
+      setVolume: o.volumes.size ? (v, m) => this.setVolume(v, m) : undefined,
     });
+    if (this.stopped) {
+      // (Removed while agent 0 added it.)
+      removePcm(this.pcm);
+      this.pcm = null;
+    }
   }
 
   // ---- verbs
@@ -460,8 +484,8 @@ class Hda {
     };
     this.corbEntries = size(CORBSIZE);
     this.rirbEntries = size(RIRBSIZE);
-    const corb = (this.corb = dmaChunk(1024, 128));
-    const rirb = (this.rirb = dmaChunk(2048, 128));
+    const corb = (this.corb = dmaChunk(1024, 128, this.below4G));
+    const rirb = (this.rirb = dmaChunk(2048, 128, this.below4G));
     this.w32(CORBLBASE, corb.phys % TWO_32);
     this.w32(CORBUBASE, Math.floor(corb.phys / TWO_32));
     this.w32(RIRBLBASE, rirb.phys % TWO_32);
@@ -500,15 +524,18 @@ class Hda {
     const wp = (this.r16(CORBWP) + 1) % this.corbEntries;
     corb.w32(wp * 4, word >>> 0);
     dmaBarrier();
+    // What's there already is an answer that came too late for its verb.
+    this.rirbRead = this.r16(RIRBWP) & 0xff;
     this.w16(CORBWP, wp);
     let got = -1;
     const answered = spin(() => {
       const at = this.r16(RIRBWP) & 0xff;
       if (at === this.rirbRead) return false;
+      dmaBarrier(); // the answer is read after the pointer that says it's there
       this.rirbRead = (this.rirbRead + 1) % this.rirbEntries;
       const ex = rirb.r32(this.rirbRead * 8 + 4);
-      // Unsolicited responses (jack events) aren't asked for yet: skipped.
-      if (ex & 0x10) return false;
+      // Unsolicited responses (jack events) aren't asked for yet: skipped, as another codec's late answer is.
+      if (ex & 0x10 || (ex & 0xf) !== codec) return false;
       got = rirb.r32(this.rirbRead * 8) >>> 0;
       return true;
     }, 20);
@@ -640,12 +667,7 @@ class Hda {
    * headphone: what's wired, by the configuration defaults), the first
    * one's DAC, and every one of them that DAC reaches.
    */
-  private findOutput(c: Codec): {
-    codec: Codec;
-    dac: Widget;
-    paths: Path[];
-    volume: Widget | null;
-  } | null {
+  private findOutput(c: Codec): Output | null {
     const pins = [...c.widgets.values()].filter((w) => {
       if (w.type !== W_PIN || !(w.pinCaps & PIN_OUT) || w.caps & CAP_DIGITAL)
         return false;
@@ -665,14 +687,21 @@ class Hda {
       paths.push(p);
     }
     if (dac === null) return null;
-    // The volume: the amplifier nearest the DAC with steps to it, on the first path.
-    let volume: Widget | null = null;
-    for (const w of [...paths[0].nodes].reverse())
-      if (w.outAmp !== null && w.outAmp.steps > 0) {
-        volume = w;
-        break;
-      }
-    return { codec: c, dac, paths, volume };
+    // On each path, the amplifier nearest the DAC with steps to it is the volume, and the nearest that can mute the mute.
+    const volumes = new Set<Widget>(),
+      mutes = new Set<Widget>();
+    let all = true;
+    for (const p of paths) {
+      const amps = p.nodes.filter((w) => w.outAmp !== null).reverse();
+      const volume = amps.find((w) => w.outAmp!.steps > 0);
+      const mute = amps.find((w) => w.outAmp!.mute);
+      if (volume !== undefined) volumes.add(volume);
+      else all = false;
+      if (mute !== undefined) mutes.add(mute);
+    }
+    // (A path without one would stay as loud as ever: the mixer does the volume then.)
+    if (!all) volumes.clear();
+    return { codec: c, dac, paths, volumes, mutes };
   }
 
   /** Powers every node on the paths, picks their inputs, unmutes their amplifiers (at 0 dB), enables the pins. */
@@ -717,18 +746,21 @@ class Hda {
   }
 
   private setVolume(v: number, muted: boolean): void {
-    const o = this.out!,
-      w = o.volume!,
-      amp = w.outAmp!;
-    // 100% is 0 dB (the offset), not the top of the range: codecs' DAC amps may boost past it and clip.
-    const gain = Math.round(v * (amp.offset > 0 ? amp.offset : amp.steps));
-    const mute = muted || (v === 0 && amp.mute);
-    this.verb(
-      o.codec.addr,
-      w.nid,
-      SET_AMP,
-      AMP_OUT | AMP_BOTH | (mute ? AMP_MUTE : 0) | gain,
-    );
+    const o = this.out!;
+    for (const w of new Set([...o.volumes, ...o.mutes])) {
+      const amp = w.outAmp!;
+      // 100% is 0 dB (the offset), not the top of the range: codecs' DAC amps may boost past it and clip.
+      const gain = o.volumes.has(w)
+        ? Math.round(v * (amp.offset > 0 ? amp.offset : amp.steps))
+        : amp.offset;
+      const mute = amp.mute && (muted || v === 0);
+      this.verb(
+        o.codec.addr,
+        w.nid,
+        SET_AMP,
+        AMP_OUT | AMP_BOTH | (mute ? AMP_MUTE : 0) | gain,
+      );
+    }
   }
 
   // ---- the output stream
@@ -753,8 +785,8 @@ class Hda {
     // DMA memory is never freed: the ring is kept and reused while it's big enough.
     // Shared memory: the mixer (agent 0's) writes into it.
     if (this.ring === null || this.ring.size < bytes)
-      this.ring = dmaPages(bytes, false, true);
-    if (this.bdl === null) this.bdl = dmaChunk(256 * 16, 128);
+      this.ring = dmaPages(bytes, this.below4G, true);
+    if (this.bdl === null) this.bdl = dmaChunk(256 * 16, 128, this.below4G);
     const ring = this.ring,
       bdl = this.bdl;
     ring.u8.fill(0, 0, bytes);
@@ -825,10 +857,10 @@ class Hda {
 
   stop(): void {
     if (this.stopped) return;
+    this.stopped = true; // (first: the codec isn't asked for anything any more, as it may not answer)
     if (this.pcm !== null) removePcm(this.pcm);
     this.pcm = null;
     this.stopStream();
-    this.stopped = true;
     this.w32(INTCTL, 0);
     this.w8(CORBCTL, 0);
     this.w8(RIRBCTL, 0);

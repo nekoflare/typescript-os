@@ -266,13 +266,22 @@ handle(
       describe: () => what,
       rates,
       channels,
-      start: (format, frames, period) =>
-        askNow(
-          from,
-          "pcm.start",
-          [id, format, frames, period],
-          START_MS,
-        ) as Int16Array,
+      start: (format, frames, period) => {
+        try {
+          const ring = askNow(
+            from,
+            "pcm.start",
+            [id, format, frames, period],
+            START_MS,
+          ) as Int16Array;
+          last = 0;
+          return ring;
+        } catch (e) {
+          // (It may start yet, if it only didn't answer in time.)
+          tell(from, "pcm.stop", id);
+          throw e;
+        }
+      },
       position: () => {
         try {
           last = askNow(from, "pcm.position", [id], POSITION_MS) as number;

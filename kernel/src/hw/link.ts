@@ -135,22 +135,7 @@ export function askNow(
   const done = awaitPeer(
     to,
     timeNow() + ms,
-    (kind, data) => {
-      if (kind === ANSWER) {
-        const [aid, how, value] = deserialize(data) as [
-          number,
-          string,
-          unknown,
-        ];
-        answered(aid, how, value);
-        return true;
-      }
-      if (kind === CALL || kind === NEWS) {
-        received(to, kind, data);
-        return true;
-      }
-      return false;
-    },
+    (kind, data) => took(to, kind, data),
     () => answer !== null,
   );
   if (!done || answer === null) {
@@ -196,9 +181,14 @@ function received(from: number, kind: number, data: Uint8Array): void {
   else answer("ok", r);
 }
 
-onPeer((from, kind, data) => {
+/** Does what a message of another agent's says: false if it isn't of these. */
+function took(from: number, kind: number, data: Uint8Array): boolean {
   if (kind === ANSWER) {
     const [id, how, value] = deserialize(data) as [number, string, unknown];
     answered(id, how, value);
   } else if (kind === CALL || kind === NEWS) received(from, kind, data);
-});
+  else return false;
+  return true;
+}
+
+onPeer(took);

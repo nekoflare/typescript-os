@@ -278,6 +278,8 @@ export class Mixer {
   private acc = new Float32Array(0);
   /** Whether what the last fill wrote had sound (an underrun after silence isn't heard). */
   private sounding = false;
+  /** Whether it's starting or filling: it waits for the output's position then, and a period may end meanwhile (elapsed). */
+  private filling = false;
 
   constructor(readonly pcm: Pcm) {
     const rate =
@@ -353,11 +355,21 @@ export class Mixer {
 
   private start(): void {
     if (this.ring !== null) return;
+    this.filling = true;
+    try {
+      this.startRing();
+    } finally {
+      this.filling = false;
+    }
+  }
+
+  private startRing(): void {
     const rate = this.format.rate;
-    // A period of whole 128-byte (32 stereo frames) pieces: HDA wants its buffers 128-byte aligned.
+    // A period of whole 128-byte pieces: HDA wants its buffers 128-byte aligned.
+    const piece = 64 / this.format.channels;
     const period = Math.max(
-      32,
-      Math.round((rate * PERIOD_MS) / 1000 / 32) * 32,
+      piece,
+      Math.round((rate * PERIOD_MS) / 1000 / piece) * piece,
     );
     const frames = period * RING_PERIODS;
     this.ahead = Math.min(
@@ -368,9 +380,10 @@ export class Mixer {
     this.pcm.setVolume(this.volume, this.muted);
     this.last = this.pcm.position();
     this.lastTime = timeNow();
-    this.played = this.written = this.zeroedTo = 0;
+    // (Absolute frames are the ring's, so they start where the hardware is by now.)
+    this.played = this.written = this.zeroedTo = this.last;
     this.sounding = false;
-    this.fill();
+    this.fillRing();
   }
 
   private stop(): void {
@@ -384,8 +397,19 @@ export class Mixer {
     if (this.ring !== null) this.fill();
   }
 
-  /** Brings `played` up to the hardware, then writes up to `ahead` past it. */
+  /** Fills the ring, unless it's at that already: what's queued is in that fill, or the next period's. */
   private fill(): void {
+    if (this.filling) return;
+    this.filling = true;
+    try {
+      this.fillRing();
+    } finally {
+      this.filling = false;
+    }
+  }
+
+  /** Brings `played` up to the hardware, then writes up to `ahead` past it. */
+  private fillRing(): void {
     const ring = this.ring;
     if (ring === null) return;
     const frames = this.pcm.frames,
@@ -418,12 +442,8 @@ export class Mixer {
       const acc = this.acc;
       acc.fill(0, 0, n * ch);
       for (const s of this.streams) s.mixInto(acc, n, this.written);
-      const gain =
-        this.muted && !this.pcm.hasVolume
-          ? 0
-          : this.pcm.hasVolume
-            ? 1
-            : this.volume;
+      // (Muted here too with hardware volume: not every amplifier can mute.)
+      const gain = this.muted ? 0 : this.pcm.hasVolume ? 1 : this.volume;
       let at = (this.written % frames) * ch;
       let loud = false;
       for (let i = 0; i < n * ch; i++) {
