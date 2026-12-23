@@ -13,7 +13,7 @@ to native code through C.
 - `GNUmakefile`, `limine.conf` — the disk images, and booting them in QEMU
 - `tests/cases/` — end-to-end test programs (`*.js` + `*.expected`; a line `// expect-trap MESSAGE` means the program must trap with that message, e.g. `Uncaught TypeError: ...` for an uncaught exception). Each runs on the host and, as a kernel of its own, in QEMU, with the same output. `node tests/node.mjs CASE.js` writes the `.expected` node gives it (`--check` compares)
 - `tests/modules/` — programs of several ES modules, each compiled on its own (`--module-id`) and linked with the rest; `NAME/expected` is what they have to print
-- `tests/test262.py` — runs test262 (or the directories given) through jsosc; what's known to fail is in `tests/test262.known`
+- `tests/test262.py` — runs test262 (or the directories given) through jsosc; what's known to fail is in `tests/test262.known`. All of it is GitHub's to run (`.github/workflows/test262.yml`: every week, or from the Actions tab), in parts, with a summary
 - `ports/` — the userland: GNU programs for `x86_64-tsos-gnu` and `aarch64-tsos-gnu`, built with Jinx (`ports/README.md`; `ports/ABI.md` is the interface to the kernel)
 - `tests/errors/` — programs jsosc must reject (first line: `// error LINE:COL: MESSAGE`)
 - `tests/asm/` — the inline assembly, on an x86-64 host (as `tests/cases/`)

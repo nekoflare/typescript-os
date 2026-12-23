@@ -1,0 +1,95 @@
+# test262, tc39's conformance suite, through jsosc and the runtime on the
+# host (tests/test262.py): too much of it to run at home.
+#
+# - Checked: the directories that have to pass, but for what's listed in
+#   tests/test262.known, when the compiler or the runtime changes.
+# - All of it: every week, and when asked for (Actions, test262, Run
+#   workflow). It has no list of what's known to fail, so failures there
+#   don't fail the run: its summary counts them, by directory and reason.
+
+name: test262
+
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "compiler/src/**"
+      - "compiler/package-lock.json"
+      - "kernel/runtime/**"
+      - "tests/test262*"
+      - ".github/workflows/test262.yml"
+  schedule:
+    - cron: "17 3 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test262-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  LLVM: 22
+
+jobs:
+  test262:
+    name: ${{ github.event_name == 'push' && 'Checked' || 'All' }}, part ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        # The parts of all of it; what's checked is little enough for two.
+        part: ${{ fromJSON(github.event_name == 'push' && '[1, 2]' || '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]') }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # The runtime and jsosc's C are built with LLVM's toolchain, as the image is.
+      - name: Install Clang
+        run: |
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key |
+            sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc > /dev/null
+          echo "deb https://apt.llvm.org/noble/ llvm-toolchain-noble-$LLVM main" |
+            sudo tee /etc/apt/sources.list.d/llvm.list > /dev/null
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-$LLVM
+
+      # node runs jsosc from its TypeScript.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: compiler/package-lock.json
+
+      - name: Install jsosc's npm packages
+        working-directory: compiler
+        run: npm ci
+
+      - name: Run test262
+        env:
+          CC: clang-${{ env.LLVM }}
+          WHAT: ${{ github.event_name != 'push' && '--all' || '' }}
+          PART: ${{ matrix.part }}/${{ strategy.job-total }}
+        run: python3 tests/test262.py $WHAT --shard "$PART" --report "report-${{ matrix.part }}.json"
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: report-${{ matrix.part }}
+          path: report-*.json
+          if-no-files-found: ignore
+
+  summary:
+    name: Summary
+    needs: test262
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          path: reports
+          merge-multiple: true
+      - name: Add the parts up
+        run: python3 tests/test262.py --summary reports/*.json >> "$GITHUB_STEP_SUMMARY"

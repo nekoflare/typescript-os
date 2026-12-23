@@ -3,6 +3,13 @@
 
     tests/test262.py [PATH...]          default: the directories in DEFAULT
     tests/test262.py --update-known     rewrite test262.known from this run
+    tests/test262.py --all              everything of the language and its built-ins
+    tests/test262.py --shard I/N ...    only the I-th of N parts of it (from 1)
+    tests/test262.py --report FILE ...  also write what came of each test, as JSON
+    tests/test262.py --summary FILE...  what such reports come to, together, as Markdown
+
+All of it is tens of thousands of tests, each compiled and linked: GitHub
+runs it, in parts (.github/workflows/test262.yml).
 
 test262 is fetched at a pinned commit into build/test262 (sparse: the
 harness and the directories asked for). Each test is the harness
@@ -21,7 +28,7 @@ test262.known lists the tests expected to fail, with why; the run fails
 only on a test failing that isn't listed, and reports listed ones that
 pass now.
 """
-import concurrent.futures, os, re, subprocess, sys, tempfile
+import collections, concurrent.futures, json, os, re, subprocess, sys, tempfile
 
 COMMIT = "4e4505c343d64b3c25da2338f2594504b0728594"
 DEFAULT = [
@@ -47,6 +54,7 @@ DEFAULT = [
     "test/language/expressions/tagged-template",
     "test/built-ins/String/raw",
 ]
+ALL = ["test/built-ins", "test/language"]
 SKIP_FEATURES = {"Proxy", "await-dictionary", "BigInt", "top-level-await", "explicit-resource-management"}
 SKIP_INCLUDES = set()
 
@@ -185,10 +193,53 @@ def read_known():
     return known
 
 
+def summary(files):
+    """Markdown of what the reports in `files` come to: by directory, and why tests fail most often."""
+    results = {}
+    for name in files:
+        with open(name) as f:
+            results.update(json.load(f))
+    dirs, why = {}, collections.Counter()
+    for rel, (status, reason) in results.items():
+        dirs.setdefault("/".join(rel.split("/")[:2]), collections.Counter())[status] += 1
+        if status == "FAIL":
+            # What differs from test to test (values, names) out, so that the same reasons are counted together.
+            why[re.sub(r"«[^»]*»|\b\d+\b|`[^`]*`|'[^']*'", "…", reason)[:120].replace("|", "\\|")] += 1
+    total = collections.Counter(status for status, _ in results.values())
+    run = total["PASS"] + total["FAIL"]
+    out = [f"## test262: {total['PASS']} of {run} pass ({100 * total['PASS'] / max(run, 1):.1f}%), {total['SKIP']} skipped", ""]
+    out += ["| Directory | Pass | Fail | Skipped |", "|---|--:|--:|--:|"]
+    out += [f"| {d} | {c['PASS']} | {c['FAIL']} | {c['SKIP']} |" for d, c in sorted(dirs.items(), key=lambda x: (-x[1]["FAIL"], x[0]))]
+    out += ["", "| Why tests fail, most often first | Tests |", "|---|--:|"]
+    out += [f"| {reason} | {n} |" for reason, n in why.most_common(40)]
+    return "\n".join(out)
+
+
 def main():
     args = sys.argv[1:]
+    if args[:1] == ["--summary"]:
+        print(summary(args[1:]))
+        return 0
+
+    def option(name):
+        if name not in args:
+            return None
+        i = args.index(name)
+        if i + 1 == len(args):
+            sys.exit(f"{name} needs a value")
+        value = args[i + 1]
+        del args[i : i + 2]
+        return value
+
+    shard, report = option("--shard"), option("--report")
+    part = re.fullmatch(r"([1-9]\d*)/([1-9]\d*)", shard or "1/1")
+    if not part or int(part[1]) > int(part[2]):
+        sys.exit(f"--shard: I/N, not {shard}")
     update = "--update-known" in args
-    paths = [a for a in args if not a.startswith("--")] or DEFAULT
+    every = "--all" in args
+    if update and (shard or every):
+        sys.exit("--update-known is for whole runs of what's checked")
+    paths = [a for a in args if not a.startswith("--")] or (ALL if every else DEFAULT)
     fetch(paths)
     build()
     files = []
@@ -200,11 +251,14 @@ def main():
         else:
             files.append(full)
     files.sort()
+    # Every N-th, so that slow directories are spread over the parts.
+    files = files[int(part[1]) - 1 :: int(part[2])]
     known = read_known()
-    counts, failures, fixed = {}, {}, []
+    counts, failures, fixed, results = {}, {}, [], {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=os.cpu_count()) as ex:
         for rel, status, why in ex.map(run, files):
             counts[status] = counts.get(status, 0) + 1
+            results[rel] = (status, why)
             if status == "FAIL":
                 failures[rel] = why
                 if rel not in known:
@@ -214,13 +268,17 @@ def main():
     for rel in fixed:
         print(f"now passes (remove from test262.known): {rel}")
     print(" ".join(f"{k} {v}" for k, v in sorted(counts.items())))
+    if report:
+        with open(report, "w") as f:
+            json.dump(results, f)
     if update:
         with open(KNOWN, "w") as f:
             f.write("# test262 tests expected to fail (tests/test262.py), with why. Regenerate with --update-known.\n")
             for rel in sorted(failures):
                 f.write(f"{rel} {known.get(rel) or failures[rel]}\n")
         return 0
-    return 1 if any(rel not in known for rel in failures) else 0
+    # (test262.known is only of DEFAULT: what else fails, --all is there to find out.)
+    return 1 if not every and any(rel not in known for rel in failures) else 0
 
 
 sys.exit(main())
