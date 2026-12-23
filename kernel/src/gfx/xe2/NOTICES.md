@@ -52,3 +52,6 @@ isn't the one above is named with its own. Paths are of `src/intel/`.
 ## waits/
 
 - `compiler/jay/jay_lower_scoreboard.c`: the rules.
+- `compiler/brw/brw_lower_scoreboard.cpp`: those where it's more careful, and
+  which pipe runs what.
+- `compiler/jay/jay_assign_accumulators.c`: what's in acc0 and acc1.
