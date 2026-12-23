@@ -2078,7 +2078,10 @@ test("compile goes on past an error, as iasl does, and gives every error it foun
       // Integer, _GL a Mutex, _SB a Device, _GPE a scope.
       'DefinitionBlock ("", "DSDT", 2, "T", "T", 1)\n{\n    Method (M)\n    {\n        _OS = "x"\n        _REV = 5\n        _OS = Package () {1}\n        _GL = 1\n        _SB = 1\n        _GPE = 1\n    }\n}\n',
       [
-        [7, "Invalid type (Source is [Package], Target must be a package also)"],
+        [
+          7,
+          "Invalid type (Source is [Package], Target must be a package also)",
+        ],
         [
           8,
           "Invalid type ([Mutex] found, Store operator requires [Integer|String|Buffer|Package|DebugObject|Reference])",

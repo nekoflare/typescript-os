@@ -114,7 +114,12 @@ export const enum Dmt {
 }
 
 /** A field: its opcode, offset, name and flags. */
-export type Info = readonly [op: number, offset: number, name: string, flags: number];
+export type Info = readonly [
+  op: number,
+  offset: number,
+  name: string,
+  flags: number,
+];
 
 /** Each table and subtable's fields, by the name ACPICA's array has after AcpiDmTableInfo. */
 // prettier-ignore
