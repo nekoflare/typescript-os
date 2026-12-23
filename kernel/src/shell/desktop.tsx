@@ -81,6 +81,8 @@ import { hasUserland } from "@/fs/service";
 import { lastInput } from "@/input";
 import { clearInterval, setInterval } from "@/globals";
 import type { IconName, Surface } from "@/fb";
+import { useDisplay } from "@/display";
+import { frameRate } from "@/framerate";
 import { Window, canArrange, frameOf } from "./window";
 import { arrowed, useSnap } from "./snap";
 import type { WM, WMAction, WMState } from "./wm";
@@ -1613,10 +1615,11 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
   }, []);
   (wm as WM & { sync(s: WMState): void }).sync(state);
   // Wayland clients' windows are windows here.
+  const rate = useDisplay((d) => d.mode.rate);
   useEffect(() => attachWayland(wm), []);
   useEffect(
-    () => desktopSize(width, height, area.w, area.h),
-    [width, height, area.w, area.h],
+    () => desktopSize(width, height, area.w, area.h, frameRate()),
+    [width, height, area.w, area.h, rate],
   );
 
   const themeState = useMemo(() => stateOf(theme, setTheme), [theme]);

@@ -4,6 +4,7 @@
 // on in its place.
 import { useEffect, useMemo, useRef } from "react";
 import type { Surface } from "@/fb";
+import { frameRate } from "@/framerate";
 import { clearTimeout, performance, setTimeout } from "@/globals";
 import { View, redraw } from "@/react-fb";
 import { DeviceContext } from "./context";
@@ -28,7 +29,7 @@ export function SwapChain({
   height,
   onRender,
   adapter,
-  refreshRate = 60,
+  refreshRate,
   syncInterval = 1,
   running = true,
   present,
@@ -42,7 +43,7 @@ export function SwapChain({
   onRender: (context: DeviceContext, ms: number) => void;
   /** Which adapter draws (its Id); the best there is, if not given. */
   adapter?: string;
-  /** Frames a second, at most. */
+  /** Frames a second, at most: the display's, if not given. */
   refreshRate?: number;
   /** 0: no vsync, a frame follows another at once, however many of them are seen. 1: they keep to refreshRate. */
   syncInterval?: 0 | 1;
@@ -136,7 +137,8 @@ export function SwapChain({
       if (!live || onDemand) return;
       const now = performance.now();
       // At even times; those that were missed aren't made up for.
-      if (syncInterval === 1) due = Math.max(due + 1000 / refreshRate, now);
+      if (syncInterval === 1)
+        due = Math.max(due + 1000 / (refreshRate ?? frameRate()), now);
       else {
         // At once, but now and then the event loop has to find nothing due:
         // on the web the browser has its turn only then.

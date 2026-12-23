@@ -1,6 +1,7 @@
 // The Wayland server, and its compositor: it runs in the POSIX kernel's agent,
 // where programs' memory is, and serves a socket of the kernel's own. A
 // client's windows are the desktop's (messages.ts), drawn here.
+import { USUAL_RATE, frameTime, setFrameRate } from "@/framerate";
 import type { Connection } from "@/posix/sockets";
 import type { Posix } from "@/posix/kernel";
 import { MemoryFile } from "@/posix/vfs";
@@ -38,7 +39,6 @@ export const runtimeDirectory = (uid: number): string => `/run/user/${uid}`;
 export const DISPLAY = "wayland-0";
 
 /** At least so long between two frames, in milliseconds. */
-const FRAME = 1000 / 60;
 const CLOCK_MONOTONIC = 1;
 /** Activation tokens there can be, and how long one is good for, in milliseconds. */
 const TOKENS = 64;
@@ -64,12 +64,12 @@ export class Server {
     frames: Resource<typeof P.wl_callback>[];
     feedback: Resource<typeof P.wp_presentation_feedback>[];
   }[] = [];
-  desktop = { w: 1024, h: 768, areaW: 1024, areaH: 724 };
+  desktop = { w: 1024, h: 768, areaW: 1024, areaH: 724, rate: USUAL_RATE };
   private readonly globals: Global[] = [];
   private readonly clients = new Set<Client>();
   private lastSerial = 0;
   private lastKey = 0;
-  private lastFrame = -FRAME;
+  private lastFrame = -frameTime();
   private scheduled = false;
 
   /** There's a GPU to draw with (or it's now known there is none): clients that come from now on may use it. */
@@ -298,7 +298,7 @@ export class Server {
       "Desktop",
       0,
     );
-    r.send("mode", 3, w, h, 60000);
+    r.send("mode", 3, w, h, Math.round(this.desktop.rate * 1000));
     r.send("scale", 1);
     r.send("name", "desktop");
     r.send("description", "The desktop");
@@ -365,16 +365,17 @@ export class Server {
   schedule(): void {
     if (this.scheduled) return;
     this.scheduled = true;
-    this.posix.kernel.after(Math.max(this.now(), this.lastFrame + FRAME), () =>
-      this.frame(),
+    this.posix.kernel.after(
+      Math.max(this.now(), this.lastFrame + frameTime()),
+      () => this.frame(),
     );
   }
   private frame(): void {
     this.scheduled = false;
     // (By the clock, not by when it came to it: being late isn't made up of being later.)
     const now = this.now();
-    const due = this.lastFrame + FRAME;
-    this.lastFrame = now - due < FRAME ? due : now;
+    const due = this.lastFrame + frameTime();
+    this.lastFrame = now - due < frameTime() ? due : now;
     const dirty = [...this.dirty];
     this.dirty.clear();
     for (const w of dirty) w.surface.resource.client.guard(() => w.paint());
@@ -402,7 +403,7 @@ export class Server {
           0,
           seconds,
           Math.floor((this.lastFrame % 1000) * 1e6),
-          Math.round(1e9 / 60),
+          Math.round(frameTime() * 1e6),
           0,
           0,
           0,
@@ -418,8 +419,10 @@ export class Server {
   receive(m: ToWayland): void {
     if (m.type === "wl-desktop") {
       const was = this.desktop;
-      this.desktop = { w: m.w, h: m.h, areaW: m.areaW, areaH: m.areaH };
-      if (was.w !== m.w || was.h !== m.h)
+      const { w, h, areaW, areaH, rate } = m;
+      this.desktop = { w, h, areaW, areaH, rate };
+      setFrameRate(rate);
+      if (was.w !== w || was.h !== h || was.rate !== rate)
         for (const c of this.clients) {
           for (const x of [...c.all(P.zxdg_output_v1)])
             this.describeLogically(x);

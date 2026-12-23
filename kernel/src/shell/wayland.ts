@@ -148,14 +148,15 @@ export function attachWayland(wm: WM): () => void {
   return () => onWayland(null);
 }
 
-/** How big the desktop is, and the part of it that's windows'. */
+/** How big the desktop is, the part of it that's windows', and how many frames a second are shown. */
 export function desktopSize(
   w: number,
   h: number,
   areaW: number,
   areaH: number,
+  rate: number,
 ): void {
-  toWayland({ type: "wl-desktop", w, h, areaW, areaH });
+  toWayland({ type: "wl-desktop", w, h, areaW, areaH, rate });
 }
 
 /** Toplevel `number` has window `id`: what's said to it, and to whom it says things once that's connected. */

@@ -27,6 +27,7 @@ import { IMAGE_FILES, fitSurface, loadImage } from "@/image";
 import {
   SCALES,
   sameMode,
+  sizesOf,
   setDisplayMode,
   setDisplayScale,
   usableScale,
@@ -73,6 +74,7 @@ import {
 } from "@/shell/apps/paint/widgets";
 import type { MessageSpec } from "@/shell/apps/paint/widgets";
 import { MONITOR_H, MONITOR_W, SCREEN, monitorImage, paletteBar } from "./art";
+import { AdvancedDisplay, rateName } from "./advanced";
 import { Personalization } from "./personalization";
 import {
   ColorButton,
@@ -1282,7 +1284,7 @@ function SettingsTab({
 }) {
   const { SUNKEN, FONT } = useControlColors();
   const adapter = useDisplay((d) => d.adapter);
-  const modes = adapter !== null ? adapter.modes : [s.mode];
+  const modes = sizesOf(adapter !== null ? adapter.modes : [s.mode]);
   const depths = [...new Set(modes.map((m) => m.bpp))].sort((a, b) => a - b);
   const sizes = modes
     .filter((m) => m.bpp === s.mode.bpp)
@@ -1381,16 +1383,37 @@ function SettingsTab({
           paddingBottom: 12,
         }}
       >
-        <PushButton
-          label="Change Display &Type..."
-          width={130}
-          testID="display-change-type"
-          onClick={() =>
-            popup((area) => (
-              <ChangeDisplayType area={area} onClose={() => popup(null)} />
-            ))
-          }
-        />
+        {s.mode.rate === undefined ? (
+          <PushButton
+            label="Change Display &Type..."
+            width={130}
+            testID="display-change-type"
+            onClick={() =>
+              popup((area) => (
+                <ChangeDisplayType area={area} onClose={() => popup(null)} />
+              ))
+            }
+          />
+        ) : (
+          <PushButton
+            label="Ad&vanced Properties"
+            width={130}
+            testID="display-advanced-open"
+            onClick={() =>
+              popup((area) => (
+                <AdvancedDisplay
+                  area={area}
+                  mode={s.mode}
+                  onOk={(mode) => {
+                    popup(null);
+                    set({ mode });
+                  }}
+                  onClose={() => popup(null)}
+                />
+              ))
+            }
+          />
+        )}
       </View>
     </View>
   );
@@ -1401,18 +1424,51 @@ function SettingsTab({
 /** The 15 seconds Windows waits for the user to keep a new mode, before going back. */
 const KEEP_MS = 15000;
 
+/** How long a mode that was given up on may still come (a driver that took long: display.ts), in ms. */
+const LATE_MS = 20000;
+/** Mode `to` didn't take, as whoever chose it was told: should it be there after all, `was` is set again. */
+function undoLate(to: Mode, was: Mode): void {
+  forgetLate();
+  const stop = useDisplay.subscribe((d) => {
+    if (!sameMode(d.mode, to)) return;
+    end();
+    setTimeout(() => setDisplayMode(was), 0);
+  });
+  const t = setTimeout(stop, LATE_MS);
+  const end = (): void => {
+    clearTimeout(t);
+    stop();
+  };
+  forgetLate = end;
+}
+/** It's asked for again, or another is. */
+let forgetLate = (): void => {};
+
 function KeepSettings({
   area,
   onKeep,
   onRevert,
+  rate,
 }: {
   area: Area;
   onKeep: () => void;
   onRevert: () => void;
+  /** It's only the refresh rate that's another. */
+  rate: boolean;
 }) {
+  const answered = useRef(false);
+  const answer = (f: () => void) => {
+    if (answered.current) return;
+    answered.current = true;
+    f();
+  };
   useEffect(() => {
-    const t = setTimeout(onRevert, KEEP_MS);
-    return () => clearTimeout(t);
+    const t = setTimeout(() => answer(onRevert), KEEP_MS);
+    return () => {
+      clearTimeout(t);
+      // The window was closed, or the session ended, and nobody said it's to be kept.
+      answer(onRevert);
+    };
   }, []);
   return (
     <MessageBox
@@ -1421,11 +1477,15 @@ function KeepSettings({
       spec={{
         title: "Monitor Settings",
         icon: "question",
-        text: "You resized your desktop. Do you want to keep this setting?",
+        text: rate
+          ? "You changed the refresh rate. Do you want to keep this setting?"
+          : "You resized your desktop. Do you want to keep this setting?",
         buttons: [
-          { label: "&Yes", onClick: onKeep },
-          { label: "&No", onClick: onRevert },
+          { label: "&Yes", onClick: () => answer(onKeep) },
+          { label: "&No", onClick: () => answer(onRevert) },
         ],
+        // (Whoever sees nothing may press Enter.)
+        usual: 1,
       }}
     />
   );
@@ -1502,9 +1562,14 @@ export function DisplayProperties({ id, width }: AppProps) {
   /**
    * Applies all but the mode and scale; then those two together, if either is
    * new: the mode (after Windows' warning) and the scale at once, kept only if
-   * the user says so in 15 seconds. `done` after.
+   * the user says so in 15 seconds. `done` after. `mode`: that one, rather
+   * than the one that's picked.
    */
-  const apply = (done: () => void) => {
+  const apply = (done: () => void, mode?: Mode) => {
+    if (mode !== undefined) set({ mode });
+    applyAll(mode === undefined ? s : { ...s, mode }, done);
+  };
+  const applyAll = (s: Settings, done: () => void) => {
     const wp = theme.wallpaper;
     const colors: [number, number] =
       s.desktop === applied.desktop ? wp.colors : [s.desktop, s.desktop];
@@ -1544,9 +1609,13 @@ export function DisplayProperties({ id, width }: AppProps) {
     const was = { mode, scale };
     const to = { mode: s.mode, scale: s.scale };
     const newMode = !sameMode(to.mode, was.mode);
+    const newSize =
+      to.mode.width !== was.mode.width ||
+      to.mode.height !== was.mode.height ||
+      to.mode.bpp !== was.mode.bpp;
     if (!newMode && to.scale === was.scale) return done();
     const describe = (m: Mode, p: number) =>
-      `${m.width}x${m.height}x${m.bpp} at ${p}%`;
+      `${m.width}x${m.height}x${m.bpp}${m.rate === undefined ? "" : ` ${rateName(m.rate, false)}`} at ${p}%`;
     const back = () => {
       log("display", `back to ${describe(was.mode, was.scale)}`);
       if (!usableScale(was.mode, to.scale)) setDisplayScale(100); // too big for the old mode, for a moment
@@ -1556,10 +1625,12 @@ export function DisplayProperties({ id, width }: AppProps) {
     };
     const change = () => {
       log("display", describe(to.mode, to.scale));
+      forgetLate();
       if (newMode) {
         if (!usableScale(to.mode, was.scale)) setDisplayScale(100); // the old scale too big for the new mode, for a moment
         if (!setDisplayMode(to.mode)) {
           log("display", `mode ${describe(to.mode, to.scale)} didn't take`);
+          undoLate(to.mode, was.mode);
           setDisplayScale(was.scale);
           setS((o) => ({ ...o, mode: was.mode, scale: was.scale }));
           popup((a) => (
@@ -1581,6 +1652,7 @@ export function DisplayProperties({ id, width }: AppProps) {
       popup((a) => (
         <KeepSettings
           area={a}
+          rate={newMode && !newSize && to.scale === was.scale}
           onKeep={() => {
             popup(null);
             setApplied({ ...settled, ...to });
@@ -1602,7 +1674,7 @@ export function DisplayProperties({ id, width }: AppProps) {
         spec={{
           title: "Display Properties",
           icon: "info",
-          text: "Windows will now resize your desktop. This may take a few seconds,\nand your screen may flicker during the process. If the screen does not\nreappear correctly, wait 15 seconds and your original settings will be restored.",
+          text: `Windows will now ${newSize ? "resize your desktop" : "adjust your refresh rate"}. This may take a few seconds,\nand your screen may flicker during the process. If the screen does not\nreappear correctly, wait 15 seconds and your original settings will be restored.`,
           buttons: [
             { label: "OK", onClick: change },
             {

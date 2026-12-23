@@ -75,7 +75,7 @@ export function graphicsCards(): Card[] {
         (n, b) => (b.kind === "memory" ? Math.max(n, b.size) : n),
         0,
       ),
-      mode: `${mode.width} x ${mode.height}, ${mode.bpp} bit`,
+      mode: `${mode.width} x ${mode.height}, ${mode.bpp} bit${mode.rate === undefined ? "" : `, ${Math.round(mode.rate)} Hz`}`,
     });
   });
   return out;

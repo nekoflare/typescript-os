@@ -8,8 +8,8 @@
 //                                 count)
 // Layout is flexbox (./layout): every <View> and outermost <Text> is a
 // layout node, styled from its style prop, and a <Text> is measured by
-// wrapping its text. Commits don't draw: they schedule a frame (at most 60 a
-// second), in which what changed is laid out again, and only what changed is
+// wrapping its text. Commits don't draw: they schedule a frame (at most as
+// many a second as the display shows), in which what changed is laid out again, and only what changed is
 // repainted: every box remembers the rectangle it was last drawn at, and a
 // box that moved, resized, changed style or text, appeared or went away
 // marks its old and new rectangles damaged. Each damaged rectangle is
@@ -101,6 +101,7 @@ import {
   shadow,
   target,
 } from "./fb";
+import { frameTime } from "./framerate";
 import { glassReach } from "./glass";
 import { performance, queueMicrotask, setTimeout } from "./globals";
 import { clock, span } from "./profile";
@@ -463,8 +464,6 @@ export type FrameStats = {
   /** layout + paint time */ ms: number;
 };
 
-/** How often frames may come: 60 a second. */
-const FRAME_MS = 1000 / 60;
 /**
  * What `verify` finds: pixels a commit left wrong (their bounding box and how
  * many there are), or a box in the flex flow that sticks out of its parent's
@@ -2180,7 +2179,7 @@ function requestFrame(c: Container): void {
   c.scheduled = true;
   setTimeout(
     () => drawFrame(c),
-    Math.max(0, c.lastFrame + FRAME_MS - performance.now()),
+    Math.max(0, c.lastFrame + frameTime() - performance.now()),
   );
 }
 
@@ -3013,7 +3012,7 @@ function newContainer(
     root,
     frames: 0,
     scheduled: false,
-    lastFrame: -FRAME_MS,
+    lastFrame: -frameTime(),
     onFrame: options.onFrame,
     verify: options.verify,
     screen: s,

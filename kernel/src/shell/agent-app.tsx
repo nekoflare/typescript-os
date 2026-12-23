@@ -22,6 +22,8 @@ import {
 import { attach, detach, filesAgent } from "@/fs/client";
 import { credentials, currentUser, rootUser } from "@/session";
 import type { Cursor, Surface } from "@/fb";
+import { useDisplay } from "@/display";
+import { frameRate } from "@/framerate";
 import { FrontBuffer, frontOf, newBuffers } from "./flip";
 import type { Flip } from "./flip";
 import { View, addRemoteTestIds, findByTestId, redraw } from "@/react-fb";
@@ -443,6 +445,7 @@ export function AgentApp({ id, appId, arg, width, height, active }: Props) {
   const look = useRef(theme.look);
   look.current = theme.look;
   const testID = `agent-${id}`;
+  const rate = useDisplay((d) => d.mode.rate);
   const send = (m: ToApp): void => worker.current?.postMessage(m);
 
   useEffect(() => {
@@ -541,6 +544,7 @@ export function AgentApp({ id, appId, arg, width, height, active }: Props) {
       pixels: shared,
       look: theme.look,
       accent: theme.accent,
+      rate: frameRate(),
       files: filesAgent(),
       user,
     });
@@ -576,6 +580,7 @@ export function AgentApp({ id, appId, arg, width, height, active }: Props) {
     () => send({ type: "theme", look: theme.look, accent: theme.accent }),
     [theme.look, theme.accent],
   );
+  useEffect(() => send({ type: "rate", rate: frameRate() }), [rate]);
   useEffect(
     () => send({ type: "wm-state", state: wm.state() }),
     [active, width, height],

@@ -15,8 +15,8 @@
 //
 // Nothing here waits. One frame is on its way at a time; scenes that come
 // meanwhile have their pixels copied and what they change remembered, and
-// the last of them is the next frame. (There are 60 scenes a second at
-// most, as react-fb has it.)
+// the last of them is the next frame. (There are as many scenes a second at
+// most as the display shows, as react-fb has it.)
 import { streakAt } from "@/glass";
 import type { Rect } from "@/gfx/context";
 import { GPUBufferUsage, GPUShaderStage, GPUTextureUsage } from "@/gfx/gpu";
@@ -34,6 +34,7 @@ import type {
   GPUTextureFormat,
   Presenter,
 } from "@/gfx/gpu";
+import { frameTime } from "@/framerate";
 import { performance, setTimeout } from "@/globals";
 import type { Compositor, Scene, SceneLayer } from "@/scene";
 import { TAPS_MAX, changes, place, plan, Region } from "./plan";
@@ -56,9 +57,6 @@ const STEP = 32;
 const ROOM = 1.2;
 /** How long after it's released the screen goes on showing the last frame (ms): there's another in memory by then. */
 const LAST = 100;
-/** How long there is at least between two frames when it's only the pointer that moves (ms): scenes come no more often by themselves. */
-const FRAME = 1000 / 60;
-
 /** Frames' times, in ms: this agent's CPU's, the GPU's (null if it wasn't asked), and from one's beginning until it was there. */
 export type FrameTimes = { cpu: number; gpu: number | null; all: number };
 
@@ -474,7 +472,7 @@ export class GpuCompositor implements Compositor {
     if (this.busy || this.over || pictures === null) return;
     if (this.scene === null || this.changed.rects.length === 0) return;
     const start = performance.now();
-    const early = this.begun + FRAME - start;
+    const early = this.begun + frameTime() - start;
     if (!this.fresh && early > 0) {
       if (this.waiting) return;
       this.waiting = true;

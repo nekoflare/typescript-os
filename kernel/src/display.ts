@@ -46,6 +46,7 @@ import type {
   Mode,
   RemoteAdapter,
 } from "./display-adapter";
+import { USUAL_RATE, setFrameRate } from "./framerate";
 import { addMonitor, monitorName, parseEdid } from "./hw/display/edid";
 import type { Monitor } from "./hw/display/edid";
 import { memoryOwner, root } from "./hw/device";
@@ -85,6 +86,8 @@ export const useDisplay = create<DisplayState>()(() => ({
   scale: fbScale(),
   size: logical(),
 }));
+// Whoever draws each frame here goes by the display's rate.
+useDisplay.subscribe((d) => setFrameRate(d.mode.rate));
 
 /** The scales Display Properties offers, in percent. */
 export const SCALES = [100, 125, 150, 200, 250, 300, 400];
@@ -209,7 +212,7 @@ function modesChanged(
   a.modes = modes;
   a.preferred = preferred;
   a.monitor = monitor;
-  const { adapter, mode } = useDisplay.getState();
+  const { adapter } = useDisplay.getState();
   if (adapter !== a) return;
   // A new object, for those who follow the store.
   const now = { ...a };
@@ -219,6 +222,16 @@ function modesChanged(
     remotes.set(key, now);
   }
   useDisplay.setState({ adapter: now, monitor });
+  // The rate it's in may only be known better now (what was measured is a
+  // little off what the monitor says).
+  let { mode } = useDisplay.getState();
+  const near = findMode(modes, mode);
+  if (
+    near?.rate !== undefined &&
+    near.rate !== mode.rate &&
+    Math.abs(near.rate - (mode.rate ?? near.rate)) < 0.5
+  )
+    useDisplay.setState({ mode: (mode = near) });
   if (isPreferred(mode)) follows = true;
   follow();
 }
@@ -454,8 +467,43 @@ export function displayAgentEnded(agent: number): void {
   tellFollower();
 }
 
-export const sameMode = (a: Mode, b: Mode): boolean =>
+/** Whether they're alike but for the rate. */
+const sameSize = (a: Mode, b: Mode): boolean =>
   a.width === b.width && a.height === b.height && a.bpp === b.bpp;
+export const sameMode = (a: Mode, b: Mode): boolean =>
+  sameSize(a, b) && a.rate === b.rate;
+
+/** Those of `modes` of `m`'s size and depth whose rate is known, the slowest first. */
+export const ratesOf = (modes: readonly Mode[], m: Mode): Mode[] =>
+  modes
+    .filter((x) => sameSize(x, m) && x.rate !== undefined)
+    .sort((a, b) => a.rate! - b.rate!);
+
+/**
+ * That one of `modes`: of its size, depth and (but for what's measured) its
+ * rate. If it says no rate, or one there isn't, that of its size and depth
+ * which is nearest to 60 Hz.
+ */
+export function findMode(modes: readonly Mode[], m: Mode): Mode | undefined {
+  const those = modes.filter((x) => sameSize(x, m));
+  const nearest = (hz: number): Mode | undefined =>
+    those.reduce<Mode | undefined>((a, b) => {
+      const off = (x: Mode): number => Math.abs((x.rate ?? hz) - hz);
+      return a === undefined || off(b) < off(a) ? b : a;
+    }, undefined);
+  if (m.rate !== undefined) {
+    const x = nearest(m.rate);
+    if (x?.rate !== undefined && Math.abs(x.rate - m.rate) < 0.5) return x;
+  }
+  return nearest(USUAL_RATE);
+}
+
+/** One of each size and depth, for a list of those: as findMode has it. */
+export const sizesOf = (modes: readonly Mode[]): Mode[] =>
+  modes.filter(
+    (m) =>
+      m === findMode(modes, { width: m.width, height: m.height, bpp: m.bpp }),
+  );
 
 /** Whether the display is to be in the mode its adapter prefers, whichever that is by now: until another is chosen. */
 let follows = false;

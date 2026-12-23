@@ -37,7 +37,7 @@ export function PipesView({
     <SwapChain
       width={width}
       height={height}
-      refreshRate={small ? 10 : 60}
+      refreshRate={small ? 10 : undefined}
       onRender={(context, ms) => traced.render(context, ms)}
     />
   ) : (

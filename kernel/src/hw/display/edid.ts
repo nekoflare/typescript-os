@@ -9,8 +9,8 @@
 // sizes; and from CTA-861 extensions (a TV's, an HDMI monitor's), their
 // detailed timings and the sizes of the video formats they list by code
 // (VICs). What's timed whole (the detailed timings) is kept so, too, for a
-// driver that times the picture itself (drivers/arc); of the rest, refresh
-// rates aren't kept. Other kinds of extension block are skipped.
+// driver that times the picture itself (drivers/arc), and of the rest what
+// they're called (size and refresh rate, or code). Other kinds of extension block are skipped.
 //
 // A display adapter's driver reads it, gives it to ../../display with the
 // adapter (`monitor`), and puts the monitor in the tree under the adapter
@@ -53,6 +53,12 @@ export type Monitor = {
   sizes: { width: number; height: number }[];
   /** The modes it gives whole, in its order, interlaced ones not (for drivers/arc, which sets modes itself). */
   timings?: Timing[];
+  /** The modes it only names, by size and pictures a second (the established and standard timings), as VESA or whoever timed them. */
+  named?: { width: number; height: number; rate: number }[];
+  /** CTA-861's video formats it lists, by their codes, in its order. */
+  vics?: number[];
+  /** The most it takes by HDMI, in thousands of pixels a second (of 8 bits a color), if it says. */
+  maxClock?: number;
   /** Whether it speaks HDMI (a data block of HDMI's), not only DVI (the same). */
   hdmi?: boolean;
   /** Whether it heeds what it's told of RGB's range, 0 to 255 or 16 to 235 (CTA-861's video capabilities; the same). */
@@ -67,6 +73,8 @@ const VIDEO_DATA = 2;
 /** Its others': a vendor's, by its IEEE number (HDMI's here), and those with a second tag, of which video capabilities are 0. */
 const VENDOR_DATA = 3;
 const HDMI_OUI = 0x000c03;
+/** HDMI Forum's, for what HDMI 2.0 added. */
+const FORUM_OUI = 0xc45dd8;
 const EXTENDED_DATA = 7;
 const VIDEO_CAPABILITY = 0;
 
@@ -164,25 +172,25 @@ function wholeTiming(d: Uint8Array): Timing | null {
   };
 }
 
-/** The established timings (bytes 35-37), bit 7 of byte 35 first. */
-const ESTABLISHED: [number, number][] = [
-  [720, 400],
-  [720, 400],
-  [640, 480],
-  [640, 480],
-  [640, 480],
-  [640, 480],
-  [800, 600],
-  [800, 600],
-  [800, 600],
-  [800, 600],
-  [832, 624],
-  [1024, 768], // (interlaced)
-  [1024, 768],
-  [1024, 768],
-  [1024, 768],
-  [1280, 1024],
-  [1152, 870],
+/** The established timings (bytes 35-37), bit 7 of byte 35 first: size, and pictures a second (0: interlaced). */
+const ESTABLISHED: [number, number, number][] = [
+  [720, 400, 70],
+  [720, 400, 88],
+  [640, 480, 60],
+  [640, 480, 67],
+  [640, 480, 72],
+  [640, 480, 75],
+  [800, 600, 56],
+  [800, 600, 60],
+  [800, 600, 72],
+  [800, 600, 75],
+  [832, 624, 75],
+  [1024, 768, 0],
+  [1024, 768, 60],
+  [1024, 768, 70],
+  [1024, 768, 75],
+  [1280, 1024, 75],
+  [1152, 870, 75],
 ];
 
 /** The EDID in `b` (block 0, and the extensions that are there whole and check), parsed; null if it isn't one (no header, a bad checksum, too short). */
@@ -213,6 +221,9 @@ export function parseEdid(b: Uint8Array): Monitor | null {
     const t = wholeTiming(d);
     if (t !== null) timings.push(t);
   };
+  const named: { width: number; height: number; rate: number }[] = [];
+  const vics: number[] = [];
+  let maxClock: number | undefined;
   let hdmi = false;
   let selectableRange = false;
 
@@ -251,8 +262,11 @@ export function parseEdid(b: Uint8Array): Monitor | null {
     else if (d[3] === 0xff) serialText = text();
   }
   for (let i = 0; i < ESTABLISHED.length; i++)
-    if (b[35 + (i >> 3)] & (0x80 >> (i & 7)))
-      add(ESTABLISHED[i][0], ESTABLISHED[i][1]);
+    if (b[35 + (i >> 3)] & (0x80 >> (i & 7))) {
+      const [width, height, rate] = ESTABLISHED[i];
+      add(width, height);
+      if (rate !== 0) named.push({ width, height, rate });
+    }
 
   // Standard timings: a width, and an aspect ratio.
   for (let at = 38; at < 54; at += 2) {
@@ -272,6 +286,13 @@ export function parseEdid(b: Uint8Array): Monitor | null {
             ? (w * 4) / 5
             : (w * 9) / 16;
     add(w, Math.round(h));
+    const rate = (y & 0x3f) + 60;
+    // (1366x768 can't be said: 1360 or 1368 across at 16:9 are taken for it, as Linux does.)
+    named.push(
+      aspect === 3 && (w === 1360 || w === 1368) && rate === 60
+        ? { width: 1366, height: 768, rate }
+        : { width: w, height: Math.round(h), rate },
+    );
   }
 
   // Extension blocks (as many as block 0 says, and are there).
@@ -291,15 +312,19 @@ export function parseEdid(b: Uint8Array): Monitor | null {
           // Codes 1-64 have a "native" bit (bit 7); others are whole.
           const v = e[i];
           const vic = v >= 129 && v <= 192 ? v & 0x7f : v;
+          vics.push(vic);
           const r = VICS.find(([a, z]) => vic >= a && vic <= z);
           if (r !== undefined) add(r[2], r[3]);
         }
-      if (
-        tag === VENDOR_DATA &&
-        len >= 5 &&
-        (e[at + 1] | (e[at + 2] << 8) | (e[at + 3] << 16)) === HDMI_OUI
-      )
+      const vendor =
+        tag === VENDOR_DATA && len >= 5
+          ? e[at + 1] | (e[at + 2] << 8) | (e[at + 3] << 16)
+          : 0;
+      if (vendor === HDMI_OUI) {
         hdmi = true;
+        if (len >= 7 && e[at + 7] !== 0) maxClock ??= e[at + 7] * 5000;
+      }
+      if (vendor === FORUM_OUI && e[at + 5] !== 0) maxClock = e[at + 5] * 5000;
       if (tag === EXTENDED_DATA && len >= 2 && e[at + 1] === VIDEO_CAPABILITY)
         selectableRange = (e[at + 2] & 0x40) !== 0;
       at += 1 + len;
@@ -334,6 +359,9 @@ export function parseEdid(b: Uint8Array): Monitor | null {
     preferred,
     sizes,
     timings,
+    named,
+    vics,
+    ...(maxClock === undefined ? {} : { maxClock }),
     hdmi,
     selectableRange,
   };

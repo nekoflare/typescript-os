@@ -59,7 +59,15 @@ export type FromWayland =
 
 export type ToWayland =
   /** How big the desktop is, and what of it windows have. */
-  | { type: "wl-desktop"; w: number; h: number; areaW: number; areaH: number }
+  | {
+      type: "wl-desktop";
+      w: number;
+      h: number;
+      areaW: number;
+      areaH: number;
+      /** Frames a second the display shows. */
+      rate: number;
+    }
   | { type: "wl-app"; root: number; m: ToApp }
   /** A window should be this big (0: as big as it wants). */
   | {

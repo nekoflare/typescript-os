@@ -6,7 +6,13 @@ import { handle, tell } from "./hw/link";
 import type { Monitor } from "./hw/display/edid";
 
 /** A mode: so many pixels across and down, `bpp` bits a pixel (32, 24, 16, 15, or indexed: 8 or 4). */
-export type Mode = { width: number; height: number; bpp: number };
+export type Mode = {
+  width: number;
+  height: number;
+  bpp: number;
+  /** Pictures a second, to a thousandth: where the driver knows, which has a mode for each rate of a size then. */
+  rate?: number;
+};
 
 /** Where a mode's pixels are: a framebuffer at `address`, `pitch` bytes a row. */
 export type Framebuffer = { address: number; pitch: number };
@@ -16,7 +22,7 @@ export type DisplayAdapter = {
   name: string;
   /** Its driver's source, for Display Properties ("drivers/bochs-display/bochs.ts"). */
   file: string;
-  /** The modes it can set, smallest first. */
+  /** The modes it can set, smallest first (and the slowest of a size). */
   modes: Mode[];
   /** The mode it would rather be in (its monitor's, a VM's window's), if it says. */
   preferred?: Mode;

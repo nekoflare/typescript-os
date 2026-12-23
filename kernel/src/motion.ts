@@ -6,6 +6,7 @@
 // system's (performance.now and setTimeout of ./globals), so that a virtual
 // clock drives it as it drives all else.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { frameTime } from "./framerate";
 import { clearTimeout, performance, setTimeout } from "./globals";
 import { hasCompositor, onCompositor } from "./react-fb";
 
@@ -32,11 +33,8 @@ export const spring =
     return 1 - Math.exp(-damping * 3 * t) * (1 - t) * Math.cos(w);
   };
 
-/** How often it moves on: as often as react-fb's frames come. */
-const STEP_MS = 1000 / 60;
-
 /**
- * Calls `onFrame` with how far it is (easing's answer), about once a frame
+ * Calls `onFrame` with how far it is (easing's answer), about once a frame of the display's
  * for `ms` milliseconds, and last with exactly 1; then `onDone`. The first
  * call is made at once. Without a compositor (or when it goes) the last call
  * is the only one. What it returns stops it where it is: neither is called
@@ -62,7 +60,7 @@ export function animate(
       return;
     }
     onFrame(easing(Math.max(0, t)));
-    if (!stopped) timer = setTimeout(step, STEP_MS);
+    if (!stopped) timer = setTimeout(step, frameTime());
   };
   step();
   return () => {

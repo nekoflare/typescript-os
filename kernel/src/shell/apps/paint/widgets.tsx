@@ -1924,9 +1924,11 @@ export type MessageSpec = {
   text: string;
   icon: "error" | "warning" | "question" | "info";
   buttons: { label: string; onClick: () => void }[];
+  /** Which of them is the default: the first, if it isn't said. */
+  usual?: number;
 };
 
-/** A message box: an icon, the text, a row of buttons (the first is the default). */
+/** A message box: an icon, the text, a row of buttons. */
 export function MessageBox({
   spec,
   area,
@@ -1962,7 +1964,7 @@ export function MessageBox({
       width={width}
       height={height}
       onClose={onClose}
-      onEnter={() => press(spec.buttons[0])}
+      onEnter={() => press(spec.buttons[spec.usual ?? 0])}
       testID="paint-message"
       bodyStyle={seven ? { padding: 0 } : undefined}
     >
@@ -1975,6 +1977,7 @@ export function MessageBox({
             testID: `paint-msg-${b.label.replace("&", "")}`,
             press: () => press(b),
           }))}
+          usual={spec.usual}
         />
       ) : (
         <>
@@ -2004,7 +2007,7 @@ export function MessageBox({
               <PushButton
                 key={b.label}
                 label={b.label}
-                isDefault={i === 0}
+                isDefault={i === (spec.usual ?? 0)}
                 onClick={() => press(b)}
                 testID={`paint-msg-${b.label.replace("&", "")}`}
               />
@@ -2024,10 +2027,13 @@ export function SevenMessage({
   lines,
   icon,
   buttons,
+  usual = 0,
 }: {
   lines: string[];
   icon: MessageSpec["icon"];
   buttons: { label: string; testID: string; press: () => void }[];
+  /** Which is the default. */
+  usual?: number;
 }) {
   const img = sevenMessageIcon(icon) ?? messageIcon(icon);
   return (
@@ -2076,7 +2082,7 @@ export function SevenMessage({
           <PushButton
             key={b.label}
             label={b.label}
-            isDefault={i === 0}
+            isDefault={i === usual}
             onClick={b.press}
             testID={b.testID}
           />

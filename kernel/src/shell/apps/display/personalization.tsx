@@ -8,7 +8,7 @@ import { useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import type { Surface } from "@/fb";
 import { IMAGE_FILES, fitSurface, loadImage } from "@/image";
-import { SCALES, useDisplay, usableScale } from "@/display";
+import { SCALES, sizesOf, useDisplay, usableScale } from "@/display";
 import type { Mode } from "@/display";
 import { monitorName } from "@/hw/display/edid";
 import { Text, View } from "@/react-fb";
@@ -44,6 +44,7 @@ import type { Look, Theme, Wallpaper } from "@/shell/theme";
 import { AppIcon, ScrollView } from "@/shell/ui";
 import { useWM } from "@/shell/wm";
 import { CheckBox, Dialog, Group, PushButton } from "../paint/widgets";
+import { AdvancedDisplay } from "./advanced";
 import { ComboBox, Spinner } from "./controls";
 
 const PAGES = ["home", "background", "color", "resolution"] as const;
@@ -727,14 +728,17 @@ function Resolution({
   mode,
   scale,
   set,
+  advanced,
 }: {
   mode: Mode;
   scale: number;
   set: (p: { mode?: Mode; scale?: number }) => void;
+  /** Opens the adapter's and the monitor's settings. */
+  advanced: () => void;
 }) {
   const adapter = useDisplay((d) => d.adapter);
   const monitor = useDisplay((d) => d.monitor);
-  const modes = adapter !== null ? adapter.modes : [mode];
+  const modes = sizesOf(adapter !== null ? adapter.modes : [mode]);
   const depths = [...new Set(modes.map((m) => m.bpp))].sort((a, b) => a - b);
   const sizes = modes
     .filter((m) => m.bpp === mode.bpp)
@@ -858,7 +862,16 @@ function Resolution({
       {adapter === null ? null : (
         <>
           <View style={{ height: 14 }} />
-          <PageText gray>{`Adapter: ${adapter.name}`}</PageText>
+          <View
+            style={{ flexDirection: "row", justifyContent: "space-between" }}
+          >
+            <PageText gray>{`Adapter: ${adapter.name}`}</PageText>
+            {mode.rate === undefined ? null : (
+              <PageLink onClick={advanced} testID="display-advanced-open">
+                Advanced settings
+              </PageLink>
+            )}
+          </View>
         </>
       )}
     </View>
@@ -995,7 +1008,8 @@ export function Personalization({
   changed: boolean;
   /** Puts back what's in effect. */
   reset: () => void;
-  apply: (done: () => void) => void;
+  /** `mode`: that one, rather than what Screen Resolution says. */
+  apply: (done: () => void, mode?: Mode) => void;
   preview: (kind: SaverKind) => ReactNode;
 }) {
   const wm = useWM();
@@ -1005,6 +1019,7 @@ export function Personalization({
   /** What there was when the page was come to, for its Cancel. */
   const [before, setBefore] = useState(theme);
   const [saver, setSaver] = useState(false);
+  const [advanced, setAdvanced] = useState(false);
   const go = (p: Page): void => {
     setBefore(theme);
     pages.go(p);
@@ -1061,7 +1076,12 @@ export function Personalization({
         ) : page === "background" ? (
           <Background />
         ) : (
-          <Resolution mode={mode} scale={scale} set={set} />
+          <Resolution
+            mode={mode}
+            scale={scale}
+            set={set}
+            advanced={() => setAdvanced(true)}
+          />
         )}
       </View>
       {page === "home" ? null : page === "resolution" ? (
@@ -1108,6 +1128,18 @@ export function Personalization({
       )}
       {saver ? (
         <SaverSettings preview={preview} onClose={() => setSaver(false)} />
+      ) : null}
+      {advanced ? (
+        <AdvancedDisplay
+          area={{ w: 0, h: 0 }}
+          mode={mode}
+          // (At once, as Windows does it, with a resolution that's picked.)
+          onOk={(m) => {
+            setAdvanced(false);
+            apply(() => {}, m);
+          }}
+          onClose={() => setAdvanced(false)}
+        />
       ) : null}
     </View>
   );

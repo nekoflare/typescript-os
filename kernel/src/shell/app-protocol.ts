@@ -26,11 +26,15 @@ export type ToApp =
       pixels: Uint32Array;
       look: Look;
       accent: number;
+      /** Frames a second the display shows. */
+      rate: number;
       files: number;
       user: User;
     }
   | { type: "resize"; width: number; height: number; pixels: Uint32Array }
   | { type: "theme"; look: Look; accent: number }
+  /** The display shows so many frames a second now. */
+  | { type: "rate"; rate: number }
   /** Where the pointer is over window `win`'s content, which buttons are held, how far the wheel turned. */
   | {
       type: "pointer";

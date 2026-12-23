@@ -12,6 +12,7 @@ import {
 import { screen } from "@/fb";
 import {
   autoScale,
+  findMode,
   followedMode,
   sameMode,
   setDisplayMode,
@@ -62,14 +63,17 @@ function keepDisplay(first: Mode, scale: number): void {
           ? (v as { scale?: unknown; mode?: unknown })
           : {};
       const { adapter } = useDisplay.getState();
-      const m = o.mode as Mode | undefined;
+      const m = o.mode as Mode | null | undefined;
+      const found =
+        adapter !== null && m !== null && typeof m === "object"
+          ? findMode(adapter.modes, m)
+          : undefined;
       const mode =
-        adapter !== null &&
-        m !== null &&
-        typeof m === "object" &&
-        adapter.modes.some((a) => sameMode(a, m))
-          ? m
-          : ((followed ? adapter?.preferred : followedMode()) ?? first);
+        found !== undefined
+          ? found
+          : ((followed ? adapter?.preferred : followedMode()) ??
+            findMode(adapter?.modes ?? [], first) ??
+            first);
       if (
         !sameMode(mode, useDisplay.getState().mode) &&
         !usableScale(mode, useDisplay.getState().scale)
@@ -104,8 +108,8 @@ export function desktop(): void {
       bpp: Number(wanted[3]),
     };
     const { adapter } = useDisplay.getState();
-    if (adapter !== null && adapter.modes.some((a) => sameMode(a, m)))
-      setDisplayMode(m);
+    const found = adapter === null ? undefined : findMode(adapter.modes, m);
+    if (found !== undefined) setDisplayMode(found);
   }
   // The UI scale: -fw_cfg opt/jsos/scale=PERCENT, else what Display
   // Properties saved of who logs on (with the mode it saved), else by the

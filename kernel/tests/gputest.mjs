@@ -159,6 +159,8 @@ await esbuild.build({
     contents: `
       export { virtioGpuDriver } from "../drivers/virtio-gpu/virtio-gpu";
       export * as display from "./src/display";
+      export * as adapters from "@/display-adapter";
+      export * as framerate from "./src/framerate";
       export { becomeDriverAgent } from "./src/hw/link";
       export * as gpu from "./src/gpu/gpu";
       export * as protocol from "./src/gpu/protocol";
@@ -1746,6 +1748,70 @@ await test("a display whose driver ended", async () => {
   check("one mode is left", adapter.modes.length === 1);
   check("the one it's in", display.setDisplayMode(mode));
   check("and no other", !display.setDisplayMode(FULL));
+});
+
+await test("modes with rates", async () => {
+  const M = await boot({ virgl: false });
+  const { display, framerate } = M.zero.k;
+  const { adapters } = M.driver.k;
+  const state = () => display.useDisplay.getState();
+  check("one that isn't known is taken for 60", framerate.frameRate() === 60);
+  check("nor said", state().mode.rate === undefined);
+  const at = (rate, width = 1920, height = 1080) => ({
+    width,
+    height,
+    bpp: 32,
+    rate,
+  });
+  const fb = { address: M.screen.address, pitch: 7680 };
+  const set = [];
+  const a = {
+    name: "rates",
+    file: "",
+    modes: [at(60.002)],
+    set: (m) => (set.push(m.rate), fb),
+  };
+  // As drivers/arc does it: measured first, then what the monitor says, and its others.
+  adapters.registerDisplayAdapter(a, at(60.002), fb);
+  await M.run(20);
+  check("as measured", Math.abs(framerate.frameRate() - 60.002) < 1e-9);
+  const modes = [
+    at(75, 1280, 1024),
+    at(50),
+    at(60),
+    at(85),
+    at(100),
+    { width: 640, height: 480, bpp: 32 },
+  ];
+  adapters.displayModesChanged(a, modes, undefined, undefined);
+  await M.run(20);
+  check("as the monitor says it", state().mode.rate === 60);
+  check("without another mode being set", set.length === 0);
+  display.setDisplayMode(at(100));
+  await M.run(5000);
+  check("another rate", state().mode.rate === 100, `${set}`);
+  check("frames go by it", framerate.frameTime() === 10);
+  display.setDisplayMode(at(100));
+  await M.run(5000);
+  check("which it's in already", set.join() === "100", `${set}`);
+  const { findMode, ratesOf, sizesOf } = display;
+  const rate = (m) => findMode(modes, m)?.rate;
+  check("one that's there", rate(at(85)) === 85);
+  check("but for what's measured", rate(at(84.9)) === 85);
+  check("60 where none is said", rate(at(undefined)) === 60);
+  check("or one there isn't", rate(at(144)) === 60);
+  check("else the nearest", rate(at(undefined, 1280, 1024)) === 75);
+  check("no such size", findMode(modes, at(60, 800, 600)) === undefined);
+  check("a size's rates", ratesOf(modes, at(60)).length === 4);
+  check("none known", ratesOf(modes, modes[5]).length === 0);
+  check(
+    "sizes, each once",
+    sizesOf(modes)
+      .map((m) => `${m.width}@${m.rate}`)
+      .join() === "1280@75,1920@60,640@undefined",
+  );
+  framerate.setFrameRate(0);
+  check("no rate", framerate.frameRate() === 60);
 });
 
 await test("a device that doesn't reset", async () => {

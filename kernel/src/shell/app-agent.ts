@@ -10,6 +10,7 @@ import { createElement, useState } from "react";
 import type { ReactNode } from "react";
 import { print } from "jsos:intrinsics";
 import { newScreen } from "@/fb";
+import { setFrameRate } from "@/framerate";
 import { View, render } from "@/react-fb";
 import { BackBuffer } from "./flip";
 import type { Flip } from "./flip";
@@ -133,6 +134,7 @@ onmessage = (e: MessageEvent<ToApp>) => {
     case "init": {
       connect(m.files);
       adopt(m.user);
+      setFrameRate(m.rate);
       width = m.width;
       height = m.height;
       buffers = new BackBuffer(m.pixels, m.width, m.height);
@@ -160,6 +162,9 @@ onmessage = (e: MessageEvent<ToApp>) => {
       root.resize(buffers);
       current = { ...current, width: m.width, height: m.height };
       update?.(current);
+      break;
+    case "rate":
+      setFrameRate(m.rate);
       break;
     case "theme":
       if (current === null) break;
