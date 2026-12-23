@@ -57,6 +57,8 @@ export type Ran = {
    *   one; the end without a last message; a sample mask for a target with one
    *   sample;
    * - lanes that are left behind by a jump;
+   * - a second factor that the multiplier takes for the last one's
+   *   (Wa_18035690555);
    * - an instruction the hardware doesn't have, or this doesn't know.
    */
   faults: Fault[];
@@ -139,6 +141,31 @@ function limits(o: Operand): [number, number] {
   return kind === 0x40 ? [MASK, BYTES] : [SR0, MASK];
 }
 
+/**
+ * Wa_18035690555, as brw_workaround_emit_dummy_mov_mulmac() has it: two in a
+ * row of the same pipe, whose second sources are of the same register, the
+ * later one's a whole register from where its result begins in its own. Either
+ * both are products (or both the halves of long ones), and the first one's
+ * wasn't such a register; or the first is none of those, and the second a half.
+ */
+function confused(a: Step, b: Step): boolean {
+  const kind = ({ i }: Step): number =>
+    ["mul", "mac"].includes(i.op) ? 1 : ["mach", "macl"].includes(i.op) ? 2 : 0;
+  const [p, q] = [a.src[1], b.src[1]];
+  if (a.i.send !== null || b.i.send !== null || a.pipe !== b.pipe) return false;
+  if (kind(b) === 0 || p === undefined || q === undefined) return false;
+  if (p.o.file !== "grf" || q.o.file !== "grf" || p.o.nr !== q.o.nr)
+    return false;
+  const whole = ({ i }: Step, { o, at, size }: Ready): boolean =>
+    i.exec > 1 &&
+    at !== null &&
+    at.every((x, n) => x === at[0] + n * size) &&
+    o.byte === (i.dst?.byte ?? 0);
+  if (!whole(b, q)) return false;
+  if (kind(a) === kind(b)) return !whole(a, p);
+  return kind(a) === 0 && kind(b) === 2;
+}
+
 /** Code that was read already: a shader runs for many threads. */
 type Code = { code: Step[]; at: Uint32Array; index: Map<number, number> };
 const read = new WeakMap<Uint32Array, Code>();
@@ -166,6 +193,8 @@ class Thread {
   private readonly pc = new Int32Array(16);
   private readonly left = new Uint8Array(16);
   private now = 0;
+  /** What came before, syncs aside. */
+  private before: Step | null = null;
 
   constructor(
     private readonly shader: CompiledShader,
@@ -422,6 +451,11 @@ class Thread {
     const { i } = s;
     const wrong = this.board.wait(i);
     if (wrong !== null) this.fault(wrong);
+    if (i.op !== "sync") {
+      if (this.before !== null && confused(this.before, s))
+        this.fault("the multiplier takes its second factor for the last one's");
+      this.before = s;
+    }
     let running = 0;
     for (let l = 0; l < 16; l++) {
       if (this.pc[l] !== byte) continue;

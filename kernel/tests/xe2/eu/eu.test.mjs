@@ -408,6 +408,33 @@ finds(
   ],
   "F@1",
 );
+// (r1's first value for all lanes, and then all of r1.)
+const one1 = scalar(x);
+const twice = [
+  i("mul", grf(21, "f"), [y, one1]),
+  i("mul", grf(20, "f"), [y, x]),
+];
+const nop = i("mov", nothing(), [imm("ud", 0)], { exec: 8, noMask: true });
+const TAKEN = "second factor";
+finds("a second factor that's read otherwise", twice, TAKEN);
+finds("that with something between", [twice[0], nop, twice[1]], null);
+finds(
+  "that with only a sync between",
+  [
+    twice[0],
+    i("sync", null, [nothing()], { ...ONE, sync: "nop", wait: NOT }),
+    twice[1],
+  ],
+  TAKEN,
+);
+finds("the other way round", [twice[1], twice[0]], null);
+finds("the same twice", [twice[1], i("mul", grf(22, "f"), [y, x])], null);
+finds(
+  "a sum before a product",
+  [i("add", grf(21, "f"), [y, one1]), twice[1]],
+  null,
+);
+finds("first factors", [i("mul", grf(21, "f"), [one1, y]), twice[1]], null);
 const address = i("mov", grf(40, "ud"), [imm("ud", 4)], ONE);
 const SET = { ...at(1, "A"), token: 3, mode: "set" };
 finds(

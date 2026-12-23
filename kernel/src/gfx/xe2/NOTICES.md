@@ -66,6 +66,12 @@ isn't the one above is named with its own. Paths are of `src/intel/`.
   which pipe runs what.
 - `compiler/jay/jay_assign_accumulators.c`: what's in acc0 and acc1.
 
+## workarounds.ts
+
+- `compiler/brw/brw_workaround.cpp`
+  (`brw_workaround_emit_dummy_mov_mulmac`): which instructions can't follow
+  each other.
+
 ## optimize/divide.ts
 
 - `src/compiler/nir/nir_lower_idiv.c` (Copyright © 2015 Red Hat; itself after
@@ -98,3 +104,5 @@ isn't the one above is named with its own. Paths are of `src/intel/`.
   `start.ts`, and what a target's message has in it.
 - `compiler/brw/brw_eu.h`, `brw_sampler.c`, `compiler/gen/gen_enums.h`,
   `gen_encoding.cpp`: `units.ts`, the bits of descriptors.
+- `compiler/brw/brw_workaround.cpp`: `index.ts`, the same fault as
+  `workarounds.ts`.

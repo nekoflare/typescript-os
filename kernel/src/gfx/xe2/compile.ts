@@ -8,6 +8,7 @@
 //   select/     a Program to instructions on virtual registers (machine.ts),
 //   messages/   with those that go to other units, and what a thread begins with
 //   registers/  virtual registers to real ones
+//   workarounds.ts  what the hardware gets wrong
 //   waits/      what each instruction has to wait for
 //   encode/     instructions to words, and back, and as text
 //
@@ -27,6 +28,7 @@ import { uniformity } from "./optimize/uniform";
 import { allocate } from "./registers";
 import { select } from "./select";
 import { addWaits } from "./waits";
+import { avoidFaults } from "./workarounds";
 
 export type Options = {
   /** Of the targets a fragment shader is for: with one, the hardware can't be given a sample mask (front/ makes `alive` of it). */
@@ -81,6 +83,7 @@ export function compileShader(
   o.watch?.("select", code);
   const used = allocate(code, o.registers, o.check);
   o.watch?.("registers", code);
+  avoidFaults(code);
   addWaits(code, o.waits);
   o.watch?.("waits", code);
   const real = code.insts.filter((i) => i.op !== "do");
