@@ -67,7 +67,7 @@ export type Variable = {
 type Common = {
   type: Type;
   line: number;
-  /** It writes what others may see: a private variable, or by a pointer. */
+  /** It does what others may see: writes a private variable, or by a pointer, or discards the pixel. */
   effects: boolean;
   /** About how many instructions it is; LONG and more if it's better not done for nothing. */
   cost: number;
@@ -1296,6 +1296,7 @@ class Checker {
       case "continue":
         return { k: "continue", exits: CONTINUE, line };
       case "discard":
+        this.f!.effects = true;
         return { k: "discard", exits: NEXT, line };
     }
   }

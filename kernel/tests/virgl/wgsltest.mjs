@@ -1633,9 +1633,11 @@ struct Out {
 
 const samples = parsed(`${COMMON}
 struct Met { @location(0) which: vec2u, @builtin(sample_mask) there: u32 }
+fn past(x: u32) -> u32 { if (x == 7) { discard; } return x; }
 @fragment fn covers(@builtin(position) place: vec4f) -> Met {
   let x = u32(place.x);
   if (x == 5) { discard; }
+  _ = past(x) + 1;
   return Met(vec2u(x + 1, u32(place.y)), 1u << (x & 3) | 8u);
 }
 @fragment fn each_one(@builtin(position) place: vec4f, @builtin(sample_index) i: u32) -> @location(0) vec4f {
@@ -1687,7 +1689,7 @@ struct Deep { @location(0) color: vec4f, @builtin(frag_depth) depth: f32 }
   });
   await picture("a mask of samples", t, Uint32Array, (x, y) =>
     [0, 1, 2, 3].map((k) =>
-      x !== 5 && (k === 3 || k === (x & 3)) ? (x + 1) * 256 + y : 0,
+      x !== 5 && x !== 7 && (k === 3 || k === (x & 3)) ? (x + 1) * 256 + y : 0,
     ),
   );
   const f = texture("rgba32float", w, h);

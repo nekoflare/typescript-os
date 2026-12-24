@@ -358,6 +358,15 @@ const programs = {
     }
     return vec4u(bitcast<u32>(sum));
   }`),
+  "a discard in what may not be wanted": body(`
+  fn kill(x: i32) -> u32 { if (x > 2) { discard; } return bitcast<u32>(x * x); }
+  fn deeper(x: i32) -> u32 { return kill(x - 1) + 1; }
+  MAIN {
+    var n = select(5u, kill(k.i.x), k.i.y < 0);
+    _ = kill(k.i.z) + 1;
+    n += select(deeper(k.i.w), 7u, true);
+    return vec4u(n);
+  }`),
   "loops of all kinds": body(`MAIN {
     var a = 0; var b = 0; var c = 0;
     loop { a++; if (a == k.i.x) { continue; } b += a; continuing { c++; break if c > 5 + k.i.y; } }
