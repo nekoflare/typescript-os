@@ -120,7 +120,11 @@ refuses Mesa's last messages, which wait for something but have no token.)
 
 ```sh
 iga64 -d -p=2 X.code          # -Xprint-bits: with the bits it's of
+iga64 -a -p=2 -Xauto-deps X.asm -o X.code
 ```
+
+The second finds out by itself what has to be waited for, without looking
+over branches: `waits/intel.test.mjs` holds that against ours.
 
 `ocloc` compiles OpenCL C for the card, without it, for how Intel's compiler
 does a thing; the code's text is a hidden file, `.text.KERNEL.asm`:
