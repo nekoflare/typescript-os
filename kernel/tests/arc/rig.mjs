@@ -406,6 +406,10 @@ export async function runCases(filter = "") {
     if (verbose) console.log(`---- ${name}`);
     const began = performance.now();
     machines = [];
+    // (A case before may have been others' agents (peers.mjs), on a machine that's gone by now.)
+    const { __arcpeers: peers } = globalThis;
+    if (peers !== undefined)
+      Object.assign(peers, { hears: null, post: () => true });
     const bad = [];
     const t = {
       check(what, ok, detail = "") {
