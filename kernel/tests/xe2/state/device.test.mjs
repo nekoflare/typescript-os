@@ -27,7 +27,7 @@ const PIXEL = {
   ...{ rgba16float: 8, rgba32uint: 16 },
 };
 
-for (let round = 0; round < 12; round++) {
+for (let round = 0; round < 14; round++) {
   const gpu = new Gpu(() => below(round % 3 === 0 ? 2 : 9));
   const { device } = await open(gpu);
   const idle = gpu.buffers.size;
@@ -311,6 +311,17 @@ async function drawing() {
   device.destroy();
 }
 {
+  // Its queue was stopped for good: a batch hung, and the driver says so.
+  const { gpu, device, submit } = await drawing();
+  gpu.onBanned(1, "the batch hung");
+  ok(
+    (await device.lost).message === "the batch hung",
+    "it isn't lost when its queue is stopped",
+  );
+  ok((await submit()) === "the batch hung", "it draws without a queue");
+  device.destroy();
+}
+{
   const { gpu, device, submit } = await drawing();
   gpu.onLost("the card is gone");
   ok(
@@ -343,6 +354,44 @@ async function drawing() {
     e.message === "none at all" && gpu.lost === "closed",
     `a device without memory: ${e}`,
   );
+}
+{
+  // The screen: what's in a texture is shown as its rows are, whatever its
+  // width, and until something else is.
+  const gpu = new Gpu(() => below(4));
+  const { device, presenter } = await open(gpu);
+  let last = null;
+  for (const [width, height] of [
+    [1920, 1080],
+    [1366, 768],
+    [641, 479],
+    [1, 1],
+  ]) {
+    const t = presenter.CreateScreen(width, height);
+    const box = { x0: 0, y0: 0, x1: width, y1: height };
+    const e = await presenter
+      .Show(device.createCommandEncoder(), t, box, null)
+      .then(
+        () => null,
+        (x) => x.message,
+      );
+    const { shown } = gpu;
+    ok(
+      e === null &&
+        shown?.buffer === t.block.buffer &&
+        ["width", "height"].every((k) => shown[k] === t[k]) &&
+        shown.stride === t.lay.pitch,
+      () => `${width} by ${height}: ${e}, ${JSON.stringify(shown)}`,
+    );
+    last?.destroy();
+    last = t;
+  }
+  for (let i = 0; i < 9; i++) await new Promise((r) => setImmediate(r));
+  ok(gpu.shown?.buffer === last.block.buffer, "another picture's end hides it");
+  presenter.Hide();
+  ok(gpu.shown === null, "it's still shown");
+  ok(gpu.faults.length === 0, () => gpu.faults.join("\n"));
+  device.destroy();
 }
 {
   // Times: from one to the other, over the clock's end, too.

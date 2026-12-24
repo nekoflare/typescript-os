@@ -160,6 +160,7 @@ class Gpu {
   }
 
   async make(size) {
+    if (!(size > 0) || size % PAGE !== 0) fail(`a buffer of ${size} bytes`);
     await this.late();
     const want = size / PAGE;
     const free = [];
@@ -240,6 +241,8 @@ class Gpu {
       if (typeof b.what !== "string") {
         const o = this.buffers.get(b.what.buffer);
         if (o === undefined || o.freed) return fail("a bind of nothing");
+        if (b.what.offset < 0 || b.what.offset % PAGE !== 0)
+          fail(`a bind from byte ${b.what.offset} of a buffer`);
         if (b.what.offset + b.size > o.size) fail("a bind past a buffer's end");
       }
       // (Null binds can be huge: they're noted where something's asked.)
@@ -305,6 +308,8 @@ class Gpu {
   }
   run(n, batch) {
     const q = this.queues.get(n);
+    if (batch !== null && !(batch >= 0 && batch < 2 ** 48 && batch % 8 === 0))
+      fail(`a batch at ${batch}`);
     const p = q.chain.then(async () => {
       if (q.why !== null) throw new Error(q.why);
       if (batch === null) return;
@@ -392,6 +397,12 @@ class Gpu {
     this.copies++;
     const [a, b] = [this.buffers.get(from), this.buffers.get(to)];
     if (a === undefined || b === undefined) return fail("a copy of nothing");
+    if (
+      !Object.values(r).every((x) => Number.isInteger(x) && x >= 0) ||
+      !(r.width >= 1 && r.height >= 1) ||
+      Math.min(r.stride, r.toStride) < r.width
+    )
+      fail(`rows that make no sense: ${JSON.stringify(r)}`);
     await this.late();
     for (let y = 0; y < r.height; y++)
       for (let x = 0; x < r.width; x += 4) {

@@ -50,15 +50,14 @@ async function open(seed) {
     last = parse(decode(gpu.pieces(at)));
     for (const d of judge(last, gpu, shaders).flat()) drawn.add(d);
   };
-  const { device } = await g.createDevice(gpu, gpu.reach, {}, (...a) => {
+  const made = await g.createDevice(gpu, gpu.reach, {}, (...a) => {
     const s = compiler(...a);
     shaders.push(s);
     return s;
   });
   return {
-    gpu,
-    device,
-    shaders,
+    ...{ gpu, shaders },
+    ...made,
     get batches() {
       return batches;
     },
@@ -343,25 +342,28 @@ await scene("a part", [
 
 // ---------------------------------------------------------------- the compositor
 
-{
+// Read back, and on the screen, where the driver has that (as with gfx=arc).
+for (const onScreen of [false, true]) {
   const c = await open(2);
-  const { device } = c;
+  const { device, presenter } = c;
   const [width, height] = [640, 400];
   const screen = surface(width, height);
   let lost = null;
   const compositor = new g.GpuCompositor(
     device,
-    {
-      CreateScreen: (w, h) =>
-        device.createTexture({
-          size: [w, h],
-          format: "bgra8unorm",
-          usage: 0x15,
-        }),
-      Show: (encoder, texture, box, times) =>
-        device.Submit(encoder, texture, box, screen.pixels, times),
-      Hide() {},
-    },
+    onScreen
+      ? presenter
+      : {
+          CreateScreen: (w, h) =>
+            device.createTexture({
+              size: [w, h],
+              format: "bgra8unorm",
+              usage: 0x15,
+            }),
+          Show: (encoder, texture, box, times) =>
+            device.Submit(encoder, texture, box, screen.pixels, times),
+          Hide() {},
+        },
     { size: () => screen, lost: (why) => (lost = why), onFrame() {} },
   );
   const glass = {
@@ -390,6 +392,11 @@ await scene("a part", [
     layers[1].damage = [{ x: 10, y: 10 + i, w: 100, h: 50 }];
   }
   ok(lost === null, () => `the compositor: ${lost}`);
+  if (onScreen)
+    ok(
+      c.gpu.shown?.width === width && c.gpu.shown.height === height,
+      () => `on the screen is ${JSON.stringify(c.gpu.shown)}`,
+    );
   c.fine("the compositor");
   ok(c.batches >= 4, `the compositor drew ${c.batches} times`);
 }

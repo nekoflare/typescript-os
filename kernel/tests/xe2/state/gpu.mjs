@@ -2,7 +2,9 @@
 // (src/gpu/native/client.ts), with nothing behind it: it has memory, address
 // spaces and a table of what's bound in them, does copies, and shows batches
 // to whoever asks (`onBatch`), without drawing anything. What it's asked for
-// that the driver would refuse, or that comes too early, throws or is told.
+// that the driver would refuse (drivers/arc/native.ts, and
+// src/gpu/native/gpu.ts, which lets go of whoever says what makes no sense),
+// or that comes too early, throws or is told.
 // Copies go by the driver's own commands (drivers/arc/copy.ts), with all it
 // can't put into one.
 import { load } from "../load.mjs";
@@ -11,6 +13,10 @@ const { partsOf, rowCommands } = await load(
   `export { partsOf, rowCommands } from "../drivers/arc/copy";`,
 );
 export const PAGE = 4096;
+/** What the driver has of addresses, and the PATs that programs may bind with (drivers/arc/cache.ts). */
+const VA_END = 2 ** 48;
+const patAllowed = (n) =>
+  Number.isInteger(n) && n >= 0 && n < 28 && !(n >= 16 && n < 20);
 
 /** The hardware's table as GuC has it, of an Arc B580 (its debugfs' hwconfig). */
 const TABLE = [
@@ -82,6 +88,12 @@ export class Gpu {
   buffers = new Map();
   /** What's bound: by address, { size, buffer, offset, pat, write }. */
   bound = new Map();
+  /** What the screen shows: { buffer, width, height, stride }, or null. */
+  shown = null;
+  /** Those there are, by number, as whoever asks has them: a buffer that's to be freed is none any more. */
+  #spaces = new Set();
+  #queues = new Set();
+  #mine = new Map();
   #last = 0;
   #token = 0;
   #done = new Map();
@@ -93,11 +105,12 @@ export class Gpu {
     for (let n = this.late(); n > 0; n--)
       await new Promise((r) => setImmediate(r));
   }
-  /** Does it after what it waits for. */
-  #job(waits, what, done) {
-    const n = ++this.#token;
+  /** Does it after what it waits for. `buffers`: what it takes of them, which aren't freed before it's done. */
+  #job(waits, what, done, buffers = []) {
     for (const w of waits)
       if (!this.#done.has(w)) throw new Error(`token ${w} is nobody's`);
+    const busy = buffers.map((b) => this.#of(this.#mine, b, "buffer"));
+    const n = ++this.#token;
     const came = Promise.all(waits.map((w) => this.#done.get(w))).then(
       async () => {
         await this.#wait();
@@ -112,16 +125,30 @@ export class Gpu {
       },
     );
     this.#done.set(n, came);
+    for (const jobs of busy) jobs.push(came);
     return n;
+  }
+  #of(all, n, what) {
+    if (!all.has(n)) throw new Error(`there's no ${what} ${n}`);
+    return all instanceof Map ? all.get(n) : n;
   }
 
   space() {
-    return ++this.#last;
+    this.#spaces.add(++this.#last);
+    return this.#last;
   }
-  endSpace() {}
+  endSpace(n) {
+    this.#of(this.#spaces, n, "space");
+    this.#spaces.delete(n);
+  }
   async make(size, where) {
     if (!(size > 0 && size % PAGE === 0)) throw new RangeError(`${size} bytes`);
+    if (where !== "vram" && where !== "system")
+      throw new Error(`memory of the kind ${where}`);
+    if (where === "vram" && size > this.facts.vram.total)
+      throw new RangeError(`no ${size} bytes of video memory`);
     const buffer = ++this.#last;
+    this.#mine.set(buffer, []);
     await this.#wait();
     this.buffers.set(buffer, {
       bytes: Buffer.from(new ArrayBuffer(size)),
@@ -133,30 +160,56 @@ export class Gpu {
     throw new Error("nobody adopts here");
   }
   free(buffer, done) {
-    // (After all that was asked for before: a bind of it, too.)
-    const unbind = () => {
+    // It's after copies and binds that take it. The driver knows nothing of
+    // batches that do: it's gone under them, and they don't find it.
+    const jobs = this.#of(this.#mine, buffer, "buffer");
+    this.#mine.delete(buffer);
+    const unbind = async () => {
+      await Promise.all(jobs);
       for (const [va, b] of this.bound)
         if (b.buffer === buffer) this.bound.delete(va);
-      if (!this.buffers.delete(buffer))
-        throw new Error("memory is freed twice");
+      if (this.shown?.buffer === buffer) this.shown = null;
+      this.buffers.delete(buffer);
     };
-    this.#job([...this.#done.keys()], unbind, done);
+    this.#job([], unbind, done);
   }
-  queue(space, kind) {
+  queue(space, kind, { instance, priority }) {
+    this.#of(this.#spaces, space, "space");
     if (kind !== 0) throw new Error(`a queue of kind ${kind}`);
-    return ++this.#last;
+    if (
+      !this.facts.engines.some(
+        (e) => e.kind === kind && e.instance === instance,
+      )
+    )
+      throw new Error(`there's no engine ${kind}:${instance}`);
+    if (![0, 1, 2, 3].includes(priority))
+      throw new Error(`priority ${priority}`);
+    this.#queues.add(++this.#last);
+    return this.#last;
   }
-  endQueue() {}
+  endQueue(n) {
+    this.#of(this.#queues, n, "queue");
+    this.#queues.delete(n);
+  }
   bind(space, all, waits, done) {
+    this.#of(this.#spaces, space, "space");
     return this.#job(
       waits,
       () => {
         for (const { va, size, pat, write, what } of all) {
-          if (va % PAGE !== 0 || size % PAGE !== 0)
+          if (
+            !(va >= 0 && size > 0 && va + size <= VA_END) ||
+            va % PAGE !== 0 ||
+            size % PAGE !== 0
+          )
             throw new Error(`a bind of ${size} at ${va}`);
+          if (!patAllowed(pat)) throw new Error(`PAT ${pat} isn't allowed`);
           const b = this.buffers.get(what.buffer);
-          if (what.offset + size > b.bytes.length)
-            throw new Error("a bind beyond a buffer's end");
+          if (
+            !(what.offset >= 0 && what.offset % PAGE === 0) ||
+            what.offset + size > b.bytes.length
+          )
+            throw new Error("a bind of what isn't in a buffer");
           // (Only this one sees what the CPU's caches have: cache.ts.)
           if (b.where === "system" && pat !== 1)
             throw new Error(`PAT ${pat} for the machine's memory`);
@@ -167,9 +220,13 @@ export class Gpu {
         }
       },
       done,
+      all.map((b) => b.what.buffer),
     );
   }
   run(queue, batch, waits, done) {
+    this.#of(this.#queues, queue, "queue");
+    if (!(batch >= 0 && batch < VA_END && batch % 8 === 0))
+      throw new Error(`no batch is at ${batch}`);
     return this.#job(waits, () => this.onBatch(batch, this), done);
   }
   copy(from, to, r, waits, done) {
@@ -184,6 +241,7 @@ export class Gpu {
         this.#rows(a.bytes, b.bytes, r);
       },
       done,
+      [from, to],
     );
   }
   /** As MEM_COPYs are carried out, which are given where both sides are. */
@@ -212,6 +270,25 @@ export class Gpu {
         }
       }
     }
+  }
+  /** A picture for the screen: of video memory, whose rows are as the display reads them (native.ts' show()). */
+  show(buffer, { width, height, stride }, waits, done) {
+    const show = () => {
+      const { bytes, where } = this.buffers.get(buffer);
+      if (
+        ![width, height, stride].every(Number.isInteger) ||
+        !(width >= 1 && height >= 1 && stride >= width * 4) ||
+        stride % 64 !== 0 ||
+        stride * height > bytes.length
+      )
+        throw new Error(`no picture is ${width}x${height}, ${stride} a row`);
+      if (where !== "vram") throw new Error("only video memory is shown");
+      this.shown = { buffer, width, height, stride };
+    };
+    return this.#job(waits, show, done, [buffer]);
+  }
+  hide() {
+    this.shown = null;
   }
   flush() {}
   async used() {
