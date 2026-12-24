@@ -50,7 +50,7 @@ import { begin, readInput } from "../messages/payload";
 import { half } from "../messages/send";
 import { fetch, HEIGHT, sample, textureSize } from "../messages/texture";
 import { divide } from "../optimize/divide";
-import { FREE, isLeave, plan } from "./plan";
+import { FREE, goesOn, isLeave, plan } from "./plan";
 
 type If = Extract<Node, { k: "if" }>;
 type OpNode = Extract<Node, { k: "op" }>;
@@ -536,7 +536,11 @@ export function select(program: Program, turns: number | null = null): Code {
     flow("break", { flag: FREE, inverse: false, how: "normal" });
   }
 
-  /** If its body ends with a break for some, only the others go on: that's one instruction. */
+  /**
+   * If its body ends with a break for some, only the others go on: that's one
+   * instruction. But lanes that a continue has sent to the end come to it as
+   * well, and nobody has made the flag for them: then it takes two.
+   */
   function loop(body: Block): void {
     const outermost = before === null;
     const at = e.insts.length;
@@ -546,7 +550,11 @@ export function select(program: Program, turns: number | null = null): Code {
     turn();
     const last = body[body.length - 1];
     let predicate: Predicate | null = null;
-    if (last?.k === "if" && last.then.length + last.else.length === 1) {
+    if (
+      last?.k === "if" &&
+      last.then.length + last.else.length === 1 &&
+      !goesOn(body)
+    ) {
       const [yes, no] = [only(last.then), only(last.else)];
       if (yes === "break" || no === "break") {
         inside(body.slice(0, -1), () => {

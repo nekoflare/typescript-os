@@ -114,6 +114,14 @@ export function isLeave(n: Node): boolean {
   return only.k === "break" || only.k === "continue";
 }
 
+/** Whether some lanes go to their loop's next turn from the middle of a block of it. (Those of a loop inside go to that one's.) */
+export const goesOn = (block: Block): boolean =>
+  block.some(
+    (n) =>
+      n.k === "continue" ||
+      (n.k === "if" && (goesOn(n.then) || goesOn(n.else))),
+  );
+
 export function plan(p: Program): Plan {
   /** Every node has a number, in the order they're run; a loop has one for its end, too. */
   const numbers = new Map<Node, number>();
@@ -239,7 +247,7 @@ export function plan(p: Program): Plan {
 
   // Flags: from where a bool's made to its last use, as long as nothing's in
   // between that has blocks of its own, which may need all of them.
-  const goesOn = (n: Node): boolean => blocksOf(n).length === 0 || isLeave(n);
+  const passes = (n: Node): boolean => blocksOf(n).length === 0 || isLeave(n);
   const assign = (block: Block): void => {
     const ends = new Array<number>(FLAGS).fill(-1);
     block.forEach((n, index) => {
@@ -248,7 +256,7 @@ export function plan(p: Program): Plan {
       if (ways.get(n.dst.id) === "view") return;
       const own = uses.get(n.dst.id) ?? [];
       let i = index + 1;
-      while (i < block.length && goesOn(block[i])) i++;
+      while (i < block.length && passes(block[i])) i++;
       const border = i < block.length ? numbers.get(block[i])! : Infinity;
       const near = own.filter(
         (u) => u.need === "test" && u.block === block && u.at <= border,
