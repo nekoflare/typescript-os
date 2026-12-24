@@ -70,14 +70,25 @@ jsval jsos_intrinsic_print(jsval v) {
   return JS_UNDEFINED;
 }
 
-// kernelLog(): what was printed, as UTF-8, as far as it's kept (the last
-// 256 KiB), in a new Uint8Array.
-jsval jsos_intrinsic_kernelLog(void) {
-  uint64_t end = log_end, from = end > LOG_BYTES ? end - LOG_BYTES : 0;
+// kernelLogged(): how many bytes were ever printed.
+jsval jsos_intrinsic_kernelLogged(void) { return js_from_double((double)log_end); }
+
+// kernelLog(from, to): the bytes from..to of all that was printed, as UTF-8,
+// in a new Uint8Array: as far as they're kept (the last 256 KiB), so it's the
+// first of them that are missing.
+jsval jsos_intrinsic_kernelLog(jsval vfrom, jsval vto) {
+  double first = js_to_number(vfrom), last = js_to_number(vto);
+  uint64_t end = log_end, kept = end > LOG_BYTES ? end - LOG_BYTES : 0;
+  if (last < (double)end) end = last > 0 ? (uint64_t)last : 0;
+  uint64_t from = first > 0 ? (uint64_t)first : 0;
+  if (from < kept) from = kept;
+  if (from > end) from = end;
   jsval bytes = jsos_typed_array_new(JSOS_TA_UINT8, end - from);
   uint8_t *out = jsos_ta_data(bytes);
   uint64_t flags = jsos_irq_save();
-  for (uint64_t i = from; i < end; i++) out[i - from] = (uint8_t)log_ring[i % LOG_BYTES];
+  // (Another agent may have printed since: what that took the place of is spaces.)
+  for (uint64_t i = from; i < end; i++)
+    out[i - from] = i + LOG_BYTES < log_end ? ' ' : (uint8_t)log_ring[i % LOG_BYTES];
   jsos_irq_restore(flags);
   return bytes;
 }

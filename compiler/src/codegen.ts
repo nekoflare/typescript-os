@@ -51,7 +51,8 @@ export const INTRINSICS_MODULE = "jsos:intrinsics";
 /** (name, arity). Each is `jsval jsos_intrinsic_<name>(jsval x arity)`. */
 export const INTRINSICS: ReadonlyMap<string, number> = new Map([
   ["print", 1],
-  ["kernelLog", 0],
+  ["kernelLogged", 0],
+  ["kernelLog", 2],
   ["gc", 0],
   ["fbWidth", 0],
   ["fbHeight", 0],

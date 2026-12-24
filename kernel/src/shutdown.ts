@@ -6,6 +6,7 @@ import { unmounted } from "./drives";
 import { sharesUnmounted } from "./shares";
 import { Files } from "./fs/client";
 import { ROOT } from "./fs/vnode";
+import { endKernelLog } from "./hw/driverlogs";
 import { powerOff, reboot } from "./hw/power";
 import { stopPrograms } from "./posix/service";
 import { currentUser, logOff } from "./session";
@@ -47,6 +48,7 @@ export function shutDown(restart: boolean): void {
     if (currentUser() !== null) await settled("logging off", logOff());
     await settled("ending programs", stopPrograms());
     await settled("unmounting", Promise.all([unmounted(), sharesUnmounted()]));
+    await settled("writing the log", endKernelLog());
     await settled("writing to the disks", endFiles(), WRITING);
     if (restart) reboot();
     powerOff();

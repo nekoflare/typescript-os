@@ -2,8 +2,10 @@
 declare module "jsos:intrinsics" {
   /** Writes ToString(value) and a newline to the console (COM1 in the kernel). */
   export function print(value: unknown): void;
-  /** What was printed, as UTF-8, as far as it's kept (the last 256 KiB). */
-  export function kernelLog(): Uint8Array;
+  /** How many bytes were ever printed. */
+  export function kernelLogged(): number;
+  /** The bytes from..to of all that was printed, as UTF-8, as far as they're kept (the last 256 KiB): it's the first of them that are missing. */
+  export function kernelLog(from: number, to: number): Uint8Array;
   /** Forces a garbage collection. */
   export function gc(): void;
 

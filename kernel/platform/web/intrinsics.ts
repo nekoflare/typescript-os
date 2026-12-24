@@ -67,6 +67,7 @@ export function print(value: unknown): void {
   toPage({ type: "print", agent: self(), text: String(value) });
 }
 
+export const kernelLogged = (): number => 0;
 export const kernelLog = (): Uint8Array => new Uint8Array(0);
 
 export function gc(): void {}

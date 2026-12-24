@@ -5,14 +5,22 @@
 // agents ask for files as whoever is.) Each begins with which boot and which
 // build it's of, and a line has the seconds since the start.
 //
-// All that the kernel prints is in /var/log/kernel.log besides, from before
-// the first driver that's a file is loaded, and as far as the last step
-// that was kept: so it's there after a boot that ended in the middle.
+// All that the kernel prints is in /var/log/kernel.log besides
+// (kernellog.ts), from before the first driver that's a file is loaded, with
+// each step that's kept, and then for as long as the system runs: so it's
+// there after a boot that ended in the middle, and says what went wrong
+// later.
 //
 // The boot option log=SECONDS holds the desktop back that long once drivers
 // are ready, or until a key's pressed, with what came of them in large
 // letters and their lines above it, for a photograph.
-import { bootOption, kernelLog, print, timeNow } from "jsos:intrinsics";
+import {
+  bootOption,
+  kernelLog,
+  kernelLogged,
+  print,
+  timeNow,
+} from "jsos:intrinsics";
 import {
   clear,
   font,
@@ -24,9 +32,11 @@ import {
 } from "@/fb";
 import { Files } from "@/fs/client";
 import { ROOT } from "@/fs/vnode";
+import { clearInterval, setInterval } from "@/globals";
 import { onDriverEnded } from "./agent";
 import { KEPT, LINE, OVER } from "./driverlog";
 import { pollInput, setInputSink } from "./input/inputdev";
+import { KernelLog } from "./kernellog";
 import { handle } from "./link";
 import { fold, page } from "./logpage";
 import { sleep, waitFor } from "./wait";
@@ -37,8 +47,8 @@ const BEFORE = 5;
 /** A log that's longer than that ends there: whoever writes it writes for ever. */
 const MAX_BYTES = 8 << 20;
 const MAX_LINE = 1000;
-/** As much as kernelLog() has (boot.c): from then on the first of it is gone. */
-const KERNEL_BYTES = 256 << 10;
+/** How often it's looked whether something new was printed (ms). (The filesystem writes it to the disk some seconds after.) */
+const KERNEL_MS = 2000;
 /** What image's build it is, which the build writes beside the kernel (GNUmakefile). */
 const BUILD = "/boot/build.txt";
 /** The options that tell one try from another. Not all there are: nothing that's of the machine or who uses it. */
@@ -48,11 +58,14 @@ const OPTIONS = [
   "arc.modes",
   "arc.slpc",
   "arc.nolog",
+  "gfx",
   "log",
   "disks",
   "drivers",
   "look",
+  "mode",
   "scale",
+  "verify",
   "root",
 ];
 
@@ -185,34 +198,32 @@ function logOf(name: unknown, agent: number): Kept {
 
 // ---------------------------------------------------------------- the kernel's
 
-/** /var/log/kernel.log, how much of kernelLog() it has, and what's being done with it. */
-let kernelPath: string | null = null;
-let kernelHas = 0;
-let kernelLast: Promise<void> | null = null;
-
+const kernel = new KernelLog(
+  { logged: kernelLogged, log: kernelLog },
+  {
+    begin,
+    append: (path, bytes) => files.writeFile(path, bytes, { append: true }),
+  },
+  timeNow,
+  (why) => print(`${DIR}/kernel.log: ${why}`),
+);
 /** Has it in /var/log/kernel.log, all that was printed until now. (Not synced.) */
-function keepKernel(): Promise<void> {
-  const more = async (): Promise<void> => {
-    kernelPath ??= await begin("kernel");
-    const all = kernelLog();
-    if (all.length < KERNEL_BYTES) {
-      if (all.length > kernelHas)
-        await files.writeFile(kernelPath, all.subarray(kernelHas), {
-          append: true,
-        });
-      kernelHas = all.length;
-      return;
-    }
-    // The first of it is gone from the kernel's memory: what's new can't be told.
-    const h = new TextEncoder().encode(`${(await head()).join("\n")}\n\n`);
-    const whole = new Uint8Array(h.length + all.length);
-    whole.set(h);
-    whole.set(all, h.length);
-    await files.writeFile(kernelPath, whole);
-  };
-  return (kernelLast = (kernelLast ?? Promise.resolve())
-    .then(more)
-    .catch((e: unknown) => print(`${DIR}/kernel.log: ${why(e)}`)));
+const keepKernel = (): Promise<void> => kernel.keep();
+
+let looking = 0;
+/** And from now on whatever is printed, where that's there after the power was off. */
+async function goOn(): Promise<void> {
+  if (looking !== 0 || !(await lasts())) return;
+  looking = setInterval(() => {
+    if (kernel.behind) void keepKernel();
+  }, KERNEL_MS);
+  await keepKernel();
+}
+/** The system's about to end, and files after this: the last of it. */
+export async function endKernelLog(): Promise<void> {
+  if (looking === 0) return;
+  clearInterval(looking);
+  await keepKernel();
 }
 
 // ---------------------------------------------------------------- the screen
@@ -357,6 +368,9 @@ export function startDriverLogs(): void {
       if (l.agent === agent && l.result === null)
         over(l, `STOP: the driver itself ended: ${what}`);
   });
+  // (Not in the scripted session, whose files and disks are compared.)
+  if (bootOption("script") === undefined)
+    void goOn().catch((e: unknown) => print(`${DIR}/kernel.log: ${why(e)}`));
   if (logOption() === null) return;
   waitFor(
     head().then((h) => show([...h, ""])),
@@ -420,7 +434,7 @@ export function holdDriverLogs(): void {
       results.push("No driver that keeps a log was started");
       lines.push(
         ...new TextDecoder()
-          .decode(kernelLog())
+          .decode(kernelLog(0, kernelLogged()))
           .trimEnd()
           .split("\n")
           .slice(-60),
