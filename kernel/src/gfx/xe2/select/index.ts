@@ -20,6 +20,7 @@ import {
   accumulator,
   as,
   imm,
+  LANES,
   lanes,
   negated,
   nothing,
@@ -174,12 +175,14 @@ export function select(program: Program, turns: number | null = null): Code {
       (s) =>
         s.kind !== "target" && s.group === b.group && s.binding === b.binding,
     );
+  // (Of one lane first.)
   let scratch = 0;
   const bases = program.stacks.map((s) => {
     const at = scratch;
     scratch += stackBytes(s);
     return at;
   });
+  scratch *= LANES;
   const wrong = (what: string): never => {
     throw new CompilerError(e.line, "select", what);
   };

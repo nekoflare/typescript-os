@@ -347,7 +347,8 @@ for (const targets of [0, 1, 2])
     { id: 1, name: "big", size: 1001 },
   ];
   const p = program("fragment", [], [], { stacks: [small, big, small] });
-  ok(memory.stackBytes(big) === 1001 * 64, "a stack's bytes");
+  ok(memory.stackBytes(big) === 1001 * 4, "a stack's bytes");
+  const each = 2 * memory.stackBytes(small) + memory.stackBytes(big);
   const surface = 0x12345400;
   const taken = new Map();
   for (const stack of [small, big])
@@ -405,7 +406,7 @@ for (const targets of [0, 1, 2])
           ok(more <= 0xffff, `${more}`);
           for (const lane of LANES) {
             const n = kind === "lanes" ? lane * 4 : 37;
-            const right = base + lane * stack.size * 4 + n * 4;
+            const right = base + lane * each + n * 4;
             for (const s of [store, fetch])
               ok(
                 !((run >> lane) & 1) || s.payload[0][lane] + more === right,
@@ -414,7 +415,8 @@ for (const targets of [0, 1, 2])
                   `${s.payload[0][lane] + more}, not ${right}`,
               );
             ok(right % 4 === 0 && right >= base, "an address");
-            ok(right + count * 4 <= base + memory.stackBytes(stack), "its end");
+            const own = right - base - lane * each;
+            ok(own + count * 4 <= memory.stackBytes(stack), "its end");
             some.forEach((v, k) => {
               if (!((run >> lane) & 1)) return;
               const got = store.payload[1][k * 16 + lane];

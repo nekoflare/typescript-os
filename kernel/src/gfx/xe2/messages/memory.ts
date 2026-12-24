@@ -106,14 +106,20 @@ const STATE = 0xfffffc00;
 const STACKS = 0;
 const SPILLS = 4;
 
-/** Has a0 and the lanes' places in stacks ready: begin() does it, if there are stacks. */
+/**
+ * Has a0 ready, and where each lane's stacks begin: begin() does it, if there
+ * are any. A lane's are all in one piece, one after the other, and then come
+ * the next lane's: so it's one register for all of them, which is kept as
+ * long as there's one in use.
+ */
 export function beginStacks(
   e: Emitter,
   header: Virtual,
   stacks: readonly Stack[],
-): Map<number, Virtual> {
-  const made = new Map<number, Virtual>();
-  if (stacks.length === 0) return made;
+): Virtual | null {
+  if (stacks.length === 0) return null;
+  const bytes = stacks.reduce((sum, s) => sum + stackBytes(s), 0);
+  if (bytes > 0xffff) wrong(e, `stacks of ${bytes} bytes for each lane`);
   const state = address(STACKS);
   e.emit("and", to(state), [packed(header, "ud", 5), imm("ud", STATE)], ONE);
   e.emit("shr", to(state), [state, imm("ud", 4)], ONE);
@@ -123,17 +129,11 @@ export function beginStacks(
   const low = lanes(numbers, "uw");
   e.emit("mov", to(low), [imm("uv", 0x76543210)], eight);
   e.emit("add", to({ ...low, byte: 16 }), [low, imm("uw", 8)], eight);
-  for (const { size } of stacks) {
-    if (made.has(size)) continue;
-    const bytes = size * 4;
-    if (bytes > 0xffff) wrong(e, `a stack of ${size} values`);
-    // (Whatever lanes run: it's the same for good.)
-    const places = lanes(e.lanes(`places in stacks of ${size}`), "ud");
-    e.emit("mov", to(places), [low], all);
-    e.emit("mul", to(places), [places, imm("uw", bytes)], all);
-    made.set(size, places.virtual!);
-  }
-  return made;
+  // (Whatever lanes run: it's the same for good.)
+  const places = lanes(e.lanes("places of stacks"), "ud");
+  e.emit("mov", to(places), [low], all);
+  e.emit("mul", to(places), [places, imm("uw", bytes)], all);
+  return places.virtual!;
 }
 
 /** Where a lane's values are: an address of each, and what the message adds to it. */
@@ -144,9 +144,8 @@ function place(
   base: number,
   at: Operand,
 ): { address: Operand; more: number } {
-  const own = start.stacks.get(stack.size);
-  if (own === undefined) wrong(e, `${stack.name} isn't one of the program's`);
-  const places = lanes(own, "ud");
+  if (start.stacks === null) wrong(e, `the program hasn't said ${stack.name}`);
+  const places = lanes(start.stacks, "ud");
   if (at.file === "imm") {
     const more = base + at.bits * 4;
     if (more <= STATE_OFFSETS) return { address: places, more };
@@ -165,8 +164,8 @@ function place(
 
 /**
  * Each lane's own value `at` (ud, in values) of a stack that begins at byte
- * `base` of the thread's scratch memory, and those after it: as loadLanes. A
- * lane's stack is in one piece, all lanes' one after the other.
+ * `base` of what the lane has for its stacks, and those after it: as
+ * loadLanes.
  */
 export function peek(
   e: Emitter,
@@ -224,8 +223,8 @@ export function poke(
     gather(e, what, values),
   );
 }
-/** What a stack takes of a thread's scratch memory, in bytes: so that the next begins at a register's. */
-export const stackBytes = (s: Stack): number => s.size * 4 * LANES;
+/** What a stack takes of each lane's part of scratch memory, in bytes: the next one begins there. (There are LANES such parts.) */
+export const stackBytes = (s: Stack): number => s.size * 4;
 
 /** Whole registers that spill() and fill() need for themselves besides: registers/ keeps them free, if it spills at all. */
 export const SPILL_NEEDS = 1;

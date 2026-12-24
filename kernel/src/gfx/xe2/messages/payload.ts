@@ -36,8 +36,8 @@ export type Start = {
   readonly header: Virtual;
   /** A vertex shader's: where in the URB its vertices go. */
   readonly handles: Virtual | null;
-  /** For each size of a stack: at which byte each lane's own begins. */
-  readonly stacks: ReadonlyMap<number, Virtual>;
+  /** At which byte of scratch memory each lane's stacks begin, if there are any. */
+  readonly stacks: Virtual | null;
   /** By vertex element and component (element * 4 + component): those the program has. */
   readonly elements: ReadonlyMap<number, Virtual>;
   /** The two barycentric coordinates. */
