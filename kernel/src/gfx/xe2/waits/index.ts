@@ -63,29 +63,30 @@ const isMessage = (i: Inst): boolean => i.send !== null;
 /** Those that do nothing, and of which nobody says that they'd wait. */
 const NOTHING = new Set(["do", "nop", "sync"]);
 const BRANCHES = new Set("if else endif while break cont".split(" "));
+const UNCOUNTED = new Set("sync do nop illegal".split(" "));
+const FLOATS = new Set("f hf bf vf".split(" "));
 
 /** The in-order pipe that runs it: by what it writes, as Mesa and Intel's IGA have it for Xe2 (64-bit integers are I's there). "": none, and it's not counted. */
 export function pipeOf(i: Inst): Pipe {
   if (isMessage(i)) return "";
-  if (["sync", "do", "nop", "illegal"].includes(i.op)) return "";
+  if (UNCOUNTED.has(i.op)) return "";
   if (BRANCHES.has(i.op)) return "I";
   if (i.op === "math") return "M";
   const type = (i.dst ?? i.src[0]).type;
   if (type === "df") return "L";
-  return ["f", "hf", "bf", "vf"].includes(type) ? "F" : "I";
+  return FLOATS.has(type) ? "F" : "I";
 }
 
 /** The pipe that a distance is of if none is said, which it can't be next to a token: the one of the sources' types. "" if they aren't all alike: jay goes by the first, brw by any. */
 function saidBySources(i: Inst): Pipe {
-  const pipes = new Set(
-    i.src
-      .filter((s) => !isNothing(s))
-      .map((s): Pipe => {
-        if (SIZE[s.type] === 8) return "";
-        return ["f", "hf", "bf", "vf"].includes(s.type) ? "F" : "I";
-      }),
-  );
-  return pipes.size === 1 ? [...pipes][0] : "";
+  let said: Pipe | null = null;
+  for (const s of i.src) {
+    if (isNothing(s)) continue;
+    const pipe = SIZE[s.type] === 8 ? "" : FLOATS.has(s.type) ? "F" : "I";
+    if (said !== null && said !== pipe) return "";
+    said = pipe;
+  }
+  return said ?? "";
 }
 
 /**
@@ -144,25 +145,22 @@ const FLAGS = ACCUMULATORS + 1;
 const ADDRESS = FLAGS + 16;
 const PLACES = ADDRESS + 1;
 
-function eachPlace(t: Touch, each: (place: number) => void): void {
-  if (t.file === "arf") {
-    const kind = t.nr & 0xf0;
-    if (kind === ARF.FLAG) each(FLAGS + (t.nr & 0x0f));
-    if (kind === ARF.ACCUMULATOR) each(ACCUMULATORS);
-    if (kind === ARF.ADDRESS) each(ADDRESS);
-    return;
-  }
-  const to = Math.ceil(t.to / 4);
-  for (let p = t.from >> 2; p < to; p++) each(p);
-}
 /** Within a pipe the hardware sees to these by itself. */
 const isSeenTo = (place: number): boolean =>
   place >= ACCUMULATORS && place < ADDRESS;
 
 /** State, control, which lanes run, time and the like: nobody keeps account of those, so what reads or writes them waits for everything, and so does what comes next. */
 function isSpecial(t: Touch): boolean {
-  const known: number[] = [ARF.ADDRESS, ARF.ACCUMULATOR, ARF.FLAG];
-  return t.file === "arf" && !known.includes(t.nr & 0xf0);
+  if (t.file !== "arf") return false;
+  const kind = t.nr & 0xf0;
+  return kind !== ARF.ADDRESS && kind !== ARF.ACCUMULATOR && kind !== ARF.FLAG;
+}
+
+/** The greatest number from `begin` to before `end`. */
+function latest(all: Int32Array, begin: number, end: number): number {
+  let most = 0;
+  for (let k = begin; k < end; k++) if (all[k] > most) most = all[k];
+  return most;
 }
 
 /** In-order instructions, in the order they're in memory: what's come to by a branch has nothing to wait for, so going on from what's before it is never too little. */
@@ -170,60 +168,64 @@ class InOrder {
   /** How many there were of each pipe, and up to which they're done. */
   private readonly count = [0, 0, 0, 0];
   private readonly done = [0, 0, 0, 0];
-  /** For each place and pipe: which one last wrote or read it, counted from 1. */
-  private readonly wrote = new Int32Array(PLACES * 4);
-  private readonly read = new Int32Array(PLACES * 4);
+  /** For each pipe and place: which one last wrote or read it, counted from 1. */
+  private readonly wrote = PIPES.map(() => new Int32Array(PLACES));
+  private readonly read = PIPES.map(() => new Int32Array(PLACES));
   /** The one before had to do with something special. */
   private special = false;
 
   /** What it has to wait for, and then has waited for. */
-  wait(i: Inst): { distance: number; pipe: Pipe } {
+  wait({ inst: i, given, taken }: Known): { distance: number; pipe: Pipe } {
     const own = PIPES.indexOf(pipeOf(i) as "F");
     const last = [0, 0, 0, 0];
-    let special = this.special;
-    reads(i, (t) => {
-      special ||= isSpecial(t);
-      eachPlace(t, (place) => {
-        for (let p = 0; p < 4; p++) {
-          const at = this.wrote[place * 4 + p];
-          if (p === own && (isSeenTo(place) || this.count[p] - at >= FAR[p]))
-            continue;
-          last[p] = Math.max(last[p], at);
-        }
-      });
-    });
-    writes(i, (t) => {
-      special ||= isSpecial(t);
-      eachPlace(t, (place) => {
-        for (let p = 0; p < 4; p++) {
-          const at = place * 4 + p;
-          if (p !== own)
-            last[p] = Math.max(last[p], this.wrote[at], this.read[at]);
-        }
-      });
-    });
-    if (special) {
-      if (isCertain(i)) this.count.forEach((c, p) => (this.done[p] = c));
+    if (this.special || given.special || taken.special) {
+      if (isCertain(i))
+        for (let p = 0; p < 4; p++) this.done[p] = this.count[p];
       return { distance: 1, pipe: "A" };
     }
-    const open = [0, 1, 2, 3].filter((p) => last[p] > this.done[p]);
-    if (open.length === 0) return { distance: 0, pipe: "" };
-    const back = open.map((p) => this.count[p] - last[p] + 1);
-    const distance = Math.max(1, Math.min(7, ...back));
-    const pipe = open.length === 1 ? PIPES[open[0]] : "A";
+    for (let n = 0; n < taken.places.length; n += 2) {
+      const begin = taken.places[n];
+      const end = taken.places[n + 1];
+      for (let p = 0; p < 4; p++) {
+        if (p === own && isSeenTo(begin)) continue;
+        const at = latest(this.wrote[p], begin, end);
+        if (p === own && this.count[p] - at >= FAR[p]) continue;
+        if (at > last[p]) last[p] = at;
+      }
+    }
+    for (let n = 0; n < given.places.length; n += 2) {
+      const begin = given.places[n];
+      const end = given.places[n + 1];
+      for (let p = 0; p < 4; p++) {
+        if (p === own) continue;
+        const wrote = latest(this.wrote[p], begin, end);
+        const read = latest(this.read[p], begin, end);
+        last[p] = Math.max(last[p], wrote, read);
+      }
+    }
+    // One pipe can be said, or all of them.
+    let pipe: Pipe = "";
+    let distance = 7;
+    for (let p = 0; p < 4; p++) {
+      if (last[p] <= this.done[p]) continue;
+      pipe = pipe === "" ? PIPES[p] : "A";
+      distance = Math.min(distance, this.count[p] - last[p] + 1);
+    }
+    if (pipe === "") return { distance: 0, pipe };
+    distance = Math.max(1, distance);
     // (All pipes are waited for then, also those that needn't be.)
     if (isCertain(i))
-      for (const p of pipe === "A" ? [0, 1, 2, 3] : open)
-        this.done[p] = Math.max(this.done[p], this.count[p] + 1 - distance);
+      for (let p = 0; p < 4; p++)
+        if (pipe === "A" || pipe === PIPES[p])
+          this.done[p] = Math.max(this.done[p], this.count[p] + 1 - distance);
     return { distance, pipe };
   }
 
   /** It has begun. */
-  note(i: Inst): void {
+  note({ inst: i, given, taken }: Known): void {
     // (If it may not have run, it may not have waited, either.)
     if (isCertain(i)) this.special = false;
-    reads(i, (t) => (this.special ||= isSpecial(t)));
-    writes(i, (t) => (this.special ||= isSpecial(t)));
+    this.special ||= given.special || taken.special;
     const pipe = pipeOf(i);
     if (pipe === "") return;
     const p = PIPES.indexOf(pipe as "F");
@@ -232,8 +234,10 @@ class InOrder {
     // they aren't counted, and are taken for the next one there is.
     const at = this.count[p] + 1;
     if (!BRANCHES.has(i.op)) this.count[p] = at;
-    reads(i, (t) => eachPlace(t, (k) => (this.read[k * 4 + p] = at)));
-    writes(i, (t) => eachPlace(t, (k) => (this.wrote[k * 4 + p] = at)));
+    for (let n = 0; n < taken.places.length; n += 2)
+      this.read[p].fill(at, taken.places[n], taken.places[n + 1]);
+    for (let n = 0; n < given.places.length; n += 2)
+      this.wrote[p].fill(at, given.places[n], given.places[n + 1]);
   }
 }
 
@@ -242,71 +246,141 @@ class InOrder {
 // Messages are kept account of by whole registers, a bit each; then come a0
 // and the flags, which they read as well. (jay leaves a0 out; brw doesn't.)
 const WORDS = 5;
-function bits(of: typeof reads, i: Inst): Int32Array {
-  const all = new Int32Array(WORDS);
+/** What an instruction reads, or writes. */
+type Touched = {
+  /** A bit for each register, a0 and the flags. */
+  readonly bits: Int32Array;
+  /** Places of in-order instructions' account: of each piece the first, and the one after its last. */
+  readonly places: number[];
+  /** Any of it is special. */
+  special: boolean;
+};
+function touched(of: typeof reads, i: Inst): Touched {
+  const all: Touched = {
+    bits: new Int32Array(WORDS),
+    places: [],
+    special: false,
+  };
   of(i, (t) => {
-    let from = Math.floor(t.from / GRF);
-    let to = Math.ceil(t.to / GRF);
+    let from = t.from >> 6;
+    let to = (t.to + GRF - 1) >> 6;
+    if (isSpecial(t)) {
+      all.special = true;
+      return;
+    }
     if (t.file === "arf") {
       const kind = t.nr & 0xf0;
-      if (kind === ARF.ADDRESS) from = GRFS;
-      else if (kind === ARF.FLAG) from = GRFS + 1 + (t.nr & 0x0f);
-      else return;
+      const flag = t.nr & 0x0f;
+      if (kind === ARF.ADDRESS) {
+        from = GRFS;
+        all.places.push(ADDRESS, ADDRESS + 1);
+      } else if (kind === ARF.FLAG) {
+        from = GRFS + 1 + flag;
+        all.places.push(FLAGS + flag, FLAGS + flag + 1);
+      } else {
+        all.places.push(ACCUMULATORS, ACCUMULATORS + 1);
+        return;
+      }
       to = from + 1;
-    }
-    for (let r = from; r < to; r++) all[r >> 5] |= 1 << (r & 31);
+    } else all.places.push(t.from >> 2, (t.to + 3) >> 2);
+    for (let r = from; r < to; r++) all.bits[r >> 5] |= 1 << (r & 31);
   });
   return all;
+}
+
+// (Functions of arrays: our compiler makes good loops of them.)
+/** Whether they have a bit both, the first from `at` on. */
+function meet(a: Int32Array, at: number, b: Int32Array): boolean {
+  for (let w = 0; w < 5; w++) if ((a[at + w] & b[w]) !== 0) return true;
+  return false;
+}
+function meetEither(all: Int32Array, a: Int32Array, b: Int32Array): boolean {
+  for (let w = 0; w < 5; w++) if ((all[w] & (a[w] | b[w])) !== 0) return true;
+  return false;
+}
+/** Which bits were new, in any word. */
+function join(to: Int32Array, from: Int32Array, words: number): number {
+  let more = 0;
+  for (let k = 0; k < words; k++) {
+    more |= from[k] & ~to[k];
+    to[k] |= from[k];
+  }
+  return more;
+}
+/** What's in any of the sets. */
+function together(all: Int32Array, bits: Int32Array, words: number): void {
+  for (let w = 0; w < 5; w++) all[w] = 0;
+  for (let k = 0; k < words; k += 5)
+    for (let w = 0; w < 5; w++) all[w] |= bits[k + w];
 }
 
 /** For each token what its message, if it's still on its way, will write ("dst"), and what it may not have read yet ("src"). */
 class Tokens {
   readonly bits = new Int32Array(SBIDS * 2 * WORDS);
+  /** All of them together: most instructions have to do with none. */
+  private readonly all = new Int32Array(WORDS);
+  /** Which of the sets have any bits: a bit each, dst's the even ones. */
+  private some = 0;
 
   /** Adds what may be on its way there; true if that's new here. */
   merge(other: Tokens): boolean {
-    let changed = false;
-    for (let k = 0; k < this.bits.length; k++) {
-      const both = this.bits[k] | other.bits[k];
-      if (both !== this.bits[k]) changed = true;
-      this.bits[k] = both;
-    }
-    return changed;
+    if (other.some === 0) return false;
+    this.some |= other.some;
+    join(this.all, other.all, WORDS);
+    return join(this.bits, other.bits, this.bits.length) !== 0;
   }
   copy(): Tokens {
     const made = new Tokens();
     made.bits.set(this.bits);
+    made.all.set(this.all);
+    made.some = this.some;
     return made;
   }
-  private at(token: number, src: boolean): number {
-    return (token * 2 + (src ? 1 : 0)) * WORDS;
+  /** Whether any token has to do with what's read or written. */
+  anyMeets(reads: Int32Array, writes: Int32Array): boolean {
+    return meetEither(this.all, reads, writes);
   }
   meets(token: number, src: boolean, set: Int32Array): boolean {
-    const at = this.at(token, src);
-    for (let w = 0; w < WORDS; w++)
-      if ((this.bits[at + w] & set[w]) !== 0) return true;
-    return false;
+    const at = (token * 2 + (src ? 1 : 0)) * WORDS;
+    return this.busy(token, src) && meet(this.bits, at, set);
   }
   busy(token: number, src: boolean): boolean {
-    const at = this.at(token, src);
-    return this.bits.subarray(at, at + WORDS).some((w) => w !== 0);
+    return ((this.some >>> (token * 2 + (src ? 1 : 0))) & 1) !== 0;
   }
   /** Waited for: once the result is there, the payload has been read. */
   clear(token: number, alsoDst: boolean): void {
-    const from = this.at(token, !alsoDst);
-    this.bits.fill(0, from, this.at(token, true) + WORDS);
+    const n = token * 2;
+    const goes = (alsoDst ? 3 : 2) << n;
+    if ((this.some & goes) === 0) return;
+    this.bits.fill(0, (alsoDst ? n : n + 1) * WORDS, (n + 2) * WORDS);
+    this.some &= ~goes;
+    together(this.all, this.bits, this.bits.length);
   }
   set(token: number, dst: Int32Array, src: Int32Array): void {
-    this.bits.set(dst, this.at(token, false));
-    this.bits.set(src, this.at(token, true));
+    // (What was there goes.)
+    this.clear(token, true);
+    const { bits, all } = this;
+    const at = token * 2 * WORDS;
+    let given = 0;
+    let read = 0;
+    for (let w = 0; w < WORDS; w++) {
+      bits[at + w] = dst[w];
+      bits[at + WORDS + w] = src[w];
+      all[w] |= dst[w] | src[w];
+      given |= dst[w];
+      read |= src[w];
+    }
+    const some = (given !== 0 ? 1 : 0) | (read !== 0 ? 2 : 0);
+    this.some |= some << (token * 2);
   }
 }
 
 type Needs = { dst: number; src: number };
 type Known = {
-  inst: Inst;
-  reads: Int32Array;
-  writes: Int32Array;
+  readonly inst: Inst;
+  /** What it reads, and what it writes. */
+  readonly taken: Touched;
+  readonly given: Touched;
   /** A message's; -1: it has none. */
   token: number;
 };
@@ -314,11 +388,14 @@ type Known = {
 /** What an instruction waits for, a bit for each token; `state` is then as after it. */
 function step(state: Tokens, k: Known, choose?: (needs: Needs) => void): Needs {
   const needs: Needs = { dst: 0, src: 0 };
+  const taken = k.taken.bits;
+  const given = k.given.bits;
   const last = k.inst.send?.eot === true;
-  for (let t = 0; t < SBIDS; t++) {
+  const any = last || state.anyMeets(taken, given);
+  for (let t = 0; any && t < SBIDS; t++) {
     if (
-      state.meets(t, false, k.reads) ||
-      state.meets(t, false, k.writes) ||
+      state.meets(t, false, taken) ||
+      state.meets(t, false, given) ||
       // (What a message writes would come to a thread that's over. Mesa's
       // compilers and Intel's let it, but don't say why they may, and it
       // takes next to no time to wait.)
@@ -326,7 +403,7 @@ function step(state: Tokens, k: Known, choose?: (needs: Needs) => void): Needs {
     ) {
       needs.dst |= 1 << t;
       state.clear(t, true);
-    } else if (state.meets(t, true, k.writes)) {
+    } else if (state.meets(t, true, given)) {
       needs.src |= 1 << t;
       state.clear(t, false);
     }
@@ -342,7 +419,7 @@ function step(state: Tokens, k: Known, choose?: (needs: Needs) => void): Needs {
     needs.dst |= bit;
     needs.src &= ~bit;
   }
-  state.set(k.token, k.writes, k.reads);
+  state.set(k.token, given, taken);
   return needs;
 }
 
@@ -369,15 +446,18 @@ function giveTokens(all: readonly Known[]): void {
 }
 
 /** For each instruction those that may run next, but for the one after it. */
-function jumps(insts: readonly Inst[]): number[][] {
-  const to: number[][] = insts.map(() => []);
+function jumps(insts: readonly Inst[]): (number[] | undefined)[] {
+  const to: (number[] | undefined)[] = insts.map(() => undefined);
+  const jump = (from: number, at: number) => {
+    (to[from] ??= []).push(at);
+  };
   const open: { begin: number; breaks: number[] }[] = [];
   const wrong = (i: Inst, what: string) =>
     new CompilerError(i.line, "waits", `${i.op} ${what}`);
   /** Lanes that leave the innermost block may leave nobody in it: then its end is next. */
   const leaving: number[][] = [];
   const ends = (at: number) => {
-    for (const from of leaving.pop() ?? []) to[from].push(at);
+    for (const from of leaving.pop() ?? []) jump(from, at);
   };
   insts.forEach((i, at) => {
     const top = open[open.length - 1];
@@ -388,7 +468,7 @@ function jumps(insts: readonly Inst[]): number[][] {
       if (top === undefined || insts[top.begin].op === "do")
         throw wrong(i, "without its if");
       ends(at);
-      to[top.begin].push(i.op === "else" ? at + 1 : at);
+      jump(top.begin, i.op === "else" ? at + 1 : at);
       if (i.op === "endif") {
         open.pop();
         // (If nobody's left there, either, it goes on to the next end.)
@@ -402,8 +482,8 @@ function jumps(insts: readonly Inst[]): number[][] {
       if (top === undefined || insts[top.begin].op !== "do")
         throw wrong(i, "without its loop");
       ends(at);
-      for (const from of top.breaks) to[from].push(at);
-      to[at].push(top.begin + 1);
+      for (const from of top.breaks) jump(from, at);
+      jump(at, top.begin + 1);
       open.pop();
     } else if (i.op === "break" || i.op === "cont") {
       const loop = [...open].reverse().find((o) => insts[o.begin].op === "do");
@@ -422,8 +502,9 @@ function whatsOut(all: readonly Known[]): Map<number, Tokens> {
   const to = jumps(all.map((k) => k.inst));
   const starts = new Map<number, Tokens>([[0, new Tokens()]]);
   to.forEach((list, at) => {
+    if (list === undefined) return;
     for (const t of list) starts.set(t, new Tokens());
-    if (list.length > 0) starts.set(at + 1, new Tokens());
+    starts.set(at + 1, new Tokens());
   });
   // (Each block is looked at once at least.)
   const again = new Set([...starts.keys()].sort((a, b) => a - b));
@@ -434,7 +515,7 @@ function whatsOut(all: readonly Known[]): Map<number, Tokens> {
     let at = start;
     do step(state, all[at++]);
     while (at < all.length && !starts.has(at));
-    for (const next of [at, ...to[at - 1]])
+    for (const next of [at, ...(to[at - 1] ?? [])])
       if (starts.get(next)?.merge(state) === true) again.add(next);
   }
   return starts;
@@ -449,8 +530,8 @@ const single = (mask: number): number =>
 function waitAsNeeded(insts: readonly Inst[]): Inst[] {
   const all = insts.map((inst): Known => ({
     inst,
-    reads: bits(reads, inst),
-    writes: bits(writes, inst),
+    taken: touched(reads, inst),
+    given: touched(writes, inst),
     token: -1,
   }));
   giveTokens(all);
@@ -467,8 +548,8 @@ function waitAsNeeded(insts: readonly Inst[]): Inst[] {
       out.push(i);
       return;
     }
-    const { distance, pipe } = inOrder.wait(i);
-    inOrder.note(i);
+    const { distance, pipe } = inOrder.wait(k);
+    inOrder.note(k);
     if (k.token >= 0) {
       // (Next to a token that's set there's only room for these.)
       const said = distance === 0 || pipe === "F" || pipe === "I" ? pipe : "A";
