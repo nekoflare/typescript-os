@@ -197,7 +197,10 @@ export class Engines {
       if (e.loaded !== null) this.save(e.loaded);
       this.load(e, c);
       e.loaded = c;
-    } else this.moreFor(e);
+    } else {
+      c.hw.loadedAt ??= m.now;
+      this.moreFor(e);
+    }
     this.later(e, 0.004, () => this.step(e));
   }
   /** Its tail, as its image has it now. */
@@ -309,8 +312,22 @@ export class Engines {
     set(0x140, (hw.batch?.at ?? 0) % TWO_32);
     set(0x168, Math.floor((hw.batch?.at ?? 0) / TWO_32));
   }
+  /** It ticks only while the engine has something to do for it (xe/xe_lrc.c:1092). */
   clock(c) {
-    return c.hw.clock + Math.floor((this.m.now - c.hw.loadedAt) * 19200);
+    const { clock, loadedAt } = c.hw;
+    return loadedAt === null
+      ? clock
+      : clock + Math.floor((this.m.now - loadedAt) * 19200);
+  }
+  /** Its clock stands, and its image says so. */
+  stands(c) {
+    c.hw.clock = this.clock(c);
+    c.hw.loadedAt = null;
+    for (const [i, v] of [
+      [0x23, c.hw.clock % TWO_32],
+      [0x25, Math.floor(c.hw.clock / TWO_32)],
+    ])
+      this.memory.ggttWriteWords(c.at + PAGE + i * 4, [v], `context ${c.id}`);
   }
   /** What's in the engine is written to its image: when another comes, or it's stopped. */
   save(c) {
@@ -320,13 +337,10 @@ export class Engines {
     const who = `${e.name}, context ${c.id}`;
     const put = (i, words) =>
       this.memory.ggttWriteWords(c.at + PAGE + i * 4, words, who);
-    c.hw.clock = this.clock(c);
-    c.hw.loadedAt = this.m.now;
+    this.stands(c);
     // (Bit 0 was for the first time only.)
     put(0x03, [0x00090008]);
     put(0x05, [c.hw.head]);
-    put(0x23, [c.hw.clock % TWO_32]);
-    put(0x25, [Math.floor(c.hw.clock / TWO_32)]);
     const own = [...c.hw.regs].concat(
       [...c.hw.states].map((s) => [s + TWO_32 / 2, 1]),
     );
@@ -386,6 +400,7 @@ export class Engines {
       if (hw.batch === null && hw.head === hw.tail) {
         e.running = null;
         this.show(e, c);
+        this.stands(c);
         const { letGo } = e;
         e.letGo = null;
         if (letGo !== null) {

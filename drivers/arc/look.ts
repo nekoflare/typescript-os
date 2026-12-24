@@ -240,6 +240,9 @@ export function isAlive(
   };
 }
 
+/** Bytes of video memory there are, by SG_TILE_ADDR_RANGE. */
+export const memorySize = (range: number): number => field(range, 17, 8) * GIB;
+
 /** Step `memory`: SG_TILE_ADDR_RANGE, GSMBASE, DSMBASE, STOLEN_RESERVED. Throws unless it begins at 0, both bases are inside it, and BAR 2 has all of it. */
 export function lookAtMemory(
   regs: Registers,
@@ -247,7 +250,7 @@ export function lookAtMemory(
   bar2: { size: number },
 ): Pick<Facts, "vram" | "gsm" | "dsm" | "wopcm"> {
   const range = regs.read(SG_TILE_ADDR_RANGE);
-  const vram = field(range, 17, 8) * GIB;
+  const vram = memorySize(range);
   const from = field(range, 7, 1) * GIB;
   const gsm = whole(regs.read64(GSMBASE));
   // (Its lower 20 bits are something else.)

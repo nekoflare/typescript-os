@@ -36,6 +36,8 @@ import type { Device, Driver, DriverInstance } from "@/hw/device";
 import { monitorName, parseEdid } from "@/hw/display/edid";
 import { COMMAND_BUS_MASTER, pciCommand } from "@/hw/pci/pci";
 import { sleep } from "@/hw/wait";
+import { factsOf, makeSensors } from "./about";
+import type { Known } from "./about";
 import { hostL2, l2On, programCaches, readCcsBase } from "./cache";
 import { openCopier } from "./copy";
 import type { Copier } from "./copy";
@@ -794,10 +796,29 @@ export function start(dev: Device, o: Options): Arc {
       ready();
     });
 
+  /** What's asked of the card for people (about.ts): nothing, once it's let go of or gone. */
+  const known = (): Known | null => {
+    const { regs, alive, bars, card, table, file, gpu } = r;
+    if (regs === null || regs.gone || over) return null;
+    // (The file is GuC's version once that runs.)
+    const runs = r.guc !== null ? file : null;
+    const bar2 = bars?.bar2 ?? null;
+    return { regs, alive, bar2, card, table, file: runs, gpu };
+  };
+  const sensors = makeSensors();
+
   let healthy = "";
   let looked = -Infinity;
   return {
     ready: isReady,
+    facts() {
+      const k = known();
+      return k === null ? [] : k.regs.quietly(() => factsOf(k));
+    },
+    sensors() {
+      const k = known();
+      return k === null ? [] : k.regs.quietly(() => sensors(k));
+    },
     status() {
       const { regs, memory, state } = r;
       const parts = ["Arc B580"];

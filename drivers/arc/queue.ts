@@ -64,6 +64,14 @@ export interface Gpu {
   ): Promise<Queue>;
   /** Looks which jobs are done. */
   completed(): void;
+  /**
+   * How long each engine has worked, in ticks of the timestamps' clock, since
+   * some time before: only the difference of two answers says something, and
+   * only if there's no minute between them. It's the contexts' own clocks,
+   * which go on while an engine has them. A job under way isn't in it until
+   * the next one begins, or the engine is done.
+   */
+  worked(): ReadonlyMap<Engine, number>;
   /** Tables of a space that nothing leads to any more: they're given back once the TLB has forgotten them. If it doesn't, never. */
   retire(tables: readonly Block[]): void;
   /** Resolves once the TLB has forgotten all it knew before; rejects if the GPU is lost, and then what was mapped stays taken. */
@@ -105,6 +113,8 @@ class RingQueue implements Queue {
   private since = 0;
   private begun = false;
   private sampled = -1;
+  /** The context's clock, as far as it was counted (ran()). */
+  private counted = 0;
   private telling = false;
   private more = false;
   private ending: Promise<void> | null = null;
@@ -256,6 +266,16 @@ class RingQueue implements Queue {
     return true;
   }
 
+  /** Ticks an engine had it since this was last asked. Its clock is in its image as it was when it was last taken off, and in its numbers as its last job began: what's later counts. */
+  ran(): number {
+    const { state, numbers } = this.context;
+    const [off, begun] = [state[REG.timestamp], numbers[CLOCK_AT / 4]];
+    const clock = after(begun, off) > 0 ? begun : off;
+    const ticks = after(clock, this.counted);
+    this.counted = clock;
+    return Math.max(0, ticks);
+  }
+
   private hung(why: string): void {
     const { engine, numbers, state, tail } = this.context;
     const { card } = this.g;
@@ -311,6 +331,8 @@ class RingQueue implements Queue {
     try {
       await this.stop(busy);
       if (this.g.lost !== null) return;
+      // (Its memory goes, and its clock with it.)
+      this.g.count(this);
       await card.ggtt.unmap(this.context.mapped);
     } catch (e) {
       // GuC or the card may still write there: it's nobody's any more.
@@ -339,6 +361,8 @@ class EngineGpu implements Gpu {
   private asking = false;
   /** What the TLB was asked to forget, and hasn't yet. */
   private readonly forgetting = new Set<Promise<void>>();
+  /** What worked() says. */
+  private readonly ticks = new Map<Engine, number>();
 
   constructor(
     readonly card: Card,
@@ -397,6 +421,18 @@ class EngineGpu implements Gpu {
       q.look(now);
       if (this.lost !== null) return;
     }
+  }
+
+  worked(): ReadonlyMap<Engine, number> {
+    if (this.lost === null) {
+      dmaBarrier();
+      for (const q of this.queues.values()) this.count(q);
+    }
+    return this.ticks;
+  }
+  count(q: RingQueue): void {
+    const { engine } = q.context;
+    this.ticks.set(engine, (this.ticks.get(engine) ?? 0) + q.ran());
   }
 
   /** Whether another queue's job runs on that one's engine. */
