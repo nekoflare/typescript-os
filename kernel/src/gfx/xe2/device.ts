@@ -1319,7 +1319,7 @@ export async function createDevice(
   return { device, presenter: device };
 }
 /** compile.ts, which reads a module once for all of its shaders. */
-function compiling(options: Partial<Options>): Compile {
+export function compiling(options: Partial<Options>): Compile {
   const modules = new Map<string, WgslModule>();
   return (code, entryPoint, samples) => {
     let m = modules.get(code);

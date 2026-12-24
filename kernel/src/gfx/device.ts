@@ -45,9 +45,14 @@ export interface Device {
    * when the promise is kept. One at a time. What the context didn't Clear
    * is drawn onto the frame before, if that was for the same surface (for
    * another, all is black). If the promise is broken the device is lost, and
-   * of no more use (a GPU that went away).
+   * of no more use (a GPU that went away). `took`: how long the context took
+   * to record (ms), for the log.
    */
-  Present(context: DeviceContext, target: Surface): Promise<PresentResult>;
+  Present(
+    context: DeviceContext,
+    target: Surface,
+    took?: number,
+  ): Promise<PresentResult>;
   Release(): void;
 }
 
@@ -119,9 +124,9 @@ function telling(d: Device): Device {
   let released = false;
   return {
     Adapter,
-    async Present(context, target) {
+    async Present(context, target, took) {
       try {
-        return await d.Present(context, target);
+        return await d.Present(context, target, took);
       } catch (e) {
         if (!released) cpuDraws(Adapter, messageOf(e));
         throw e;

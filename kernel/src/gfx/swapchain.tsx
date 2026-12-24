@@ -98,7 +98,8 @@ export function SwapChain({
       if (!context.Cleared && context.Commands.length === 0) return true;
       let GpuTime: number | null;
       try {
-        ({ GpuTime } = await d.Present(context, target));
+        const took = performance.now() - start;
+        ({ GpuTime } = await d.Present(context, target, took));
       } catch (e) {
         if (!live) return true;
         // (The HEL can't be lost: that's a bug, and shown as one.)

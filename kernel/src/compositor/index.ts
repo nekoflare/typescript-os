@@ -7,7 +7,8 @@ import { followPointer } from "@/display";
 import type { DrawnPointer } from "@/display";
 import { INVERT, newSurface } from "@/fb";
 import type { Surface } from "@/fb";
-import { clearTimeout, setTimeout } from "@/globals";
+import { clearTimeout, performance, setTimeout } from "@/globals";
+import { FrameLog } from "@/gfx/frame-log";
 import type { GPUDevice, Presenter } from "@/gfx/gpu";
 import { messageOf, sayOnce } from "@/gfx/log";
 import { Capabilities } from "@/gfx/virgl/capabilities";
@@ -28,8 +29,14 @@ export type CompositorHooks = {
   onFrame?(t: FrameTimes): void;
 };
 
-/** What it draws with, and the biggest texture there can be. */
-type Opened = { device: GPUDevice; presenter: Presenter; most?: number };
+/** What it draws with, the biggest texture there can be, and who's told how long frames took and of their end. */
+type Opened = {
+  device: GPUDevice;
+  presenter: Presenter;
+  most?: number;
+  onFrame?(t: FrameTimes): void;
+  over?(): void;
+};
 
 /** Throws, and says why, if it can't be drawn with. */
 async function openVirtio(g: GpuInfo): Promise<Opened> {
@@ -55,11 +62,12 @@ async function openVirtio(g: GpuInfo): Promise<Opened> {
 /** How long a frame may take (ms). A GPU that hangs is reset by its driver before that, and another's work given up for ours. */
 const FRAME_MS = 2000;
 /** The screen doesn't stand still for longer than that, whatever the GPU does. */
-function inTime(p: Presenter): Presenter {
+function inTime(p: Presenter, log: FrameLog): Presenter {
   return {
     CreateScreen: (width, height) => p.CreateScreen(width, height),
     Hide: () => p.Hide(),
     Show(encoder, texture, box, times) {
+      log.begin(texture.width, texture.height, 1);
       const shown = p.Show(encoder, texture, box, times);
       return new Promise((resolve, reject) => {
         const late = setTimeout(
@@ -72,10 +80,22 @@ function inTime(p: Presenter): Presenter {
   };
 }
 async function openOurs(g: GpuInfo): Promise<Opened> {
-  if (!arcDraws())
-    throw new Error(describeArc(g).Problem ?? "it isn't drawn with");
-  const { device, presenter } = await openArc(g);
-  return { device, presenter: inTime(presenter), most: 16384 };
+  const { Description, Problem } = describeArc(g);
+  if (!arcDraws()) throw new Error(Problem ?? "it isn't drawn with");
+  const log = new FrameLog({
+    name: `compositor: ${Description}`,
+    ...{ before: "scenes", after: "vblank", least: 30 },
+  });
+  const { device, presenter, times } = await openArc(g, log);
+  return {
+    ...{ device, presenter: inTime(presenter, log), most: 16384 },
+    onFrame({ scenes, gpu, all }) {
+      const now = performance.now();
+      const cpu = times.given - (now - all);
+      log.done({ before: scenes, cpu, gpu, after: now - times.drawn, all });
+    },
+    over: () => log.end(),
+  };
 }
 
 /** Why there's none: the screen is composited in memory. */
@@ -101,12 +121,18 @@ export async function createCompositor(
       );
     path = `${gpu.path}: `;
     const opened = await (gpu.kind === "virgl" ? openVirtio : openOurs)(gpu);
-    const { device, presenter, most } = opened;
+    const { device, presenter, most, onFrame, over } = opened;
     const compositor = new GpuCompositor(device, presenter, {
       most,
       size: () => ({ width: fbScreenWidth(), height: fbScreenHeight() }),
-      onFrame: hooks.onFrame,
+      ...((onFrame ?? hooks.onFrame) && {
+        onFrame(t) {
+          onFrame?.(t);
+          hooks.onFrame?.(t);
+        },
+      }),
       lost: (why) => {
+        over?.();
         followPointer(null);
         hooks.lost?.(why);
       },
@@ -116,6 +142,7 @@ export async function createCompositor(
       present: (scene) => compositor.present(scene),
       invalidate: () => compositor.invalidate(),
       release() {
+        over?.();
         followPointer(null);
         compositor.release();
       },

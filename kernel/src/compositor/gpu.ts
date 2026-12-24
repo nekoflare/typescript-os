@@ -57,8 +57,13 @@ const STEP = 32;
 const ROOM = 1.2;
 /** How long after it's released the screen goes on showing the last frame (ms): there's another in memory by then. */
 const LAST = 100;
-/** Frames' times, in ms: this agent's CPU's, the GPU's (null if it wasn't asked), and from one's beginning until it was there. */
-export type FrameTimes = { cpu: number; gpu: number | null; all: number };
+/** Frames' times, in ms: what taking the pixels that are new in its scenes took before it, this agent's CPU's, the GPU's (null if it wasn't asked), and from its beginning until it was there. */
+export type FrameTimes = {
+  scenes: number;
+  cpu: number;
+  gpu: number | null;
+  all: number;
+};
 
 export type CompositorOptions = {
   /** The screen's size, in its pixels. */
@@ -118,6 +123,8 @@ export class GpuCompositor implements Compositor {
   private changed = new Region();
   private next = 0;
   private busy = false;
+  /** How long the scenes took since the last frame was begun (ms). */
+  private scenes = 0;
   /** When the last frame was begun, whether there was a scene since, and whether the next waits for its time. */
   private begun = 0;
   private fresh = false;
@@ -297,6 +304,7 @@ export class GpuCompositor implements Compositor {
     const { width, height } = this.options.size();
     const scene = this.scene!;
     if (width < 1 || height < 1 || scene.width < 1 || scene.height < 1) return;
+    const start = performance.now();
     const view: View = {
       width,
       height,
@@ -325,6 +333,7 @@ export class GpuCompositor implements Compositor {
       for (const { stale } of this.pictures.targets) stale.add(r);
     }
     this.placed = placed;
+    this.scenes += performance.now() - start;
     this.go();
   }
 
@@ -484,6 +493,8 @@ export class GpuCompositor implements Compositor {
     }
     this.begun = start;
     this.fresh = false;
+    const { scenes } = this;
+    this.scenes = 0;
     const t = pictures.targets[this.next];
     this.next = (this.next + 1) % pictures.targets.length;
     const parts = t.stale.rects;
@@ -499,7 +510,7 @@ export class GpuCompositor implements Compositor {
       (gpu) => {
         this.busy = false;
         const all = performance.now() - start;
-        this.options.onFrame?.({ cpu, gpu, all });
+        this.options.onFrame?.({ scenes, cpu, gpu, all });
         this.attempt(() => this.go());
       },
       (e: Error) => this.fail(e.message),

@@ -32,7 +32,7 @@ import type { PixelTexture } from "./triangles";
 /** The pixels a frame's are. */
 export const FORMAT = "bgra8unorm";
 const DEPTH = "depth32float";
-const SAMPLES = 4;
+export const SAMPLES = 4;
 
 /** Bytes between two commands' constants: what every device can be told to begin at. */
 const SLOT = 256;

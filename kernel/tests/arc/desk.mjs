@@ -54,6 +54,7 @@ const contents = {
 const XE2 = "@/gfx/xe2/device";
 contents[XE2] = `${A}
     import { createDevice as make } from "${XE2}";
+    export { compiling } from "${XE2}";
     export const createDevice = async (...a) => A.desk.spy(await make(...a));`;
 const shims = {
   name: "shims",

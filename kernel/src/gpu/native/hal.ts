@@ -6,12 +6,15 @@
 // screen.
 //
 // It's asked for by a boot option, gfx=arc, so far. Whatever fails is said in
-// the log, and whoever wanted to draw does so with the CPU.
+// the log (whoever wanted to draw does so with the CPU), and so is how long
+// frames take (@/gfx/frame-log).
 import { bootOption } from "jsos:intrinsics";
 import type { AdapterDesc, Device } from "@/gfx/device";
-import { FORMAT, HalDevice } from "@/gfx/hal";
-import { messageOf } from "@/gfx/log";
-import type { Reach, Xe2 } from "@/gfx/xe2/device";
+import { FrameLog } from "@/gfx/frame-log";
+import { FORMAT, HalDevice, SAMPLES } from "@/gfx/hal";
+import { drawer, messageOf } from "@/gfx/log";
+import type { Compile, Reach, Xe2 } from "@/gfx/xe2/device";
+import { performance } from "@/globals";
 import type { GpuInfo } from "../protocol";
 import { openNative } from "./client";
 import type { NativeClient } from "./client";
@@ -64,12 +67,46 @@ function shared(client: NativeClient): Reach {
   };
 }
 
+/** When the GPU was given its last batch, and when that was drawn. */
+export type Times = { given: number; drawn: number };
+function timed(client: NativeClient): Times {
+  const times = { given: 0, drawn: 0 };
+  const run = client.run.bind(client);
+  client.run = (queue, batch, waits, done) => {
+    times.given = performance.now();
+    return run(queue, batch, waits, (error) => {
+      times.drawn = performance.now();
+      done(error);
+    });
+  };
+  return times;
+}
+
 /** A device of its own on that GPU: whoever asked destroys it. Throws if there can't be one. */
-export async function openArc(g: GpuInfo): Promise<Xe2> {
-  const { createDevice } = await import("@/gfx/xe2/device");
+export async function openArc(
+  g: GpuInfo,
+  log: FrameLog | null = null,
+): Promise<Xe2 & { times: Times }> {
+  const { compiling, createDevice } = await import("@/gfx/xe2/device");
+  const options = {};
+  const compiled = compiling(options);
+  const compile: Compile = (code, entryPoint, samples) => {
+    log?.compile(entryPoint);
+    const start = performance.now();
+    try {
+      const s = compiled(code, entryPoint, samples);
+      const took = performance.now() - start;
+      log?.compiled(entryPoint, took, s.code.byteLength);
+      return s;
+    } catch (e) {
+      throw new Error(`the shader ${entryPoint}: ${messageOf(e)}`);
+    }
+  };
   const client = await openNative(g);
+  const times = timed(client);
   try {
-    return await createDevice(client, shared(client));
+    const reach = shared(client);
+    return { ...(await createDevice(client, reach, options, compile)), times };
   } catch (e) {
     client.close();
     throw e;
@@ -79,13 +116,43 @@ export async function openArc(g: GpuInfo): Promise<Xe2> {
 /** Throws if there can't be one. */
 export async function createArcDevice(g: GpuInfo): Promise<Device> {
   const desc = describeArc(g);
-  const { device } = await openArc(g).catch((e: unknown) => {
+  const log = new FrameLog({
+    name: `gfx: ${drawer()}: ${desc.Description}`,
+    before: "app",
+    after: "reading back",
+  });
+  const { device, times } = await openArc(g, log).catch((e: unknown) => {
     throw new Error(`${desc.Description} (${desc.Id}): ${messageOf(e)}`);
   });
+  let hal: HalDevice;
   try {
-    return new HalDevice(desc, device, device);
+    hal = new HalDevice(desc, device, device);
   } catch (e) {
     device.destroy();
     throw e;
   }
+  return {
+    Adapter: desc,
+    async Present(context, target, took) {
+      const start = performance.now();
+      log.begin(target.width, target.height, SAMPLES);
+      try {
+        const r = await hal.Present(context, target);
+        const now = performance.now();
+        log.done({
+          ...{ before: took ?? null, cpu: times.given - start },
+          ...{ gpu: r.GpuTime, after: now - times.drawn, all: now - start },
+        });
+        return r;
+      } catch (e) {
+        // (The GPU's fault, or not: a shader that doesn't compile, too.)
+        log.end();
+        throw e;
+      }
+    },
+    Release() {
+      log.end();
+      hal.Release();
+    },
+  };
 }
