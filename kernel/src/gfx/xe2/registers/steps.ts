@@ -17,6 +17,13 @@ export type Move = {
 };
 export type Step = { readonly kind: "inst"; readonly inst: Inst } | Move;
 
+/**
+ * Virtual registers that can't go to scratch memory (again). Those that are
+ * there have the byte which their first register is at, and so have those that
+ * stand for them for a step or a few; others, null.
+ */
+export type Stay = ReadonlyMap<Virtual, number | null>;
+
 const CONTROL = new Set(
   "do if else endif while break cont halt goto join jmpi".split(" "),
 );

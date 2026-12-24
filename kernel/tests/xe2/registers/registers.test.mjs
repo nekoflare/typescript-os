@@ -234,7 +234,7 @@ function shapes(before, code, registers, scratch, moves) {
 }
 
 let [spilled, moved, gone, fewest, most, plain] = [0, 0, 0, 128, 0, 0];
-const caught = { run: 0, check: 0, both: 0, none: 0 };
+const caught = [1, 2].map(() => ({ run: 0, check: 0, both: 0, none: 0 }));
 for (let n = 0; n < count; n++) {
   const own = seed * 100000 + n;
   const dice = random(own);
@@ -306,33 +306,51 @@ console.log(
   `${count} programs, ${spilled} with ${moved} values in scratch memory; ${gone} mov's gone; ${fewest} to ${most} registers`,
 );
 
-// The same, and then one is moved to where it shouldn't be: check() has to see
-// all that run() does.
-for (let n = 0; n < count; n++) {
+// The same, and then something's made wrong: one is moved to where it
+// shouldn't be; or, of others that have hardly enough registers, a spill or a
+// fill is left out. check() has to see all that run() does.
+for (let n = 0; n < 2 * count; n++) {
   const own = seed * 100000 + 50000 + n;
   const dice = random(own);
   const below = (k) => Math.floor(dice() * k);
+  const less = n % 2 === 1;
   const shape = { size: 60, live: 12, depth: 3, stacks: false };
   const code = randomCode(dice, shape);
   const before = code.virtuals.map((v) => ({ ...v }));
   const virtual = copyOf(code.insts);
   const memory = noting({ spill: mine("spill"), fill: mine("fill") });
-  const { steps, stay } = r.giveOut(code, 128, r.besides(memory));
+  const registers = less ? 24 : 128;
+  const away = new Set(
+    code.virtuals.filter((v) => less && !v.high && !v.fixed && dice() < 0.3),
+  );
+  const made = r.giveOut(code, registers, r.besides(memory), away);
+  const { steps, stay } = made;
   memory.moves.clear();
-  const some = code.virtuals.filter((v) => !v.fixed && !v.high && v.at >= 0);
-  const v = some[below(some.length)];
-  const other = some[below(some.length)];
-  v.at = Math.floor(other.at / GRF) * GRF;
-  if (v.at + v.bytes > 128 * GRF) continue;
+  let what = "";
+  if (less) {
+    const moves = [...steps.keys()].filter((k) => steps[k].kind !== "inst");
+    if (moves.length === 0) continue;
+    const [gone] = steps.splice(moves[below(moves.length)], 1);
+    what = `that a ${gone.kind} of ${gone.of.name} isn't there`;
+  } else {
+    const some = code.virtuals.filter((v) => !v.fixed && !v.high && v.at >= 0);
+    const v = some[below(some.length)];
+    const other = some[below(some.length)];
+    v.at = Math.floor(other.at / GRF) * GRF;
+    if (v.at + v.bytes > 128 * GRF) continue;
+    what = `${v.name} at ${v.at}`;
+  }
   let seen = false;
   try {
-    checkPlaces(steps, code.virtuals, 128, stay);
+    checkPlaces(steps, code.virtuals, registers, stay);
   } catch (e) {
     if (e.name !== "CompilerError") throw e;
     seen = true;
   }
   code.insts = r.toReal(steps, memory);
-  const left = new Set(code.insts.map((i) => i.line));
+  const left = new Set(
+    code.insts.filter((i) => !memory.moves.has(i)).map((i) => i.line),
+  );
   const lines = new Set(
     virtual.filter((i) => !left.has(i.line)).map((i) => i.line),
   );
@@ -343,14 +361,13 @@ for (let n = 0; n < count; n++) {
     const got = run(code.insts, fixed, memory.moves, own + s);
     return (how = compare(right, got, lines)) !== "";
   });
-  caught[bad ? (seen ? "both" : "run") : seen ? "check" : "none"]++;
-  ok(
-    !bad || seen,
-    `program ${own}: check() misses ${v.name} at ${v.at}: ${how}`,
-  );
+  caught[n % 2][bad ? (seen ? "both" : "run") : seen ? "check" : "none"]++;
+  ok(!bad || seen, `program ${own}: check() misses ${what}: ${how}`);
 }
-console.log(
-  `one moved: ${caught.both} seen by both, ${caught.check} by check() alone, ${caught.none} harmless`,
-);
-ok(caught.both > count / 5, "hardly any of them are wrong");
+caught.forEach((c, n) => {
+  console.log(
+    `${n === 0 ? "one moved" : "one left out"}: ${c.both} seen by both, ${c.check} by check() alone, ${c.none} harmless`,
+  );
+  ok(c.both > count / 5, "hardly any of them are wrong");
+});
 done();

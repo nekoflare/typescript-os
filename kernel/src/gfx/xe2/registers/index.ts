@@ -14,7 +14,7 @@ import { copies, Places } from "./places";
 import { toScratch } from "./scratch";
 import { isControl, remake } from "./steps";
 import type { Besides } from "./scratch";
-import type { Step } from "./steps";
+import type { Stay, Step } from "./steps";
 import { stretches } from "./stretches";
 import type { Stretches } from "./stretches";
 
@@ -24,28 +24,36 @@ export type Memory = {
   readonly fill: typeof fill;
 };
 
+export type Used = {
+  /** Most that are taken at once. */
+  registers: number;
+  /** Virtual ones that are in scratch memory. */
+  spilled: number;
+};
+
 /**
  * Gives every virtual register its place (`at`) and every operand its real
  * one (file "grf"), of the first `registers` there are (128, or fewer to try
  * spilling), but for `high` ones, which are from HIGH on whatever that is.
  *
- * From when to when a register is taken, in the order instructions are in
- * memory: from the first that names it to the last. That one stretch covers
- * what's special here: with an `if` both of its sides are run, one after the
- * other, so what's needed on the other side, or after it, has to stay; lanes
- * that don't run keep what they have, but packed registers, messages' results
- * and whatever is noMask are written over all of it. Then loops:
+ * A register is taken while there may be something in it that a lane still
+ * wants: that it reads later, on some way it may go, and that's not certainly
+ * written before (a write with a predicate, or one that not all lanes come by
+ * that read it, isn't one). It may be free in between, and taken again by the
+ * same virtual register later. It's not only the lanes that run which count.
+ * Instructions are run in the order they're in memory, so others wait
+ * meanwhile, and packed registers, messages' results and whatever is noMask
+ * are written over all of a register:
  *
- * - named in a loop and outside of it (before or after): it's taken in all of
- *   the loop. Lanes that have left it still need what they had, and the next
- *   turn needs what was there before.
- * - named only in the loop: only if a lane may read what another turn left,
- *   that is, if on some way from the loop's beginning to a read there's no
- *   write (one in an `if` that the read isn't in, or with a predicate, doesn't
- *   count as one). Then it's in all of that loop, too.
+ * - on one side of an `if` those wait that go to the other, or to its end;
+ * - in a loop those that have left it, and after a `continue` those that wait
+ *   for the next turn.
  *
- * Each register of a virtual one has a stretch of its own, and each 4 bytes of
- * a packed one: a message's payload is taken as it's filled, and what of its
+ * What's never written has nothing in it, so nobody is kept from its place but
+ * by the instruction that reads it.
+ *
+ * Each register of a virtual one is by itself in that, and each 4 bytes of a
+ * packed one: a message's payload is taken as it's filled, and what of its
  * result nobody wants is free again at once.
  *
  * Fixed ones are taken from the beginning. What's dead after an instruction
@@ -64,11 +72,7 @@ export type Memory = {
  * more, by other means, and throws a CompilerError if two have the same place
  * at the same time.
  */
-export function allocate(
-  code: Code,
-  registers: number,
-  check: boolean,
-): { registers: number; spilled: number } {
+export function allocate(code: Code, registers: number, check: boolean): Used {
   return allocateWith(code, registers, check, { spill, fill });
 }
 
@@ -79,7 +83,7 @@ export function allocateWith(
   check: boolean,
   memory: Memory,
   away: ReadonlySet<Virtual> = new Set(),
-): { registers: number; spilled: number } {
+): Used {
   const known = besides(memory);
   const { steps, spilled, most, stay } = giveOut(code, registers, known, away);
   if (check) checkPlaces(steps, code.virtuals, registers, stay);
@@ -93,12 +97,13 @@ export function giveOut(
   registers: number,
   besides: Besides,
   away: ReadonlySet<Virtual> = new Set(),
-): { steps: Step[]; spilled: number; most: number; stay: Set<Virtual> } {
+): { steps: Step[]; spilled: number; most: number; stay: Stay } {
   if (registers < 1 || registers > GRFS)
     throw new CompilerError(0, "registers", `there are no ${registers}`);
   let steps = code.insts.map((inst): Step => ({ kind: "inst", inst }));
   // What can't go to scratch memory: what's there for that itself, and r0.
-  const stay = new Set(code.virtuals.filter((v) => v.fixed && v.at < GRF));
+  const stay = new Map<Virtual, number | null>();
+  for (const v of code.virtuals) if (v.fixed && v.at < GRF) stay.set(v, null);
   const all = new Set<Virtual>();
   let s = stretches(steps, code.virtuals, stay);
   const goes = (out: ReadonlySet<Virtual>) => {
@@ -131,12 +136,12 @@ export function giveOut(
 function inTurn(
   virtuals: readonly Virtual[],
   s: Stretches,
-  stay: ReadonlySet<Virtual>,
+  stay: Stay,
 ): Virtual[] {
   const first = (v: Virtual) => {
     let from = Infinity;
     for (let p = s.base[v.id]; p < s.base[v.id + 1]; p++)
-      from = Math.min(from, s.from[p]);
+      from = Math.min(from, s.when[p][0] ?? Infinity);
     return from;
   };
   const rank = (v: Virtual) => (v.high ? 0 : stay.has(v) ? 1 : 2);
@@ -156,7 +161,7 @@ function inTurn(
 function bigFirst(
   virtuals: readonly Virtual[],
   s: Stretches,
-  stay: ReadonlySet<Virtual>,
+  stay: Stay,
 ): Virtual[] {
   const order = inTurn(virtuals, s, stay);
   const big = (v: Virtual) =>

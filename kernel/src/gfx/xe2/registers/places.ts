@@ -5,7 +5,7 @@ import type { Inst, Operand, Virtual } from "../machine";
 import { GRF, GRFS, HIGH, SIZE } from "../machine";
 import { pieceOf, writtenAt } from "./stretches";
 import type { Stretches } from "./stretches";
-import type { Step } from "./steps";
+import type { Stay, Step } from "./steps";
 
 /** Some bytes of a register, taken for a while. */
 type Taken = {
@@ -80,27 +80,28 @@ export class Places {
 
   private named(v: Virtual): boolean {
     for (let p = this.s.base[v.id]; p < this.s.base[v.id + 1]; p++)
-      if (this.s.to[p] >= 0) return true;
+      if (this.s.when[p].length > 0) return true;
     return false;
   }
 
-  /** Calls `each` for all it takes of registers if it's at `at`, until that says false. */
+  /** Calls `each` for all it takes of registers if it's at `at`, a stretch at a time, until that says false. */
   private parts(
     v: Virtual,
     at: number,
     each: (nr: number, t: Taken) => boolean,
   ): boolean {
     const size = pieceOf(v);
-    const { base, from, to } = this.s;
+    const { base, when } = this.s;
     for (let p = base[v.id]; p < base[v.id + 1]; p++) {
-      if (to[p] < 0) continue;
       const n = p - base[v.id];
       const start = at + n * size;
       const end = at + Math.min(v.bytes, (n + 1) * size);
       const nr = Math.floor(start / GRF);
-      const low = start - nr * GRF;
-      const t = { by: v, from: from[p], to: to[p], low, high: end - nr * GRF };
-      if (!each(nr, t)) return false;
+      const [low, high] = [start - nr * GRF, end - nr * GRF];
+      for (let k = 0; k < when[p].length; k += 2) {
+        const [from, to] = [when[p][k], when[p][k + 1]];
+        if (!each(nr, { by: v, from, to, low, high })) return false;
+      }
     }
     return true;
   }
@@ -198,11 +199,12 @@ export class Places {
   }
   private span(v: Virtual): [number, number] {
     let [from, to] = [Infinity, -1];
-    for (let p = this.s.base[v.id]; p < this.s.base[v.id + 1]; p++)
-      if (this.s.to[p] >= 0) {
-        from = Math.min(from, this.s.from[p]);
-        to = Math.max(to, this.s.to[p]);
-      }
+    for (let p = this.s.base[v.id]; p < this.s.base[v.id + 1]; p++) {
+      const when = this.s.when[p];
+      if (when.length === 0) continue;
+      from = Math.min(from, when[0]);
+      to = Math.max(to, when[when.length - 1]);
+    }
     return [from, to];
   }
 
@@ -243,7 +245,7 @@ export class Places {
    * finds none, those have to go that are named least for the room they take:
    * itself, or whoever is where it could be. `stay`: they can't.
    */
-  fill(order: readonly Virtual[], stay: ReadonlySet<Virtual> | null) {
+  fill(order: readonly Virtual[], stay: Stay | null) {
     const out = new Set<Virtual>();
     for (const v of order) {
       if (!this.named(v) || this.place(v)) continue;

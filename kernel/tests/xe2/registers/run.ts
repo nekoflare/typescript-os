@@ -33,8 +33,14 @@ function hash(...from: number[]): number {
   return h | 1;
 }
 
-/** Turns of a loop, at most: all lanes leave then. */
-const TURNS = 4;
+/**
+ * Turns of a loop: from so many on every lane goes where the way out is, if
+ * the dice are asked. Those that never come by one end there after LAST:
+ * nothing but a way out that's in the code leads out of a loop, as what's
+ * wanted after it goes by that.
+ */
+const TURNS = 3;
+const LAST = 10;
 
 /**
  * `moves`: null for virtual registers; or those instructions that spill and
@@ -126,6 +132,10 @@ export function run(
               ? ALL
               : 0;
       if (inverse) passes = ~passes & ALL;
+      const inner = [...open].reverse().find((o): o is Loop => o.loop);
+      const turns = inner?.turns ?? 0;
+      if (turns >= TURNS && i.op === "break") passes = ALL;
+      if (turns >= TURNS && (i.op === "cont" || i.op === "while")) passes = 0;
     }
     const run = (i.noMask ? ALL : mask) & passes;
     switch (i.op) {
@@ -161,10 +171,15 @@ export function run(
         f.next = 0;
         // (One with a predicate: those it's true for go on.)
         mask &= passes;
-        if (mask !== 0 && ++f.turns < TURNS) at = f.at;
+        if (mask !== 0 && ++f.turns < LAST) at = f.at;
         else {
-          mask = f.outside;
           open.pop();
+          for (const o of open) {
+            o.outside &= ~mask;
+            if (o.loop) o.next &= ~mask;
+            else o.other &= ~mask;
+          }
+          mask = f.outside & ~mask;
         }
         continue;
       }

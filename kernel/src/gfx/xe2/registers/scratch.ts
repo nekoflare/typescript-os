@@ -7,7 +7,7 @@ import { GRF } from "../machine";
 import { SPILL_NEEDS } from "../messages/memory";
 import { certainty, isControl, remake, stepReads, stepWrites } from "./steps";
 import type { Move, Step } from "./steps";
-import { piecesOf, pieceOf, readAt, writtenAt } from "./stretches";
+import { piecesOf, pieceOf, wantedAfter, wantedBefore } from "./stretches";
 import type { Stretches } from "./stretches";
 
 /** What spilling and filling write besides registers (a0, or some of it). */
@@ -74,7 +74,7 @@ export function toScratch(
   steps: readonly Step[],
   s: Stretches,
   out: ReadonlySet<Virtual>,
-  stay: Set<Virtual>,
+  stay: Map<Virtual, number | null>,
   besides: Besides,
 ): Step[] {
   // Whole registers. One that's fixed is stored with what's around it.
@@ -83,8 +83,8 @@ export function toScratch(
   const shift = (v: Virtual) => (v.fixed ? v.at % GRF : 0);
   for (const v of out) {
     slots.set(v, code.scratch);
+    stay.set(v, code.scratch);
     code.scratch += Math.ceil((shift(v) + v.bytes) / GRF) * GRF;
-    stay.add(v);
   }
   const register = (v: Virtual, piece: number) =>
     Math.floor((shift(v) + (piece - s.base[v.id]) * pieceOf(v)) / GRF);
@@ -100,7 +100,10 @@ export function toScratch(
   for (const g of groups)
     for (const n of g.needs) for (const r of n.fills) back.get(n.of)!.add(r);
 
-  const make = (v: Omit<Virtual, "id" | "at" | "fixed" | "hint" | "high">) => {
+  const make = (
+    v: Omit<Virtual, "id" | "at" | "fixed" | "hint" | "high">,
+    at: number | null,
+  ) => {
     const made: Virtual = {
       ...v,
       id: code.virtuals.length,
@@ -110,7 +113,7 @@ export function toScratch(
       hint: null,
     };
     code.virtuals.push(made);
-    stay.add(made);
+    stay.set(made, at);
     return made;
   };
   const made: Step[] = [];
@@ -129,12 +132,15 @@ export function toScratch(
       while (run < 4 && sorted[run] === sorted[0] + run) run++;
       const count = run === 3 ? 2 : run;
       const [first] = sorted.splice(0, count);
-      const spare = make({
-        shape: "lanes",
-        bytes: SPILL_NEEDS * GRF,
-        align: GRF,
-        name: `${kind}'s`,
-      });
+      const spare = make(
+        {
+          shape: "lanes",
+          bytes: SPILL_NEEDS * GRF,
+          align: GRF,
+          name: `${kind}'s`,
+        },
+        null,
+      );
       const at = slots.get(v)! + first * GRF;
       made.push({ kind, of, first: first - from, count, at, spare, line });
     }
@@ -150,12 +156,15 @@ export function toScratch(
     for (const n of needs) {
       const from = Math.min(...n.named);
       const count = Math.max(...n.named) - from + 1;
-      const now = make({
-        shape: n.of.shape,
-        bytes: count * GRF,
-        align: GRF,
-        name: n.of.name,
-      });
+      const now = make(
+        {
+          shape: n.of.shape,
+          bytes: count * GRF,
+          align: GRF,
+          name: n.of.name,
+        },
+        slots.get(n.of)! + from * GRF,
+      );
       stands.set(n.of, { now, from });
       move("fill", n.of, n.fills, now, from, line(first));
     }
@@ -195,7 +204,7 @@ function needs(
   const made = new Set<number>();
   const seen = new Set<number>();
   const written = new Map<Virtual, Set<number>>();
-  const before = (p: number) => s.from[p] < readAt(first) && s.to[p] >= 0;
+  const before = (p: number) => wantedBefore(s, p, first);
   for (let at = first; at <= last; at++) {
     const x = steps[at];
     const need = (nr: number): Need | null => {
@@ -240,9 +249,9 @@ function needs(
       const r = register(n.of, p);
       if (!dirty.has(r)) continue;
       // What else is in the register, and is still wanted, is stored with it.
-      if (!seen.has(p) && before(p) && s.to[p] > writtenAt(last))
-        n.fills.add(r);
-      if (s.to[p] > writtenAt(last)) n.spills.add(r);
+      if (!wantedAfter(s, p, last)) continue;
+      if (!seen.has(p) && before(p)) n.fills.add(r);
+      n.spills.add(r);
     }
   }
   return [...all.values()];
