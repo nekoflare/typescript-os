@@ -2,17 +2,18 @@
 // can be drawn with: a virtio GPU whose host draws (gpu.ts, by ../gpu's and
 // ../gfx/virgl's), or an Intel Arc (by ../gpu/native's and ../gfx/xe2's). On the web there's none for now: the screen is a canvas
 // there, which its platform draws.
-import { fbScreenHeight, fbScreenWidth, print } from "jsos:intrinsics";
+import { fbScreenHeight, fbScreenWidth } from "jsos:intrinsics";
 import { followPointer } from "@/display";
 import type { DrawnPointer } from "@/display";
 import { INVERT, newSurface } from "@/fb";
 import type { Surface } from "@/fb";
 import { clearTimeout, setTimeout } from "@/globals";
 import type { GPUDevice, Presenter } from "@/gfx/gpu";
+import { messageOf, sayOnce } from "@/gfx/log";
 import { Capabilities } from "@/gfx/virgl/capabilities";
 import { VirglDevice } from "@/gfx/virgl/device";
 import { gpus, openVirgl } from "@/gpu/client";
-import { arcDraws, openArc } from "@/gpu/native/hal";
+import { arcDraws, describeArc, openArc } from "@/gpu/native/hal";
 import type { GpuInfo } from "@/gpu/protocol";
 import type { Compositor, SceneLayer } from "@/scene";
 import { GpuCompositor } from "./gpu";
@@ -30,12 +31,21 @@ export type CompositorHooks = {
 /** What it draws with, and the biggest texture there can be. */
 type Opened = { device: GPUDevice; presenter: Presenter; most?: number };
 
-async function openVirtio(g: GpuInfo): Promise<Opened | null> {
+/** Throws, and says why, if it can't be drawn with. */
+async function openVirtio(g: GpuInfo): Promise<Opened> {
   const virgl = await openVirgl(g);
   const c = new Capabilities(virgl.capabilities);
-  if (c.missing !== null || !c.screens || SOFTWARE.test(c.renderer)) {
+  const why =
+    c.missing !== null
+      ? `it doesn't have ${c.missing}`
+      : !c.screens
+        ? "what it draws can't be shown"
+        : SOFTWARE.test(c.renderer)
+          ? `it's a program of the host's (${c.renderer})`
+          : null;
+  if (why !== null) {
     virgl.close();
-    return null;
+    throw new Error(why);
   }
   const device = new VirglDevice(virgl, true);
   const [, most] = c.limits.find(([n]) => n === "maxTextureDimension2D") ?? [];
@@ -61,27 +71,36 @@ function inTime(p: Presenter): Presenter {
     },
   };
 }
-async function openOurs(g: GpuInfo): Promise<Opened | null> {
-  if (!arcDraws()) return null;
-  try {
-    const { device, presenter } = await openArc(g);
-    return { device, presenter: inTime(presenter), most: 16384 };
-  } catch (e) {
-    print(`compositor: ${g.path}: ${e}`);
-    return null;
-  }
+async function openOurs(g: GpuInfo): Promise<Opened> {
+  if (!arcDraws())
+    throw new Error(describeArc(g).Problem ?? "it isn't drawn with");
+  const { device, presenter } = await openArc(g);
+  return { device, presenter: inTime(presenter), most: 16384 };
 }
 
-/** One for the screen, which it has from its first scene on; null if there's no GPU for that, or only one that's a program of the host's. */
+/** Why there's none: the screen is composited in memory. */
+const none = (why: string): null => {
+  sayOnce(`compositor: the CPU composites: ${why}`);
+  return null;
+};
+
+/** One for the screen, which it has from its first scene on; null if there's no GPU for that, or only one that's a program of the host's: the log says which. */
 export async function createCompositor(
   hooks: CompositorHooks = {},
 ): Promise<Compositor | null> {
   if (__JSOS_ARCH__ === "web") return null;
+  let path = "";
   try {
-    const gpu = (await gpus()).find((g) => g.screen);
-    if (gpu === undefined) return null;
+    const all = await gpus();
+    const gpu = all.find((g) => g.screen);
+    if (gpu === undefined)
+      return none(
+        all.length === 0
+          ? "no driver has a GPU to draw with"
+          : "no GPU that can be drawn with has the screen",
+      );
+    path = `${gpu.path}: `;
     const opened = await (gpu.kind === "virgl" ? openVirtio : openOurs)(gpu);
-    if (opened === null) return null;
     const { device, presenter, most } = opened;
     const compositor = new GpuCompositor(device, presenter, {
       most,
@@ -101,9 +120,9 @@ export async function createCompositor(
         compositor.release();
       },
     };
-  } catch {
-    // It went away.
-    return null;
+  } catch (e) {
+    // (It went away, perhaps.)
+    return none(`${path}${messageOf(e)}`);
   }
 }
 

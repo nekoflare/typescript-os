@@ -11,6 +11,7 @@ import { DeviceContext } from "./context";
 import { CreateDevice } from "./device";
 import type { AdapterDesc, Device } from "./device";
 import { HelDevice } from "./hel";
+import { messageOf } from "./log";
 
 /** What a frame took. */
 export type FrameStatistics = {
@@ -103,7 +104,7 @@ export function SwapChain({
         // (The HEL can't be lost: that's a bug, and shown as one.)
         if (d instanceof HelDevice) throw e;
         d.Release();
-        use(new HelDevice());
+        use(new HelDevice(messageOf(e)));
         return false;
       }
       if (!live) return true;

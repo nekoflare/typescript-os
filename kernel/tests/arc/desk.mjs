@@ -82,6 +82,7 @@ function bundle() {
           export { createCompositor } from "./src/compositor";
           export { CreateDevice, EnumAdapters } from "./src/gfx/device";
           export { DeviceContext } from "./src/gfx/context";
+          export { drawsAs } from "./src/gfx/log";
           export { serialize } from "./src/clone";
           export { gpus } from "./src/gpu/client";
           export { openNative } from "./src/gpu/native/client";

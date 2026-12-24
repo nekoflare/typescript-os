@@ -233,11 +233,16 @@ export function DoomRT({ id, width, height }: AppProps) {
             position: "absolute",
             left: 6,
             top: 4,
+            width: width - 12,
             fontSize: 11,
             color: 0xffffff,
           }}
         >
-          {`${traced ? (adapter?.Description ?? "") : "1993"}  ${rate}   F1: ${traced ? "1993" : "rays"}  F2: hide this`}
+          {`${traced ? (adapter?.Description ?? "") : "1993"}  ${rate}   F1: ${traced ? "1993" : "rays"}  F2: hide this${
+            traced && adapter !== null && adapter.Problem !== null
+              ? `\nThe CPU draws: ${adapter.Problem}`
+              : ""
+          }`}
         </Text>
       ) : null}
     </View>

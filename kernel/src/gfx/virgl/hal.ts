@@ -75,6 +75,7 @@ export function createVirglHal(
       return [...all.filter(usable), ...all.filter((d) => !usable(d))];
     },
     async CreateDevice(id) {
+      let why = `virgl: no adapter ${id ?? "to draw with"}`;
       for (const g of await gpus()) {
         if (id !== undefined && idOf(g) !== id) continue;
         const virgl = await g.open();
@@ -89,9 +90,10 @@ export function createVirglHal(
             throw e;
           }
         virgl.close();
-        if (id !== undefined) throw new Error(`${id}: ${desc.Problem}`);
+        why = `${desc.Description} (${desc.Id}): ${desc.Problem}`;
+        if (id !== undefined) break;
       }
-      throw new Error(`virgl: no adapter ${id ?? "to draw with"}`);
+      throw new Error(why);
     },
   };
 }

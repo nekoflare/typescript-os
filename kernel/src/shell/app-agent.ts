@@ -11,6 +11,7 @@ import type { ReactNode } from "react";
 import { print } from "jsos:intrinsics";
 import { newScreen } from "@/fb";
 import { setFrameRate } from "@/framerate";
+import { drawsAs } from "@/gfx/log";
 import { View, render } from "@/react-fb";
 import { BackBuffer } from "./flip";
 import type { Flip } from "./flip";
@@ -134,6 +135,7 @@ onmessage = (e: MessageEvent<ToApp>) => {
     case "init": {
       connect(m.files);
       adopt(m.user);
+      drawsAs(m.app);
       setFrameRate(m.rate);
       width = m.width;
       height = m.height;

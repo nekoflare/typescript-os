@@ -200,6 +200,11 @@ const API: Record<AdapterDesc["DriverType"], string> = {
   HEL: "Software (HEL)",
   NULL: "None",
 };
+/** (A GPU that's drawn with by its own commands has no other name for them than its architecture's.) */
+const apiOf = (a: AdapterDesc): string =>
+  a.DriverType === "HAL" && a.Id.startsWith("xe:")
+    ? "Xe2 (HAL)"
+    : API[a.DriverType];
 
 const BADGE = 54;
 
@@ -289,7 +294,7 @@ function CardPage({ entry, onTest }: { entry: Entry; onTest: () => void }) {
         />
       </Line>
       <Line>
-        <Field label="API" value={API[a.DriverType]} />
+        <Field label="API" value={apiOf(a)} />
         <Field label="Format" labelWidth={58} value={a.Format} />
       </Line>
       <Line>
@@ -573,6 +578,8 @@ function AdvancedPage({ entry }: { entry: Entry }) {
 
 const TEST_W = 320;
 const TEST_H = 240;
+/** Room for why the CPU draws: three lines. */
+const WHY_H = 48;
 
 /** What an adapter did with a scene: the mean of its whole seconds. */
 type Result = { name: string; fps: number };
@@ -668,12 +675,14 @@ function RenderTest({
 }) {
   const { SUNKEN, FONT, BLACK } = useControlColors();
   const [drawing, setDrawing] = useState<AdapterDesc | null>(null);
+  /** Why the CPU draws, where a GPU was to. */
+  const why = drawing?.Problem ?? null;
   return (
     <Dialog
       title="GPUInfo Render Test"
       area={{ w: TEST_W, h: TEST_H }}
       width={TEST_W + 4 + 20 + 6}
-      height={TEST_H + 4 + 20 + 24 + 136}
+      height={TEST_H + 4 + 20 + 24 + 136 + (why === null ? 0 : WHY_H)}
       onClose={onClose}
       testID="gpuinfo-render"
       modeless
@@ -700,8 +709,17 @@ function RenderTest({
       >
         {drawing === null
           ? "Starting..."
-          : `${API[drawing.DriverType]}: ${drawing.Description}`}
+          : `${apiOf(drawing)}: ${drawing.Description}`}
       </Text>
+      {why === null ? null : (
+        <Text
+          numberOfLines={3}
+          style={{ fontSize: FONT, color: BLACK, height: WHY_H }}
+          testID="gpuinfo-render-why"
+        >
+          {`The GPU doesn't draw: ${why}`}
+        </Text>
+      )}
       <Text style={{ fontSize: FONT, color: BLACK, marginTop: 2 }}>
         {verdict ??
           `${racing === null ? "" : `Round ${racing} of 2: `}${

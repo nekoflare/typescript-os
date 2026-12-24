@@ -11,13 +11,14 @@ import type { Surface } from "@/fb";
 import type { DeviceContext } from "./context";
 import { nativeHal } from "@/gpu/hal";
 import { HEL, HelDevice } from "./hel";
+import { cpuDraws, drawer, messageOf, sayOnce } from "./log";
 
 /** An adapter: something that draws, or a graphics card that can't be drawn with, and what it says of itself (null: it doesn't say). */
 export type AdapterDesc = {
   /** Which it is, for CreateDevice. */
   Id: string;
   Description: string;
-  /** NULL: nothing here draws with it, for the reason in `Problem`. */
+  /** NULL: nothing here draws with it, for the reason in `Problem`. (The HEL's is why it draws, where a GPU was to.) */
   DriverType: "HAL" | "HEL" | "NULL";
   Problem: string | null;
   Vendor: string | null;
@@ -88,21 +89,47 @@ export async function EnumAdapters(): Promise<AdapterDesc[]> {
   let found: AdapterDesc[] = [];
   try {
     found = (await hal()?.EnumAdapters()) ?? [];
-  } catch {
+  } catch (e) {
     // (A browser that has WebGPU's names and fails at them: as if it hadn't.)
+    sayOnce(
+      `gfx: ${drawer()}: what GPUs there are can't be told: ${messageOf(e)}`,
+    );
   }
   return [...found, HEL];
 }
 
-/** A device of adapter `id`, or of the best there is; where that one can't be had, the HEL's. */
+/** A device of adapter `id`, or of the best there is; where that one can't be had, the HEL's, and the log says why. */
 export async function CreateDevice(id?: string): Promise<Device> {
   const h = hal();
-  if (h !== undefined && id !== HEL.Id) {
+  if (id === HEL.Id) return new HelDevice();
+  let why = "nothing here reaches a GPU";
+  if (h !== undefined)
     try {
-      return await h.CreateDevice(id);
-    } catch {
+      return telling(await h.CreateDevice(id));
+    } catch (e) {
       // Not there any more, or not one to draw with.
+      why = messageOf(e);
     }
-  }
-  return new HelDevice();
+  cpuDraws(null, why);
+  return new HelDevice(why);
+}
+/** The device, whose end the log hears of. */
+function telling(d: Device): Device {
+  const { Adapter } = d;
+  let released = false;
+  return {
+    Adapter,
+    async Present(context, target) {
+      try {
+        return await d.Present(context, target);
+      } catch (e) {
+        if (!released) cpuDraws(Adapter, messageOf(e));
+        throw e;
+      }
+    },
+    Release() {
+      released = true;
+      d.Release();
+    },
+  };
 }

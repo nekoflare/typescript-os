@@ -7,9 +7,10 @@
 //
 // It's asked for by a boot option, gfx=arc, so far. Whatever fails is said in
 // the log, and whoever wanted to draw does so with the CPU.
-import { bootOption, print } from "jsos:intrinsics";
+import { bootOption } from "jsos:intrinsics";
 import type { AdapterDesc, Device } from "@/gfx/device";
 import { FORMAT, HalDevice } from "@/gfx/hal";
+import { messageOf } from "@/gfx/log";
 import type { Reach, Xe2 } from "@/gfx/xe2/device";
 import type { GpuInfo } from "../protocol";
 import { openNative } from "./client";
@@ -75,24 +76,16 @@ export async function openArc(g: GpuInfo): Promise<Xe2> {
   }
 }
 
-/** Throws, and says why in the log. */
+/** Throws if there can't be one. */
 export async function createArcDevice(g: GpuInfo): Promise<Device> {
+  const desc = describeArc(g);
   const { device } = await openArc(g).catch((e: unknown) => {
-    print(`gfx: ${g.path}: ${e}: the CPU draws`);
-    throw e;
+    throw new Error(`${desc.Description} (${desc.Id}): ${messageOf(e)}`);
   });
-  const hal = new HalDevice(describeArc(g), device, device);
-  return {
-    Adapter: hal.Adapter,
-    async Present(context, target) {
-      try {
-        return await hal.Present(context, target);
-      } catch (e) {
-        // (The GPU's fault, or not: a shader that doesn't compile, too.)
-        print(`gfx: ${g.path}: ${e}: the CPU draws`);
-        throw e;
-      }
-    },
-    Release: () => hal.Release(),
-  };
+  try {
+    return new HalDevice(desc, device, device);
+  } catch (e) {
+    device.destroy();
+    throw e;
+  }
 }

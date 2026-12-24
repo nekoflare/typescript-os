@@ -26,11 +26,18 @@ export function nativeHal(): Hal {
       return arcDraws() ? [...arcs, ...others] : [...others, ...arcs];
     },
     async CreateDevice(id) {
+      const arcs = await of("xe");
       if (arcDraws())
-        for (const g of await of("xe"))
+        for (const g of arcs)
           if (id === undefined || id === describeArc(g).Id)
             return createArcDevice(g);
-      return virgl.CreateDevice(id);
+      if ((await of("virgl")).length > 0) return virgl.CreateDevice(id);
+      const [card] = arcs.map(describeArc);
+      throw new Error(
+        id !== undefined && card?.Id !== id
+          ? `there's no GPU ${id} (any more)`
+          : (card?.Problem ?? "no driver has a GPU to draw with"),
+      );
     },
     async CreateRenderer(id, log, arrived) {
       const g = (await of("virgl")).find((x) => id === `virgl:${x.path}`);

@@ -48,13 +48,18 @@ const missing = (e: unknown): null => {
 const byte = (v: number): number => (v < 0 ? 0 : v > 255 ? 255 : v | 0);
 
 export class HelDevice implements Device {
-  readonly Adapter = HEL;
+  readonly Adapter: AdapterDesc;
   private width = 0;
   private height = 0;
   private pixels: Uint32Array = new Uint32Array(0);
   private depth = new Float32Array(0);
   private clip = new Float64Array(0);
   private points = new Float64Array(0);
+
+  /** `why` it draws, if a GPU was to. */
+  constructor(why: string | null = null) {
+    this.Adapter = why === null ? HEL : { ...HEL, Problem: why };
+  }
 
   async Present(
     context: DeviceContext,
