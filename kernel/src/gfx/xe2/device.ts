@@ -1,7 +1,8 @@
 // What the HAL and the compositor draw with (../gpu.ts) on an Xe2 GPU, by its
 // own commands: batches that the driver's agent runs as they are
 // (@/gpu/native/client.ts), in an address space of the device's own. Shaders
-// are compiled by compile.ts, when a pipeline is first drawn with.
+// are compiled by compile.ts, when a pipeline is first drawn with, unless
+// that was asked for before (compiled()).
 //
 // Textures are in tiles, and uncompressed (state/surfaces.ts); only what the
 // screen shows is linear. Commands' layouts are state/packets.ts's, and what's
@@ -16,14 +17,17 @@
 // for what was drawn before them, and what's drawn after waits for them. So
 // anything may be written to at any time, as with WebGPU's queue. What's read
 // back is copied by the blitter, too.
+import { performance, setTimeout } from "@/globals";
 import type { NativeClient } from "@/gpu/native/client";
 import { COPY, RENDER } from "@/gpu/native/protocol";
 import type { Kind, Range, Token } from "@/gpu/native/protocol";
 import type { Rect } from "../context";
 import type * as gpu from "../gpu";
-import { compileShader, parseWgsl } from "./compile";
+import { compileInSteps, parseWgsl } from "./compile";
 import type { Options, WgslModule } from "./compile";
 import type { CompiledShader } from "./compiled";
+import { atOnce } from "./steps";
+import type { Steps } from "./steps";
 import {
   betweenPasses,
   epilogue,
@@ -90,12 +94,15 @@ export type Xe2 = {
   readonly presenter: gpu.Presenter;
 };
 
-/** Who makes machine code of a shader: compile.ts, or a test, which has it from elsewhere. */
+/** For so long at most a shader is compiled before the agent has its turn, but for the step that's under way (ms). */
+const PIECE = 8;
+
+/** Who makes machine code of a shader, at once or in steps: compile.ts, or a test, which has it from elsewhere. */
 export type Compile = (
   code: string,
   entryPoint: string,
   samples: 1 | 4,
-) => CompiledShader;
+) => CompiledShader | Steps<CompiledShader>;
 
 const PAGE = 4096;
 /** All shaders are in one piece of memory, and after each is room for what's fetched ahead of it. */
@@ -196,14 +203,27 @@ class Module implements gpu.GPUShaderModule {
     readonly code: string,
   ) {}
   shader(entryPoint: string, samples: 1 | 4): Placed {
+    return (
+      this.shaders.get(`${entryPoint} ${samples}`) ??
+      this.put(
+        entryPoint,
+        samples,
+        atOnce(this.device.steps(this.code, entryPoint, samples)),
+      )
+    );
+  }
+  /** Has it there for shader(). */
+  async compiled(entryPoint: string, samples: 1 | 4): Promise<void> {
     const key = `${entryPoint} ${samples}`;
-    let s = this.shaders.get(key);
-    if (s === undefined) {
-      s = this.device.place(
-        this.device.compile(this.code, entryPoint, samples),
-      );
-      this.shaders.set(key, s);
-    }
+    if (this.shaders.has(key)) return;
+    const { device, code } = this;
+    const made = await device.inTurns(device.steps(code, entryPoint, samples));
+    // (Somebody may have drawn with it meanwhile.)
+    if (!this.shaders.has(key)) this.put(entryPoint, samples, made);
+  }
+  private put(entryPoint: string, samples: 1 | 4, made: CompiledShader) {
+    const s = this.device.place(made);
+    this.shaders.set(`${entryPoint} ${samples}`, s);
     return s;
   }
 }
@@ -261,6 +281,12 @@ class Pipeline implements gpu.GPURenderPipeline {
   }
   get state(): NonNullable<Pipeline["made"]> {
     return (this.made ??= this.make());
+  }
+  /** Has it there for whoever draws with it. */
+  async compiled(): Promise<void> {
+    if (this.made !== null) return;
+    await this.vertex[0].compiled(this.vertex[1], 1);
+    await this.fragment[0].compiled(this.fragment[1], this.fixed.samples);
   }
   private make(): NonNullable<Pipeline["made"]> {
     const { fixed, device } = this;
@@ -721,7 +747,7 @@ class Device implements gpu.GPUDevice, gpu.Readback, gpu.Presenter {
   constructor(
     private readonly client: NativeClient,
     reach: Reach,
-    readonly compile: Compile,
+    private readonly compile: Compile,
   ) {
     this.limits = limitsOf(client.facts);
     this.lost = new Promise((resolve) => (this.lose = resolve));
@@ -869,6 +895,26 @@ class Device implements gpu.GPUDevice, gpu.Readback, gpu.Presenter {
         samples,
       },
     );
+  }
+  async compiled(pipelines: readonly gpu.GPURenderPipeline[]): Promise<void> {
+    for (const p of pipelines) await (p as Pipeline).compiled();
+  }
+  /** Makes machine code of a shader. (Who does it at once does it in one step.) */
+  *steps(...of: Parameters<Compile>): Steps<CompiledShader> {
+    const made = this.compile(...of);
+    return "next" in made ? yield* made : made;
+  }
+  /** Goes through the steps, and lets the agent see to what else there is each time they took a PIECE. */
+  async inTurns<T>(steps: Steps<T>): Promise<T> {
+    let until = performance.now() + PIECE;
+    for (;;) {
+      const { done, value } = steps.next();
+      if (done === true) return value;
+      if (performance.now() < until) continue;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      if (this.why !== null) throw new Error(this.why);
+      until = performance.now() + PIECE;
+    }
   }
   createQuerySet(): Queries {
     return new Queries(this, this.memory.block(PAGE, "system"));
@@ -1319,11 +1365,16 @@ export async function createDevice(
   return { device, presenter: device };
 }
 /** compile.ts, which reads a module once for all of its shaders. */
-export function compiling(options: Partial<Options>): Compile {
+export function compiling(options: Partial<Options>) {
   const modules = new Map<string, WgslModule>();
-  return (code, entryPoint, samples) => {
+  return function* (
+    ...[code, entryPoint, samples]: Parameters<Compile>
+  ): Steps<CompiledShader> {
     let m = modules.get(code);
-    if (m === undefined) modules.set(code, (m = parseWgsl(code)));
-    return compileShader(m, entryPoint, { ...options, samples });
+    if (m === undefined) {
+      modules.set(code, (m = parseWgsl(code)));
+      yield;
+    }
+    return yield* compileInSteps(m, entryPoint, { ...options, samples });
   };
 }

@@ -13,6 +13,8 @@ import { checkPlaces } from "./check";
 import { copies, nearOf, Places } from "./places";
 import { toScratch } from "./scratch";
 import { isControl, remake } from "./steps";
+import { atOnce } from "../steps";
+import type { Steps } from "../steps";
 import type { Besides } from "./scratch";
 import type { Stay, Step } from "./steps";
 import { stretches } from "./stretches";
@@ -73,31 +75,48 @@ export type Used = {
  * at the same time.
  */
 export function allocate(code: Code, registers: number, check: boolean): Used {
-  return allocateWith(code, registers, check, { spill, fill });
+  return atOnce(allocating(code, registers, check));
 }
+/** The same, a try at a time. */
+export const allocating = (
+  code: Code,
+  registers: number,
+  check: boolean,
+): Steps<Used> => allocatingWith(code, registers, check, { spill, fill });
 
 /** For tests. `away`: values that go to scratch memory however much room there is. */
-export function allocateWith(
+export const allocateWith = (...of: Parameters<typeof allocatingWith>): Used =>
+  atOnce(allocatingWith(...of));
+function* allocatingWith(
   code: Code,
   registers: number,
   check: boolean,
   memory: Memory,
   away: ReadonlySet<Virtual> = new Set(),
-): Used {
+): Steps<Used> {
   const known = besides(memory);
-  const { steps, spilled, most, stay } = giveOut(code, registers, known, away);
+  const out = yield* givingOut(code, registers, known, away);
+  const { steps, spilled, most, stay } = out;
   if (check) checkPlaces(steps, code.virtuals, registers, stay);
   code.insts = toReal(steps, memory);
   return { registers: most, spilled };
 }
 
 /** All but the last step: virtual registers have their places, but operands are still theirs. */
-export function giveOut(
+export const giveOut = (...of: Parameters<typeof givingOut>): Given =>
+  atOnce(givingOut(...of));
+type Given = {
+  steps: Step[];
+  spilled: number;
+  most: number;
+  stay: Stay;
+};
+function* givingOut(
   code: Code,
   registers: number,
   besides: Besides,
   away: ReadonlySet<Virtual> = new Set(),
-): { steps: Step[]; spilled: number; most: number; stay: Stay } {
+): Steps<Given> {
   if (registers < 1 || registers > GRFS)
     throw new CompilerError(0, "registers", `there are no ${registers}`);
   let steps = code.insts.map((inst): Step => ({ kind: "inst", inst }));
@@ -124,16 +143,20 @@ export function giveOut(
     if (first.fill(order, null) !== null)
       return { steps, spilled: all.size, most: first.most(), stay };
     const there = code.virtuals.map((v) => v.at);
+    yield;
     const other = places();
     if (other.fill(bigFirst(order), null) !== null)
       return { steps, spilled: all.size, most: other.most(), stay };
+    yield;
     // The first goes on from where it found no place.
     code.virtuals.forEach((v, n) => (v.at = there[n]));
     const out = first.fill(order, stay)!;
     // (Making room may have been enough.)
     if (out.size === 0)
       return { steps, spilled: all.size, most: first.most(), stay };
+    yield;
     goes(out);
+    yield;
   }
 }
 

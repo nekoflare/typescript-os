@@ -150,6 +150,8 @@ export class HalDevice implements Device {
   private constants: { buffer: GPUBuffer; group: GPUBindGroup } | null = null;
   private flat: GPUBuffer | null = null;
   private broken: string | null = null;
+  /** Pipelines that a frame was drawn with already, or could be. */
+  private readonly ready = new Set<GPURenderPipeline>();
 
   constructor(
     readonly Adapter: AdapterDesc,
@@ -470,6 +472,8 @@ export class HalDevice implements Device {
           DEPTH,
           SAMPLES,
         );
+    const compiled = this.compiled(context.Commands);
+    if (compiled !== null) await compiled;
     this.check();
     const { width, height } = surface;
     const t = this.sized(width, height);
@@ -586,6 +590,27 @@ export class HalDevice implements Device {
     );
     this.check();
     return { GpuTime };
+  }
+
+  /** What there is to wait for before those are drawn: shaders that were never drawn with, if the device compiles them here. */
+  private compiled(commands: DeviceContext["Commands"]): Promise<void> | null {
+    const { device, ready, triangles, capsules } = this;
+    if (device.compiled === undefined) return null;
+    const wanted = new Set<GPURenderPipeline>();
+    const want = (p: GPURenderPipeline): void => {
+      if (!ready.has(p)) wanted.add(p);
+    };
+    for (const c of commands)
+      if (c.Type === "INDEXED") want(this.litPipeline);
+      else if (c.Type === "FLAT") want(this.flatPipeline);
+      else if (c.Type === "RAYS") want(capsules!.pipeline);
+      else if (c.Type === "TRIANGLES") triangles!.PipelinesOf(c).forEach(want);
+      else if (c.Texture.Format === "I420") want(this.stretchPipeline);
+      else want(this.picturePipeline);
+    if (wanted.size === 0) return null;
+    return device.compiled([...wanted]).then(() => {
+      for (const p of wanted) ready.add(p);
+    });
   }
 
   private check(): void {

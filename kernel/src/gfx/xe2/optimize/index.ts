@@ -1,5 +1,7 @@
 // Makes a program better, in place: it does the same, with less.
 import type { Program } from "../ir";
+import { atOnce } from "../steps";
+import type { Steps } from "../steps";
 import { straighten } from "./branches";
 import { gather } from "./buffers";
 import { divide } from "./divide";
@@ -65,10 +67,15 @@ const ROUNDS = 12;
  * with everything that counts by them: but not an attribute's single
  * components. Outputs stay.
  */
-export function optimize(
+export function optimize(program: Program, how: Partial<How> = {}): void {
+  atOnce(optimizing(program, how));
+}
+
+/** The same, a pass at a time. */
+export function* optimizing(
   program: Program,
   { exact = false, watch = null }: Partial<How> = {},
-): void {
+): Steps<void> {
   const pass = (name: string, did: boolean | void): boolean => {
     watch?.(name);
     return did === true;
@@ -76,10 +83,11 @@ export function optimize(
   // (A pass that would find the program as it left it isn't run: the last two
   // of a round if those before them did nothing. dropUnneeded() has left
   // nothing to do for itself then; straighten() may have, unless it was none.)
-  const settle = (): void => {
+  function* settle(): Steps<void> {
     let straight = false;
     for (let i = 0, more = true; more && i < ROUNDS; i++) {
       more = pass("simplify", simplify(program, exact));
+      yield;
       if (more || !straight) {
         straight = !pass("straighten", straighten(program));
         more ||= !straight;
@@ -88,13 +96,15 @@ export function optimize(
       const dropped = pass("needed", dropUnneeded(program));
       straight &&= !dropped;
       more ||= dropped;
+      yield;
     }
-  };
-  settle();
-  if (pass("divide", divide(program))) settle();
+  }
+  yield* settle();
+  if (pass("divide", divide(program))) yield* settle();
   uniformity(program);
-  if (pass("hoist", hoist(program))) settle();
-  if (!exact && pass("fuse", fuse(program))) settle();
+  yield;
+  if (pass("hoist", hoist(program))) yield* settle();
+  if (!exact && pass("fuse", fuse(program))) yield* settle();
   pass("gather", gather(program));
   tidy(program);
   pass("tidy");

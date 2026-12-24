@@ -206,7 +206,7 @@ type Accelerated = {
 };
 
 export class CapsuleRays {
-  private readonly pipeline: GPURenderPipeline;
+  readonly pipeline: GPURenderPipeline;
   private readonly layout: GPUBindGroupLayout;
   private readonly scenes = new WeakMap<
     RaytracingAccelerationStructure,

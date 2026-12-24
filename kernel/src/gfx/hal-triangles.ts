@@ -1247,6 +1247,24 @@ export class TriangleRays {
     });
   }
 
+  /** All that Trace and Draw draw such a one with, in that order. */
+  PipelinesOf({ Constants }: Triangles): GPURenderPipeline[] {
+    const samples = Constants[TRI_RIGHT + 3] > 1 ? 4 : 1;
+    const bounces = Constants[TRI_COUNTS + 3] !== 0;
+    const mirrors = Constants[TRI_EYE + 3] >= 1;
+    const lines = this.pipelinesFor(samples);
+    return [
+      lines.first,
+      lines.lamplight,
+      lines.direct,
+      ...(bounces ? [lines.gather, lines.smoothed] : []),
+      ...(mirrors && samples > 1 ? [lines.faint] : []),
+      lines.lit,
+      ...(mirrors ? [lines.reflected] : []),
+      this.show,
+    ];
+  }
+
   /** Traces a frame's nth, for a target of this size; before the pass it's drawn in. Whether there was anything to do. */
   Trace(
     encoder: GPUCommandEncoder,

@@ -90,14 +90,24 @@ export async function openArc(
   const { compiling, createDevice } = await import("@/gfx/xe2/device");
   const options = {};
   const compiled = compiling(options);
-  const compile: Compile = (code, entryPoint, samples) => {
+  const compile = function* (
+    ...[code, entryPoint, samples]: Parameters<Compile>
+  ): ReturnType<typeof compiled> {
     log?.compile(entryPoint);
-    const start = performance.now();
+    const steps = compiled(code, entryPoint, samples);
+    // (What the agent does between two steps isn't the compiler's.)
+    let took = 0;
     try {
-      const s = compiled(code, entryPoint, samples);
-      const took = performance.now() - start;
-      log?.compiled(entryPoint, took, s.code.byteLength);
-      return s;
+      for (;;) {
+        const start = performance.now();
+        const { done, value } = steps.next();
+        took += performance.now() - start;
+        if (done === true) {
+          log?.compiled(entryPoint, took, value.code.byteLength);
+          return value;
+        }
+        yield;
+      }
     } catch (e) {
       throw new Error(`the shader ${entryPoint}: ${messageOf(e)}`);
     }

@@ -231,6 +231,14 @@ export interface GPUDevice {
   createRenderPipeline(
     descriptor: GPURenderPipelineDescriptor,
   ): GPURenderPipeline;
+  /**
+   * Has pipelines ready to be drawn with, one after the other, and the agent
+   * goes on with whatever else there is in between. Only of a device whose
+   * shaders are compiled in the agent: else that's done all at once when one
+   * is first drawn with, which can take a while. It may be broken as the
+   * device is lost, or a shader can't be compiled.
+   */
+  compiled?(pipelines: readonly GPURenderPipeline[]): Promise<void>;
   createQuerySet(descriptor: { type: "timestamp"; count: 2 }): GPUQuerySet;
   createCommandEncoder(): GPUCommandEncoder;
   destroy(): void;

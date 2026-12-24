@@ -23,10 +23,12 @@ import { verify } from "./ir";
 import type { Program } from "./ir";
 import type { Code } from "./machine";
 import { factsOf } from "./messages/payload";
-import { optimize } from "./optimize";
+import { optimizing } from "./optimize";
 import { uniformity } from "./optimize/uniform";
-import { allocate } from "./registers";
+import { allocating } from "./registers";
 import { select } from "./select";
+import { atOnce } from "./steps";
+import type { Steps } from "./steps";
 import { addWaits } from "./waits";
 import { avoidFaults } from "./workarounds";
 
@@ -80,23 +82,37 @@ export function compileShader(
   entryPoint: string,
   options: Partial<Options> = {},
 ): CompiledShader {
+  return atOnce(compileInSteps(module, entryPoint, options));
+}
+
+/** The same, a step at a time (steps.ts). */
+export function* compileInSteps(
+  module: WgslModule,
+  entryPoint: string,
+  options: Partial<Options> = {},
+): Steps<CompiledShader> {
   const o = { ...OPTIONS, ...options };
   const program = lower(module, entryPoint, o.samples);
   if (o.check) verify(program, "front");
   o.watch?.("front", program);
+  yield;
   if (o.optimize) {
-    optimize(program);
+    yield* optimizing(program);
     if (o.check) verify(program, "optimize");
     uniformity(program);
     o.watch?.("optimize", program);
+    yield;
   }
   const code = select(program, o.turns);
   o.watch?.("select", code);
-  const used = allocate(code, o.registers, o.check);
+  yield;
+  const used = yield* allocating(code, o.registers, o.check);
   o.watch?.("registers", code);
+  yield;
   avoidFaults(code);
   addWaits(code, o.waits);
   o.watch?.("waits", code);
+  yield;
   const real = code.insts.filter((i) => i.op !== "do");
   const words = encode(code.insts);
   const scratch =
