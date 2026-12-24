@@ -30,12 +30,15 @@ import {
   ACC,
   Board,
   BYTES,
+  bytesOf,
   FLAGS,
   GRF_BYTES,
   MASK,
+  NO_BYTES,
   pipeOf,
   SR0,
 } from "./waits";
+import type { Bytes } from "./waits";
 
 export type Fault = {
   /** Which instruction, and WGSL's line if that's known. */
@@ -115,17 +118,52 @@ type Ready = {
   o: Operand;
   type: RegType;
   size: number;
-  /** Where each lane's is, among all bytes; null: an immediate, nothing, or only known as it runs. */
+  /** Where each lane's is, among all bytes (-1: it's in no register); null: an immediate, nothing, or only known as it runs. */
   at: Int32Array | null;
-  /** Each byte it's of, once. */
-  bytes: Int32Array;
+  /** The same in words of 32 bits, if that's what they all are. */
+  words: Int32Array | null;
+  /** They're all in registers. */
+  sound: boolean;
+  /** Each word that any of it is in, once. */
+  own: Int32Array;
+  bytes: Bytes;
+  /** What an immediate is for each lane, as it's wanted. */
+  fixed: Float64Array | null;
+  /** How it's wanted: floats as their 32 bits, or as numbers. */
+  bits: boolean;
+};
+/** What each lane comes to, of a number of each source. */
+type Work = {
+  of(a: number, b: number, c: number): number;
+  /** It takes floats as their bits. */
+  bits: boolean;
+  /** It gives bits as they are, and no number that's still to be made one of the destination's. */
+  same: boolean;
 };
 type Step = {
   i: Inst;
   pipe: number;
+  /** Null, too, if it's written nowhere. */
   dst: Ready | null;
   src: Ready[];
-  flags: Int32Array;
+  /** The predicate's flag, and the one that a condition sets. */
+  flags: Bytes;
+  sets: Bytes;
+  /** What's to be done, if that's the same function for each lane; else it's one of special()'s. */
+  work: Work | null;
+  /** Its type, and whether what it's made from has floats. */
+  type: RegType;
+  floating: boolean;
+  /** It has sources that an address register says where they are. */
+  indirect: boolean;
+  /** It jumps. */
+  flow: boolean;
+  /** Which of confused()'s it is: 1 products, 2 halves of long ones. */
+  product: number;
+  /** Why it can't be done here, if that's certain. */
+  unknown: string | null;
+  /** Lanes may come here from elsewhere than the one before it. */
+  joined: boolean;
 };
 
 /** Where a register's bytes are; -1 if it's none we know. */
@@ -156,11 +194,10 @@ function limits(o: Operand): [number, number] {
  * wasn't such a register; or the first is none of those, and the second a half.
  */
 function confused(a: Step, b: Step): boolean {
-  const kind = ({ i }: Step): number =>
-    ["mul", "mac"].includes(i.op) ? 1 : ["mach", "macl"].includes(i.op) ? 2 : 0;
+  if (b.product === 0 || a.pipe !== b.pipe) return false;
   const [p, q] = [a.src[1], b.src[1]];
-  if (a.i.send !== null || b.i.send !== null || a.pipe !== b.pipe) return false;
-  if (kind(b) === 0 || p === undefined || q === undefined) return false;
+  if (a.i.send !== null || b.i.send !== null) return false;
+  if (p === undefined || q === undefined) return false;
   if (p.o.file !== "grf" || q.o.file !== "grf" || p.o.nr !== q.o.nr)
     return false;
   const whole = ({ i }: Step, { o, at, size }: Ready): boolean =>
@@ -169,8 +206,8 @@ function confused(a: Step, b: Step): boolean {
     at.every((x, n) => x === at[0] + n * size) &&
     o.byte === (i.dst?.byte ?? 0);
   if (!whole(b, q)) return false;
-  if (kind(a) === kind(b)) return !whole(a, p);
-  return kind(a) === 0 && kind(b) === 2;
+  if (a.product === b.product) return !whole(a, p);
+  return a.product === 0 && b.product === 2;
 }
 
 /** Code that was read already: a shader runs for many threads. */
@@ -179,6 +216,10 @@ const read = new WeakMap<Uint32Array, Code>();
 
 /** What it can't go on from. */
 class Stop extends Error {}
+
+/** What a word of `known` is whose four bytes were all written. */
+const WRITTEN = 0x01010101;
+const LANES = 32;
 
 class Thread {
   readonly faults: Fault[] = [];
@@ -189,19 +230,33 @@ class Thread {
   private readonly said = new Set<string>();
   private readonly memory = new Uint8Array(BYTES).fill(0xa5);
   private readonly view = new DataView(this.memory.buffer);
+  private readonly words = new Uint32Array(this.memory.buffer);
+  private readonly ints = new Int32Array(this.memory.buffer);
+  private readonly floats = new Float32Array(this.memory.buffer);
+  /** For each byte, whether anything was written to it. */
   private readonly known = new Uint8Array(BYTES);
+  private readonly knownWords = new Uint32Array(this.known.buffer);
+  /** Registers of which that's so everywhere: it stays so. */
+  private readonly full = new Uint8Array(Math.ceil(BYTES / 64));
   /** What integer accumulators have beyond their 32 bits. */
   private readonly wide: (bigint | null)[] = new Array(16 * 16).fill(null);
   private readonly board: Board;
   private readonly code: Step[];
   private readonly at: Uint32Array;
   private readonly index: Map<number, number>;
-  /** Where each lane goes on; and whether it's left the loop whose end that is. */
+  /** Where each lane goes on, but for those that are `running`; and whether it's left the loop whose end that is. */
   private readonly pc = new Int32Array(16);
   private readonly left = new Uint8Array(16);
+  /** Lanes that go on with the next instruction, a bit each: they've no other place yet. */
+  private running = 0;
   private now = 0;
   /** What came before, syncs aside. */
   private before: Step | null = null;
+  /** Each lane's of the instruction that's being done: of its sources, what it comes to, and the number whose sign a condition goes by. */
+  private readonly given = [0, 1, 2].map(() => new Float64Array(LANES));
+  private readonly results = new Uint32Array(LANES);
+  private readonly floatResults = new Float32Array(this.results.buffer);
+  private readonly signs = new Float64Array(LANES);
 
   constructor(
     private readonly shader: CompiledShader,
@@ -221,7 +276,18 @@ class Thread {
     const { insts, at } = decode(words);
     const index = new Map<number, number>();
     at.forEach((byte, n) => index.set(byte, n));
-    return { code: insts.map((i) => this.ready(i)), at, index };
+    const code = insts.map((i) => this.ready(i));
+    if (code.length > 0) code[0].joined = true;
+    // Lanes only wait where something jumps to, or goes on after a jump.
+    code.forEach(({ i, flow }, n) => {
+      if (!flow) return;
+      const next = at[n + 1] ?? at[n] + 16;
+      for (const to of [next, at[n] + i.jip, at[n] + i.uip, next + i.jip]) {
+        const k = index.get(to);
+        if (k !== undefined) code[k].joined = true;
+      }
+    });
+    return { code, at, index };
   }
 
   private tell(list: Fault[], what: string): void {
@@ -244,26 +310,62 @@ class Thread {
 
   private ready(i: Inst): Step {
     const send = i.send !== null;
+    const floating = i.src.some((o) => isFloat(o.type));
+    const work = workOf(i, floating);
+    const plain = i.op === "mov" && i.src[0].type === i.dst?.type;
+    const bits =
+      work?.bits ??
+      (i.op === "sel" || i.op === "csel" || (plain && !i.saturate));
     const operand = (o: Operand, is: "dst" | "src"): Ready => {
       const size = SIZES[o.type] ?? 0;
       const r: Ready = {
-        ...{ o, type: o.type, size },
-        ...{ at: null, bytes: new Int32Array(0) },
+        ...{ o, type: o.type, size, at: null, words: null },
+        ...{ own: NO_BYTES.list, bytes: NO_BYTES },
+        ...{ fixed: null, bits, sound: false },
       };
-      if (o.file === "imm" || o.address >= 0 || send) return r;
-      if (o.file === "arf" && o.nr === NULL) return r;
+      if (o.address >= 0 || send) return r;
+      if (o.file === "imm" || (o.file === "arf" && o.nr === NULL)) {
+        if (is === "src")
+          r.fixed = Float64Array.from({ length: i.exec }, (_, n) =>
+            this.wanted(
+              r,
+              o.file === "imm" ? this.immediate(o, n) : 0,
+              LOGIC.has(i.op),
+            ),
+          );
+        return r;
+      }
       return { ...r, ...this.places(o, is, i.exec, size, placeOf(o)) };
     };
-    const flags: number[] = [];
-    if (i.predicate !== null)
-      for (let b = 0; b < (i.exec === 32 ? 4 : 2); b++)
-        flags.push(FLAGS + i.predicate.flag * 2 + b);
+    /** Of a flag register, by the number of its half. */
+    const flag = (n: number): Bytes =>
+      bytesOf(
+        Int32Array.from(
+          { length: i.exec === 32 ? 4 : 2 },
+          (_, b) => FLAGS + n * 2 + b,
+        ),
+      );
+    const dst = i.dst === null ? null : operand(i.dst, "dst");
+    const src = i.src.map((o) => operand(o, "src"));
+    const strange = [...src, ...(dst === null ? [] : [dst])].find(
+      (r) => r.size === 0,
+    );
+    const conditional = i.condition !== "" && i.op !== "sel" && i.op !== "csel";
     return {
-      i,
-      pipe: pipeOf(i),
-      dst: i.dst === null ? null : operand(i.dst, "dst"),
-      src: i.src.map((o) => operand(o, "src")),
-      flags: Int32Array.from(flags),
+      ...{ i, pipe: pipeOf(i), src, floating, work, joined: false },
+      dst: dst === null || (dst.at === null && dst.o.address < 0) ? null : dst,
+      flags: i.predicate === null ? NO_BYTES : flag(i.predicate.flag),
+      sets: conditional ? flag(i.flag) : NO_BYTES,
+      type: i.dst?.type ?? "ud",
+      indirect: src.some((r) => r.o.address >= 0),
+      flow: BRANCHES.has(i.op),
+      product: PRODUCTS[i.op] ?? 0,
+      unknown:
+        dst !== null && dst.o.address >= 0
+          ? "a destination by a0 isn't known here"
+          : strange !== undefined
+            ? `type ${strange.type} isn't known here`
+            : null,
     };
   }
   /** <vstride; width, hstride>, from a byte on. */
@@ -273,19 +375,38 @@ class Thread {
     exec: number,
     size: number,
     from: number,
-  ): { at: Int32Array; bytes: Int32Array } {
+  ): Pick<Ready, "at" | "words" | "sound" | "own" | "bytes"> {
     const at = new Int32Array(exec);
     const width = is === "dst" ? exec : o.width;
-    const [least, end] = limits(o);
     for (let n = 0; n < exec; n++) {
       const row = Math.floor(n / width);
-      at[n] = from + (row * o.vstride + (n % width) * o.hstride) * size;
-      if (from < 0 || at[n] < least || at[n] + size > end) at[n] = -1;
+      at[n] =
+        from < 0
+          ? -1
+          : from + (row * o.vstride + (n % width) * o.hstride) * size;
     }
+    return this.placed(o, size, at);
+  }
+  private placed(
+    o: Operand,
+    size: number,
+    at: Int32Array,
+  ): Pick<Ready, "at" | "words" | "sound" | "own" | "bytes"> {
+    const [least, end] = limits(o);
     const bytes = new Set<number>();
-    for (const a of at)
-      if (a >= 0) for (let b = 0; b < size; b++) bytes.add(a + b);
-    return { at, bytes: Int32Array.from(bytes) };
+    let [sound, whole] = [true, size === 4];
+    at.forEach((a, n) => {
+      if (a < least || a + size > end) {
+        at[n] = -1;
+        sound = false;
+      } else for (let b = 0; b < size; b++) bytes.add(a + b);
+      whole &&= a % 4 === 0;
+    });
+    const words = sound && whole ? at.map((a) => a >> 2) : null;
+    return {
+      ...{ at, words, sound, bytes: bytesOf(Int32Array.from(bytes)) },
+      own: Int32Array.from(new Set(Array.from(bytes, (b) => b >> 2))),
+    };
   }
   /** Where an operand is that an address register says. */
   private follow(r: Ready, exec: number): Ready {
@@ -303,10 +424,7 @@ class Thread {
       (_, n) =>
         base(Math.floor(n / o.width)) + (n % o.width) * o.hstride * size,
     );
-    const bytes = Array.from(at, (a) =>
-      Array.from({ length: size }, (_, b) => a + b),
-    ).flat();
-    return { ...r, at, bytes: Int32Array.from(bytes) };
+    return { ...r, ...this.placed(o, size, at) };
   }
 
   private immediate(o: Operand, n: number): number {
@@ -341,60 +459,113 @@ class Thread {
   }
 
   /**
-   * An operand's value for a lane, its modifiers done: an integer as it is, a
-   * float as its 32 bits. `logic`: for and, or, xor and not a minus turns all
-   * bits around.
+   * A value as an operand has it, with its modifiers done: an integer as it
+   * is, a float as it's wanted. `logic`: for and, or, xor and not a minus
+   * turns all bits around.
    */
-  private value(r: Ready, n: number, logic: boolean): number {
-    const { o, type, at } = r;
-    let x =
-      o.file === "imm"
-        ? this.immediate(o, n)
-        : at === null
-          ? 0
-          : this.load(at[n], type);
-    if (type === "hf") x = toBits(wider(x));
-    if (!o.abs && !o.negate) return x;
+  private wanted({ o, type, bits }: Ready, x: number, logic: boolean): number {
     if (isFloat(type)) {
+      if (type === "hf") x = toBits(wider(x));
       if (o.abs) x &= 0x7fffffff;
       if (o.negate) x ^= 0x80000000;
-      return x >>> 0;
+      return bits ? x >>> 0 : toFloat(x);
     }
     if (o.abs) x = Math.abs(x);
     if (o.negate) x = logic ? ~x : -x;
     // (What's more than 32 bits have goes on as it is.)
-    return logic ? this.cut(x, type) : x;
+    return logic && (o.abs || o.negate) ? this.cut(x, type) : x;
+  }
+  /** All lanes' values of an operand. */
+  private values(r: Ready, exec: number, logic: boolean, to: Float64Array) {
+    const { o, type, at, words, fixed } = r;
+    if (fixed !== null) return to.set(fixed);
+    if (words === null || (isFloat(type) && r.bits && (o.abs || o.negate))) {
+      for (let n = 0; n < exec; n++)
+        to[n] = this.wanted(r, at === null ? 0 : this.load(at[n], type), logic);
+      return;
+    }
+    if (type === "f" && !r.bits) {
+      const { floats } = this;
+      for (let n = 0; n < exec; n++) to[n] = floats[words[n]];
+    } else if (type === "d") {
+      const { ints } = this;
+      for (let n = 0; n < exec; n++) to[n] = ints[words[n]];
+    } else {
+      const from = this.words;
+      for (let n = 0; n < exec; n++) to[n] = from[words[n]];
+    }
+    if (o.abs) for (let n = 0; n < exec; n++) to[n] = Math.abs(to[n]);
+    if (!o.negate) return;
+    if (logic) for (let n = 0; n < exec; n++) to[n] = this.cut(~to[n], type);
+    else for (let n = 0; n < exec; n++) to[n] = -to[n];
+  }
+  /** What it's instead if nobody waited for it. */
+  private spoiled(r: Ready, x: number): number {
+    if (!isFloat(r.type) || r.bits) return this.cut(x ^ 0x5a5a5a5a, r.type);
+    return toFloat(this.cut(toBits(x) ^ 0x5a5a5a5a, r.type));
   }
 
   // -------------------------------------------------------------- waiting
 
-  /** Reads and writes that nobody waited for. Those of a source that isn't right are told to it. */
-  private awaited(s: Step, src: Ready[], dst: Int32Array, flags: number[]) {
+  /** Reads and writes that nobody waited for. Which sources aren't right, a bit each. */
+  private awaited(s: Step, src: readonly Ready[], dst: Bytes): number {
     const { board } = this;
-    const bad = src.map((r, n) => {
-      for (const b of r.bytes) {
+    let bad = 0;
+    for (let n = 0; n < src.length; n++) {
+      const { bytes } = src[n];
+      if (board.readable(bytes)) continue;
+      for (const b of bytes.list) {
         const what = board.reads(b, s.pipe);
         if (what === null) continue;
-        return this.early(`source ${n} has to wait for ${what}`);
+        if (this.early(`source ${n} has to wait for ${what}`)) bad |= 1 << n;
+        break;
       }
-      return false;
-    });
-    for (const b of s.flags) {
-      const what = board.reads(b, s.pipe);
-      if (what !== null) this.early(`the predicate has to wait for ${what}`);
     }
-    for (const list of [dst, flags])
-      for (const b of list) {
+    if (!board.readable(s.flags))
+      for (const b of s.flags.list) {
+        const what = board.reads(b, s.pipe);
+        if (what !== null) this.early(`the predicate has to wait for ${what}`);
+      }
+    for (const bytes of [dst, s.sets]) {
+      if (board.writable(bytes, s.pipe)) continue;
+      for (const b of bytes.list) {
         const what = board.writes(b, s.pipe);
         if (what === null) continue;
         this.early(`what it writes has to wait for ${what}`);
         break;
       }
+    }
     return bad;
   }
 
+  /** Whether all of a register was ever written. */
+  private isFull(r: number): boolean {
+    if (this.full[r] !== 0) return true;
+    for (let w = r * 16; w < r * 16 + 16; w++)
+      if (this.knownWords[w] !== WRITTEN) return false;
+    this.full[r] = 1;
+    return true;
+  }
+  /** Whether all of an operand was, and what's next to it in its words. */
+  private there({ own, bytes: { from, to, whole } }: Ready): boolean {
+    if (whole) {
+      for (let r = from >> 6; r * 64 < to; r++)
+        if (!this.isFull(r)) return false;
+      return true;
+    }
+    for (let k = 0; k < own.length; k++)
+      if (this.knownWords[own[k]] !== WRITTEN) return false;
+    return true;
+  }
   /** Whether what lanes that run read was ever written. */
-  private look(r: Ready, n: number, which: number): void {
+  private look(src: readonly Ready[], exec: number, mask: number): void {
+    let fine = true;
+    for (const r of src) fine &&= r.at === null || (r.sound && this.there(r));
+    if (fine) return;
+    for (let n = 0; n < exec; n++)
+      if ((mask & (1 << n)) !== 0) src.forEach((r, k) => this.lookAt(r, n, k));
+  }
+  private lookAt(r: Ready, n: number, which: number): void {
     if (r.at === null) return;
     const from = r.at[n];
     if (from < 0) return this.fault(`source ${which} is no register`);
@@ -430,19 +601,16 @@ class Thread {
   }
 
   run(most: number): void {
-    let byte = 0;
+    let n = 0;
     for (;;) {
-      const n = this.index.get(byte);
-      if (n === undefined) {
-        this.fault(`it goes on at byte ${byte}, where nothing is`);
-        return;
-      }
       this.now = n;
       if (++this.steps > most)
         throw new Error(`more than ${most} instructions`);
+      const byte = this.at[n];
       const next = this.at[n + 1] ?? byte + 16;
+      let to: number | null;
       try {
-        const to = this.step(this.code[n], byte, next);
+        to = this.step(this.code[n], byte, next);
         if (to === null) return;
         if (to !== next) {
           this.board.branch();
@@ -451,13 +619,20 @@ class Thread {
               if (this.pc[l] >= next && this.pc[l] < to)
                 this.fault(`lane ${l} is left behind`);
         }
-        byte = to;
       } catch (e) {
         if (!(e instanceof Stop)) throw e;
         this.fault(e.message);
         return;
       }
+      n = to === next && n + 1 < this.code.length ? n + 1 : this.find(to);
+      if (n < 0) return;
     }
+  }
+  private find(byte: number): number {
+    const n = this.index.get(byte);
+    if (n !== undefined) return n;
+    this.fault(`it goes on at byte ${byte}, where nothing is`);
+    return -1;
   }
 
   /** A number as the math unit has it. */
@@ -471,6 +646,22 @@ class Thread {
     return toFloat(toBits(near) + (Math.abs(x) > Math.abs(near) ? 1 : -1));
   }
 
+  /** Lanes that are at a byte, some of which may have waited there: those run now. */
+  private gathered(byte: number, next: number): number {
+    const { pc, left } = this;
+    let { running } = this;
+    for (let l = 0; l < 16; l++) {
+      if ((running & (1 << l)) !== 0 || pc[l] !== byte) continue;
+      if (left[l] === 0) running |= 1 << l;
+      // (Who left a loop goes on after its end.)
+      else {
+        left[l] = 0;
+        pc[l] = next;
+      }
+    }
+    return running;
+  }
+
   /** Does one, and says where it goes on; null at the end. */
   private step(s: Step, byte: number, next: number): number | null {
     const { i } = s;
@@ -481,17 +672,9 @@ class Thread {
         this.fault("the multiplier takes its second factor for the last one's");
       this.before = s;
     }
-    let running = 0;
-    for (let l = 0; l < 16; l++) {
-      if (this.pc[l] !== byte) continue;
-      if (this.left[l] === 0) running |= 1 << l;
-      // (Who left a loop goes on after its end.)
-      else {
-        this.left[l] = 0;
-        this.pc[l] = next;
-      }
-    }
-    this.view.setUint32(MASK, running, true);
+    if (s.joined) this.running = this.gathered(byte, next);
+    const { running } = this;
+    this.words[MASK >> 2] = running;
     if (this.seen !== null)
       for (let m = running; m !== 0; m &= m - 1) this.seen[this.now]++;
     // Lanes of this instruction, by its own count.
@@ -500,14 +683,9 @@ class Thread {
       i.exec === 32 ? lanes >>> 0 : (lanes & ((1 << i.exec) - 1)) >>> 0;
     if (i.predicate !== null && i.op !== "sel" && i.op !== "csel")
       mask = (mask & this.predicate(i)) >>> 0;
-    if (
-      i.op === "while" &&
-      this.now > 0 &&
-      this.branches(this.code[this.now - 1].i.op)
-    )
+    if (i.op === "while" && this.now > 0 && this.code[this.now - 1].flow)
       this.fault("a loop's end right after control flow");
-    if (this.branches(i.op)) return this.flow(s, byte, next, running, mask);
-    for (let l = 0; l < 16; l++) if (running & (1 << l)) this.pc[l] = next;
+    if (s.flow) return this.flow(s, byte, next, running, mask);
     if (i.op === "nop") return next;
     if (i.op === "sync") {
       const m = i.src[0];
@@ -539,18 +717,6 @@ class Thread {
 
   // -------------------------------------------------------------- control flow
 
-  private branches(op: string): boolean {
-    return [
-      "if",
-      "else",
-      "endif",
-      "while",
-      "break",
-      "cont",
-      "halt",
-      "jmpi",
-    ].includes(op);
-  }
   private opAt(byte: number): string {
     return this.code[this.index.get(byte) ?? -1]?.i.op ?? "";
   }
@@ -562,9 +728,11 @@ class Thread {
     mask: number,
   ): number {
     const { i, pipe, flags } = s;
-    const nothing = new Int32Array(0);
-    this.awaited(s, [], nothing, []);
-    this.board.begin(pipe, [flags], nothing);
+    this.awaited(s, [], NO_BYTES);
+    this.board.begin(pipe);
+    this.board.hasRead(pipe, flags);
+    // (Where each lane goes is said here.)
+    this.running = 0;
     const [jip, uip] = [byte + i.jip, byte + i.uip];
     if (i.op === "jmpi") {
       // (All go, or none.)
@@ -627,14 +795,14 @@ class Thread {
       src.some((r) => r !== null && r[0] < dst[0] && dst[0] < r[1])
     )
       this.fault("what comes back is in the middle of its payload");
-    if (dst !== null)
+    if (dst !== null && !board.writable({ from: dst[0], to: dst[1] }, 0))
       for (let b = dst[0]; b < dst[1]; b++) {
         const what = board.writes(b, 0);
         if (what === null) continue;
         this.early(`what it gives has to wait for ${what}`);
         break;
       }
-    this.awaited(s, [], new Int32Array(0), []);
+    this.awaited(s, [], NO_BYTES);
     const by = (o: Operand | null, otherwise: number): number => {
       if (o === null) return otherwise;
       const from = placeOf(o);
@@ -661,9 +829,19 @@ class Thread {
         ? -1
         : b[0] + (nth - many) * 64;
     };
+    /** Registers of the payload that are there: written, and waited for. */
+    const fine: boolean[] = [];
+    const isFine = (nth: number, from: number): boolean =>
+      (fine[nth] ??=
+        board.readable({ from, to: from + 64 }) && this.isFull(from >> 6));
     const get = (nth: number, byte: number, size: number): number => {
       const from = place(nth);
       if (from < 0) return 0;
+      const x =
+        size === 4
+          ? view.getUint32(from + byte, true)
+          : view.getUint16(from + byte, true);
+      if (isFine(nth, from)) return x;
       // (Only what it goes by has to be there: a block's address is one
       // number, whatever else is on its way to that register.)
       let bad = false;
@@ -681,10 +859,6 @@ class Thread {
           );
           break;
         }
-      const x =
-        size === 4
-          ? view.getUint32(from + byte, true)
-          : view.getUint16(from + byte, true);
       return bad ? (x ^ 0x5a5a5a5a) >>> 0 : x;
     };
     // (What it reads it has read when it gives the first thing.)
@@ -716,265 +890,228 @@ class Thread {
   // -------------------------------------------------------------- arithmetic
 
   private compute(s: Step, mask: number): void {
-    const { i } = s;
-    let { dst } = s;
-    const src = s.src.map((r) =>
-      r.o.address >= 0 ? this.follow(r, i.exec) : r,
-    );
-    if (dst !== null && dst.o.address >= 0)
-      throw new Stop("a destination by a0 isn't known here");
-    for (const r of [...src, ...(dst === null ? [] : [dst])])
-      if (r.size === 0) throw new Stop(`type ${r.type} isn't known here`);
-    if (dst !== null && dst.at === null) dst = null;
-    const flags: number[] = [];
-    const conditional = i.condition !== "" && i.op !== "sel" && i.op !== "csel";
-    if (conditional)
-      for (let b = 0; b < (i.exec === 32 ? 4 : 2); b++)
-        flags.push(FLAGS + i.flag * 2 + b);
-    const bad = this.awaited(s, src, dst?.bytes ?? new Int32Array(0), flags);
-    const accumulates = ["mac", "mach", "macl"].includes(i.op);
+    const { i, dst, work } = s;
+    const { exec } = i;
+    const src = s.indirect
+      ? s.src.map((r) => (r.o.address >= 0 ? this.follow(r, exec) : r))
+      : s.src;
+    if (s.unknown !== null) throw new Stop(s.unknown);
+    const bad = this.awaited(s, src, dst?.bytes ?? NO_BYTES);
 
     // All lanes read before any writes.
-    const results: number[] = [];
-    const choose =
-      i.op === "sel" && i.predicate !== null ? this.predicate(i) : 0;
-    let flagged = 0;
-    for (let n = 0; n < i.exec; n++) {
-      if ((mask & (1 << n)) === 0) continue;
-      src.forEach((r, k) => this.look(r, n, k));
-      const x = src.map((r, k) => {
-        const v = this.value(r, n, LOGIC.has(i.op));
-        return bad[k] ? this.cut(v ^ 0x5a5a5a5a, r.type) : v;
-      });
-      const [bits, sign] = this.lane(
-        i,
-        dst,
-        src,
-        x,
-        n,
-        (choose & (1 << n)) !== 0,
-      );
-      results[n] = bits;
-      if (conditional && holds(i, src, x, sign)) flagged |= 1 << n;
-    }
-    for (let n = 0; n < i.exec; n++) {
-      if ((mask & (1 << n)) === 0) continue;
-      if (dst !== null) {
-        const to = dst.at![n];
-        if (to < 0) {
-          this.fault("what it writes is no register");
-          continue;
-        }
-        if (dst.size === 1) this.view.setUint8(to, results[n]);
-        else if (dst.size === 2) this.view.setUint16(to, results[n], true);
-        else this.view.setUint32(to, results[n], true);
-        this.known.fill(1, to, to + dst.size);
-        if (to >= SR0) this.fault("sr0 and mask0 are only read");
+    if (mask !== 0) {
+      this.look(src, exec, mask);
+      if (i.op === "mad" && !s.floating) this.small(src, 1, 2);
+      const { given } = this;
+      for (let k = 0; k < src.length; k++) {
+        this.values(src[k], exec, LOGIC.has(i.op), given[k]);
+        if ((bad & (1 << k)) === 0) continue;
+        for (let n = 0; n < exec; n++)
+          given[k][n] = this.spoiled(src[k], given[k][n]);
       }
-      if (conditional) {
-        const to = FLAGS + i.flag * 2 + (n >> 3);
-        const bit = 1 << (n & 7);
-        const was = this.memory[to];
-        this.memory[to] = flagged & (1 << n) ? was | bit : was & ~bit;
+      if (work === null) this.special(s, src, mask);
+      else {
+        const { results, signs } = this;
+        const [a, b, c] = given;
+        const to = work.same ? results : signs;
+        for (let n = 0; n < exec; n++)
+          if ((mask & (1 << n)) !== 0) to[n] = work.of(a[n], b[n], c[n]);
+        if (!work.same) this.put(s, mask, s.floating && i.op !== "asr");
+        else if (s.sets !== NO_BYTES)
+          for (let n = 0; n < exec; n++)
+            signs[n] = this.cut(results[n], s.type);
       }
+      if (dst !== null) this.write(dst, exec, mask);
+      if (s.sets !== NO_BYTES) this.condition(s, mask);
     }
-    if (conditional) for (const b of flags) this.known[b] = 1;
-    const reads = [...src.map((r) => r.bytes), s.flags];
-    const writes = dst === null ? flags : [...dst.bytes, ...flags];
-    if (accumulates) {
-      const acc = Int32Array.from({ length: 64 }, (_, b) => ACC + b);
-      for (const b of acc) {
-        const what = this.board.reads(b, s.pipe);
-        if (what === null) continue;
-        this.early(`the accumulator has to wait for ${what}`);
-        break;
-      }
-      reads.push(acc);
-      if (i.op !== "mac") writes.push(...acc);
-    }
-    this.board.begin(s.pipe, reads, Int32Array.from(writes));
-  }
+    for (const b of s.sets.list) this.known[b] = 1;
 
-  /** What one lane comes to: the bits that are written, and the number whose sign a condition goes by. */
-  private lane(
-    i: Inst,
-    dst: Ready | null,
-    src: Ready[],
-    x: number[],
-    n: number,
-    chosen: boolean,
-  ): [number, number] {
-    const type = dst?.type ?? i.dst?.type ?? "ud";
-    const floating = src.some((r) => isFloat(r.type));
-    /** An operand as a number, whatever its type. */
-    const real = (k: number): number =>
-      isFloat(src[k].type) ? toFloat(x[k]) : x[k];
-    /** A number as the destination has it. */
-    const put = (v: number, ofFloat = floating): [number, number] => {
-      if (isFloat(type)) {
+    const { board } = this;
+    const { pipe } = s;
+    board.begin(pipe);
+    for (const r of src) board.hasRead(pipe, r.bytes);
+    board.hasRead(pipe, s.flags);
+    if (dst !== null) board.hasWritten(pipe, dst.bytes);
+    board.hasWritten(pipe, s.sets);
+    if (s.product === 0 || i.op === "mul") return;
+    // It takes what's in the accumulator, too.
+    board.hasRead(pipe, ACCUMULATOR);
+    if (i.op !== "mac") board.hasWritten(pipe, ACCUMULATOR);
+  }
+  /** Numbers (`signs`) as the destination has them: `results`, and what's a condition's to go by. */
+  private put({ i, type }: Step, mask: number, ofFloat: boolean): void {
+    const { signs, results, floatResults } = this;
+    const float = isFloat(type);
+    const size = 8 * (SIZES[type] ?? 4);
+    const least = SIGNED.has(type) ? -(2 ** (size - 1)) : 0;
+    const most = SIGNED.has(type) ? 2 ** (size - 1) - 1 : 2 ** size - 1;
+    for (let n = 0; n < i.exec; n++) {
+      if ((mask & (1 << n)) === 0) continue;
+      let v = signs[n];
+      if (float) {
         if (i.saturate) v = Number.isNaN(v) ? 0 : Math.min(Math.max(v, 0), 1);
-        const bits = type === "hf" ? narrower(v) : toBits(v);
-        return [bits, type === "hf" ? wider(bits) : toFloat(bits)];
+        if (type === "hf") signs[n] = wider((results[n] = narrower(v)));
+        else {
+          floatResults[n] = v;
+          signs[n] = floatResults[n];
+        }
+        continue;
       }
-      const size = 8 * SIZES[type]!;
-      const least = SIGNED.has(type) ? -(2 ** (size - 1)) : 0;
-      const most = SIGNED.has(type) ? 2 ** (size - 1) - 1 : 2 ** size - 1;
       // (From floats it's always the nearest there is, towards 0.)
       if (ofFloat || i.saturate)
         v = Number.isNaN(v)
           ? 0
           : Math.trunc(Math.min(Math.max(v, least), most));
-      return [v >>> 0, v];
+      results[n] = v;
+      signs[n] = v;
+    }
+  }
+  /** `results` go to where they belong. */
+  private write(dst: Ready, exec: number, mask: number): void {
+    const { results, known, view } = this;
+    const { at, words, size } = dst;
+    if (words !== null && dst.bytes.to <= SR0) {
+      for (let n = 0; n < exec; n++) {
+        if ((mask & (1 << n)) === 0) continue;
+        this.words[words[n]] = results[n];
+        this.knownWords[words[n]] = WRITTEN;
+      }
+      return;
+    }
+    for (let n = 0; n < exec; n++) {
+      if ((mask & (1 << n)) === 0) continue;
+      const to = at![n];
+      if (to < 0) {
+        this.fault("what it writes is no register");
+        continue;
+      }
+      if (size === 1) view.setUint8(to, results[n]);
+      else if (size === 2) view.setUint16(to, results[n], true);
+      else view.setUint32(to, results[n], true);
+      known.fill(1, to, to + size);
+      if (to >= SR0) this.fault("sr0 and mask0 are only read");
+    }
+  }
+  /** Sets a flag's bits, of lanes that run. */
+  private condition({ i, sets }: Step, mask: number): void {
+    const { signs, view } = this;
+    const [a, b] = this.given;
+    const compares = i.op === "cmp" || i.op === "cmpn";
+    const holds = comparison(i.condition);
+    let bits = 0;
+    for (let n = 0; n < i.exec; n++)
+      if (compares ? holds(a[n], b[n]) : holds(signs[n], 0)) bits |= 1 << n;
+    if (i.exec === 32) {
+      const was = view.getUint32(sets.from, true);
+      view.setUint32(sets.from, (was & ~mask) | (bits & mask), true);
+    } else {
+      const was = view.getUint16(sets.from, true);
+      view.setUint16(sets.from, (was & ~mask) | (bits & mask), true);
+    }
+  }
+
+  /** What isn't the same function of its sources for each lane: `results`, of lanes that run. */
+  private special(s: Step, src: readonly Ready[], mask: number): void {
+    const { i, type, dst } = s;
+    const { results, signs } = this;
+    const [a, b] = this.given;
+    const run = (of: (n: number) => void): void => {
+      for (let n = 0; n < i.exec; n++) if ((mask & (1 << n)) !== 0) of(n);
     };
-    /** Bits as they are, between operands of a size. */
-    const same = (bits: number): [number, number] => [
-      bits >>> 0,
-      this.cut(bits, type),
-    ];
-    const [a, b, c] = x;
-    const count = b & 31;
+    /** A number of what was taken as bits. */
+    const real = (k: number, n: number): number => {
+      const x = this.given[k][n];
+      return src[k].bits && isFloat(src[k].type) ? toFloat(x) : x;
+    };
+    /** Bits of one of two, or as the destination has it if that's of another type. */
+    const picked = (which: (n: number) => number): void => {
+      const as = src.slice(0, 2).every((r) => r.type === type);
+      if (as && type !== "hf" && !i.saturate)
+        return run((n) => {
+          const k = which(n);
+          results[n] = this.given[k][n];
+          signs[n] = real(k, n);
+        });
+      run((n) => (signs[n] = real(which(n), n)));
+      this.put(s, mask, s.floating);
+    };
     if (i.predicate !== null && i.op === "csel")
       throw new Stop("a predicate where none can be");
     switch (i.op) {
       case "mov":
-        if (src[0].type === type && !i.saturate) {
-          const bits = type === "hf" ? narrower(toFloat(a)) : a;
-          return [bits >>> 0, real(0)];
-        }
-        this.widen(dst, n, null);
-        return put(real(0));
+        // (Bits as they are, if nothing's to be done with them.)
+        if (src[0].bits)
+          return run((n) => {
+            results[n] = type === "hf" ? narrower(toFloat(a[n])) : a[n];
+            signs[n] = real(0, n);
+          });
+        run((n) => {
+          this.widen(dst, n, null);
+          signs[n] = a[n];
+        });
+        return this.put(s, mask, s.floating);
       case "sel": {
-        const k =
-          i.predicate !== null
-            ? chosen
-              ? 0
-              : 1
-            : picks(i.condition, real(0), real(1))
-              ? 0
-              : 1;
-        if (src[k].type === type && !i.saturate) return [x[k] >>> 0, real(k)];
-        return put(real(k));
+        if (i.predicate !== null) {
+          const chosen = this.predicate(i);
+          return picked((n) => ((chosen & (1 << n)) !== 0 ? 0 : 1));
+        }
+        const c = i.condition;
+        return picked((n) => (picks(c, real(0, n), real(1, n)) ? 0 : 1));
       }
       case "csel": {
-        const k = compare(i.condition, real(2), 0) ? 0 : 1;
-        if (src[k].type === type) return [x[k] >>> 0, real(k)];
-        return put(real(k));
+        const holds = comparison(i.condition);
+        return picked((n) => (holds(real(2, n), 0) ? 0 : 1));
       }
       case "cmp":
-      case "cmpn":
-        // (holds() says it again, for the flag.)
-        return [compare(i.condition, real(0), real(1)) ? 0xffffffff : 0, 0];
-      case "not":
-        return same(~a);
-      case "and":
-        return same(a & b);
-      case "or":
-        return same(a | b);
-      case "xor":
-        return same(a ^ b);
-      case "bfn": {
-        let r = 0;
-        for (let k = 0; k < 8; k++)
-          if (i.table & (1 << k))
-            r |= (k & 1 ? a : ~a) & (k & 2 ? b : ~b) & (k & 4 ? c : ~c);
-        return same(r);
+      case "cmpn": {
+        const holds = comparison(i.condition);
+        return run((n) => (results[n] = holds(a[n], b[n]) ? 0xffffffff : 0));
       }
-      case "shl":
-        return same(a << count);
-      case "shr":
-        // (Of a negative one, too, zeros come in.)
-        return same(this.cut(a, src[0].type === "w" ? "uw" : "ud") >>> count);
-      case "asr":
-        return put(Math.floor(a / 2 ** count), false);
-      case "rol":
-        return same((a << count) | (count === 0 ? 0 : a >>> (32 - count)));
-      case "ror":
-        return same((a >>> count) | (count === 0 ? 0 : a << (32 - count)));
-      case "bfrev": {
-        let r = 0;
-        for (let k = 0; k < 32; k++) r = (r << 1) | ((a >>> k) & 1);
-        return same(r);
-      }
-      case "cbit": {
-        let r = 0;
-        for (let y = a >>> 0; y !== 0; y >>>= 1) r += y & 1;
-        return same(r);
-      }
-      case "lzd":
-        return same(Math.clz32(a));
-      case "fbh": {
-        const y = src[0].type === "d" && a < 0 ? ~a : a;
-        return same(y === 0 ? -1 : Math.clz32(y));
-      }
-      case "fbl":
-        return same(a === 0 ? -1 : 31 - Math.clz32(a & -a));
-      case "bfe": {
-        // How many, from where on, of what.
-        const [many, from] = [a & 31, b & 31];
-        if (many === 0) return same(0);
-        const y = c << Math.max(0, 32 - many - from);
-        const by = 32 - Math.min(many, 32 - from);
-        return same(src[2].type === "d" ? y >> by : y >>> by);
-      }
-      case "bfi1": {
-        const many = a & 31;
-        return same(((1 << many) - 1) << (b & 31));
-      }
-      case "bfi2":
-        return same((a & b) | (~a & c));
-      case "add":
-        return put(real(0) + real(1));
-      case "add3":
-        return put(real(0) + real(1) + real(2));
-      case "avg":
-        return put(Math.floor((real(0) + real(1) + 1) / 2));
-      case "frc":
-        return put(real(0) - Math.floor(real(0)));
-      case "rndd":
-        return put(Math.floor(real(0)));
-      case "rndu":
-        return put(Math.ceil(real(0)));
-      case "rndz":
-        return put(Math.trunc(real(0)));
-      case "rnde":
-        return put(even(real(0)));
-      case "mad":
-        // (Rounded once; in 64 bits a product of two is exact.)
-        if (!floating) this.small(src, 1, 2);
-        return put(floating ? real(0) + real(1) * real(2) : a + times(b, c));
-      case "mul": {
-        if (floating) return put(real(0) * real(1));
-        const acc = this.widen(dst, n, BigInt(a) * BigInt(b));
-        if (!acc) this.small(src, 0, 1);
-        return put(times(a, b));
-      }
-      case "mac": {
-        const acc = ACC + n * 4;
-        if (!floating) throw new Stop("mac of integers isn't known here");
-        for (let k = 0; k < 4; k++)
-          if (this.known[acc + k] === 0)
+      case "mul":
+        // Of integers: all of a product is only in an accumulator.
+        run((n) => {
+          if (!this.widen(dst, n, BigInt(a[n]) * BigInt(b[n])))
+            this.small(src, 0, 1);
+          signs[n] = times(a[n], b[n]);
+        });
+        return this.put(s, mask, false);
+      case "mac":
+        if (!s.floating) throw new Stop("mac of integers isn't known here");
+        run((n) => {
+          const acc = (ACC >> 2) + n;
+          if (this.knownWords[acc] !== WRITTEN)
             this.fault("nothing was written to the accumulator");
-        return put(toFloat(this.view.getUint32(acc, true)) + real(0) * real(1));
-      }
+          signs[n] = this.floats[acc] + a[n] * b[n];
+        });
+        return this.put(s, mask, true);
       case "mach":
-      case "macl": {
+      case "macl":
         // After a mul by the lower half: the upper one's, added to that.
-        const was = this.wide[n];
-        if (was === null) {
-          this.fault("there's no product in the accumulator");
-          return [0, 0];
-        }
-        const all = was + BigInt(a) * BigInt(Math.floor(b / 65536)) * 65536n;
-        const low = Number(BigInt.asUintN(32, all));
-        this.wide[n] = all;
-        this.view.setUint32(ACC + n * 4, low, true);
-        this.known.fill(1, ACC + n * 4, ACC + n * 4 + 4);
-        return same(
-          i.op === "macl" ? low : Number(BigInt.asUintN(32, all >> 32n)),
-        );
+        return run((n) => {
+          const was = this.wide[n];
+          if (was === null) {
+            this.fault("there's no product in the accumulator");
+            signs[n] = results[n] = 0;
+            return;
+          }
+          const all =
+            was + BigInt(a[n]) * BigInt(Math.floor(b[n] / 65536)) * 65536n;
+          const low = Number(BigInt.asUintN(32, all));
+          this.wide[n] = all;
+          this.words[(ACC >> 2) + n] = low;
+          this.knownWords[(ACC >> 2) + n] = WRITTEN;
+          results[n] =
+            i.op === "macl" ? low : Number(BigInt.asUintN(32, all >> 32n));
+          signs[n] = this.cut(results[n], type);
+        });
+      case "math": {
+        if (src.some((r) => r.type !== "f")) this.fault("math is of floats");
+        // (Integers it doesn't divide any more.)
+        const of = MATH[i.math ?? ""];
+        if (of === undefined) throw new Stop(`math.${i.math} isn't known here`);
+        run((n) => (signs[n] = this.rounded(of(a[n], b[n]))));
+        return this.put(s, mask, s.floating);
       }
-      case "math":
-        return this.math(i, src, real, put);
     }
     throw new Stop(`${i.op} isn't known here`);
   }
@@ -987,44 +1124,137 @@ class Thread {
     return true;
   }
   /** 32 by 32 bits isn't multiplied at once. */
-  private small(src: Ready[], ...of: number[]): void {
+  private small(src: readonly Ready[], ...of: number[]): void {
     if (of.every((k) => src[k].size === 4 && src[k].type !== "f"))
       this.fault("there's no product of 32 by 32 bits");
-  }
-
-  private math(
-    i: Inst,
-    src: Ready[],
-    real: (k: number) => number,
-    put: (v: number, ofFloat?: boolean) => [number, number],
-  ): [number, number] {
-    if (src.some((r) => r.type !== "f")) this.fault("math is of floats");
-    const a = real(0);
-    const give = (v: number): [number, number] => put(this.rounded(v));
-    switch (i.math) {
-      case "inv":
-        return give(1 / a);
-      case "log":
-        return give(Math.log2(Math.abs(a)));
-      case "exp":
-        return give(2 ** a);
-      case "sqrt":
-        return give(Math.sqrt(a));
-      case "rsq":
-        return give(1 / Math.sqrt(a));
-      case "sin":
-        return give(Math.sin(a));
-      case "cos":
-        return give(Math.cos(a));
-      case "pow":
-        return give(Math.abs(a) ** real(1));
-    }
-    // (Integers it doesn't divide any more.)
-    throw new Stop(`math.${i.math} isn't known here`);
   }
 }
 
 const LOGIC = new Set(["and", "or", "xor", "not"]);
+const BRANCHES = new Set("if else endif while break cont halt jmpi".split(" "));
+/** 1: products; 2: halves of long ones. */
+const PRODUCTS: Partial<Record<string, number>> = {
+  ...{ mul: 1, mac: 1 },
+  ...{ mach: 2, macl: 2 },
+};
+const ACCUMULATOR = bytesOf(Int32Array.from({ length: 64 }, (_, b) => ACC + b));
+const MATH: Partial<Record<string, (a: number, b: number) => number>> = {
+  inv: (a) => 1 / a,
+  log: (a) => Math.log2(Math.abs(a)),
+  exp: (a) => 2 ** a,
+  sqrt: Math.sqrt,
+  rsq: (a) => 1 / Math.sqrt(a),
+  sin: Math.sin,
+  cos: Math.cos,
+  pow: (a, b) => Math.abs(a) ** b,
+};
+
+/** What an instruction does with each lane's numbers; null: that's special(), or nothing we know. */
+function workOf(i: Inst, floating: boolean): Work | null {
+  const number = (of: Work["of"]): Work => ({ of, bits: false, same: false });
+  const bits = (of: Work["of"]): Work => ({ of, bits: true, same: true });
+  const type = i.src[0]?.type;
+  switch (i.op) {
+    case "not":
+      return bits((a) => ~a);
+    case "and":
+      return bits((a, b) => a & b);
+    case "or":
+      return bits((a, b) => a | b);
+    case "xor":
+      return bits((a, b) => a ^ b);
+    case "bfn": {
+      const { table } = i;
+      return bits((a, b, c) => {
+        let r = 0;
+        for (let k = 0; k < 8; k++)
+          if (table & (1 << k))
+            r |= (k & 1 ? a : ~a) & (k & 2 ? b : ~b) & (k & 4 ? c : ~c);
+        return r;
+      });
+    }
+    case "shl":
+      return bits((a, b) => a << (b & 31));
+    case "shr":
+      // (Of a negative one, too, zeros come in.)
+      if (type === "w") return bits((a, b) => (a & 0xffff) >>> (b & 31));
+      return bits((a, b) => a >>> (b & 31));
+    case "asr":
+      return {
+        ...{ of: (a, b) => Math.floor(a / 2 ** (b & 31)) },
+        ...{ bits: true, same: false },
+      };
+    case "rol":
+      return bits(
+        (a, b) =>
+          (a << (b & 31)) | ((b & 31) === 0 ? 0 : a >>> (32 - (b & 31))),
+      );
+    case "ror":
+      return bits(
+        (a, b) =>
+          (a >>> (b & 31)) | ((b & 31) === 0 ? 0 : a << (32 - (b & 31))),
+      );
+    case "bfrev":
+      return bits((a) => {
+        let r = 0;
+        for (let k = 0; k < 32; k++) r = (r << 1) | ((a >>> k) & 1);
+        return r;
+      });
+    case "cbit":
+      return bits((a) => {
+        let r = 0;
+        for (let y = a >>> 0; y !== 0; y >>>= 1) r += y & 1;
+        return r;
+      });
+    case "lzd":
+      return bits((a) => Math.clz32(a));
+    case "fbh":
+      return bits((a) => {
+        const y = type === "d" && a < 0 ? ~a : a;
+        return y === 0 ? -1 : Math.clz32(y);
+      });
+    case "fbl":
+      return bits((a) => (a === 0 ? -1 : 31 - Math.clz32(a & -a)));
+    case "bfe": {
+      const signed = i.src[2].type === "d";
+      // How many, from where on, of what.
+      return bits((a, b, c) => {
+        const [many, from] = [a & 31, b & 31];
+        if (many === 0) return 0;
+        const y = c << Math.max(0, 32 - many - from);
+        const by = 32 - Math.min(many, 32 - from);
+        return signed ? y >> by : y >>> by;
+      });
+    }
+    case "bfi1":
+      return bits((a, b) => ((1 << (a & 31)) - 1) << (b & 31));
+    case "bfi2":
+      return bits((a, b, c) => (a & b) | (~a & c));
+    case "add":
+      return number((a, b) => a + b);
+    case "add3":
+      return number((a, b, c) => a + b + c);
+    case "avg":
+      return number((a, b) => Math.floor((a + b + 1) / 2));
+    case "frc":
+      return number((a) => a - Math.floor(a));
+    case "rndd":
+      return number(Math.floor);
+    case "rndu":
+      return number(Math.ceil);
+    case "rndz":
+      return number(Math.trunc);
+    case "rnde":
+      return number(even);
+    case "mad":
+      // (Rounded once; in 64 bits a product of two is exact.)
+      if (floating) return number((a, b, c) => a + b * c);
+      return number((a, b, c) => a + times(b, c));
+    case "mul":
+      return floating ? number((a, b) => a * b) : null;
+  }
+  return null;
+}
 const name = (at: number): string => {
   if (at < GRF_BYTES) return `r${at >> 6}.${(at & 63) >> 2}`;
   if (at < FLAGS) return `acc${(at - ACC) >> 6}.${((at - ACC) & 63) >> 2}`;
@@ -1054,36 +1284,27 @@ function narrower(x: number): number {
   const e = Math.floor(Math.log2(size));
   return (sign | ((e + 14) << 10)) + even(size * 2 ** (10 - e));
 }
-function compare(c: Condition, a: number, b: number): boolean {
-  switch (c) {
-    case "z":
-      return a === b;
-    case "nz":
-      return a !== b;
-    case "g":
-      return a > b;
-    case "ge":
-      return a >= b;
-    case "l":
-      return a < b;
-    case "le":
-      return a <= b;
-    case "u":
-      return Number.isNaN(a) || Number.isNaN(b);
-  }
-  throw new Stop(`condition ${c} isn't known here`);
+const COMPARISONS: Partial<
+  Record<Condition, (a: number, b: number) => boolean>
+> = {
+  z: (a, b) => a === b,
+  nz: (a, b) => a !== b,
+  g: (a, b) => a > b,
+  ge: (a, b) => a >= b,
+  l: (a, b) => a < b,
+  le: (a, b) => a <= b,
+  u: (a, b) => Number.isNaN(a) || Number.isNaN(b),
+};
+function comparison(c: Condition): (a: number, b: number) => boolean {
+  const holds = COMPARISONS[c];
+  if (holds === undefined) throw new Stop(`condition ${c} isn't known here`);
+  return holds;
 }
 /** Whether sel takes the first: the number, if the other's none. */
 const picks = (c: Condition, a: number, b: number): boolean => {
   if (c !== "ge" && c !== "l") throw new Stop(`sel by ${c}`);
-  return Number.isNaN(b) || compare(c, a, b);
+  return Number.isNaN(b) || comparison(c)(a, b);
 };
-/** Whether a lane's flag is set. */
-function holds(i: Inst, src: Ready[], x: number[], result: number): boolean {
-  if (i.op !== "cmp" && i.op !== "cmpn") return compare(i.condition, result, 0);
-  const [a, b] = x.map((v, k) => (isFloat(src[k].type) ? toFloat(v) : v));
-  return compare(i.condition, a, b);
-}
 
 /**
  * One thread, for up to 16 lanes: a fragment shader's are pixels, four by four
