@@ -143,6 +143,10 @@ export type Surface = {
 /** A picture that the GPU draws into, as a surface is. */
 export type Picture = Omit<Surface, "block">;
 
+/** Whether it's as big as the screen. */
+const fits = (p: Picture, s: Surface): boolean =>
+  p.width === s.width && p.height === s.height;
+
 /** What every register that `display` may write was before it wrote any. */
 export type Snapshot = {
   readonly registers: ReadonlyMap<Reg, number>;
@@ -264,9 +268,10 @@ export interface Display {
    * What a client drew (native.ts) is shown instead of the surface that fb.c
    * draws into: whoever composites the desktop's, a frame after another.
    * Resolves once it's scanned out and what was before isn't: a vblank later
-   * at the most. One that hasn't the mode's size (any more), or that comes
-   * while a mode is set, is passed over. Throws if it isn't there in 100 ms,
-   * or the display isn't the driver's any more.
+   * at the most. One that hasn't the mode's size (any more) is passed over.
+   * While a mode is changed nothing's shown: the last that came until it's
+   * there, or the one before is there again, is shown then. Throws if it
+   * isn't there in 100 ms, or the display isn't the driver's any more.
    */
   showPicture(p: Picture): Promise<void>;
   /** fb.c's surface again, if one of a client's is there. Doesn't wait. */
@@ -304,7 +309,7 @@ class Taken implements Display {
   private readonly port: PortName;
   /** What the plane shows, and with what of the display's buffer; null: the firmware's picture, as far as is known. */
   private current: Surface | null = null;
-  /** A client's that's shown instead, for now. */
+  /** A client's that's shown instead, for now: also while a mode is changed, after which it's there again. */
   private guest: Picture | null = null;
   private guests = 0;
   /** The plane was written to: whatever came of it, restore() has something to put back. */
@@ -418,7 +423,6 @@ class Taken implements Display {
     card.regs.post();
     this.touched = true;
     if (this.adapter === null) this.tellPanic();
-    this.guest = null;
     programPlane(card, pipe, s, a);
     await shown(card, pipe, s.mapped.at);
     this.current = s;
@@ -435,18 +439,14 @@ class Taken implements Display {
     const { card, pipe, current } = this;
     if (this.over || current === null)
       throw new ArcError("the display isn't the driver's any more");
-    if (this.busy === 0) {
-      if (p.width !== current.width || p.height !== current.height) return;
-      if (this.guests++ === 0)
-        card.log.say(
-          "the screen is composited by the GPU, a picture after another",
-        );
-      // What was drawn has to be where the display reads.
-      flushL2(card);
-      if (l2On(card) !== this.panicFlushes) this.tellPanic();
-      this.guest = p;
-      flipPlane(card, pipe, p);
-    }
+    if (this.busy === 0 && !fits(p, current)) return;
+    if (this.guests++ === 0)
+      card.log.say(
+        "the screen is composited by the GPU, a picture after another",
+      );
+    this.guest = p;
+    // (Else once the mode is there: again().)
+    if (this.busy === 0) this.flipTo(p);
     // Until it's on the screen, or something else is. A mode that's changed
     // takes the plane off, and then this one never is: what was there before
     // isn't looked at once it's dark. (As long as that takes, and the pipe
@@ -463,11 +463,28 @@ class Taken implements Display {
       await sleep(1);
     }
   }
+  private flipTo(p: Picture): void {
+    const { card, pipe } = this;
+    // What was drawn has to be where the display reads.
+    flushL2(card);
+    if (l2On(card) !== this.panicFlushes) this.tellPanic();
+    flipPlane(card, pipe, p);
+  }
+  /** Once a mode was changed, or it didn't take: the client's picture, if it has the size that the screen has now. (Its client may know of nothing.) */
+  private again(): void {
+    const { card, guest, current } = this;
+    if (guest === null || current === null) return;
+    if (this.over || card.regs.gone) return;
+    if (this.half === null && fits(guest, current)) this.flipTo(guest);
+    else this.guest = null;
+  }
   hidePicture(): void {
     const { card, pipe, current } = this;
     if (this.guest === null || current === null) return;
     this.guest = null;
-    if (this.over || card.regs.gone) return;
+    // While a mode is changed the plane is off, and has no part of the
+    // display's buffer; `current` is there after it.
+    if (this.busy > 0 || this.over || card.regs.gone) return;
     flushL2(card);
     flipPlane(card, pipe, current);
   }
@@ -736,6 +753,7 @@ class Taken implements Display {
     } finally {
       this.busy--;
       this.dark = false;
+      this.again();
     }
   }
   /** Out of a mode that failed half way, into the one before it. */

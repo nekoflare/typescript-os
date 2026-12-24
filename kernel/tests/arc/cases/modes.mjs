@@ -33,9 +33,9 @@ async function shower() {
   }
   const { adapter } = m.adapters.at(-1);
   const s = {
-    d,
-    adapter,
-    pipe,
+    ...{ d, client, adapter, pipe },
+    /** Whether it's one of the client's that is there. */
+    ours: (at) => [...places.values()].includes(at),
     size: "1920x1080",
     errors: [],
     /** The last that the client was told is there, the one it gave after that, and how many there were. */
@@ -156,6 +156,61 @@ test("modes: other sizes, with pictures all the time", async (t) => {
     s.size = `${width}x${height}`;
     await m.pass(150);
     t.check(`${what}: the last is there`, s.there());
+  }
+  t.same("nothing went wrong", s.errors, []);
+  t.same("underruns", card.display.underrunsSeen, 0);
+});
+
+test("modes: one that doesn't take, and the last picture is there again", async (t) => {
+  const s = await shower();
+  const { m, card } = s.d;
+  let n = 0;
+  const count = (like) => m.log.filter((l) => like.test(l)).length;
+  for (const [i, giving] of [false, true, true, false].entries()) {
+    s.on = true;
+    s.give(() => (n++ * 0.77) % 3);
+    await m.pass(60 + i * 7.3);
+    s.on = giving;
+    await m.pass(20);
+    const back = count(/Going back to/);
+    card.faults.pllStuck = true;
+    const set = i % 2 === 0 ? s.set(1280, 720, 60) : s.set(1920, 1080, 24);
+    let over = false;
+    set.then((fb) => {
+      over = true;
+      t.same("it says no", fb, null);
+    });
+    await m.pass(3000, () => count(/Going back to/) > back);
+    card.faults.pllStuck = false;
+    await m.pass(5000, () => over);
+    await m.pass(60);
+    t.check(`the last is there (${i})`, s.there());
+    s.on = false;
+    await m.pass(60);
+  }
+  t.same("nothing went wrong", s.errors, []);
+  m.wrong.splice(0);
+});
+
+test("modes: a client lets go of the screen in the middle of one", async (t) => {
+  const s = await shower();
+  const { m, card } = s.d;
+  let n = 0;
+  // (From before the plane's off until long after the picture's there.)
+  for (let ms = 0; ms < 200; ms += 9) {
+    s.on = true;
+    s.give(() => (n++ * 0.77) % 3);
+    await m.pass(40);
+    const to = (ms / 9) % 2 === 0 ? 60 : 100;
+    let over = false;
+    s.set(1920, 1080, to).then(() => (over = true));
+    await m.pass(ms);
+    s.on = false;
+    s.client.hide();
+    await m.pass(3000, () => over);
+    await m.pass(60);
+    const at = s.pipe.plane?.surface ?? null;
+    t.check(`${ms} ms in: fb.c's surface`, at !== null && !s.ours(at), at);
   }
   t.same("nothing went wrong", s.errors, []);
   t.same("underruns", card.display.underrunsSeen, 0);

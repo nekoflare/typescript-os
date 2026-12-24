@@ -156,6 +156,8 @@ class Client {
   private readonly pending = new Map<Token, (() => void)[]>();
   /** Pictures are shown in the order they're said. */
   private showing: Promise<unknown> = Promise.resolve();
+  /** How often it let go of the screen: pictures from before that aren't shown any more. */
+  private hidden = 0;
   /** What was done since the last word of it. */
   private finished: [Token, string | null][] = [];
   ended = false;
@@ -400,6 +402,7 @@ class Client {
         if (screen === null || this.agent !== 0)
           throw new Nonsense("the screen isn't its");
         if (op[0] === HIDE) {
+          this.hidden++;
           // (Not what another client shows by now.)
           if (this.gpu.shows === this) screen.hide();
           return;
@@ -408,11 +411,12 @@ class Client {
         const b = this.of(this.buffers, buffer, "buffer");
         const ready = this.after(waits);
         const t = this.token(token);
+        const { hidden } = this;
         const p = this.showing
           .then(() => ready)
           .then(async () => {
             const id = await b.made;
-            if (this.ended || b.ended) return;
+            if (this.ended || b.ended || this.hidden !== hidden) return;
             this.gpu.shows = this;
             await screen.show(id, picture);
           });
