@@ -1201,6 +1201,31 @@ await program(
    fn sum(list: array<i32, 4>) -> i32 { var s = begun; for (var k = 0; k < 4; k++) { s += list[k]; } return s; }`,
 );
 await program(
+  "names in continuing, and pointers to parts of what a pointer's to",
+  `var n = 0; var s = 0;
+   loop { if (n == (i.x & 3)) { n += 3; continue; } s += n; continuing { n++; let z = s * 3 + (i.y & 15); break if n > 6 || (z & 7) == 4; } }
+   var p: Pair; change(&p, n, j.x & 15);
+   return vec4i(n, s, p.a, p.b[1] * 100 + p.b[3]);`,
+  ({ i, j }) => {
+    let [n, s] = [0, 0];
+    for (;;) {
+      if (n === (i[0] & 3)) n += 3;
+      else s += n;
+      n++;
+      if (n > 6 || ((s * 3 + (i[1] & 15)) & 7) === 4) break;
+    }
+    const b = [0, 0, 0, n * 2];
+    b[j[0] & 3] += j[0] & 15;
+    return [n, s, n, b[1] * 100 + b[3]];
+  },
+  `struct Pair { a: i32, b: array<i32, 4> }
+   fn add(p: ptr<function, i32>, by: i32) { *p += by; }
+   fn change(q: ptr<function, Pair>, x: i32, y: i32) {
+     add(&(*q).a, x); add(&(*q).b[y & 3], y);
+     let last = &(*q).b[3]; add(last, x * 2);
+   }`,
+);
+await program(
   "loops of every kind",
   `var n = 0; var k = 0;
    loop { if (k == 3) { k += 2; continue; } if (k > 9) { break; } n += k; continuing { k++; break if n > 1000; } }

@@ -374,6 +374,31 @@ const programs = {
     if (DEBUG && a[k.u.x % 3] > 0) { return vec4u(0); }
     return vec4u(select(b[k.u.y % 20].x, k.u.z, true), 1, 2, 3);
   }`),
+  "a name in continuing that its end goes by": body(`MAIN {
+    var n = 0; var s = 0;
+    loop {
+      if (n == k.i.x) { n += 3; continue; }
+      s += n;
+      continuing { n++; let z = s * 3 + k.i.y; var more = z & 7; more++; break if n > 6 || more == 4; }
+    }
+    return vec4u(vec4i(n, s, 0, 0));
+  }`),
+  "pointers to parts of what a pointer's to": body(`
+  struct P { a: i32, b: array<i32, 20>, c: vec3i }
+  fn add(p: ptr<function, i32>, by: i32) { *p += by; }
+  fn fill(p: ptr<function, array<i32, 20>>, from: i32) { for (var i = 0; i < 20; i++) { (*p)[i] = from + i; } }
+  fn all(q: ptr<function, P>, i: u32) {
+    fill(&(*q).b, k_of(i)); add(&(*q).a, 5); add(&(*q).b[i % 20], 100);
+    let c = &(*q).c; *c = vec3i((*c).yz, 9);
+    let one = &(*q).b[(i + 1) % 20]; add(one, 1000);
+  }
+  fn k_of(i: u32) -> i32 { return i32(i & 15); }
+  MAIN {
+    var p: array<P, 2>; p[1].c = k.i.xyz;
+    all(&p[k.u.x & 1], k.u.y); all(&p[1], k.u.z);
+    let q = p[k.u.w & 1];
+    return vec4u(vec4i(q.a + q.c.x, q.b[k.u.y % 20], q.b[(k.u.z + 1) % 20], q.c.y * 10 + q.c.z));
+  }`),
   "loops of all kinds": body(`MAIN {
     var a = 0; var b = 0; var c = 0;
     loop { a++; if (a == k.i.x) { continue; } b += a; continuing { c++; break if c > 5 + k.i.y; } }
@@ -612,6 +637,16 @@ const refused = (what, line, source, entry = "main") => {
 const f = "@fragment fn main(@location(0) x: vec2f) -> @location(0) vec4f";
 refused("no entry point", -1, "fn main() {}");
 refused("another name", -1, `${f} { return x.xyxy; }`, "other");
+refused(
+  "a pointer to a pointer",
+  2,
+  `fn g(p: ptr<function, f32>) {\n let q = &p; }\n${f} { return x.xyxy; }`,
+);
+refused(
+  "a pointer to a parameter",
+  2,
+  `fn g(p: vec2f) {\n let q = &p; }\n${f} { return x.xyxy; }`,
+);
 refused("a derivative", 2, `${f} {\n return dpdx(x).xyxy; }`);
 refused(
   "a bias",

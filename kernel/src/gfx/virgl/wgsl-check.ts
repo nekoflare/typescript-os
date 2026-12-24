@@ -690,9 +690,13 @@ class Checker {
     }
     if (op === "&") {
       const root = this.place(x);
-      if (root.kind === "var" || root.kind === "private") root.written = true;
-      else throw new WgslError(line, "pointers are to functions' variables");
-      if (type.hasArray) root.indexed = true;
+      // (Of what a pointer's to all that was said when that was taken.)
+      if (root.type.kind !== "pointer" || type.kind === "pointer") {
+        if (root.kind !== "var" && root.kind !== "private")
+          throw new WgslError(line, "pointers are to functions' variables");
+        root.written = true;
+        if (type.hasArray) root.indexed = true;
+      }
       return { k: "address", a: x, ...this.of(line, pointer(type), [x], 0) };
     }
     const s = type.scalar;
@@ -1261,16 +1265,18 @@ class Checker {
         return { k: "if", test, then, else: other, exits, line };
       }
       case "loop": {
-        // (What init declares is there in all of it, and what body does in what follows it.)
+        // (What init declares is there in all of it, and what body and then continuing do in what follows them.)
         this.scopes.push(new Map());
         const init = s.init === null ? null : this.statement(s.init);
         const test =
           s.test === null ? null : this.as(this.expression(s.test), BOOL);
         this.scopes.push(new Map());
         const body = s.body.map((b) => this.statement(b));
-        const next = this.statements(s.next);
+        this.scopes.push(new Map());
+        const next = s.next.map((n) => this.statement(n));
         const until =
           s.until === null ? null : this.as(this.expression(s.until), BOOL);
+        this.scopes.pop();
         this.scopes.pop();
         this.scopes.pop();
         const inside = exitsOf(body);
