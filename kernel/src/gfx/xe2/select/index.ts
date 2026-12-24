@@ -358,7 +358,7 @@ export function select(program: Program, turns: number | null = null): Code {
     }
     const more: More = {
       ...how(t),
-      ...(op === "fsat" || p.saturates(t) ? { saturate: true } : {}),
+      saturate: op === "fsat" || p.saturates(t),
     };
     const type = TYPES[t.type];
     const make = (name: Op, src: Operand[], extra: More = {}): void => {
@@ -384,10 +384,8 @@ export function select(program: Program, turns: number | null = null): Code {
       if (name === "shl" || name === "shr" || name === "asr")
         src[1] = as(src[1], "ud");
       const into = to(as(target(t), kind));
-      e.emit(name, into, src, {
-        ...more,
-        ...(condition === undefined ? {} : { condition }),
-      });
+      if (condition !== undefined) more.condition = condition;
+      e.emit(name, into, src, more);
       return;
     }
     const math = MATH[op];

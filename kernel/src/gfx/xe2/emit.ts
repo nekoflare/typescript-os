@@ -28,11 +28,12 @@ export type More = {
   line?: number;
 };
 
+const USUAL: More = {};
 export function instruction(
   op: Op,
   dst: Operand | null,
   src: Operand[],
-  more: More = {},
+  more: More = USUAL,
 ): Inst {
   return {
     op,
@@ -70,40 +71,34 @@ export class Emitter {
    * `{ exec: 1, noMask: true }` (ONE), and writes to a packed register.
    */
   emit(op: Op, dst: Operand | null, src: Operand[], more?: More): Inst {
-    const i = instruction(op, dst, src, { line: this.line, ...more });
+    const i = instruction(op, dst, src, more);
+    i.line = more?.line ?? this.line;
     this.insts.push(i);
     return i;
   }
 
-  private virtual(v: Omit<Virtual, "id" | "hint">): Virtual {
-    const made = { ...v, id: this.virtuals.length, hint: null };
+  private virtual(
+    shape: Virtual["shape"],
+    bytes: number,
+    align: number,
+    name: string,
+    at: number,
+    high: boolean,
+  ): Virtual {
+    const id = this.virtuals.length;
+    const fixed = at >= 0;
+    const hint = null;
+    const made = { shape, bytes, align, name, at, fixed, high, id, hint };
     this.virtuals.push(made);
     return made;
   }
   /** `count` registers, one after the other: a value of each lane, or a vector's or a message's. */
   lanes(name: string, count = 1, high = false): Virtual {
-    const bytes = count * GRF;
-    return this.virtual({
-      shape: "lanes",
-      bytes,
-      align: GRF,
-      name,
-      at: -1,
-      fixed: false,
-      high,
-    });
+    return this.virtual("lanes", count * GRF, GRF, name, -1, high);
   }
   /** `count` values for all lanes; `align` is 64 if it's a message's, or read by a region. */
   packed(name: string, count = 1, align = 4): Virtual {
-    return this.virtual({
-      shape: "packed",
-      bytes: count * 4,
-      align,
-      name,
-      at: -1,
-      fixed: false,
-      high: false,
-    });
+    return this.virtual("packed", count * 4, align, name, -1, false);
   }
   /** What's there from the start, from byte `at` of the register file on. */
   fixed(
@@ -112,15 +107,7 @@ export class Emitter {
     at: number,
     bytes: number,
   ): Virtual {
-    return this.virtual({
-      shape,
-      bytes,
-      align: 4,
-      name,
-      at,
-      fixed: true,
-      high: false,
-    });
+    return this.virtual(shape, bytes, 4, name, at, false);
   }
 }
 /** An instruction for a uniform value. */

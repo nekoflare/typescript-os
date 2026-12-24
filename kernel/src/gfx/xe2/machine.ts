@@ -343,32 +343,55 @@ const OPERAND: Operand = {
 /** Any at all: `o` is what isn't as in null's. */
 export const operand = (o: Partial<Operand>): Operand => ({ ...OPERAND, ...o });
 
-const regionOf = (v: Virtual, byte: number, type: RegType, lanes: boolean) =>
-  operand({
-    file: "virtual",
-    virtual: v,
-    byte,
-    type,
-    vstride: lanes ? 1 : 0,
-    hstride: lanes ? 1 : 0,
-  });
+/** One with the rest as in null's. (Written out here and below, as each instruction has some and copies cost more.) */
+const place = (
+  file: Operand["file"],
+  virtual: Virtual | null,
+  nr: number,
+  byte: number,
+  type: RegType,
+  vstride: number,
+  width: number,
+  hstride: number,
+): Operand => ({
+  file,
+  virtual,
+  nr,
+  byte,
+  type,
+  vstride,
+  width,
+  hstride,
+  negate: false,
+  abs: false,
+  bits: 0,
+  high: 0,
+  address: -1,
+});
 /** A component of what each lane has, as a source: <1;1,0>. */
 export const lanes = (v: Virtual, type: RegType, component = 0): Operand =>
-  regionOf(v, component * GRF, type, true);
+  place("virtual", v, 0, component * GRF, type, 1, 1, 1);
 /** One value for all lanes, as a source: <0;1,0>. */
 export const packed = (v: Virtual, type: RegType, index = 0): Operand =>
-  regionOf(v, index * 4, type, false);
+  place("virtual", v, 0, index * 4, type, 0, 1, 0);
 /** What a source is, as a destination: values next to each other. */
 export const to = (o: Operand): Operand => ({
-  ...o,
+  file: o.file,
+  virtual: o.virtual,
+  nr: o.nr,
+  byte: o.byte,
+  type: o.type,
   vstride: 0,
   width: 0,
   hstride: 1,
   negate: false,
   abs: false,
+  bits: o.bits,
+  high: o.high,
+  address: o.address,
 });
 export const grf = (nr: number, type: RegType, byte = 0): Operand =>
-  operand({ file: "grf", nr, byte, type, vstride: 1, hstride: 1 });
+  place("grf", null, nr, byte, type, 1, 1, 1);
 /** As one value for all lanes. */
 export const scalar = (o: Operand): Operand => ({
   ...o,
@@ -377,15 +400,64 @@ export const scalar = (o: Operand): Operand => ({
   hstride: 0,
 });
 /** `bits`: a 32-bit one's as they are in a register, one of 16 bits' in the lower half. */
-export const imm = (type: RegType, bits: number): Operand =>
-  operand({ file: "imm", type, bits: bits >>> 0 });
+export const imm = (type: RegType, bits: number): Operand => ({
+  file: "imm",
+  virtual: null,
+  nr: 0,
+  byte: 0,
+  type,
+  vstride: 0,
+  width: 1,
+  hstride: 0,
+  negate: false,
+  abs: false,
+  bits: bits >>> 0,
+  high: 0,
+  address: -1,
+});
 export const nothing = (type: RegType = "ud"): Operand =>
-  operand({ type, vstride: 1, hstride: 1 });
+  place("arf", null, 0, 0, type, 1, 1, 1);
 export const address = (word: number, type: RegType = "ud"): Operand =>
-  operand({ nr: ARF.ADDRESS, byte: word * 2, type });
+  place("arf", null, ARF.ADDRESS, word * 2, type, 0, 1, 0);
 export const accumulator = (nr: number, type: RegType): Operand =>
-  operand({ nr: ARF.ACCUMULATOR + nr, type, vstride: 1, hstride: 1 });
-export const as = (o: Operand, type: RegType): Operand => ({ ...o, type });
+  place("arf", null, ARF.ACCUMULATOR + nr, 0, type, 1, 1, 1);
+export const as = (o: Operand, type: RegType): Operand =>
+  o.type === type
+    ? o
+    : {
+        file: o.file,
+        virtual: o.virtual,
+        nr: o.nr,
+        byte: o.byte,
+        type,
+        vstride: o.vstride,
+        width: o.width,
+        hstride: o.hstride,
+        negate: o.negate,
+        abs: o.abs,
+        bits: o.bits,
+        high: o.high,
+        address: o.address,
+      };
+/** Where a virtual register's operand is once it has its place, `at` (in bytes). */
+export const real = (o: Operand, at: number): Operand => {
+  const nr = Math.floor(at / GRF);
+  return {
+    file: "grf",
+    virtual: null,
+    nr,
+    byte: at - nr * GRF,
+    type: o.type,
+    vstride: o.vstride,
+    width: o.width,
+    hstride: o.hstride,
+    negate: o.negate,
+    abs: o.abs,
+    bits: o.bits,
+    high: o.high,
+    address: o.address,
+  };
+};
 /** -x; for `and`, `or`, `xor` and `not` that's ~x, as the hardware has it. */
 export const negated = (o: Operand): Operand => ({ ...o, negate: !o.negate });
 export const absolute = (o: Operand): Operand => ({
@@ -449,9 +521,9 @@ const flag = (f: Flag, each: Each): void =>
 
 /** All that an instruction reads: from the first byte of each region to its last, lanes that don't run and holes included. */
 export function reads(i: Inst, each: Each): void {
-  i.src.forEach((s, n) =>
-    touch(s, i.exec, i.send === null ? -1 : (i.send.lengths[n] ?? 0), each),
-  );
+  const { src, send } = i;
+  for (let n = 0; n < src.length; n++)
+    touch(src[n], i.exec, send === null ? -1 : (send.lengths[n] ?? 0), each);
   if (i.predicate !== null) flag(i.predicate.flag, each);
   if (i.send !== null) {
     touch(i.send.descFrom, 1, -1, each);
@@ -466,7 +538,7 @@ export function writes(i: Inst, each: Each): void {
   touch(i.dst, i.exec, i.send === null ? -1 : i.send.lengths[2], each);
   if (i.condition !== "" && i.op !== "sel" && i.op !== "csel")
     flag(i.flag, each);
-  if (["mach", "macl", "addc", "subb"].includes(i.op))
+  if (i.op === "mach" || i.op === "macl" || i.op === "addc" || i.op === "subb")
     each({ file: "arf", nr: ARF.ACCUMULATOR, from: 0, to: GRF });
 }
 
