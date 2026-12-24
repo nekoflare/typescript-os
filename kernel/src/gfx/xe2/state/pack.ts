@@ -173,7 +173,9 @@ export class Words {
   }
   /** A command. */
   emit<L extends Layout>(l: L, given: Given<L> = {} as Given<L>): void {
-    packInto(this.words, this.take(l.first.length), l, given);
+    // (First of all: with no room left the words are others after it.)
+    const at = this.take(l.first.length);
+    packInto(this.words, at, l, given);
   }
   /** One that's followed by structures, its length being theirs. */
   emitWith<L extends Layout, S extends Layout>(

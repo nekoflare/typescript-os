@@ -9,9 +9,10 @@
 import { counting, load, random } from "../load.mjs";
 import { Gpu } from "./gpu.mjs";
 
-const { createDevice } = await load(
-  `export { createDevice } from "./src/gfx/xe2/device";`,
-);
+const { createDevice, Words, PIPE_CONTROL } = await load(`
+  export { createDevice } from "./src/gfx/xe2/device";
+  export { Words } from "./src/gfx/xe2/state/pack";
+  export { PIPE_CONTROL } from "./src/gfx/xe2/state/packets";`);
 const { ok, done } = counting("device");
 const next = random(Number(process.argv[2] ?? 1));
 const below = (n) => Math.floor(next() * n);
@@ -367,5 +368,17 @@ async function drawing() {
   );
   ok(Math.abs(ms - 2) < 1e-9, `2 ms are ${ms}`);
   device.destroy();
+}
+{
+  // Words that come to be more than there was room for: none is lost.
+  for (const room of [1, 7, 256]) {
+    const b = new Words(room);
+    for (let i = 1; i <= 500; i++) b.emit(PIPE_CONTROL, { ImmediateData: i });
+    const n = b.view().filter((_, at) => at % 6 === 4);
+    ok(
+      n.length === 500 && n.every((x, i) => x === i + 1),
+      `commands are lost where there was room for ${room} words`,
+    );
+  }
 }
 done();
