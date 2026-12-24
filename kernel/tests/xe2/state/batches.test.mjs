@@ -4,7 +4,8 @@
 // (gpu.mjs) and, for the shaders, Mesa's code (mesa.mjs). Each batch goes
 // through Mesa's decoder, and what that reads is judged (judge.mjs); the
 // copy engine's, too, which are carried out (tiles.mjs). All of the pipelines
-// there are have to have been drawn with in the end.
+// there are have to have been drawn with in the end. All of it is done twice:
+// with textures in tiles, and without (device.ts' DeviceOptions).
 //
 // It doesn't say that the pictures are right: only the card does.
 //
@@ -40,10 +41,10 @@ const compiler = process.env.OURS
 
 /** Pairs of entry points that were drawn with, and with how many samples. */
 const drawn = new Set();
-/** A device, whose GPU takes a while for everything. */
-async function open(seed) {
+/** A device, whose GPU takes a while for everything; without `tiles`, one that has nobody who'd copy them. */
+async function open(seed, tiles) {
   const next = random(seed);
-  const gpu = new Gpu(() => Math.floor(next() * 4));
+  const gpu = new Gpu(() => Math.floor(next() * 4), tiles);
   const shaders = [];
   let batches = 0;
   let last = [];
@@ -62,13 +63,15 @@ async function open(seed) {
     if (!right.test(names.join(" ")))
       throw new Error(`the decoder has ${names} for copies`);
   };
-  const made = await g.createDevice(gpu, gpu.reach, {}, (...a) => {
+  const made = await g.createDevice(gpu, gpu.reach, { tiles }, (...a) => {
     const s = compiler(...a);
     shaders.push(s);
     return s;
   });
   return {
-    ...{ gpu, shaders },
+    ...{ gpu, shaders, tiles },
+    /** Tilings and samples that were tampered with, as the states' bits. */
+    kinds: new Set(),
     ...made,
     get batches() {
       return batches;
@@ -96,21 +99,27 @@ const surface = (width, height) => ({
 
 // ---------------------------------------------------------------- the HAL
 
-const d = await open(1);
-const HAL = new g.HalDevice({}, d.device, d.device);
+const d = await open(1, true);
+const HALS = [d, await open(1, false)].map((on) => ({
+  on,
+  HAL: new g.HalDevice({}, on.device, on.device),
+}));
 async function scene(name, frames, size = [320, 240]) {
-  const to = surface(...size);
-  for (const draw of frames) {
-    const c = new g.DeviceContext(...size);
-    draw(c);
-    try {
-      await HAL.Present(c, to);
-      ok(true);
-    } catch (e) {
-      ok(false, `${name}: ${e.message}`);
+  for (const { on, HAL } of HALS) {
+    const what = on.tiles ? name : `${name}, linear`;
+    const to = surface(...size);
+    for (const draw of frames) {
+      const c = new g.DeviceContext(...size);
+      draw(c);
+      try {
+        await HAL.Present(c, to);
+        ok(true);
+      } catch (e) {
+        ok(false, `${what}: ${e.message}`);
+      }
     }
+    if (!on.fine(what)) done();
   }
-  if (!d.fine(name)) done();
 }
 
 const knot = g.CreateTorusKnot();
@@ -227,8 +236,10 @@ await scene("flat", [
  * has none: in states, in depth buffers, and for copies. Each is let through
  * as it is, and by none of these.
  */
-function tampered(name) {
-  const { last, gpu, shaders, copied } = d;
+const tampered = (name) =>
+  Math.min(...HALS.map(({ on }) => tamperedOn(on, name)));
+function tamperedOn(on, name) {
+  const { last, gpu, shaders, copied, kinds } = on;
   const refused = (what) => {
     try {
       what();
@@ -314,6 +325,7 @@ function tampered(name) {
     }
 
   // What was read back.
+  if (!on.tiles) return depths.length;
   words(
     // (After where fences are.)
     gpu.at(copied).subarray(12),
@@ -338,8 +350,6 @@ function tampered(name) {
   );
   return depths.length;
 }
-/** Tilings and samples that were tried, as the states' bits. */
-const kinds = new Set();
 tampered("flat");
 // (Big enough that tiles of 64 KiB are taken for what has one sample, too.)
 await scene("flat, in big tiles", [mesh], [512, 256]);
@@ -485,8 +495,13 @@ ok(tampered("a part") > 0, "there's no depth of four");
 // ---------------------------------------------------------------- the compositor
 
 // Read back, and on the screen, where the driver has that (as with gfx=arc).
-for (const onScreen of [false, true]) {
-  const c = await open(2);
+for (const [onScreen, tiles] of [
+  [false, true],
+  [true, true],
+  [false, false],
+  [true, false],
+]) {
+  const c = await open(2, tiles);
   const { device, presenter } = c;
   const [width, height] = [640, 400];
   const screen = surface(width, height);
@@ -543,9 +558,11 @@ for (const onScreen of [false, true]) {
   ok(c.batches >= 4, `the compositor drew ${c.batches} times`);
 }
 
-// (TILE4, TILE64, and that with four samples.)
-for (const kind of ["3 0", "1 0", "1 2"])
-  ok(kinds.has(kind), `no picture of kind ${kind} was tampered with`);
+// (TILE4, TILE64, and that with four samples; or linear, and that.)
+for (const { on } of HALS) {
+  const all = [...on.kinds].sort().join();
+  ok(all === (on.tiles ? "1 0,1 2,3 0" : "0 0,1 2"), `${on.tiles}: ${all}`);
+}
 if (process.env.SHOW) console.log([...drawn].join("\n"));
 // ---------------------------------------------------------------- all of them
 

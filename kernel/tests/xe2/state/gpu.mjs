@@ -105,9 +105,13 @@ export class Gpu {
   #last = 0;
   #token = 0;
   #done = new Map();
-  /** How long things take, in turns of the event loop. */
-  constructor(late = () => 1) {
+  /** How long things take, in turns of the event loop. `copies`: whether there's an engine for programs' copies. */
+  constructor(late = () => 1, copies = true) {
     this.late = late;
+    if (!copies) {
+      const engines = FACTS.engines.filter((e) => e.kind !== 1);
+      this.facts = { ...FACTS, engines };
+    }
   }
   async #wait() {
     for (let n = this.late(); n > 0; n--)

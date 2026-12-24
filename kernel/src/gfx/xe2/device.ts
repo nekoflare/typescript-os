@@ -20,7 +20,7 @@
 import { performance, setTimeout } from "@/globals";
 import type { NativeClient } from "@/gpu/native/client";
 import { COPY, RENDER } from "@/gpu/native/protocol";
-import type { Kind, Range, Token } from "@/gpu/native/protocol";
+import type { CopyRows, Done, Kind, Range, Token } from "@/gpu/native/protocol";
 import type { Rect } from "../context";
 import type * as gpu from "../gpu";
 import { compileInSteps, parseWgsl } from "./compile";
@@ -704,6 +704,11 @@ type Frame = {
 };
 /** A rectangle of a texture, and where the CPU has it then: linear, as `lay` says. */
 type Back = { from: Texture; x: number; y: number; lay: Lay; to: Block };
+/** What the GPU was given: its token, and a promise of when it's done. */
+type Going = { token: Token; done: Promise<void> };
+/** Where a texel is in a linear texture. */
+const offsetIn = ({ pitch, format }: Lay, x: number, y: number): number =>
+  y * pitch + x * FORMATS[format].bytes;
 
 class Device implements gpu.GPUDevice, gpu.Readback, gpu.Presenter {
   readonly features = { has: () => true };
@@ -717,7 +722,8 @@ class Device implements gpu.GPUDevice, gpu.Readback, gpu.Presenter {
   private readonly memory: Memory;
   private readonly undone: Undone;
   private readonly rendering: number;
-  private readonly copying: number;
+  /** Null: textures aren't in tiles, and nothing's asked of the blitter. */
+  private readonly copying: number | null;
   private readonly frames: Pool;
   private readonly stages: Pool;
   private readonly reading: Pool;
@@ -748,6 +754,7 @@ class Device implements gpu.GPUDevice, gpu.Readback, gpu.Presenter {
     private readonly client: NativeClient,
     reach: Reach,
     private readonly compile: Compile,
+    private readonly tiles: boolean,
   ) {
     this.limits = limitsOf(client.facts);
     this.lost = new Promise((resolve) => (this.lose = resolve));
@@ -766,7 +773,7 @@ class Device implements gpu.GPUDevice, gpu.Readback, gpu.Presenter {
       });
     };
     this.rendering = queue(RENDER, "draws");
-    this.copying = queue(COPY, "copies");
+    this.copying = tiles ? queue(COPY, "copies") : null;
     const drawn = (): number => this.drawn;
     this.frames = new Pool(this.memory, 256 * 1024, 3, drawn);
     this.stages = new Pool(this.memory, STAGE, 2, drawn);
@@ -851,7 +858,7 @@ class Device implements gpu.GPUDevice, gpu.Readback, gpu.Presenter {
       throw new Error(`xe2: a texture of ${samples} samples`);
     if (!(width >= 1 && height >= 1 && width <= 16384 && height <= 16384))
       throw new Error(`xe2: a texture of ${width} by ${height}`);
-    return this.texture(layOf(width, height, d.format, samples));
+    return this.texture(layOf(width, height, d.format, samples, this.tiles));
   }
   private texture(lay: Lay): Texture {
     return new Texture(this, lay, this.memory.block(lay.size, "vram"));
@@ -997,7 +1004,7 @@ class Device implements gpu.GPUDevice, gpu.Readback, gpu.Presenter {
         throw new Error("xe2: that can't be written to a texture");
       if (y + height > to.height)
         throw new Error("xe2: rows beyond a texture's end");
-      const lay = linearOf(width, height, to.format);
+      const lay = this.staged(width, height, to.format);
       const row = width * FORMATS[to.format].bytes;
       const bytes = bytesOf(data).subarray(offset);
       const from = this.taken(to.block, lay.size, (into, at) => {
@@ -1018,6 +1025,10 @@ class Device implements gpu.GPUDevice, gpu.Readback, gpu.Presenter {
     const size = data.length;
     const from = this.taken(to, size, (into, at) => into.set(data, at));
     if (from !== null) this.writes.push({ to, toOffset, size, from });
+  }
+  /** How texels lie where the CPU has them. (For the driver's copies without anything between rows.) */
+  private staged(w: number, h: number, format: gpu.GPUTextureFormat): Lay {
+    return linearOf(w, h, format, this.tiles ? 64 : 1);
   }
   /** Has so many bytes for `to` put where they're copied from. Null: nothing's drawn any more. */
   private taken(
@@ -1078,7 +1089,7 @@ class Device implements gpu.GPUDevice, gpu.Readback, gpu.Presenter {
   }
 
   /** Gives the GPU a frame: its token, and a promise of when it's drawn, and read back. */
-  private async send(f: Frame): Promise<{ token: Token; done: Promise<void> }> {
+  private async send(f: Frame): Promise<Going> {
     // What was kept because there was no room for it gets some now.
     const kept = new Map<Uint8Array, number>();
     let more = 0;
@@ -1104,8 +1115,8 @@ class Device implements gpu.GPUDevice, gpu.Readback, gpu.Presenter {
     prologue(begin, { ...places, ...sizes }, this.limits);
     const dynamic = up(begin.length * 4 + f.commands.byteLength, PAGE);
     const surfaces = dynamic + dynamicSize;
-    const painting = this.painting(f.paints, source);
-    const reading = this.readingBack(f.back);
+    const painting = this.painting(this.tiles ? f.paints : [], source);
+    const reading = this.readingBack(this.tiles ? f.back : null);
     const paint = surfaces + surfacesSize;
     const read = paint + up(painting.length * 4, 64);
     const size = read + reading.length * 4;
@@ -1146,39 +1157,65 @@ class Device implements gpu.GPUDevice, gpu.Readback, gpu.Presenter {
 
     const { client, undone } = this;
     // (After all that was given to it before, and binds that aren't done.)
-    if (f.paints.length > 0) this.run(this.copying, base + paint);
-    for (const w of f.writes) {
-      const { block: from, offset } = source(w.from);
-      const rows = {
-        ...{ offset, stride: w.size, toOffset: w.toOffset, toStride: w.size },
-        ...{ width: w.size, height: 1, pat: 0 },
-      };
-      // After what's drawn from it, and what was written there before.
-      const first = undone.of([this.last, w.to.written]);
-      w.to.written = undone.follow((done) =>
-        client.copy(from.buffer!, w.to.buffer!, rows, first, done),
+    if (this.copying !== null && f.paints.length > 0)
+      this.run(this.copying, base + paint);
+    /** By the driver, after what's drawn from it, and what was written there before. */
+    const write = (
+      to: Block,
+      taken: Taken,
+      rows: Omit<CopyRows, "offset" | "pat">,
+    ): void => {
+      const { block: from, offset } = source(taken);
+      const all = { ...rows, offset, pat: 0 };
+      const first = undone.of([this.last, to.written]);
+      to.written = undone.follow((done) =>
+        client.copy(from.buffer!, to.buffer!, all, first, done),
       );
+    };
+    for (const { to, toOffset, size, from } of f.writes) {
+      const strides = { stride: size, toStride: size };
+      write(to, from, { toOffset, ...strides, width: size, height: 1 });
     }
+    if (this.copying === null)
+      for (const { to, x, y, lay, from } of f.paints)
+        write(to.block, from, {
+          ...{ stride: lay.pitch, width: lay.pitch, height: lay.height },
+          ...{ toOffset: offsetIn(to.lay, x, y), toStride: to.lay.pitch },
+        });
     const drawn = this.run(this.rendering, base);
     this.last = drawn.token;
     if (f.back === null) return drawn;
-    const back = this.run(this.copying, base + read);
+    const back =
+      this.copying === null
+        ? this.readRows(f.back, drawn.token)
+        : this.run(this.copying, base + read);
     // (What's written or drawn from now on waits for it, too.)
     this.last = back.token;
     const both = Promise.all([drawn.done, back.done]);
     return { token: drawn.token, done: both.then(() => {}) };
   }
   /** Runs a batch after everything that isn't done yet. */
-  private run(
-    queue: number,
-    address: number,
-  ): { token: Token; done: Promise<void> } {
-    const { client, undone } = this;
-    const waits = undone.of(undone.tokens);
+  private run(queue: number, address: number): Going {
+    const waits = this.undone.of(this.undone.tokens);
+    return this.begun((done) => this.client.run(queue, address, waits, done));
+  }
+  /** What's read back of a linear texture, by the driver, once it's drawn. */
+  private readRows({ from, x, y, lay, to }: Back, drawn: Token): Going {
+    const rows = {
+      ...{ offset: offsetIn(from.lay, x, y), stride: from.lay.pitch },
+      ...{ toOffset: 0, toStride: lay.pitch },
+      ...{ width: lay.pitch, height: lay.height, pat: 0 },
+    };
+    const waits = this.undone.of([drawn]);
+    return this.begun((done) =>
+      this.client.copy(from.block.buffer!, to.buffer!, rows, waits, done),
+    );
+  }
+  private begun(start: (done: Done) => Token): Going {
     let token: Token = 0;
     const done = new Promise<void>((resolve, reject) => {
-      token = undone.follow((over) =>
-        client.run(queue, address, waits, (error) => {
+      token = this.undone.follow((over) =>
+        start((error) => {
           over(error);
           if (error === null) resolve();
           else reject(new Error(error));
@@ -1249,7 +1286,7 @@ class Device implements gpu.GPUDevice, gpu.Readback, gpu.Presenter {
     if (queries !== null) this.uses(queries.block);
     let back: Back | null = null;
     if (w > 0 && h > 0) {
-      const lay = linearOf(w, h, from.format);
+      const lay = this.staged(w, h, from.format);
       const to = this.reading.take(lay.size, this.batch);
       back = { from, x: x0, y: y0, lay, to };
     }
@@ -1344,18 +1381,29 @@ class Device implements gpu.GPUDevice, gpu.Readback, gpu.Presenter {
   }
 }
 
+/** The compiler's options, and one of the device's own. */
+export type DeviceOptions = Partial<Options> & {
+  /**
+   * False: textures are as they were before they were in tiles, which the real
+   * card has drawn from: those of one sample are linear, and written and read
+   * by the driver's copies. The blitter's (state/copies.ts) hadn't run there
+   * when this was made: it's a way back that needs no other build, and goes
+   * once pictures in tiles have been seen on the card.
+   */
+  tiles?: boolean;
+};
+
 /**
  * For the client's whole life: the device closes it when it's destroyed.
- * `options`: the compiler's. `compile`: who makes machine code, if not
- * compile.ts.
+ * `compile`: who makes machine code, if not compile.ts.
  */
 export async function createDevice(
   client: NativeClient,
   reach: Reach,
-  options: Partial<Options> = {},
+  options: DeviceOptions = {},
   compile: Compile = compiling(options),
 ): Promise<Xe2> {
-  const device = new Device(client, reach, compile);
+  const device = new Device(client, reach, compile, options.tiles ?? true);
   try {
     await device.ready();
   } catch (e) {

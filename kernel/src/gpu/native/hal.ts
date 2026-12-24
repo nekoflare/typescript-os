@@ -13,11 +13,12 @@ import type { AdapterDesc, Device } from "@/gfx/device";
 import { FrameLog } from "@/gfx/frame-log";
 import { FORMAT, HalDevice, SAMPLES } from "@/gfx/hal";
 import { drawer, messageOf } from "@/gfx/log";
-import type { Compile, Reach, Xe2 } from "@/gfx/xe2/device";
+import type { Compile, DeviceOptions, Reach, Xe2 } from "@/gfx/xe2/device";
 import { performance } from "@/globals";
 import type { GpuInfo } from "../protocol";
 import { openNative } from "./client";
 import type { NativeClient } from "./client";
+import { RENDER } from "./protocol";
 import type { Range } from "./protocol";
 
 /** Whether an Arc is to be drawn with natively, and not only by programs. */
@@ -67,12 +68,20 @@ function shared(client: NativeClient): Reach {
   };
 }
 
-/** When the GPU was given its last batch, and when that was drawn. */
+/** When the GPU was given the last batch that draws, and when that was drawn. (Those that copy are the blitter's.) */
 export type Times = { given: number; drawn: number };
 function timed(client: NativeClient): Times {
   const times = { given: 0, drawn: 0 };
+  const drawing = new Set<number>();
+  const queue = client.queue.bind(client);
+  client.queue = (space, kind, o) => {
+    const n = queue(space, kind, o);
+    if (kind === RENDER) drawing.add(n);
+    return n;
+  };
   const run = client.run.bind(client);
   client.run = (queue, batch, waits, done) => {
+    if (!drawing.has(queue)) return run(queue, batch, waits, done);
     times.given = performance.now();
     return run(queue, batch, waits, (error) => {
       times.drawn = performance.now();
@@ -88,7 +97,9 @@ export async function openArc(
   log: FrameLog | null = null,
 ): Promise<Xe2 & { times: Times }> {
   const { compiling, createDevice } = await import("@/gfx/xe2/device");
-  const options = {};
+  // (gfx.tiles=off is the way back from pictures in tiles, until the card has
+  // shown some: DeviceOptions.)
+  const options: DeviceOptions = { tiles: bootOption("gfx.tiles") !== "off" };
   const compiled = compiling(options);
   const compile = function* (
     ...[code, entryPoint, samples]: Parameters<Compile>

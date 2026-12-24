@@ -22,7 +22,8 @@ const bytes = (n) => Uint8Array.from({ length: n }, () => below(256));
 const none = () => {
   throw new Error("nothing's compiled here");
 };
-const open = (gpu) => createDevice(gpu, gpu.reach, {}, none);
+const open = (gpu, tiles = true) =>
+  createDevice(gpu, gpu.reach, { tiles }, none);
 
 const PIXEL = {
   ...{ r8unorm: 1, bgra8unorm: 4, rg16uint: 4 },
@@ -31,9 +32,11 @@ const PIXEL = {
 /** How often textures were in tiles of each kind. */
 const tiled = { LINEAR: 0, TILE4: 0, TILE64: 0 };
 
-for (let round = 0; round < 14; round++) {
-  const gpu = new Gpu(() => below(round % 3 === 0 ? 2 : 9));
-  const { device } = await open(gpu);
+// (Those from 14 on without tiles, and without anybody who'd copy them.)
+for (let round = 0; round < 28; round++) {
+  const tiles = round < 14;
+  const gpu = new Gpu(() => below(round % 3 === 0 ? 2 : 9), tiles);
+  const { device } = await open(gpu, tiles);
   const idle = gpu.buffers.size;
   /** What there is, and what's in it as was said last: rows without what's between them. */
   let things = [];
@@ -73,7 +76,8 @@ for (let round = 0; round < 14; round++) {
       const [w, h] = [side(below(200)), side(below(150))];
       const o = device.createTexture({ size: [w, h], format, usage: 0 });
       const row = w * PIXEL[format];
-      tiled[o.lay.tiling]++;
+      if (tiles) tiled[o.lay.tiling]++;
+      else ok(o.lay.tiling === "LINEAR", `a ${format} is in tiles`);
       things.push({
         o,
         name: `a ${format} of ${w} by ${h}`,
@@ -218,6 +222,24 @@ for (let round = 0; round < 14; round++) {
 for (const kind of ["TILE4", "TILE64"])
   ok(tiled[kind] > 20, `${tiled[kind]} textures were of ${kind}`);
 ok(tiled.LINEAR === 0, "a texture is linear");
+{
+  // Without tiles there are some all the same: of depth and four samples.
+  const { device } = await open(new Gpu(() => 1, false), false);
+  for (const [format, sampleCount, tiling] of [
+    ["depth32float", 1, "TILE4"],
+    ["depth32float", 4, "TILE64"],
+    ["bgra8unorm", 4, "TILE64"],
+    ["rgba32uint", 4, "TILE64"],
+  ]) {
+    const size = [640, 480];
+    const { lay } = device.createTexture({ size, format, sampleCount });
+    ok(
+      lay.tiling === tiling,
+      `${format} of ${sampleCount} samples is ${lay.tiling}`,
+    );
+  }
+  device.destroy();
+}
 
 // ---------------------------------------------------------------- much at once
 {

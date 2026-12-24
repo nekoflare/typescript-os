@@ -217,6 +217,33 @@ function frame(k, width, height) {
   c.ColorFill(10, 10, 60, 40, 0xff0000);
   return c;
 }
+test("screen: gfx.tiles=off keeps the blitter out of it", async (t) => {
+  // (Until pictures in tiles have been seen on the card: xe2/device.ts.)
+  for (const tiles of ["on", "off"]) {
+    const d = await desktop({ options: { "gfx.tiles": tiles } });
+    d.scene();
+    await d.m.pass(200);
+    t.same(`${tiles}: a frame is there`, d.shown(), d.frames.length);
+    const { k } = await d.agent(7);
+    const device = await d.m.run(k.CreateDevice());
+    const to = surface(333, 211, 0);
+    await d.m.run(device.Present(frame(k, 333, 211), to));
+    const { color } = d.frames.at(-1);
+    t.check(
+      `${tiles}: an app's is read back`,
+      to.pixels.every((v) => v === color),
+    );
+    // (XY_BLOCK_COPY_BLT, by its first word's upper half, whatever its texels.)
+    const copies = [...d.card.engines.done.keys()].some(
+      (k) => (k & ~0x38) === 0x5040,
+    );
+    t.same(`${tiles}: the blitter copies`, copies, tiles === "on");
+    device.Release();
+    d.c.release();
+    await d.m.pass(1000);
+  }
+});
+
 test("screen: an app's frames are the card's, and are read back", async (t) => {
   const d = await Desk.boot();
   d.paint();

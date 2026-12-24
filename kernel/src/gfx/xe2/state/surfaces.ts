@@ -81,16 +81,22 @@ const up = (n: number, to: number): number => Math.ceil(n / to) * to;
  * isl has it (isl_surf_init_s), or if there are several samples. The same for
  * everybody who asks, so a texture that two devices have needs no more said of
  * it than its size and format.
+ *
+ * Without `tiles` (device.ts' DeviceOptions) it's as it was before there were
+ * any: what has one sample is linear, but for depth, which has small ones.
  */
 export function layOf(
   width: number,
   height: number,
   format: GPUTextureFormat,
   samples: 1 | 4,
+  tiles = true,
 ): Lay {
   const big = tile64(width, height, format, samples);
   if (samples === 4) return big;
   const small = tile4(width, height, format);
+  if (!tiles)
+    return format === "depth32float" ? small : linearOf(width, height, format);
   return big.size * 100 <= small.size * 110 ? big : small;
 }
 
@@ -129,13 +135,14 @@ function tile64(
   };
 }
 
-/** Row after row. Lines of the caches begin with rows, and the display and the blitter want no less. */
+/** Row after row, each a multiple of `row` bytes: lines of the caches begin with rows, and the display and the blitter want no less. */
 export function linearOf(
   width: number,
   height: number,
   format: GPUTextureFormat,
+  row = 64,
 ): Lay {
-  const pitch = up(width * FORMATS[format].bytes, 64);
+  const pitch = up(width * FORMATS[format].bytes, row);
   return {
     ...{ width, height, format, samples: 1, tiling: "LINEAR", pitch },
     layer: up(height, 4),
