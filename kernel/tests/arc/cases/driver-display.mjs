@@ -605,6 +605,24 @@ test("display: once the L2 is in between", async (t) => {
   await m.pass(50);
   t.same("what's shown is what was drawn", card.display.behind(), 0);
   t.check("all of it", all(card.display.picture(), 0x123456));
+  // For a while it takes too long: that's told once, and it isn't given up.
+  card.faults.flushStuck = true;
+  for (let i = 0; i < 5; i++) {
+    paint(0x111111 * i);
+    adapter.flush(0, 0, 1920, 1080);
+    await m.pass(5);
+  }
+  card.faults.flushStuck = false;
+  t.same(
+    "told once",
+    m.log.filter((l) => /the L2 wasn't written back in time/.test(l)).length,
+    1,
+  );
+  paint(0x654321);
+  adapter.flush(0, 0, 1920, 1080);
+  await m.pass(5);
+  t.same("nothing old stays", card.display.behind(), 0);
+  t.check("all of what's new", all(card.display.picture(), 0x654321));
   m.panic(() => paint(0xaa));
   await m.pass(50);
   t.same("the panic screen, too", card.display.behind(), 0);

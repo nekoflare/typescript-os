@@ -767,12 +767,15 @@ export class Card {
       write: (v) => this.memory.hostL2((v & bit(6)) !== 0),
     });
     this.reg(0xb1ac, "XEHPC_L3CLOS_MASK(3)", 0, { bits: ONES, only: [0xf] });
+    let flushed = -Infinity;
     this.reg(0xb404, "XE2_GLOBAL_INVAL", 0, {
       bits: ONES,
       only: [1],
       write: (_v, old) => {
-        if (old !== 0)
+        // (Linux waits for 1 ms, and then the next may come: xe_device.c:1279.)
+        if (old !== 0 && m.now - flushed < 1)
           m.fail("XE2_GLOBAL_INVAL is written while a flush is under way");
+        flushed = m.now;
         if (this.faults.flushStuck) return;
         m.later(0.02, () => {
           this.memory.flush();

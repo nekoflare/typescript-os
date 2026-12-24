@@ -498,21 +498,18 @@ await test("the L2", async () => {
   same("shown", shown(), 1);
   c.flushMs = 5;
   d.flushL2(card);
-  d.flushL2(card);
-  c.flushMs = 0.02;
-  m.advance(20);
-  d.flushL2(card);
-  check(
-    "two that are late aren't the end",
-    !lines.some((l) => /isn't flushed/.test(l)),
-  );
   c.flushMs = 1e6;
   for (let i = 0; i < 6; i++) d.flushL2(card);
   same(
-    "three are, and said once",
-    lines.filter((l) => /isn't flushed/.test(l)).length,
+    "those that are late are told once",
+    lines.filter((l) => /wasn't written back in time/.test(l)).length,
     1,
   );
+  c.flushMs = 0.02;
+  u8[0] = 2;
+  regs.post();
+  d.flushL2(card);
+  same("and the next is there all the same", shown(), 2);
   ends(b);
   const x = await boot({ caches: true });
   x.c.flushMs = 1e6;

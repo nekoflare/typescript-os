@@ -122,8 +122,8 @@ export function readCcsBase(card: Card): number {
   return rounded;
 }
 
-/** Of each card that hostL2 was begun for: how many flushes in a row didn't end; and it's over after three. */
-const l2 = new WeakMap<Card, { late: number; over: boolean }>();
+/** Of each card that hostL2 was begun for: how many flushes didn't end in time, and whether the log says so. */
+const l2 = new WeakMap<Card, { late: number; said: boolean }>();
 
 /**
  * Step `l2` (Wa_16023588340, xe/xe_gt.c:108): from here on what the CPU
@@ -136,7 +136,7 @@ export function hostL2(card: Card): void {
   const { regs, log } = card;
   // Before the first write: if the step fails half way, flushes are needed
   // all the same.
-  l2.set(card, { late: 0, over: false });
+  l2.set(card, { late: 0, said: false });
   const bit = 1 << 6; // CG_DIS_CNTLBUS
   regs.modify(XE2_GAMREQSTRM_CTRL, 0, bit);
   regs.write(XEHPC_L3CLOS_MASK3, 0xf);
@@ -158,13 +158,14 @@ export function l2On(card: Card): boolean {
 /**
  * What the CPU wrote is in video memory (post()), XE2_GLOBAL_INVAL = 1, and
  * 1 ms at most until it's 0. Nothing before hostL2, nor once the GT may
- * sleep. It never throws, as it's called by whoever draws. After three in a
- * row that didn't end it says so once and does no more.
+ * sleep. It never throws, as it's called by whoever draws. One that doesn't
+ * end in time is told once, and the next is tried all the same, as Linux does
+ * (xe/xe_device.c:1279): without them old spots would stay for good.
  */
 export function flushL2(card: Card): void {
   const state = l2.get(card);
   const { regs, log } = card;
-  if (state === undefined || state.over) return;
+  if (state === undefined) return;
   if (regs.gone || !regs.held.has("gt")) return;
   try {
     regs.quietly(() => {
@@ -172,12 +173,12 @@ export function flushL2(card: Card): void {
       regs.write(XE2_GLOBAL_INVAL, 1);
       regs.spin(XE2_GLOBAL_INVAL, 1, 0, 1000);
     });
-    state.late = 0;
   } catch (e) {
-    if (++state.late < 3 && !regs.gone) return;
-    state.over = true;
+    state.late++;
+    if (state.said) return;
+    state.said = true;
     log.say(
-      `the L2 isn't flushed any more, and the picture may have old spots: ${e instanceof Error ? e.message : String(e)}`,
+      `the L2 wasn't written back in time, and the picture may have old spots: ${e instanceof Error ? e.message : String(e)}`,
     );
   }
 }
