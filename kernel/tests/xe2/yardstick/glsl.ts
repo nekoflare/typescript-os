@@ -83,7 +83,11 @@ class Writer {
   private readonly declared: string[] = [];
   readonly resources: Resource[] = [];
 
-  constructor(private readonly checked: Checked) {}
+  /** `turns`: how many a shader may do of all its loops, or null: nobody counts. */
+  constructor(
+    private readonly checked: Checked,
+    private readonly turns: number | null,
+  ) {}
 
   entry(name: string): Glsl {
     const f = this.checked.functions.get(name);
@@ -132,6 +136,7 @@ class Writer {
       ...this.declared,
       ...wires,
       "int rem(int a, int b) { return a - a / b * b; }",
+      ...(this.turns === null ? [] : [`uint turns = ${this.turns}u;`]),
       ...this.functions,
       `void main() {\n  ${[...before, ...after].join("\n  ")}\n}`,
       "",
@@ -339,7 +344,12 @@ class Writer {
         const init = s.init === null ? "" : this.simple(s.init);
         const test = s.test === null ? "" : this.expression(s.test);
         const next = s.next.map((n) => this.simple(n)).join(", ");
-        return `${indent}for (${init}; ${test}; ${next}) {\n${this.statements(s.body, more)}${indent}}\n`;
+        // (As `turns` of the compiler's: then it leaves every loop it's in.)
+        const count =
+          this.turns === null
+            ? ""
+            : `${more}if (turns == 0u) break;\n${more}turns--;\n`;
+        return `${indent}for (${init}; ${test}; ${next}) {\n${count}${this.statements(s.body, more)}${indent}}\n`;
       }
       case "block":
         return s.body.length === 0
@@ -459,5 +469,9 @@ export const entries = (source: string): string[] =>
     .filter((f) => f.stage !== "")
     .map((f) => f.name);
 
-export const glsl = (source: string, entry: string): Glsl =>
-  new Writer(check(source)).entry(entry);
+/** `turns`: its loops count, all together, and are left after so many (compile.ts' option of that name). */
+export const glsl = (
+  source: string,
+  entry: string,
+  turns: number | null = null,
+): Glsl => new Writer(check(source), turns).entry(entry);

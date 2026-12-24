@@ -2,9 +2,11 @@
  * Mesa's compilers for the Arc B580, without the card: a pair of shaders in
  * SPIR-V in, machine code and what the state needs of it (prog_data) out. No
  * device is opened: the chip is known by its PCI ID. A vertex shader and a
- * fragment shader are compiled together, as Vulkan and OpenGL drivers do.
+ * fragment shader are compiled together, as Vulkan and OpenGL drivers do, or
+ * so that each goes with others, too (--apart).
  *
  *   xe2c --vs A.spv --fs B.spv --out PREFIX [--samples N] [--targets N] [--pull]
+ *     [--apart]
  *
  * PREFIX.vs.bin, PREFIX.fs.bin and PREFIX.json are written. With
  * INTEL_DEBUG=no-jay in the environment it's brw that compiles, else jay;
@@ -473,11 +475,13 @@ main(int argc, char **argv)
 {
    const char *vs_path = NULL, *fs_path = NULL, *out = NULL;
    unsigned samples = 1, targets = 1;
-   bool pull = false;
+   bool pull = false, apart = false;
    for (int i = 1; i < argc; i++) {
       const char *a = argv[i];
       if (strcmp(a, "--pull") == 0)
          pull = true;
+      else if (strcmp(a, "--apart") == 0)
+         apart = true;
       else if (i + 1 == argc)
          fail("%s?", a);
       else if (strcmp(a, "--vs") == 0)
@@ -513,7 +517,9 @@ main(int argc, char **argv)
       .nir = read_spirv(mem, compiler, fs_path, MESA_SHADER_FRAGMENT),
       .targets = targets,
    };
-   brw_nir_link_shaders(compiler, vs.nir, fs.nir);
+   /* (Linked, each counts on what the other does: a constant isn't passed on.) */
+   if (!apart)
+      brw_nir_link_shaders(compiler, vs.nir, fs.nir);
    lower(&devinfo, &vs, pull);
    lower(&devinfo, &fs, pull);
 

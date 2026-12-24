@@ -53,8 +53,13 @@ node tests/xe2/yardstick/yardstick.mjs --pull --nocompact --out ~/.cache/jsos-st
 `xe2c` by itself, for any pair of SPIR-V shaders whose entry is `main`:
 
 ```sh
-INTEL_SIMD_DEBUG=fs16 $B/yardstick/xe2c --vs A.spv --fs B.spv --out PREFIX [--samples N] [--targets N] [--pull]
+INTEL_SIMD_DEBUG=fs16 $B/yardstick/xe2c --vs A.spv --fs B.spv --out PREFIX [--samples N] [--targets N] [--pull] [--apart]
 ```
+
+`--apart`: neither counts on what the other does, so that each goes with others
+as well. (Linked, a varying that's always 1 isn't passed on, and the fragment
+shader has it as a constant.) `state/mesa.mjs` needs that, as a device's shaders
+are compiled one by one.
 
 `INTEL_DEBUG=no-jay` has brw do it, `INTEL_DEBUG=vs,fs` prints how it's
 compiled, step by step, and `JAY_DEBUG=sync` has jay wait after every
@@ -156,15 +161,18 @@ Vulkan driver under it isn't something to do on this machine.
 ## On the card, later
 
 **Not before the user has said when.** The card draws their desktop, and a
-shader that hangs can end the session.
+shader that hangs can end the session. `card/` is the way there: whole batches
+of ours, step by step, each tried on a simulated card before
+([its README](card/README.md)).
 
 Our compiler's shaders count their loops' turns and end after so many
 (`turns` in `src/gfx/xe2/compile.ts`, which `createDevice()` takes, too): for
 the first runs some thousands are enough, for small pictures. It mustn't be
-`null` there. Mesa's code for our shaders doesn't count: what has a loop that
-goes by a buffer (`trace()`) isn't to be run until the state is known to be
-right. Before a shader divides integers by a variable, `math.inv` has to be
-measured for whole divisors up to 2^24.
+`null` there. Mesa's code for our shaders doesn't count, unless the GLSL it's
+made from does (`turns` of `yardstick/glsl.ts` and of `state/mesa.mjs`'
+`compile()`): on a card it has to. Before a shader divides integers by a
+variable, `math.inv` has to be measured for whole divisors up to 2^24 (`card/`'s
+step 10 does for 16384 of them).
 
 `$B/executor/executor` is built and has never been run. It opens the first
 Intel GPU as an ordinary user, by xe's interface, even for `-d list`, and runs
@@ -180,5 +188,4 @@ it can't do is draw: it has no fragment or vertex shaders, no render targets
 and no URB. So instructions, regions, `math`, scoreboards, the sampler and
 memory messages can be tried with it; a shader of ours needs what it's given
 put into registers first, and a store instead of its last message. Payloads,
-interpolation and render target writes are for a program that makes whole
-batches.
+interpolation and render target writes are for whole batches (`card/`).

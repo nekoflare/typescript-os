@@ -423,7 +423,7 @@ export function composited(of: Layers = windows()): {
 }
 
 /** Windows over each other, with all that the compositor has for them. */
-function windows(): Layers {
+export function windows(): Layers {
   const random = numbers(7);
   const glass = {
     ...{ color: 0x74b8fc, alpha: 0.3, afterglow: 0.3 },

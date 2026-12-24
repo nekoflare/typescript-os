@@ -109,12 +109,14 @@ function other(source, entry) {
 }
 /**
  * A pair of shaders by Mesa's jay, as compile.ts would have them: their code,
- * and what the state has to be told, taken from its prog_data.
+ * and what the state has to be told, taken from its prog_data. Each goes with
+ * any other that has its varyings (--apart), as with our compiler.
  */
-function pair(source, vertex, fragment, samples, targets) {
+function pair(source, vertex, fragment, samples, targets, turns) {
+  const counted = turns === null ? [] : [`${turns} turns`];
   const at = path.join(
     kept,
-    `s-${named(source, vertex, fragment, samples, targets)}`,
+    `s-${named(source, vertex, fragment, samples, targets, "apart", ...counted)}`,
   );
   if (!fs.existsSync(`${at}.json`)) {
     fs.mkdirSync(kept, { recursive: true });
@@ -122,7 +124,7 @@ function pair(source, vertex, fragment, samples, targets) {
       ["vert", vertex],
       ["frag", fragment],
     ]) {
-      fs.writeFileSync(`${at}.${stage}`, glsl(source, entry).code);
+      fs.writeFileSync(`${at}.${stage}`, glsl(source, entry, turns).code);
       const o = ["-V", "--target-env", "vulkan1.3", "-S", stage];
       run("glslangValidator", [
         ...o,
@@ -133,7 +135,7 @@ function pair(source, vertex, fragment, samples, targets) {
     }
     run(
       XE2C,
-      `--vs ${at}.vert.spv --fs ${at}.frag.spv --out ${at} --samples ${samples} --targets ${targets} --pull`.split(
+      `--vs ${at}.vert.spv --fs ${at}.frag.spv --out ${at} --samples ${samples} --targets ${targets} --pull --apart`.split(
         " ",
       ),
       { INTEL_DEBUG: "nocompact", INTEL_SIMD_DEBUG: "fs16" },
@@ -150,9 +152,9 @@ const words = (b) =>
 const varying = (name) => Number(/^VARYING_SLOT_VAR(\d+)$/.exec(name)[1]);
 
 const made = new Map();
-/** device.ts's `compile`, by Mesa. */
-export function compile(source, entryPoint, samples) {
-  const key = `${named(source)} ${entryPoint} ${samples}`;
+/** device.ts's `compile`, by Mesa. `turns`: its loops count them (glsl.ts), as they have to on a card. */
+export function compile(source, entryPoint, samples, turns = null) {
+  const key = `${named(source)} ${entryPoint} ${samples} ${turns}`;
   if (made.has(key)) return made.get(key);
   const { stage, others } = other(source, entryPoint);
   const targets =
@@ -164,7 +166,7 @@ export function compile(source, entryPoint, samples) {
       stage === "vertex" ? [entryPoint, o.name] : [o.name, entryPoint];
     let p;
     try {
-      p = pair(source, v, f, samples, stage === "vertex" ? 1 : targets);
+      p = pair(source, v, f, samples, stage === "vertex" ? 1 : targets, turns);
     } catch (e) {
       why = e;
       continue;
@@ -209,10 +211,10 @@ function vertexOf({ about: { vs }, vs: code }, entryPoint) {
       vs.uses_firstvertex +
       vs.uses_baseinstance >
     0;
-  // (VERT_ATTRIB_GENERIC0 is 16.)
+  // (VERT_ATTRIB_GENERIC0 is 15.)
   const attributes = [];
   for (let i = 0; i < 16; i++)
-    if (Math.floor(vs.inputs_read / 2 ** (16 + i)) % 2 === 1)
+    if (Math.floor(vs.inputs_read / 2 ** (15 + i)) % 2 === 1)
       attributes.push(i);
   return {
     ...common(vs, code),
