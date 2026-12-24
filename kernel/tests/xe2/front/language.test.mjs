@@ -367,6 +367,13 @@ const programs = {
     n += select(deeper(k.i.w), 7u, true);
     return vec4u(n);
   }`),
+  "an array that's only named where nobody needs it": body(`
+  const DEBUG = false;
+  MAIN {
+    var a: array<u32, 3>; var b: array<vec2u, 20>;
+    if (DEBUG && a[k.u.x % 3] > 0) { return vec4u(0); }
+    return vec4u(select(b[k.u.y % 20].x, k.u.z, true), 1, 2, 3);
+  }`),
   "loops of all kinds": body(`MAIN {
     var a = 0; var b = 0; var c = 0;
     loop { a++; if (a == k.i.x) { continue; } b += a; continuing { c++; break if c > 5 + k.i.y; } }

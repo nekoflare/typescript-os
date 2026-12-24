@@ -1481,7 +1481,9 @@ function findStacks(body: Statement[]): void {
     for (const s of list) {
       if (s.k !== "declare" || !arrays.has(s.v) || loose.has(s.v)) continue;
       const a = s.v;
-      if (named.get(a) !== right.get(a) || a.init?.k !== "constant") continue;
+      // (It may be named nowhere, if all that had it was folded.)
+      if (!right.has(a) || named.get(a) !== right.get(a)) continue;
+      if (a.init?.k !== "constant") continue;
       if (a.init.values.some((x) => x !== 0)) continue;
       // (The height of one stack only, or another's would count for it.)
       const n = pairs.find((p) => p[0] === a)![1];
