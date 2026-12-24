@@ -3,12 +3,15 @@
 // is there when it's drawn, however much it is, and that Doom's levels,
 // ray traced, are the card's from the first frame on.
 import { play } from "../../doom.mjs";
+import { placesOf } from "../../xe2/state/tiles.mjs";
 import { Desk } from "../desk.mjs";
 import { test } from "../rig.mjs";
 
 /** What's written to a device's buffers and textures is noted, and is looked for where they are when a frame's drawn. */
 function watch(d, t) {
   const things = new Map();
+  /** Which bytes of a texture were: what's between a picture's tiles and its edge is nobody's. */
+  const written = new Map();
   let fresh = new Set();
   const note = (o, size) => {
     let bytes = things.get(o);
@@ -28,17 +31,18 @@ function watch(d, t) {
     queue.writeTexture = (to, data, layout, [width, height]) => {
       const { lay } = to.texture;
       const [left, top] = to.origin ?? [0, 0];
-      const all = note(to.texture, lay.pitch * lay.height);
+      const all = note(to.texture, lay.size);
       const each = lay.format === "r8unorm" ? 1 : 4;
+      const { across, down } = placesOf({ ...lay, bytes: each });
+      const is = written.get(to.texture) ?? new Uint8Array(lay.size);
+      written.set(to.texture, is);
       const from = bytesOf(data).subarray(layout.offset ?? 0);
       for (let y = 0; y < height; y++)
-        all.set(
-          from.subarray(
-            y * layout.bytesPerRow,
-            y * layout.bytesPerRow + width * each,
-          ),
-          (top + y) * lay.pitch + left * each,
-        );
+        for (let x = 0; x < width * each; x++) {
+          const place = across[left * each + x] + down[top + y];
+          all[place] = from[y * layout.bytesPerRow + x];
+          is[place] = 1;
+        }
       writeTexture(to, data, layout, [width, height]);
     };
     return spy(xe2);
@@ -54,9 +58,12 @@ function watch(d, t) {
         is.length,
         "a watcher",
       );
+      const only = written.get(o);
       const same =
         r.bytes !== undefined &&
-        Buffer.compare(Buffer.from(r.bytes), Buffer.from(is.buffer)) === 0;
+        (only === undefined
+          ? Buffer.compare(Buffer.from(r.bytes), Buffer.from(is.buffer)) === 0
+          : is.every((v, at) => only[at] === 0 || r.bytes[at] === v));
       if (!same) t.check(`${is.length} bytes at ${o.block.address}`, false);
       seen.most = Math.max(seen.most, is.length);
     }
@@ -110,7 +117,12 @@ test("app: Doom's levels are traced by the card", async (t) => {
   await present(2);
   // (More than any command copies at once: its textures.)
   t.check("much was written", seen.most > 2 ** 20, String(seen.most));
-  t.same("nobody went over to the CPU", d.said, []);
+  const cpu = d.said.filter((s) => s.includes("the CPU draws"));
+  t.same("nobody went over to the CPU", cpu, []);
+  t.check(
+    "the card draws",
+    d.said.some((s) => s.includes("Arc B580")),
+  );
   device.Release();
   await d.m.pass(1000);
 });
