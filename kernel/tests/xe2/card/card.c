@@ -41,7 +41,7 @@ enum { DONE = 0, FORBIDDEN = 2, HUNG = 3, FAILED = 4, STOPPED = 5 };
 static const char *const NAMES[] = {"done", "", "forbidden",
                                     "hung", "failed", "stopped"};
 
-#define MAGIC 0x324a4558u /* "XEJ2" */
+#define MAGIC 0x334a4558u /* "XEJ3" */
 #define PIECES 256
 #define TOTAL (512ull << 20)
 #define KIB 1024ull
@@ -51,7 +51,7 @@ static const char *const NAMES[] = {"done", "", "forbidden",
 
 struct job {
   uint32_t magic, limit; /* ms */
-  uint32_t pieces, pad;
+  uint32_t pieces, engine; /* 0 draws, 1 copies */
   uint64_t batch;
 };
 struct piece {
@@ -103,7 +103,11 @@ static void *query(uint32_t which, uint32_t *size, const char *what) {
 
 /* ------------------------------------------------------------- the card */
 
-static struct drm_xe_engine_class_instance engine;
+/* As a job has them. */
+#define ENGINES 2
+static const uint16_t CLASSES[ENGINES] = {DRM_XE_ENGINE_CLASS_RENDER,
+                                          DRM_XE_ENGINE_CLASS_COPY};
+static struct drm_xe_engine_class_instance engines[ENGINES];
 static uint32_t in_vram, in_system, vram_page = 4096;
 static uint32_t device_id, revision, version, timer;
 
@@ -135,14 +139,16 @@ static void look(void) {
 
   struct drm_xe_query_engines *e =
       query(DRM_XE_DEVICE_QUERY_ENGINES, NULL, "its engines");
-  int found = 0;
-  for (uint32_t i = 0; i < e->num_engines && !found; i++)
-    if (e->engines[i].instance.engine_class == DRM_XE_ENGINE_CLASS_RENDER &&
-        e->engines[i].instance.gt_id == main_gt) {
-      engine = e->engines[i].instance;
-      found = 1;
+  for (uint32_t k = 0; k < ENGINES; k++) {
+    int found = 0;
+    for (uint32_t i = 0; i < e->num_engines && !found; i++) {
+      const struct drm_xe_engine_class_instance *x = &e->engines[i].instance;
+      found = x->engine_class == CLASSES[k] && x->engine_instance == 0 &&
+              x->gt_id == main_gt;
+      if (found) engines[k] = *x;
     }
-  if (!found) end(FAILED, "nothing there draws");
+    if (!found) end(FAILED, "nothing there %s", k == 0 ? "draws" : "copies");
+  }
 
   struct drm_xe_query_mem_regions *m =
       query(DRM_XE_DEVICE_QUERY_MEM_REGIONS, NULL, "its memory");
@@ -204,6 +210,7 @@ static void read_job(const char *path) {
   if (job->magic != MAGIC || job->pieces == 0 || job->pieces > PIECES ||
       size < sizeof *job + job->pieces * sizeof *pieces)
     end(FAILED, "%s is no job", path);
+  if (job->engine >= ENGINES) end(FAILED, "engine %u", job->engine);
   if (job->limit == 0 || job->limit > LONGEST)
     end(FAILED, "a limit of %u ms", job->limit);
   pieces = (const void *)(all + sizeof *job);
@@ -315,7 +322,8 @@ static int run(const char *back) {
                                        .width = 1,
                                        .num_placements = 1,
                                        .vm_id = vm.vm_id,
-                                       .instances = (uintptr_t)&engine};
+                                       .instances =
+                                           (uintptr_t)&engines[job->engine]};
   must(DRM_IOCTL_XE_EXEC_QUEUE_CREATE, &q, "a queue");
 
   const char *no = card_forbidden();

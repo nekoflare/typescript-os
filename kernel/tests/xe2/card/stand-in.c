@@ -73,7 +73,7 @@ static struct {
   struct drm_xe_vm_bind_op op;
 } bound[MANY];
 static uint32_t n_buffers = 1, n_bound = 0, vms = 0, queues = 0, syncs = 0;
-static int live_vm = 0, live_queue = 0, banned = 0;
+static int live_vm = 0, live_queue = 0, banned = 0, copying = 0;
 /* When each is signalled (ms); below 0: never was given to anything. */
 static double signals[16];
 static double now(void) {
@@ -229,7 +229,8 @@ static int queue(struct drm_xe_exec_queue_create *q) {
   CHECK(live_vm && q->vm_id == vms && !live_queue);
   const struct drm_xe_engine_class_instance *e =
       (const void *)(uintptr_t)q->instances;
-  CHECK(e->engine_class == DRM_XE_ENGINE_CLASS_RENDER);
+  copying = e->engine_class == DRM_XE_ENGINE_CLASS_COPY;
+  CHECK(copying || e->engine_class == DRM_XE_ENGINE_CLASS_RENDER);
   CHECK(e->engine_instance == 0 && e->gt_id == 0 && e->pad == 0);
   const struct drm_xe_ext_set_property *x =
       (const void *)(uintptr_t)q->extensions;
@@ -250,7 +251,8 @@ static int batch(uint64_t address) {
   char path[] = "/tmp/xe2-stand-in-XXXXXX";
   int f = mkstemp(path);
   if (f < 0) return -1;
-  uint64_t head[3] = {0x324a4558ull | 1000ull << 32, n_bound, address};
+  uint64_t head[3] = {0x334a4558ull | 1000ull << 32,
+                      n_bound | (uint64_t)copying << 32, address};
   int ok = write(f, head, sizeof head) == sizeof head;
   for (uint32_t i = 0; i < n_bound; i++) {
     const struct drm_xe_vm_bind_op *o = &bound[i].op;

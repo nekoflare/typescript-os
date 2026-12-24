@@ -2,7 +2,7 @@
 // and what's wanted of that afterwards. A file of its own, so that the very
 // bytes that were tried on the simulated card are what's sent.
 //
-//   "XEJ2", the limit in ms, how many pieces, 0; the batch's address
+//   "XEJ3", the limit in ms, how many pieces, the engine; the batch's address
 //   for each piece, by address: address, size, bytes given, bytes wanted
 //     (64 bits each); the machine's memory or not, PAT, written or not, 0
 //   the bytes given of each, one after the other; the rest of it is zeros
@@ -12,8 +12,11 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { KERNEL } from "../load.mjs";
+import { copies, copyOf, isCopy, Lays } from "../state/tiles.mjs";
 
-const MAGIC = 0x324a4558;
+const MAGIC = 0x334a4558;
+/** Which engine's a batch is. */
+const ENGINES = ["render", "copy"];
 const HEAD = 24;
 const PIECE = 48;
 
@@ -25,12 +28,13 @@ function used(bytes) {
 }
 
 /** `pieces`: { address, size, bytes, back, system, pat, write }. */
-export function writeJob(file, { batch, limit, pieces }) {
+export function writeJob(file, { batch, limit, pieces, engine = "render" }) {
   const all = [...pieces].sort((a, b) => a.address - b.address);
   const head = Buffer.alloc(HEAD + all.length * PIECE);
   head.writeUInt32LE(MAGIC, 0);
   head.writeUInt32LE(limit, 4);
   head.writeUInt32LE(all.length, 8);
+  head.writeUInt32LE(ENGINES.indexOf(engine), 12);
   head.writeBigUInt64LE(BigInt(batch), 16);
   const data = all.map((p) => used(p.bytes));
   all.forEach((p, i) => {
@@ -68,18 +72,51 @@ export function readJob(file) {
       from: from - given,
     };
   });
-  return { limit: all.readUInt32LE(4), batch: word(16), pieces };
+  const engine = ENGINES[all.readUInt32LE(12)];
+  return { limit: all.readUInt32LE(4), engine, batch: word(16), pieces };
 }
 
-/** Pieces as memory: bytes from an address on, to its piece's end; null if there are none. */
-export const memoryOf = (pieces) => ({
-  at(address) {
-    for (const p of pieces)
-      if (address >= p.address && address < p.address + p.size)
-        return p.bytes.subarray(address - p.address);
-    return null;
-  },
-});
+/** Pieces as memory: bytes from an address on, to its piece's end, and whose they are; null if there are none. */
+export function memoryOf(pieces) {
+  const of = (address) =>
+    pieces.find((p) => address >= p.address && address < p.address + p.size);
+  return {
+    at(address) {
+      const p = of(address);
+      return p?.bytes.subarray(address - p.address) ?? null;
+    },
+    where(address) {
+      const p = of(address);
+      return p === undefined ? null : p.system ? "system" : "vram";
+    },
+    lays: new Lays(),
+  };
+}
+
+/** Each command of a batch of the copy engine's, as words: they all say how long they are. */
+export function* wordsOf(memory) {
+  for (let at = 0; memory.readUInt32LE(at) !== 0x05000000;) {
+    const n = (memory.readUInt32LE(at) & 0xff) + 2;
+    yield Array.from({ length: n }, (_, i) => memory.readUInt32LE(at + i * 4));
+    at += n * 4;
+  }
+}
+/** Runs such a batch on the model of that engine: how many copies it was, and the pictures that were written to. */
+export function carryCopies(batch, memory) {
+  // (It looks at all of it, and throws at what makes no sense.)
+  const n = copies(memory, batch);
+  const written = new Map();
+  for (const w of wordsOf(memory.at(batch)))
+    if (isCopy(w[0])) {
+      const { to } = copyOf(w);
+      written.set(to.address, to);
+    } else if (w[0] >>> 24 === 0x13)
+      // (A flush writes something when it's done.)
+      [w[3], w[4]].forEach((x, i) =>
+        memory.at(w[1] + w[2] * 2 ** 32).writeUInt32LE(x, i * 4),
+      );
+  return { n, written: [...written.values()] };
+}
 
 /** Where a wanted address is in what card.c gives back. */
 export function placeOf(pieces, address) {

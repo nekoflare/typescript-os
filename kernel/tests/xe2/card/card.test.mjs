@@ -16,7 +16,7 @@ import path from "node:path";
 import { KERNEL, counting } from "../load.mjs";
 import { FACTS } from "../state/gpu.mjs";
 import { there } from "../state/mesa.mjs";
-import { compare, ulps } from "./compare.mjs";
+import { compare, compareBytes, ulps } from "./compare.mjs";
 import { placeOf, readJob, writeJob } from "./job.mjs";
 import { together } from "./result.mjs";
 
@@ -221,34 +221,39 @@ const says = (name, r, status, what) =>
     () => `${name}: ${r.status}, ${r.said}`,
   );
 says("no jobs", run(), 2, /There are no jobs yet/);
-says("prepare", node("prepare.mjs", ["1", "2"], ""), 0, /11 jobs/);
+says("prepare", node("prepare.mjs", ["1", "3"], ""), 0, /11 jobs/);
 says("no yes", run("", [], { XE2_STAND_IN_OK: "/no" }), 2, /mustn't be used/);
-says("step 2 first", run("", ["2"]), 2, /isn't run before 1 has passed/);
+says("step 3 first", run("", ["3"]), 2, /isn't run before 1 has passed/);
 says("step 1", run("", ["1"]), 0, /1 no shader at all +right, all 2/);
 {
   // The first that's wrong is the last that's run, if nobody wants it otherwise.
-  const r = run("wrong", ["2"]);
-  says("a wrong one", r, 1, /WRONG 02-001[^]*WRONG in step 2: 02-001/);
-  ok(!/02-002/.test(r.said), `it went on: ${r.said}`);
-  const all = run("wrong", ["2", "--go-on"]);
+  const r = run("wrong", ["3"]);
+  says("a wrong one", r, 1, /WRONG 03-001[^]*WRONG in step 3: 03-001/);
+  ok(!/03-002/.test(r.said), `it went on: ${r.said}`);
+  const all = run("wrong", ["3", "--go-on"]);
   says(
     "wrong ones",
     all,
     1,
-    /WRONG 02-001[^]*WRONG 02-009[^]*WRONG: 9, right: 0/,
+    /WRONG 03-001[^]*WRONG 03-009[^]*WRONG: 9, right: 0/,
   );
 }
 says("the rest", run(), 0, /RIGHT so far[^]*in a run before[^]*right, all 9/);
 says("again", run("", ["1"]), 0, /right, all 2/);
-says("nothing's left", run(), 0, /RIGHT so far: steps 3, [^]*in a run before/);
-says("no such step", run("", ["14"]), 2, /no jobs of step 14/);
+says(
+  "nothing's left",
+  run(),
+  0,
+  /RIGHT so far: steps 2, 4, [^]*in a run before/,
+);
+says("no such step", run("", ["15"]), 2, /no jobs of step 15/);
 {
   // A picture's there for each of those that have one, and what was said.
   const all = fs.readdirSync(path.join(data, "results-stand-in"), {
     recursive: true,
   });
   ok(
-    all.some((f) => f.endsWith("02-004-1.png")),
+    all.some((f) => f.endsWith("03-004-1.png")),
     "there's no picture",
   );
 }
@@ -260,7 +265,7 @@ says("no such step", run("", ["14"]), 2, /no jobs of step 14/);
   const other = Buffer.from(was);
   other[other.length - 1] ^= 1;
   fs.writeFileSync(files[0], other);
-  says("another job than was tried", run("", ["2"]), 4, /isn't what was tried/);
+  says("another job than was tried", run("", ["3"]), 4, /isn't what was tried/);
   fs.writeFileSync(files[0], was);
 }
 says("stopped by the driver", run("reset", ["1"]), 3, /STOPPED: 01-001/);
@@ -278,9 +283,14 @@ async function whileItHangs(what) {
   p.stdout.on("data", (d) => (said += d));
   const gone = new Promise((r) => p.on("exit", (status) => r(status)));
   while (!/-- step 1/.test(said)) await new Promise((r) => setTimeout(r, 20));
-  await new Promise((r) => setTimeout(r, 700));
-  const own = spawnSync("pgrep", ["-P", String(p.pid)], { encoding: "utf8" });
-  const child = Number(own.stdout);
+  // (On a busy computer it takes a while to begin.)
+  let child = 0;
+  for (let n = 0; n < 200 && child === 0; n++) {
+    await new Promise((r) => setTimeout(r, 50));
+    const own = spawnSync("pgrep", ["-P", String(p.pid)], { encoding: "utf8" });
+    child = Number(own.stdout.split("\n")[0]);
+  }
+  await new Promise((r) => setTimeout(r, 300));
   ok(child > 0, "nothing's running");
   const start = performance.now();
   what(p);
@@ -430,6 +440,38 @@ const { compile: mesa } = await import("../state/mesa.mjs");
   const [one] = await p.record("once", "ours", blended.run);
   ok(two.draws === one.draws + 1, `${two.draws} draws, not ${one.draws} + 1`);
   ok(two.threads > one.threads, "the second was left out");
+}
+{
+  // The copy engine's: from a job to its bytes, by way of card.c.
+  fs.writeFileSync(yes, "");
+  const { copyOf } = await import("./steps.mjs");
+  const p = new Prover(97);
+  const kind = await copyOf(p, "bgra8unorm", [75, 70], [3, 5, 20, 9], "in");
+  const [j] = p.jobs;
+  const [t] = j.targets;
+  ok(kind === "TILE4" && t.size === 384 * 96, `${kind}, ${t.size} bytes`);
+  const { pieces } = readJob(j.files[0]);
+  const came = (fault) => {
+    is(`a copy, ${fault}`, card(j.files[0], fault), 0, /^$/);
+    const all = fs.readFileSync(back);
+    ok(all.readUInt32LE(placeOf(pieces, j.mark)) === 0, "it has no end");
+    const at = placeOf(pieces, t.address);
+    return all.subarray(at, at + t.size);
+  };
+  const want = fs.readFileSync(j.files[1]);
+  const [right, wrong] = [came(""), came("wrong")];
+  ok(compareBytes(t, want, right).far === 0, "it's copied wrongly");
+  const all = compareBytes(t, want, wrong);
+  ok(all.far === t.size / 4, () => JSON.stringify(all));
+  // Texels of 4 bytes: the second row's third is 16 + 8 bytes into the tile.
+  const one = Buffer.from(want);
+  one[24] ^= 1;
+  const r = compareBytes(t, want, one);
+  ok(r.far === 1 && /byte 24 \(texel 2, 1\)/.test(r.first), r.first);
+  // (And all of it was written nowhere but in its rectangle.)
+  const before = pieces.find((p) => p.address === t.address).bytes;
+  ok(compareBytes(t, before, want).far > 20 * 9 * 3, "nothing's written");
+  ok(compareBytes(t, before, want).far <= 20 * 9 * 4, "too much is written");
 }
 {
   const of = (by, ns) => ({

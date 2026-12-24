@@ -23,7 +23,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { FACTS } from "../state/gpu.mjs";
-import { apart, compare } from "./compare.mjs";
+import { rowsOf } from "../state/tiles.mjs";
+import { apart, compare, compareBytes } from "./compare.mjs";
 import { placeOf, readJob, sources } from "./job.mjs";
 import { save } from "./picture.mjs";
 import { summary, timesOf } from "./result.mjs";
@@ -209,7 +210,7 @@ function card(args, about = "") {
 // ---------------------------------------------------------------- the end
 
 const begun = performance.now();
-/** What came of each step in this run: { right, wrong, first }. */
+/** What came of each step in this run: { right, wrong, first, by: shaders whose pictures were right }. */
 const came = new Map();
 /** Of what's timed: result.mjs has it. */
 const times = [];
@@ -298,6 +299,9 @@ const pictureOf = (t, b) => {
       out[y * t.width + x] = b.readUInt32LE(y * t.pitch + x * 4);
   return out;
 };
+/** The shaders that have drawn a target. (Everything's cleared first.) */
+const drawnBy = (t) =>
+  (t.by ?? []).filter((x, _, all) => x !== "clear" || all.length === 1);
 /** What's wrong with what came back; and in a few words how it was. */
 function judge(j, pieces, back) {
   const want = fs.readFileSync(j.files[1]);
@@ -306,17 +310,19 @@ function judge(j, pieces, back) {
   if (j.mark !== null && back.readUInt32LE(placeOf(pieces, j.mark)) !== 0)
     wrong.push("the batch wasn't run: its first command has left nothing");
   j.targets.forEach((t, n) => {
-    const size = t.pitch * t.height;
     const at = placeOf(pieces, t.address);
-    const [a, b] = [
-      want.subarray(t.from, t.from + size),
-      back.subarray(at, at + size),
-    ];
+    const memory = back.subarray(at, at + t.size);
+    if (t.exact) {
+      const r = compareBytes(t, want.subarray(t.from, t.from + t.size), memory);
+      if (r.far > 0)
+        wrong.push(`${r.far} of ${r.bytes} bytes are wrong: ${r.first}`);
+      return;
+    }
+    // (As it lies in memory; and what it has to be is rows.)
+    const a = want.subarray(t.from, t.from + t.pitch * t.height);
+    const b = Buffer.from(rowsOf(memory, t.lay).buffer);
     const r = compare(t, a, b, j);
-    // (Everything's cleared first.)
-    const by = (t.by ?? [])
-      .filter((x, _, all) => x !== "clear" || all.length === 1)
-      .join(" and ");
+    const by = drawnBy(t).join(" and ");
     const name = j.targets.length > 1 ? `${n + 1}${by && ` (${by})`}: ` : "";
     if (r.ulps) told.push(`${name}${r.ulps.join("/")} floats off`);
     else if (r.far > 0) told.push(`${name}${r.far} of ${r.pixels} pixels off`);
@@ -433,13 +439,14 @@ async function main() {
       finish(2, `Step ${n} isn't run before ${before} has passed.`);
     delete passed[n];
     keep(PASSED, JSON.stringify(passed, null, 1));
-    const step = { right: 0, wrong: 0, first: null };
+    const step = { right: 0, wrong: 0, first: null, by: new Set() };
     came.set(n, step);
     say(`-- step ${n}: ${made.steps.find((s) => s.n === n).name}`);
     for (const j of jobs.filter((j) => j.step === n)) {
       const why = await run(j, clock);
       if (why === null) {
         step.right++;
+        for (const t of j.targets) for (const x of drawnBy(t)) step.by.add(x);
         continue;
       }
       step.wrong++;

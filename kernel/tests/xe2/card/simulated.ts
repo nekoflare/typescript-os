@@ -21,16 +21,26 @@ import type { Given, Picture, World } from "../world";
 export type Memory = { at(address: number): Uint8Array | null };
 /** As parse() of ../state/judge.mjs has them. */
 export type Command = { name: string; address: number; words: number };
-/** A linear target that was drawn to: whole, with its rows as they are in memory. */
+/** How a picture of one sample lies in memory, as ../state/tiles.mjs' placesOf() wants it: `bytes` of a texel. */
+export type Lies = {
+  tiling: string;
+  pitch: number;
+  bytes: number;
+  width: number;
+  height: number;
+};
+/** A target of one sample that was drawn to: whole, its rows one after the other. */
 export type Target = {
   address: number;
   /** The hardware's number of it. */
   format: number;
   width: number;
   height: number;
-  pitch: number;
-  /** Bytes of a pixel. */
+  /** Bytes of a pixel, and of a row in `bytes`. */
   pixel: number;
+  pitch: number;
+  /** And in memory. */
+  lay: Lies;
   /** The fragment shaders that have drawn there. */
   by: string[];
   bytes: Uint8Array;
@@ -71,6 +81,8 @@ export type Ran = {
   faults: string[];
 };
 export type How = {
+  /** Where the bytes of a picture are: placesOf() of ../state/tiles.mjs. */
+  places: (p: Lies) => { across: Float64Array; down: Float64Array };
   /** Not 0: the math unit's results are off in the last place now and then (../eu/). */
   shaky?: number;
   /** Texture filters' weights aren't rounded to the hardware's 8 bits. */
@@ -184,7 +196,7 @@ export const FORMATS: { readonly [number: number]: Format } = {
   },
 };
 
-/** What's at an address, as registers have it. Tiles' insides are nobody's but the card's: those begin with nothing in them. */
+/** What's at an address, as registers have it. How several samples lie is nobody's but the card's: those begin with nothing in them. */
 class Image {
   readonly picture: Picture;
   readonly drawnBy = new Set<string>();
@@ -192,8 +204,9 @@ class Image {
     memory: Memory,
     readonly address: number,
     readonly number: number,
-    readonly linear: boolean,
-    readonly pitch: number,
+    private readonly tiling: string,
+    private readonly rows: number,
+    places: How["places"],
     width: number,
     height: number,
     samples: number,
@@ -201,13 +214,22 @@ class Image {
     const format = FORMATS[number];
     if (format === undefined) throw new Error(`format ${number}`);
     const texels = new Uint32Array(width * height * samples * 4);
-    const { scalar, pixel } = format;
+    const { scalar } = format;
     this.picture = { width, height, samples, scalar, texels };
-    if (!linear) return;
+    if (samples > 1) return;
+    const { across, down } = places(this.lay);
     const b = viewOf(memory.at(address)!);
     for (let y = 0; y < height; y++)
       for (let x = 0; x < width; x++)
-        texels.set(format.read(b, y * pitch + x * pixel), (y * width + x) * 4);
+        texels.set(
+          format.read(b, down[y] + across[x * format.pixel]),
+          (y * width + x) * 4,
+        );
+  }
+  private get lay(): Lies {
+    const { width, height } = this.picture;
+    const bytes = FORMATS[this.number].pixel;
+    return { tiling: this.tiling, pitch: this.rows, bytes, width, height };
   }
   /** What a format can't hold is lost on the way, as in memory. */
   put(at: number, values: number[]): void {
@@ -216,17 +238,15 @@ class Image {
   }
   target(): Target {
     const { width, height, texels } = this.picture;
-    const { address, pitch, number: format } = this;
+    const { address, lay, number: format } = this;
     const { pixel, write } = FORMATS[format];
+    const pitch = width * pixel;
     const bytes = new Uint8Array(pitch * height);
     const to = viewOf(bytes);
-    for (let y = 0; y < height; y++)
-      for (let x = 0; x < width; x++) {
-        const at = (y * width + x) * 4;
-        write(to, y * pitch + x * pixel, texels.subarray(at, at + 4));
-      }
+    for (let n = 0; n < width * height; n++)
+      write(to, n * pixel, texels.subarray(n * 4, n * 4 + 4));
     const by = [...this.drawnBy];
-    return { address, format, width, height, pitch, pixel, by, bytes };
+    return { address, format, width, height, pitch, pixel, lay, by, bytes };
   }
 }
 const cell = new DataView(new ArrayBuffer(16));
@@ -250,7 +270,7 @@ export function simulate(
   commands: readonly Command[],
   memory: Memory,
   shaders: readonly CompiledShader[],
-  { shaky = 0, exact = false, trusted = false }: How = {},
+  { places, shaky = 0, exact = false, trusted = false }: How,
 ): Ran {
   const ran: Ran = {
     ...{ targets: [], writes: [], draws: 0, drew: [], began: [] },
@@ -316,12 +336,14 @@ export function simulate(
     let i = images.get(address);
     if (i === undefined) {
       const tiles = field(S, b, "TileMode");
+      const tiling = ["LINEAR", "TILE64", "XMAJOR", "TILE4"][tiles];
       i = new Image(
         memory,
         address,
         field(S, b, "SurfaceFormat"),
-        tiles === named(S, "TileMode", "LINEAR"),
+        tiling,
         field(S, b, "SurfacePitch") + 1,
+        places,
         field(S, b, "Width") + 1,
         field(S, b, "Height") + 1,
         2 ** field(S, b, "NumberofMultisamples"),
@@ -834,6 +856,7 @@ export function simulate(
     }
   }
   for (const i of images.values())
-    if (i.linear && i.drawnBy.size > 0) ran.targets.push(i.target());
+    if (i.picture.samples === 1 && i.drawnBy.size > 0)
+      ran.targets.push(i.target());
   return ran;
 }

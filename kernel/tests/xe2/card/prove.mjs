@@ -12,7 +12,10 @@
 //   4. drawn there again by a math unit that's a bit off, which says how many
 //      pixels hang on rounding: so many, and some, may be off on the card.
 //
-// Only then is it a job (job.mjs), with what has to come of it beside it.
+// Only then is it a job (job.mjs), with what has to come of it beside it. The
+// copy engine's batches are carried out by a model of it instead, which knows
+// how tiles lie (../state/tiles.mjs); what they come to has to be so to the
+// last byte.
 // Nothing here opens a GPU.
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -21,9 +24,10 @@ import path from "node:path";
 import { load, random } from "../load.mjs";
 import { Gpu } from "../state/gpu.mjs";
 import { judge, parse } from "../state/judge.mjs";
+import { placesOf, rowsOf } from "../state/tiles.mjs";
 import { compile as mesa, decode, there } from "../state/mesa.mjs";
 import { compare } from "./compare.mjs";
-import { writeJob } from "./job.mjs";
+import { carryCopies, wordsOf, writeJob } from "./job.mjs";
 import { time } from "./timing.mjs";
 
 export const DATA =
@@ -46,6 +50,8 @@ export const g = await load(
   export { decode as instructions } from "./src/gfx/xe2/encode";
   export { epilogue, prologue, timeAfter, timeBefore } from "./src/gfx/xe2/state/context";
   export { limitsOf } from "./src/gfx/xe2/state/limits";
+  export * from "./src/gfx/xe2/state/copies";
+  export { layOf, linearOf } from "./src/gfx/xe2/state/surfaces";
   export { Words } from "./src/gfx/xe2/state/pack";
   export { HalDevice } from "./src/gfx/hal";
   export { DeviceContext } from "./src/gfx/context";
@@ -197,12 +203,22 @@ export function shaderOf({ code, ...rest }) {
 }
 const without = ({ bytes, ...t }) => t;
 
+/** The bytes that a picture takes, from its beginning to its last texel. */
+function spanOf(lay) {
+  const { across, down } = placesOf(lay);
+  return across.reduce((a, b) => Math.max(a, b)) + down.at(-1) + 1;
+}
 /** Runs a batch of a memory's on the simulated card, and leaves there what it did. */
 export function carryOut(batch, pieces, memory, shaders, by) {
   const ran = g.simulate(parse(decode(pieces(batch))), memory, shaders, {
-    trusted: by === "mesa",
+    ...{ places: placesOf, trusted: by === "mesa" },
   });
-  for (const t of ran.targets) memory.at(t.address).set(t.bytes);
+  for (const { address, lay, bytes, pitch } of ran.targets) {
+    const [to, { across, down }] = [memory.at(address), placesOf(lay)];
+    down.forEach((o, y) =>
+      across.forEach((i, x) => (to[o + i] = bytes[y * pitch + x])),
+    );
+  }
   for (const { address, words } of ran.writes)
     words.forEach((w, i) => memory.at(address).writeUInt32LE(w >>> 0, i * 4));
   return ran;
@@ -230,7 +246,8 @@ export class Prover {
    * pixels that may be off by where edges are; `quick`: it's drawn once less;
    * `mixed`: ours where Mesa's mustn't be sent; `timed`: what's drawn is
    * timed, too (timing.mjs); `like`: another's name, of which as many pixels
-   * hang on rounding.
+   * hang on rounding; `copies`: the jobs are the copy engine's batches, and not
+   * those that draw.
    */
   async record(name, by, draw, o = {}) {
     const gpu = new Gpu(() => 0);
@@ -243,9 +260,21 @@ export class Prover {
     let trouble = null;
     gpu.onBatch = (batch) => {
       try {
+        // (Those of its own aren't what this is about.)
+        if (o.copies)
+          return carryOut(batch, (b) => gpu.pieces(b), gpu, shaders, by);
         const now = times.splice(0);
         const how = { ...o, instead, names, fewer, times: now };
         mine.push(this.prove(name, by, gpu, batch, shaders, how, mine.length));
+      } catch (e) {
+        trouble ??= e;
+        throw e;
+      }
+    };
+    gpu.onCopies = (batch) => {
+      if (!o.copies) return;
+      try {
+        mine.push(this.copied(name, by, gpu, batch, mine.length));
       } catch (e) {
         trouble ??= e;
         throw e;
@@ -320,21 +349,14 @@ export class Prover {
     const nthOf = `${name} ${nth}`;
     const known = truth.get(nthOf);
     const like = known ?? truth.get(`${o.like} ${nth}`);
+    const again = (how) =>
+      g.simulate(commands, gpu, shaders, { places: placesOf, trusted, ...how });
     const shaken =
       like !== undefined
         ? []
-        : [
-            g.simulate(commands, gpu, shaders, { trusted, shaky: 1 }),
-            ...(o.quick
-              ? []
-              : [g.simulate(commands, gpu, shaders, { trusted, exact: true })]),
-          ];
+        : [again({ shaky: 1 }), ...(o.quick ? [] : [again({ exact: true })])];
     // (Before anything's changed.)
-    const pieces = [...gpu.bound].map(([address, b]) => ({
-      ...{ address, size: b.size, pat: b.pat, write: b.write, back: 0 },
-      system: gpu.buffers.get(b.buffer).where === "system",
-      bytes: Buffer.from(gpu.at(address)),
-    }));
+    const pieces = piecesOf(gpu);
     const ran = carryOut(batch, (b) => gpu.pieces(b), gpu, shaders, by);
     if (ran.faults.length > 0) throw new Error(ran.faults.join("; "));
     if (ran.longest > LONGEST)
@@ -346,16 +368,8 @@ export class Prover {
     if (targets.length === 0) throw new Error("nothing comes of it");
     const expected = [];
     let from = 0;
-    const wanted = (address, size) => {
-      const p = pieces.find(
-        (p) => address >= p.address && address < p.address + p.size,
-      );
-      p.back = Math.max(p.back, address + size - p.address);
-    };
     for (const t of targets) {
-      const bytes = Buffer.from(
-        gpu.at(t.address).subarray(0, t.pitch * t.height),
-      );
+      const bytes = Buffer.from(rowsOf(gpu.at(t.address), t.lay).buffer);
       // How many pixels hang on how things are rounded.
       let loose =
         known?.loose[targets.indexOf(t)] ?? Math.max(0, ...(like?.loose ?? []));
@@ -378,16 +392,16 @@ export class Prover {
       t.from = from;
       from += bytes.length;
       expected.push(bytes);
-      wanted(t.address, bytes.length);
+      t.size = spanOf(t.lay);
+      want(pieces, t.address, t.size);
     }
-    if (mark !== null) wanted(gpu.odds, 4);
     // What was timed, and what the simulated card says of it: one of them is drawn before the clock's looked at.
     const often = ran.drew.filter((d) => d.times > 1);
     const times = o.times.map((t, i) => {
       const d = often[i];
       if (d?.times !== t.draws + 1 || d.fragment !== t.fragment)
         throw new Error(`${t.fragment} is timed, and ${d?.fragment} drawn`);
-      wanted(t.address, 16);
+      want(pieces, t.address, 16);
       const { pixels, threads, steps } = d;
       const instead = o.instead.has(t.fragment);
       return { ...t, pixels, threads, steps, instead };
@@ -410,43 +424,98 @@ export class Prover {
           );
       });
 
+    // (Whose shaders, and what of them the state was told: for the stand-in, and for whoever looks for a fault.)
+    const used = shaders.filter((s) =>
+      pieces.some((p) => p.bytes.includes(bytesOf(s))),
+    );
+    return this.keep(
+      gpu,
+      nth,
+      { batch, pieces, expected },
+      {
+        ...{ name, by, targets },
+        ...{ within: o.within, ulps: o.ulps ?? undefined },
+        ...{ draws: ran.draws, threads: ran.threads, steps: ran.steps },
+        ...{ longest: ran.longest, times, instead: [...o.instead] },
+        // Whose threads ran, as nameOf() has them.
+        drawn: [
+          ...new Set(
+            shaders
+              .filter((s) => ran.began.some((b) => same(b.shader, s)))
+              .map((s) => o.names.get(s)),
+          ),
+        ],
+        shaders: used.map(facts),
+      },
+    );
+  }
+
+  /** A batch of the copy engine's: whatever it writes to has to come out as the model has it, to the last byte. */
+  copied(name, by, gpu, batch, nth) {
+    gpu.at(gpu.odds).writeUInt32LE(MARK, 0);
+    const commands = parse(decode(gpu.pieces(batch), "copy"));
+    if (commands.length !== [...wordsOf(gpu.at(batch))].length + 1)
+      throw new Error("Mesa's decoder has other commands");
+    const pieces = piecesOf(gpu);
+    // (What the test's GPU does again after this comes to the same.)
+    const { n, written } = carryCopies(batch, gpu);
+    let from = 0;
+    const expected = [];
+    const targets = written.map((p) => {
+      const { address, size, tiling, pitch, bytes, width, height } = p;
+      const lay = { tiling, pitch, bytes, width, height };
+      expected.push(Buffer.from(gpu.at(address).subarray(0, size)));
+      want(pieces, address, size);
+      const t = { address, size, lay, exact: true, from, allowed: 0 };
+      from += size;
+      return t;
+    });
+    if (n === 0) throw new Error(`${name}: nothing's copied`);
+    return this.keep(
+      gpu,
+      nth,
+      { batch, pieces, expected, engine: "copy" },
+      {
+        ...{ name, by, targets, copies: n },
+        ...{ draws: 0, threads: 0, steps: 0, longest: 0 },
+        ...{ times: [], instead: [], drawn: [], shaders: [] },
+      },
+    );
+  }
+
+  /** Writes a job down: the batch and its memory, what has to come of it, and what's to know about it. */
+  keep(gpu, nth, { expected, ...batch }, { shaders, name, ...more }) {
+    const mark = gpu.odds ?? null;
+    if (mark !== null) want(batch.pieces, mark, 4);
     const id = `${String(this.step).padStart(2, "0")}-${String(this.jobs.length + nth + 1).padStart(3, "0")}`;
     const at = path.join(JOBS, id);
     const files = [`${at}.job`, `${at}.expected`, `${at}.json`];
-    writeJob(files[0], { batch, limit: LIMIT, pieces });
+    writeJob(files[0], { ...batch, limit: LIMIT });
     fs.writeFileSync(files[1], Buffer.concat(expected));
     const about = {
-      ...{
-        id,
-        step: this.step,
-        name: nth > 0 ? `${name} (${nth + 1})` : name,
-        by,
-      },
-      ...{ targets, mark: mark === null ? null : gpu.odds, files },
-      ...{ within: o.within, ulps: o.ulps ?? undefined, picture: null },
-      ...{ draws: ran.draws, threads: ran.threads, steps: ran.steps },
-      ...{ longest: ran.longest, times, instead: [...o.instead] },
-      // Whose threads ran, as nameOf() has them.
-      drawn: [
-        ...new Set(
-          shaders
-            .filter((s) => ran.began.some((b) => same(b.shader, s)))
-            .map((s) => o.names.get(s)),
-        ),
-      ],
+      ...{ id, step: this.step, name: nth > 0 ? `${name} (${nth + 1})` : name },
+      ...{ ...more, mark, files, picture: null },
       sha: crypto
         .createHash("sha256")
         .update(fs.readFileSync(files[0]))
         .digest("hex"),
     };
-    // (Whose shaders, and what of them the state was told: for the stand-in, and for whoever looks for a fault.)
-    const used = new Set(
-      shaders.filter((s) => pieces.some((p) => p.bytes.includes(bytesOf(s)))),
-    );
-    fs.writeFileSync(
-      files[2],
-      JSON.stringify({ ...about, shaders: [...used].map(facts) }),
-    );
+    fs.writeFileSync(files[2], JSON.stringify({ ...about, shaders }));
     return about;
   }
+}
+
+/** All that a batch can reach, as it is now. */
+const piecesOf = (gpu) =>
+  [...gpu.bound].map(([address, b]) => ({
+    ...{ address, size: b.size, pat: b.pat, write: b.write, back: 0 },
+    system: gpu.buffers.get(b.buffer).where === "system",
+    bytes: Buffer.from(gpu.at(address)),
+  }));
+/** Has so much from an address on be given back by the card. */
+function want(pieces, address, size) {
+  const p = pieces.find(
+    (p) => address >= p.address && address < p.address + p.size,
+  );
+  p.back = Math.max(p.back, address + size - p.address);
 }

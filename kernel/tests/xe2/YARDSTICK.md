@@ -172,7 +172,7 @@ the first runs some thousands are enough, for small pictures. It mustn't be
 made from does (`turns` of `yardstick/glsl.ts` and of `state/mesa.mjs`'
 `compile()`): on a card it has to. Before a shader divides integers by a
 variable, `math.inv` has to be measured for whole divisors up to 2^24 (`card/`'s
-step 10 does for 16384 of them).
+step 11 does for 16384 of them).
 
 `$B/executor/executor` is built and has never been run. It opens the first
 Intel GPU as an ordinary user, by xe's interface, even for `-d list`, and runs

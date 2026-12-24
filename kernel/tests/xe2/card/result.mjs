@@ -81,6 +81,9 @@ export function summary(all) {
       line(`       It may be ${wrong}.`, RED);
     } else if (all.passed(n)) line(text(`right, all ${total}`), GREEN);
     else line(text(`STOPPED after ${c.right} of ${total}`), RED);
+    // (Small shaders are all called f.)
+    const by = [...(c?.by ?? [])].filter((x) => !/^(f|second|clear)$/.test(x));
+    if (by.length > 1) line(`       right: ${by.join(", ")}`, GREEN);
   }
   if (times.length > 0) {
     line();

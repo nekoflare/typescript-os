@@ -1,6 +1,8 @@
 // What the card has drawn against what it had to: target by target, pixel by
 // pixel. A pixel is far off if any of its values is, by what its format can
 // hold; how many may be is the job's (prove.mjs).
+import { placesOf } from "../state/tiles.mjs";
+
 const cells = new DataView(new ArrayBuffer(4));
 const toFloat = (bits) => (cells.setUint32(0, bits), cells.getFloat32(0));
 const fromHalf = (h) => {
@@ -89,6 +91,31 @@ export function compare(t, want, got, { within = 1e-3, ulps: most } = {}) {
         }).join(" ");
       r.first ??= { x, y, want: all(want), got: all(got) };
     }
+  return r;
+}
+
+/**
+ * Of what was copied, all bytes of the picture's memory: how many are another,
+ * and where the first of them is. What's between texels, or in tiles' other
+ * parts, has to be as it was, too.
+ */
+export function compareBytes({ lay, size }, want, got) {
+  const r = { bytes: size, far: 0, first: null };
+  const wrong = [];
+  for (let i = 0; i < size; i++)
+    if (want[i] !== got[i]) {
+      r.far++;
+      if (wrong.length < 1) wrong.push(i);
+    }
+  if (r.far === 0) return r;
+  const [at] = wrong;
+  const { across, down } = placesOf(lay);
+  const xs = new Map([...across].map((o, x) => [o, x]));
+  const y = down.findIndex((o) => xs.has(at - o));
+  const x = y < 0 ? -1 : xs.get(at - down[y]);
+  const where =
+    y < 0 ? "beside the picture" : `texel ${Math.floor(x / lay.bytes)}, ${y}`;
+  r.first = `byte ${at} (${where}) is ${got[at]}, not ${want[at]}`;
   return r;
 }
 

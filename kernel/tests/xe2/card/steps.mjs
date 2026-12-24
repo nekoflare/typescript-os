@@ -25,10 +25,14 @@ const store = (address, word) => [
 ];
 const END = [0x05000000, 0];
 
-/** A batch that isn't a device's: words at their address, in memory that's there for it. */
-async function raw(gpu, words, places) {
+/**
+ * A batch that isn't a device's: words for the first of the places, each of
+ * which is memory that's there for it: its address, how much, whose, and what's
+ * in it. `odds`: where the batch writes a 0 when it's done.
+ */
+async function raw(gpu, words, places, { kind = 0, odds } = {}) {
   const space = gpu.space(true);
-  for (const [address, size, where] of places) {
+  for (const [address, size, where, bytes] of places) {
     const { buffer } = await gpu.make(size, where);
     const what = { buffer, offset: 0 };
     const pat = where === "system" ? 1 : 0;
@@ -40,11 +44,14 @@ async function raw(gpu, words, places) {
         (e) => (e === null ? resolve() : reject(new Error(e))),
       ),
     );
+    if (bytes !== undefined) gpu.at(address).set(bytes);
   }
+  gpu.odds = odds;
   const at = gpu.at(places[0][0]);
   words.forEach((w, i) => at.writeUInt32LE(w >>> 0, i * 4));
+  const queue = gpu.queue(space, kind, { instance: 0, priority: 1 });
   await new Promise((resolve, reject) =>
-    gpu.run(0, places[0][0], [], (e) =>
+    gpu.run(queue, places[0][0], [], (e) =>
       e === null ? resolve() : reject(new Error(e)),
     ),
   );
@@ -52,6 +59,7 @@ async function raw(gpu, words, places) {
 /** Four words at an address, as if they were a pixel. */
 const four = (address) => ({
   ...{ address, format: 2, width: 1, height: 1, pitch: 16, pixel: 16 },
+  lay: { tiling: "LINEAR", pitch: 16, bytes: 16, width: 1, height: 1 },
 });
 
 const [BATCH, SYSTEM, VRAM] = [2 ** 32, 2 ** 32 + 2 ** 20, 2 ** 32 + 2 ** 21];
@@ -108,6 +116,109 @@ async function noShader(p) {
   );
 }
 
+/** Bytes that are always the same, and none like its neighbours. */
+function strewn(size, seed) {
+  const words = new Uint32Array(Math.ceil(size / 4));
+  let h = seed;
+  for (let i = 0; i < words.length; i++) {
+    h = (Math.imul(h, 1664525) + 1013904223) >>> 0;
+    words[i] = h ^ (h >>> 15);
+  }
+  return new Uint8Array(words.buffer, 0, size);
+}
+const up = (n, to) => Math.ceil(n / to) * to;
+/**
+ * Pictures between rows and tiles, by the copy engine alone, as the device has
+ * it copy them (state/copies.ts): `way` "in" to tiles, "out" of them, or
+ * "both", one after the other. Memory has something else in every byte before,
+ * so that whatever's written beside the picture shows.
+ */
+export async function copyOf(p, format, size, part, way) {
+  const [width, height] = size;
+  const [x, y, w, h] = part ?? [0, 0, width, height];
+  const tiles = g.layOf(width, height, format, 1);
+  const rows = g.linearOf(w, h, format);
+  const [ROWS, BACK, TILES] = [2 ** 33, 2 ** 34, 2 ** 35];
+  const odds = SYSTEM;
+  const linear = up(rows.size, 4096);
+  const all = up(tiles.size, K64);
+  const places = [
+    [BATCH, 4096, "system"],
+    [odds, 4096, "system"],
+    [ROWS, linear, "system", strewn(linear, 1)],
+    [BACK, linear, "system", strewn(linear, 2)],
+    [TILES, all, "vram", strewn(all, 3)],
+  ];
+  const b = new g.Words(256);
+  const [from, to, there] = [
+    { lay: rows, address: ROWS, where: "system" },
+    { lay: rows, address: BACK, where: "system" },
+    { lay: tiles, address: TILES, where: "vram" },
+  ];
+  g.beginCopies(b, odds);
+  if (way !== "out") g.copyTexels(b, from, [0, 0], there, [x, y], w, h);
+  if (way === "both") g.betweenCopies(b, odds);
+  if (way !== "in") g.copyTexels(b, there, [x, y], to, [0, 0], w, h);
+  g.endCopies(b, odds);
+  const ways = { in: "to tiles", out: "from tiles", both: "there and back" };
+  const kind = { TILE4: "4 KiB", TILE64: "64 KiB" }[tiles.tiling];
+  const what = part === null ? "all" : `${w}x${h} at ${x}, ${y}`;
+  await p.record(
+    `${format} ${ways[way]} of ${kind}, ${what} of ${width}x${height}`,
+    "nobody",
+    (gpu) => raw(gpu, [...b.view()], places, { kind: 1, odds }),
+    { raw: true, copies: true },
+  );
+  return tiles.tiling;
+}
+/** For each size of a texel: a picture of several small tiles, and one of several big ones. */
+const PICTURES = {
+  r8unorm: [
+    [300, 70],
+    [500, 251],
+  ],
+  bgra8unorm: [
+    [75, 70],
+    [251, 253],
+  ],
+  rgba16float: [
+    [75, 70],
+    [253, 125],
+  ],
+  rgba32float: [
+    [37, 70],
+    [125, 61],
+  ],
+};
+async function copies(p) {
+  for (const [format, sizes] of Object.entries(PICTURES)) {
+    const kinds = [];
+    for (const size of sizes) {
+      for (const way of ["in", "out"])
+        kinds.push(await copyOf(p, format, size, null, way));
+      const part = [3, 5, size[0] - 10, size[1] - 12];
+      for (const way of ["in", "out", "both"])
+        await copyOf(p, format, size, part, way);
+      // (Within a tile; and one texel, the last.)
+      await copyOf(p, format, size, [1, 2, 5, 3], "both");
+      const last = size.map((n) => n - 1);
+      await copyOf(p, format, size, [...last, 1, 1], "both");
+    }
+    if (kinds.join() !== "TILE4,TILE4,TILE64,TILE64")
+      throw new Error(`${format}'s tiles are ${kinds.join()}`);
+  }
+  // As large as a window, and as the screen.
+  for (const size of [
+    [1283, 727],
+    [1920, 1080],
+  ])
+    for (const way of ["in", "out"])
+      await copyOf(p, "bgra8unorm", size, null, way);
+  const o = { copies: true };
+  await p.record("what a frame writes and reads", "ours", hal([flat(0)[0]]), o);
+  await p.record("what windows write", "ours", windows(g.windows(), 2), o);
+}
+
 /**
  * Mesa's code first: if that's wrong too, it's the state, or the test. Then
  * ours, which waits after everything: if that's wrong, it's the compiler; and
@@ -155,10 +266,7 @@ const windows =
     const c = new g.GpuCompositor(
       device,
       {
-        CreateScreen: (w, h) =>
-          device.createTexture({
-            ...{ size: [w, h], format: "bgra8unorm", usage: 0x15 },
-          }),
+        CreateScreen: (w, h) => device.CreateScreen(w, h),
         Show: (encoder, texture, _, times) =>
           submit(device, encoder, texture, times),
         Hide() {},
@@ -312,48 +420,52 @@ async function times(p) {
 /** `wrong`: what's likely if a step's the first that's wrong; for whoever has to look. */
 export const STEPS = [
   {
-    ...{ n: 1, name: "no shader at all", make: noShader },
+    ...{ name: "no shader at all", make: noShader },
     wrong: "the way in (card.c), or state/context.ts",
   },
   {
-    ...{ n: 2, name: "the smallest shaders", make: small(SMALLEST) },
+    ...{ name: "copies to tiles and back", make: copies },
+    wrong: "state/copies.ts, or how tiles lie (layOf() in state/surfaces.ts)",
+  },
+  {
+    ...{ name: "the smallest shaders", make: small(SMALLEST) },
     wrong: "payloads, or state/pipeline.ts",
   },
   {
-    ...{ n: 3, name: "the desktop's windows", make: compositor },
+    ...{ name: "the desktop's windows", make: compositor },
     wrong:
-      "this kit, most likely: TypeScriptOS has drawn with these shaders on the card",
+      "tiles, most likely: linear, TypeScriptOS has drawn these on the card",
   },
   {
-    ...{ n: 4, name: "arithmetic, branches and loops" },
-    ...{ make: small(ARITHMETIC), wrong: "encode/ or select/" },
+    ...{ name: "arithmetic, branches and loops", make: small(ARITHMETIC) },
+    wrong: "encode/ or select/",
   },
   {
-    ...{ n: 5, name: "buffers, scratch memory, vertices" },
-    ...{ make: small(MEMORY), wrong: "messages/, or state/surfaces.ts" },
+    ...{ name: "buffers, scratch memory, vertices", make: small(MEMORY) },
+    wrong: "messages/, or state/surfaces.ts",
   },
   {
-    ...{ n: 6, name: "targets and textures as rays have them" },
+    ...{ name: "targets and textures as rays have them" },
     ...{ make: small(TEXTURES), wrong: "messages/, or state/surfaces.ts" },
   },
   {
-    ...{ n: 7, name: "shapes, video and meshes" },
-    ...{ make: shapes(OURS, 3), wrong: "hal.ts' shaders" },
+    ...{ name: "shapes, video and meshes", make: shapes(OURS, 3) },
+    wrong: "hal.ts' shaders",
   },
   {
-    ...{ n: 8, name: "the pipes' rays", make: rays(CAPSULES, OURS) },
+    ...{ name: "the pipes' rays", make: rays(CAPSULES, OURS) },
     wrong: "hal-rays.ts' shaders: loops that go by a buffer",
   },
   {
-    ...{ n: 9, name: "DOOM (RT)'s rays", make: rays(TRIANGLES, OURS) },
-    wrong: "hal-triangles.ts' shaders: which of them, its picture may show",
+    ...{ name: "DOOM (RT)'s rays", make: rays(TRIANGLES, OURS) },
+    wrong: "the shader of hal-triangles.ts that's named first",
   },
   {
-    ...{ n: 10, name: "other formats; how exact the math unit is" },
+    ...{ name: "other formats; how exact the math unit is" },
     ...{ make: small(REST), wrong: "messages/; or numbers a bit too far off" },
   },
   {
-    ...{ n: 11, name: "Mesa's code for our shaders" },
+    name: "Mesa's code for our shaders",
     async make(p) {
       await drawn(p, "mesa");
       await shapes(["mesa"], 0)(p);
@@ -362,11 +474,11 @@ export const STEPS = [
     wrong: "how the tests tell the state of Mesa's code (state/mesa.mjs)",
   },
   {
-    ...{ n: 12, name: "pictures beside the software rasterizer's" },
-    ...{ make: pictures, wrong: "something that only shows in larger ones" },
+    ...{ name: "pictures beside the software rasterizer's", make: pictures },
+    wrong: "something that only shows in larger ones",
   },
   {
-    ...{ n: 13, name: "how long each shader takes", make: times },
+    ...{ name: "how long each shader takes", make: times },
     wrong: "timing.mjs: what's timed was right before",
   },
-];
+].map((s, i) => ({ n: i + 1, ...s }));
