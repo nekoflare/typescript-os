@@ -235,12 +235,14 @@ function sameIn(block: Block, x: Op): number {
   return -1;
 }
 
-/** Of each cell that's set in a block itself: the node, if nothing after it there has to do with the cell. */
+/** Of each cell that's set in a block itself: the node, if nothing after it there has to do with the cell, or leaves the block. */
 function lastSets(block: Block): Map<Cell, Extract<Node, { k: "set" }>> {
   const out = new Map<Cell, Extract<Node, { k: "set" }>>();
   const named = new Set<Cell>();
   for (let i = block.length - 1; i >= 0; i--) {
     const n = block[i];
+    // (Some leave here already, and need what was set by then.)
+    if (n.k === "if" && (has([n], "break") || has([n], "continue"))) break;
     if (n.k === "set" && !named.has(n.cell)) out.set(n.cell, n);
     name(n, named);
   }

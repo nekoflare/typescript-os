@@ -237,6 +237,33 @@ const leave = (b, k) => () => b.push({ k, line: b.line });
   ok(has(p, "continue") === 0 && i?.uniform === true, "i isn't uniform");
   ok(all(p).find((n) => n.k === "loop")?.uniform === true, "nor is the loop");
 }
+for (const how of ["break", "continue"])
+  tried(`the same set on both sides, and a ${how} after one`, (b, x) => {
+    const [i, c] = [b.cell("u32", "i"), b.cell("u32", "c")];
+    const [last, sum] = [b.cell("u32", "last"), b.cell("u32", "sum")];
+    for (const cell of [i, c, last, sum]) b.set(cell, u32(0));
+    b.loop(() => {
+      const now = b.get(i);
+      b.set(last, b.get(c));
+      b.if(b.op("uge", [now, u32(3)]), leave(b, "break"));
+      b.set(i, b.op("iadd", [now, u32(1)]));
+      b.if(
+        b.op("ult", [x, u32(7)]),
+        () => {
+          b.set(c, u32(7));
+          b.if(b.op("ult", [now, x]), leave(b, how));
+        },
+        () => b.set(c, u32(7)),
+      );
+      b.set(sum, b.op("iadd", [b.op("imul", [b.get(sum), x]), b.get(c)]));
+      b.set(c, now);
+    });
+    const all = b.op("imul", [b.get(sum), u32(100)]);
+    return b.op("iadd", [
+      b.op("iadd", [b.op("imul", [b.get(last), u32(10)]), b.get(c)]),
+      all,
+    ]);
+  });
 tried("the same set on both sides, but not last", (b, x) => {
   const [i, c] = [b.cell("u32", "i"), b.cell("u32", "c")];
   b.set(c, x);
