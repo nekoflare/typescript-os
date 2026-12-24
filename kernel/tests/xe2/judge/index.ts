@@ -213,10 +213,13 @@ const VECTORS: Record<string, (a: Values, b: Values, c: Values) => Values> = {
 // ---------------------------------------------------------------- expressions
 
 /** Where variables are that aren't the function's own. */
-const bufferOf = (v: Variable): Uint32Array => {
-  const b = world.buffers.get(key(v));
-  if (b === undefined) throw new Error(`no buffer at ${key(v)} (${v.name})`);
-  return b;
+const bufferOf = (v: Variable): (() => Uint32Array) => {
+  const at = key(v);
+  return () => {
+    const b = world.buffers.get(at);
+    if (b === undefined) throw new Error(`no buffer at ${at} (${v.name})`);
+    return b;
+  };
 };
 const pictureOf = (e: Expr) => {
   const v = (e as Expr & { k: "variable" }).of;
@@ -249,8 +252,10 @@ function placeOf(e: Expr): Work<Place> {
   switch (e.k) {
     case "variable": {
       const v = e.of;
-      if (v.kind === "uniform" || v.kind === "storage")
-        return () => ({ in: bufferOf(v), at: 0 });
+      if (v.kind === "uniform" || v.kind === "storage") {
+        const buffer = bufferOf(v);
+        return () => ({ in: buffer(), at: 0 });
+      }
       if (v.kind === "private") return () => ({ in: privates.get(v)!, at: 0 });
       return (f) => ({ in: f.vars[v.index] as Values, at: 0 });
     }
@@ -260,10 +265,9 @@ function placeOf(e: Expr): Work<Place> {
     }
     case "member": {
       const a = placeOf(e.a);
-      const { members } = e.a.type;
-      let by = 0;
-      if (inBuffer(e)) by = members[e.index].offset;
-      else for (let i = 0; i < e.index; i++) by += count(members[i].type);
+      const by = inBuffer(e)
+        ? e.a.type.members[e.index].offset
+        : before(e.a.type, e.index);
       return (f) => {
         const p = a(f);
         return { in: p.in, at: p.at + by };
@@ -302,8 +306,34 @@ function placeOf(e: Expr): Work<Place> {
   throw new Error(`line ${e.line}: ${e.k} is no place`);
 }
 
+/** How many numbers are before a struct's nth member. */
+function before(t: Type, nth: number): number {
+  let by = 0;
+  for (let i = 0; i < nth; i++) by += count(t.members[i].type);
+  return by;
+}
+/** One of the function's own variables, or a part of one that's always the same: that needs no place made for it. */
+function ownPart(e: Expr): { index: number; at: number } | null {
+  if (e.k === "variable") {
+    const elsewhere = ["uniform", "storage", "private"].includes(e.of.kind);
+    return elsewhere ? null : { index: e.of.index, at: 0 };
+  }
+  if (e.k !== "member" && e.k !== "swizzle") return null;
+  const all = ownPart(e.a);
+  if (all === null) return null;
+  const by = e.k === "member" ? before(e.a.type, e.index) : e.comps[0];
+  return { index: all.index, at: all.at + by };
+}
+
 /** What's at a place. */
 function reading(e: Expr): Work<Values> {
+  const own = isPlace(e) ? ownPart(e) : null;
+  if (own !== null) {
+    const { index, at } = own;
+    const n = count(e.type);
+    if (n === 1) return (f) => [(f.vars[index] as Values)[at]];
+    return (f) => (f.vars[index] as Values).slice(at, at + n);
+  }
   const place = placeOf(e);
   const { type } = e;
   if (inBuffer(e)) {
