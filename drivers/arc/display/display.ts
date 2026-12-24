@@ -328,6 +328,8 @@ class Taken implements Display {
   private node: Device | null = null;
   /** Steps or a mode are at it, and see to what goes wrong themselves. */
   private busy = 0;
+  /** A mode is being changed, and the plane was off for it: what a client showed isn't looked at any more. */
+  private dark = false;
   private setting: Promise<unknown> = Promise.resolve();
   private over = false;
   private wrong = 0;
@@ -433,26 +435,31 @@ class Taken implements Display {
     const { card, pipe, current } = this;
     if (this.over || current === null)
       throw new ArcError("the display isn't the driver's any more");
-    if (
-      this.busy > 0 ||
-      p.width !== current.width ||
-      p.height !== current.height
-    )
-      return;
-    if (this.guests++ === 0)
-      card.log.say(
-        "the screen is composited by the GPU, a picture after another",
-      );
-    // What was drawn has to be where the display reads.
-    flushL2(card);
-    if (l2On(card) !== this.panicFlushes) this.tellPanic();
-    this.guest = p;
-    flipPlane(card, pipe, p);
+    if (this.busy === 0) {
+      if (p.width !== current.width || p.height !== current.height) return;
+      if (this.guests++ === 0)
+        card.log.say(
+          "the screen is composited by the GPU, a picture after another",
+        );
+      // What was drawn has to be where the display reads.
+      flushL2(card);
+      if (l2On(card) !== this.panicFlushes) this.tellPanic();
+      this.guest = p;
+      flipPlane(card, pipe, p);
+    }
+    // Until it's on the screen, or something else is. A mode that's changed
+    // takes the plane off, and then this one never is: what was there before
+    // isn't looked at once it's dark. (As long as that takes, and the pipe
+    // may stand still by then, it's no reason to say that anything failed.)
     const start = timeNow();
-    // (Unless something else is shown meanwhile.)
-    while (this.guest === p && live(card, pipe) !== p.mapped.at) {
-      if (timeNow() - start > 100)
+    const waits = (): boolean =>
+      !this.dark &&
+      (this.busy > 0 || (this.guest === p && live(card, pipe) !== p.mapped.at));
+    while (waits()) {
+      if (timeNow() - start > 100) {
+        if (this.busy > 0) return;
         throw new ArcError("a picture isn't shown within 100 ms");
+      }
       await sleep(1);
     }
   }
@@ -688,6 +695,7 @@ class Taken implements Display {
     try {
       try {
         await pipeDown(card, pipe, port);
+        this.dark = true;
         this.alive();
         const ours = { words, reversed: pll.reversed };
         this.half = t;
@@ -702,6 +710,7 @@ class Taken implements Display {
         log.say(`${describeTiming(t)} is set`);
         return to;
       } catch (e) {
+        this.dark = true;
         if (regs.gone || this.over) throw e;
         const what = `${describeTiming(t)} didn't take: ${(e as Error).message}`;
         log.say(`${what}. Going back to ${describeTiming(before.timing)}`);
@@ -726,6 +735,7 @@ class Taken implements Display {
       }
     } finally {
       this.busy--;
+      this.dark = false;
     }
   }
   /** Out of a mode that failed half way, into the one before it. */
