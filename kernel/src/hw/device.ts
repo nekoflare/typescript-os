@@ -46,6 +46,7 @@ import type { PciFunction } from "./pci/pci";
 import type { UsbLink } from "@/usb/core";
 import { describeResource } from "./resource";
 import { waitFor } from "./wait";
+import type { Fact, Sensor } from "./facts";
 import type { Irq, Resource } from "./resource";
 
 /** Where a device was found. */
@@ -102,6 +103,10 @@ export type DriverInfo = {
 export interface DriverInstance {
   /** A few words on how it's going, for the Devices app and lsdev. */
   status?(): string;
+  /** What the device is, in names and values, as far as it's known by now (facts.ts). */
+  facts?(): Fact[];
+  /** What's measured of it, read now: asked for a few times a second at most, and only while somebody looks. */
+  sensors?(): Sensor[];
   /** Lets go of the device (its interrupts are freed after). */
   remove?(): void;
   /**

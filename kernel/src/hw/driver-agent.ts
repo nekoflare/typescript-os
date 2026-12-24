@@ -44,7 +44,8 @@ import {
   unbind,
   watchTree,
 } from "./device";
-import type { Driver } from "./device";
+import type { Driver, DriverInstance } from "./device";
+import type { Fact, Sensor } from "./facts";
 import { fdt } from "./fdt";
 import type { FdtNode } from "./fdt";
 import { Phys } from "./io";
@@ -172,6 +173,21 @@ function sayStatuses(): void {
   const c = now - countsSaid >= COUNTS_EVERY || changed.length ? counts() : [];
   if (c.length) countsSaid = now;
   if (changed.length || c.length) tell(0, "status", changed, c);
+}
+
+/** How long what sensors said is good for (ms): however many ask, they're read no more often than that. */
+const SENSORS_MS = 250;
+const sensed = new WeakMap<DriverInstance, { at: number; sensors: Sensor[] }>();
+/** What its driver says is measured of the device there (facts.ts). */
+function sensorsAt(path: string): Sensor[] {
+  const i = deviceAt(path)?.instance;
+  if (i?.sensors === undefined) return [];
+  const now = timeNow();
+  const last = sensed.get(i);
+  if (last !== undefined && now - last.at < SENSORS_MS) return last.sensors;
+  const sensors = i.sensors();
+  sensed.set(i, { at: now, sensors });
+  return sensors;
 }
 
 /** Once `dev`'s driver has started (its `ready`, and those of what it found meanwhile). */
@@ -310,6 +326,12 @@ export function serveDrivers(drivers: Driver[]): void {
     await settled(root);
     return not;
   });
+
+  handle(
+    "driver.facts",
+    (_from, path: string): Fact[] => deviceAt(path)?.instance?.facts?.() ?? [],
+  );
+  handle("driver.sensors", (_from, path: string) => sensorsAt(path));
 
   // Whether it hangs (agent.ts, watch).
   handle("alive", () => true);

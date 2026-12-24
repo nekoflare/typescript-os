@@ -422,6 +422,12 @@ export function agentOfDevice(dev: Device): number | null {
   return i !== null && typeof i.agent === "number" ? i.agent : null;
 }
 
+/** (facts.ts: apps ask a device's driver themselves.) */
+handle("driver.agent", (_from, path: string): number | null => {
+  const dev = deviceAt(path);
+  return dev === null ? null : agentOfDevice(dev);
+});
+
 /** Devices being probed, by path: the agent probing each (which may ask for things for it meanwhile). */
 const probing = new Map<string, number>();
 
