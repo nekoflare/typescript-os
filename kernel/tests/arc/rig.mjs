@@ -403,8 +403,14 @@ export async function runCases(filter = "") {
   let checks = 0;
   const waiting = [];
   let before = [];
-  for (const { name, f } of cases) {
-    if (!name.includes(filter)) continue;
+  // SHARE=2/4: the second of four parts, which can be run side by side. (Cases that are next to each other are alike, and take as long.)
+  const [share, shares] = (process.env.SHARE ?? "1/1").split("/").map(Number);
+  if (!(share >= 1 && share <= shares))
+    throw new Error(`SHARE=${process.env.SHARE}: it's like 2/4`);
+  const chosen = cases
+    .filter(({ name }) => name.includes(filter))
+    .filter((_, n) => n % shares === share - 1);
+  for (const { name, f } of chosen) {
     if (verbose) console.log(`---- ${name}`);
     const began = performance.now();
     machines = [];
@@ -474,7 +480,7 @@ export async function runCases(filter = "") {
   for (const w of waiting) console.log(`(waits for the driver: ${w})`);
   console.log(
     failed === 0
-      ? `all of ${cases.filter((c) => c.name.includes(filter)).length - waiting.length} cases pass (${checks} checks)`
+      ? `all of ${chosen.length - waiting.length} cases pass (${checks} checks)`
       : `${failed} cases failed`,
   );
   return failed === 0;
