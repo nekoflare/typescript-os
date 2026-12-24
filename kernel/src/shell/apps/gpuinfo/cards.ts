@@ -35,8 +35,34 @@ const DISPLAY = 0x03;
 /** A link's speed code to the PCI Express version that has it. */
 const VERSIONS = ["?", "1.1", "2.0", "3.0", "4.0", "5.0", "6.0"];
 
-/** What its slot can do, and what it does now. */
-function busOf(f: PciFunction): string {
+/** Port types (PCI Express Capabilities, 7:4): a switch's towards the computer, and those towards what's behind it. */
+const UPSTREAM = 5;
+const DOWNSTREAM = 6;
+function portType(f: PciFunction): number | null {
+  const cap = findCapability(f, CAP_PCIE);
+  return cap === null ? null : (f.config.u16(cap.offset + 2) >>> 4) & 0xf;
+}
+/**
+ * Where a card's link to the computer ends: at itself, or, if it has a switch
+ * of its own (Intel's Arc has: the same vendor's), at that. The links behind
+ * it are inside of the card, and say nothing (x1 1.1 on an Arc).
+ */
+function edgeOf(f: PciFunction): PciFunction {
+  const down = f.upstream;
+  const up = down?.upstream ?? null;
+  return down !== null &&
+    up !== null &&
+    down.vendorId === f.vendorId &&
+    up.vendorId === f.vendorId &&
+    portType(down) === DOWNSTREAM &&
+    portType(up) === UPSTREAM
+    ? up
+    : f;
+}
+
+/** What it can do in its slot, and what it does now. */
+export function busOf(card: PciFunction): string {
+  const f = edgeOf(card);
   const cap = findCapability(f, CAP_PCIE);
   if (cap === null) return `PCI ${address(f)}`;
   const link = (v: number): string | null => {

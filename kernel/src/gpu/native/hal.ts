@@ -37,7 +37,7 @@ export function describeArc(g: GpuInfo): AdapterDesc {
       : "Apps draw with it only if the system is started with gfx=arc",
     Vendor: "Intel",
     Architecture: "Xe2 (Battlemage)",
-    DeviceId: "e20b",
+    DeviceId: "8086 E20B",
     Driver: "arc",
     Software: false,
     Format: draws ? FORMAT : null,

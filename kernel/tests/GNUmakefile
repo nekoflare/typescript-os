@@ -79,7 +79,8 @@
 #   make arctest    the driver of Intel's Arc B580 (drivers/arc) on the host,
 #                   against a simulated card made after Linux's driver, which
 #                   says what's done wrong (CASE="words of its name": those
-#                   of arctest.mjs alone; V=1: the driver's log)
+#                   of arctest.mjs alone; V=1: the driver's log); and what
+#                   GPUInfo shows of that card (PNG=DIR: pictures of it, too)
 #   make virgltest  what @/gfx draws by virgl's commands on the host, with its
 #                   GPU (virglrenderer's virgl_test_server): the shaders'
 #                   compiler, against values worked out in JavaScript, and
@@ -265,6 +266,7 @@ test-arc:
 	$(call host_test,arc/guctest)
 	$(call host_test,arc/enginetest)
 	$(call host_test,arctest)
+	$(call host_test,gpuinfotest)
 test-font:
 	$(call host_test,fonttest)
 test-flex:
@@ -321,6 +323,7 @@ ifndef CASE
 	cd .. && node tests/arc/memorytest.mjs
 	cd .. && node tests/arc/guctest.mjs
 	cd .. && node tests/arc/enginetest.mjs
+	cd .. && node tests/gpuinfotest.mjs $(if $(PNG),--png "$(abspath $(PNG))")
 endif
 	cd .. && node tests/arctest.mjs $(CASE) $(if $(V),-v)
 virgltest:

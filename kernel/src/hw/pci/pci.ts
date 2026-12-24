@@ -114,6 +114,15 @@ const VENDORS: Record<number, string> = {
   0x144d: "Samsung",
   0x1b4b: "Marvell",
   0x80ee: "VirtualBox",
+  // Who makes graphics cards of others' chips (their subsystem's vendor).
+  0x1043: "ASUS",
+  0x1458: "Gigabyte",
+  0x1462: "MSI",
+  0x172f: "Sparkle",
+  0x1849: "ASRock",
+  0x1da2: "Sapphire",
+  0x1eae: "XFX",
+  0x1ef7: "Gunnir",
 };
 
 const DEVICES: Record<string, string> = {
@@ -130,6 +139,7 @@ const DEVICES: Record<string, string> = {
   "8086:293e": "82801I (ICH9) HD Audio",
   "8086:2934": "82801I (ICH9) USB UHCI #1",
   "8086:293a": "82801I (ICH9) USB2 EHCI #1",
+  "8086:e20b": "Arc B580 (Battlemage G21)",
   "1234:1111": "Standard VGA (Bochs display)",
   "1b36:000d": "QEMU XHCI host controller",
   "1b36:0010": "QEMU NVM Express controller",

@@ -5,6 +5,8 @@
 // rasterizer), and besides them the machine's graphics cards (cards.ts) that
 // nothing draws with. The "?" by the bus opens the render test, whose frames
 // the Sensors tab graphs.
+// What a card's driver knows of it besides, and measures, is shown whatever
+// it is (@/hw/facts), and asked for only while a page shows it.
 // What nobody says is shown as Unknown, and not guessed.
 import { SevenMark, useControlColors, useSeven } from "@/shell/aero/controls";
 import { timeNow } from "jsos:intrinsics";
@@ -13,6 +15,8 @@ import type { ReactNode } from "react";
 import { EnumAdapters, SwapChain } from "@/gfx";
 import type { AdapterDesc, DeviceContext, FrameStatistics } from "@/gfx";
 import { clearInterval, setInterval } from "@/globals";
+import { driverOf, factsOf, sensorsOf } from "@/hw/facts";
+import type { Fact, Sensor, Unit } from "@/hw/facts";
 import { fitSurface, loadImage } from "@/image";
 import { Text, View } from "@/react-fb";
 import type { AppProps } from "@/shell/app-list";
@@ -39,9 +43,21 @@ import { SCENES, drawScene } from "./scene";
 
 export const GPUINFO_W = 408;
 export const GPUINFO_H = 432;
+/** With a card whose driver says more of it. */
+const GPUINFO_KNOWN_H = 474;
 
 /** What the combo box chooses from: an adapter, and what's known of it as a card. */
 type Entry = { adapter: AdapterDesc; card: Card | null };
+
+/** Which one is shown first: the least. What draws for apps, and a card there is before the CPU. */
+const rank = ({ adapter: a, card }: Entry): number =>
+  a.DriverType === "HAL" && !a.Software
+    ? 0
+    : card !== null
+      ? 1
+      : a.DriverType === "HEL"
+        ? 3
+        : 2;
 
 const hex4 = (n: number): string =>
   n.toString(16).toUpperCase().padStart(4, "0");
@@ -54,7 +70,7 @@ function entryOf(card: Card, i: number): Entry {
       Id: `pci:${i}`,
       Description: card.name,
       DriverType: "NULL",
-      Problem: "TypeScriptOS has no 3D driver for it",
+      Problem: "Nothing here draws with it",
       Vendor: card.vendor,
       Architecture: null,
       DeviceId: `${hex4(card.vendorId)} ${hex4(card.deviceId)}`,
@@ -77,10 +93,31 @@ function parseCards(arg: string | undefined): Card[] {
   }
 }
 
+/** What a driver says, for people. */
+function say(value: string | number, unit?: Unit): string {
+  if (typeof value === "string") return value;
+  switch (unit) {
+    case "B":
+      return bytes(value);
+    case "Hz": {
+      const mhz = value / 1e6;
+      return `${mhz < 100 ? Math.round(mhz * 10) / 10 : Math.round(mhz)} MHz`;
+    }
+    case "%":
+      return `${Math.round(value)} %`;
+    case undefined:
+      return String(value);
+    default:
+      return `${value} ${unit}`;
+  }
+}
+
 // ---------------------------------------------------------------- Graphics Card
 
 const ROW = 19;
 const LABEL_W = 78;
+/** That of the second one of a line, of what a driver says. */
+const LABEL2_W = 100;
 
 /** A name, and what it is in a box beside it; gray where it isn't known. */
 function Field({
@@ -235,7 +272,29 @@ function Badge({ adapter }: { adapter: AdapterDesc }) {
   );
 }
 
-function CardPage({ entry, onTest }: { entry: Entry; onTest: () => void }) {
+/** Facts that have a place of their own on the page, by their names (@/hw/facts); the first others go where there's room. */
+const PLACED = [
+  "Architecture",
+  "Memory Size",
+  "Memory Type",
+  "Bus Width",
+  "Resizable BAR",
+  "Firmware",
+];
+const OTHERS = 6;
+
+function CardPage({
+  entry,
+  facts,
+  sensors,
+  onTest,
+}: {
+  entry: Entry;
+  facts: Fact[];
+  /** As they were last read. */
+  sensors: Sensor[];
+  onTest: () => void;
+}) {
   const { FONT, BLACK } = useControlColors();
   const { adapter: a, card } = entry;
   const limit = (name: string): number | null =>
@@ -244,6 +303,13 @@ function CardPage({ entry, onTest }: { entry: Entry; onTest: () => void }) {
   const buffer = limit("maxBufferSize");
   // What the rasterizer is limited by is the memory there is.
   const free = a.DriverType === "HEL" ? "No limit" : null;
+  const known = facts.length > 0;
+  const fact = (name: string): string | null => {
+    const f = facts.find((x) => x.name === name);
+    return f === undefined ? null : say(f.value, f.unit);
+  };
+  const others = facts.filter((f) => !PLACED.includes(f.name)).slice(0, OTHERS);
+  const clock = sensors.find((s) => s.unit === "Hz");
   return (
     <View style={{ padding: 8, gap: 2 }} testID="gpuinfo-card">
       <View style={{ flexDirection: "row", gap: 8 }}>
@@ -254,7 +320,7 @@ function CardPage({ entry, onTest }: { entry: Entry; onTest: () => void }) {
           <Line>
             <Field
               label={a.Software ? "Processor" : "GPU"}
-              value={a.Architecture}
+              value={a.Architecture ?? fact("Architecture")}
             />
             {card === null ? null : (
               <Field
@@ -293,33 +359,93 @@ function CardPage({ entry, onTest }: { entry: Entry; onTest: () => void }) {
           testID="gpuinfo-test"
         />
       </Line>
+      {others.map((f, i) =>
+        i % 2 === 1 ? null : (
+          <Line key={f.name}>
+            {others.slice(i, i + 2).map((x, second) => (
+              <Field
+                key={x.name}
+                label={x.name}
+                labelWidth={second === 1 ? LABEL2_W : LABEL_W}
+                value={say(x.value, x.unit)}
+              />
+            ))}
+          </Line>
+        ),
+      )}
+      {known ? (
+        <Line>
+          <Field label="Memory Type" value={fact("Memory Type")} />
+          <Field
+            label="Bus Width"
+            labelWidth={LABEL2_W}
+            value={fact("Bus Width")}
+          />
+        </Line>
+      ) : null}
       <Line>
-        <Field label="API" value={apiOf(a)} />
-        <Field label="Format" labelWidth={58} value={a.Format} />
-      </Line>
-      <Line>
-        <Field
-          label="Max Texture"
-          value={texture === null ? free : `${texture} x ${texture}`}
-        />
-        <Field
-          label="Max Buffer"
-          labelWidth={58}
-          value={buffer === null ? free : bytes(buffer)}
-        />
-      </Line>
-      <Line>
-        <Field label="Memory Size" value={null} />
+        <Field label="Memory Size" value={fact("Memory Size")} />
         <Field
           label="Aperture"
-          labelWidth={58}
+          labelWidth={known ? LABEL2_W : 58}
           value={
             card === null || card.aperture === 0 ? null : bytes(card.aperture)
           }
         />
       </Line>
+      {known ? (
+        <Line>
+          <Field
+            label={clock?.name ?? "GPU Clock"}
+            value={
+              clock === undefined || clock.value === null
+                ? null
+                : say(clock.value, clock.unit)
+            }
+          />
+          <Field
+            label="Max Clock"
+            labelWidth={LABEL2_W}
+            value={
+              clock?.most === undefined ? null : say(clock.most, clock.unit)
+            }
+          />
+        </Line>
+      ) : null}
+      <Line>
+        <Field label="API" value={apiOf(a)} />
+        {known ? (
+          <Field
+            label="Resizable BAR"
+            labelWidth={LABEL2_W}
+            value={fact("Resizable BAR")}
+          />
+        ) : (
+          <Field label="Format" labelWidth={58} value={a.Format} />
+        )}
+      </Line>
+      {known ? null : (
+        <Line>
+          <Field
+            label="Max Texture"
+            value={texture === null ? free : `${texture} x ${texture}`}
+          />
+          <Field
+            label="Max Buffer"
+            labelWidth={58}
+            value={buffer === null ? free : bytes(buffer)}
+          />
+        </Line>
+      )}
       <Line>
         <Field label="Driver" value={a.Driver} />
+        {known ? (
+          <Field
+            label="Firmware"
+            labelWidth={LABEL2_W}
+            value={fact("Firmware")}
+          />
+        ) : null}
       </Line>
       <Line>
         <Field label="Display Mode" value={card?.mode ?? null} />
@@ -374,7 +500,7 @@ type Sample = {
 };
 
 const ms = (v: number): string => `${v.toFixed(2)} ms`;
-const SENSORS: {
+const MEASURED: {
   label: string;
   of: (s: Sample) => number | null;
   show: (v: number) => string;
@@ -390,14 +516,47 @@ const SENSORS: {
   },
 ];
 
-/** GPU-Z's graphs, one under another: red bars, a second each, as tall as the greatest. */
-function drawGraphs(
-  context: DeviceContext,
-  history: Sample[],
-  seven: boolean,
-): void {
+/** A graph and what's beside it. */
+type Row = {
+  label: string;
+  /** What it is now; null: nothing says. */
+  now: string | null;
+  /** A second each, the last one now. */
+  values: (number | null)[];
+  /** What fills the graph; null: the greatest of them. */
+  full: number | null;
+};
+const rowsOf = (readings: Sensor[][], history: Sample[]): Row[] => {
+  const names = [...new Set(readings.flat().map((s) => s.name))];
+  const last = history.at(-1);
+  return [
+    ...names.map((label): Row => {
+      const all = readings.map((r) => r.find((s) => s.name === label));
+      const now = all.at(-1)?.value ?? null;
+      const { unit, most } = all.find((s) => s !== undefined)!;
+      return {
+        label,
+        now: now === null ? null : say(now, unit),
+        values: all.map((s) => s?.value ?? null),
+        full: most ?? (unit === "°C" ? 100 : null),
+      };
+    }),
+    ...MEASURED.map(({ label, of, show }): Row => {
+      const now = last === undefined ? null : of(last);
+      return {
+        label,
+        now: now === null ? null : show(now),
+        values: history.map(of),
+        full: null,
+      };
+    }),
+  ];
+};
+
+/** GPU-Z's graphs, one under another: red bars, a second each. */
+function drawGraphs(context: DeviceContext, rows: Row[], seven: boolean): void {
   context.Clear(seven ? 0xffffff : FACE);
-  SENSORS.forEach((sensor, i) => {
+  rows.forEach(({ values, full }, i) => {
     const y = i * SENSOR_H;
     if (seven) {
       // A field's frame, closed on every side.
@@ -407,8 +566,7 @@ function drawGraphs(
       context.ColorFill(0, y, GRAPH_W, GRAPH_H, SHADOW);
       context.ColorFill(1, y + 1, GRAPH_W - 1, GRAPH_H - 1, WHITE);
     }
-    const values = history.map(sensor.of);
-    const most = Math.max(1e-6, ...values.map((v) => v ?? 0));
+    const most = Math.max(full ?? 1e-6, ...values.map((v) => v ?? 0));
     const w = (GRAPH_W - 2) / HISTORY;
     values.forEach((v, k) => {
       if (v === null) return;
@@ -420,58 +578,67 @@ function drawGraphs(
 }
 
 function SensorsPage({
+  readings,
   history,
   testing,
   onTest,
 }: {
+  /** What the card's driver read, a second each. */
+  readings: Sensor[][];
   history: Sample[];
   testing: boolean;
   onTest: () => void;
 }) {
   const { FONT, BLACK, SHADOW } = useControlColors();
   const seven = useSeven();
-  const last = testing ? history[history.length - 1] : undefined;
+  const rows = rowsOf(readings, history);
+  const sensors = rows.length > MEASURED.length;
   return (
     <View style={{ padding: 8, gap: 8 }} testID="gpuinfo-sensors">
       <View style={{ flexDirection: "row" }}>
         <View style={{ flexGrow: 1 }}>
-          {SENSORS.map((s) => {
-            const v = last === undefined ? null : s.of(last);
-            return (
-              <View
-                key={s.label}
+          {rows.map(({ label, now }) => (
+            <View
+              key={label}
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                height: GRAPH_H,
+                marginBottom: SENSOR_H - GRAPH_H,
+              }}
+            >
+              <Text
                 style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  height: GRAPH_H,
-                  marginBottom: SENSOR_H - GRAPH_H,
+                  width: sensors ? 132 : 90,
+                  fontSize: FONT,
+                  color: BLACK,
                 }}
               >
-                <Text style={{ width: 90, fontSize: FONT, color: BLACK }}>
-                  {s.label}
-                </Text>
-                <Text
-                  style={{ fontSize: FONT, color: v === null ? SHADOW : BLACK }}
-                >
-                  {v === null ? "-" : s.show(v)}
-                </Text>
-              </View>
-            );
-          })}
+                {label}
+              </Text>
+              <Text
+                style={{ fontSize: FONT, color: now === null ? SHADOW : BLACK }}
+              >
+                {now ?? "-"}
+              </Text>
+            </View>
+          ))}
         </View>
         {/* The CPU draws these: they'd be a load on what's measured. */}
         <SwapChain
           adapter="hel"
           width={GRAPH_W}
-          height={SENSORS.length * SENSOR_H}
+          height={rows.length * SENSOR_H}
           refreshRate={2}
-          onRender={(context) => drawGraphs(context, history, seven)}
+          onRender={(context) => drawGraphs(context, rows, seven)}
         />
       </View>
       <Text style={{ fontSize: FONT, color: BLACK }}>
         {testing
           ? "Measured by the render test, each second. Frame Time is from the app's drawing to the pixels being back; GPU Time is the GPU's part of it, where it says."
-          : "Nothing says how busy, hot or fast a GPU is: these are measured by the render test."}
+          : sensors
+            ? "The card's driver reads its sensors each second. The last four are measured by the render test."
+            : "Nothing says how busy, hot or fast a GPU is: these are measured by the render test."}
       </Text>
       {testing ? null : (
         <PushButton
@@ -488,15 +655,17 @@ function SensorsPage({
 // ---------------------------------------------------------------- Advanced
 
 const LIST_ROW = 14;
+/** How many there are, and with a card whose driver says more. */
 const LIST_ROWS = 21;
-const LIST_H = LIST_ROW * LIST_ROWS;
+const LIST_KNOWN_ROWS = 24;
 /** How tall a row is in the aero look, whose font is taller. */
 const LIST_ROW_7 = 16;
 
-function AdvancedPage({ entry }: { entry: Entry }) {
+function AdvancedPage({ entry, facts }: { entry: Entry; facts: Fact[] }) {
   const { SUNKEN, WHITE, FONT, BLACK } = useControlColors();
   const row = useSeven() ? LIST_ROW_7 : LIST_ROW;
-  const fits = Math.floor(LIST_H / row);
+  const height = LIST_ROW * (facts.length > 0 ? LIST_KNOWN_ROWS : LIST_ROWS);
+  const fits = Math.floor(height / row);
   const { adapter: a, card } = entry;
   const [top, setTop] = useState(0);
   const rows = useMemo(
@@ -509,13 +678,17 @@ function AdvancedPage({ entry }: { entry: Entry }) {
             ["Subsystem ID", hex4(card.subsystemId)],
             ["Bus", card.bus],
           ] as [string, string][])),
+      ...facts.map((f): [string, string] => [f.name, say(f.value, f.unit)]),
+      ...(facts.length > 0 && a.Format !== null
+        ? ([["Format", a.Format]] as [string, string][])
+        : []),
       ...a.Limits.map(([k, v]): [string, string] => [
         k,
         /Size$/.test(k) && v >= 1024 ? `${v} (${bytes(v)})` : String(v),
       ]),
       ...a.Features.map((f): [string, string] => [f, "Yes"]),
     ],
-    [entry],
+    [entry, facts],
   );
   useEffect(() => setTop(0), [entry]);
   const most = Math.max(0, rows.length - fits);
@@ -526,7 +699,7 @@ function AdvancedPage({ entry }: { entry: Entry }) {
       <View
         style={{
           flexDirection: "row",
-          height: LIST_H + 4,
+          height: height + 4,
           ...SUNKEN,
           backgroundColor: WHITE,
         }}
@@ -561,7 +734,7 @@ function AdvancedPage({ entry }: { entry: Entry }) {
         </View>
         <ScrollBar
           vertical
-          length={LIST_H}
+          length={height}
           view={fits}
           content={rows.length}
           pos={top}
@@ -789,6 +962,78 @@ function RenderTest({
 
 const TABS = ["Graphics Card", "Sensors", "Advanced"];
 
+/** What a card's driver says of it. */
+type Said = {
+  path: string | null;
+  facts: Fact[];
+  /** What it read, a second each. */
+  readings: Sensor[][];
+};
+const NOTHING: Said = { path: null, facts: [], readings: [] };
+
+/** What the driver of the card there answers to that; nothing if there's none, or it's gone. */
+async function askDriver<T>(
+  path: string,
+  what: (agent: number, path: string) => Promise<T[]>,
+): Promise<T[]> {
+  try {
+    const agent = await driverOf(path);
+    return agent === null ? [] : await what(agent, path);
+  } catch {
+    return [];
+  }
+}
+
+/** What's known of the card there (null: there's no card), for that page: its sensors are read each second if the page has them. */
+function useDriver(path: string | null, page: string, live: boolean): Said {
+  const [last, setLast] = useState(NOTHING);
+  const said = last.path === path ? last : NOTHING;
+  const change = (f: (was: Said) => Partial<Said>): void =>
+    setLast((x) => {
+      const was = x.path === path ? x : NOTHING;
+      return { ...was, path, ...f(was) };
+    });
+  // (With every page anew: a driver knows more once it has started.)
+  useEffect(() => {
+    if (path === null) return;
+    let here = true;
+    void askDriver(path, factsOf).then((facts) => {
+      if (here) change(() => ({ facts }));
+    });
+    return () => {
+      here = false;
+    };
+  }, [path, page]);
+  const reads = live && said.facts.length > 0;
+  useEffect(() => {
+    if (path === null || !reads) return;
+    let here = true;
+    let asking = false;
+    const add = (r: Sensor[]): void => {
+      if (here)
+        change((was) => ({
+          readings: [...was.readings.slice(1 - HISTORY), r],
+        }));
+    };
+    const read = (): void => {
+      // (One that hasn't answered in a second says nothing for that one.)
+      if (asking) return add([]);
+      asking = true;
+      void askDriver(path, sensorsOf).then((r) => {
+        asking = false;
+        add(r);
+      });
+    };
+    read();
+    const timer = setInterval(read, 1000);
+    return () => {
+      here = false;
+      clearInterval(timer);
+    };
+  }, [path, reads]);
+  return said;
+}
+
 export function GpuInfo({ id, arg, width, height }: AppProps) {
   const { FACE, FAMILY, FONT, BLACK } = useControlColors();
   const wm = useWM();
@@ -824,10 +1069,13 @@ export function GpuInfo({ id, arg, width, height }: AppProps) {
         cards.find((c) => /^(virgl|xe):(.*)/.exec(a.Id)?.[2] === c.path) ??
         null;
       const known = found.map(cardOf);
-      setEntries([
+      const all = [
         ...cards.filter((c) => !known.includes(c)).map(entryOf),
         ...found.map((adapter, i): Entry => ({ adapter, card: known[i] })),
-      ]);
+      ];
+      const ranks = all.map(rank);
+      setEntries(all);
+      setChosen(ranks.indexOf(Math.min(...ranks)));
       // What a GPU is for; the CPU alone has the light one to begin with.
       if (found.some((a) => a.DriverType === "HAL" && !a.Software))
         setScene(SCENES.length - 1);
@@ -931,6 +1179,16 @@ export function GpuInfo({ id, arg, width, height }: AppProps) {
   };
 
   const entry = entries[chosen];
+  const { facts, readings } = useDriver(
+    entry?.card?.path ?? null,
+    tab,
+    tab !== "Advanced",
+  );
+  // What's known of a card takes more lines.
+  const tall = facts.length > 0;
+  useEffect(() => {
+    if (tall) wm.fit(id, GPUINFO_W, GPUINFO_KNOWN_H);
+  }, [tall]);
   const test = (): void => setTesting(true);
   return (
     <View
@@ -953,11 +1211,21 @@ export function GpuInfo({ id, arg, width, height }: AppProps) {
         testID="gpuinfo-tab"
       >
         {entry === undefined ? null : tab === "Graphics Card" ? (
-          <CardPage entry={entry} onTest={test} />
+          <CardPage
+            entry={entry}
+            facts={facts}
+            sensors={readings.at(-1) ?? []}
+            onTest={test}
+          />
         ) : tab === "Sensors" ? (
-          <SensorsPage history={history} testing={testing} onTest={test} />
+          <SensorsPage
+            readings={readings}
+            history={history}
+            testing={testing}
+            onTest={test}
+          />
         ) : (
-          <AdvancedPage entry={entry} />
+          <AdvancedPage entry={entry} facts={facts} />
         )}
       </TabControl>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
