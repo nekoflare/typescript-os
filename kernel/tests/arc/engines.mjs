@@ -5,6 +5,7 @@
 // which there were); drawing and computing aren't there, and fail. After
 // Linux's xe (v7.3): xe_lrc.c, xe_ring_ops.c, xe_migrate.c, xe_wa.c's
 // lrc_was, instructions/.
+import { carry, copyOf, isCopy } from "../xe2/state/tiles.mjs";
 import { hex, whole } from "./machine.mjs";
 import { ENGINES, field } from "./card.mjs";
 
@@ -830,9 +831,14 @@ export class Engines {
 
   pipe(e, c, w) {
     const { gucClass } = e.info;
+    const what = w[0] >>> 16;
+    // (Where memory's fences are: Mesa's drivers tell the copy engine, too.)
+    if (gucClass === 3 && what === 0x6109 && w.length === 3)
+      return this.fetch(e, c, false, whole(w[1], w[2]), PAGE)
+        ? COMMAND_MS
+        : null;
     if (gucClass === 3)
       return this.unknown(e, c, w[0], "which a copy engine hasn't got");
-    const what = w[0] >>> 16;
     if (what === 0x7a00) {
       if (w.length !== 6)
         return this.unknown(e, c, w[0], `with ${w.length} words`);
@@ -964,7 +970,34 @@ export class Engines {
         (y) => to + y * stride,
       );
     }
+    if (isCopy(w[0])) return this.copyTexels(e, c, w);
     return this.unknown(e, c, w[0]);
+  }
+  /** XY_BLOCK_COPY_BLT, which programs' batches have: between tiles and rows, as Mesa has it (../xe2/state/tiles.mjs). */
+  copyTexels(e, c, w) {
+    let copy;
+    try {
+      copy = copyOf(w);
+    } catch (error) {
+      return this.unknown(e, c, w[0], error.message);
+    }
+    const { from, to, wide, high, bytes } = copy;
+    const all = [from, to].map((p) =>
+      this.fetch(e, c, false, p.address, p.size),
+    );
+    if (!all[0] || !all[1]) return null;
+    const is = Uint8Array.from(all[1]);
+    carry(copy, all[0], is);
+    // (Of the other pages nothing is written.)
+    for (let at = 0; at < is.length; at += PAGE) {
+      const [a, b] = [all[1], is].map((x) => x.subarray(at, at + PAGE));
+      if (
+        Buffer.compare(a, b) !== 0 &&
+        !this.store(e, c, false, to.address + at, b)
+      )
+        return null;
+    }
+    return COMMAND_MS + (wide * high * bytes) / BYTES_A_MS;
   }
   move(e, c, width, height, from, to) {
     const size = width * height;

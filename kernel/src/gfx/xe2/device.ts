@@ -3,21 +3,22 @@
 // (@/gpu/native/client.ts), in an address space of the device's own. Shaders
 // are compiled by compile.ts, when a pipeline is first drawn with.
 //
-// Everything is linear and uncompressed, but for depth and what has several
-// samples, which the hardware only has in tiles (state/surfaces.ts). Commands'
-// layouts are state/packets.ts's, and what's said with them context.ts's and
-// pipeline.ts's.
+// Textures are in tiles, and uncompressed (state/surfaces.ts); only what the
+// screen shows is linear. Commands' layouts are state/packets.ts's, and what's
+// said with them context.ts's, pipeline.ts's and copies.ts's.
 //
 // What passes are told becomes commands at once, in memory of JavaScript's.
 // Submit copies them to memory the GPU reaches: a frame's, which has its
 // commands, its states and its binding tables, and which is used again once
 // it's drawn. What's written to buffers and textures goes through memory of
-// that kind, too, and from there by the driver's own copies: they wait for
-// what was drawn before them, and what's drawn after waits for them. So
-// anything may be written to at any time, as with WebGPU's queue.
+// that kind, too, and from there to buffers by the driver's own copies, and to
+// textures, which it knows nothing of, by a batch for the blitter: they wait
+// for what was drawn before them, and what's drawn after waits for them. So
+// anything may be written to at any time, as with WebGPU's queue. What's read
+// back is copied by the blitter, too.
 import type { NativeClient } from "@/gpu/native/client";
-import { RENDER } from "@/gpu/native/protocol";
-import type { Range, Token } from "@/gpu/native/protocol";
+import { COPY, RENDER } from "@/gpu/native/protocol";
+import type { Kind, Range, Token } from "@/gpu/native/protocol";
 import type { Rect } from "../context";
 import type * as gpu from "../gpu";
 import { compileShader, parseWgsl } from "./compile";
@@ -31,6 +32,13 @@ import {
   timeAfter,
   timeBefore,
 } from "./state/context";
+import {
+  beginCopies,
+  betweenCopies,
+  copyTexels,
+  endCopies,
+} from "./state/copies";
+import type { Picture } from "./state/copies";
 import {
   CLEAR_FRAGMENT,
   CLEAR_VERTEX,
@@ -61,6 +69,7 @@ import {
   bufferState,
   depthCommands,
   layOf,
+  linearOf,
   nullState,
   samplerState,
   scratchState,
@@ -100,8 +109,6 @@ const DYNAMIC_MOST = 64 * 1024 * 1024;
 /** Scratch memory's states are first there: for threads of 2 KiB, 4 KiB and so on, up to 256 KiB. */
 const SCRATCH_LEAST = 2048;
 const SCRATCH_KINDS = 8;
-/** Copies' source (PAT): written back, as it's drawn to. (12, for what may be compressed, isn't for this: nothing of ours is, and Wa_18038669374 wants neither 10 nor 12 used.) */
-const COPY_PAT = 0;
 /** The clock's times have so many bits. */
 const TIME_BITS = 36;
 /** A pipeline's shaders are 0 and 1. */
@@ -118,6 +125,13 @@ const same = (a: ArrayLike<number>, b: ArrayLike<number>): boolean => {
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
   return true;
 };
+
+/** A picture that's in a block, from there on. */
+const pictureIn = (
+  { address, where }: Block,
+  lay: Lay,
+  offset = 0,
+): Picture => ({ lay, address: address + offset, where });
 
 // ---------------------------------------------------------------- objects
 
@@ -149,6 +163,10 @@ class Texture implements gpu.GPUTexture, gpu.GPUTextureView {
   }
   createView(): Texture {
     return this;
+  }
+  /** As the blitter has it. */
+  get picture(): Picture {
+    return pictureIn(this.block, this.lay);
   }
   destroy(): void {
     this.device.drop(this.block);
@@ -639,15 +657,12 @@ const ADDRESS_WORD = P.RENDER_SURFACE_STATE.fields.SurfaceBaseAddress[0] / 32;
 
 // ---------------------------------------------------------------- the device
 
-/** Rows that are to be written, from memory of the machine's: from a block, or if there was no room, from what was kept of them. */
-type Write = {
-  to: Block;
-  toOffset: number;
-  toStride: number;
-  width: number;
-  height: number;
-  from: { block: Block; offset: number } | Uint8Array;
-};
+/** What's to be written: in memory of the machine's, or if there was no room, what was kept of it. */
+type Taken = { block: Block; offset: number } | Uint8Array;
+/** Bytes of a buffer. */
+type Write = { to: Block; toOffset: number; size: number; from: Taken };
+/** A rectangle of a texture; what's taken of it is linear, as `lay` says. */
+type Paint = { to: Texture; x: number; y: number; lay: Lay; from: Taken };
 /** A frame as it was recorded. */
 type Frame = {
   batch: number;
@@ -657,7 +672,12 @@ type Frame = {
   own: readonly { word: number; offset: number }[];
   scratch: readonly number[];
   writes: Write[];
+  paints: Paint[];
+  /** What's read back of it. */
+  back: Back | null;
 };
+/** A rectangle of a texture, and where the CPU has it then: linear, as `lay` says. */
+type Back = { from: Texture; x: number; y: number; lay: Lay; to: Block };
 
 class Device implements gpu.GPUDevice, gpu.Readback, gpu.Presenter {
   readonly features = { has: () => true };
@@ -671,6 +691,7 @@ class Device implements gpu.GPUDevice, gpu.Readback, gpu.Presenter {
   private readonly memory: Memory;
   private readonly undone: Undone;
   private readonly rendering: number;
+  private readonly copying: number;
   private readonly frames: Pool;
   private readonly stages: Pool;
   private readonly reading: Pool;
@@ -686,6 +707,7 @@ class Device implements gpu.GPUDevice, gpu.Readback, gpu.Presenter {
   private readonly recording = new Recording();
   private readonly pass: Pass;
   private writes: Write[] = [];
+  private paints: Paint[] = [];
   /** What's being filled with what's written: how far. */
   private stage: { block: Block; used: number } | null = null;
   /** Blocks nobody wants any more, which a batch still uses. */
@@ -708,13 +730,17 @@ class Device implements gpu.GPUDevice, gpu.Readback, gpu.Presenter {
     client.onBanned = (_, why) => failed(why);
     this.undone = new Undone(failed);
     this.memory = new Memory(client, reach, this.undone, failed);
-    const engine = client.facts.engines.find((e) => e.kind === RENDER);
-    if (engine === undefined) throw new Error("xe2: nothing here draws");
-    this.rendering = client.queue(this.memory.number, RENDER, {
-      instance: engine.instance,
-      priority: 1,
-      noStateCacheFix: false,
-    });
+    const queue = (kind: Kind, what: string): number => {
+      const engine = client.facts.engines.find((e) => e.kind === kind);
+      if (engine === undefined) throw new Error(`xe2: nothing here ${what}`);
+      return client.queue(this.memory.number, kind, {
+        instance: engine.instance,
+        priority: 1,
+        noStateCacheFix: false,
+      });
+    };
+    this.rendering = queue(RENDER, "draws");
+    this.copying = queue(COPY, "copies");
     const drawn = (): number => this.drawn;
     this.frames = new Pool(this.memory, 256 * 1024, 3, drawn);
     this.stages = new Pool(this.memory, STAGE, 2, drawn);
@@ -768,15 +794,7 @@ class Device implements gpu.GPUDevice, gpu.Readback, gpu.Presenter {
     const bytes = bytesOf(shader.code);
     this.codeUsed = up(at + bytes.length + AHEAD, 64);
     if (this.codeUsed > CODE) throw new Error("xe2: too many shaders");
-    this.write(
-      this.code,
-      at,
-      bytes.length,
-      bytes,
-      bytes.length,
-      bytes.length,
-      1,
-    );
+    this.write(this.code, at, bytes);
     let scratch = 0;
     if (shader.scratch > 0) {
       const kind = this.scratchKind(shader.scratch);
@@ -807,7 +825,9 @@ class Device implements gpu.GPUDevice, gpu.Readback, gpu.Presenter {
       throw new Error(`xe2: a texture of ${samples} samples`);
     if (!(width >= 1 && height >= 1 && width <= 16384 && height <= 16384))
       throw new Error(`xe2: a texture of ${width} by ${height}`);
-    const lay = layOf(width, height, d.format, samples);
+    return this.texture(layOf(width, height, d.format, samples));
+  }
+  private texture(lay: Lay): Texture {
     return new Texture(this, lay, this.memory.block(lay.size, "vram"));
   }
   createSampler(d: Parameters<gpu.GPUDevice["createSampler"]>[0]): Sampler {
@@ -917,61 +937,55 @@ class Device implements gpu.GPUDevice, gpu.Readback, gpu.Presenter {
       const n = bytes.length;
       if (offset + n > size)
         throw new Error(`xe2: ${offset} + ${n} of a buffer of ${size}`);
-      if (n > 0) this.write(block, offset, n, bytes, n, n, 1);
+      if (n > 0) this.write(block, offset, bytes);
     },
     writeTexture: (
-      { texture, origin: [left, top] = [0, 0] },
+      { texture, origin: [x, y] = [0, 0] },
       data,
       { offset = 0, bytesPerRow },
       [width, height],
     ) => {
-      const { lay, block } = texture as Texture;
       if (width < 1 || height < 1) return;
-      if (lay.tiling !== "LINEAR" || left + width > lay.width)
+      const to = texture as Texture;
+      if (to.lay.samples !== 1 || x + width > to.width)
         throw new Error("xe2: that can't be written to a texture");
-      if (top + height > lay.height)
+      if (y + height > to.height)
         throw new Error("xe2: rows beyond a texture's end");
-      const { bytes } = FORMATS[lay.format];
-      this.write(
-        block,
-        top * lay.pitch + left * bytes,
-        lay.pitch,
-        bytesOf(data).subarray(offset),
-        bytesPerRow,
-        width * bytes,
-        height,
-      );
+      const lay = linearOf(width, height, to.format);
+      const row = width * FORMATS[to.format].bytes;
+      const bytes = bytesOf(data).subarray(offset);
+      const from = this.taken(to.block, lay.size, (into, at) => {
+        if (bytesPerRow === lay.pitch)
+          into.set(bytes.subarray(0, lay.pitch * (height - 1) + row), at);
+        else
+          for (let i = 0; i < height; i++) {
+            const first = i * bytesPerRow;
+            into.set(bytes.subarray(first, first + row), at + i * lay.pitch);
+          }
+      });
+      if (from !== null) this.paints.push({ to, x, y, lay, from });
     },
   };
 
-  /** Rows of `width` bytes, `pitch` apart, are taken as they are now, and are there before what's being recorded is drawn. */
-  private write(
+  /** Bytes are taken as they are now, and are there before what's being recorded is drawn. */
+  private write(to: Block, toOffset: number, data: Uint8Array): void {
+    const size = data.length;
+    const from = this.taken(to, size, (into, at) => into.set(data, at));
+    if (from !== null) this.writes.push({ to, toOffset, size, from });
+  }
+  /** Has so many bytes for `to` put where they're copied from. Null: nothing's drawn any more. */
+  private taken(
     to: Block,
-    toOffset: number,
-    toStride: number,
-    data: Uint8Array,
-    pitch: number,
-    width: number,
-    height: number,
-  ): void {
-    if (this.why !== null) return;
+    size: number,
+    put: (into: Uint8Array, at: number) => void,
+  ): Taken | null {
+    if (this.why !== null) return null;
     this.uses(to);
-    const size = width * height;
     const room = this.room(size);
-    const into = room === null ? new Uint8Array(size) : room.block.bytes!;
-    const at = room?.offset ?? 0;
-    if (pitch === width) into.set(data.subarray(0, size), at);
-    else
-      for (let y = 0; y < height; y++)
-        into.set(data.subarray(y * pitch, y * pitch + width), at + y * width);
-    this.writes.push({
-      to,
-      toOffset,
-      toStride,
-      width,
-      height,
-      from: room ?? into,
-    });
+    const from = room ?? new Uint8Array(size);
+    if (from instanceof Uint8Array) put(from, 0);
+    else put(from.block.bytes!, from.offset);
+    return from;
   }
   /** Memory for so much that the GPU can copy from; null if there's none yet. */
   private room(size: number): { block: Block; offset: number } | null {
@@ -996,7 +1010,7 @@ class Device implements gpu.GPUDevice, gpu.Readback, gpu.Presenter {
   }
 
   /** What was recorded; and what's recorded from now on is another frame's. */
-  private take(): Frame {
+  private take(back: Back | null): Frame {
     const { recording: r } = this;
     epilogue(r.commands, this.odds.address);
     const frame: Frame = {
@@ -1007,15 +1021,32 @@ class Device implements gpu.GPUDevice, gpu.Readback, gpu.Presenter {
       own: r.own.slice(),
       scratch: [...r.scratch],
       writes: this.writes,
+      paints: this.paints,
+      back,
     };
     this.writes = [];
+    this.paints = [];
     this.stage = null;
     this.pass.fresh();
     return frame;
   }
 
-  /** Gives the GPU a frame: its token, and a promise of when it's drawn. */
+  /** Gives the GPU a frame: its token, and a promise of when it's drawn, and read back. */
   private async send(f: Frame): Promise<{ token: Token; done: Promise<void> }> {
+    // What was kept because there was no room for it gets some now.
+    const kept = new Map<Uint8Array, number>();
+    let more = 0;
+    for (const { from } of [...f.writes, ...f.paints])
+      if (from instanceof Uint8Array) {
+        kept.set(from, more);
+        more += up(from.length, 64);
+      }
+    const room = more > 0 ? this.stages.take(more, f.batch) : null;
+    const source = (from: Taken): { block: Block; offset: number } =>
+      from instanceof Uint8Array
+        ? { block: room!, offset: kept.get(from)! }
+        : from;
+
     const begin = new Words(512);
     const at = { odds: this.odds.address, code: this.code.address };
     const places = { ...at, dynamic: 0, surfaces: 0 };
@@ -1027,12 +1058,12 @@ class Device implements gpu.GPUDevice, gpu.Readback, gpu.Presenter {
     prologue(begin, { ...places, ...sizes }, this.limits);
     const dynamic = up(begin.length * 4 + f.commands.byteLength, PAGE);
     const surfaces = dynamic + dynamicSize;
-    const block = this.frames.take(surfaces + surfacesSize, f.batch);
-    // What was kept because there was no room for it gets some now.
-    const kept = f.writes.filter((w) => w.from instanceof Uint8Array);
-    let more = 0;
-    for (const w of kept) more += up(w.width * w.height, 64);
-    const room = more > 0 ? this.stages.take(more, f.batch) : null;
+    const painting = this.painting(f.paints, source);
+    const reading = this.readingBack(f.back);
+    const paint = surfaces + surfacesSize;
+    const read = paint + up(painting.length * 4, 64);
+    const size = read + reading.length * 4;
+    const block = this.frames.take(size, f.batch);
     await this.memory.settled();
     if (this.why !== null) throw new Error(this.why);
 
@@ -1063,49 +1094,97 @@ class Device implements gpu.GPUDevice, gpu.Readback, gpu.Presenter {
     bytes.set(bytesOf(f.commands), begin.length * 4);
     bytes.set(bytesOf(f.dynamic), dynamic);
     bytes.set(bytesOf(f.surfaces), surfaces);
+    bytes.set(bytesOf(painting.view()), paint);
+    bytes.set(bytesOf(reading.view()), read);
+    for (const [k, offset] of kept) room!.bytes!.set(k, offset);
 
     const { client, undone } = this;
-    const waits: Token[] = [];
-    let used = 0;
+    // (After all that was given to it before, and binds that aren't done.)
+    if (f.paints.length > 0) this.run(this.copying, base + paint);
     for (const w of f.writes) {
-      let { from } = w;
-      if (from instanceof Uint8Array) {
-        room!.bytes!.set(from, used);
-        const offset = used;
-        used += up(from.length, 64);
-        from = { block: room!, offset };
-      }
+      const { block: from, offset } = source(w.from);
       const rows = {
-        offset: from.offset,
-        stride: w.width,
-        toOffset: w.toOffset,
-        toStride: w.toStride,
-        width: w.width,
-        height: w.height,
-        pat: 0,
+        ...{ offset, stride: w.size, toOffset: w.toOffset, toStride: w.size },
+        ...{ width: w.size, height: 1, pat: 0 },
       };
-      const source = from.block.buffer!;
       // After what's drawn from it, and what was written there before.
       const first = undone.of([this.last, w.to.written]);
       w.to.written = undone.follow((done) =>
-        client.copy(source, w.to.buffer!, rows, first, done),
+        client.copy(from.buffer!, w.to.buffer!, rows, first, done),
       );
-      waits.push(w.to.written);
     }
-    // (And binds that aren't done.)
-    const all = undone.of([...undone.tokens, ...waits]);
+    const drawn = this.run(this.rendering, base);
+    this.last = drawn.token;
+    if (f.back === null) return drawn;
+    const back = this.run(this.copying, base + read);
+    // (What's written or drawn from now on waits for it, too.)
+    this.last = back.token;
+    const both = Promise.all([drawn.done, back.done]);
+    return { token: drawn.token, done: both.then(() => {}) };
+  }
+  /** Runs a batch after everything that isn't done yet. */
+  private run(
+    queue: number,
+    address: number,
+  ): { token: Token; done: Promise<void> } {
+    const { client, undone } = this;
+    const waits = undone.of(undone.tokens);
     let token: Token = 0;
     const done = new Promise<void>((resolve, reject) => {
       token = undone.follow((over) =>
-        client.run(this.rendering, base, all, (error) => {
+        client.run(queue, address, waits, (error) => {
           over(error);
           if (error === null) resolve();
           else reject(new Error(error));
         }),
       );
     });
-    this.last = token;
+    // (Not everybody waits for it: that it failed is known by then.)
+    done.catch(() => {});
     return { token, done };
+  }
+  /** The blitter's batch for what's written to textures. */
+  private painting(
+    paints: readonly Paint[],
+    source: (from: Taken) => { block: Block; offset: number },
+  ): Words {
+    const b = new Words(256);
+    if (paints.length === 0) return b;
+    beginCopies(b, this.odds.address);
+    /** What may be going on at once. */
+    let now: Paint[] = [];
+    for (const p of paints) {
+      const { to, x, y, lay } = p;
+      const over = (o: Paint): boolean =>
+        o.to === to &&
+        o.x < x + lay.width &&
+        x < o.x + o.lay.width &&
+        o.y < y + lay.height &&
+        y < o.y + o.lay.height;
+      if (now.some(over)) {
+        betweenCopies(b, this.odds.address);
+        now = [];
+      }
+      now.push(p);
+      const { block, offset } = source(p.from);
+      const { width, height } = lay;
+      const from = pictureIn(block, lay, offset);
+      copyTexels(b, from, [0, 0], to.picture, [x, y], width, height);
+    }
+    endCopies(b, this.odds.address);
+    return b;
+  }
+  /** And the one that reads back. */
+  private readingBack(back: Back | null): Words {
+    const b = new Words(64);
+    if (back === null) return b;
+    const { from, x, y, lay, to } = back;
+    const { width, height } = lay;
+    const there = pictureIn(to, lay);
+    beginCopies(b, this.odds.address);
+    copyTexels(b, from.picture, [x, y], there, [0, 0], width, height);
+    endCopies(b, this.odds.address);
+    return b;
   }
 
   async Submit(
@@ -1116,68 +1195,45 @@ class Device implements gpu.GPUDevice, gpu.Readback, gpu.Presenter {
     times: gpu.GPUQuerySet | null,
   ): Promise<number | null> {
     if (this.why !== null) throw new Error(this.why);
-    const { block, lay } = texture as Texture;
+    const from = texture as Texture;
     const { x0, y0 } = box;
     const [w, h] = [box.x1 - x0, box.y1 - y0];
-    const wanted = w > 0 && h > 0;
     const queries = times as Queries | null;
-    this.uses(block);
+    this.uses(from.block);
     if (queries !== null) this.uses(queries.block);
-    const frame = this.take();
+    let back: Back | null = null;
+    if (w > 0 && h > 0) {
+      const lay = linearOf(w, h, from.format);
+      const to = this.reading.take(lay.size, this.batch);
+      back = { from, x: x0, y: y0, lay, to };
+    }
+    const frame = this.take(back);
     this.running.add(frame.batch);
-    const back = wanted ? this.reading.take(w * h * 4, frame.batch) : null;
     const sent = this.turn.then(() => this.send(frame));
     // (What can't be given to the GPU was written to nothing, and never will be.)
     this.turn = sent.catch((e: unknown) =>
       this.fail(e instanceof Error ? e.message : String(e)),
     );
-    const { token, done } = await sent;
-    const { client, undone } = this;
-    const copied =
-      back === null
-        ? done
-        : new Promise<void>((resolve, reject) => {
-            const rows = {
-              offset: y0 * lay.pitch + x0 * 4,
-              stride: lay.pitch,
-              toOffset: 0,
-              toStride: w * 4,
-              width: w * 4,
-              height: h,
-              pat: COPY_PAT,
-            };
-            const waits = undone.of([token]);
-            // (What's written or drawn from now on waits for it, too.)
-            this.last = undone.follow((over) =>
-              client.copy(block.buffer!, back.buffer!, rows, waits, (error) => {
-                over(error);
-                if (error === null) resolve();
-                else reject(new Error(error));
-              }),
-            );
-          });
-    await Promise.all([done, copied]);
+    const { done } = await sent;
+    await done;
     if (this.why !== null) throw new Error(this.why);
     if (back !== null) {
-      const { buffer, byteOffset } = back.bytes!;
-      const from = new Uint32Array(buffer, byteOffset, w * h);
+      const { buffer, byteOffset } = back.to.bytes!;
+      const row = back.lay.pitch / 4;
+      const all = new Uint32Array(buffer, byteOffset, row * h);
       for (let y = 0; y < h; y++)
         pixels.set(
-          from.subarray(y * w, (y + 1) * w),
-          (y0 + y) * lay.width + x0,
+          all.subarray(y * row, y * row + w),
+          (y0 + y) * from.width + x0,
         );
     }
     this.finished(frame.batch);
     return queries === null ? null : this.time(queries);
   }
 
-  /** (The display reads linear pictures, whose rows are as many bytes as layOf has them.) */
+  /** (The driver's display takes linear pictures only: drivers/arc/display/plane.ts.) */
   CreateScreen(width: number, height: number): Texture {
-    return this.createTexture({
-      size: [width, height],
-      format: "bgra8unorm",
-      usage: 0,
-    });
+    return this.texture(linearOf(width, height, "bgra8unorm"));
   }
   async Show(
     _encoder: gpu.GPUCommandEncoder,
@@ -1190,7 +1246,7 @@ class Device implements gpu.GPUDevice, gpu.Readback, gpu.Presenter {
     const queries = times as Queries | null;
     this.uses(block);
     if (queries !== null) this.uses(queries.block);
-    const frame = this.take();
+    const frame = this.take(null);
     this.running.add(frame.batch);
     const sent = this.turn.then(() => this.send(frame));
     this.turn = sent.catch((e: unknown) =>

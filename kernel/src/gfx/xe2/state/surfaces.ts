@@ -1,9 +1,11 @@
 // What a texture or a buffer is to the GPU: how it lies in memory, and the
-// states that say so. Textures are linear and uncompressed, but for two kinds
-// that the hardware has no linear form of, and which nobody but the GPU ever
-// reads: depth is of tiles of 4 KiB, and what has several samples of tiles of
-// 64 KiB. (Mesa's isl does the same; states are what isl_surface_state.c and
-// isl_emit_depth_stencil.c make for verx10 200.)
+// states that say so. Textures are uncompressed, and in tiles, so that what's
+// near on a picture is near in memory, too: a line of the caches (64 bytes) is
+// four rows of 16 bytes. How big a tile is, is up to layOf, as Mesa's isl has
+// it for verx10 200. Two kinds the hardware has only in tiles: depth, and what
+// has several samples, which are of 64 KiB then. What the display shows, and
+// what the CPU reads and writes, is linear. (The states are what
+// isl_surface_state.c and isl_emit_depth_stencil.c make.)
 import type { GPUTextureFormat, GPUVertexFormat } from "../../gpu";
 import { pack } from "./pack";
 import type { Given } from "./pack";
@@ -58,7 +60,7 @@ export const VERTEX_FORMATS: Record<
 const RAW = 511;
 const R32_UINT = 215;
 
-/** How a texture lies in memory. */
+/** How a texture lies in memory: from a multiple of 4 KiB on (TILE4), or of 64 KiB (TILE64). */
 export type Lay = {
   readonly width: number;
   readonly height: number;
@@ -74,51 +76,68 @@ export type Lay = {
 };
 const up = (n: number, to: number): number => Math.ceil(n / to) * to;
 
+/**
+ * In tiles: of the bigger ones if that takes at most a tenth more memory, as
+ * isl has it (isl_surf_init_s), or if there are several samples. The same for
+ * everybody who asks, so a texture that two devices have needs no more said of
+ * it than its size and format.
+ */
 export function layOf(
   width: number,
   height: number,
   format: GPUTextureFormat,
   samples: 1 | 4,
 ): Lay {
-  const { bytes } = FORMATS[format];
-  const of = { width, height, format, samples };
-  if (samples === 4) {
-    const depth = format === "depth32float";
-    // Each sample has a picture of its own, all four in the same tiles; of
-    // depth, a pixel's samples are next to each other in one of twice the
-    // size. A tile of 64 KiB is as near to a square as can be.
-    const [w, h] = depth ? [width * 2, height * 2] : [width, height];
-    const texels = (64 * 1024) / bytes / (depth ? 1 : 4);
-    const across = 2 ** Math.ceil(Math.log2(texels) / 2);
-    const down = texels / across;
-    const tall = up(h, down);
-    const pitch = up(w, across) * bytes;
-    return {
-      ...of,
-      tiling: "TILE64",
-      pitch,
-      layer: tall,
-      size: pitch * tall * (depth ? 1 : 4),
-    };
-  }
-  if (format === "depth32float") {
-    // Tiles of 128 bytes by 32 rows.
-    const pitch = up(width * bytes, 128);
-    const tall = up(height, 32);
-    return {
-      ...of,
-      tiling: "TILE4",
-      pitch,
-      layer: up(height, 4),
-      size: pitch * tall,
-    };
-  }
-  // (Lines of the caches begin with rows.)
-  const pitch = up(width * bytes, 64);
+  const big = tile64(width, height, format, samples);
+  if (samples === 4) return big;
+  const small = tile4(width, height, format);
+  return big.size * 100 <= small.size * 110 ? big : small;
+}
+
+/** Tiles of 4 KiB: 128 bytes by 32 rows. */
+function tile4(width: number, height: number, format: GPUTextureFormat): Lay {
+  const pitch = up(width * FORMATS[format].bytes, 128);
   return {
-    ...of,
-    tiling: "LINEAR",
-    pitch,
+    ...{ width, height, format, samples: 1, tiling: "TILE4", pitch },
+    layer: up(height, 4),
+    size: pitch * up(height, 32),
+  };
+}
+
+/**
+ * Tiles of 64 KiB, which are as near to squares as can be. Each sample has a
+ * picture of its own, all four in the same tiles; of depth, a pixel's samples
+ * are next to each other in one picture of twice the size.
+ */
+function tile64(
+  width: number,
+  height: number,
+  format: GPUTextureFormat,
+  samples: 1 | 4,
+): Lay {
+  const { bytes } = FORMATS[format];
+  const between = samples === 4 && format === "depth32float";
+  const [w, h] = between ? [width * 2, height * 2] : [width, height];
+  const pictures = between ? 1 : samples;
+  const texels = (64 * 1024) / bytes / pictures;
+  const across = 2 ** Math.ceil(Math.log2(texels) / 2);
+  const pitch = up(w, across) * bytes;
+  const layer = up(h, texels / across);
+  return {
+    ...{ width, height, format, samples, tiling: "TILE64", pitch, layer },
+    size: pitch * layer * pictures,
+  };
+}
+
+/** Row after row. Lines of the caches begin with rows, and the display and the blitter want no less. */
+export function linearOf(
+  width: number,
+  height: number,
+  format: GPUTextureFormat,
+): Lay {
+  const pitch = up(width * FORMATS[format].bytes, 64);
+  return {
+    ...{ width, height, format, samples: 1, tiling: "LINEAR", pitch },
     layer: up(height, 4),
     size: pitch * height,
   };

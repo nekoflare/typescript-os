@@ -9,6 +9,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { pathToFileURL } from "url";
+import { placesOf } from "../xe2/state/tiles.mjs";
 import { GUC_FILE, makeFirmware } from "./guc.mjs";
 import { link, peers } from "./peers.mjs";
 import { KERNEL, boot } from "./rig.mjs";
@@ -126,7 +127,7 @@ export class Desk {
   /** The mode fb.c is in. */
   size = [1920, 1080];
   agents = new Map();
-  /** A color for each frame, by the picture it's drawn into: [address, bytes a row, rows, frame]. */
+  /** A color for each frame, and the picture it's drawn into: where that is, and how it lies there. */
   frames = [];
   /** What's drawn never ends. */
   hangs = false;
@@ -188,12 +189,13 @@ export class Desk {
       this.fill(space, f);
     };
   }
-  fill(space, { address, pitch, rows, width, color }) {
-    const row = new Uint32Array(pitch / 4);
-    row.fill(color, 0, width);
-    const all = new Uint8Array(pitch * rows);
-    for (let y = 0; y < rows; y++)
-      all.set(new Uint8Array(row.buffer), y * pitch);
+  fill(space, { address, lay, color }) {
+    const texels = new Uint32Array(lay.size / 4);
+    const { across, down } = placesOf({ ...lay, bytes: 4 });
+    for (const y of down)
+      for (let x = 0; x < across.length; x += 4)
+        texels[(across[x] + y) / 4] = color;
+    const all = new Uint8Array(texels.buffer);
     const r = this.card.memory.spaceWrite(space, address, all, "a painter");
     if (r?.bad !== undefined)
       this.m.fail(`a target isn't there: ${r.bad.toString(16)}`);
@@ -216,8 +218,8 @@ export class Desk {
     const { block, lay } = texture;
     const n = this.frames.length + 1;
     const f = {
-      ...{ address: block.address, pitch: lay.pitch, rows: lay.height },
-      ...{ width: lay.width, color: rgb(n), n, done: false },
+      ...{ address: block.address, lay },
+      ...{ color: rgb(n), n, done: false },
     };
     this.frames.push(f);
     return f;

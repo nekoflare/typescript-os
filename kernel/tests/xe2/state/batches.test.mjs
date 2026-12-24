@@ -2,8 +2,9 @@
 // triangles' rays, and the compositor, draw what they do on the device
 // (src/gfx/xe2/device.ts), with a GPU that has memory but draws nothing
 // (gpu.mjs) and, for the shaders, Mesa's code (mesa.mjs). Each batch goes
-// through Mesa's decoder, and what that reads is judged (judge.mjs). All of
-// the pipelines there are have to have been drawn with in the end.
+// through Mesa's decoder, and what that reads is judged (judge.mjs); the
+// copy engine's, too, which are carried out (tiles.mjs). All of the pipelines
+// there are have to have been drawn with in the end.
 //
 // It doesn't say that the pictures are right: only the card does.
 //
@@ -15,6 +16,7 @@ import { counting, load, random } from "../load.mjs";
 import { Gpu } from "./gpu.mjs";
 import { judge, parse } from "./judge.mjs";
 import { compile, decode, there } from "./mesa.mjs";
+import { copies } from "./tiles.mjs";
 
 if (!there) {
   console.log("batches: skipped, Mesa's tools aren't built (YARDSTICK.md)");
@@ -45,10 +47,20 @@ async function open(seed) {
   const shaders = [];
   let batches = 0;
   let last = [];
+  let copied = 0;
   gpu.onBatch = (at) => {
     batches++;
     last = parse(decode(gpu.pieces(at)));
     for (const d of judge(last, gpu, shaders).flat()) drawn.add(d);
+  };
+  gpu.onCopies = (at) => {
+    copied = at;
+    // (Mesa's decoder knows all of it, too.)
+    const names = parse(decode(gpu.pieces(at), "copy")).map((c) => c.name);
+    const right =
+      /^STATE_SYSTEM_MEM_FENCE_ADDRESS (XY_BLOCK_COPY_BLT |MI_FLUSH_DW )+MI_BATCH_BUFFER_END$/;
+    if (!right.test(names.join(" ")))
+      throw new Error(`the decoder has ${names} for copies`);
   };
   const made = await g.createDevice(gpu, gpu.reach, {}, (...a) => {
     const s = compiler(...a);
@@ -63,6 +75,10 @@ async function open(seed) {
     },
     get last() {
       return last;
+    },
+    /** Where the copy engine's last batch is: what was read back. */
+    get copied() {
+      return copied;
     },
     /** What went wrong until now, for a scene. */
     fine(name) {
@@ -206,6 +222,129 @@ await scene("flat", [
     ok(refused(other), `${name}'s ${field} may be anything`);
   }
 }
+/**
+ * Pictures that are said to lie otherwise than they do, or as the hardware
+ * has none: in states, in depth buffers, and for copies. Each is let through
+ * as it is, and by none of these.
+ */
+function tampered(name) {
+  const { last, gpu, shaders, copied } = d;
+  const refused = (what) => {
+    try {
+      what();
+      return false;
+    } catch {
+      return true;
+    }
+  };
+  const drawnBy = (batch) => () => judge(batch, gpu, shaders);
+  const get = (n) => last.findLast((c) => c.name === n).fields;
+  ok(!refused(drawnBy(last)), `${name}: a batch isn't as it was`);
+  /** Each of `changes` (which word, and what becomes of it) by itself. */
+  const words = (memory, changes, what, run) => {
+    for (const [why, i, change] of changes) {
+      const was = memory.readUInt32LE(i * 4);
+      memory.writeUInt32LE(change(was) >>> 0, i * 4);
+      ok(refused(run), `${name}: ${what} may have ${why}`);
+      memory.writeUInt32LE(was, i * 4);
+    }
+    ok(!refused(run), `${name}: ${what} isn't as it was`);
+  };
+  const otherTiles = (i, first) =>
+    [1, 2, 3].map((by) => [
+      `other tiles (+${by})`,
+      i,
+      (w) => (w & ~(3 << first)) | ((((w >>> first) + by) & 3) << first),
+    ]);
+
+  // Every picture that's in the last draws' binding tables.
+  const base = get("STATE_BASE_ADDRESS")["Surface State Base Address"];
+  const seen = new Set();
+  for (const c of last)
+    if (c.name === "3DSTATE_BINDING_TABLE_POINTERS_PS") {
+      const pointer = c.fields["Pointer to PS Binding Table"];
+      const table = gpu.at(base + pointer);
+      // (What's after a short table is another's, or none.)
+      for (let i = 0; pointer > 0 && i < 4; i++) {
+        const offset = table.readUInt32LE(i * 4);
+        if (offset === 0 || offset % 64 !== 0 || seen.has(offset)) break;
+        const state = gpu.at(base + offset);
+        if (state === null || state.readUInt32LE(0) >>> 29 !== 1) continue;
+        seen.add(offset);
+        const tiling = (state.readUInt32LE(0) >>> 12) & 3;
+        const samples = (state.readUInt32LE(4 * 4) >>> 3) & 7;
+        kinds.add(`${tiling} ${samples}`);
+        words(
+          state,
+          [
+            ...otherTiles(0, 12),
+            ["rows that are longer", 3, (w) => w + 128],
+            ["rows that are 64 bytes longer", 3, (w) => w + 64],
+            ["rows that are a tile shorter", 3, (w) => w - 128],
+            ["samples that are further apart", 1, (w) => w + 1],
+            ["a page more to its address", 8, (w) => w + 4096],
+            ["an address in a page", 8, (w) => w + 64],
+            ["another size", 2, (w) => w - 1],
+          ],
+          `picture ${seen.size}`,
+          drawnBy(last),
+        );
+      }
+    }
+  ok(seen.size > 0, `${name}: there's no picture`);
+
+  // Depth, if there's any.
+  const depths = last.filter(
+    (c) =>
+      c.name === "3DSTATE_DEPTH_BUFFER" &&
+      c.fields["Surface Type"] === "SURFTYPE_2D",
+  );
+  for (const c of depths.slice(-1))
+    for (const [field, change] of [
+      ["Tiled Mode", (v) => (v === "TILE64" ? "TILE4" : "TILE64")],
+      ["Tiled Mode", () => "LINEAR"],
+      ["Surface Pitch", (v) => v + 128],
+      ["Surface Pitch", (v) => v - 128],
+      ["Surface QPitch", (v) => v + 1],
+      ["Surface Base Address", (v) => v + 4096],
+    ]) {
+      const fields = { ...c.fields, [field]: change(c.fields[field]) };
+      const other = last.map((x) => (x === c ? { ...c, fields } : x));
+      ok(refused(drawnBy(other)), `${name}: depth's ${field} may be anything`);
+    }
+
+  // What was read back.
+  words(
+    // (After where fences are.)
+    gpu.at(copied).subarray(12),
+    [
+      ...otherTiles(8, 30),
+      ["texels of another size", 0, (w) => w ^ (1 << 19)],
+      ["a target in tiles", 1, (w) => w | (2 << 30)],
+      ["a target's odd rows", 1, (w) => w + 4],
+      ["rows that are longer", 8, (w) => w + 32],
+      ["rows that are a tile shorter", 8, (w) => w - 32],
+      ["a page more to its address", 9, (w) => w + 4096],
+      ["an address in a page", 9, (w) => w + 64],
+      ["video memory for the CPU's", 6, (w) => w & 0x7fffffff],
+      ["compression", 12, (w) => w | 2],
+      ["another size", 19, (w) => w - 1],
+      ["other rows from a layer to the next", 20, (w) => w + 16],
+      ["more than there is", 7, (w) => w + 1],
+      ["other caching", 8, (w) => w ^ (3 << 24)],
+    ],
+    "a copy",
+    () => copies(gpu, copied),
+  );
+  return depths.length;
+}
+/** Tilings and samples that were tried, as the states' bits. */
+const kinds = new Set();
+tampered("flat");
+// (Big enough that tiles of 64 KiB are taken for what has one sample, too.)
+await scene("flat, in big tiles", [mesh], [512, 256]);
+tampered("flat, in big tiles");
+
 // Nor one where what was drawn is read, and nothing's written after it was
 // written back (between passes): that needs one with several passes.
 const unwritten = (batch) =>
@@ -324,9 +463,12 @@ for (const SampleCount of [1, 4])
       traced({ SampleCount, GlobalIllumination }),
       traced({ SampleCount, GlobalIllumination, Time: 1 }),
     ]);
+await scene("one sample", [traced({ SampleCount: 1 })]);
+ok(tampered("one sample") > 0, "there's no depth of one sample");
 await scene("a part", [
   traced({ SampleCount: 4, Dest: { x0: 40, y0: 30, x1: 280, y1: 190 } }),
 ]);
+ok(tampered("a part") > 0, "there's no depth of four");
 {
   const batch = unwritten(d.last);
   const passes = batch.filter((c, i) => c !== d.last[i]).length;
@@ -401,6 +543,9 @@ for (const onScreen of [false, true]) {
   ok(c.batches >= 4, `the compositor drew ${c.batches} times`);
 }
 
+// (TILE4, TILE64, and that with four samples.)
+for (const kind of ["3 0", "1 0", "1 2"])
+  ok(kinds.has(kind), `no picture of kind ${kind} was tampered with`);
 if (process.env.SHOW) console.log([...drawn].join("\n"));
 // ---------------------------------------------------------------- all of them
 

@@ -5,9 +5,11 @@
 // that the driver would refuse (drivers/arc/native.ts, and
 // src/gpu/native/gpu.ts, which lets go of whoever says what makes no sense),
 // or that comes too early, throws or is told.
-// Copies go by the driver's own commands (drivers/arc/copy.ts), with all it
-// can't put into one.
+// The driver's copies go by its own commands (drivers/arc/copy.ts), with all
+// it can't put into one; those of batches for the copy engine are carried out,
+// and looked into, by tiles.mjs.
 import { load } from "../load.mjs";
+import { Lays, copies } from "./tiles.mjs";
 
 const { partsOf, rowCommands } = await load(
   `export { partsOf, rowCommands } from "../drivers/arc/copy";`,
@@ -80,8 +82,13 @@ export class Gpu {
   lost = null;
   onLost = () => {};
   onBanned = () => {};
-  /** Batches, as they're run: may be asynchronous. */
+  /** Batches, as they're run: may be asynchronous. The copy engine's, before they are. */
   onBatch = () => {};
+  onCopies = () => {};
+  /** What's shown: a picture, and its buffer's address. */
+  onShow = () => {};
+  /** How pictures lie in video memory. */
+  lays = new Lays();
   /** Its own faults, and the device's. */
   faults = [];
   /** By number: { bytes, where }. */
@@ -92,7 +99,8 @@ export class Gpu {
   shown = null;
   /** Those there are, by number, as whoever asks has them: a buffer that's to be freed is none any more. */
   #spaces = new Set();
-  #queues = new Set();
+  /** (With their kinds.) */
+  #queues = new Map();
   #mine = new Map();
   #last = 0;
   #token = 0;
@@ -167,7 +175,10 @@ export class Gpu {
     const unbind = async () => {
       await Promise.all(jobs);
       for (const [va, b] of this.bound)
-        if (b.buffer === buffer) this.bound.delete(va);
+        if (b.buffer === buffer) {
+          this.bound.delete(va);
+          this.lays.forget(va, b.size);
+        }
       if (this.shown?.buffer === buffer) this.shown = null;
       this.buffers.delete(buffer);
     };
@@ -175,7 +186,7 @@ export class Gpu {
   }
   queue(space, kind, { instance, priority }) {
     this.#of(this.#spaces, space, "space");
-    if (kind !== 0) throw new Error(`a queue of kind ${kind}`);
+    if (kind !== 0 && kind !== 1) throw new Error(`a queue of kind ${kind}`);
     if (
       !this.facts.engines.some(
         (e) => e.kind === kind && e.instance === instance,
@@ -184,7 +195,7 @@ export class Gpu {
       throw new Error(`there's no engine ${kind}:${instance}`);
     if (![0, 1, 2, 3].includes(priority))
       throw new Error(`priority ${priority}`);
-    this.#queues.add(++this.#last);
+    this.#queues.set(++this.#last, kind);
     return this.#last;
   }
   endQueue(n) {
@@ -224,10 +235,15 @@ export class Gpu {
     );
   }
   run(queue, batch, waits, done) {
-    this.#of(this.#queues, queue, "queue");
+    const kind = this.#of(this.#queues, queue, "queue");
     if (!(batch >= 0 && batch < VA_END && batch % 8 === 0))
       throw new Error(`no batch is at ${batch}`);
-    return this.#job(waits, () => this.onBatch(batch, this), done);
+    const what = async () => {
+      if (kind === 0) return this.onBatch(batch, this);
+      await this.onCopies(batch, this);
+      copies(this, batch);
+    };
+    return this.#job(waits, what, done);
   }
   copy(from, to, r, waits, done) {
     return this.#job(
@@ -238,6 +254,16 @@ export class Gpu {
           throw new Error("a copy of memory that's gone");
         if (r.pat === 12 && a.where !== "vram")
           throw new Error("only video memory is compressed");
+        for (const [va, o] of this.bound)
+          for (const [n, offset, stride] of [
+            [from, r.offset, r.stride],
+            [to, r.toOffset, r.toStride],
+          ])
+            if (o.buffer === n && o.pat === 0)
+              this.lays.rows(
+                va + offset - o.offset,
+                stride * (r.height - 1) + r.width,
+              );
         this.#rows(a.bytes, b.bytes, r);
       },
       done,
@@ -283,7 +309,14 @@ export class Gpu {
       )
         throw new Error(`no picture is ${width}x${height}, ${stride} a row`);
       if (where !== "vram") throw new Error("only video memory is shown");
+      // (And as whoever drew it says it lies: tiles aren't shown.)
+      const [address] = [...this.bound].find(([, b]) => b.buffer === buffer);
+      this.lays.say({
+        ...{ tiling: "LINEAR", pitch: stride, bytes: 4, samples: 1 },
+        ...{ width, height, address, layer: Math.ceil(height / 4) * 4 },
+      });
       this.shown = { buffer, width, height, stride };
+      this.onShow({ address, width, height, stride });
     };
     return this.#job(waits, show, done, [buffer]);
   }
@@ -307,6 +340,13 @@ export class Gpu {
           .get(b.buffer)
           .bytes.subarray(from, b.offset + b.size);
       }
+    return null;
+  }
+  /** Whose memory is at an address: "vram" or "system"; null: nobody's. */
+  where(address) {
+    for (const [va, b] of this.bound)
+      if (address >= va && address < va + b.size)
+        return this.buffers.get(b.buffer).where;
     return null;
   }
   /** Memory as the CPU has it (device.ts' Reach). */

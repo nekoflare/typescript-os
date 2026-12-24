@@ -4,6 +4,8 @@
 // doesn't go together is found here.
 //
 // Nothing of src/gfx/xe2/ is used: fields are by the decoder's names.
+import { sizeOf } from "./tiles.mjs";
+
 export function parse(text) {
   const commands = [];
   let command = null;
@@ -101,6 +103,8 @@ export function judge(commands, gpu, shaders) {
   const draws = [];
   let dirty = false; // whether something was drawn that isn't written back
   const drawnTo = new Set();
+  // (What a batch that's refused says of the memory isn't so.)
+  const lays = gpu.lays.copy();
   const no = (what) => {
     throw new Error(`${what} (draw ${draws.length + 1})`);
   };
@@ -139,6 +143,13 @@ export function judge(commands, gpu, shaders) {
       no(
         `${what}: ${size} bytes at 0x${address.toString(16)} aren't all there`,
       );
+  };
+  /** That a picture lies as the hardware has them, all of it there, and as everybody else says it does. */
+  const lies = (p, what) => {
+    if (p.bytes === undefined) no(`${what}: texels of format ${p.format}`);
+    covered(p.address, sizeOf(p), what);
+    if (gpu.where(p.address) !== "vram") no(`${what} isn't in video memory`);
+    lays.say(p);
   };
 
   for (const c of commands) {
@@ -329,7 +340,8 @@ export function judge(commands, gpu, shaders) {
             return void targets.push(null);
           same(`${what}: type`, t.type, buffer ? 4 : 1);
           same(`${what}: MOCS`, t.mocs, 2);
-          covered(t.address, t.size, what);
+          if (buffer) covered(t.address, t.elements, what);
+          else lies(t, what);
           if (use.kind === "target") {
             targets.push(t);
             same(`${what}: samples`, t.samples, samples);
@@ -369,18 +381,28 @@ export function judge(commands, gpu, shaders) {
     const test = get("3DSTATE_WM_DEPTH_STENCIL");
     if (test["Depth Test Enable"]) {
       same("depth", depth["Surface Type"], "SURFTYPE_2D");
-      covered(
-        depth["Surface Base Address"],
-        (depth["Surface Pitch"] + 1) * depth.Height,
+      same("depth's width", depth.Width + 1, first?.width);
+      same("depth's height", depth.Height + 1, first?.height);
+    }
+    if (depth["Surface Type"] === "SURFTYPE_2D")
+      lies(
+        {
+          ...{ bytes: 4, samples, between: true },
+          tiling: depth["Tiled Mode"],
+          pitch: depth["Surface Pitch"] + 1,
+          layer: depth["Surface QPitch"] * 4,
+          width: depth.Width + 1,
+          height: depth.Height + 1,
+          address: depth["Surface Base Address"],
+        },
         "depth",
       );
-      same("depth's width", depth.Width + 1, first?.width);
-      same(
-        "depth's tiles",
-        depth["Tiled Mode"],
-        samples > 1 ? "TILE64" : "TILE4",
-      );
-    }
+    // (They're drawn to at once, a pixel of one with that of another.)
+    for (const t of targets)
+      if (t !== null) {
+        same("a target's width", t.width, first?.width);
+        same("a target's height", t.height, first?.height);
+      }
     if (test["Depth Buffer Write Enable"] && !test["Depth Test Enable"])
       no("depth is written without a test");
 
@@ -456,33 +478,30 @@ export function judge(commands, gpu, shaders) {
   if (commands.at(-1)?.name !== "MI_BATCH_BUFFER_END")
     no("the batch has no end");
   if (dirty) no("what was drawn isn't written back at the end");
+  gpu.lays = lays;
   return draws;
 }
 
-/** A surface's state, by the hardware's own layout: as far as it's needed here. */
+/** Bytes of a texel, by its format's number. */
+const BYTES = { 0: 16, 2: 16, 132: 8, 192: 4, 207: 4, 216: 4, 320: 1 };
+/** A surface's state, by the hardware's own layout: as far as it's needed here (a picture's as tiles.mjs has them). */
 function surface(b) {
   const w = (i) => b.readUInt32LE(i * 4);
-  const type = w(0) >>> 29;
   const [width, height] = [(w(2) & 0x3fff) + 1, ((w(2) >>> 16) & 0x3fff) + 1];
-  const pitch = (w(3) & 0x3ffff) + 1;
-  const samples = 2 ** ((w(4) >>> 3) & 7);
-  const elements = width - 1 + (height - 1) * 128 + (w(3) >>> 21) * 2 ** 21 + 1;
-  const layer = (w(1) & 0x7fff) * 4;
+  const format = (w(0) >>> 18) & 0x1ff;
   return {
-    type,
-    format: (w(0) >>> 18) & 0x1ff,
+    type: w(0) >>> 29,
+    format,
+    bytes: BYTES[format],
     mocs: (w(1) >>> 24) & 0x7f,
+    tiling: ["LINEAR", "TILE64", "XMAJOR", "TILE4"][(w(0) >>> 12) & 3],
     width,
     height,
-    pitch,
-    samples,
-    elements,
+    pitch: (w(3) & 0x3ffff) + 1,
+    layer: (w(1) & 0x7fff) * 4,
+    samples: 2 ** ((w(4) >>> 3) & 7),
+    between: false,
+    elements: width - 1 + (height - 1) * 128 + (w(3) >>> 21) * 2 ** 21 + 1,
     address: w(8) + w(9) * 2 ** 32,
-    size:
-      type === 4
-        ? elements * pitch
-        : samples > 1
-          ? pitch * layer * samples
-          : pitch * height,
   };
 }

@@ -9,7 +9,7 @@ import type { Reach } from "../device";
 /** Pages' caching (PAT): written back; and that, but seeing what the CPU's caches have. */
 const CACHED = 0;
 const COHERENT = 1;
-/** Video memory comes in pieces of this size, the machine's in pages. */
+/** Video memory comes in pieces of this size, the machine's in pages. (Textures have to begin with a tile, and the biggest are as big as a piece: surfaces.ts.) */
 const PIECE = { vram: 64 * 1024, system: 4096 } as const;
 /** Addresses: from here on (what's below is nobody's, so that offsets taken for addresses are found), and below the end. */
 const FIRST = 2 ** 32;

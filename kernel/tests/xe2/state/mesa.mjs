@@ -61,6 +61,10 @@ export function program(source) {
     `${made}/src`,
     `${made}/src/intel`,
     `${made}/src/compiler`,
+    // (Those that blorp's own headers want.)
+    `${src}/src/compiler/nir`,
+    `${made}/src/compiler/nir`,
+    `${made}/src/intel/compiler/gen`,
   ];
   const libraries = [
     "intel/isl",
@@ -256,8 +260,8 @@ function fragmentOf({ about: { fs: f }, fs: code }, entryPoint) {
 
 // ---------------------------------------------------------------- the decoder
 
-/** What Mesa's decoder says of a batch: pieces of memory, [address, bytes], the batch first. */
-export function decode(pieces) {
+/** What Mesa's decoder says of a batch of an engine's ("render", "copy"): pieces of memory, [address, bytes], the batch first. */
+export function decode(pieces, engine = "render") {
   const file = path.join(os.tmpdir(), `xe2-batch-${process.pid}`);
   const out = [];
   for (const [address, bytes] of pieces) {
@@ -268,7 +272,7 @@ export function decode(pieces) {
   }
   fs.writeFileSync(file, Buffer.concat(out));
   try {
-    return run(DECODE, [file]);
+    return run(DECODE, [file, "--engine", engine]);
   } finally {
     fs.unlinkSync(file);
   }

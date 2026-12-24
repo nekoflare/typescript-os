@@ -3,11 +3,13 @@
 // buffers and textures has to be there when what was recorded after it is
 // drawn, and what's written later mustn't be; what's read back is what was
 // there; and what's destroyed is given back, but not before the GPU is done
-// with it. Shaders and Mesa's tools aren't needed.
+// with it. Textures are in tiles, whose copies are carried out, and looked
+// into, by tiles.mjs. Shaders and Mesa's tools aren't needed.
 //
 //   node tests/xe2/state/device.test.mjs [SEED]     (from kernel/)
 import { counting, load, random } from "../load.mjs";
 import { Gpu } from "./gpu.mjs";
+import { rowsOf } from "./tiles.mjs";
 
 const { createDevice, Words, PIPE_CONTROL } = await load(`
   export { createDevice } from "./src/gfx/xe2/device";
@@ -24,8 +26,10 @@ const open = (gpu) => createDevice(gpu, gpu.reach, {}, none);
 
 const PIXEL = {
   ...{ r8unorm: 1, bgra8unorm: 4, rg16uint: 4 },
-  ...{ rgba16float: 8, rgba32uint: 16 },
+  ...{ rgba16float: 8, rgba32uint: 16, rgba32float: 16 },
 };
+/** How often textures were in tiles of each kind. */
+const tiled = { LINEAR: 0, TILE4: 0, TILE64: 0 };
 
 for (let round = 0; round < 14; round++) {
   const gpu = new Gpu(() => below(round % 3 === 0 ? 2 : 9));
@@ -39,11 +43,8 @@ for (let round = 0; round < 14; round++) {
   const there = (t) => {
     const b = gpu.at(t.block.address);
     if (b === null) return null;
-    const [row, pitch, rows] = t.shape;
-    const out = new Uint8Array(row * rows);
-    for (let y = 0; y < rows; y++)
-      out.set(b.subarray(y * pitch, y * pitch + row), y * row);
-    return out;
+    if (t.w === undefined) return new Uint8Array(b.subarray(0, t.is.length));
+    return rowsOf(b, { ...t.o.lay, bytes: t.pixel });
   };
   gpu.onBatch = () => {
     for (const { t, was } of expected.shift()) {
@@ -62,20 +63,21 @@ for (let round = 0; round < 14; round++) {
         o,
         name: `a buffer of ${size}`,
         block: o.block,
-        shape: [size, size, 1],
         is: new Uint8Array(size),
       });
     } else {
-      const format = Object.keys(PIXEL)[below(5)];
-      const [w, h] = [1 + below(200), 1 + below(150)];
+      const format = Object.keys(PIXEL)[below(6)];
+      // (Some fill tiles of 64 KiB, which they're only in then.)
+      const full = next() < 0.3;
+      const side = (n) => (full ? 128 * (1 + below(2)) - below(4) : 1 + n);
+      const [w, h] = [side(below(200)), side(below(150))];
       const o = device.createTexture({ size: [w, h], format, usage: 0 });
       const row = w * PIXEL[format];
-      const shape = [row, o.lay.pitch, h];
+      tiled[o.lay.tiling]++;
       things.push({
         o,
         name: `a ${format} of ${w} by ${h}`,
         block: o.block,
-        shape,
         is: new Uint8Array(row * h),
         w,
         h,
@@ -127,7 +129,6 @@ for (let round = 0; round < 14; round++) {
       o,
       name: "the target",
       block: o.block,
-      shape: [row, o.lay.pitch, height],
       is: new Uint8Array(row * height),
       w: width,
       h: height,
@@ -214,6 +215,10 @@ for (let round = 0; round < 14; round++) {
   ok((await device.lost).reason === "destroyed", "it isn't lost");
 }
 
+for (const kind of ["TILE4", "TILE64"])
+  ok(tiled[kind] > 20, `${tiled[kind]} textures were of ${kind}`);
+ok(tiled.LINEAR === 0, "a texture is linear");
+
 // ---------------------------------------------------------------- much at once
 {
   // Whole buffers, and shaders' code, are one row to the driver: more than
@@ -269,6 +274,51 @@ for (let round = 0; round < 14; round++) {
     Buffer.compare(Buffer.from(pixels.buffer), picture) === 0,
     "the widest picture isn't what's read back",
   );
+  device.destroy();
+}
+
+// ---------------------------------------------------------------- the screen
+{
+  // What's shown is linear, as the display takes it, and what was drawn.
+  const gpu = new Gpu();
+  const { device, presenter } = await open(gpu);
+  const [w, h] = [333, 77];
+  const screen = presenter.CreateScreen(w, h);
+  const data = bytes(w * h * 4);
+  device.queue.writeTexture({ texture: screen }, data, { bytesPerRow: w * 4 }, [
+    w,
+    h,
+  ]);
+  let shown = 0;
+  gpu.onShow = ({ address, width, height, stride }) => {
+    shown++;
+    const all = gpu.at(address);
+    ok(width === w && height === h, `${width} by ${height} are shown`);
+    for (let y = 0; y < h; y++)
+      ok(
+        all
+          .subarray(y * stride, y * stride + w * 4)
+          .equals(data.subarray(y * w * 4, (y + 1) * w * 4)),
+        `row ${y} isn't what's shown`,
+      );
+  };
+  const box = { x0: 0, y0: 0, x1: w, y1: h };
+  await presenter.Show(device.createCommandEncoder(), screen, box, null);
+  ok(shown === 1, `${shown} pictures were shown`);
+  // And one in tiles is refused, by the display's own rules.
+  const other = device.createTexture({
+    size: [w, h],
+    format: "bgra8unorm",
+    usage: 0,
+  });
+  device.queue.writeTexture({ texture: other }, data, { bytesPerRow: w * 4 }, [
+    w,
+    h,
+  ]);
+  const e = await presenter
+    .Show(device.createCommandEncoder(), other, box, null)
+    .catch((x) => x.message);
+  ok(/ lies as TILE/.test(e), `a picture in tiles is shown: ${e}`);
   device.destroy();
 }
 
