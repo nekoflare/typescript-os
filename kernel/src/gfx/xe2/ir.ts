@@ -639,6 +639,11 @@ export class Builder {
 
 // ---------------------------------------------------------------- looking at one
 
+// (Every pass asks these of every node: one that has none is no reason to make a list.)
+const NO_VALUES: readonly Value[] = [];
+const NO_TEMPS: readonly Temp[] = [];
+const NO_BLOCKS: readonly Block[] = [];
+
 /** What a node reads, but for what's in its blocks. */
 export function argsOf(n: Node): readonly Value[] {
   switch (n.k) {
@@ -661,7 +666,7 @@ export function argsOf(n: Node): readonly Value[] {
     case "finish":
       return n.alive === null ? n.outputs : [n.alive, ...n.outputs];
   }
-  return [];
+  return NO_VALUES;
 }
 /** Has each value a node reads (but for what's in its blocks) be what `to` makes of it. */
 export function mapArgs(n: Node, to: (v: Value) => Value): void {
@@ -714,18 +719,22 @@ export function temps(n: Node): readonly Temp[] {
     case "peek":
       return n.dst.filter((t) => t !== null);
   }
-  return [];
+  return NO_TEMPS;
 }
 /** The blocks in one. */
 export function blocksOf(n: Node): readonly Block[] {
-  if (n.k === "if") return [n.then, n.else];
-  return n.k === "loop" ? [n.body] : [];
+  const { k } = n;
+  if (k === "if") return [n.then, n.else];
+  return k === "loop" ? [n.body] : NO_BLOCKS;
 }
 /** Every node, in the order they're in, each before those in its blocks. */
 export function each(block: Block, what: (n: Node) => void): void {
   for (const n of block) {
     what(n);
-    for (const b of blocksOf(n)) each(b, what);
+    if (n.k === "if") {
+      each(n.then, what);
+      each(n.else, what);
+    } else if (n.k === "loop") each(n.body, what);
   }
 }
 

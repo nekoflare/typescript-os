@@ -1,12 +1,13 @@
 // Fewer ifs, breaks, continues and loops: each costs a few instructions, and
 // keeps lanes apart that could go together.
-import { blocksOf, Builder, temps } from "../ir";
+import { Builder } from "../ir";
 import type { Block, Cell, Node, OpName, Program, Value } from "../ir";
 import { same } from "./algebra";
 import { rename } from "./simplify";
 
 type If = Extract<Node, { k: "if" }>;
 type Loop = Extract<Node, { k: "loop" }>;
+type Op = Extract<Node, { k: "op" }>;
 type Leave = "break" | "continue";
 
 /** What operations cost, in cheap instructions, where they aren't one. */
@@ -101,52 +102,32 @@ export function straighten(p: Program): boolean {
   /** What both sides begin with, or end with, is before the `if`, or after it. */
   function shared(n: If): { before: Block; after: Block } {
     const [before, after]: [Block, Block] = [[], []];
-    const inside = new Set<number>();
-    const own = (block: Block): void => {
-      for (const x of block) {
-        for (const t of temps(x)) inside.add(t.id);
-        blocksOf(x).forEach(own);
-      }
-    };
-    own(n.then);
-    own(n.else);
-    const outside = (v: Value): boolean => v.k === "const" || !inside.has(v.id);
-
+    // (Mostly there's nothing on one of them.)
+    if (n.then.length === 0 || n.else.length === 0) return { before, after };
+    // (What takes the same on both sides takes nothing that's made on one.)
+    marks++;
+    for (const y of n.else) if (y.k === "op") marked[markOf(y)] = marks;
     for (let i = 0; i < n.then.length; i++) {
       const x = n.then[i];
-      if (x.k !== "op" || !x.args.every(outside)) continue;
-      const j = n.else.findIndex(
-        (y) =>
-          y.k === "op" &&
-          y.op === x.op &&
-          y.dst.type === x.dst.type &&
-          y.args.every((v, a) => same(v, x.args[a])),
-      );
+      if (x.k !== "op" || marked[markOf(x)] !== marks) continue;
+      const j = sameIn(n.else, x);
       if (j < 0) continue;
       const [y] = n.else.splice(j, 1);
       n.then.splice(i--, 1);
       before.push(x);
-      inside.delete(x.dst.id);
-      if (y.k === "op") rename(n.else, new Map([[y.dst.id, x.dst]]));
+      if (y.k !== "op") continue;
+      rename(n.else, new Map([[y.dst.id, x.dst]]));
+      for (const y of n.else) if (y.k === "op") marked[markOf(y)] = marks;
     }
     // (Whoever leaves doesn't come to what's after it.)
     if (leaves(n.then) !== null || leaves(n.else) !== null)
       return { before, after };
-    const last = (
-      block: Block,
-      cell: Cell,
-    ): Extract<Node, { k: "set" }> | null => {
-      for (let i = block.length - 1; i >= 0; i--) {
-        const x = block[i];
-        if (x.k === "set" && x.cell === cell) return x;
-        if (names(x, cell)) return null;
-      }
-      return null;
-    };
+    if (!n.then.some(sets) || !n.else.some(sets)) return { before, after };
+    const [ends, others] = [lastSets(n.then), lastSets(n.else)];
     for (const x of [...n.then]) {
-      if (x.k !== "set" || !outside(x.value)) continue;
-      const y = last(n.else, x.cell);
-      if (last(n.then, x.cell) !== x || y === null) continue;
+      if (x.k !== "set") continue;
+      const y = others.get(x.cell);
+      if (ends.get(x.cell) !== x || y === undefined) continue;
       if (!same(x.value, y.value)) continue;
       n.then.splice(n.then.indexOf(x), 1);
       n.else.splice(n.else.indexOf(y), 1);
@@ -157,6 +138,8 @@ export function straighten(p: Program): boolean {
 
   /** Both sides of an `if` with little in them are done by all, and what cells get is chosen. */
   function chosen(n: If, into: Block): boolean {
+    // (Most have what can't be done by all.)
+    if (!n.then.every(plain) || !n.else.every(plain)) return false;
     let cost = 0;
     const cells = new Set<Cell>();
     for (const side of [n.then, n.else]) {
@@ -190,36 +173,84 @@ export function straighten(p: Program): boolean {
 
   function walk(block: Block): void {
     const out: Block = [];
-    for (const n of block) {
-      blocksOf(n).forEach(walk);
+    let other = false;
+    for (let i = 0; i < block.length; i++) {
+      const n = block[i];
+      if (n.k !== "if" && n.k !== "loop") {
+        out.push(n);
+        continue;
+      }
       if (n.k === "loop") {
+        walk(n.body);
         const body = once(n);
         if (body !== null) {
-          changed = true;
+          changed = other = true;
           out.push(...body);
           continue;
         }
         if (has(n.body, "continue")) tail(n.body, "continue");
-      }
-      if (n.k !== "if") {
         out.push(n);
         continue;
       }
+      walk(n.then);
+      walk(n.else);
       const { before, after } = shared(n);
       out.push(...before);
       const gone = chosen(n, out);
       if (!gone) out.push(n);
       out.push(...after);
-      changed ||= gone || before.length + after.length > 0;
+      if (gone || before.length + after.length > 0) changed = other = true;
     }
-    block.splice(0, block.length, ...out);
+    if (other) block.splice(0, block.length, ...out);
   }
   walk(p.body);
   return changed;
 }
 
-/** Whether a node has to do with a cell, or anything inside of it has. */
-function names(n: Node, cell: Cell): boolean {
-  if ((n.k === "get" || n.k === "set") && n.cell === cell) return true;
-  return blocksOf(n).some((b) => b.some((x) => names(x, cell)));
+const plain = (n: Node): boolean =>
+  n.k === "op" || n.k === "set" || n.k === "get";
+const sets = (n: Node): boolean => n.k === "set";
+
+/** For ops of an `if`'s one side, by what they take: which `if` had such a one last. Most of the other's are told by it that they're not there. */
+const marked = new Int32Array(1024);
+let marks = 0;
+function markOf({ args }: Op): number {
+  let mark = 0;
+  for (let i = 0; i < args.length; i++) {
+    const v = args[i];
+    mark = Math.imul(mark, 31) + (v.k === "temp" ? v.id : v.bits);
+  }
+  return mark & 1023;
+}
+
+/** Where the first op in a block is that does the same as `x`, or -1. */
+function sameIn(block: Block, x: Op): number {
+  for (let j = 0; j < block.length; j++) {
+    const y = block[j];
+    if (y.k !== "op" || y.op !== x.op || y.dst.type !== x.dst.type) continue;
+    let i = 0;
+    while (i < y.args.length && same(y.args[i], x.args[i])) i++;
+    if (i === y.args.length) return j;
+  }
+  return -1;
+}
+
+/** Of each cell that's set in a block itself: the node, if nothing after it there has to do with the cell. */
+function lastSets(block: Block): Map<Cell, Extract<Node, { k: "set" }>> {
+  const out = new Map<Cell, Extract<Node, { k: "set" }>>();
+  const named = new Set<Cell>();
+  for (let i = block.length - 1; i >= 0; i--) {
+    const n = block[i];
+    if (n.k === "set" && !named.has(n.cell)) out.set(n.cell, n);
+    name(n, named);
+  }
+  return out;
+}
+/** `into` gets the cells that a node, or anything inside of it, has to do with. */
+function name(n: Node, into: Set<Cell>): void {
+  if (n.k === "get" || n.k === "set") into.add(n.cell);
+  else if (n.k === "if") {
+    for (const x of n.then) name(x, into);
+    for (const x of n.else) name(x, into);
+  } else if (n.k === "loop") for (const x of n.body) name(x, into);
 }

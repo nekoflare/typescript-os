@@ -2,11 +2,11 @@
 // loops. Such values take a sixteenth of the room and one instruction for one
 // lane, and are what offsets of big loads have to be.
 import { argsOf, temps } from "../ir";
-import type { Block, Cell, Node, Program, Value } from "../ir";
-import { cellsSet } from "./simplify";
+import type { Block, Node, Program, Value } from "../ir";
+import { Sets } from "./sets";
 
-/** Cells that not all lanes which run have the same in, though each set of them was of a uniform value. */
-type Mixed = Set<Cell>;
+/** Cells (sets.ts) that not all lanes which run have the same in, though each set of them was of a uniform value. */
+type Mixed = number;
 /** The innermost loop, while its body is looked at. */
 type Around = {
   /** How many `if`s that aren't uniform there are between it and here. */
@@ -45,115 +45,138 @@ type Around = {
  */
 export function uniformity(program: Program): void {
   let changed = true;
-  /** What was found of loops stays: there's only ever more of it. */
-  const heads = new Map<Node, Mixed>();
+  const cells = new Sets(program);
+  /**
+   * The cells that are set in an `if`'s sides; or in a loop, and which are
+   * mixed at the beginning of its turns. What was found of loops stays:
+   * there's only ever more of it.
+   */
+  const inside = new Map<Node, readonly [number, number]>();
 
-  const begin = (block: Block): void => {
-    for (const n of block) {
-      for (const t of temps(n)) t.uniform = true;
-      if (n.k === "if" || n.k === "loop") n.uniform = true;
-      if (n.k === "if") {
-        begin(n.then);
-        begin(n.else);
-      } else if (n.k === "loop") begin(n.body);
+  /** `sets` gets the cells that are set in `block`. */
+  const begin = (block: Block, sets: number): void => {
+    for (let i = 0; i < block.length; i++) {
+      const n = block[i];
+      if (n.k === "op") n.dst.uniform = true;
+      else if (n.k === "set") cells.add(sets, n.cell);
+      else if (n.k === "if" || n.k === "loop") {
+        n.uniform = true;
+        const own = [cells.make(), cells.make()] as const;
+        inside.set(n, own);
+        begin(n.k === "if" ? n.then : n.body, own[0]);
+        if (n.k === "if") begin(n.else, own[1]);
+        cells.join(sets, own[0]);
+        if (n.k === "if") cells.join(sets, own[1]);
+      } else for (const t of temps(n)) t.uniform = true;
     }
   };
-  begin(program.body);
+  begin(program.body, cells.make());
   for (const c of program.cells) c.uniform = true;
 
   const not = (x: { uniform: boolean }): void => {
     if (x.uniform) changed = true;
     x.uniform = false;
   };
-  const uniform = (v: Value): boolean => v.k === "const" || v.uniform;
+  const uniform = (args: readonly Value[]): boolean => {
+    for (let i = 0; i < args.length; i++) {
+      const v = args[i];
+      if (v.k === "temp" && !v.uniform) return false;
+    }
+    return true;
+  };
 
-  /** What's mixed after `block`, by what is before it; null if nobody comes there. */
-  function walk(
-    block: Block,
-    mixed: Mixed,
-    around: Around | null,
-  ): Mixed | null {
-    for (const n of block)
+  /** Has `mixed`, what's mixed before `block`, be what is after it; false if nobody comes there. */
+  function walk(block: Block, mixed: Mixed, around: Around | null): boolean {
+    for (let i = 0; i < block.length; i++) {
+      const n = block[i];
       switch (n.k) {
+        case "op":
+          if (n.dst.uniform && !uniform(n.args)) not(n.dst);
+          break;
         case "get":
-          if (mixed.has(n.cell)) not(n.cell);
+          if (cells.has(mixed, n.cell)) not(n.cell);
           if (!n.cell.uniform) not(n.dst);
           break;
         case "set":
-          if (!uniform(n.value)) not(n.cell);
-          mixed.delete(n.cell);
+          if (n.value.k === "temp" && !n.value.uniform) not(n.cell);
+          cells.delete(mixed, n.cell);
           for (let a = around; a !== null; a = a.outer)
-            if (a.waiting && !a.head.has(n.cell)) {
-              a.head.add(n.cell);
+            if (a.waiting && !cells.has(a.head, n.cell)) {
+              cells.add(a.head, n.cell);
               changed = true;
             }
           break;
         case "if": {
-          if (!uniform(n.test)) not(n);
-          if (n.uniform) {
-            const yes = walk(n.then, new Set(mixed), around);
-            const no = walk(n.else, new Set(mixed), around);
-            if (yes === null && no === null) return null;
-            mixed = new Set([...(yes ?? []), ...(no ?? [])]);
-            break;
-          }
-          if (around !== null) around.apart++;
-          const yes = walk(n.then, new Set(mixed), around);
-          const second = new Set([...mixed, ...cellsSet(n.then)]);
+          if (n.test.k === "temp" && !n.test.uniform) not(n);
+          const mark = cells.mark();
+          const second = cells.copyOf(mixed);
+          const apart = !n.uniform;
+          const [one, other] = inside.get(n)!;
+          if (apart) cells.join(second, one);
+          if (apart && around !== null) around.apart++;
+          const yes = walk(n.then, mixed, around);
           const no = walk(n.else, second, around);
-          if (around !== null) around.apart--;
-          if (yes === null && no === null) return null;
-          mixed = new Set(no ?? []);
-          if (yes !== null)
-            for (const c of [...yes, ...cellsSet(n.else)]) mixed.add(c);
+          if (apart && around !== null) around.apart--;
+          if (yes && apart) cells.join(mixed, other);
+          if (yes && no) cells.join(mixed, second);
+          else if (no) cells.copy(mixed, second);
+          cells.release(mark);
+          if (!yes && !no) return false;
           break;
         }
         case "loop": {
-          let head = heads.get(n);
-          if (head === undefined) heads.set(n, (head = new Set()));
-          for (const c of mixed) head.add(c);
+          const [sets, head] = inside.get(n)!;
+          cells.join(head, mixed);
+          const mark = cells.mark();
+          const before = cells.make();
+          const now = cells.make();
+          const after = cells.make();
           let a: Around;
-          let before: number;
           do {
-            before = head.size;
+            cells.copy(before, head);
+            cells.copy(now, head);
+            cells.clear(after);
             a = {
               apart: 0,
               waiting: false,
               uneven: false,
               head,
-              after: new Set(),
+              after,
               outer: around,
             };
-            const end = walk(n.body, new Set(head), a);
-            for (const c of end ?? []) head.add(c);
-          } while (head.size > before);
-          mixed = a.after;
+            if (walk(n.body, now, a)) cells.join(head, now);
+          } while (cells.join(before, head));
+          cells.copy(mixed, after);
+          cells.release(mark);
           if (!a.uneven) break;
           not(n);
-          for (const c of cellsSet(n.body)) mixed.add(c);
+          cells.join(mixed, sets);
           break;
         }
         case "break":
           if (around!.apart > 0 || around!.waiting) around!.uneven = true;
-          for (const c of mixed) around!.after.add(c);
-          return null;
+          cells.join(around!.after, mixed);
+          return false;
         case "continue":
           if (around!.apart > 0) around!.waiting = true;
-          for (const c of mixed) around!.head.add(c);
-          return null;
+          cells.join(around!.head, mixed);
+          return false;
         case "input":
         case "peek":
         case "sample":
         case "fetch":
-          temps(n).forEach(not);
+          for (const t of temps(n)) not(t);
           break;
         default:
-          if (!argsOf(n).every(uniform)) temps(n).forEach(not);
+          if (!uniform(argsOf(n))) for (const t of temps(n)) not(t);
       }
-    return mixed;
+    }
+    return true;
   }
+  const none = cells.make();
   while (changed) {
     changed = false;
-    walk(program.body, new Set(), null);
+    cells.clear(none);
+    walk(program.body, none, null);
   }
 }

@@ -1,5 +1,5 @@
 // What's the same in every turn of a loop is worked out before it.
-import { argsOf, blocksOf, temps } from "../ir";
+import { argsOf, temps } from "../ir";
 import type { Block, Cell, Node, Program, Value } from "../ir";
 import { costOf } from "./branches";
 import { cellsSet } from "./simplify";
@@ -14,22 +14,44 @@ type Loop = Extract<Node, { k: "loop" }>;
  */
 export function hoist(p: Program): boolean {
   let any = false;
+  // Of each temp, by its id: the last loop that was looked at which makes it,
+  // and the last that reads it, and how often. (Loops are numbered as they're
+  // looked at: so there's nothing to clear for the next.)
+  const inside = new Int32Array(p.next);
+  const reader = new Int32Array(p.next);
+  const read = new Int32Array(p.next);
+  let now = 0;
+
+  const fixed = (v: Value): boolean => v.k === "const" || inside[v.id] !== now;
+  const allFixed = (args: readonly Value[]): boolean => {
+    for (let i = 0; i < args.length; i++) if (!fixed(args[i])) return false;
+    return true;
+  };
+  /** Notes what a block makes and reads. */
+  function look(block: Block): void {
+    for (let i = 0; i < block.length; i++) {
+      const n = block[i];
+      const args = argsOf(n);
+      for (let j = 0; j < args.length; j++) {
+        const v = args[j];
+        if (v.k === "const") continue;
+        if (reader[v.id] !== now) read[v.id] = 0;
+        reader[v.id] = now;
+        read[v.id]++;
+      }
+      if (n.k === "op") inside[n.dst.id] = now;
+      else if (n.k === "if") {
+        look(n.then);
+        look(n.else);
+      } else if (n.k === "loop") look(n.body);
+      else for (const t of temps(n)) inside[t.id] = now;
+    }
+  }
 
   function out(loop: Loop): Block {
-    const inside = new Set<number>();
-    /** How often each temp is read in the loop. */
-    const read = new Map<number, number>();
-    const look = (block: Block): void => {
-      for (const n of block) {
-        for (const t of temps(n)) inside.add(t.id);
-        for (const v of argsOf(n))
-          if (v.k === "temp") read.set(v.id, (read.get(v.id) ?? 0) + 1);
-        blocksOf(n).forEach(look);
-      }
-    };
+    now++;
     look(loop.body);
     const sets: Set<Cell> = cellsSet(loop.body);
-    const fixed = (v: Value): boolean => v.k === "const" || !inside.has(v.id);
 
     const worth = (n: Node): boolean => {
       switch (n.k) {
@@ -37,8 +59,9 @@ export function hoist(p: Program): boolean {
           return !sets.has(n.cell);
         case "op": {
           if (n.dst.uniform || costOf(n.op) > 2) return true;
-          const lanes = n.args.filter((v) => v.k === "temp" && !v.uniform);
-          return lanes.some((v) => v.k === "temp" && read.get(v.id) === 1);
+          for (const v of n.args)
+            if (v.k === "temp" && !v.uniform && read[v.id] === 1) return true;
+          return false;
         }
         case "load":
         case "sample":
@@ -53,13 +76,16 @@ export function hoist(p: Program): boolean {
     const take = (block: Block, always: boolean): void => {
       for (let i = 0; i < block.length; i++) {
         const n = block[i];
-        const cheap = n.k === "op" && n.dst.uniform && costOf(n.op) <= 1;
-        if (argsOf(n).every(fixed) && (always || cheap) && worth(n)) {
+        const args = argsOf(n);
+        if (
+          allFixed(args) &&
+          (always || (n.k === "op" && n.dst.uniform && costOf(n.op) <= 1)) &&
+          worth(n)
+        ) {
           block.splice(i--, 1);
           taken.push(n);
-          for (const t of temps(n)) inside.delete(t.id);
-          for (const v of argsOf(n))
-            if (v.k === "temp") read.set(v.id, read.get(v.id)! - 1);
+          for (const t of temps(n)) inside[t.id] = 0;
+          for (const v of args) if (v.k === "temp") read[v.id]--;
         } else if (n.k === "if") {
           take(n.then, false);
           take(n.else, false);
@@ -74,8 +100,12 @@ export function hoist(p: Program): boolean {
     for (let i = 0; i < block.length; i++) {
       const n = block[i];
       // (Inner ones first: what comes out of them may go on.)
-      blocksOf(n).forEach(walk);
+      if (n.k === "if") {
+        walk(n.then);
+        walk(n.else);
+      }
       if (n.k !== "loop") continue;
+      walk(n.body);
       const taken = out(n);
       if (taken.length === 0) continue;
       block.splice(i, 0, ...taken);

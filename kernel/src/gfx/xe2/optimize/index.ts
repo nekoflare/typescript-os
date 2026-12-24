@@ -16,6 +16,22 @@ export type How = {
   watch: ((pass: string) => void) | null;
 };
 
+// The passes of a round are gone through up to a few dozen times for a big
+// shader, in the kernel, before an app's first frame. So a pass takes as long
+// as the program is, and no longer:
+//
+// - Nothing's copied at each `if` or loop, nor asked of all that's inside of
+//   it: with ifs in ifs that's quadratic. Cells are in sets that are bits
+//   (sets.ts), or noted as they change and put back (simplify.ts); what's in
+//   a block is found once, from the innermost on (needed.ts, uniform.ts).
+// - What's known of temps is in arrays, by their ids (all are below
+//   Program.next). A Map takes several times as long.
+// - A pass says false only if it has changed nothing, and true only if it
+//   has: rounds go on as long as one says true.
+// - In what's done for every node there are no closures, and no lists that
+//   are only made to be gone over: no `const [a, b] = args`, map(), slice() or
+//   `{ ...node }`. In our compiled code each costs as much as all the rest.
+
 /** So often at most: it's done long before. */
 const ROUNDS = 12;
 
@@ -57,11 +73,21 @@ export function optimize(
     watch?.(name);
     return did === true;
   };
+  // (A pass that would find the program as it left it isn't run: the last two
+  // of a round if those before them did nothing. dropUnneeded() has left
+  // nothing to do for itself then; straighten() may have, unless it was none.)
   const settle = (): void => {
+    let straight = false;
     for (let i = 0, more = true; more && i < ROUNDS; i++) {
       more = pass("simplify", simplify(program, exact));
-      more = pass("straighten", straighten(program)) || more;
-      more = pass("needed", dropUnneeded(program)) || more;
+      if (more || !straight) {
+        straight = !pass("straighten", straighten(program));
+        more ||= !straight;
+      }
+      if (!more && i > 0) break;
+      const dropped = pass("needed", dropUnneeded(program));
+      straight &&= !dropped;
+      more ||= dropped;
     }
   };
   settle();

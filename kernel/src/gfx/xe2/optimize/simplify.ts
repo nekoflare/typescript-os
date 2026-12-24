@@ -2,16 +2,7 @@
 // each place: which values are there already, what cells have in them, which
 // way was gone. What comes to the same as something that's there is that, and
 // what never runs goes.
-import {
-  argsOf,
-  blocksOf,
-  COMMUTES,
-  each,
-  FALSE,
-  mapArgs,
-  temps,
-  TRUE,
-} from "../ir";
+import { argsOf, blocksOf, COMMUTES, each, FALSE, mapArgs, TRUE } from "../ir";
 import type {
   Binding,
   Block,
@@ -23,57 +14,53 @@ import type {
   Temp,
   Value,
 } from "../ir";
-import { instead, same } from "./algebra";
+import { algebra, same } from "./algebra";
 import type { OpNode } from "./algebra";
 
 type Load = Extract<Node, { k: "load" }>;
-/** Of a block: what's worked out in it, for it and the blocks inside of it. */
-class Scope {
-  readonly made = new Map<string, Temp>();
-  /** Messages: their results' temps, by component. */
-  readonly got = new Map<string, (Temp | null)[]>();
-  readonly loads = new Map<string, { node: Load; scope: Scope }>();
-  readonly defined = new Set<number>();
-  /** What's a constant here: the test of an `if` that this is a side of. */
-  readonly facts = new Map<number, Value>();
-  constructor(readonly outer: Scope | null) {}
-
-  find<T>(what: (s: Scope) => T | undefined): T | undefined {
-    for (let s: Scope | null = this; s !== null; s = s.outer) {
-      const x = what(s);
-      if (x !== undefined) return x;
-    }
-    return undefined;
-  }
-  sees(v: Value): boolean {
-    return (
-      v.k === "const" ||
-      this.find((s) => s.defined.has(v.id) || undefined) === true
-    );
-  }
-}
-/** What's in the cells of which that's known; null: nobody comes here. */
-type Cells = Map<Cell, Value> | null;
+type If = Extract<Node, { k: "if" }>;
+type Loop = Extract<Node, { k: "loop" }>;
+/**
+ * A block, while it and those inside of it are walked: what's known there and
+ * not outside of it, to be forgotten at its end. All that's known is kept once,
+ * by what it's of, and not a map for each block: they're many, and small.
+ */
+type Scope = {
+  /** How many ops, facts and temps to be seen there were before it. */
+  readonly ops: number;
+  readonly facts: number;
+  readonly seen: number;
+  /** Temps that came to be seen from here while a block inside of it was walked. */
+  late: number[] | null;
+  /** Names of messages, and of loads. */
+  names: string[] | null;
+};
+/** What one side of an `if` comes to. */
+type Side = {
+  readonly block: Block;
+  /** Whether anybody comes to its end. */
+  readonly comes: boolean;
+  /** Cells that have something else in them then, each once, and what; undefined: that's not known. */
+  readonly cells: readonly number[];
+  readonly values: readonly (Value | undefined)[];
+};
 
 const key = (v: Value): string =>
   v.k === "temp" ? `%${v.id}` : `${v.type}${v.bits}`;
 const at = (b: Binding): string => `${b.group}.${b.binding}`;
+/** What ops are found by; that it's right is seen from the op itself. */
+const hashOf = (v: Value): number =>
+  v.k === "temp" ? v.id : Math.imul(v.bits, 0x2545f491) ^ 0x5bd1e995;
+const HASH = 0x9e3779b1;
 
-/** What's known where several ways come together: what's the same on each, and to be seen from `scope`. */
-function together(ways: Cells[], scope: Scope): Cells {
-  const [one, ...others] = ways.filter((w) => w !== null);
-  if (one === undefined) return null;
-  const all = new Map<Cell, Value>();
-  for (const [cell, v] of one)
-    if (
-      scope.sees(v) &&
-      others.every((o) => {
-        const x = o.get(cell);
-        return x !== undefined && same(x, v);
-      })
-    )
-      all.set(cell, v);
-  return all;
+/** Whether they're the same operands, those of an op that COMMUTES in either order. */
+function alike(op: OpName, a: readonly Value[], b: readonly Value[]): boolean {
+  const n = a.length;
+  if (n > 2 && !same(a[2], b[2])) return false;
+  if (same(a[0], b[0])) {
+    if (n < 2 || same(a[1], b[1])) return true;
+  }
+  return n > 1 && COMMUTES.has(op) && same(a[0], b[1]) && same(a[1], b[0]);
 }
 
 /** Cells that are set in a block, or in those inside of it. */
@@ -84,69 +71,230 @@ export function cellsSet(block: Block, into = new Set<Cell>()): Set<Cell> {
   return into;
 }
 
+/**
+ * What simplify() has of each temp, by its id. The arrays are kept from one
+ * walk to the next, as making them anew took a good part of one. Between two
+ * there's nothing in them (or a shader would stay in memory), unless one
+ * threw.
+ */
+const kept = {
+  instead: [] as (Value | undefined)[],
+  ops: [] as (OpNode | null)[],
+  seen: [] as boolean[],
+  busy: false,
+};
+function grow(): void {
+  kept.instead.push(undefined);
+  kept.ops.push(null);
+  kept.seen.push(false);
+}
+function clear(count: number): void {
+  const { instead, ops, seen } = kept;
+  for (let i = 0; i < count; i++) {
+    instead[i] = undefined;
+    ops[i] = null;
+    seen[i] = false;
+  }
+  kept.busy = false;
+}
+/** With room for so many. */
+function begun(count: number): typeof kept {
+  if (kept.busy) clear(kept.ops.length);
+  while (kept.ops.length < count) grow();
+  kept.busy = true;
+  return kept;
+}
+
 /** True if there was anything to do. `exact`: as algebra.ts has it. */
 export function simplify(p: Program, exact: boolean): boolean {
   let changed = false;
-  /** Temps that are something else now. */
-  const now = new Map<number, Value>();
-  const ops = new Map<number, OpNode>();
 
-  /** The block that's written: where it goes, and what's seen from there. */
+  // Of each temp, by its id: what it is instead, or what it is here, as the
+  // test of an `if` that this is a side of says so (it's never both); the op
+  // that makes it; whether it's seen from here.
+  const { instead, ops, seen } = begun(p.next);
+  /** Those that are seen, in the order they came to be. */
+  const inSight: number[] = [];
+  let sights = 0;
+  /** Those that facts were learnt of, in order, and what was known of each before. */
+  const learnt: number[] = [];
+  const unlearnt: (Value | undefined)[] = [];
+
+  // Ops whose results can be had again, those of the innermost block last; by
+  // their operands' hash the last one, and for each the one before it there.
+  const made: OpNode[] = [];
+  let count = 0;
+  const hashes: number[] = [];
+  const before: number[] = [];
+  const shift = Math.max(0, Math.clz32(p.next) - 1);
+  const last = new Int32Array(2 ** (32 - shift)).fill(-1);
+
+  /** Messages' results, by component, and loads; and where they are. */
+  const messages = new Map<
+    string,
+    { readonly dst: (Temp | null)[]; readonly scope: Scope }
+  >();
+  const loads = new Map<
+    string,
+    { readonly node: Load; readonly scope: Scope }
+  >();
+
+  // What's in each cell, by its number, if that's known; and what was, in the
+  // order it was changed, to go back to where an `if` or a loop began.
+  const numbers = new Int32Array(p.next);
+  const cells = p.cells.length;
+  const nothing = (): (Value | undefined)[] => {
+    const all: (Value | undefined)[] = [];
+    for (let c = 0; c < cells; c++) all.push(undefined);
+    return all;
+  };
+  const held = nothing();
+  for (let c = 0; c < cells; c++) numbers[p.cells[c].id] = c;
+  const trail: number[] = [];
+  const old: (Value | undefined)[] = [];
+  /** For whoever goes over cells: which it had already, and one more value of each. */
+  const mark = new Int32Array(cells);
+  let marks = 0;
+  const other = nothing();
+
+  /** The block that's written. */
   let out: Block = [];
-  let scope = new Scope(null);
+  const begin = (): Scope => ({
+    ops: count,
+    facts: learnt.length,
+    seen: sights,
+    late: null,
+    names: null,
+  });
+  let scope = begin();
   let line = 0;
+
+  function end(s: Scope): void {
+    while (sights > s.seen) seen[inSight[--sights]] = false;
+    if (s.late !== null) for (const id of s.late) seen[id] = false;
+    if (s.names !== null)
+      for (const name of s.names) {
+        messages.delete(name);
+        loads.delete(name);
+      }
+    while (count > s.ops) {
+      count--;
+      last[hashes[count]] = before[count];
+    }
+    while (learnt.length > s.facts) instead[learnt.pop()!] = unlearnt.pop();
+  }
+  const see = (t: Temp): void => {
+    seen[t.id] = true;
+    if (sights === inSight.length) inSight.push(t.id);
+    else inSight[sights] = t.id;
+    sights++;
+  };
+  /** From where another message was that gives it, too. */
+  const seeFrom = (t: Temp, from: Scope): void => {
+    seen[t.id] = true;
+    (from.late ??= []).push(t.id);
+  };
+  const named = (name: string): void => {
+    (scope.names ??= []).push(name);
+  };
+  const sees = (v: Value): boolean => v.k === "const" || seen[v.id];
+
+  const put = (cell: number, v: Value | undefined): void => {
+    const was = held[cell];
+    if (was === v) return;
+    trail.push(cell);
+    old.push(was);
+    held[cell] = v;
+  };
+  const back = (to: number): void => {
+    while (trail.length > to) held[trail.pop()!] = old.pop();
+  };
 
   const value = (v: Value): Value => {
     let x = v;
     while (x.k === "temp") {
-      const { id } = x;
-      const next = now.get(id) ?? scope.find((s) => s.facts.get(id));
+      const next = instead[x.id];
       if (next === undefined) return x;
       x = next;
     }
     return x;
   };
   const replace = (t: Temp, v: Value): void => {
-    now.set(t.id, v);
+    instead[t.id] = v;
     changed = true;
   };
   /** The same bits, though they may be got as another type. */
-  const again = (t: Temp, other: Temp): void => {
+  const again = (t: Temp, there: Temp): void => {
     const v =
-      other.type === t.type ? other : known.make("bits", [other], t.type);
+      there.type === t.type ? there : known.make("bits", [there], t.type);
     replace(t, v);
   };
-  const define = (n: Node): void => {
-    for (const t of temps(n)) scope.defined.add(t.id);
-    out.push(n);
-  };
-  const def = (v: Value): OpNode | null =>
-    v.k === "temp" ? (ops.get(v.id) ?? null) : null;
+  const def = (v: Value): OpNode | null => (v.k === "temp" ? ops[v.id] : null);
 
-  /** An op's value: one that's there, or that of a node that's put here, with `dst` if it's given. */
+  /** An op's value: one that's there, or that of a node that's put here: `node`, if it's given. */
   function make(
     op: OpName,
-    given: Value[],
+    given: readonly Value[],
     type: IrType,
-    dst: Temp | null,
+    node: OpNode | null,
   ): Value {
-    let args = given.map(value);
-    if (COMMUTES.has(op) && args[0].k === "const" && args[1].k !== "const")
-      args = [args[1], args[0], ...args.slice(2)];
-    const other = instead(op, args, type, known);
-    if (other !== null) return value(other);
-    const keys = args.map(key);
-    if (COMMUTES.has(op) && keys[0] > keys[1])
-      [keys[0], keys[1]] = [keys[1], keys[0]];
-    const name = `${op} ${type} ${keys.join()}`;
-    const there = scope.find((s) => s.made.get(name));
-    if (there !== undefined) return value(there);
-    const t: Temp = dst ?? { k: "temp", id: p.next++, type, uniform: false };
-    const node: OpNode = { k: "op", op, dst: t, args, line };
-    ops.set(t.id, node);
-    scope.made.set(name, t);
-    define(node);
-    return t;
+    const n = given.length;
+    let a = value(given[0]);
+    let b = n > 1 ? value(given[1]) : a;
+    const c = n > 2 ? value(given[2]) : a;
+    if (n > 1 && a.k === "const" && b.k !== "const" && COMMUTES.has(op)) {
+      const first = a;
+      a = b;
+      b = first;
+    }
+    // (Mostly they're what they were.)
+    const args =
+      node !== null &&
+      a === given[0] &&
+      (n < 2 || b === given[1]) &&
+      (n < 3 || c === given[2])
+        ? node.args
+        : n === 1
+          ? [a]
+          : n === 2
+            ? [a, b]
+            : [a, b, c];
+    const better = simpler(op, args, type);
+    if (better !== null) return value(better);
+    let hash = hashOf(a);
+    if (n > 1) hash += hashOf(b);
+    if (n > 2) hash ^= Math.imul(hashOf(c), 31);
+    hash = Math.imul(hash, HASH) >>> shift;
+    for (let i = last[hash]; i >= 0; i = before[i]) {
+      const there = made[i];
+      if (
+        there.op === op &&
+        there.dst.type === type &&
+        alike(op, args, there.args)
+      )
+        return value(there.dst);
+    }
+    let it = node;
+    if (it === null) {
+      const dst: Temp = { k: "temp", id: p.next++, type, uniform: false };
+      if (dst.id === ops.length) grow();
+      it = { k: "op", op, dst, args, line };
+    } else it.args = args;
+    const { dst } = it;
+    ops[dst.id] = it;
+    if (count === made.length) {
+      made.push(it);
+      hashes.push(hash);
+      before.push(last[hash]);
+    } else {
+      made[count] = it;
+      hashes[count] = hash;
+      before[count] = last[hash];
+    }
+    last[hash] = count++;
+    see(dst);
+    out.push(it);
+    return dst;
   }
   const known = {
     def,
@@ -154,166 +302,296 @@ export function simplify(p: Program, exact: boolean): boolean {
       make(op, args, type, null),
     exact,
   };
+  const simpler = algebra(known);
 
-  /** What's true once `test` is known to be `is`. */
-  function learn(into: Scope, test: Value, is: boolean): void {
+  function fact(t: Temp, v: Value): void {
+    learnt.push(t.id);
+    unlearnt.push(instead[t.id]);
+    instead[t.id] = v;
+  }
+  /** What's true here once `test` is known to be `is`. */
+  function learn(test: Value, is: boolean): void {
     if (test.k !== "temp") return;
-    into.facts.set(test.id, is ? TRUE : FALSE);
-    const n = ops.get(test.id);
-    if (n === undefined) return;
+    fact(test, is ? TRUE : FALSE);
+    const n = ops[test.id];
+    if (n === null) return;
     const { op, args } = n;
-    if (op === "bnot") learn(into, args[0], !is);
+    if (op === "bnot") learn(args[0], !is);
     if ((op === "band" && is) || (op === "bor" && !is))
-      for (const a of args) learn(into, a, is);
+      for (const a of args) learn(a, is);
     if (
       ((op === "ieq" && is) || (op === "ine" && !is)) &&
       args[0].k === "temp" &&
       args[1].k === "const"
     )
-      into.facts.set(args[0].id, args[1]);
+      fact(args[0], args[1]);
   }
 
-  /** The cells at each break of the loop that's walked. */
-  let leaves: Cells[] = [];
-
-  function walkIn(block: Block, inner: Scope, cells: Cells): [Block, Cells] {
-    const [block0, scope0, line0] = [out, scope, line];
-    [out, scope] = [[], inner];
-    const after = walk(block, cells);
-    const made = out;
-    [out, scope, line] = [block0, scope0, line0];
-    return [made, after];
-  }
-
-  /** Puts what's left of `block` to `out`. */
-  function walk(block: Block, cells: Cells): Cells {
-    for (const n of block) {
-      if (cells === null) {
-        changed = true;
-        break;
+  // Of the loop that's walked, and those it's in: how many breaks there were
+  // so far, and what's in the cells at each of them alike.
+  const leaves: number[] = [];
+  const left: (Value | undefined)[][] = [];
+  let depth = -1;
+  function leave(): void {
+    const all = left[depth];
+    if (leaves[depth]++ === 0) for (let c = 0; c < cells; c++) all[c] = held[c];
+    else
+      for (let c = 0; c < cells; c++) {
+        const v = all[c];
+        if (v === undefined) continue;
+        const x = held[c];
+        if (x === undefined || !same(x, v)) all[c] = undefined;
       }
+  }
+
+  function side(block: Block, test: Value, is: boolean): Side {
+    const out0 = out;
+    const scope0 = scope;
+    const line0 = line;
+    const from = trail.length;
+    out = [];
+    scope = begin();
+    learn(test, is);
+    const comes = walk(block);
+    const cells: number[] = [];
+    const values: (Value | undefined)[] = [];
+    if (comes) {
+      marks++;
+      for (let i = from; i < trail.length; i++) {
+        const c = trail[i];
+        if (mark[c] === marks) continue;
+        mark[c] = marks;
+        cells.push(c);
+        values.push(held[c]);
+      }
+    }
+    back(from);
+    end(scope);
+    const written = out;
+    out = out0;
+    scope = scope0;
+    line = line0;
+    return { block: written, comes, cells, values };
+  }
+
+  /** What's known of a cell that has `v` one way and `x` the other: what's the same on both, and to be seen from here. */
+  const both = (
+    v: Value | undefined,
+    x: Value | undefined,
+  ): Value | undefined =>
+    v !== undefined && x !== undefined && same(x, v) && sees(v) ? v : undefined;
+
+  /** What's in the cells after an `if`. */
+  function together(yes: Side, no: Side): void {
+    if (!yes.comes || !no.comes) {
+      const { cells, values } = yes.comes ? yes : no;
+      for (let i = 0; i < cells.length; i++) {
+        const v = values[i];
+        put(cells[i], both(v, v));
+      }
+      return;
+    }
+    // (What neither has changed is as it was.)
+    marks += 2;
+    for (let i = 0; i < no.cells.length; i++) {
+      mark[no.cells[i]] = marks;
+      other[no.cells[i]] = no.values[i];
+    }
+    for (let i = 0; i < yes.cells.length; i++) {
+      const c = yes.cells[i];
+      const x = mark[c] === marks ? other[c] : held[c];
+      mark[c] = marks - 1;
+      put(c, both(yes.values[i], x));
+    }
+    for (let i = 0; i < no.cells.length; i++) {
+      const c = no.cells[i];
+      if (mark[c] === marks) put(c, both(held[c], no.values[i]));
+    }
+  }
+
+  function branch(n: If): boolean {
+    const { test } = n;
+    if (test.k === "const") {
+      changed = true;
+      return walk(test.bits !== 0 ? n.then : n.else);
+    }
+    const yes = side(n.then, test, true);
+    const no = side(n.else, test, false);
+    n.then = yes.block;
+    n.else = no.block;
+    if (n.then.length + n.else.length === 0) {
+      changed = true;
+      return true;
+    }
+    out.push(n);
+    if (!yes.comes && !no.comes) return false;
+    if (!yes.comes) learn(test, false);
+    if (!no.comes) learn(test, true);
+    together(yes, no);
+    return true;
+  }
+
+  /** Nothing's known of the cells that are set in there. */
+  function forget(block: Block): void {
+    for (let i = 0; i < block.length; i++) {
+      const n = block[i];
+      if (n.k === "set") put(numbers[n.cell.id], undefined);
+      else if (n.k === "if") {
+        forget(n.then);
+        forget(n.else);
+      } else if (n.k === "loop") forget(n.body);
+    }
+  }
+  function loop(n: Loop): void {
+    const out0 = out;
+    const scope0 = scope;
+    const line0 = line;
+    const from = trail.length;
+    if (++depth === left.length) {
+      left.push(nothing());
+      leaves.push(0);
+    }
+    leaves[depth] = 0;
+    forget(n.body);
+    out = [];
+    scope = begin();
+    walk(n.body);
+    end(scope);
+    n.body = out;
+    back(from);
+    out = out0;
+    scope = scope0;
+    line = line0;
+    // (Without a break nobody comes further; but there has to be an end.)
+    const all = left[depth];
+    const some = leaves[depth--] > 0;
+    for (let c = 0; c < cells; c++) {
+      const v = some ? all[c] : undefined;
+      put(c, v !== undefined && sees(v) ? v : undefined);
+    }
+    out.push(n);
+  }
+
+  /** Puts what's left of `block` to `out`; false if nobody comes to its end. */
+  function walk(block: Block): boolean {
+    for (let i = 0; i < block.length; i++) {
+      const n = block[i];
       line = n.line;
+      if (n.k === "op") {
+        const v = make(n.op, n.args, n.dst.type, n);
+        if (!same(v, n.dst)) replace(n.dst, v);
+        continue;
+      }
       mapArgs(n, value);
+      let comes = true;
       switch (n.k) {
-        case "op": {
-          const before = n.args;
-          const v = make(n.op, before, n.dst.type, n.dst);
-          if (!same(v, n.dst)) replace(n.dst, v);
-          continue;
-        }
+        case "input":
+          see(n.dst);
+          out.push(n);
+          break;
         case "get": {
-          const v = cells.get(n.cell);
+          const cell = numbers[n.cell.id];
+          const v = held[cell];
           if (v !== undefined) {
             replace(n.dst, v);
-            continue;
+            break;
           }
-          cells.set(n.cell, n.dst);
+          put(cell, n.dst);
+          see(n.dst);
+          out.push(n);
           break;
         }
         case "set": {
-          const v = cells.get(n.cell);
+          const cell = numbers[n.cell.id];
+          const v = held[cell];
           if (v !== undefined && same(v, n.value)) {
             changed = true;
-            continue;
+            break;
           }
-          cells.set(n.cell, n.value);
+          put(cell, n.value);
+          out.push(n);
           break;
         }
         case "load":
-          if (loaded(n)) continue;
+          if (!loaded(n)) results(n, n.dst);
+          break;
+        case "peek":
+          results(n, n.dst);
           break;
         case "sample":
         case "fetch":
-        case "size": {
-          const names = [
-            n.k,
-            at(n.texture),
-            n.k === "sample" ? at(n.sampler) : "",
-            ...argsOf(n).map(key),
-          ];
-          const name = names.join(" ");
-          const there = scope.find((s) => s.got.get(name));
-          if (there === undefined) {
-            scope.got.set(name, n.dst);
-            break;
-          }
-          n.dst.forEach((t, i) => {
-            if (t === null) return;
-            const other = there[i];
-            if (other !== null) return again(t, other);
-            there[i] = t;
-            // (It's there from where the first one is.)
-            scope.find((s) => {
-              if (s.got.get(name) !== there) return undefined;
-              s.defined.add(t.id);
-              return true;
-            });
-          });
-          changed = true;
-          continue;
-        }
-        case "if": {
-          const { test } = n;
-          if (test.k === "const") {
-            changed = true;
-            cells = walk(test.bits !== 0 ? n.then : n.else, cells);
-            continue;
-          }
-          const sides = [n.then, n.else].map((side, i) => {
-            const inner = new Scope(scope);
-            learn(inner, test, i === 0);
-            return walkIn(side, inner, new Map(cells));
-          });
-          [n.then, n.else] = [sides[0][0], sides[1][0]];
-          if (n.then.length + n.else.length === 0) {
-            changed = true;
-            continue;
-          }
-          out.push(n);
-          const [yes, no]: Cells[] = [sides[0][1], sides[1][1]];
-          if (yes === null && no !== null) learn(scope, test, false);
-          if (no === null && yes !== null) learn(scope, test, true);
-          cells = together([yes, no], scope);
-          continue;
-        }
-        case "loop": {
-          const before = leaves;
-          leaves = [];
-          const inside = new Map(cells);
-          for (const c of cellsSet(n.body)) inside.delete(c);
-          [n.body] = walkIn(n.body, new Scope(scope), inside);
-          // (Without a break nobody comes further; but there has to be an end.)
-          cells = together(leaves, scope) ?? new Map();
-          leaves = before;
-          out.push(n);
-          continue;
-        }
+        case "size":
+          if (!sampled(n)) results(n, n.dst);
+          break;
+        case "if":
+          comes = branch(n);
+          break;
+        case "loop":
+          loop(n);
+          break;
         case "break":
-          leaves.push(new Map(cells));
+          leave();
           out.push(n);
-          cells = null;
-          continue;
+          comes = false;
+          break;
         case "continue":
           out.push(n);
-          cells = null;
-          continue;
+          comes = false;
+          break;
         case "finish":
           if (n.alive !== null && same(n.alive, TRUE)) {
             n.alive = null;
             changed = true;
           }
+          out.push(n);
+          break;
+        default:
+          out.push(n);
       }
-      define(n);
+      if (comes) continue;
+      if (i + 1 < block.length) changed = true;
+      return false;
     }
-    return cells;
+    return true;
+  }
+  /** Puts a message here. */
+  function results(n: Node, dst: readonly (Temp | null)[]): void {
+    for (const t of dst) if (t !== null) see(t);
+    out.push(n);
   }
 
-  /** Whether another load has it already, or has it from now on. */
+  /** Whether another message has got it already, or gets it from now on. */
+  function sampled(n: Extract<Node, { k: "sample" | "fetch" | "size" }>) {
+    const names = [
+      n.k,
+      at(n.texture),
+      n.k === "sample" ? at(n.sampler) : "",
+      ...argsOf(n).map(key),
+    ];
+    const name = names.join(" ");
+    const there = messages.get(name);
+    if (there === undefined) {
+      messages.set(name, { dst: n.dst, scope });
+      named(name);
+      return false;
+    }
+    n.dst.forEach((t, i) => {
+      if (t === null) return;
+      const other = there.dst[i];
+      if (other !== null) return again(t, other);
+      there.dst[i] = t;
+      // (It's there from where the first one is.)
+      seeFrom(t, there.scope);
+    });
+    changed = true;
+    return true;
+  }
   function loaded(n: Load): boolean {
     const name = `${at(n.binding)} ${key(n.offset)}`;
-    const there = scope.find((s) => s.loads.get(name));
+    const there = loads.get(name);
     if (there === undefined) {
-      scope.loads.set(name, { node: n, scope });
+      loads.set(name, { node: n, scope });
+      named(name);
       return false;
     }
     const { dst } = there.node;
@@ -324,15 +602,15 @@ export function simplify(p: Program, exact: boolean): boolean {
       const other = dst[i];
       if (other !== null) return again(t, other);
       dst[i] = t;
-      there.scope.defined.add(t.id);
+      seeFrom(t, there.scope);
     });
     changed = true;
     return true;
   }
 
-  const body = p.body;
-  walk(body, new Map());
+  walk(p.body);
   p.body = out;
+  clear(p.next);
   return changed;
 }
 
