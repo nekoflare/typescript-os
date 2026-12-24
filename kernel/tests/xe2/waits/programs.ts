@@ -189,6 +189,7 @@ export function program(
 
   const branch = (op: Op, more: More = {}) =>
     out.push(instruction(op, null, [], more));
+  const nop = () => out.push(instruction("nop", null, []));
   const block = (depth: number, loops: number): void => {
     const most = out.length + 2 + below(size / 4);
     while (out.length < most) {
@@ -209,6 +210,7 @@ export function program(
         branch("while", chance(0.3) ? { predicate: predicate() } : {});
       } else if (by < 0.11 && loops > 0)
         branch("break", { predicate: predicate() });
+      else if (by < 0.13) nop();
       else if (chance(messages)) send();
       else arithmetic();
     }

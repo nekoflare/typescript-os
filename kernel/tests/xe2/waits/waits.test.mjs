@@ -140,8 +140,9 @@ is(
     mov(r(1), r(2)),
     mov(one(3, "ud", 0), m.operand({ nr: 0x70, byte: 8 }), ONE),
     mov(r(4), r(5)),
+    mov(r(6), r(5)),
   ],
-  ", A@1, ",
+  ", A@1, A@1, ",
 );
 is("a payload", [mov(r(1), r(2)), load4(4, 1)], ", F@1 $0");
 is("by math", [inv(r(1), r(2)), load4(4, 1)], ", A@1 $0");
@@ -201,6 +202,8 @@ is(
 );
 is("the last", [mov(r(1), r(2)), last(1)], ", F@1");
 is("with a message on its way", [load4(9, 1), last(1)], "$0, sync $0.dst, ");
+is("what it sends", [load4(1, 9), last(1)], "$0, sync $0.dst, ");
+is("another's payload", [store(1, 2), last(1)], "$0, ");
 is(
   "a loop",
   [
@@ -213,6 +216,273 @@ is(
   ],
   ", $0.dst, , F@1 $0, , ",
 );
+
+// Pipes: by what's written, whatever is read.
+const df = (nr) => r(nr, "df");
+const eight = { exec: 8 };
+is("floats to ints", [mov(r(1, "d"), r(2)), add(r(3), r(1))], ", I@1");
+is("ints to floats", [mov(r(1), r(2, "d")), add(r(3), r(1))], ", F@1");
+is("words", [mov(r(1, "uw"), r(2)), add(r(3), r(1))], ", I@1");
+is(
+  "a comparison that's written as ints",
+  [
+    instruction("cmp", m.to(r(1, "d")), [r(2), r(3)], {
+      ...{ condition: "l", flag: 0 },
+    }),
+    mov(r(4), r(5), when(0)),
+  ],
+  ", I@1",
+);
+is(
+  "64 bits",
+  [
+    mov(df(1), r(9, "d"), eight),
+    mov(df(3), df(1), eight),
+    mov(r(4), r(1), eight),
+  ],
+  ", L@1, L@2",
+);
+is(
+  "two pipes, the nearer one counts",
+  [
+    mov(r(1), r(2)),
+    ...other(2),
+    mov(r(4, "d"), r(5, "d")),
+    add(r(3), r(1), r(4)),
+  ],
+  ", , , , A@1",
+);
+is(
+  "A is for all of them",
+  [
+    mov(r(1), r(2)),
+    inv(r(6), r(2)),
+    mov(r(4, "d"), r(5, "d")),
+    add(r(3), r(1), r(4)),
+    add(r(7, "d"), r(6, "d")),
+  ],
+  ", , , A@1, ",
+);
+// So many of a pipe back that it's done.
+is(
+  "ints, far",
+  [mov(r(1, "d"), r(2, "d")), ...otherInt(10), add(r(3, "d"), r(1, "d"))],
+  `${", ".repeat(11)}I@7`,
+);
+is(
+  "farther",
+  [mov(r(1, "d"), r(2, "d")), ...otherInt(11), add(r(3, "d"), r(1, "d"))],
+  ", ".repeat(12),
+);
+const otherMath = (n) => Array.from({ length: n }, () => inv(r(97), r(96)));
+is(
+  "math, far",
+  [inv(r(1), r(2)), ...otherMath(17), inv(r(3), r(1))],
+  `${", ".repeat(18)}M@7`,
+);
+is(
+  "farther",
+  [inv(r(1), r(2)), ...otherMath(18), inv(r(3), r(1))],
+  ", ".repeat(19),
+);
+// Flags, accumulators, a0.
+is("a flag's other half", [cmp(0, r(1)), cmp(1, r(2, "d"))], ", F@1");
+is("another flag", [cmp(0, r(1)), cmp(2, r(2, "d"))], ", ");
+is(
+  "a flag, read as a value",
+  [
+    cmp(0, r(1)),
+    mov(one(2, "ud", 0), p.flagRegister(0, "ud"), ONE),
+    mov(p.flagRegister(0, "ud"), one(3, "ud", 0), ONE),
+  ],
+  ", F@1, ",
+);
+// (And if it didn't run, it didn't wait for who wrote the flag.)
+is(
+  "a flag that a message goes by",
+  [cmp(0, r(3)), store(1, 2, when(0)), cmp(0, r(4, "d"))],
+  ", F@1 $0, sync $0.src, F@1",
+);
+is(
+  "an accumulator that's read by another pipe (Wa_22012725308)",
+  [
+    instruction("mac", m.to(r(2)), [r(3), r(4)]),
+    mov(m.accumulator(0, "d"), r(1, "d")),
+  ],
+  ", F@1",
+);
+is(
+  "and written by it",
+  [mov(m.accumulator(0, "f"), r(3)), mov(m.accumulator(0, "d"), r(1, "d"))],
+  ", F@1",
+);
+is(
+  "of ints two are one",
+  [mov(m.accumulator(0, "ud"), r(3, "ud")), mov(r(2), m.accumulator(1, "f"))],
+  ", I@1",
+);
+is(
+  "what macl leaves there",
+  [
+    instruction("macl", m.to(r(5, "ud")), [r(6, "ud"), r(7, "ud")]),
+    mov(r(2), m.accumulator(0, "f")),
+  ],
+  ", I@1",
+);
+const toA0 = (word, from) => mov(m.address(word), one(1, "ud", from), ONE);
+is(
+  "a0, in its own pipe",
+  [toA0(0, 0), mov(one(2, "ud", 0), m.address(0), ONE)],
+  ", I@1",
+);
+is(
+  "all of a0 is one",
+  [toA0(0, 0), toA0(4, 1), load4(4, 1, { exFrom: m.address(0) }), toA0(4, 2)],
+  ", , I@1 $0, $0.src",
+);
+// What nobody keeps account of.
+const state = mov(one(3, "ud", 0), m.operand({ nr: 0x70, byte: 8 }), ONE);
+const running = mov(one(3, "ud", 0), m.operand({ nr: 0x40 }), ONE);
+is("which lanes run", [running, mov(r(4), r(5))], "A@1, A@1");
+is("a nop in between", [state, op("nop"), mov(r(4), r(5))], "A@1, , A@1");
+is(
+  "one that may not run",
+  [state, mov(r(4), r(5), when(0)), mov(r(6), r(5)), mov(r(7), r(5))],
+  "A@1, A@1, A@1, ",
+);
+is("a message after it", [state, load4(4, 1)], "A@1, A@1 $0");
+// Messages and pipes.
+is(
+  "a message writes what was read, and what was written",
+  [mov(r(1), r(7)), load4(4, 20), mov(r(5), r(2)), load4(4, 20)],
+  ", F@1 $0, $0.dst, F@1 $1",
+);
+is(
+  "one writes what another reads",
+  [store(1, 2), load4(1, 9)],
+  "$0, sync $0.src, $1",
+);
+is("or writes", [load4(4, 1), load4(4, 1)], "$0, $0");
+is(
+  "several payloads",
+  [
+    store(1, 2),
+    store(3, 4),
+    instruction("mov", m.to(df(3)), [r(20, "d")]),
+    mov(df(1), r(20, "d")),
+  ],
+  "$0, $1, $1.src, $0.src",
+);
+is(
+  "at once",
+  [
+    load4(20, 1),
+    store(2, 3),
+    store(4, 5),
+    p.message(m.to(r(3, "ud")), [r(30, "ud"), m.nothing()], [1, 0, 2]),
+  ],
+  "$0, $1, $2, allrd 110, $3",
+);
+is(
+  "sources of two kinds don't say which pipe",
+  [
+    load4(4, 1),
+    mov(r(2), r(3)),
+    instruction("csel", m.to(r(9)), [r(7), r(2), r(8, "d")]),
+  ],
+  "$0, , sync $0.dst, F@1",
+);
+is(
+  "a payload, and all pipes",
+  [
+    load4(4, 1),
+    mov(r(2), r(3)),
+    mov(r(20, "d"), r(3, "d")),
+    add(r(1), r(20), r(2)),
+  ],
+  "$0, , , sync $0.src, A@1",
+);
+is(
+  "for 8 lanes",
+  [load4(4, 1), mov(r(9), r(7), eight), mov(r(10), r(7))],
+  "$0, sync $0.dst, , ",
+);
+// Where control flow goes: Mesa's own cases are loop1 to 3 and conditional1
+// to 8 of test_lower_scoreboard.cpp. Its brw takes distances back around
+// loops, and counts branches; jay and ours do as Intel's compiler: a branch
+// that's taken waits for all pipes, so only what's before it in memory counts.
+const x = (type = "f") => add(r(1, type), r(2, type), r(3, type));
+const reading = (type = "d") => add(r(9, type), r(1, type));
+const [If, Else, Endif] = [op("if", when(0)), op("else"), op("endif")];
+const [Do, While] = [op("do"), op("while", when(0))];
+is("over an if", [x(), If, reading(), Endif, reading()], ", , F@1, , ");
+is("from the if's block to after it", [If, x(), Endif, reading()], ", , , F@1");
+is(
+  "from one block to the other, as they are in memory",
+  [x(), ...other(3), If, x(), Else, reading(), Endif, reading()],
+  `${", ".repeat(7)}F@1, , `,
+);
+is(
+  "not around a loop",
+  [Do, reading(), x(), While, reading()],
+  ", , I@1, , F@1",
+);
+is(
+  "but into one, and out",
+  [x(), Do, reading(), While, x(), reading()],
+  ", , F@1, , I@1, F@1",
+);
+// Messages, though, take whatever way there is.
+is(
+  "in one block only",
+  [If, load4(4, 1), Endif, add(r(9), r(7))],
+  ", $0, , $0.dst",
+);
+is(
+  "waited for in one block only",
+  [load4(4, 1), If, add(r(9), r(7)), Else, Endif, add(r(9), r(7))],
+  "$0, , $0.dst, , , $0.dst",
+);
+is(
+  "in both",
+  [
+    load4(4, 1),
+    ...[If, add(r(9), r(7)), Else, add(r(9), r(7)), Endif],
+    add(r(9), r(7)),
+  ],
+  "$0, , $0.dst, , $0.dst, , ",
+);
+is(
+  "past a loop that nobody may stay in",
+  [Do, op("break", when(0)), load4(4, 1), While, add(r(9), r(7))],
+  ", , $0, , $0.dst",
+);
+is(
+  "with a break from inside of an if",
+  [
+    Do,
+    load4(4, 1),
+    ...[If, op("break"), Endif],
+    ...[add(r(9), r(7)), While, add(r(9), r(7))],
+  ],
+  ", $0, , , , $0.dst, , $0.dst",
+);
+is(
+  "a payload that's written in the next turn",
+  [Do, mov(r(1), r(8)), store(1, 2), While, mov(r(1), r(8))],
+  ", $0.src, F@1 $0, , $0.src",
+);
+is(
+  "from one loop to the next",
+  [Do, load4(4, 1), While, Do, add(r(9), r(7)), While],
+  ", $0, , , $0.dst, ",
+);
+is(
+  "a loop's end that goes by what's compared",
+  [Do, cmp(0, r(2)), op("nop"), While],
+  ", , , F@1",
+);
+
 {
   const many = Array.from({ length: 17 }, (_, n) => load4(10 + 4 * n, 1));
   const got = annotate(many).map((i) => i.wait.token);

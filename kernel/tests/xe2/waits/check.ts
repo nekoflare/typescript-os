@@ -166,6 +166,8 @@ function region(o: Operand, exec: number): Bytes[] {
   if (o.file === "imm" || (o.file === "arf" && o.nr === 0)) return [];
   if (o.file === "virtual") throw new Error("a register that isn't real");
   if (o.address >= 0) return [arf(0x10, 0, 32), [0, ARFS]];
+  // (Whichever of a0's words it is: nobody says they're apart.)
+  if (o.file === "arf" && (o.nr & 0xf0) === 0x10) return [arf(0x10, 0, 32)];
   const base = (o.file === "arf" ? ARFS : 0) + o.nr * 64 + o.byte;
   const size = SIZE[o.type];
   const out: Bytes[] = [];
@@ -213,6 +215,11 @@ export function touched(
   if (["mac", "mach", "macl"].includes(i.op)) reads.push(acc);
   if (toAcc || ["mach", "macl", "addc", "subb"].includes(i.op))
     writes.push(acc);
+  // (Nobody says that accumulators are apart, either; but jay has them so.)
+  if (strict)
+    for (const b of [...reads, ...writes])
+      if (b[0] >= ARFS + ACC * 64 && b[0] < ARFS + FLAG * 64)
+        [b[0], b[1]] = arf(ACC, 0, 16 * 64);
   return { reads, writes };
 }
 /** Bytes that both have; the hardware sees to some of them within a pipe. */
@@ -274,13 +281,19 @@ export type How = {
   /**
    * False for Mesa's code, which takes chances that ours doesn't: a0 may be
    * written while a message reads it (jay), messages may still be on their way
-   * at the end, and of a payload for one lane only the first value counts.
+   * at the end, what comes after a read of state needn't wait (jay),
+   * accumulators are apart (jay), and of a payload for one lane only the first
+   * value counts.
    */
   strict: boolean;
 };
 
 /** What was done so many of the same pipe ago is done. */
 const FAR: Record<string, number> = { F: 11, I: 11, L: 15, M: 18 };
+
+/** Of state, control, which lanes run, and the like: ARFs that aren't a0, an accumulator or a flag. */
+const isSpecial = (t: { reads: Bytes[]; writes: Bytes[] }): boolean =>
+  [...t.reads, ...t.writes].some(([from]) => from >= ARFS + 0x40 * 64);
 
 type Running = {
   n: number;
@@ -331,8 +344,14 @@ export class Machine {
     // (To where a branch goes, syncs before the end of a block are left out.)
     if (!e.jumped || !ENDS.includes(i.op))
       for (const w of before) this.wait(i, w);
-    if (!e.runs) return [];
+    // (A nop does nothing, and nobody says that it'd wait.)
+    if (!e.runs || i.op === "do" || i.op === "nop") return [];
     this.wait(i, wait);
+    return this.wrong(e);
+  }
+  /** What's wrong with one that begins now, having waited for no more than has been. */
+  wrong(e: Event): Hazard[] {
+    const { inst: i } = this.program[e.n];
     return this.running.flatMap((r) => {
       const what = this.against(r, i, this.touched[e.n]);
       if (what === null) return [];
@@ -359,12 +378,12 @@ export class Machine {
       if (read !== null && !lax) return `writes ${named(read)}, being read`;
     }
     if (!strict) return null;
-    const special = [...t.reads, ...t.writes].some(
-      ([from]) => from >= ARFS + 0x40 * 64,
-    );
-    if (special && r.pipe !== "") return "something special";
-    if (i.send?.eot === true && r.pipe === "" && r.writes.length > 0)
-      return "the end, with a message on its way";
+    if (r.pipe === "")
+      return i.send?.eot === true && r.writes.length > 0
+        ? "the end, with a message on its way"
+        : null;
+    if (isSpecial(t)) return "has to do with something special";
+    if (isSpecial(r)) return "comes after something special";
     return null;
   }
 

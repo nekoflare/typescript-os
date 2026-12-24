@@ -42,8 +42,10 @@ import type { Code, Inst, Pipe, Touch, Wait } from "../machine";
  * is in order, all before that one are done then, too: so 7 does for what's
  * further back, and nothing's needed for what's so far back that it's done for
  * certain (FAR). Taking a branch waits for all in-order pipes, so distances
- * only matter from one instruction to the next one in memory; tokens stay from
- * block to block, around loops, too, until nothing changes.
+ * only matter from one instruction to the next one in memory (brw takes them
+ * around loops nevertheless; jay doesn't, and nor does Intel's compiler, whose
+ * loops for this chip begin without waiting for what their ends wrote); tokens
+ * stay from block to block, around loops, too, until nothing changes.
  *
  * "all": each instruction waits for the one before it in every pipe (A@1),
  * and after each message comes a sync for its token.
@@ -58,6 +60,8 @@ export function addWaits(code: Code, how: "needed" | "all"): void {
 }
 
 const isMessage = (i: Inst): boolean => i.send !== null;
+/** Those that do nothing, and of which nobody says that they'd wait. */
+const NOTHING = new Set(["do", "nop", "sync"]);
 const BRANCHES = new Set("if else endif while break cont".split(" "));
 
 /** The in-order pipe that runs it: by what it writes, as Mesa and Intel's IGA have it for Xe2 (64-bit integers are I's there). "": none, and it's not counted. */
@@ -130,31 +134,32 @@ const PIPES = ["F", "I", "L", "M"] as const;
 const FAR = [11, 11, 15, 18];
 
 // What's kept account of: four bytes of a register, a whole flag register
-// (both halves: brw does so, too), and all accumulators as one. An integer
-// multiplication for 16 lanes has 64 bits for each in acc0, which are acc1's
-// as well (jay_assign_accumulators.c), and that's nothing reads() would say.
+// (both halves), all of a0, and all accumulators as one. brw has these three
+// so, and of flags and a0 Intel's own assembler, too (iga64 -Xauto-deps). An
+// integer multiplication for 16 lanes has 64 bits for each in acc0, which are
+// acc1's as well (jay_assign_accumulators.c), and that's nothing reads() would
+// say.
 const ACCUMULATORS = GRFS * (GRF / 4);
 const FLAGS = ACCUMULATORS + 1;
-const ADDRESSES = FLAGS + 16;
-const PLACES = ADDRESSES + 16;
+const ADDRESS = FLAGS + 16;
+const PLACES = ADDRESS + 1;
 
 function eachPlace(t: Touch, each: (place: number) => void): void {
-  let begin = 0;
   if (t.file === "arf") {
     const kind = t.nr & 0xf0;
     if (kind === ARF.FLAG) each(FLAGS + (t.nr & 0x0f));
     if (kind === ARF.ACCUMULATOR) each(ACCUMULATORS);
-    if (kind !== ARF.ADDRESS) return;
-    begin = ADDRESSES;
+    if (kind === ARF.ADDRESS) each(ADDRESS);
+    return;
   }
   const to = Math.ceil(t.to / 4);
-  for (let p = t.from >> 2; p < to; p++) each(begin + p);
+  for (let p = t.from >> 2; p < to; p++) each(p);
 }
 /** Within a pipe the hardware sees to these by itself. */
 const isSeenTo = (place: number): boolean =>
-  place >= ACCUMULATORS && place < ADDRESSES;
+  place >= ACCUMULATORS && place < ADDRESS;
 
-/** State, control, time and the like: nobody keeps account of those, so what has to do with them waits for everything. */
+/** State, control, which lanes run, time and the like: nobody keeps account of those, so what reads or writes them waits for everything, and so does what comes next. */
 function isSpecial(t: Touch): boolean {
   const known: number[] = [ARF.ADDRESS, ARF.ACCUMULATOR, ARF.FLAG];
   return t.file === "arf" && !known.includes(t.nr & 0xf0);
@@ -168,7 +173,7 @@ class InOrder {
   /** For each place and pipe: which one last wrote or read it, counted from 1. */
   private readonly wrote = new Int32Array(PLACES * 4);
   private readonly read = new Int32Array(PLACES * 4);
-  /** The one before wrote something special. */
+  /** The one before had to do with something special. */
   private special = false;
 
   /** What it has to wait for, and then has waited for. */
@@ -205,14 +210,19 @@ class InOrder {
     if (open.length === 0) return { distance: 0, pipe: "" };
     const back = open.map((p) => this.count[p] - last[p] + 1);
     const distance = Math.max(1, Math.min(7, ...back));
+    const pipe = open.length === 1 ? PIPES[open[0]] : "A";
+    // (All pipes are waited for then, also those that needn't be.)
     if (isCertain(i))
-      for (const p of open) this.done[p] = this.count[p] + 1 - distance;
-    return { distance, pipe: open.length === 1 ? PIPES[open[0]] : "A" };
+      for (const p of pipe === "A" ? [0, 1, 2, 3] : open)
+        this.done[p] = Math.max(this.done[p], this.count[p] + 1 - distance);
+    return { distance, pipe };
   }
 
   /** It has begun. */
   note(i: Inst): void {
-    this.special = false;
+    // (If it may not have run, it may not have waited, either.)
+    if (isCertain(i)) this.special = false;
+    reads(i, (t) => (this.special ||= isSpecial(t)));
     writes(i, (t) => (this.special ||= isSpecial(t)));
     const pipe = pipeOf(i);
     if (pipe === "") return;
@@ -309,7 +319,9 @@ function step(state: Tokens, k: Known, choose?: (needs: Needs) => void): Needs {
     if (
       state.meets(t, false, k.reads) ||
       state.meets(t, false, k.writes) ||
-      // (What a message writes would come to a thread that's over.)
+      // (What a message writes would come to a thread that's over. Mesa's
+      // compilers and Intel's let it, but don't say why they may, and it
+      // takes next to no time to wait.)
       (last && state.busy(t, false))
     ) {
       needs.dst |= 1 << t;
@@ -450,7 +462,8 @@ function waitAsNeeded(insts: readonly Inst[]): Inst[] {
     const i = k.inst;
     state = starts.get(at) ?? state;
     const needs = step(state, k);
-    if (i.op === "do" || i.op === "sync") {
+    if (NOTHING.has(i.op)) {
+      // (What the one before it leaves to wait for is the next one's.)
       out.push(i);
       return;
     }
