@@ -5,17 +5,9 @@ import type { Inst, Operand, Virtual } from "../machine";
 import { GRF, GRFS, HIGH, SIZE } from "../machine";
 import { pieceOf, writtenAt } from "./stretches";
 import type { Stretches } from "./stretches";
+import { Taken } from "./taken";
 import type { Stay, Step } from "./steps";
 
-/** Some bytes of a register, taken for a while. */
-type Taken = {
-  readonly by: Virtual;
-  readonly from: number;
-  readonly to: number;
-  /** Bytes of the register. */
-  readonly low: number;
-  readonly high: number;
-};
 /** `by` would be good to have at `byte` of `of`: then a mov is for nothing. */
 type Near = { readonly of: Virtual; readonly byte: number };
 
@@ -41,12 +33,41 @@ export function copies(i: Inst): boolean {
   );
 }
 
+/** What's near each: by movs, and by hints. The same for all tries of the same steps. */
+export function nearOf(
+  steps: readonly Step[],
+  virtuals: readonly Virtual[],
+): ReadonlyMap<Virtual, readonly Near[]> {
+  const out = new Map<Virtual, Near[]>();
+  const near = (v: Virtual, of: Virtual, byte: number) => {
+    if (v.fixed || v === of) return;
+    const all = out.get(v);
+    if (all === undefined) out.set(v, [{ of, byte }]);
+    else all.push({ of, byte });
+  };
+  for (const v of virtuals)
+    if (v.hint !== null) {
+      near(v, v.hint.of, v.hint.byte);
+      near(v.hint.of, v, -v.hint.byte);
+    }
+  for (const x of steps) {
+    if (x.kind !== "inst" || !copies(x.inst)) continue;
+    const [to, from] = [x.inst.dst!, x.inst.src[0]];
+    if (to.virtual === null || from.virtual === null) continue;
+    if (to.virtual.shape !== from.virtual.shape) continue;
+    near(to.virtual, from.virtual, from.byte - to.byte);
+    near(from.virtual, to.virtual, to.byte - from.byte);
+  }
+  return out;
+}
+const NOBODY: readonly Near[] = [];
+
 export class Places {
-  /** By register. */
-  private readonly taken: Taken[][] = Array.from({ length: GRFS }, () => []);
-  private readonly near = new Map<Virtual, Near[]>();
+  private readonly taken = new Taken();
   /** Where one that has no place yet would be, going by what's near it. */
   private readonly wish = new Map<Virtual, number>();
+  /** Up to which fill() has come. */
+  private next = 0;
 
   /** `keep`: r0 is nobody's but those's that are there from the start. */
   constructor(
@@ -55,27 +76,9 @@ export class Places {
     private readonly s: Stretches,
     private readonly registers: number,
     private readonly keep: boolean,
+    private readonly near = nearOf(steps, virtuals),
   ) {
     for (const v of virtuals) if (v.fixed) this.put(v, v.at);
-    const near = (v: Virtual, of: Virtual, byte: number) => {
-      if (v.fixed || v === of) return;
-      const all = this.near.get(v);
-      if (all === undefined) this.near.set(v, [{ of, byte }]);
-      else all.push({ of, byte });
-    };
-    for (const v of virtuals)
-      if (v.hint !== null) {
-        near(v, v.hint.of, v.hint.byte);
-        near(v.hint.of, v, -v.hint.byte);
-      }
-    for (const x of steps) {
-      if (x.kind !== "inst" || !copies(x.inst)) continue;
-      const [to, from] = [x.inst.dst!, x.inst.src[0]];
-      if (to.virtual === null || from.virtual === null) continue;
-      if (to.virtual.shape !== from.virtual.shape) continue;
-      near(to.virtual, from.virtual, from.byte - to.byte);
-      near(from.virtual, to.virtual, to.byte - from.byte);
-    }
   }
 
   private named(v: Virtual): boolean {
@@ -84,47 +87,66 @@ export class Places {
     return false;
   }
 
-  /** Calls `each` for all it takes of registers if it's at `at`, a stretch at a time, until that says false. */
-  private parts(
-    v: Virtual,
-    at: number,
-    each: (nr: number, t: Taken) => boolean,
-  ): boolean {
-    const size = pieceOf(v);
-    const { base, when } = this.s;
-    for (let p = base[v.id]; p < base[v.id + 1]; p++) {
-      const n = p - base[v.id];
-      const start = at + n * size;
-      const end = at + Math.min(v.bytes, (n + 1) * size);
-      const nr = Math.floor(start / GRF);
-      const [low, high] = [start - nr * GRF, end - nr * GRF];
-      for (let k = 0; k < when[p].length; k += 2) {
-        const [from, to] = [when[p][k], when[p][k + 1]];
-        if (!each(nr, { by: v, from, to, low, high })) return false;
-      }
-    }
-    return true;
-  }
   private put(v: Virtual, at: number): void {
     v.at = at;
-    this.parts(v, at, (nr, t) => (this.taken[nr].push(t), true));
+    const size = pieceOf(v);
+    const { base, when } = this.s;
+    const first = base[v.id];
+    for (let p = first; p < base[v.id + 1]; p++) {
+      const start = at + (p - first) * size;
+      const nr = Math.floor(start / GRF);
+      const low = start - nr * GRF;
+      const high = at + Math.min(v.bytes, (p - first + 1) * size) - nr * GRF;
+      const w = when[p];
+      for (let k = 0; k < w.length; k += 2)
+        this.taken.add(nr, v.id, w[k], w[k + 1], low, high);
+    }
   }
   private take(v: Virtual): void {
-    this.parts(v, v.at, (nr) => {
-      this.taken[nr] = this.taken[nr].filter((t) => t.by !== v);
-      return true;
-    });
+    const size = pieceOf(v);
+    const { base, when } = this.s;
+    const first = base[v.id];
+    for (let p = first; p < base[v.id + 1]; p++)
+      if (when[p].length > 0)
+        this.taken.remove(Math.floor((v.at + (p - first) * size) / GRF), v.id);
     if (!v.fixed) v.at = -1;
   }
 
-  /** Whether two can't both be where they are: `a` in the register already, `b` maybe at `at`. */
-  private clash(a: Taken, b: Taken, at: number): boolean {
-    if (a.to < b.from || b.to < a.from) return false;
-    if (a.high <= b.low || b.high <= a.low) return false;
-    // What dies in the instruction that makes the other one.
-    if (a.to === b.from) return !this.follows(b.by, at, a.by, a.by.at, a.to);
-    if (b.to === a.from) return !this.follows(a.by, a.by.at, b.by, at, b.to);
-    return true;
+  /** Whether `v` can't be at `at` because of what's in a register already; `who` gets all those it can't be there with, else the first will do. */
+  private clashes(
+    v: Virtual,
+    at: number,
+    who: Set<Virtual> | null = null,
+  ): boolean {
+    const size = pieceOf(v);
+    const { taken } = this;
+    const { base, when } = this.s;
+    const first = base[v.id];
+    const end = base[v.id + 1];
+    for (let p = first; p < end; p++) {
+      const start = at + (p - first) * size;
+      const nr = Math.floor(start / GRF);
+      const low = start - nr * GRF;
+      const high = at + Math.min(v.bytes, (p - first + 1) * size) - nr * GRF;
+      const w = when[p];
+      for (let k = 0; k < w.length; k += 2) {
+        const since = w[k];
+        const until = w[k + 1];
+        for (let n = 0; ; n++) {
+          n = taken.meets(nr, n, since, until, low, high);
+          if (n < 0) break;
+          // What dies in the instruction that makes the other one.
+          const o = this.virtuals[taken.who(nr, n)];
+          if (taken.ends(nr, n) === since) {
+            if (this.follows(v, at, o, o.at, since)) continue;
+          } else if (taken.begins(nr, n) === until)
+            if (this.follows(o, o.at, v, at, until)) continue;
+          if (who === null) return true;
+          who.add(o);
+        }
+      }
+    }
+    return who !== null && who.size > 0;
   }
   /** Whether the instruction that writes `to` at that time may do so where it reads `from`: each lane's value has to be where the same lane's was. */
   private follows(
@@ -142,19 +164,22 @@ export class Places {
     const apart = step(i.dst, i.exec, true);
     const begin = toAt + i.dst.byte;
     const bytes = (i.exec - 1) * apart + SIZE[i.dst.type];
-    return i.src.every((s) => {
-      if (s.file !== "virtual" || s.virtual !== from) return true;
+    for (const s of i.src) {
+      if (s.file !== "virtual" || s.virtual !== from) continue;
       if (s.address >= 0) return false;
       const other = fromAt + s.byte;
-      if (other === begin && SIZE[s.type] === SIZE[i.dst!.type])
-        return step(s, i.exec, false) === apart;
+      if (other === begin && SIZE[s.type] === SIZE[i.dst.type]) {
+        if (step(s, i.exec, false) !== apart) return false;
+        continue;
+      }
       // (Another part of it: whole registers further on, for one.)
       const rows = Math.ceil(i.exec / s.width);
       const values =
         (rows - 1) * s.vstride + (Math.min(s.width, i.exec) - 1) * s.hstride;
       const length = (values + 1) * SIZE[s.type];
-      return other + length <= begin || begin + bytes <= other;
-    });
+      if (other + length > begin && begin + bytes > other) return false;
+    }
+    return true;
   }
 
   /** Whether it may be there at all, whoever else is. */
@@ -169,33 +194,72 @@ export class Places {
     return v.shape === "lanes" || v.bytes > GRF ? GRF : v.align;
   }
   private fits(v: Virtual, at: number): boolean {
-    return this.allowed(v, at) && this.free(v, at);
-  }
-  private free(v: Virtual, at: number): boolean {
-    return this.parts(v, at, (nr, t) =>
-      this.taken[nr].every((o) => !this.clash(o, t, at)),
-    );
+    return this.allowed(v, at) && !this.clashes(v, at);
   }
 
-  private *candidates(v: Virtual): Generator<number> {
+  /** The first of the places it may have which `good` is true of, or -1. Unless it's to be `all`, some of those where it can't be are left out. */
+  private find(
+    v: Virtual,
+    all: boolean,
+    good: (at: number) => boolean,
+  ): number {
+    const { taken } = this;
+    const { base, when } = this.s;
     const align = this.align(v);
-    const last = (v.high ? GRFS : this.registers) * GRF - v.bytes;
-    if (align === GRF)
-      for (let at = v.high ? HIGH * GRF : 0; at <= last; at += GRF) yield at;
-    else {
-      // What's packed is from the end on, in registers that others of its kind
-      // have some of already if there are any, so as not to begin new ones.
-      const [from, to] = this.span(v);
-      for (const begun of [true, false])
-        for (let nr = this.registers - 1; nr >= 0; nr--) {
-          const some = this.taken[nr].some(
-            (t) => t.from <= to && t.to >= from && t.high - t.low < GRF,
-          );
-          if (some !== begun) continue;
-          for (let at = 0; at + v.bytes <= GRF; at += align)
-            yield nr * GRF + at;
+    const least = v.high ? HIGH : this.keep ? 1 : 0;
+    // The longest stretch of its pieces, by which most places are told to be nothing.
+    let [piece, since, until] = [0, 0, -1];
+    for (let p = base[v.id]; p < base[v.id + 1]; p++) {
+      const w = when[p];
+      for (let k = 0; k < w.length; k += 2)
+        if (w[k + 1] - w[k] > until - since) {
+          piece = (p - base[v.id]) * pieceOf(v);
+          since = w[k];
+          until = w[k + 1];
         }
     }
+
+    if (align === GRF) {
+      const registers = v.high ? GRFS : this.registers;
+      const last = Math.floor((registers * GRF - v.bytes) / GRF);
+      const further = Math.floor(piece / GRF);
+      const low = piece - further * GRF;
+      const high = Math.min(low + pieceOf(v), low + v.bytes - piece);
+      for (let nr = least; nr <= last; nr++) {
+        if (!all) {
+          const begin = nr + further;
+          const end = last + further;
+          nr = taken.open(begin, end, since, until, low, high) - further;
+          if (nr > last) break;
+        }
+        if (good(nr * GRF)) return nr * GRF;
+      }
+      return -1;
+    }
+    // What's packed is from the end on, in registers that others of its kind
+    // have some of already if there are any, so as not to begin new ones.
+    const [begin, end] = this.span(v);
+    const others: number[] = [];
+    const inside = (nr: number): number => {
+      const closed = all ? 0 : taken.closed(nr, since, until);
+      for (let at = 0; at + v.bytes <= GRF; at += align)
+        if (((closed >> ((at + piece) >> 2)) & 1) === 0)
+          if (good(nr * GRF + at)) return nr * GRF + at;
+      return -1;
+    };
+    for (let nr = this.registers - 1; nr >= least; nr--) {
+      if (!taken.parted(nr, begin, end)) {
+        others.push(nr);
+        continue;
+      }
+      const at = inside(nr);
+      if (at >= 0) return at;
+    }
+    for (const nr of others) {
+      const at = inside(nr);
+      if (at >= 0) return at;
+    }
+    return -1;
   }
   private span(v: Virtual): [number, number] {
     let [from, to] = [Infinity, -1];
@@ -210,44 +274,49 @@ export class Places {
 
   /** Finds a place for it: where a mov would be for nothing, or else the first there is. */
   private place(v: Virtual): boolean {
-    const near = this.near.get(v) ?? [];
-    const good: number[] = [];
+    const near = this.near.get(v) ?? NOBODY;
     for (const { of, byte } of near) {
-      const at = of.at >= 0 ? of.at : this.wish.get(of);
-      if (at !== undefined) good.push(at + byte);
+      const by = of.at >= 0 ? of.at : this.wish.get(of);
+      if (by === undefined || !this.fits(v, by + byte)) continue;
+      this.settle(v, by + byte, near);
+      return true;
     }
-    let at = good.find((g) => this.fits(v, g));
     // Those near it that have no place yet should find one that goes with this.
-    const later = near.filter(
-      ({ of }) => of.at < 0 && !of.fixed && !this.wish.has(of),
-    );
-    if (at === undefined && later.length > 0)
-      for (const c of this.candidates(v))
-        if (this.fits(v, c) && this.fits(later[0].of, c + later[0].byte)) {
-          at = c;
-          break;
-        }
-    if (at === undefined)
-      for (const c of this.candidates(v))
-        if (this.fits(v, c)) {
-          at = c;
-          break;
-        }
-    if (at === undefined) return false;
+    const next = near.find((n) => this.waits(n));
+    let first = -1;
+    let at = this.find(v, false, (c) => {
+      if (this.clashes(v, c)) return false;
+      if (next === undefined) return true;
+      if (first < 0) first = c;
+      return this.fits(next.of, c + next.byte);
+    });
+    if (at < 0) at = first;
+    if (at < 0) return false;
+    this.settle(v, at, near);
+    return true;
+  }
+  /** Has neither a place nor a wish. */
+  private waits({ of }: Near): boolean {
+    return of.at < 0 && !of.fixed && !this.wish.has(of);
+  }
+  private settle(v: Virtual, at: number, near: readonly Near[]): void {
+    const later = near.filter((n) => this.waits(n));
     this.put(v, at);
     for (const { of, byte } of later)
       if (this.fits(of, at + byte)) this.wish.set(of, at + byte);
-    return true;
   }
 
   /**
    * Gives all of them a place, in that order, and says who got none. If one
    * finds none, those have to go that are named least for the room they take:
-   * itself, or whoever is where it could be. `stay`: they can't.
+   * itself, or whoever is where it could be. `stay`: they can't. Null: it
+   * stops at the first that finds none, and goes on from there if it's called
+   * again.
    */
   fill(order: readonly Virtual[], stay: Stay | null) {
     const out = new Set<Virtual>();
-    for (const v of order) {
+    for (; this.next < order.length; this.next++) {
+      const v = order[this.next];
       if (!this.named(v) || this.place(v)) continue;
       if (stay === null) return null;
       const cost = (o: Virtual) =>
@@ -255,19 +324,15 @@ export class Places {
           ? Infinity
           : this.s.uses[o.id] / this.s.size[o.id];
       let least = cost(v);
-      let best: { at: number; who: Set<Virtual> } | null = null;
-      for (const at of this.candidates(v)) {
-        if (!this.allowed(v, at)) continue;
+      let best = null as { at: number; who: Set<Virtual> } | null;
+      this.find(v, true, (at) => {
         const who = new Set<Virtual>();
-        this.parts(v, at, (nr, t) => {
-          for (const o of this.taken[nr])
-            if (this.clash(o, t, at)) who.add(o.by);
-          return true;
-        });
+        this.clashes(v, at, who);
         let sum = 0;
         for (const o of who) sum += cost(o);
         if (sum < least) [least, best] = [sum, { at, who }];
-      }
+        return false;
+      });
       if (best === null) {
         if (least === Infinity) {
           const x = this.steps[Math.max(0, this.span(v)[0]) >> 1];
@@ -290,7 +355,7 @@ export class Places {
     const worth = (v: Virtual) => this.s.uses[v.id] / this.s.size[v.id];
     for (const v of [...out].sort((a, b) => worth(b) - worth(a)))
       if (v.fixed) {
-        if (this.free(v, v.at)) {
+        if (!this.clashes(v, v.at)) {
           this.put(v, v.at);
           out.delete(v);
         }
@@ -300,18 +365,6 @@ export class Places {
 
   /** Most registers that are taken at once. */
   most(): number {
-    const change = new Int32Array(this.steps.length * 2 + 3);
-    for (const all of this.taken) {
-      let end = -2;
-      for (const t of [...all].sort((a, b) => a.from - b.from)) {
-        if (t.to <= end) continue;
-        change[Math.max(t.from, end + 1) + 1]++;
-        change[t.to + 2]--;
-        end = t.to;
-      }
-    }
-    let [now, most] = [0, 0];
-    for (const c of change) most = Math.max(most, (now += c));
-    return most;
+    return this.taken.most(this.steps.length * 2);
   }
 }

@@ -6,11 +6,11 @@
 //   scratch.ts    what finds no place: to scratch memory
 //   check.ts      whether that's right, by other means
 import { CompilerError } from "../ir";
-import { GRF, GRFS, reads, writes } from "../machine";
+import { GRF, GRFS, reads, real, writes } from "../machine";
 import type { Code, Inst, Operand, Touch, Virtual } from "../machine";
 import { fill, spill, SPILL_NEEDS } from "../messages/memory";
 import { checkPlaces } from "./check";
-import { copies, Places } from "./places";
+import { copies, nearOf, Places } from "./places";
 import { toScratch } from "./scratch";
 import { isControl, remake } from "./steps";
 import type { Besides } from "./scratch";
@@ -113,21 +113,26 @@ export function giveOut(
   };
   if (away.size > 0) goes(away);
   for (;;) {
+    const near = nearOf(steps, code.virtuals);
     const places = () => {
       for (const v of code.virtuals) if (!v.fixed) v.at = -1;
-      return new Places(steps, code.virtuals, s, registers, all.size > 0);
+      const keep = all.size > 0;
+      return new Places(steps, code.virtuals, s, registers, keep, near);
     };
-    const orders = [inTurn, bigFirst].map((o) => o(code.virtuals, s, stay));
-    for (const order of orders) {
-      const p = places();
-      if (p.fill(order, null) !== null)
-        return { steps, spilled: all.size, most: p.most(), stay };
-    }
-    const last = places();
-    const out = last.fill(orders[0], stay)!;
+    const order = inTurn(code.virtuals, s, stay);
+    const first = places();
+    if (first.fill(order, null) !== null)
+      return { steps, spilled: all.size, most: first.most(), stay };
+    const there = code.virtuals.map((v) => v.at);
+    const other = places();
+    if (other.fill(bigFirst(order), null) !== null)
+      return { steps, spilled: all.size, most: other.most(), stay };
+    // The first goes on from where it found no place.
+    code.virtuals.forEach((v, n) => (v.at = there[n]));
+    const out = first.fill(order, stay)!;
     // (Making room may have been enough.)
     if (out.size === 0)
-      return { steps, spilled: all.size, most: last.most(), stay };
+      return { steps, spilled: all.size, most: first.most(), stay };
     goes(out);
   }
 }
@@ -158,12 +163,7 @@ function inTurn(
     .map((o) => o.v);
 }
 /** The same, but those of several registers before those of one, and what's packed last. */
-function bigFirst(
-  virtuals: readonly Virtual[],
-  s: Stretches,
-  stay: Stay,
-): Virtual[] {
-  const order = inTurn(virtuals, s, stay);
+function bigFirst(order: readonly Virtual[]): Virtual[] {
   const big = (v: Virtual) =>
     v.high ? Infinity : Math.max(v.bytes, v.shape === "lanes" ? GRF : 0);
   return order
@@ -182,12 +182,8 @@ export function besides(memory: Memory): Besides {
 
 /** Instructions on real registers. */
 export function toReal(steps: readonly Step[], memory: Memory): Inst[] {
-  const real = (o: Operand): Operand => {
-    if (o.file !== "virtual") return o;
-    const at = o.virtual!.at + o.byte;
-    const nr = Math.floor(at / GRF);
-    return { ...o, file: "grf", virtual: null, nr, byte: at - nr * GRF };
-  };
+  const placed = (o: Operand): Operand =>
+    o.file === "virtual" ? real(o, o.virtual!.at + o.byte) : o;
   const out: Inst[] = [];
   const known = besides(memory);
   for (const s of steps) {
@@ -203,7 +199,7 @@ export function toReal(steps: readonly Step[], memory: Memory): Inst[] {
     }
     const i = s.inst;
     const plain = copies(i);
-    remake(i, real);
+    remake(i, placed);
     // A mov to where it is.
     if (
       plain &&
