@@ -38,6 +38,7 @@ import type { Drawn, Fragment } from "./judge/device";
 import { randomFrames } from "./random-frames";
 import type { Shader } from "./shaders";
 import type { Given, World } from "./world";
+import { rays } from "./yardstick/corpus";
 
 export type Scene = {
   /** Which draw it is of, for people. */
@@ -370,6 +371,9 @@ export function judgeHal(): { hal: HalDevice; gpu: JudgeDevice } {
     gpu as unknown as GPUDevice,
     readback,
   );
+  // (It would load these itself, and nothing be drawn before they're there.)
+  const device = gpu as unknown as GPUDevice;
+  Object.assign(hal, rays(hal, device, device));
   return { hal, gpu };
 }
 
@@ -479,6 +483,7 @@ function draws(nth: number): Draw[] {
     const { hal, gpu } = judgeHal();
     // (All of it is done before the promise is given.)
     void drawnBy(hal, f);
+    if (gpu.drawn.length === 0) throw new Error(`${f.name}: nothing's drawn`);
     for (const drawn of gpu.drawn) all.push({ of: f.name, drawn });
   }
   for (const drawn of composited(more?.windows).gpu.drawn)

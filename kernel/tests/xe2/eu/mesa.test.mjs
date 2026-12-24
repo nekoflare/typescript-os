@@ -30,7 +30,8 @@ const g = await load(
   export { mesaShader } from "./tests/xe2/eu/mesa";
   export { compared } from "./tests/xe2/compared";
   export { scenes } from "./tests/xe2/scenes";
-  export { shaders } from "./tests/xe2/shaders";`,
+  export { shaders } from "./tests/xe2/shaders";
+  export { glsl } from "./tests/xe2/yardstick/glsl";`,
   { machineInfo: () => ({ cpu: "" }) },
 );
 const { ok, done } = counting("eu/mesa");
@@ -45,6 +46,14 @@ const turns = [
   ]),
 ];
 
+/** GLSL, without the numbers in its types' names: they're of all that's in a module, whoever uses it. */
+function plain(text) {
+  const names = new Map();
+  return text.replace(/\b(S_\w+?)_\d+\b/g, (all, name) => {
+    if (!names.has(all)) names.set(all, `${name}_${names.size}`);
+    return names.get(all);
+  });
+}
 /** All pipelines of the yardstick's. Mesa compiles a pair of shaders together, so that code is of use only where both are the same. */
 const pipelines = fs
   .readdirSync(from)
@@ -54,9 +63,14 @@ const pipelines = fs
     slots: JSON.parse(
       fs.readFileSync(path.join(from, f.replace("pipeline", "jay")), "utf8"),
     ).vs.vue_slots.length,
-    source: fs.readFileSync(
-      path.join(from, f.replace(/pipeline\.json$/, "wgsl")),
-      "utf8",
+    // What Mesa was given: both entry points, and what they need.
+    texts: ["vert", "frag"].map((stage) =>
+      plain(
+        fs.readFileSync(
+          path.join(from, f.replace(/pipeline\.json$/, stage)),
+          "utf8",
+        ),
+      ),
     ),
   }));
 
@@ -101,12 +115,18 @@ let a0 = 0;
 let early = 0;
 for (const s of g.shaders()) {
   if (names.length > 0 && !names.some((n) => s.name.includes(n))) continue;
+  const same = (p) =>
+    [p.vertex, p.fragment].every(
+      (entry, n) =>
+        s.module.functions.has(entry) &&
+        plain(g.glsl(s.source, entry).code) === p.texts[n],
+    );
   const mine = pipelines
     .filter(
       (p) =>
-        p.source === s.source &&
         p[s.stage] === s.entryPoint &&
-        (s.stage === "vertex" || p.samples === s.samples),
+        (s.stage === "vertex" || p.samples === s.samples) &&
+        same(p),
     )
     .sort((a, b) => b.slots - a.slots);
   if (!ok(mine.length > 0, `${s.name}: the yardstick hasn't got it as it is`))

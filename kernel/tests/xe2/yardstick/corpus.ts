@@ -4,11 +4,13 @@
 // does nothing else. So nothing is copied here that could be another there.
 import { GpuCompositor } from "../../../src/compositor/gpu";
 import type {
+  GPUBindGroupLayout,
   GPUBindGroupLayoutEntry,
   GPUDevice,
   GPURenderPipelineDescriptor,
 } from "../../../src/gfx/gpu";
 import { HalDevice } from "../../../src/gfx/hal";
+import { CapsuleRays } from "../../../src/gfx/hal-rays";
 import { TriangleRays } from "../../../src/gfx/hal-triangles";
 
 export type Pipeline = {
@@ -86,6 +88,20 @@ function noting(module: string, list: Pipeline[]): GPUDevice {
   }) as unknown as GPUDevice;
 }
 
+/** What the HAL loads by itself, but not before some rays are to be drawn. */
+export function rays(
+  hal: HalDevice,
+  device: GPUDevice,
+  triangles: GPUDevice,
+): { capsules: CapsuleRays; triangles: TriangleRays } {
+  const { layout } = hal as unknown as { layout: GPUBindGroupLayout };
+  const how = ["bgra8unorm", "depth32float", 4] as const;
+  return {
+    capsules: new CapsuleRays(device, layout, ...how),
+    triangles: new TriangleRays(triangles, ...how),
+  };
+}
+
 export function pipelines(): Pipeline[] {
   const list: Pipeline[] = [];
   new GpuCompositor(noting("compositor", list), {} as never, {
@@ -94,15 +110,9 @@ export function pipelines(): Pipeline[] {
       throw new Error(why);
     },
   });
-  new HalDevice({} as never, noting("hal", list), {} as never);
-  const triangles = (module: string) =>
-    new TriangleRays(
-      noting(module, list),
-      "bgra8unorm",
-      "depth32float",
-      4,
-    ) as unknown as { pipelinesFor(samples: 1 | 4): unknown };
-  triangles("show");
+  const hal = noting("hal", list);
+  const drawing = new HalDevice({} as never, hal, {} as never);
+  rays(drawing, hal, noting("show", list));
   // (`show` is each one's: it's only wanted once.)
   for (const samples of [1, 4] as const) {
     const all: Pipeline[] = [];
