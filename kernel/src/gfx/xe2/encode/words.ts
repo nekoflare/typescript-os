@@ -116,7 +116,7 @@ function waitOf(code: number, send: boolean): Wait | null {
 function putPlace(
   w: Uint32Array,
   o: Operand,
-  [, at]: Range,
+  at: Range,
   indirect: Range | null,
   low: Range | null,
 ): void {
@@ -124,17 +124,15 @@ function putPlace(
   if (o.address >= 0) {
     if (indirect === null) throw new Error("xe2: an address where none can be");
     set(w, indirect, 1);
-    set(w, [at + 9, at], (o.byte >> 1) & 0x3ff);
-    set(w, [at + 13, at + 10], o.address);
+    set(w, at, ((o.byte >> 1) & 0x3ff) | (o.address << 10));
     return;
   }
   if (o.file === "virtual" && o.virtual!.at < 0)
     throw new Error(`xe2: ${o.virtual!.name} has no register yet`);
   const place =
     o.file === "virtual" ? o.virtual!.at + o.byte : o.nr * 64 + o.byte;
-  set(w, [at, at], o.file === "arf" ? 0 : 1);
-  set(w, [at + 5, at + 1], (place & 63) >> 1);
-  set(w, [at + 13, at + 6], place >> 6);
+  // The file, the byte and the register, all next to each other.
+  set(w, at, (o.file === "arf" ? 0 : 1) | (place & 62) | ((place >> 6) << 6));
 }
 function placeAt(
   w: Uint32Array,

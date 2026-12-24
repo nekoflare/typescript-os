@@ -28,6 +28,8 @@ import type { Format, Pieces } from "./layout";
 import { isLsc, LSC_OP } from "./messages";
 import { lengthIsHere, strideIn, ternary } from "./words";
 
+// (Every instruction goes through all of this, and few of them are refused: so
+// it goes over operands by loops, and makes nothing on its way.)
 type Why = string | null;
 
 /** A value's bytes: an immediate of several numbers counts as one of them. */
@@ -35,7 +37,18 @@ const sizeOf = (t: RegType) => (t === "uv" || t === "v" ? 2 : SIZE[t]);
 const isInt = (t: RegType) => !isFloat(t);
 const isDword = (t: RegType) => t === "d" || t === "ud";
 const isVector = (t: RegType) => t === "uv" || t === "v" || t === "vf";
-const signless = (t: RegType) => t.replace(/^u/, "");
+const signless = (t: RegType): RegType =>
+  t === "ub"
+    ? "b"
+    : t === "uw"
+      ? "w"
+      : t === "ud"
+        ? "d"
+        : t === "uq"
+          ? "q"
+          : t === "uv"
+            ? "v"
+            : t;
 
 /** An operand, with what's known of where it is. */
 type Placed = {
@@ -99,11 +112,21 @@ const modified = (o: Operand) => o.negate || o.abs;
 
 function fits(pieces: Pieces, value: number): boolean {
   let room = 0;
-  for (const [high, low, from] of pieces)
-    room += (2 ** (high - low + 1) - 1) * 2 ** from;
+  for (const piece of pieces)
+    room += (2 ** (piece[0] - piece[1] + 1) - 1) * 2 ** piece[2];
   return ((value & ~room) | 0) === 0;
 }
 
+/** How many sources there's room for. */
+const SOURCES: Record<Format, number> = {
+  one: 1,
+  two: 2,
+  three: 3,
+  send: 2,
+  branch: 0,
+  nop: 0,
+  illegal: 0,
+};
 function noPlace(i: Inst, format: Format): Why {
   if (strideCode(i.exec) < 1 || i.exec > 32)
     return `there are no ${i.exec} lanes`;
@@ -142,9 +165,7 @@ function noPlace(i: Inst, format: Format): Why {
     if (i.dst !== null || i.src.length > 0) return "a branch has no operands";
     return null;
   }
-  const count = { one: 1, two: 2, three: 3, send: 2, nop: 0, illegal: 0 }[
-    format
-  ];
+  const count = SOURCES[format];
   const fewer =
     i.op === "math" || i.op === "sync" || format === "send" ? count - 1 : count;
   if (i.src.length > count || i.src.length < fewer)
@@ -154,9 +175,9 @@ function noPlace(i: Inst, format: Format): Why {
     return hasDst ? "it has to have a destination" : "it has no destination";
   if (format === "send") return null;
 
-  const operands = i.dst === null ? i.src : [i.dst, ...i.src];
-  for (const o of operands) {
-    if (o.file === "imm") continue;
+  for (let n = -1; n < i.src.length; n++) {
+    const o = n < 0 ? i.dst : i.src[n];
+    if (o === null || o.file === "imm") continue;
     if (o.type === "bf") return "we have no bfloats";
     if (isVector(o.type)) return `only an immediate can be ${o.type}`;
     if (o.address >= 0) {
@@ -182,7 +203,8 @@ function noPlace(i: Inst, format: Format): Why {
     if (i.dst.file === "imm") return "nothing can be written to an immediate";
     if (modified(i.dst)) return "a destination has no - or abs";
   }
-  for (const [n, s] of i.src.entries()) {
+  for (let n = 0; n < i.src.length; n++) {
+    const s = i.src[n];
     if (s.file === "imm") {
       if (modified(s)) return "an immediate has no - or abs";
       if (s.type === "b" || s.type === "ub")
@@ -274,21 +296,21 @@ function threeSources(i: Inst, dst: Placed): Why {
 
 const mixed = (a: string, b: string) =>
   (a === "f" && b === "hf") || (a === "hf" && b === "f");
+const widened = (t: RegType): RegType =>
+  t === "vf"
+    ? "f"
+    : isFloat(t)
+      ? t
+      : SIZE[t] === 8
+        ? "q"
+        : isDword(t)
+          ? "d"
+          : "w";
 /** The type it's calculated in. */
 function executionType(dst: RegType, src: readonly Placed[]): RegType {
-  const of = (t: RegType): RegType =>
-    t === "vf"
-      ? "f"
-      : isFloat(t)
-        ? t
-        : SIZE[t] === 8
-          ? "q"
-          : isDword(t)
-            ? "d"
-            : "w";
-  const a = of(src[0].type);
+  const a = widened(src[0].type);
   if (src.length === 1) return a === "hf" ? dst : a;
-  const b = of(src[1].type);
+  const b = widened(src[1].type);
   if (mixed(a, b) || mixed(a, dst) || mixed(b, dst)) return "f";
   if (a === b) return a;
   return (["q", "d", "w"] as const).find((t) => t === a || t === b) ?? "df";
@@ -317,21 +339,27 @@ function types(i: Inst, dst: Placed, src: readonly Placed[]): Why {
     signless(dst.type) === signless(src[0].type);
   if (dst.size === 1 && stride === 1 && !raw)
     return "only a mov that changes nothing can write bytes next to each other";
-  const sizes = src.map((s) => s.size);
-  if (
-    (dst.size === 1 && sizes.includes(8)) ||
-    (dst.size === 8 && sizes.includes(1))
-  )
+  // Whether any source is of one byte, of eight, hf, an integer, or of another type than the result.
+  let bytes = false;
+  let wide = false;
+  let halves = false;
+  let integers = false;
+  let others = false;
+  for (let n = 0; n < src.length; n++) {
+    const s = src[n];
+    if (s.size === 1) bytes = true;
+    if (s.size === 8) wide = true;
+    if (s.type === "hf") halves = true;
+    if (isInt(s.type)) integers = true;
+    if (s.type !== dst.type) others = true;
+  }
+  if ((dst.size === 1 && wide) || (dst.size === 8 && bytes))
     return "there's no way from 64 bits to a byte, or back";
-  const halves = src.some((s) => s.type === "hf");
-  if ((dst.type === "hf" && sizes.includes(8)) || (dst.size === 8 && halves))
+  if ((dst.type === "hf" && wide) || (dst.size === 8 && halves))
     return "there's no way from 64 bits to hf, or back";
-  const mix = src.some((s) => mixed(s.type, dst.type)) || isMixed(dst, src);
-  if (src.some((s) => s.type !== dst.type) && (dst.type === "hf" || halves)) {
-    if (
-      (dst.type === "hf" && src.some((s) => isInt(s.type))) ||
-      (isInt(dst.type) && halves)
-    ) {
+  const mix = isMixed(dst, src);
+  if (others && (dst.type === "hf" || halves)) {
+    if ((dst.type === "hf" && integers) || (isInt(dst.type) && halves)) {
       if (stride * dst.size !== 4 || isOff(dst, 4))
         return "between hf and integers, each result has 4 bytes, and begins at a multiple of 4";
     } else if (dst.type === "hf")
@@ -348,13 +376,16 @@ function types(i: Inst, dst: Placed, src: readonly Placed[]): Why {
   }
   return null;
 }
-const isMixed = (dst: Placed, src: readonly Placed[]) =>
-  src.some((s) => mixed(s.type, dst.type)) ||
-  (src.length > 1 && mixed(src[0].type, src[1].type));
+function isMixed(dst: Placed, src: readonly Placed[]): boolean {
+  for (let n = 0; n < src.length; n++)
+    if (mixed(src[n].type, dst.type)) return true;
+  return src.length > 1 && mixed(src[0].type, src[1].type);
+}
 
 /** general_restrictions_on_region_parameters, and region_alignment_rules */
 function regions(i: Inst, dst: Placed, src: readonly Placed[]): Why {
-  for (const [n, s] of src.entries()) {
+  for (let n = 0; n < src.length; n++) {
+    const s = src[n];
     if (!s.register) continue;
     const { vstride: v, width: w, hstride: h } = s;
     if (i.exec < w)
@@ -421,7 +452,8 @@ const usesAccumulator = (i: Inst) =>
 
 /** vector_immediate_restrictions */
 function severalNumbers(dst: Placed, src: readonly Placed[]): Why {
-  for (const { type } of src) {
+  for (let n = 0; n < src.length; n++) {
+    const { type } = src[n];
     if (!isVector(type)) continue;
     if (isOff(dst, 16))
       return `${type}: the result has to begin at a multiple of 16`;
@@ -436,33 +468,33 @@ function severalNumbers(dst: Placed, src: readonly Placed[]): Why {
 function lanesStay(i: Inst, dst: Placed, src: readonly Placed[]): Why {
   const wide = dst.size === 8 || sizeOf(executionType(dst.type, src)) === 8;
   const multiplied = i.op === "mul" && src.every((s) => isDword(s.type));
-  const strict = isFloat(dst.type) || wide || multiplied;
-  const special = (p: Placed) =>
-    p.o.file === "arf" && !isNothing(p.o) && !isAccumulator(p.o);
-  for (const [n, s] of src.entries()) {
+  if (!isFloat(dst.type) && !wide && !multiplied) return null;
+  for (let n = 0; n < src.length; n++) {
+    const s = src[n];
     if (!s.register) continue;
-    if (strict) {
-      if (!isScalar(s)) {
-        const stride = (s.hstride || s.vstride) * s.size;
-        if (!isLinear(s) || stride !== dst.o.hstride * dst.size)
-          return `source ${n}: with floats and 64 bits, each lane's value has to be where its result goes`;
-        if (isElsewhere(s, dst))
-          return `source ${n}: with floats and 64 bits, it has to begin at the same byte of a register as the result`;
-      }
-      if (special(s) || special(dst))
-        return "floats and 64 bits can't be in that register";
+    if (!isScalar(s)) {
+      const stride = (s.hstride || s.vstride) * s.size;
+      if (!isLinear(s) || stride !== dst.o.hstride * dst.size)
+        return `source ${n}: with floats and 64 bits, each lane's value has to be where its result goes`;
+      if (isElsewhere(s, dst))
+        return `source ${n}: with floats and 64 bits, it has to begin at the same byte of a register as the result`;
     }
+    if (isSpecial(s.o) || isSpecial(dst.o))
+      return "floats and 64 bits can't be in that register";
   }
   return null;
 }
+const isSpecial = (o: Operand) =>
+  o.file === "arf" && !isNothing(o) && !isAccumulator(o);
 
 /** register_region_special_restrictions: for what's smaller than 4 bytes, on both sides */
 function smallValues(i: Inst, dst: Placed, src: readonly Placed[]): Why {
-  for (const [n, s] of src.slice(0, 2).entries()) {
-    if (!s.register || s.o.file === "arf") continue;
+  if (dst.size >= 4) return null;
+  for (let n = 0; n < Math.min(src.length, 2); n++) {
+    const s = src[n];
+    if (!s.register || s.o.file === "arf" || s.size >= 4) continue;
     const { vstride: v, width: w, hstride: h } = s;
     const stride = dst.o.hstride;
-    if (dst.size >= 4 || s.size >= 4) continue;
     if (dst.size === 2 ? stride > 1 : stride > 2) continue;
     const step = w === 1 ? v : h;
     // (Where they are matters from here on, but for one value.)
@@ -525,12 +557,18 @@ const NO_SATURATE = ops(
 const NO_MODIFIERS = ops(
   "addc bfe bfi1 bfi2 bfn bfrev cbit dp4a fbh fbl lzd rol ror srnd subb",
 );
+const WORDS: readonly RegType[] = ["d", "ud", "w", "uw"];
+const HALVES: readonly RegType[] = ["f", "hf"];
+const DWORDS: readonly RegType[] = ["d", "ud"];
+/** Whether the result and all sources are of those types. */
+const only = (
+  dst: Placed,
+  src: readonly Placed[],
+  allowed: readonly RegType[],
+): boolean =>
+  allowed.includes(dst.type) && src.every((s) => allowed.includes(s.type));
 /** instruction_restrictions */
 function ofItself(i: Inst, dst: Placed, src: readonly Placed[]): Why {
-  const all = [dst, ...src];
-  const only = (allowed: readonly RegType[]) =>
-    all.every((p) => allowed.includes(p.type));
-  const words: readonly RegType[] = ["d", "ud", "w", "uw"];
   if (i.condition !== "" && NO_CONDITION.has(i.op))
     return `${i.op} has no condition`;
   if (i.saturate && NO_SATURATE.has(i.op)) return `${i.op} doesn't saturate`;
@@ -551,7 +589,7 @@ function ofItself(i: Inst, dst: Placed, src: readonly Placed[]): Why {
         return "integers can't be multiplied from the accumulator";
       if (isInt(b.type) && a.size < 4 && b.size === 4)
         return "the smaller of two integers has to be the second";
-      if (src.some((s) => isDword(s.type)) && words.includes(dst.type))
+      if (src.some((s) => isDword(s.type)) && WORDS.includes(dst.type))
         if (i.saturate || i.condition !== "")
           return "a product of d can't saturate or have a condition";
       // (Not the validator's. On Xe2 there's no such multiplier, and Mesa
@@ -570,7 +608,8 @@ function ofItself(i: Inst, dst: Placed, src: readonly Placed[]): Why {
     case "csel":
       if (i.predicate !== null) return "csel can't have a predicate";
       if (i.condition === "") return "csel has to have a condition";
-      if (!only(["f", "hf", ...words])) return "csel has no such types";
+      if (!only(dst, src, [...HALVES, ...WORDS]))
+        return "csel has no such types";
       if (src.some((s) => s.size !== dst.size))
         return "csel's types have to have the same size";
       return null;
@@ -579,7 +618,7 @@ function ofItself(i: Inst, dst: Placed, src: readonly Placed[]): Why {
       if (f.startsWith("idiv") || f === "pow") return `Xe2's math has no ${f}`;
       if (f === "invm" || f === "rsqrtm") return MACROS;
       if (src.length !== 1) return `${f} has one source`;
-      if (!only(["f", "hf"])) return "math is for floats";
+      if (!only(dst, src, HALVES)) return "math is for floats";
       if (src.some((s) => s.type !== dst.type))
         return "math's types have to be the same";
       if (!dst.grf) return "math's result has to go to a GRF";
@@ -591,7 +630,7 @@ function ofItself(i: Inst, dst: Placed, src: readonly Placed[]): Why {
       return MACROS;
     case "macl":
       // (Intel's own disassembler knows no other, though the validator does.)
-      return only(["d", "ud"]) ? null : "macl is for d and ud";
+      return only(dst, src, DWORDS) ? null : "macl is for d and ud";
     case "dp4a":
       return isAccumulator(src[0].o) && isAccumulator(src[1].o)
         ? "dp4a can't have the accumulator twice"
@@ -604,7 +643,7 @@ function ofItself(i: Inst, dst: Placed, src: readonly Placed[]): Why {
         return "bfn is for ud and uw";
       return null;
     case "avg":
-      return all.some((p) => isFloat(p.type) || p.size > 4)
+      return [dst, ...src].some((p) => isFloat(p.type) || p.size > 4)
         ? "avg is for integers of up to 32 bits"
         : null;
     case "add":
@@ -630,7 +669,9 @@ function ofItself(i: Inst, dst: Placed, src: readonly Placed[]): Why {
         return "bfi2 is for d, or for ud";
       return null;
     case "add3":
-      return only(words) ? null : "add3 is for integers of 16 and 32 bits";
+      return only(dst, src, WORDS)
+        ? null
+        : "add3 is for integers of 16 and 32 bits";
     default:
       return null;
   }
@@ -641,7 +682,8 @@ function message(i: Inst): Why {
   const s = i.send!;
   const [a, b] = i.src;
   const dst = i.dst!;
-  for (const o of [dst, ...i.src]) {
+  for (let n = -1; n < i.src.length; n++) {
+    const o = n < 0 ? dst : i.src[n];
     if (o.address >= 0) return "a message can't be by address";
     if (o.file === "imm" || (o.file === "arf" && !isNothing(o)))
       return "a message is in GRFs";
@@ -741,12 +783,13 @@ export function refuses(i: Inst): string | null {
   }
   const dst = placed(i.dst);
   // (Two sources of which the second isn't there are one.)
-  const given = i.src.filter((s, n) => n === 0 || !isNothing(s));
-  if (given.length < i.src.length && i.op !== "math")
+  const src: Placed[] = [];
+  for (let n = 0; n < i.src.length; n++)
+    if (n === 0 || !isNothing(i.src[n])) src.push(placed(i.src[n]));
+  if (src.length < i.src.length && i.op !== "math")
     return "a source can't be null";
   if (isNothing(i.src[0]) && format !== "three")
     return "a source can't be null";
-  const src = given.map(placed);
   let why: Why = null;
   if (format === "three") {
     why = threeSources(i, dst);
@@ -760,7 +803,8 @@ export function refuses(i: Inst): string | null {
   }
   why ??= ofItself(i, dst, src) ?? smallValues(i, dst, src);
   if (why !== null) return why;
-  for (const p of [dst, ...src]) {
+  for (let n = -1; n < src.length; n++) {
+    const p = n < 0 ? dst : src[n];
     if (!p.register) continue;
     const extent =
       p === dst ? (i.exec - 1) * p.o.hstride * p.size : last(i.exec, p);

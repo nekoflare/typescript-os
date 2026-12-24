@@ -205,7 +205,10 @@ export const BY_CODE = new Map(
   [...OPCODES].map(([op, { code, format }]) => [code, { op, format }]),
 );
 /** "do": it's no instruction, and has no fields either. */
-export const formatOf = (op: Op): Format => OPCODES.get(op)?.format ?? "nop";
+export const formatOf = (op: Op): Format => {
+  const found = OPCODES.get(op);
+  return found === undefined ? "nop" : found.format;
+};
 /** Branches that have a uip as well as a jip. */
 export const TWO_TARGETS: ReadonlySet<Op> = new Set<Op>([
   "if",
@@ -328,9 +331,16 @@ export const isFloat = (t: RegType): boolean =>
 
 /** What a stride can be: 0, 1, 2, 4 and so on; its number is its place. -1: none there is. */
 export const strideCode = (s: number): number =>
-  s === 0 ? 0 : Number.isInteger(Math.log2(s)) ? Math.log2(s) + 1 : -1;
+  s === 0
+    ? 0
+    : s > 0 && Number.isInteger(s) && (s & (s - 1)) === 0
+      ? 32 - Math.clz32(s)
+      : -1;
 export const strideOf = (code: number): number =>
   code === 0 ? 0 : 1 << (code - 1);
+
+/** Of two. */
+const POWERS = Array.from({ length: 65 }, (_, n) => 2 ** n);
 
 /** The bits of a field. */
 export function get(w: Uint32Array, [high, low]: Range): number {
@@ -345,9 +355,17 @@ export function get(w: Uint32Array, [high, low]: Range): number {
   return value;
 }
 /** Puts a value there, where zeros were. Throws if there isn't room for it. */
-export function set(w: Uint32Array, [high, low]: Range, value: number): void {
-  if (!(value >= 0 && value < 2 ** (high - low + 1)))
+export function set(w: Uint32Array, bits: Range, value: number): void {
+  if (value === 0) return;
+  const high = bits[0];
+  const low = bits[1];
+  if (!(value >= 0 && value < POWERS[high - low + 1]))
     throw new Error(`xe2: ${value} has no room in bits ${low} to ${high}`);
+  // (Hardly any goes over a word's end.)
+  if (high >> 5 === low >> 5) {
+    w[low >> 5] |= value << (low & 31);
+    return;
+  }
   for (let at = low; at <= high;) {
     const bit = at & 31;
     const count = Math.min(high - at + 1, 32 - bit);
@@ -364,10 +382,11 @@ export function gather(w: Uint32Array, pieces: Pieces): number {
 /** The rest, which has no place there, has to be 0. */
 export function scatter(w: Uint32Array, pieces: Pieces, value: number): void {
   let rest = value;
-  for (const [high, low, from] of pieces) {
-    const piece = Math.floor(value / 2 ** from) % 2 ** (high - low + 1);
-    set(w, [high, low], piece);
-    rest -= piece * 2 ** from;
+  for (const at of pieces) {
+    const from = POWERS[at[2]];
+    const piece = Math.floor(value / from) % POWERS[at[0] - at[1] + 1];
+    set(w, [at[0], at[1]], piece);
+    rest -= piece * from;
   }
   if (rest !== 0)
     throw new Error(`xe2: 0x${value.toString(16)} has bits with no place`);
