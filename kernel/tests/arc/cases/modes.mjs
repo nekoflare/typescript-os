@@ -189,7 +189,6 @@ test("modes: one that doesn't take, and the last picture is there again", async 
     await m.pass(60);
   }
   t.same("nothing went wrong", s.errors, []);
-  m.wrong.splice(0);
 });
 
 test("modes: a client lets go of the screen in the middle of one", async (t) => {
@@ -213,5 +212,43 @@ test("modes: a client lets go of the screen in the middle of one", async (t) => 
     t.check(`${ms} ms in: fb.c's surface`, at !== null && !s.ours(at), at);
   }
   t.same("nothing went wrong", s.errors, []);
+  t.same("underruns", card.display.underrunsSeen, 0);
+});
+
+test("modes: a picture's memory is given back in the middle of one", async (t) => {
+  const s = await shower();
+  const { m, card } = s.d;
+  const picture = { width: 1920, height: 1080, stride: 7680 };
+  const wait = async (f) => {
+    let error;
+    f((e) => (error = e));
+    await m.pass(3000, () => error !== undefined);
+    return error;
+  };
+  const used = await m.run(s.client.used());
+  // (It takes long to say that it doesn't take, and all that time it's dark.)
+  for (const stuck of [false, true])
+    for (let ms = 0; ms < 160; ms += 16) {
+      const { buffer } = await m.run(s.client.make(7680 * 1080, "vram"));
+      t.same(
+        "shown",
+        await wait((f) => s.client.show(buffer, picture, [], f)),
+        null,
+      );
+      card.faults.pllStuck = stuck;
+      let over = false;
+      const to = (ms / 16) % 2 === 0 ? 24 : 100;
+      s.set(1920, 1080, to).then(() => (over = true));
+      await m.pass(ms);
+      s.client.hide();
+      const error = await wait((f) => s.client.free(buffer, f));
+      t.same(`${ms} ms in${stuck ? ", and it fails" : ""}`, error, null);
+      card.faults.pllStuck = false;
+      await m.pass(10000, () => over);
+      await m.pass(100);
+      const at = s.pipe.plane?.surface ?? null;
+      t.check("fb.c's surface", at !== null && !s.ours(at), at);
+    }
+  t.same("all of it", await m.run(s.client.used()), used);
   t.same("underruns", card.display.underrunsSeen, 0);
 });
