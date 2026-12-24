@@ -229,14 +229,22 @@ export function half(o: Operand): Operand {
   if (o.vstride === 0) return as(o, "uw");
   return { ...as(o, "uw"), vstride: 2, width: 1, hstride: 0 };
 }
-/** The same as gather(), of 16 bits each: they're in the lower half of their registers. */
+/**
+ * The same as gather(), of 16 bits each: they're in the lower half of their
+ * registers. They're put there whatever lanes run, as a value of all lanes at
+ * once: a message doesn't look at those of lanes that don't. Written for some
+ * lanes only, the rest would have to be kept from turn to turn of a loop, as
+ * registers/ sees no lane's 32 bits in it. (The last message's isn't in one.)
+ */
 export function gatherHalves(
   e: Emitter,
   name: string,
   values: readonly Operand[],
   last = false,
 ): Operand {
-  const all = e.lanes(name, values.length, last);
+  const all = last
+    ? e.lanes(name, values.length, last)
+    : e.packed(name, (values.length * GRF) / 4, GRF);
   values.forEach((o, n) => {
     let from = o;
     if (o.negate || o.abs) {
@@ -244,7 +252,7 @@ export function gatherHalves(
       put(e, made, 0, o);
       from = lanes(made, "ud");
     }
-    e.emit("mov", to(lanes(all, "uw", n)), [half(from)]);
+    e.emit("mov", to(lanes(all, "uw", n)), [half(from)], { noMask: !last });
   });
   return lanes(all, "ud");
 }
