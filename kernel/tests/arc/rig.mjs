@@ -342,6 +342,8 @@ let machines = [];
  * gets to the disk.
  */
 export async function boot(o = {}) {
+  // (Whom a case before had the driver write to is gone: peers.mjs.)
+  if (globalThis.__arcpeers) globalThis.__arcpeers.post = () => true;
   const m = new Machine({
     verbose,
     options: o.options,

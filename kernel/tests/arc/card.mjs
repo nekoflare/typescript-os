@@ -96,6 +96,10 @@ export const NO_FAULTS = {
   linkQuiet: false,
   /** The power controller takes no wish of the display's. */
   demandStuck: false,
+  /** The display's interrupts for its vertical blanks: "never" they come, "twice" each does, or so late, ms. */
+  blanks: null,
+  /** Others of the display's that are raised, and that nobody acknowledges: bits of DISPLAY_INT_CTL. */
+  displayOthers: 0,
 };
 
 // ------------------------------------------------------------- steering
@@ -992,11 +996,15 @@ export class Card {
       },
     });
     this.masterOn = false;
+    this.ofDisplay = false;
     this.acked = 0;
     this.reg(0x190010, "GFX_MSTR_IRQ", 0, {
       ...all,
       read: () => this.master(),
-      write: () => 0,
+      write: (v) => {
+        if (field(v, 16, 16) === 1) this.ofDisplay = false;
+        return 0;
+      },
     });
     for (const bank of [0, 1]) {
       this.reg(0x190018 + bank * 4, `GT_INTR_DW(${bank})`, 0, {
@@ -1085,6 +1093,7 @@ export class Card {
     let v = 0;
     if (this.pending[0].size > 0) v += 1;
     if (this.pending[1].size > 0) v += 2;
+    if (this.ofDisplay) v += bit(16);
     const e = this.faults.errors;
     if (e?.correctable !== undefined) v += bit(26);
     if (e?.nonfatal !== undefined) v += bit(27);
@@ -1141,14 +1150,22 @@ export class Card {
   signal() {
     if (
       !this.masterOn ||
-      this.master() % bit(16) === 0 ||
+      this.master() % bit(17) === 0 ||
       this.faults.noInterrupts
     )
       return;
+    this.send();
+  }
+  send() {
     if (!this.msi) return;
     if (!this.busMaster()) return;
     this.interruptsSent++;
     this.m.messages++;
+  }
+  /** The display has something (display.mjs). */
+  displays() {
+    this.ofDisplay = true;
+    this.signal();
   }
 
   // --------------------------------------------------------------------- PCI

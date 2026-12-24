@@ -1,6 +1,7 @@
 // Whether the display ran out of pixels, or its addresses led nowhere: bits
-// of a pipe's IIR, which only gets what IMR lets through. IER stays 0, so
-// nothing interrupts; it's asked.
+// of a pipe's IIR, which only gets what IMR lets through. IER has none of
+// them, so they don't interrupt: it's asked. (The blanks', beside them, does:
+// blanks.ts.)
 import {
   CURSOR_FAULT,
   DE_PIPE_IER,
@@ -22,13 +23,13 @@ export function describe(iir: number): string | null {
   return out.length === 0 ? null : out.join(", ");
 }
 
-/** What IIR had, which is cleared: twice, as it keeps a second one behind the first. */
+/** What IIR had of those, which are cleared: twice, as it keeps a second one behind the first. */
 function take(card: Card, pipe: number): number {
   const iir = DE_PIPE_IIR[pipe]!;
   const { regs } = card;
   let had = 0;
   for (let i = 0; i < 2; i++) {
-    const v = regs.read(iir);
+    const v = (regs.read(iir) & WATCHED) >>> 0;
     had = (had | v) >>> 0;
     if (v !== 0) regs.write(iir, v);
   }

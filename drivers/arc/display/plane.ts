@@ -151,7 +151,8 @@ export async function waitFor(
   }
 }
 
-const frames = (card: Card, pipe: number): number =>
+/** How many frames were shown (PIPE_FRMCOUNT): one more from each vblank on. */
+export const frames = (card: Card, pipe: number): number =>
   card.regs.quietly(() => card.regs.read(PIPE_FRMCOUNT[pipe]!));
 
 /** `n` vblanks go by (PIPE_FRMCOUNT), or 100 ms for each: then it throws. */
@@ -174,7 +175,7 @@ export async function vblanks(
 }
 
 /** The line that's shown: it counts from the last one's end (display/intel_vblank.c:229). */
-const line = (card: Card, pipe: number, total: number): number =>
+export const line = (card: Card, pipe: number, total: number): number =>
   ((card.regs.read(PIPEDSL[pipe]!) & 0xfffff) + 1) % total;
 
 /**

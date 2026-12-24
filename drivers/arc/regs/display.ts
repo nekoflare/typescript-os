@@ -653,17 +653,18 @@ export const GMBUS5 = reg(
 
 // ----------------------------------------------------- what went wrong
 
-/** Bits of a pipe's three registers: it ran out of pixels; the screen's or the pointer's address led nowhere. */
+/** Bits of a pipe's three registers: it ran out of pixels; the screen's or the pointer's address led nowhere; and a vertical blank began, which goes wrong with nobody. */
 export const UNDERRUN = 0x80000000;
 export const PLANE_FAULT = 1 << 7;
 export const CURSOR_FAULT = 1 << 11;
+export const VBLANK = 1 << 0;
 const watched = UNDERRUN + PLANE_FAULT + CURSOR_FAULT;
 /** What's kept off IIR, where 1. */
 export const DE_PIPE_IMR = pipes(
   "DE_PIPE_IMR",
   0x44404,
   "display/intel_display_regs.h:1398",
-  some(watched),
+  some(watched + VBLANK),
   0x10,
 );
 /** What happened, of what IMR lets: stays until it's written. */
@@ -674,20 +675,20 @@ export const DE_PIPE_IIR = pipes(
   all,
   0x10,
 );
-/** What of that interrupts: nothing, ever. */
+/** What of that interrupts: nothing, or a blank (../display/blanks.ts). */
 export const DE_PIPE_IER = pipes(
   "DE_PIPE_IER",
   0x4440c,
   "display/intel_display_regs.h:1400",
-  { ...all, only: [0] },
+  { ...all, only: [0, VBLANK] },
   0x10,
 );
-/** 31: the display's interrupts are on, which they never are here. */
+/** 31: the display's interrupts are on. 16 to 19 pipe A's to D's, 20 to 24 the ports', the monitors', others', the south display's and sound's: raised for as long as whatever it is isn't acknowledged. */
 export const DISPLAY_INT_CTL = reg(
   "DISPLAY_INT_CTL",
   0x44200,
   "display/intel_display_regs.h:1539",
-  { write: "gpu", bits: ALL, only: [0] },
+  { write: "gpu", bits: ALL, only: [0, 0x80000000] },
 );
 /** Which ports have a monitor, and whether they say so upside down. */
 export const SDEISR = reg(

@@ -90,6 +90,7 @@ import {
 import type { Reg } from "../regs";
 import { ArcError } from "../types";
 import type { Block, Card, Mapped } from "../types";
+import { Blanks, Pace } from "./blanks";
 import { hideCursor, makeCursor } from "./cursor";
 import type { Pointer } from "./cursor";
 import { drawNumber } from "./digits";
@@ -244,6 +245,8 @@ export interface Display {
   readonly timing: Timing;
   /** As its EDID says: the firmware's, until readEdid() has read it. */
   monitor: Monitor | undefined;
+  /** The pipe's vertical blanks: by its interrupt from the step `interrupts` on. */
+  readonly blanks: Blanks;
   /** Step `surface`: video memory far from the firmware's picture, cleared (and two words read back), and new GGTT entries for it. */
   surface(width: number, height: number): Surface;
   /** The screen shows it from the next vblank on. Resolves when SURFLIVE says so; throws after 100 ms. */
@@ -305,6 +308,7 @@ const NAME = "Intel Arc B580 Graphics";
 class Taken implements Display {
   timing: Timing;
   monitor: Monitor | undefined = undefined;
+  readonly blanks: Blanks;
   private readonly pipe: number;
   private readonly port: PortName;
   /** What the plane shows, and with what of the display's buffer; null: the firmware's picture, as far as is known. */
@@ -312,6 +316,7 @@ class Taken implements Display {
   /** A client's that's shown instead, for now: also while a mode is changed, after which it's there again. */
   private guest: Picture | null = null;
   private guests = 0;
+  private readonly pace: Pace;
   /** The plane was written to: whatever came of it, restore() has something to put back. */
   private touched = false;
   private room: Allocation;
@@ -352,6 +357,8 @@ class Taken implements Display {
     this.pipe = s.pipe;
     this.port = s.port;
     this.timing = this.firmware = s.timing;
+    this.blanks = new Blanks(card, s.pipe, () => this.timing);
+    this.pace = new Pace(card, s.pipe, this.blanks);
     const v = (l: readonly Reg[]): number => was.registers.get(l[s.pipe]!) ?? 0;
     this.firmwares = {
       first: s.buffer[0],
@@ -446,22 +453,21 @@ class Taken implements Display {
       );
     this.guest = p;
     // (Else once the mode is there: again().)
-    if (this.busy === 0) this.flipTo(p);
+    const now = this.busy === 0;
+    if (now) this.flipTo(p);
+    const early = now ? this.blanks.untilBlank() : 0;
     // Until it's on the screen, or something else is. A mode that's changed
     // takes the plane off, and then this one never is: what was there before
     // isn't looked at once it's dark. (As long as that takes, and the pipe
     // may stand still by then, it's no reason to say that anything failed.)
-    const start = timeNow();
-    const waits = (): boolean =>
-      !this.dark &&
-      (this.busy > 0 || (this.guest === p && live(card, pipe) !== p.mapped.at));
-    while (waits()) {
-      if (timeNow() - start > 100) {
-        if (this.busy > 0) return;
-        throw new ArcError("a picture isn't shown within 100 ms");
-      }
-      await sleep(1);
-    }
+    const over = (): boolean =>
+      this.dark ||
+      (this.busy === 0 &&
+        (this.guest !== p || live(card, pipe) === p.mapped.at));
+    if (await this.blanks.until(over, 100)) {
+      if (now && !this.dark && this.guest === p) this.pace.shown(early);
+    } else if (this.busy === 0)
+      throw new ArcError("a picture isn't shown within 100 ms");
   }
   private flipTo(p: Picture): void {
     const { card, pipe } = this;
@@ -491,12 +497,8 @@ class Taken implements Display {
   async forget(m: Mapped): Promise<void> {
     const { card, pipe } = this;
     if (this.guest?.mapped.at === m.at) this.hidePicture();
-    const start = timeNow();
-    while (live(card, pipe) === m.at) {
-      if (timeNow() - start > 100)
-        throw new ArcError("a picture is still shown after 100 ms");
-      await sleep(1);
-    }
+    if (!(await this.blanks.until(() => live(card, pipe) !== m.at, 100)))
+      throw new ArcError("a picture is still shown after 100 ms");
   }
 
   /** `n` frames without trouble, or an ArcError. */
@@ -713,6 +715,8 @@ class Taken implements Display {
       try {
         await pipeDown(card, pipe, port);
         this.dark = true;
+        // (Whoever waits for a picture's blank needn't any more.)
+        this.blanks.wake();
         this.alive();
         const ours = { words, reversed: pll.reversed };
         this.half = t;
@@ -728,6 +732,7 @@ class Taken implements Display {
         return to;
       } catch (e) {
         this.dark = true;
+        this.blanks.wake();
         if (regs.gone || this.over) throw e;
         const what = `${describeTiming(t)} didn't take: ${(e as Error).message}`;
         log.say(`${what}. Going back to ${describeTiming(before.timing)}`);

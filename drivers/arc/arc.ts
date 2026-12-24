@@ -173,7 +173,7 @@ export const STEPS: readonly Step[] = [
   gpu("goldens"), //       golden.ts recordGoldens, guc giveGoldens
   gpu("copies"), //        copy.ts openCopier, selftest.ts testCopies
   gpu("render"), //        selftest.ts testRender
-  gpu("interrupts", { optional: true }), // irq.ts, selftest.ts testInterrupts
+  gpu("interrupts", { optional: true }), // irq.ts, selftest.ts testInterrupts, display/blanks.ts
   gpu("native"), //        native.ts serveNative
 ];
 
@@ -492,10 +492,15 @@ export const BODIES: Readonly<
     const card = made(r.card);
     const g = made(r.gpu);
     const guc = made(r.guc);
+    const { blanks } = made(r.display);
     startInterrupts(card, {
       engine: () => g.completed(),
       guc: () => guc.poll(),
-      off: () => void (g.interrupts = false),
+      display: () => blanks.interrupt(),
+      off() {
+        g.interrupts = false;
+        blanks.stop();
+      },
       gone: r.lose,
     });
     let came = false;
@@ -507,6 +512,7 @@ export const BODIES: Readonly<
         stopInterrupts(card);
       }
     }
+    if (came) await blanks.start();
     return came ? "they come" : "none came: it goes on polling";
   },
   native(r) {
@@ -627,6 +633,7 @@ export function start(dev: Device, o: Options): Arc {
     lost = what;
     log.say(`the engines end: ${what}`);
     logRegisters(regs, true);
+    surely("the display's interrupts", () => r.display?.blanks.stop());
     surely("interrupts", () => stopInterrupts(card));
     surely("jobs", () => {
       if (gpu !== null) gpu.giveUp(what);

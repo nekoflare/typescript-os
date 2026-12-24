@@ -1,8 +1,8 @@
 // The card's interrupt: one MSI (it has no MSI-X), and what's behind it.
 // Everything polls first, and goes on polling where this doesn't come: an
-// interrupt only says to look sooner. The display's stay off for good; its
-// pipe's IIR is polled (display/underruns.ts), and what's set there for that
-// isn't touched here.
+// interrupt only says to look sooner. What's behind the display's is the
+// display's to see to (display/blanks.ts), which has them off until it wants
+// them.
 import { pciVectors } from "@/hw/pci/msi";
 import { COMPUTE, COPY, RENDER } from "./engines";
 import { clearErrors, errorsIn } from "./look";
@@ -45,6 +45,8 @@ export type InterruptUsers = {
   engine(gucClass: number, instance: number, what: number): void;
   /** GuC has said something. */
   guc(): void;
+  /** The display's: it's acknowledged there. Whether it was of any use. */
+  display(): boolean;
   /** No more will come, though nothing else is wrong: it's to be polled. */
   off(): void;
   /** The card read as all ones, or had an error it doesn't get over: nothing of it is to be used. */
@@ -69,6 +71,8 @@ const GUC_CLASS: Readonly<Record<number, number>> = {
 };
 /** After so many in a row that were nobody's, there will be no more of them: it polls. */
 const NOBODYS_MAX = 1000;
+/** GFX_MSTR_IRQ's: the display's (xe/regs/xe_irq_regs.h:26). */
+const DISPLAY = 1 << 16;
 
 /** Those that are on. */
 const running = new WeakMap<Card, { on: boolean }>();
@@ -117,7 +121,7 @@ function reset(regs: Registers): void {
   regs.write(GUC_SG_INTR_MASK, ALL);
   quiet(regs, PCU_IRQ);
   quiet(regs, GU_MISC_IRQ);
-  // All of the display's at once; which of them there might be is left as it is.
+  // All of the display's at once; which of them there might be is left as it is (display/blanks.ts).
   regs.write(DISPLAY_INT_CTL, 0);
   // Last, or what's below would show in it again.
   regs.write(GFX_MSTR_IRQ, ALL);
@@ -183,6 +187,7 @@ function serve(card: Card, users: InterruptUsers): boolean {
   for (const e of all) log.say(e);
   for (const [r, v] of latched) if (v !== 0) regs.write(r, v);
   if (fatal || firmwares !== null) throw new ArcError(all.join("; "));
+  if ((master & DISPLAY) !== 0 && users.display()) any = true;
 
   // (Whom they're for may do much: only once all are acknowledged.)
   for (const who of came) {
@@ -204,7 +209,7 @@ function serve(card: Card, users: InterruptUsers): boolean {
  * dg1_irq_reset, without the display's), an MSI (pciVectors, kinds: ["msi"]),
  * and the engines' and GuC's on. In the handler, Linux's order:
  * DG1_MSTR_TILE_INTR off, read and written back, GFX_MSTR_IRQ the same, the
- * banks, and DG1_MSTR_TILE_INTR on again last. (So there's one MSI for each
+ * banks, the display's, and DG1_MSTR_TILE_INTR on again last. (So there's one MSI for each
  * time round, and what comes meanwhile makes the next.)
  */
 export function startInterrupts(card: Card, users: InterruptUsers): void {

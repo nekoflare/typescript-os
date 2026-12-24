@@ -80,6 +80,8 @@ Corporation, Jesse Barnes, Copyright 2010 Red Hat, Inc." (`timings.ts`).
 The monitor's bus: `display/intel_gmbus.c` (`gmbus.ts`), and whether one is
 there: `display/intel_hotplug_irq.c` (`display.ts`). Planes and the pointer:
 `display/skl_universal_plane.c`, `intel_cursor.c` (`plane.ts`, `cursor.ts`).
+A pipe's interrupts: `display/intel_display_irq.c` (`blanks.ts`,
+`underruns.ts`).
 The display's buffer and watermarks: `display/skl_watermark.c`
 (`watermarks.ts`). Power: `display/intel_display_power.c`,
 `intel_display_power_well.c`, `intel_pmdemand.c` (`wells.ts`, `mode.ts`).

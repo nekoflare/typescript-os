@@ -69,11 +69,17 @@ export class Display {
       armed: { plane: null, cursor: null },
       latch: null,
       irqs: 0,
+      /** What IIR has behind what it says, and what of it was read. */
+      second: 0,
+      known: 0,
+      /** How many blanks there were when that was last looked at. */
+      counted: 0,
       seen: [],
     }));
     this.monitor = o.edid ?? edid(o.monitor);
     this.underrunsSeen = 0;
     this.flips = 0;
+    this.interrupting = false;
     this.power();
     for (const p of this.pipes) this.pipeRegs(p);
     this.ports = [0, 1, 2, 3].map((i) => this.portRegs(i));
@@ -294,21 +300,101 @@ export class Display {
       read: () => p.cursor?.surface ?? 0,
     });
 
-    // What happened: intel_display_regs.h:1398, gen8 kind: IIR has what IMR lets.
+    // What happened: intel_display_regs.h:1398, gen8 kind: IIR has what IMR
+    // lets, and keeps a second of a kind behind the first (irq_reset, intel_display_irq.c:43).
     const irq = 0x44400 + p.i * 0x10;
+    const troubles = bit(31) + bit(11) + bit(7);
     reg(irq, "GEN8_DE_PIPE_ISR", 0, { read: () => p.irqs });
-    reg(irq + 4, "GEN8_DE_PIPE_IMR", ONES, mine);
+    reg(irq + 4, "GEN8_DE_PIPE_IMR", ONES, {
+      ...mine,
+      write: (v, old) => {
+        const others = ((v ^ old) & ~(troubles + bit(0))) >>> 0;
+        if (others !== 0)
+          m.fail(`GEN8_DE_PIPE_IMR(${p.name}): ${hex(others)} change, too`);
+        this.passed(p);
+        m.later(0, () => this.schedule(p));
+      },
+    });
     reg(irq + 8, "GEN8_DE_PIPE_IIR", 0, {
       ...mine,
-      write: (v, old) => old & ~v,
+      read: () => {
+        this.passed(p);
+        const v = this.get(irq + 8);
+        p.known = (p.known | v) >>> 0;
+        return v;
+      },
+      write: (v) => {
+        this.passed(p);
+        const old = this.get(irq + 8);
+        const unseen = (v & old & troubles & ~p.known) >>> 0;
+        if (unseen !== 0)
+          m.fail(
+            `GEN8_DE_PIPE_IIR(${p.name}): ${hex(unseen)} is cleared, and nobody saw it`,
+          );
+        const again = (p.second & v) >>> 0;
+        p.second = (p.second & ~v) >>> 0;
+        p.known = (p.known & ~v) >>> 0;
+        const now = ((old & ~v) | again) >>> 0;
+        if (again !== 0) m.later(0, () => this.raise());
+        return now;
+      },
     });
-    reg(irq + 12, "GEN8_DE_PIPE_IER", 0, { ...mine, only: [0] });
+    // (Linux lets more; what's let and nobody acknowledges comes for ever.)
+    reg(irq + 12, "GEN8_DE_PIPE_IER", 0, {
+      ...mine,
+      only: [0, 1],
+      write: () =>
+        void m.later(0, () => {
+          this.raise();
+          this.schedule(p);
+        }),
+    });
   }
-  /** Something of a pipe's happened (31 it ran out of pixels, 7 and 11 plane 1's and the pointer's memory faults): IIR keeps it if IMR lets it. */
+  /** Something of a pipe's happened (0 a vertical blank began, 31 it ran out of pixels, 7 and 11 plane 1's and the pointer's memory faults): IIR keeps it if IMR lets it. */
   happened(p, n) {
     const irq = 0x44400 + p.i * 0x10;
-    if (field(this.get(irq + 4), n, n) === 0)
-      this.card.poke(irq + 8, (this.get(irq + 8) | bit(n)) >>> 0);
+    if (field(this.get(irq + 4), n, n) !== 0) return;
+    const had = this.get(irq + 8);
+    if (field(had, n, n) === 1) {
+      p.second = (p.second | bit(n)) >>> 0;
+      return;
+    }
+    this.card.poke(irq + 8, (had | bit(n)) >>> 0);
+    this.raise();
+  }
+  /** The blanks since that was last looked at are in IIR, if they're let: they aren't events of their own where nobody hears of them. */
+  passed(p) {
+    if (p.since === null) return;
+    const ms = this.frameMs(p);
+    const n = Math.floor((this.m.now - p.since + ms - this.blankAt(p)) / ms);
+    const more = n - p.counted;
+    p.counted = n;
+    for (let i = 0; i < Math.min(2, more); i++) this.happened(p, 0);
+  }
+  /** Whether they interrupt. */
+  tells(p) {
+    const irq = 0x44400 + p.i * 0x10;
+    return (this.get(irq + 4) & 1) === 0 && (this.get(irq + 12) & 1) === 1;
+  }
+  /** The lower bits of DISPLAY_INT_CTL: whose IIR has something that its IER lets (:1539). */
+  raised() {
+    let v = this.card.faults.displayOthers;
+    for (const p of this.pipes) {
+      const irq = 0x44400 + p.i * 0x10;
+      if ((this.get(irq + 8) & this.get(irq + 12)) !== 0) v += bit(16 + p.i);
+    }
+    return v;
+  }
+  /** Those are the card's to tell, while the display's interrupts are on: again whenever they're turned on (gen11_display_irq_handler, :1614). */
+  raise() {
+    if (!this.interrupting || this.raised() === 0) return;
+    const { blanks } = this.card.faults;
+    if (blanks === "never") return;
+    if (typeof blanks === "number")
+      this.m.later(blanks, () => this.card.displays());
+    else this.card.displays();
+    // (Another message, which has nothing to say.)
+    if (blanks === "twice") this.m.later(0.03, () => this.card.send());
   }
 
   /** The timing in a pipe's registers. */
@@ -368,12 +454,14 @@ export class Display {
     p.timing = t;
     p.clock = clock;
     p.since = this.m.now;
-    p.frames = 0;
+    p.frames = p.counted = 0;
     p.port = this.ports.find(
       (q) => q.i + 4 === field(this.get(0x60400 + p.i * 0x1000), 30, 27),
     );
     const at = 0x70008 + p.i * 0x1000;
     this.card.poke(at, (this.get(at) | bit(30)) >>> 0);
+    if (p.latch !== null) this.m.cancel(p.latch);
+    p.latch = null;
     this.schedule(p);
   }
   stopPipe(p) {
@@ -448,14 +536,23 @@ export class Display {
       );
     this.schedule(p);
   }
+  /** The next vertical blank, if anybody minds: what was armed is latched, and then it interrupts (intel_vblank.c:21). */
   schedule(p) {
     if (p.since === null || p.latch !== null) return;
-    if (p.armed.plane === null && p.armed.cursor === null) return;
+    const armed = () => p.armed.plane !== null || p.armed.cursor !== null;
+    if (!armed() && !this.tells(p)) return;
     p.latch = this.m.later(this.untilBlank(p), () => {
       p.latch = null;
       if (p.since === null || this.card.isGone) return;
-      if (this.card.faults.flipStuck) return;
-      this.vblank(p);
+      if (armed() && !this.card.faults.flipStuck) this.vblank(p);
+      // (A moment later, so that it's counted whatever rounding does.)
+      this.m.later(1e-5, () => {
+        if (p.since === null) return;
+        this.passed(p);
+        if (this.card.faults.blanks === "twice" && this.tells(p))
+          this.happened(p, 0);
+        this.schedule(p);
+      });
     });
   }
   /** What was armed is shown from here on. */
@@ -485,6 +582,7 @@ export class Display {
       at: this.m.now,
       plane: p.plane?.surface ?? null,
       cursor: p.cursor?.position ?? null,
+      flips: this.flips,
     });
     if (p.seen.length > 1000) p.seen.shift();
   }
@@ -749,7 +847,15 @@ export class Display {
       },
     });
     this.demand = 149;
-    this.reg(0x44200, "GEN11_DISPLAY_INT_CTL", 0, { bits: ONES, only: [0] });
+    this.reg(0x44200, "GEN11_DISPLAY_INT_CTL", 0, {
+      bits: ONES,
+      only: [0, bit(31)],
+      read: () => (this.interrupting ? bit(31) : 0) + this.raised(),
+      write: (v) => {
+        this.interrupting = v !== 0;
+        this.raise();
+      },
+    });
     // Bit 24 + n: a monitor on TC n + 1 (:1893).
     this.reg(0xc4000, "SDEISR", 0, {
       read: () => (this.card.faults.noMonitor ? 0 : bit(24 + this.boot.port)),
@@ -789,6 +895,11 @@ export class Display {
     port.start();
     this.runPipe(p, this.timingOf(p), port.clock);
     p.since = this.m.now - 7.3;
+    this.m.cancel(p.latch);
+    p.latch = null;
+    // (As the real card's leaves it: it looks for blanks in IIR.)
+    card.poke(0x44404 + p.i * 0x10, 0xf7fffffe);
+    this.schedule(p);
 
     // Its plane, and what the plane has of the buffer (guess).
     set(0x70180 + base, 0x84000000);
@@ -800,8 +911,6 @@ export class Display {
     set(0x7019c + base, boot.ggtt);
     card.memory.mapBoot(boot.ggtt, boot.vram, boot.size, boot.flags);
     this.arm(p, "plane", boot.ggtt);
-    this.m.cancel(p.latch);
-    p.latch = null;
     p.plane = p.armed.plane;
     p.planeBuffer = p.plane.buffer;
     p.armed.plane = null;

@@ -158,6 +158,8 @@ const FAULTS = {
   pipeStuck: [true],
   linkQuiet: [true],
   demandStuck: [true],
+  blanks: ["never", "twice", 0.4, 3],
+  displayOthers: [1 << 20, 1 << 23],
 };
 test("whole: every fault is in the list", (t) =>
   t.same(
