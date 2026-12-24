@@ -15,6 +15,13 @@ export const KERNEL = path.resolve(
   "../..",
 );
 
+/**
+ * This copy's own, for as long as the process lives. (Several copies' may be
+ * loaded by one, to compare them: a name that two have would give the second
+ * what's the first's, and there would never be a difference.)
+ */
+const own = fs.mkdtempSync(path.join(os.tmpdir(), "xe2-"));
+process.on("exit", () => fs.rmSync(own, { recursive: true, force: true }));
 let made = 0;
 /** (What node hasn't got: modules that would hear of other agents. There are none.) */
 globalThis.onPeer ??= () => {};
@@ -23,7 +30,8 @@ globalThis.onPeer ??= () => {};
  * What the kernel has of globals is node's.
  */
 export async function load(contents, intrinsics = {}) {
-  const stand = `__xe2_${made}`;
+  const name = `${path.basename(own).replace(/\W/g, "_")}_${made++}`;
+  const stand = `${name}_stand`;
   globalThis[stand] = new Proxy(intrinsics, {
     get(all, name) {
       if (name in all || typeof name !== "string") return all[name];
@@ -33,7 +41,7 @@ export async function load(contents, intrinsics = {}) {
       };
     },
   });
-  const out = path.join(os.tmpdir(), `xe2-${process.pid}-${made++}.mjs`);
+  const out = path.join(own, `${name}.mjs`);
   await esbuild.build({
     stdin: { contents, resolveDir: KERNEL, loader: "ts" },
     bundle: true,
@@ -63,11 +71,7 @@ export async function load(contents, intrinsics = {}) {
       },
     ],
   });
-  try {
-    return await import(pathToFileURL(out).href);
-  } finally {
-    fs.unlinkSync(out);
-  }
+  return await import(pathToFileURL(out).href);
 }
 
 /** Numbers from 0 to 1 that are always the same for a seed. */
