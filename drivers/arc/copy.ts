@@ -188,6 +188,115 @@ class Few {
   }
 }
 
+/** Rows of a picture that go at once: on both sides, the pages they're in, and how far into those they begin. */
+export type Part = {
+  readonly sides: readonly {
+    readonly pieces: readonly Piece[];
+    readonly skip: number;
+    readonly stride: number;
+  }[];
+  readonly width: number;
+  readonly height: number;
+};
+
+/** What Copier.rows() does one by one, each less than a window on either side. A row may be as wide as the memory is: a buffer is written as one. */
+export function partsOf(
+  from: Rows,
+  to: Rows,
+  width: number,
+  height: number,
+): Part[] {
+  whole(from.pieces);
+  whole(to.pieces);
+  for (const r of [from, to]) {
+    if (
+      !(width >= 1 && height >= 1 && r.offset >= 0 && r.stride >= width) ||
+      ![width, height, r.offset, r.stride].every(Number.isSafeInteger)
+    )
+      throw new RangeError("rows that make no sense");
+    if (r.offset + r.stride * (height - 1) + width > total(r.pieces))
+      throw new RangeError("rows past the memory's end");
+  }
+  const parts: Part[] = [];
+  for (let x = 0; x < width; x += COMMAND_MOST) {
+    const across = Math.min(COMMAND_MOST, width - x);
+    // So many rows at a time that both sides fit into a window, wherever in
+    // a page they begin. (One does, whatever its stride.)
+    const most = Math.min(
+      FIELD_MOST,
+      Math.floor((WINDOW - 2 * PAGE) / Math.max(from.stride, to.stride)) || 1,
+      Math.floor(COMMAND_MOST / across),
+    );
+    for (let y = 0; y < height; y += most) {
+      const down = Math.min(most, height - y);
+      const sides = [from, to].map((r) => {
+        const at = r.offset + y * r.stride + x;
+        const start = at - (at % PAGE);
+        const last = at + (down - 1) * r.stride + across;
+        const size = Math.ceil(last / PAGE) * PAGE - start;
+        return {
+          skip: at - start,
+          stride: r.stride,
+          pieces: cut(r.pieces, start, size, partOf),
+        };
+      });
+      parts.push({ sides, width: across, height: down });
+    }
+  }
+  return parts;
+}
+
+/**
+ * MEM_COPYs of a part, whose sides are at `spans`: one if each is one
+ * stretch; else one for those rows that are, and what's left of the others a
+ * stretch at a time. So are all rows that are wider, or further apart, than
+ * the command has room to say. `swapped`: swapStrides().
+ */
+export function rowCommands(
+  { sides, width, height }: Part,
+  spans: readonly (readonly Span[])[],
+  swapped = false,
+): number[][] {
+  const commands: number[][] = [];
+  const place = (side: number, at: number): { va: number; left: number } => {
+    for (const s of spans[side]) {
+      if (at < s.size) return { va: s.va + at, left: s.size - at };
+      at -= s.size;
+    }
+    throw new RangeError("past the memory's end");
+  };
+  const { stride: a, skip: skipA } = sides[0];
+  const { stride: b, skip: skipB } = sides[1];
+  // (No row is wider than its stride.)
+  const said = Math.max(a, b) <= FIELD_MOST;
+  for (let y = 0; y < height;) {
+    const from = place(0, skipA + y * a);
+    const to = place(1, skipB + y * b);
+    // How many rows are whole in both stretches.
+    const fit = (left: number, stride: number): number =>
+      left < width ? 0 : 1 + Math.floor((left - width) / stride);
+    const n = Math.min(height - y, fit(from.left, a), fit(to.left, b));
+    if (n > 0 && said) {
+      const [one, two] = swapped ? [b, a] : [a, b];
+      commands.push(copyWords(from.va, one, to.va, two, width, n));
+      y += n;
+      continue;
+    }
+    for (let x = 0; x < width;) {
+      const f = place(0, skipA + y * a + x);
+      const t = place(1, skipB + y * b + x);
+      const left = Math.min(width - x, f.left, t.left);
+      // What's too long for a row is as many of a page as there are in it.
+      const [part, rows] =
+        left > FIELD_MOST ? [PAGE, Math.floor(left / PAGE)] : [left, 1];
+      commands.push(copyWords(f.va, part, t.va, part, part, rows));
+      x += part * rows;
+    }
+    y++;
+  }
+  return commands;
+}
+
 class BlitCopier implements Copier {
   private readonly windows = new Few(WINDOWS);
   private readonly batches = new Few(BATCHES);
@@ -250,100 +359,14 @@ class BlitCopier implements Copier {
     height: number,
     compressed = false,
   ): Promise<void> {
-    whole(from.pieces);
-    whole(to.pieces);
-    for (const r of [from, to]) {
-      if (
-        !(width >= 1 && height >= 1 && r.offset >= 0 && r.stride >= width) ||
-        ![width, height, r.offset, r.stride].every(Number.isSafeInteger)
-      )
-        throw new RangeError("rows that make no sense");
-      if (r.offset + r.stride * (height - 1) + width > total(r.pieces))
-        throw new RangeError("rows past the memory's end");
-    }
-    // So many rows at a time that both sides fit into a window, wherever in
-    // a page they begin.
-    const most = Math.min(
-      FIELD_MOST,
-      Math.floor((WINDOW - 2 * PAGE) / Math.max(from.stride, to.stride)),
-      Math.max(1, Math.floor(COMMAND_MOST / width)),
+    const jobs = partsOf(from, to, width, height).map((p) =>
+      this.through(
+        p.sides.map((s) => s.pieces),
+        compressed,
+        (spans) => rowCommands(p, spans, this.swapped),
+      ),
     );
-    if (most < 1) throw new RangeError(`rows of ${from.stride} bytes`);
-    const jobs: Promise<void>[] = [];
-    for (let y = 0; y < height; y += most) {
-      const n = Math.min(most, height - y);
-      const sides = [from, to].map((r) => {
-        const at = r.offset + y * r.stride;
-        const start = at - (at % PAGE);
-        const end = Math.ceil((at + (n - 1) * r.stride + width) / PAGE) * PAGE;
-        return {
-          skip: at - start,
-          stride: r.stride,
-          pieces: cut(r.pieces, start, end - start, partOf),
-        };
-      });
-      jobs.push(
-        this.through(
-          sides.map((s) => s.pieces),
-          compressed,
-          (spans) => this.rowCommands(sides, spans, width, n),
-        ),
-      );
-    }
     await Promise.all(jobs);
-  }
-
-  /** One command if both sides are one stretch each; else those rows that are, and what's left of the others a part at a time. */
-  private rowCommands(
-    sides: readonly { skip: number; stride: number }[],
-    spans: readonly (readonly Span[])[],
-    width: number,
-    height: number,
-  ): number[][] {
-    const commands: number[][] = [];
-    const place = (side: number, at: number): { va: number; left: number } => {
-      for (const s of spans[side]) {
-        if (at < s.size) return { va: s.va + at, left: s.size - at };
-        at -= s.size;
-      }
-      throw new RangeError("past the memory's end");
-    };
-    const { stride: a, skip: skipA } = sides[0];
-    const { stride: b, skip: skipB } = sides[1];
-    for (let y = 0; y < height;) {
-      const from = place(0, skipA + y * a);
-      const to = place(1, skipB + y * b);
-      // How many rows are whole in both stretches.
-      const fit = (left: number, stride: number): number =>
-        left < width ? 0 : 1 + Math.floor((left - width) / stride);
-      const n = Math.min(height - y, fit(from.left, a), fit(to.left, b));
-      if (n > 0) {
-        commands.push(this.rowWords(from.va, a, to.va, b, width, n));
-        y += n;
-        continue;
-      }
-      for (let x = 0; x < width;) {
-        const f = place(0, skipA + y * a + x);
-        const t = place(1, skipB + y * b + x);
-        const part = Math.min(width - x, f.left, t.left);
-        commands.push(this.rowWords(f.va, a, t.va, b, part, 1));
-        x += part;
-      }
-      y++;
-    }
-    return commands;
-  }
-  private rowWords(
-    from: number,
-    fromStride: number,
-    to: number,
-    toStride: number,
-    width: number,
-    height: number,
-  ): number[] {
-    return this.swapped
-      ? copyWords(from, toStride, to, fromStride, width, height)
-      : copyWords(from, fromStride, to, toStride, width, height);
   }
 
   /**
@@ -361,7 +384,7 @@ class BlitCopier implements Copier {
     if (sides.some((s, i) => system[i] && s.some((p) => !p.system)))
       throw new RangeError("memory of both kinds at once");
     const needed = system.filter((x) => x).length;
-    // (Rows are never more than a window: rows() sees to that.)
+    // (Rows are never more than a window: partsOf() sees to that.)
     const step = needed > 0 ? WINDOW : size;
     for (let offset = 0; offset < size; offset += step) {
       const windows = needed > 0 ? await this.windows.take(needed) : [];

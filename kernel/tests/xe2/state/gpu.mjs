@@ -3,6 +3,13 @@
 // spaces and a table of what's bound in them, does copies, and shows batches
 // to whoever asks (`onBatch`), without drawing anything. What it's asked for
 // that the driver would refuse, or that comes too early, throws or is told.
+// Copies go by the driver's own commands (drivers/arc/copy.ts), with all it
+// can't put into one.
+import { load } from "../load.mjs";
+
+const { partsOf, rowCommands } = await load(
+  `export { partsOf, rowCommands } from "../drivers/arc/copy";`,
+);
 export const PAGE = 4096;
 
 /** The hardware's table as GuC has it, of an Arc B580 (its debugfs' hwconfig). */
@@ -174,22 +181,37 @@ export class Gpu {
           throw new Error("a copy of memory that's gone");
         if (r.pat === 12 && a.where !== "vram")
           throw new Error("only video memory is compressed");
-        if (!(
-          r.width >= 1 &&
-          r.height >= 1 &&
-          r.stride >= r.width &&
-          r.toStride >= r.width
-        ))
-          throw new Error(`rows that make no sense: ${JSON.stringify(r)}`);
-        for (let y = 0; y < r.height; y++) {
-          const [i, o] = [r.offset + y * r.stride, r.toOffset + y * r.toStride];
-          if (i + r.width > a.bytes.length || o + r.width > b.bytes.length)
-            throw new Error("rows past the memory's end");
-          a.bytes.copy(b.bytes, o, i, i + r.width);
-        }
+        this.#rows(a.bytes, b.bytes, r);
       },
       done,
     );
+  }
+  /** As MEM_COPYs are carried out, which are given where both sides are. */
+  #rows(from, to, r) {
+    const piece = (b) => [{ at: 0, size: b.length, system: false }];
+    const parts = partsOf(
+      { pieces: piece(from), offset: r.offset, stride: r.stride },
+      { pieces: piece(to), offset: r.toOffset, stride: r.toStride },
+      r.width,
+      r.height,
+    );
+    for (const p of parts) {
+      const spans = p.sides.map((s) =>
+        s.pieces.map(({ at, size }) => ({ va: at, size })),
+      );
+      for (const w of rowCommands(p, spans)) {
+        // (By pages of 256 bytes, or by rows.)
+        const pages = (w[0] & (1 << 19)) !== 0;
+        const [width, height] = pages
+          ? [(w[1] + 1) * 256, 1]
+          : [w[1] + 1, w[2] + 1];
+        const [i, o] = [w[5] + w[6] * 2 ** 32, w[7] + w[8] * 2 ** 32];
+        for (let y = 0; y < height; y++) {
+          const at = i + y * (w[3] + 1);
+          from.copy(to, o + y * (w[4] + 1), at, at + width);
+        }
+      }
+    }
   }
   flush() {}
   async used() {

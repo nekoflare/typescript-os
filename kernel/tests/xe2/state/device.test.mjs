@@ -213,6 +213,64 @@ for (let round = 0; round < 12; round++) {
   ok((await device.lost).reason === "destroyed", "it isn't lost");
 }
 
+// ---------------------------------------------------------------- much at once
+{
+  // Whole buffers, and shaders' code, are one row to the driver: more than
+  // any of its commands copies (Doom's level is).
+  const gpu = new Gpu();
+  const { device } = await open(gpu);
+  const [K, MIB] = [1024, 1024 * 1024];
+  const sizes = [64 * K - 1, 64 * K, 64 * K + 1, 60 * K, 68 * K];
+  const wrong = [];
+  const look = [];
+  gpu.onBatch = () => {
+    for (const [name, at, was] of look.splice(0))
+      if (Buffer.compare(gpu.at(at()).subarray(0, was.length), was) !== 0)
+        wrong.push(name);
+  };
+  for (const [i, n] of [...sizes, 235520, 3 * MIB + 5, 20 * MIB].entries()) {
+    const was = bytes(n);
+    const at = i % 2 === 0 ? 0 : below(5000);
+    const b = device.createBuffer({ size: at + n, usage: 0 });
+    device.queue.writeBuffer(b, at, was);
+    look.push([
+      `a buffer's ${n} from ${at} on`,
+      () => b.block.address + at,
+      was,
+    ]);
+  }
+  for (const n of [40000, 65536, 100000]) {
+    const was = bytes(n);
+    const code = new Uint32Array(was.buffer);
+    const { at } = device.place({ code, scratch: 0 });
+    look.push([`a shader of ${n}`, () => device.code.address + at, was]);
+  }
+  const t = device.createTexture({
+    size: [16384, 3],
+    format: "bgra8unorm",
+    usage: 0x15,
+  });
+  const picture = bytes(16384 * 3 * 4);
+  device.queue.writeTexture(
+    { texture: t },
+    picture,
+    { bytesPerRow: 65536 },
+    [16384, 3],
+  );
+  const pixels = new Uint32Array(16384 * 3);
+  const box = { x0: 0, y0: 0, x1: 16384, y1: 3 };
+  const e = await device
+    .Submit(device.createCommandEncoder(), t, box, pixels, null)
+    .catch((x) => x);
+  ok(!(e instanceof Error), () => `much at once: ${e.message}`);
+  ok(wrong.length === 0, () => `not as it was written: ${wrong.join(", ")}`);
+  ok(
+    Buffer.compare(Buffer.from(pixels.buffer), picture) === 0,
+    "the widest picture isn't what's read back",
+  );
+  device.destroy();
+}
+
 // ---------------------------------------------------------------- what goes wrong
 
 /** One that has drawn a frame, and its Submit. */

@@ -1392,15 +1392,14 @@ const random = (n) => {
   return Math.floor((seed / 2 ** 32) * n);
 };
 
-test("copies between scattered pages, against a model", async () => {
-  const w = await ready();
-  const { m, copier, c } = w;
+/** Memory in pieces of `most` pages at the most, of both kinds, and what's in it. */
+function scattered(w, most) {
+  const { m, c } = w;
   const { memory } = w.card;
-  // Memory in pieces, of both kinds, and what's in it.
   const make = (kind, pages) => {
     const pieces = [];
     for (let left = pages; left > 0;) {
-      const n = Math.min(left, 1 + random(5));
+      const n = Math.min(left, 1 + random(most));
       const size = n * PAGE;
       const at =
         kind === "system"
@@ -1433,8 +1432,18 @@ test("copies between scattered pages, against a model", async () => {
       off += p.size;
     }
   };
-  const noise = (n) =>
-    Buffer.from(Array.from({ length: n }, () => random(256)));
+  const noise = (n) => {
+    const all = Buffer.alloc(n);
+    for (let i = 0; i < n; i++) all[i] = random(256);
+    return all;
+  };
+  return { make, get, put, noise };
+}
+
+test("copies between scattered pages, against a model", async () => {
+  const w = await ready();
+  const { m, copier } = w;
+  const { make, get, put, noise } = scattered(w, 5);
   for (let i = 0; i < 60; i++) {
     const kinds = ["system", "vram"];
     const [a, b] = [
@@ -1527,6 +1536,74 @@ test("copies between scattered pages, against a model", async () => {
     RangeError,
   );
   same("and it's all still there", w.g.lost, null);
+});
+
+// (A buffer that's written is one row, as wide as it is. A field of
+// MEM_COPY's has 16 bits, and a window of the machine's memory 32 MiB.)
+test("rows wider than a command has room for, against a model", async () => {
+  const w = await ready();
+  const { m, copier } = w;
+  const { make, get, put, noise } = scattered(w, 3000);
+  const K = 65536;
+  let odd = 0;
+  for (const [width, height = 1, more = 0] of [
+    // What there's room for, and just not.
+    ...[K - 1, K, K + 1, K + 4, K - PAGE, K + PAGE].map((n) => [n]),
+    ...[
+      [K, 3],
+      [K - 1, 5, 1],
+      [K - 1, 5, 2],
+      [70001, 7, 11],
+      [200, 9, 70000],
+    ],
+    ...[235520, 5009472, 20 * MIB, 40 * MIB + 12].map((n) => [n]),
+    ...Array.from({ length: 12 }, () => [
+      1 + random(400000),
+      1 + random(4),
+      random(2) * random(100000),
+    ]),
+  ])
+    for (const [from, to] of [
+      ["system", "vram"],
+      ["vram", "system"],
+      ["vram", "vram"],
+    ]) {
+      const [stride, toStride] = [width + more, width + random(more + 1)];
+      // Wherever they begin, or where a buffer's do that is written.
+      const [offset, toOffset] =
+        odd++ % 2 === 0
+          ? [random(9000), random(9000)]
+          : [64 * random(200), 4 * random(3000)];
+      const pages = (off, s) => Math.ceil((off + s * height) / PAGE);
+      const [a, b] = [
+        make(from, pages(offset, stride)),
+        make(to, pages(toOffset, toStride)),
+      ];
+      const [x, y] = [noise(a.size), noise(b.size)];
+      put(a, x);
+      put(b, y);
+      await m.run(
+        copier.rows(
+          { pieces: a.pieces, offset, stride },
+          { pieces: b.pieces, offset: toOffset, stride: toStride },
+          width,
+          height,
+        ),
+      );
+      for (let r = 0; r < height; r++)
+        x.copy(
+          y,
+          toOffset + r * toStride,
+          offset + r * stride,
+          offset + r * stride + width,
+        );
+      check(
+        `${width}x${height}, ${stride} to ${toStride}, ${from} to ${to}`,
+        get(b).equals(y),
+      );
+    }
+  same("no window's left bound", copier.space.find(2 * 1024 * MIB), null);
+  same("nobody minds", w.g.lost, null);
 });
 
 test("what a program compressed is read as it was", async () => {

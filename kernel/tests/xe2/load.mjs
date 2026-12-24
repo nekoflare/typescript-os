@@ -16,6 +16,8 @@ export const KERNEL = path.resolve(
 );
 
 let made = 0;
+/** (What node hasn't got: modules that would hear of other agents. There are none.) */
+globalThis.onPeer ??= () => {};
 /**
  * `intrinsics`: those of "jsos:intrinsics" that are called; any other throws.
  * What the kernel has of globals is node's.
