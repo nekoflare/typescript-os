@@ -25,7 +25,7 @@ import type {
 } from "../../../src/gfx/gpu";
 import type { Input, Output } from "../../../src/gfx/xe2/ir";
 import { key } from "../world";
-import type { Given, Picture, World } from "../world";
+import type { Given, Picture, Result, World } from "../world";
 import { interfaceOf, judge } from "./index";
 
 const floats = new Float32Array(1);
@@ -167,7 +167,7 @@ class View implements GPUTextureView {
   readonly label = "";
   constructor(readonly of: Image) {}
 }
-type Module = { code: string; checked: Checked; label: string };
+export type Module = { code: string; checked: Checked; label: string };
 type Pipeline = GPURenderPipeline & {
   of: GPURenderPipelineDescriptor;
   vertex: Module;
@@ -393,6 +393,19 @@ export class JudgeDevice implements GPUDevice {
     };
   }
 
+  /** What a shader comes to for each of these: vertices, or a triangle's pixels. By its text, here; who does it another way draws all of it that way. */
+  protected shade(
+    { checked }: Module,
+    entryPoint: string,
+    world: World,
+    given: readonly Given[],
+    samples: 1 | 4,
+  ): Result[] {
+    return given.map(
+      (g) => judge(checked, entryPoint, world, g, { samples }).result,
+    );
+  }
+
   /** What's bound, as shaders see it: as it is now, whatever's drawn or written later. */
   private world({ groups }: State): World {
     const w: World = {
@@ -443,25 +456,20 @@ export class JudgeDevice implements GPUDevice {
     this.drawn.push(note);
     const strip = of.primitive?.topology === "triangle-strip";
     for (let instance = 0; instance < instances; instance++) {
+      const indices = Array.from({ length: count }, (_, n) =>
+        indexed ? s.indices!.words[n] : n + first,
+      );
+      const once = [...new Set(indices)];
+      const given = once.map((i) => this.attributes(s, i, instance + base));
+      note.vertices.push(...given);
+      const { outputs } = interfaceOf(vertex.checked, note.vertex);
       const done = new Map<number, Corner>();
-      const corner = (n: number): Corner => {
-        const index = indexed ? s.indices!.words[n] : n + first;
-        let c = done.get(index);
-        if (c === undefined) {
-          const given = this.attributes(s, index, instance + base);
-          note.vertices.push(given);
-          const { outputs, result } = judge(
-            vertex.checked,
-            note.vertex,
-            world,
-            given,
-          );
-          const values = result.outputs;
-          c = { at: values.slice(0, 4).map(toFloat), outputs, values };
-          done.set(index, c);
-        }
-        return c;
-      };
+      this.shade(vertex, note.vertex, world, given, 1).forEach((r, i) => {
+        const { outputs: values } = r;
+        const at = values.slice(0, 4).map(toFloat);
+        done.set(once[i], { at, outputs, values });
+      });
+      const corner = (n: number): Corner => done.get(indices[n])!;
       for (let i = 0; i + 2 < count; i += strip ? 1 : 3) {
         // (Every other one of a strip goes the other way round.)
         const [a, b, c] =
@@ -502,7 +510,7 @@ export class JudgeDevice implements GPUDevice {
   private triangle(
     note: Drawn,
     s: State,
-    { checked }: Module,
+    module: Module,
     corners: Corner[],
     targets: Image[],
     depth: Image | null,
@@ -542,8 +550,15 @@ export class JudgeDevice implements GPUDevice {
     const mixed = (k: number[], of: (c: Corner) => number): number =>
       k[0] * of(corners[0]) + k[1] * of(corners[1]) + k[2] * of(corners[2]);
     const spots = note.samples === 1 ? [[0, 0]] : SPOTS;
-    const { inputs } = interfaceOf(checked, note.fragment);
+    const { inputs, outputs } = interfaceOf(module.checked, note.fragment);
+    // (With one sample it's no output, but says whether it's alive.)
+    const mask =
+      note.samples === 1
+        ? -1
+        : outputs.findIndex((o) => o.kind === "sample_mask");
     const list: Fragment[] = [];
+    /** Those that aren't hidden: which samples, and how deep they are. */
+    const seen: { f: Fragment; there: number; deep: number[] }[] = [];
     // Only where it can be.
     let [left, top, right, bottom] = [x0, y0, x0 + w, y0 + h];
     if (a[2] > 0 && b[2] > 0 && c[2] > 0) {
@@ -602,40 +617,42 @@ export class JudgeDevice implements GPUDevice {
           for (let i = 0; i < spots.length; i++)
             if (!(deep[i] > toFloat(depth!.picture.texels[at + i * 4])))
               there &= ~(1 << i);
-        if (there === 0) continue;
-        const { outputs, result } = judge(
-          checked,
-          note.fragment,
-          note.world,
-          f.given,
-          { samples: note.samples },
-        );
-        if (!result.alive) continue;
-        const mask = outputs.findIndex((o) => o.kind === "sample_mask");
-        if (mask >= 0) there &= result.outputs[mask];
-        if (there === 0) continue;
-        f.alive = true;
-        for (let i = 0; i < spots.length; i++) {
-          if ((there & (1 << i)) === 0) continue;
-          if (z?.depthWriteEnabled)
-            depth!.changes()[at + i * 4] = toBits(deep[i]);
-          targets.forEach((t, location) => {
-            const four = [0, 0, 0, ONE];
-            outputs.forEach((o, j) => {
-              if (o.kind === "color" && o.location === location)
-                four[o.comp] = result.outputs[j];
-            });
-            t.changes();
-            const { blend } = of.fragment.targets[location];
-            t.set(
-              at + i * 4,
-              blend === undefined
-                ? four
-                : blended(four, t.picture.texels, at + i * 4, blend),
-            );
-          });
-        }
+        if (there !== 0) seen.push({ f, there, deep });
       }
+    this.shade(
+      module,
+      note.fragment,
+      note.world,
+      seen.map(({ f }) => f.given),
+      note.samples,
+    ).forEach((result, n) => {
+      const { f, deep } = seen[n];
+      if (!result.alive) return;
+      const there = seen[n].there & (mask < 0 ? 15 : result.outputs[mask]);
+      if (there === 0) return;
+      f.alive = true;
+      const at = (f.y * width + f.x) * spots.length * 4;
+      for (let i = 0; i < spots.length; i++) {
+        if ((there & (1 << i)) === 0) continue;
+        if (of.depthStencil?.depthWriteEnabled)
+          depth!.changes()[at + i * 4] = toBits(deep[i]);
+        targets.forEach((t, location) => {
+          const four = [0, 0, 0, ONE];
+          outputs.forEach((o, j) => {
+            if (o.kind === "color" && o.location === location)
+              four[o.comp] = result.outputs[j];
+          });
+          t.changes();
+          const { blend } = of.fragment.targets[location];
+          t.set(
+            at + i * 4,
+            blend === undefined
+              ? four
+              : blended(four, t.picture.texels, at + i * 4, blend),
+          );
+        });
+      }
+    });
     if (list.length > 0) note.triangles.push(list);
   }
 }

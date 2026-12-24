@@ -76,6 +76,8 @@ export type Ran = {
   unwritten: Fault[];
   /** Instructions that ran, and messages. */
   steps: number;
+  /** Turns of all its loops, as the compiler has a thread count them (compile.ts). */
+  turns: number;
   messages: number;
 };
 export type RunOptions = {
@@ -164,6 +166,8 @@ type Step = {
   unknown: string | null;
   /** Lanes may come here from elsewhere than the one before it. */
   joined: boolean;
+  /** A loop begins here. */
+  begins: boolean;
 };
 
 /** Where a register's bytes are; -1 if it's none we know. */
@@ -211,7 +215,11 @@ function confused(a: Step, b: Step): boolean {
 }
 
 /** Code that was read already: a shader runs for many threads. */
-type Code = { code: Step[]; at: Uint32Array; index: Map<number, number> };
+type Code = {
+  code: Step[];
+  at: Uint32Array;
+  index: Map<number, number>;
+};
 const read = new WeakMap<Uint32Array, Code>();
 
 /** What it can't go on from. */
@@ -226,6 +234,7 @@ class Thread {
   readonly hazards: Fault[] = [];
   readonly unwritten: Fault[] = [];
   steps = 0;
+  turns = 0;
   messages = 0;
   private readonly said = new Set<string>();
   private readonly memory = new Uint8Array(BYTES).fill(0xa5);
@@ -281,6 +290,10 @@ class Thread {
     // Lanes only wait where something jumps to, or goes on after a jump.
     code.forEach(({ i, flow }, n) => {
       if (!flow) return;
+      if (i.op === "while") {
+        const first = index.get(at[n] + i.jip);
+        if (first !== undefined) code[first].begins = true;
+      }
       const next = at[n + 1] ?? at[n] + 16;
       for (const to of [next, at[n] + i.jip, at[n] + i.uip, next + i.jip]) {
         const k = index.get(to);
@@ -352,7 +365,8 @@ class Thread {
     );
     const conditional = i.condition !== "" && i.op !== "sel" && i.op !== "csel";
     return {
-      ...{ i, pipe: pipeOf(i), src, floating, work, joined: false },
+      ...{ i, pipe: pipeOf(i), src, floating, work },
+      ...{ joined: false, begins: false },
       dst: dst === null || (dst.at === null && dst.o.address < 0) ? null : dst,
       flags: i.predicate === null ? NO_BYTES : flag(i.predicate.flag),
       sets: conditional ? flag(i.flag) : NO_BYTES,
@@ -604,6 +618,7 @@ class Thread {
     let n = 0;
     for (;;) {
       this.now = n;
+      if (this.code[n].begins) this.turns++;
       if (++this.steps > most)
         throw new Error(`more than ${most} instructions`);
       const byte = this.at[n];
@@ -1358,6 +1373,6 @@ export function runThread(
       }),
     };
   });
-  const { faults, hazards, unwritten, steps, messages } = t;
-  return { results, faults, hazards, unwritten, steps, messages };
+  const { faults, hazards, unwritten, steps, turns, messages } = t;
+  return { results, faults, hazards, unwritten, steps, turns, messages };
 }
