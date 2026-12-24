@@ -69,7 +69,8 @@ test("sim: a surface that isn't there, isn't drained, or goes while it's shown",
   const { m, card } = x;
   const at = surface(x, 1);
   m.expect(/scans the GGTT .* nothing is there/);
-  x.w(0x44404, 0);
+  // (A plane's fault, and nothing else: the other bits are the firmware's.)
+  x.w(0x44404, (x.r(0x44404) & ~0x80) >>> 0);
   x.w(0x7019c, at + SIZE);
   await m.pass(17);
   t.same("its fault is told", x.r(0x44408) & 0x80, 0x80);
