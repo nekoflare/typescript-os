@@ -582,10 +582,13 @@ format:
 	cd packages/piecemeal.js && ../../kernel/node_modules/.bin/prettier --write . --log-level warn
 	cd packages/x86-64.js && ../../kernel/node_modules/.bin/prettier --write . --log-level warn
 # The host's tests of the kernel's code (kernel/tests/GNUmakefile), their
-# output in $(T).
-.PHONY: $(KERNEL_TEST_GOALS)
-$(KERNEL_TEST_GOALS):
+# output in $(T). The packages they bundle are made first, by one make, as
+# two at once would race.
+.PHONY: $(KERNEL_TEST_GOALS) packages
+$(KERNEL_TEST_GOALS): packages
 	$(MAKE) -C kernel $@ RESULTS=$(CURDIR)/$(T)
+packages:
+	$(MAKE) -C kernel $@
 
 # The scripted session without the repaint checks, and where its time went.
 # kernel/hot.txt from a make perf session's profile (kernel/tools/hot.py):

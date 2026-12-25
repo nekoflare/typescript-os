@@ -466,6 +466,8 @@ FORCE:
 override PACKAGES_BUILT := ../packages/acpi.js/dist/index.js
 ../packages/acpi.js/dist/index.js: $(shell find ../packages/acpi.js/src -name '*.ts') ../packages/acpi.js/tsconfig.json
 	node_modules/.bin/tsc -p ../packages/acpi.js
+.PHONY: packages
+packages: $(PACKAGES_BUILT)
 
 # What tsc makes of src/ and ../drivers/, each at its path in the repository. From scratch: a deleted source's old .js would
 # otherwise stay and still be bundled (apps/minesweeper.js shadowed
@@ -732,13 +734,14 @@ endif
 # race; `make tests` is the test kernels. They're given what they're made
 # of, by their paths from there: the toolchain and its flags, jsc, and the
 # objects made here (what every kernel has, ENTRY's, which comes first, and
-# the Image's header with it). The host's tests need none of it.
+# the Image's header with it). The host's tests need none of that, but the
+# packages, as all that bundles src/.
 override TEST_GOALS := $(or $(filter $(TEST_KERNEL_GOALS) $(TEST_HOST_GOALS),$(MAKECMDGOALS)),$(TEST_KERNEL_GOALS))
 override TEST_KERNELS := $(filter $(TEST_KERNEL_GOALS),$(TEST_GOALS))
 .PHONY: tests $(TEST_KERNEL_GOALS) $(TEST_HOST_GOALS)
 $(TEST_KERNEL_GOALS) $(TEST_HOST_GOALS): tests
 	@:
-tests: $(if $(TEST_KERNELS),$(JSC_DEPS) $(ENTRY_OBJ) $(BASE_OBJ) $(if $(filter posix,$(TEST_KERNELS)),$(IMAGE_OBJ)) $(LINK_DEPS))
+tests: $(PACKAGES_BUILT) $(if $(TEST_KERNELS),$(JSC_DEPS) $(ENTRY_OBJ) $(BASE_OBJ) $(if $(filter posix,$(TEST_KERNELS)),$(IMAGE_OBJ)) $(LINK_DEPS))
 	$(MAKE) -C tests $(TEST_GOALS) ARCH=$(ARCH) $(if $(TEST_KERNELS),CC='$(CC)' CFLAGS='$(CFLAGS)' LDFLAGS='$(LDFLAGS)' \
 		OBJCOPY='$(OBJCOPY)' JSC='$(JSC)' JSC_DEPS='$(addprefix ../,$(JSC_DEPS))' BASE_OBJ='$(addprefix ../,$(BASE_OBJ))' \
 		ENTRY_OBJ='$(addprefix ../,$(ENTRY_OBJ))' IMAGE_OBJ='$(addprefix ../,$(IMAGE_OBJ))')

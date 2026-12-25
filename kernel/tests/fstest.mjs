@@ -1223,7 +1223,7 @@ const images = [
   {
     what: "ext2, as old as they get",
     size: 12 << 20,
-    mke2fs: ["-E", "revision=0", "-b", "1024"],
+    mke2fs: [...revision0(), "-b", "1024"],
   },
   {
     what: "ext2, with an index and little room",
@@ -1410,6 +1410,20 @@ async function made(kind, mib, more = {}) {
   } else await k.formatFat(disk, { kind, label: "OURS", ...more });
   return image;
 }
+// What has mke2fs make a filesystem of revision 0: older ones have an option
+// of its own for that, which newer ones have no more.
+function revision0() {
+  const file = path.join(tmp, "revision0");
+  fs.writeFileSync(file, Buffer.alloc(1 << 20));
+  const option = ["-E", "revision=0"];
+  try {
+    execFileSync("mke2fs", ["-q", "-n", ...option, file], { stdio: "ignore" });
+    return option;
+  } catch {
+    return ["-r", "0"];
+  }
+}
+
 function mke2fs(mib, ...options) {
   const file = path.join(tmp, "made");
   fs.writeFileSync(file, "");
