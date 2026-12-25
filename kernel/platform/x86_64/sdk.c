@@ -1,4 +1,4 @@
-// Drivers from outside this repository (runtime/src/sdk.h), for what loads
+// Drivers from outside this repository (sdk/sdk.h), for what loads
 // them, which is TypeScript (src/loader/sdk.ts) as it is for libraries
 // (library.c). A file of theirs is a library without modules: what's in it is
 // its record, whose `run` each agent that has the file calls.
@@ -9,7 +9,7 @@
 #include "../../runtime/src/library.h"
 #include "../../runtime/src/object.h"
 #include "../../runtime/src/platform.h"
-#include "../../runtime/src/sdk.h"
+#include "../../sdk/sdk.h"
 #include "../agent.h"
 #include "../libc.h"
 

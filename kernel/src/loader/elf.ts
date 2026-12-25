@@ -69,7 +69,7 @@ export type Linked = {
 
 /**
  * What a driver that's made with the driver SDK is linked for: any kernel that
- * has its interface (runtime/src/sdk.h). `find` has that interface's symbols.
+ * has its interface (sdk/sdk.h). `find` has that interface's symbols.
  */
 export type DriverKernel = Omit<Kernel, "abi" | "literal"> & {
   /** What tsos:driver exports, by the number of the interface (from 1). */

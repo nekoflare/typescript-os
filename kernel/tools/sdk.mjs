@@ -4,7 +4,7 @@
 //
 //   node tools/sdk.mjs [--check]
 //     ../packages/driver-sdk/c/tsos-abi.h   the declarations, for drivers' C
-//     runtime/src/sdk_table.h               the same, for the kernel's (sdk.c)
+//     sdk/sdk_table.h                       the same, for the kernel's (sdk.c)
 //     src/loader/sdk-names.ts               what tsos:driver exports, by interface
 //     src/hw/sdk/builtins.ts                api/builtins.txt, for hide.ts
 //   node tools/sdk.mjs symbols              abi.txt's names, "tsos_add", a line each
@@ -162,7 +162,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   else {
     const files = [
       [path.join(sdk, "c/tsos-abi.h"), forDrivers(abi)],
-      [path.join(kernel, "runtime/src/sdk_table.h"), forKernel(abi)],
+      [path.join(kernel, "sdk/sdk_table.h"), forKernel(abi)],
       [path.join(kernel, "src/loader/sdk-names.ts"), forLoader(readNames())],
       [path.join(kernel, "src/hw/sdk/builtins.ts"), forHiding(readBuiltins())],
     ];

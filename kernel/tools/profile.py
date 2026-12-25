@@ -67,7 +67,7 @@ def symbols(path):
 # Which part each function is from, by the object file defining it.
 PARTS = [
     ("compiled TypeScript", [f"{OBJ}/main.o"]),
-    ("C runtime", glob.glob(f"{OBJ}/runtime/src/*.o")),
+    ("C runtime", glob.glob(f"{OBJ}/runtime/src/*.o") + glob.glob(f"{OBJ}/sdk/*.o")),
     ("platform", glob.glob(f"{OBJ}/platform/*.o")),
 ]
 part_of = {}

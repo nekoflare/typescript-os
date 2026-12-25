@@ -1,4 +1,4 @@
-// Runs a driver's code (jsc --sdk) on the host: the runtime's sdk.c evaluates
+// Runs a driver's code (jsc --sdk) on the host: kernel/sdk/sdk.c evaluates
 // it as the kernel does, with a tsos:driver that has what the test cases import
 // of jsos:intrinsics, which run.ts makes imports of tsos:driver.
 #include "builtins.h"

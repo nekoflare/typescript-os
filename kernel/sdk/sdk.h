@@ -6,7 +6,7 @@
 #define JSOS_SDK_H
 
 #include <stdint.h>
-#include "value.h"
+#include "../runtime/src/value.h"
 
 // A driver's file says what it is in its section .tsos_driver (tsos.h writes
 // one, packages/driver-sdk/c/).

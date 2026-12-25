@@ -1,3 +1,6 @@
 [submodule "jsc"]
 	path = jsc
 	url = https://github.com/nekoflare/jsc.git
+[submodule "kernel/runtime"]
+	path = kernel/runtime
+	url = https://github.com/nekoflare/jsc-freestnd-env.git

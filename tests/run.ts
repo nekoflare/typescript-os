@@ -26,14 +26,14 @@
 //   `objcopy --localize-hidden`), as main.ts says a split module is built.
 // - sdk: the cases again, natively, each compiled as a driver made with the
 //   driver SDK is (jsc --sdk, the SDK's C and its flags, in
-//   packages/driver-sdk/c/), linked with the runtime, whose sdk.c runs it. The
+//   packages/driver-sdk/c/), linked with the runtime, and kernel/sdk/ runs it. The
 //   driver's code has nothing of the runtime's but what it finds by name, so it
 //   has to do the same with a runtime that keeps things in another way: sdk-scrambled
 //   is that, with one built with -DJSOS_SCRAMBLE.
 // - errors: each tests/errors/*.js must be rejected by jsc. Its first
 //   line is `// error LINE:COL: MESSAGE`, and stderr must contain
 //   `:LINE:COL: error: MESSAGE`. (`// sdk error ...`: compiled with --sdk.)
-// - runtime: each kernel/tests/runtime/*.c is a C program (defining
+// - runtime: each kernel/runtime/tests/*.c is a C program (defining
 //   jsos_main) linked with the runtime; it must exit successfully.
 // - asm: the inline assembly intrinsic (tests/asm/*.js), natively.
 // - kernel: what boots in QEMU on x86-64, made and run by one make
@@ -285,6 +285,8 @@ async function cases(t: Target, filter: string | null): Promise<void> {
 // ------------------------------------------------------------ drivers' code
 
 const SDK = path.join(REPO, "packages/driver-sdk/c");
+/** What the kernel has for them, of the runtime. */
+const KERNEL_SDK = path.join(REPO, "kernel/sdk");
 
 /** Compiles C as a driver's is. */
 async function driverObject(c: string, o: string): Promise<void> {
@@ -311,6 +313,9 @@ async function sdkCases(filter: string | null, scrambled: boolean): Promise<void
   fs.mkdirSync(outDir, { recursive: true });
   const flags = scrambled ? ["-DJSOS_SCRAMBLE"] : [];
   const runtime = await runtimeFor(NATIVE, flags);
+  const kernelSdk = path.join(outDir, "sdk.o");
+  const k = await run("clang", [...cflags(NATIVE), ...flags, "-c", path.join(KERNEL_SDK, "sdk.c"), "-o", kernelSdk]);
+  if (k.code !== 0) throw new Error(`clang failed on sdk.c:\n${k.stderr}`);
   const support = path.join(outDir, "support.o");
   await driverObject(path.join(SDK, "support.c"), support);
   const names = await run("node", [path.join(REPO, "kernel/tools/sdk.mjs"), "defsym"]);
@@ -341,7 +346,7 @@ async function sdkCases(filter: string | null, scrambled: boolean): Promise<void
     const variables = ["stack_limit", "math_pristine"].map((v) => `--redefine-sym=tsos_${v}=jsos_${v}`);
     const g = await run("llvm-objcopy", ["--localize-hidden", ...variables, `${base}.sys.o`]);
     if (g.code !== 0) return `llvm-objcopy failed:\n${g.stderr}`;
-    const l = await run("clang", [...cflags(NATIVE), ...flags, "-fuse-ld=lld", "-o", base, `${base}.sys.o`, path.join(REPO, "tests/sdk.c"), ...runtime, `@${defsym}`]);
+    const l = await run("clang", [...cflags(NATIVE), ...flags, "-I", KERNEL_SDK, "-fuse-ld=lld", "-o", base, `${base}.sys.o`, path.join(REPO, "tests/sdk.c"), kernelSdk, ...runtime, `@${defsym}`]);
     if (l.code !== 0) return `linking failed:\n${l.stderr}`;
     return checkCase(NATIVE, js, base);
   });
@@ -506,7 +511,7 @@ async function errors(filter: string | null): Promise<void> {
 async function runtimeTests(filter: string | null): Promise<void> {
   const outDir = path.join(OUT, "runtime");
   fs.mkdirSync(outDir, { recursive: true });
-  await runAll("runtime", filesIn("kernel/tests/runtime", ".c", filter), (f) => path.basename(f), async (c) => {
+  await runAll("runtime", filesIn("kernel/runtime/tests", ".c", filter), (f) => path.basename(f), async (c) => {
     const exe = path.join(outDir, path.basename(c, ".c"));
     const l = await link(NATIVE, [c], exe);
     if (l) return l;

@@ -164,6 +164,9 @@ ifneq ($(BUILD_GOALS),)
     ifeq ($(wildcard ../jsc/src/main.ts),)
         $(error Please run `git submodule update --init` first (jsc, the compiler))
     endif
+    ifeq ($(wildcard runtime/src/compiled.h),)
+        $(error Please run `git submodule update --init` first (runtime, what it compiles runs on))
+    endif
     ifeq ($(wildcard ../jsc/node_modules/oxc-parser),)
         $(error Please run `npm install` in ../jsc first (its parser))
     endif
@@ -366,11 +369,11 @@ ifneq ($(BUILD_GOALS),)
 endif
 
 # Use "find" to glob all *.c and *.S files of the runtime (runtime/src; its
-# platform layer on a host OS, runtime/host, is the compiler tests'), of the
-# platform layer (platform/, except the platform/ARCH/ directories, as those
-# are added in the next step) and of the compiler's runtime, which the
-# compiler may emit calls to.
-override SRCFILES := $(shell find -L runtime/src platform freestanding-lgrt/src -type f ! -path 'platform/*/*' 2>/dev/null | LC_ALL=C sort)
+# platform layer on a host OS, runtime/host, is the compiler tests'), of what
+# drivers from outside have of it (sdk/), of the platform layer (platform/,
+# except the platform/ARCH/ directories, as those are added in the next
+# step) and of the compiler's runtime, which the compiler may emit calls to.
+override SRCFILES := $(shell find -L runtime/src sdk platform freestanding-lgrt/src -type f ! -path 'platform/*/*' 2>/dev/null | LC_ALL=C sort)
 # Add the architecture's own part of the platform layer (arch.h, cpu.h): on
 # aarch64 its exceptions, MMU and the devices the platform's C drives itself
 # (the GIC, the RTC), found in the device tree, as the console's UART and

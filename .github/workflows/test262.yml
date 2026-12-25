@@ -14,7 +14,7 @@ on:
     branches: ["**"]
     paths:
       - "jsc"
-      - "kernel/runtime/**"
+      - "kernel/runtime"
       - "tests/test262*"
       - ".github/workflows/test262.yml"
   schedule:

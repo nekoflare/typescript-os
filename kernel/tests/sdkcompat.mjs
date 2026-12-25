@@ -341,6 +341,7 @@ async function host(name, other, flags) {
   const changed = Math.max(
     newestOf("runtime/src"),
     newestOf("runtime/host"),
+    newestOf("sdk"),
     newestOf(HERE),
     fs.statSync("tests/sdkcompat.mjs").mtimeMs,
   );
@@ -349,9 +350,14 @@ async function host(name, other, flags) {
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
   let runtime = "runtime";
+  let sdk = "sdk";
   if (other) {
     runtime = path.join(dir, "runtime");
-    fs.cpSync("runtime", runtime, { recursive: true });
+    fs.cpSync("runtime/src", path.join(runtime, "src"), { recursive: true });
+    fs.cpSync("runtime/host", path.join(runtime, "host"), { recursive: true });
+    // (Beside it, as here: it includes the runtime's headers from there.)
+    sdk = path.join(dir, "sdk");
+    fs.cpSync("sdk", sdk, { recursive: true });
     scramble(path.join(runtime, "src"));
     flags = [...flags, "-DJSOS_SCRAMBLE"];
   }
@@ -361,13 +367,14 @@ async function host(name, other, flags) {
       .readdirSync(src)
       .flatMap((f) => (/\.c$/.test(f) ? `${src}/${f}` : [])),
     path.join(runtime, "host/host.c"),
+    path.join(sdk, "sdk.c"),
     path.join(HERE, "host.c"),
   ];
   const objects = c.map((f, i) =>
     path.join(dir, `${i}-${path.basename(f, ".c")}.o`),
   );
   const all =
-    `-O1 -std=gnu11 -march=x86-64 -fno-pie -fno-omit-frame-pointer -fno-math-errno -ffp-contract=off -I ${src}`.split(
+    `-O1 -std=gnu11 -march=x86-64 -fno-pie -fno-omit-frame-pointer -fno-math-errno -ffp-contract=off -I ${src} -I ${sdk}`.split(
       " ",
     );
   let next = 0;

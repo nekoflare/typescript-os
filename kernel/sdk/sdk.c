@@ -10,9 +10,9 @@
 // Nothing here may change what it does for a driver that's there already.
 // What's new is another function, with the number of the interface it came with.
 #include "sdk.h"
-#include "bigint.h"
-#include "compiled.h"
-#include "tls.h"
+#include "../runtime/src/bigint.h"
+#include "../runtime/src/compiled.h"
+#include "../runtime/src/tls.h"
 
 // (The interface has x86-64's registers and relocations in it.)
 #if defined(__x86_64__)

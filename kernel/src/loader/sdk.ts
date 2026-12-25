@@ -3,7 +3,7 @@
 // own (/boot/drivers/other), so that they may have the names of the system's
 // own, and not for one kernel: their .inf says Interface= and a number, and their code has
 // of the kernel only what that interface has, which every later kernel has too
-// (runtime/src/sdk.c, hw/sdk/v1.ts). loader.ts reads the files; here is what's
+// (sdk/sdk.c, hw/sdk/v1.ts). loader.ts reads the files; here is what's
 // different of these: their linking, and that their agent starts with a module
 // of the kernel's own (hw/sdk/agent.ts), which is told what to run.
 //
