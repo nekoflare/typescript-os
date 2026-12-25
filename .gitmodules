@@ -4,3 +4,6 @@
 [submodule "kernel/runtime"]
 	path = kernel/runtime
 	url = https://github.com/nekoflare/jsc-freestnd-env.git
+[submodule "packages/x86-64.js"]
+	path = packages/x86-64.js
+	url = https://github.com/nekoflare/x86-64.js.git

@@ -571,7 +571,6 @@ test-format:
 	cd packages/h264.js && ../../kernel/node_modules/.bin/prettier --check . --log-level warn
 	cd packages/mp4.js && ../../kernel/node_modules/.bin/prettier --check . --log-level warn
 	cd packages/piecemeal.js && ../../kernel/node_modules/.bin/prettier --check . --log-level warn
-	cd packages/x86-64.js && ../../kernel/node_modules/.bin/prettier --check . --log-level warn
 format:
 	cd kernel && node_modules/.bin/prettier --write . --log-level warn
 	cd drivers && ../kernel/node_modules/.bin/prettier --write . --log-level warn
@@ -580,7 +579,6 @@ format:
 	cd packages/h264.js && ../../kernel/node_modules/.bin/prettier --write . --log-level warn
 	cd packages/mp4.js && ../../kernel/node_modules/.bin/prettier --write . --log-level warn
 	cd packages/piecemeal.js && ../../kernel/node_modules/.bin/prettier --write . --log-level warn
-	cd packages/x86-64.js && ../../kernel/node_modules/.bin/prettier --write . --log-level warn
 # The host's tests of the kernel's code (kernel/tests/GNUmakefile), their
 # output in $(T). The packages they bundle are made first, by one make, as
 # two at once would race.
