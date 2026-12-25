@@ -891,7 +891,7 @@ export function AboutDialog({
           <Text style={{ fontSize: FONT }}>Paint</Text>
           <Text style={{ fontSize: FONT }}>TypeScriptOS 0.1</Text>
           <Text style={{ fontSize: FONT }}>
-            Drawn in TypeScript, compiled ahead of time to {ARCH_NAME} by jsosc.
+            Drawn in TypeScript, compiled ahead of time to {ARCH_NAME} by jsc.
           </Text>
           <View style={{ height: 1, backgroundColor: SHADOW, marginTop: 6 }} />
           <View

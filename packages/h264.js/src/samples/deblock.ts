@@ -37,7 +37,7 @@ const TC0 = new Int32Array([
   23, 0, 13, 17, 25,
 ]);
 
-/** The macroblock's strengths (`Edge`). (Here rather than a parameter: jsosc is slow with functions that index one array and hand on another.) */
+/** The macroblock's strengths (`Edge`). (Here rather than a parameter: jsc is slow with functions that index one array and hand on another.) */
 const STRENGTHS = new Int32Array(Edge.COUNT);
 
 /** What `lookAround` finds out, in `AROUND`. */
@@ -218,7 +218,7 @@ export function deblockPicture(
   }
 }
 
-/** (An array of this file's own: jsosc reads only those quickly.) */
+/** (An array of this file's own: jsc reads only those quickly.) */
 const QPC = new Int32Array(CHROMA_QP);
 
 /** QPC (without QpBdOffsetC: it may be negative) of a macroblock, by its QPY and its own slice's offsets. */
@@ -447,7 +447,7 @@ function tableIndex(qp: number, offset: number): number {
 }
 
 // The loops below are the hottest of the filter. They're written so that
-// jsosc keeps to integers: every parameter goes through `| 0` once, and
+// jsc keeps to integers: every parameter goes through `| 0` once, and
 // |a - b| < limit is two comparisons, as Math.abs, min and max are done in
 // doubles, and so is -x (0 - x isn't).
 

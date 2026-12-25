@@ -12,7 +12,7 @@
 // piece of that, a little further on (or back) than the line before.
 //
 // (Parameters are made integers first, conditions are statements and small
-// things are written out where they're needed: jsosc keeps numbers in
+// things are written out where they're needed: jsc keeps numbers in
 // registers so.)
 
 /** What's available around a block. */

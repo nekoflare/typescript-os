@@ -47,7 +47,7 @@
     } :data :tls
     __tls_align = MAX(ALIGNOF(.tdata), ALIGNOF(.tbss));
 
-    /* One record per compiled JS module (jsosc's module mode), walked by
+    /* One record per compiled JS module (jsc's module mode), walked by
        jsos_modules_start (runtime/src/global.c). */
     jsos_modules : {
         KEEP(*(jsos_modules))

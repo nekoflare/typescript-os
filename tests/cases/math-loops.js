@@ -1,5 +1,5 @@
 // Loops that can't change Math get a copy with unguarded inline Math calls
-// (compiler/src/codegen/purity.rs), taken while Math is untouched; the
+// (jsc/src/codegen/purity.rs), taken while Math is untouched; the
 // guarded copy is used once it has been changed, and loops that could
 // change it keep their guards.
 import { print } from "jsos:intrinsics";

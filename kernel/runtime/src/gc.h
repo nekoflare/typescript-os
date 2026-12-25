@@ -53,7 +53,7 @@ enum jsos_cell_flags {
 };
 
 // Every cell starts with this header. Heap cells are 16-byte aligned.
-// Keep in sync with compiler/src/cbuild.ts (static cells are emitted there).
+// Keep in sync with jsc/src/cbuild.ts (static cells are emitted there).
 typedef struct jsos_cell {
   uint16_t kind;
   uint16_t flags;

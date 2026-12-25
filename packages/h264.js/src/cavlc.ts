@@ -64,7 +64,7 @@ const PARTS = new Uint8Array([
  * The bits from `pos` on, from bit 31 down: 25 at least, then zeros.
  *
  * Where a function has other arrays to index, its first `load` is written
- * out: jsosc is slow with one that only hands `data` on (context.ts, "for
+ * out: jsc is slow with one that only hands `data` on (context.ts, "for
  * speed").
  */
 function load(data: Uint8Array, pos: number): number {

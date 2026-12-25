@@ -172,7 +172,7 @@ export function deriveMotion(ctx: Context): number {
 }
 
 // (Functions here either have `ctx`, or index their arrays: one that did
-// both, or handed on an array without indexing it, jsosc would compile
+// both, or handed on an array without indexing it, jsc would compile
 // badly. context.ts, "for speed".)
 
 /** The field a field macroblock of an MBAFF frame is of (a `Structure`); 0 for all others. */

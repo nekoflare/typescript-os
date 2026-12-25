@@ -210,7 +210,7 @@ jsval jsos_for_of_start(jsval v, const char *what, uint64_t *pos, jsval *next) {
 
 // Whether `[a, b] = v` may read v's elements by index: v is an array whose
 // iteration is the built-in one, with no `return` a close would call, so
-// stepping an iterator would show nothing more (jsosc's fast path for
+// stepping an iterator would show nothing more (jsc's fast path for
 // patterns of plain names).
 int jsos_array_pattern_fast(jsval v) {
   if (!js_is_object(v) || jsos_class(v) != JSOS_CLASS_ARRAY) return 0;

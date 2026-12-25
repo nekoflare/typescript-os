@@ -1,6 +1,6 @@
 // The global object (`globalThis`). Freestanding.
 //
-// jsosc compiles a module, so top-level declarations are not properties of
+// jsc compiles a module, so top-level declarations are not properties of
 // it. A name that no scope binds is looked up here: reading a missing one
 // throws a ReferenceError, `typeof` gives "undefined", and assigning to one
 // throws (strict mode, no implicit globals) unless the property exists.
@@ -107,7 +107,7 @@ void jsos_global_set(jsval key, jsval v, const char *msg) {
 
 // ---------------------------------------------------------------- modules
 //
-// A program jsosc compiled one module at a time: each module puts a record
+// A program jsc compiled one module at a time: each module puts a record
 // in the `jsos_modules` section (library.h: its string literals, the
 // function that makes its top-level functions' objects, the one that
 // evaluates it after its imports, and its ID), and the entry's jsos_main
@@ -231,7 +231,7 @@ int jsos_library_attach(const struct jsos_library *lib) {
 
 // ---------------------------------------------------------------- evaluation
 //
-// The init function of a module that import() may evaluate (jsosc
+// The init function of a module that import() may evaluate (jsc
 // --dynamic) is this, on the module's struct jsos_evaluation: ECMAScript's
 // InnerModuleEvaluation, for modules without top-level await. What it has
 // over just running the imports and the body once: a module that threw, or

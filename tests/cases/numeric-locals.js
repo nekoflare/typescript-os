@@ -1,5 +1,5 @@
 import { print } from "jsos:intrinsics";
-// Locals that always hold numbers live unboxed (compiler/src/numeric.rs);
+// Locals that always hold numbers live unboxed (jsc/src/numeric.rs);
 // these are the ways that could go wrong.
 const p = (...a) => print(a.join(" "));
 const show = (x) => (Object.is(x, -0) ? "-0" : String(x));

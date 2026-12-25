@@ -10,7 +10,7 @@ The Bash in that picture is GNU Bash, the same x86-64 binary that goes on the di
 
 GCC works in there too. The first hello world is slow, because GCC is still being downloaded while it compiles. After that it's a few seconds.
 
-On a computer of its own there's no browser underneath, and no Node. A compiler in this repository, `jsosc`, turns the TypeScript into C ahead of time, and the result is a kernel that boots from a disk image. It compiles JavaScript as it's specified, so npm packages that don't need Node can go into the kernel unmodified. One of them plays chess.
+On a computer of its own there's no browser underneath, and no Node. A compiler of its own, [`jsc`](https://github.com/nekoflare/jsc), turns the TypeScript into C ahead of time, and the result is a kernel that boots from a disk image. It compiles JavaScript as it's specified, so npm packages that don't need Node can go into the kernel unmodified. One of them plays chess.
 
 Some C is written by hand: the runtime, garbage collector included, and what TypeScript can't do, like page tables. That's about 32,000 lines, next to some 310,000 of TypeScript in the kernel. Drivers are started with `new Worker()`. None of the TypeScript runs inside an interrupt: C notes which one it was, and the driver hears of it from its event loop.
 
@@ -39,9 +39,9 @@ DOOM has no sound and can't save. There's also a ray traced DOOM, which doesn't 
 On x86-64 Linux with KVM, you need git, curl, make, a recent node, Clang and LLVM with LLD, QEMU, `sgdisk`, mtools, `uuidgen` and e2fsprogs 1.47.1 or later. The first build also makes the bootloader, which takes a few minutes and [a few more tools](ports/README.md#building).
 
 ```sh
-git clone https://github.com/nekoflare/typescript-os
+git clone --recurse-submodules https://github.com/nekoflare/typescript-os
 cd typescript-os
-(cd compiler && npm install)
+(cd jsc && npm install)
 (cd kernel && npm install)
 make run
 ```

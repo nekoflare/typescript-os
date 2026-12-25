@@ -81,7 +81,7 @@ export function buildDequant(pps: Pps): void {
   pps.dequant8 = eight;
 }
 
-/** (An array of this file's own: jsosc reads only those quickly.) */
+/** (An array of this file's own: jsc reads only those quickly.) */
 const QPC = new Uint8Array(CHROMA_QP);
 
 /**

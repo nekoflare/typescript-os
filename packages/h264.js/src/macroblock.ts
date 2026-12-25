@@ -212,7 +212,7 @@ function setField(ctx: Context, field: number): void {
 }
 
 // Functions that look at typed arrays are given them as parameters, even for
-// a single element: in jsosc's code that's several times as quick as
+// a single element: in jsc's code that's several times as quick as
 // `ctx.at[0]`, a call included (context.ts, "for speed").
 
 /** `Context.at` and `MbInfo.slice` of a macroblock `mbY` rows down its field or frame. */
@@ -284,7 +284,7 @@ function beginMb(ctx: Context, addr: number, pairField: number): void {
   } else findNeighbours(ctx);
 }
 
-// (Loops rather than `fill`, whose lookup alone takes longer in jsosc's
+// (Loops rather than `fill`, whose lookup alone takes longer in jsc's
 // runtime; C compilers make them a few instructions.)
 
 /** `clearMb` for all of macroblock `mb` that both parsers need. */

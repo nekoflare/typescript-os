@@ -4,7 +4,7 @@
 //
 //   src/main.ts --tsc: its types--
 //               --esbuild--> one module, which imports only tsos:driver
-//               --jsosc--> C --Clang, LLD--> NAME.sys (NAME.sys.debug: with
+//               --jsc--> C --Clang, LLD--> NAME.sys (NAME.sys.debug: with
 //                                            debug information)
 //               --run here, with a tsos:driver that does nothing--> NAME.inf
 //
@@ -16,7 +16,7 @@ import path from "node:path";
 import vm from "node:vm";
 import type { BuildFailure } from "esbuild";
 import type { Driver, UsbDriver } from "tsos:driver";
-import { Locator, parseSourceMap } from "../../../compiler/src/debug.ts";
+import { Locator, parseSourceMap } from "../../../jsc/src/debug.ts";
 import { defined } from "../../../kernel/src/hw/sdk/definition.ts";
 import { NAMES, NEWEST } from "../../../kernel/src/loader/sdk-names.ts";
 import { SDK, checkFiles } from "./check.ts";
@@ -134,7 +134,7 @@ async function bundle(
       platform: "neutral",
       mainFields: ["module", "main"],
       target: "es2022",
-      // jsosc has none for a driver (the first two), or none yet.
+      // jsc has none for a driver (the first two), or none yet.
       supported: {
         "async-generator": false,
         "for-await": false,
@@ -215,7 +215,7 @@ function definition(dir: string, file: string, version: number): Defined {
 }
 
 /**
- * The C with every line of it said to be of the TypeScript it's for. jsosc says
+ * The C with every line of it said to be of the TypeScript it's for. jsc says
  * it once, where it changes, and C would count on from there. (Paths are from
  * the driver's folder: where that is isn't to be in what's made of it.)
  */
@@ -278,7 +278,7 @@ export async function build(
   run(
     process.execPath,
     [
-      path.join(import.meta.dirname, "jsosc.js"),
+      path.join(import.meta.dirname, "jsc.js"),
       "--sdk",
       "-g",
       at("driver.js"),

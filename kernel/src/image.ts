@@ -1,6 +1,6 @@
 // Pictures: the image files the kernel carries (platform/images.c), decoded
 // in JavaScript into surfaces fb.ts can draw: PNG by fast-png, JPEG by
-// jpeg-js, GIF by omggif (npm packages, compiled by jsosc like the rest), SVG
+// jpeg-js, GIF by omggif (npm packages, compiled by jsc like the rest), SVG
 // by ./svg, WebP by ./webp, which may have to be loaded first: readImage does.
 import { decode, convertIndexedToRgb } from "fast-png";
 import jpeg from "jpeg-js";

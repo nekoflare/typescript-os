@@ -115,7 +115,7 @@
 // ever samples; tables there are Int32Array, Int8Array, ... Functions that
 // clip or need the bit depth have a last parameter `max` (255 for 8 bits).
 //
-// FOR SPEED (what jsosc makes fast; all of it measured):
+// FOR SPEED (what jsc makes fast; all of it measured):
 //   - A typed array is indexed quickly only where it's a parameter that's
 //     never assigned, with its exact type written in one word (`px:
 //     Uint8Array`), or a `const T = new Uint8Array([...])` at the top level
@@ -125,7 +125,7 @@
 //     as a parameter and does it all.
 //   - A FUNCTION THAT INDEXES ONE OF ITS PARAMETERS HAS TO INDEX ALL OF
 //     THEM THAT AREN'T NUMBERS AND THAT IT HANDS ON to other functions (by
-//     name): `ctx`, too. jsosc takes the others for numbers, finds they
+//     name): `ctx`, too. jsc takes the others for numbers, finds they
 //     aren't when it's called, and runs a slow copy of the function, always.
 //     So functions here either have `ctx` and hand arrays on, or have the
 //     arrays and index them. (That's why the bit readers are written out in
@@ -198,7 +198,7 @@ export const enum Bits {
 }
 
 /**
- * MIND: at most 64 fields. An object with more is a hash table to jsosc's
+ * MIND: at most 64 fields. An object with more is a hash table to jsc's
  * runtime (MAX_SHAPED in object.c), and reading any of its fields many
  * times slower. (test/fields.test.js counts them.)
  */

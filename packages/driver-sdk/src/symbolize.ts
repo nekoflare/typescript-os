@@ -17,9 +17,10 @@ const LOADED =
 type Frame = { FunctionName: string; FileName: string; Line: number };
 type Code = { from: bigint; to: bigint; debug: string };
 
-/** The driver's name for a function whose name in C jsosc made (compiler/src/cbuild.ts's mangle). */
+/** The driver's name for a function whose name in C jsc made (jsc/src/cbuild.ts's mangle). */
 function nameOf(c: string): string {
-  if (c === "jsosc_body") return "top level";
+  // (jsosc is what jsc was called.)
+  if (c === "jsc_body" || c === "jsosc_body") return "top level";
   const m = /^js_Z(.*?)_Z\d+(_co)?$/.exec(c);
   if (m === null) return c;
   return m[1].replace(/__|_([0-9a-f]{4})/g, (_, code?: string) =>

@@ -1005,7 +1005,7 @@ const COMMANDS: Record<string, Command> = {
     run: (a, c) =>
       c.out(
         a[0] === "-a"
-          ? `TypeScriptOS ${hostname()} 0.1 ${__JSOS_ARCH__} TypeScript/jsosc React/` +
+          ? `TypeScriptOS ${hostname()} 0.1 ${__JSOS_ARCH__} TypeScript/jsc React/` +
               reactVersion
           : "TypeScriptOS",
       ),

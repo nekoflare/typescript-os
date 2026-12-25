@@ -23,6 +23,8 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          submodules: true
 
       # The image is built with LLVM's toolchain (the top-level GNUmakefile's
       # default), a recent one from apt.llvm.org (Ubuntu's is 18).
@@ -40,14 +42,14 @@ jobs:
           echo "/usr/lib/llvm-$LLVM/bin" >> "$GITHUB_PATH"
           "/usr/lib/llvm-$LLVM/bin/clang" --version
 
-      # node runs jsosc from its TypeScript.
+      # node runs jsc from its TypeScript.
       - uses: actions/setup-node@v7
         with:
           node-version: 26
           cache: npm
           cache-dependency-path: |
             kernel/package-lock.json
-            compiler/package-lock.json
+            jsc/package-lock.json
 
       # Restored and saved apart, so that what a failed build made is kept
       # too: Limine's package above all, which takes Jinx minutes.
@@ -70,8 +72,8 @@ jobs:
         working-directory: kernel
         run: npm ci
 
-      - name: Install jsosc's npm packages
-        working-directory: compiler
+      - name: Install jsc's npm packages
+        working-directory: jsc
         run: npm ci
 
       # Into a file, not the job's log: node makes the pipe that is the log

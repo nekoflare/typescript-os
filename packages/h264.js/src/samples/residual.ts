@@ -6,7 +6,7 @@
 
 // Clipping is "if ((v & ~m) !== 0) v = v < 0 ? 0 : m" throughout, `m` being
 // all ones: what's in range has no other bits. (Not a function, and
-// parameters are made integers first: jsosc keeps it all in registers so.)
+// parameters are made integers first: jsc keeps it all in registers so.)
 
 /** Add `d` to `size` * `size` samples: a block that only has a DC coefficient. */
 function addFlat(

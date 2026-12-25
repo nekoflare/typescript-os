@@ -14,9 +14,9 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const { parseSync } = createRequire(
-  join(here, "../../../compiler/package.json"),
-)("oxc-parser");
+const { parseSync } = createRequire(join(here, "../../../jsc/package.json"))(
+  "oxc-parser",
+);
 const from = resolve(
   here,
   process.argv[2] ?? process.env.H264_DIST ?? "../dist",

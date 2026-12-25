@@ -1,5 +1,5 @@
-# The JavaScript name of a function jsosc compiled, from its C name (the
-# name debug information and the symbol table have; compiler/src/cbuild.ts,
+# The JavaScript name of a function jsc compiled, from its C name (the
+# name debug information and the symbol table have; jsc/src/cbuild.ts,
 # mangle): js_ZMixer_002efill_Z123 is Mixer.fill, and jsf_Zaud_002fmixer_Zfill
 # (a module's function other modules call) is fill. Anything else stays as
 # it is.

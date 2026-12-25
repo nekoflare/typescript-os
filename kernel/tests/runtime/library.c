@@ -1,5 +1,5 @@
 // Libraries (library.h): modules registered while the program runs, made of
-// what jsosc writes for a module, by hand: their thread-local variables, in
+// what jsc writes for a module, by hand: their thread-local variables, in
 // memory only the library says is a root; their string literals, second cells
 // of strings the program has, and of ones a heap string came first for;
 // their evaluation, namespace objects and import() of them.

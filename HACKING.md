@@ -5,7 +5,8 @@ system is mostly called JSOS.
 
 ## Layout
 
-- `compiler/` — `jsosc`, the JS → C compiler (TypeScript, run by node; parser: oxc's), with inline assembly (`asm` from `jsos:intrinsics`, GNU's extended asm: `compiler/src/asm.ts`); `compiler/tests/run.ts` runs the tests
+- `jsc/` — `jsc`, the JS → C compiler (TypeScript, run by node; parser: oxc's), with inline assembly (`asm` from `jsos:intrinsics`, GNU's extended asm: `jsc/src/asm.ts`). It's [a repository of its own](https://github.com/nekoflare/jsc), and a submodule here: `git submodule update --init` gets it, and a change in it is committed there first, and then here (`git add jsc`), with what the runtime needs for it
+- `tests/run.ts` — runs the tests, the compiler's and the kernel's
 - `kernel/runtime/src/` — the runtime the generated code links against (C; `compiled.h` is what compiled code calls, with the fast paths it inlines; `gc.c` is the heap, `jsstring.c` the strings, `object.c` objects, arrays and properties, `function.c` calls and closures, `builtins.c` the built-in objects, `map.c` Map, Set, WeakMap and WeakSet, `exception.c` throw/try and the Error objects, `symbol.c` symbols, `iterator.c` the iterator protocol, `math.c` Math, `regexp.c` RegExp objects and matching, `number.c`/`numparse.c` number-to-string and back); `kernel/runtime/host/` its platform layer on Linux, for the compiler's tests, and `kernel/runtime/tools/` what makes its Unicode tables
 - `kernel/` — the kernel: `src/*.ts` (TypeScript, the kernel proper; npm packages it imports are bundled in by esbuild, with the host globals they expect from `src/globals.ts`; `src/fb.ts` draws on the framebuffer, with text from `src/font/` (TrueType fonts read, shaped with OpenType and bidi, and rasterized), and `src/react-fb.ts` renders React on it, laid out by `src/flexbox/`; `src/shell/` is the desktop: windows, a taskbar and apps, in React; `src/gfx/` is 2D and 3D graphics for apps, drawn by the GPU where there's one to draw with (the browser's on the web, a virtio one natively) and by a software rasterizer everywhere; `src/input.ts` the keyboard and mouse; `src/hw/` drivers in TypeScript: ACPI tables (and their AML, through `packages/acpi.js`), PCI over ECAM, the APICs and interrupt routing, power off; `src/net/` the network stack over any NIC driver: Ethernet, ARP, IPv4 and IPv6, ICMP, UDP, TCP and a DHCP client, with packets declared through restructure; sockets for apps (`socket.ts`), and a DNS resolver and an HTTP/1.1 client on them, which the terminal's `curl` uses; `src/block/` disks (AHCI, NVMe, USB), partitions and their cache; `src/fs/` the filesystem, in an agent of its own, and its drivers (tmpfs, ext2, FAT); `src/posix/` the POSIX kernel, whose programs run in user mode (with sockets over the same network stack), with `src/term/` the terminal they show; `src/wayland/` a Wayland server and compositor, whose clients' windows are the desktop's), `platform/` (Limine entry, serial, heap memory, the framebuffer's presenting, pointer and panic screen, time in C, physical memory access for the TS drivers (`hw.c`), the IDT and interrupt entry (`irq.c`)), `fonts/` (DejaVu Sans, Sans Mono and Serif; Noto Sans fallbacks for Arabic, Hebrew, Devanagari and Thai), `linker-scripts/`, `GNUmakefile` (the kernel; the test kernels through `tests/GNUmakefile`), `get-deps` (what they're built with)
 - `drivers/` — the drivers that are files of their own (below), a folder each, over the kernel's layers, which they import as `@/...`
@@ -14,10 +15,10 @@ system is mostly called JSOS.
 - `GNUmakefile`, `limine.conf` — the disk images, and booting them in QEMU
 - `tests/cases/` — end-to-end test programs (`*.js` + `*.expected`; a line `// expect-trap MESSAGE` means the program must trap with that message, e.g. `Uncaught TypeError: ...` for an uncaught exception). Each runs on the host and, as a kernel of its own, in QEMU, with the same output. `node tests/node.mjs CASE.js` writes the `.expected` node gives it (`--check` compares)
 - `tests/modules/` — programs of several ES modules, each compiled on its own (`--module-id`) and linked with the rest; `NAME/expected` is what they have to print
-- `tests/test262.py` — runs test262 (or the directories given) through jsosc; what's known to fail is in `tests/test262.known`. All of it is GitHub's to run (`.github/workflows/test262.yml`: every week, or from the Actions tab), in parts, with a summary
+- `tests/test262.py` — runs test262 (or the directories given) through jsc; what's known to fail is in `tests/test262.known`. All of it is GitHub's to run (`.github/workflows/test262.yml`: every week, or from the Actions tab), in parts, with a summary
 - `.github/workflows/` — what GitHub runs on a push: `tests.yml` (all of the tests above, side by side; `.github/session.sh` compares the scripted session but for its numbers), `test262.yml` and `image.yml` (every push's x86-64 image, without the userland (`tsos-x86_64.hdd`), as the run's artifact; master's newest is the release `latest` too, compressed with zstd)
 - `ports/` — the userland: GNU programs for `x86_64-tsos-gnu` and `aarch64-tsos-gnu`, built with Jinx (`ports/README.md`; `ports/ABI.md` is the interface to the kernel)
-- `tests/errors/` — programs jsosc must reject (first line: `// error LINE:COL: MESSAGE`)
+- `tests/errors/` — programs jsc must reject (first line: `// error LINE:COL: MESSAGE`)
 - `tests/asm/` — the inline assembly, on an x86-64 host (as `tests/cases/`)
 - `server/inf-eth0/` — what the web version's Dial-Up Networking calls (`server/inf-eth0/README.md`)
 - `DESIGN.md` — what's decided about how the system is made; nothing deviates from it
@@ -25,13 +26,13 @@ system is mostly called JSOS.
 
 ## Usage
 
-    cd compiler
-    npm install
-    node src/main.ts input.js -o out.c
-    cc -O2 -fno-math-errno -ffp-contract=off -I ../kernel/runtime/src out.c ../kernel/runtime/src/*.c ../kernel/runtime/host/host.c -o out
+    git submodule update --init
+    (cd jsc && npm install)
+    node jsc/src/main.ts input.js -o out.c
+    cc -O2 -fno-math-errno -ffp-contract=off -I kernel/runtime/src out.c kernel/runtime/src/*.c kernel/runtime/host/host.c -o out
     node tests/run.ts   # runs tests/cases/*.js (also on aarch64, riscv64 and loongarch64, with qemu-user), tests/modules/, tests/errors/*.js, tests/asm/, kernel/tests/runtime/*.c, kernel/tests/posix/ and boots the kernel (--only and --filter pick; --toolchain gnu for GCC's instead of Clang's)
 
-The C jsosc writes, and the runtime, are built with `-fno-math-errno` (the square root is the instruction, never libm's) and `-ffp-contract=off` (no fused multiply-adds, which GCC makes otherwise), by GCC or Clang.
+The C jsc writes, and the runtime, are built with `-fno-math-errno` (the square root is the instruction, never libm's) and `-ffp-contract=off` (no fused multiply-adds, which GCC makes otherwise), by GCC or Clang.
 
 The kernel is built as [Limine's C template](https://github.com/Limine-Bootloader/limine-c-template) builds its own: the top-level `GNUmakefile` makes the disk image and runs it, and `kernel/GNUmakefile` compiles and links the kernel, and through `kernel/tests/GNUmakefile` the test kernels.
 
@@ -41,7 +42,7 @@ Any `make` command depends on GNU make (`gmake`) and is expected to be run using
 
 It is recommended to build this project using a standard UNIX-like system, using a Clang/LLVM toolchain capable of cross compilation. GCC with GNU binutils (a cross compiler for an architecture other than the host's) builds it too.
 
-Building also requires `git`, used to fetch the kernel's dependencies (see `kernel/get-deps`), `curl`, used to download the EDK2 OVMF firmware images, and node with `npm install` run in `kernel/` (tsc, esbuild and the npm packages the kernel uses) and in `compiler/` (jsosc's parser). Limine is the ports' `host:limine`, which the first build has Jinx build in `ports/build-x86_64/` (a few minutes): that needs what Jinx needs (`ports/README.md`).
+Building also requires `git`, used to fetch the kernel's dependencies (see `kernel/get-deps`), `curl`, used to download the EDK2 OVMF firmware images, and node with `npm install` run in `kernel/` (tsc, esbuild and the npm packages the kernel uses) and in `jsc/` (its parser), which is a submodule (`git submodule update --init`). Limine is the ports' `host:limine`, which the first build has Jinx build in `ports/build-x86_64/` (a few minutes): that needs what Jinx needs (`ports/README.md`).
 
 Additionally, building the disk image with `make all` requires `sgdisk` (usually from `gdisk` or `gptfdisk` packages), `mtools`, `mke2fs` (e2fsprogs 1.47.1 or later, with libarchive) and `uuidgen` (util-linux), and `make test` requires `mkfs.fat`, `fsck.fat` and `e2fsck` besides. The `run` targets and the tests require `qemu`, with KVM on an x86-64 host.
 

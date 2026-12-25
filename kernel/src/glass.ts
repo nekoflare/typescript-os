@@ -10,10 +10,10 @@
 // part of the glass is drawn, and a repaint of a part is the whole's.
 //
 // The loops are written for the C compiler to make vector code of: over
-// typed arrays they get as parameters, which are all Uint32Arrays, as jsosc
+// typed arrays they get as parameters, which are all Uint32Arrays, as jsc
 // compiles a function's loops for one kind of array (one with several goes
 // by way of doubles), with what's read cut to the bits it can have, so that
-// jsosc knows how big what comes of it is.
+// jsc knows how big what comes of it is.
 import type { Glass } from "./scene";
 
 /** How the cells of a blur are made, and what of. */

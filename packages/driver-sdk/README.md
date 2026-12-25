@@ -62,4 +62,4 @@ A driver has ECMAScript's built-ins, what `tsos:driver` exports (`api/1.d.ts`), 
 
 ## Working on it
 
-`npm test` builds the templates as somebody would who installed the package, and needs mtools, but no virtual machine. `node handbook/check.mjs` builds the handbook's drivers, and with `--image` tries them. `build.mjs` makes `dist/` of `src/`, the compiler (`../../compiler/`) and the kernel's code that reads drivers (`../../kernel/src/loader/`). `abi.txt` is what a driver's machine code has of the kernel.
+`npm test` builds the templates as somebody would who installed the package, and needs mtools, but no virtual machine. `node handbook/check.mjs` builds the handbook's drivers, and with `--image` tries them. `build.mjs` makes `dist/` of `src/`, the compiler (`../../jsc/`) and the kernel's code that reads drivers (`../../kernel/src/loader/`). `abi.txt` is what a driver's machine code has of the kernel.

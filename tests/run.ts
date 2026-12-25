@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-// jsosc's tests, and the kernel's that its code takes part in.
+// jsc's tests, and the kernel's that its code takes part in.
 //
 //   node tests/run.ts [--only cases,modules,...] [--filter SUBSTRING] [-j N] [--toolchain llvm|gnu]
 //
 // What there is (all of it, unless --only picks):
 //
-// - cases: each tests/cases/*.js compiled with jsosc to C, built with the
+// - cases: each tests/cases/*.js compiled with jsc to C, built with the
 //   host runtime, run, its stdout compared with `<name>.expected`.
 //   A case with a line `// expect-trap MESSAGE` must exit abnormally after
 //   printing `jsos trap: MESSAGE` (or any trap, if MESSAGE is empty).
@@ -19,18 +19,18 @@
 //   must match `NAME/expected`. Natively and on aarch64 (modules-aarch64).
 //   Where one uses import(), all are compiled with `--dynamic`. Those in a
 //   directory NAME.dll are a library, which the program links in while it
-//   runs (compiler/src/late.ts): here it's in the program's file, and there
+//   runs (jsc/src/late.ts): here it's in the program's file, and there
 //   once libraryRegister says so.
 // - split: the modules again, natively, each compiled with `--split 1` (a
 //   file for each function) and its files made one object (`ld -r`, then
 //   `objcopy --localize-hidden`), as main.ts says a split module is built.
 // - sdk: the cases again, natively, each compiled as a driver made with the
-//   driver SDK is (jsosc --sdk, the SDK's C and its flags, in
+//   driver SDK is (jsc --sdk, the SDK's C and its flags, in
 //   packages/driver-sdk/c/), linked with the runtime, whose sdk.c runs it. The
 //   driver's code has nothing of the runtime's but what it finds by name, so it
 //   has to do the same with a runtime that keeps things in another way: sdk-scrambled
 //   is that, with one built with -DJSOS_SCRAMBLE.
-// - errors: each tests/errors/*.js must be rejected by jsosc. Its first
+// - errors: each tests/errors/*.js must be rejected by jsc. Its first
 //   line is `// error LINE:COL: MESSAGE`, and stderr must contain
 //   `:LINE:COL: error: MESSAGE`. (`// sdk error ...`: compiled with --sdk.)
 // - runtime: each kernel/tests/runtime/*.c is a C program (defining
@@ -44,7 +44,7 @@
 //   note, without /dev/kvm or the kernel's npm packages.
 // - posix-aarch64: the POSIX kernel's programs on aarch64 (emulated).
 // - abi: ports/abi/ is what kernel/tools/abi.mjs makes of the interface.
-// - typecheck: jsosc's own TypeScript, by tsc.
+// - typecheck: jsc's own TypeScript, and this file, by tsc.
 //
 // The toolchain is LLVM's (`--toolchain llvm`, the default, as the top-level
 // GNUmakefile's: clang, ld.lld, and that make with its own defaults,
@@ -55,16 +55,16 @@
 // JSOS_CFLAGS in the environment adds flags for the runtime:
 // `-DJSOS_GC_STRESS -DJSOS_GC_VERIFY` runs everything with collections
 // every few allocations, each minor one checking the write barrier first.
-// Everything is built in build/jsosc-tests/ (at the top).
+// Everything is built in build/jsc-tests/ (at the top).
 import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { type Links, linksLine, programSide } from "../src/late.ts";
+import { type Links, linksLine, programSide } from "../jsc/src/late.ts";
 
-const REPO = path.resolve(import.meta.dirname, "../..");
-const JSOSC = path.join(REPO, "compiler/src/main.ts");
-const OUT = path.join(REPO, "build/jsosc-tests");
+const REPO = path.resolve(import.meta.dirname, "..");
+const JSC = path.join(REPO, "jsc/src/main.ts");
+const OUT = path.join(REPO, "build/jsc-tests");
 const RUNTIME = path.join(REPO, "kernel/runtime");
 
 interface Result {
@@ -139,7 +139,7 @@ function cc(t: Target): string {
   return toolchain === "llvm" ? "clang" : t.native ? "cc" : `${t.arch}-linux-gnu-gcc`;
 }
 
-/** What the runtime and jsosc's C are built with, as the kernel's are: no
+/** What the runtime and jsc's C are built with, as the kernel's are: no
  * errno for the square root, no fused multiply-adds. */
 function cflags(t: Target): string[] {
   const f = ["-O2", "-Wall", "-std=gnu11", "-I", path.join(RUNTIME, "src"), "-fno-omit-frame-pointer", "-fno-math-errno", "-ffp-contract=off"];
@@ -229,8 +229,8 @@ function runExe(t: Target, exe: string): Promise<Result> {
   return t.native ? run(exe, [], { timeout: 120000 }) : run(`qemu-${t.arch}`, [exe], { timeout: 300000 });
 }
 
-function jsosc(args: string[]): Promise<Result> {
-  return run(process.execPath, [JSOSC, ...args]);
+function jsc(args: string[]): Promise<Result> {
+  return run(process.execPath, [JSC, ...args]);
 }
 
 // ------------------------------------------------------------ suites
@@ -249,8 +249,8 @@ async function caseOn(t: Target, js: string, outDir: string): Promise<string | n
   const c = path.join(outDir, `${name}.c`);
   const exe = path.join(outDir, name);
   // Natively with `#line`s (-g), elsewhere without: both are compiled.
-  const r = await jsosc(["--arch", t.arch, ...(t.native ? ["-g"] : []), js, "-o", c]);
-  if (r.code !== 0) return `jsosc failed:\n${r.stderr}`;
+  const r = await jsc(["--arch", t.arch, ...(t.native ? ["-g"] : []), js, "-o", c]);
+  if (r.code !== 0) return `jsc failed:\n${r.stderr}`;
   return (await link(t, [c], exe)) ?? checkCase(t, js, exe);
 }
 
@@ -331,8 +331,8 @@ async function sdkCases(filter: string | null, scrambled: boolean): Promise<void
     }
     fs.writeFileSync(driver, text);
     if (fs.existsSync(`${js}.map`)) fs.copyFileSync(`${js}.map`, `${driver}.map`);
-    const r = await jsosc(["--sdk", "-g", driver, "-o", `${base}.c`]);
-    if (r.code !== 0) return `jsosc failed:\n${r.stderr}`;
+    const r = await jsc(["--sdk", "-g", driver, "-o", `${base}.c`]);
+    if (r.code !== 0) return `jsc failed:\n${r.stderr}`;
     await driverObject(`${base}.c`, `${base}.o`);
     // One object with support.c's, whose functions are its own.
     const lr = await run("ld.lld", ["-r", "-o", `${base}.sys.o`, `${base}.o`, support]);
@@ -341,7 +341,7 @@ async function sdkCases(filter: string | null, scrambled: boolean): Promise<void
     const variables = ["stack_limit", "math_pristine"].map((v) => `--redefine-sym=tsos_${v}=jsos_${v}`);
     const g = await run("llvm-objcopy", ["--localize-hidden", ...variables, `${base}.sys.o`]);
     if (g.code !== 0) return `llvm-objcopy failed:\n${g.stderr}`;
-    const l = await run("clang", [...cflags(NATIVE), ...flags, "-fuse-ld=lld", "-o", base, `${base}.sys.o`, path.join(REPO, "compiler/tests/sdk.c"), ...runtime, `@${defsym}`]);
+    const l = await run("clang", [...cflags(NATIVE), ...flags, "-fuse-ld=lld", "-o", base, `${base}.sys.o`, path.join(REPO, "tests/sdk.c"), ...runtime, `@${defsym}`]);
     if (l.code !== 0) return `linking failed:\n${l.stderr}`;
     return checkCase(NATIVE, js, base);
   });
@@ -359,8 +359,8 @@ function jsFilesUnder(dir: string, rel = ""): string[] {
 
 /** A module's C, split into a file for each function, as one object of its own. */
 async function splitModule(t: Target, args: string[], c: string): Promise<string> {
-  const r = await jsosc([...args, "-o", c, "--split", "1"]);
-  if (r.code !== 0) throw new Error(`jsosc failed:\n${r.stderr}`);
+  const r = await jsc([...args, "-o", c, "--split", "1"]);
+  if (r.code !== 0) throw new Error(`jsc failed:\n${r.stderr}`);
   const parts = [c];
   for (let i = 1; fs.existsSync(c.replace(/\.c$/, `.${i}.c`)); i++) parts.push(c.replace(/\.c$/, `.${i}.c`));
   const objs: string[] = [];
@@ -404,8 +404,8 @@ async function modulesOn(t: Target, dir: string, outDir: string, split = false):
       }
       continue;
     }
-    const r = await jsosc([...args, "-o", c]);
-    if (r.code !== 0) return `jsosc failed on ${id}:\n${r.stderr}`;
+    const r = await jsc([...args, "-o", c]);
+    if (r.code !== 0) return `jsc failed on ${id}:\n${r.stderr}`;
     const l = libraries.indexOf(libraryOf(m) ?? "");
     if (l < 0) {
       cs.push(c);
@@ -496,8 +496,8 @@ async function errors(filter: string | null): Promise<void> {
     const i = spec.indexOf(": ");
     if (i < 0) return "missing `: ` after LINE:COL";
     const want = `:${spec.slice(0, i)}: error: ${spec.slice(i + 2)}`;
-    const r = await jsosc([...(m[1] ? ["--sdk"] : []), js, "-o", "/dev/null"]);
-    if (r.code === 0) return "jsosc accepted the program";
+    const r = await jsc([...(m[1] ? ["--sdk"] : []), js, "-o", "/dev/null"]);
+    if (r.code === 0) return "jsc accepted the program";
     if (!r.stderr.includes(want)) return `expected stderr to contain\n  ${want}\ngot\n  ${r.stderr}`;
     return null;
   });
@@ -634,8 +634,8 @@ async function posixAarch64(): Promise<void> {
 }
 
 async function typecheck(): Promise<void> {
-  await runAll("typecheck", ["compiler"], (n) => n, async () => {
-    const r = await run(path.join(REPO, "compiler/node_modules/.bin/tsc"), ["-p", "."], { cwd: path.join(REPO, "compiler") });
+  await runAll("typecheck", ["jsc", "tests"], (n) => n, async (dir) => {
+    const r = await run(path.join(REPO, "jsc/node_modules/.bin/tsc"), ["-p", "."], { cwd: path.join(REPO, dir) });
     return r.code === 0 ? null : `tsc failed:\n${r.stdout}${r.stderr}`;
   });
 }

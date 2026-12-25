@@ -46,7 +46,7 @@ const pages = args.length
 
 /** Where a package is that npm would install. */
 function installed(name) {
-  for (const dir of [sdk, "kernel", "compiler"]) {
+  for (const dir of [sdk, "kernel", "jsc"]) {
     const at = path.resolve(repository, dir, "node_modules", name);
     if (fs.existsSync(at)) return at;
   }

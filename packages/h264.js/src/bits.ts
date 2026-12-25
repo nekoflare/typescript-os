@@ -1,5 +1,5 @@
 // Reading bits and Exp-Golomb codes (7.2, 9.1). (Other files
-// have copies of the small ones, where jsosc inlines them.)
+// have copies of the small ones, where jsc inlines them.)
 //
 // `data` is `Context.rbsp`, `bits` `Context.bits` (`Bits`). Reading beyond
 // the end gives zeros, and the position goes on: whoever reads in a loop
@@ -13,7 +13,7 @@ export function readBit(data: Uint8Array, bits: Int32Array): number {
   return (data[pos >> 3] >> (7 - (pos & 7))) & 1;
 }
 
-/** The 32 bits from `pos` on, as an int32. (Written out where there's `bits` to index as well: jsosc is slow with functions that index one array and hand on another.) */
+/** The 32 bits from `pos` on, as an int32. (Written out where there's `bits` to index as well: jsc is slow with functions that index one array and hand on another.) */
 function word(data: Uint8Array, pos: number): number {
   const at = pos >> 3;
   const shift = pos & 7;

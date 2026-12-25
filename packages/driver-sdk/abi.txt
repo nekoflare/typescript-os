@@ -129,7 +129,7 @@
 1 = jsval global_get(jsval name, const char *message)
 1 = void global_set(jsval name, jsval v, const char *message)
 1 = jsval global_typeof(jsval name)
-# ---- arrays. Where it says `a`, it's an array that jsosc's code made itself.
+# ---- arrays. Where it says `a`, it's an array that jsc's code made itself.
 # array_new: of `length` holes. array_init: a[i] = v, i below its length.
 # array_from: of `count` values. array_push, array_push_hole: one more at its end.
 # array_length_raw: its length. array_at_raw: a[i], undefined for a hole.

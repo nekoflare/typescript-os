@@ -1,5 +1,5 @@
 import { print } from "jsos:intrinsics";
-// Typed array views and counted loops (compiler/src/codegen/typed.rs): the
+// Typed array views and counted loops (jsc/src/codegen/typed.rs): the
 // specialised code must agree with the generic code on every input.
 const p = (...a) => print(a.join(" "));
 const list = (t) => "[" + Array.from(t, (x) => (Object.is(x, -0) ? "-0" : String(x))).join(",") + "]";

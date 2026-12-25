@@ -90,7 +90,7 @@ function forDrivers(abi) {
     }
     out += "#endif\n";
   }
-  // What jsosc writes is the runtime's names, whoever it's for.
+  // What jsc writes is the runtime's names, whoever it's for.
   out += "\n";
   for (const l of abi)
     if (l.whose !== "own") out += `#define jsos_${l.name} tsos_${l.name}\n`;

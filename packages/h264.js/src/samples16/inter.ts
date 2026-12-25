@@ -567,7 +567,7 @@ function predictLuma(
   }
 }
 
-/** Clip1. (Not with `?:`, which jsosc has no number of.) */
+/** Clip1. (Not with `?:`, which jsc has no number of.) */
 function clip(v: number, max: number): number {
   let r = v | 0;
   if (r < 0) r = 0;

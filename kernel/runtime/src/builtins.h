@@ -77,7 +77,7 @@ void jsos_modules_start(void);
 void (*jsos_module_init(const char *id, size_t len))(void);
 const char *jsos_module_id(void (*init)(void));
 // How far a module's evaluation is (global.c, "evaluation"): one for each
-// module and agent, zeros at first, which jsosc's C declares.
+// module and agent, zeros at first, which jsc's C declares.
 struct jsos_evaluation {
   uint32_t state;
   uint32_t index, cycle;  // its place on the stack, and the lowest one it's in a cycle with
@@ -115,7 +115,7 @@ void jsos_reject_promise(jsval p, jsval reason);
 void jsos_promise_then_into(jsval p, jsval on_fulfilled, jsval on_rejected, jsval result);
 // PerformPromiseThen with no capability: the handlers' results go nowhere.
 void jsos_promise_then_native(jsval p, jsval on_fulfilled, jsval on_rejected);
-// Runs the queued jobs, then traps on a rejection nobody handled (jsosc's jsos_main calls it last).
+// Runs the queued jobs, then traps on a rejection nobody handled (jsc's jsos_main calls it last).
 void jsos_run_jobs_at_exit(void);
 jsval jsos_intrinsic_runMicrotasks(void);
 // A new queueMicrotask function (for the global object).

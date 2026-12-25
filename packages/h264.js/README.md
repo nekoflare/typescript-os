@@ -103,11 +103,11 @@ defaults (High, CABAC, B pictures, CRF 23), on one core of a desktop computer
 of 2026 in use by others: a drawn film (Bad Apple), and dense synthetic video
 (ffmpeg's `mandelbrot`). At 30 pictures a second there are 33 ms for each.
 
-|           | Node.js      | compiled to C by `jsosc` |
-| --------- | ------------ | ------------------------ |
-| 640x480   | 2.3 to 3.9   | 4 to 8                   |
-| 1280x720  | 7.1 to 10.6  | 11 to 20                 |
-| 1920x1080 | not measured | 30 to 42                 |
+|           | Node.js      | compiled to C by `jsc` |
+| --------- | ------------ | ---------------------- |
+| 640x480   | 2.3 to 3.9   | 4 to 8                 |
+| 1280x720  | 7.1 to 10.6  | 11 to 20               |
+| 1920x1080 | not measured | 30 to 42               |
 
 Interlaced video, and that of more than 8 bits or 4:2:0, wasn't measured.
 

@@ -2,7 +2,7 @@
 // file it loads while it runs (a driver's, /boot/drivers). See global.c,
 // "modules". Freestanding.
 //
-// A library is the C jsosc wrote of some modules, linked into one
+// A library is the C jsc wrote of some modules, linked into one
 // relocatable object. Whoever loads it (agent 0) puts it in memory,
 // relocates it, and says where its parts are in a `struct jsos_library`,
 // which stays there, and unchanged, for as long as the system runs: nothing
@@ -18,7 +18,7 @@
 //    imports one of its modules from outside it, below.)
 //
 // Late binding. The program may import a library's modules as it does its
-// own (compiler/src/late.ts): it has a `struct jsos_late` for each, which
+// own (jsc/src/late.ts): it has a `struct jsos_late` for each, which
 // jsos_library_register fills in, and the variables of what they export, in
 // its own thread-local block, HOLE until the library is attached in the
 // agent and the module evaluated. An importer calls jsos_library_evaluate
@@ -57,7 +57,7 @@
 #include <stdint.h>
 #include "value.h"
 
-// One compiled module: jsosc writes one for each (compiler/src/codegen.ts,
+// One compiled module: jsc writes one for each (jsc/src/codegen.ts,
 // moduleFunctionsOf), in the section `jsos_modules`. Keep them in sync.
 struct jsos_module {
   const uint64_t *literals;  // {count, cells...}: its string literals
@@ -66,7 +66,7 @@ struct jsos_module {
   const char *id;             // NUL-terminated
 };
 
-// What a module that `import()` may give has besides (jsosc --dynamic), in
+// What a module that `import()` may give has besides (jsc --dynamic), in
 // the section `jsos_namespaces`: what its namespace object is made of.
 struct jsos_namespace {
   void (*init)(void);     // whose: that of its struct jsos_module
@@ -98,7 +98,7 @@ struct jsos_library {
 };
 
 // The program's record of a library's module that something outside that
-// library imports, in the section `jsos_late` (compiler/src/late.ts writes them).
+// library imports, in the section `jsos_late` (jsc/src/late.ts writes them).
 struct jsos_late {
   const char *id;
   const char *file;  // where the library is, for messages and the import hook

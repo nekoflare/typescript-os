@@ -109,8 +109,8 @@ ARCH := x86_64
 RESULTS := ../../test-$(ARCH)
 
 # What the test kernels are made with, which ../GNUmakefile gives: the
-# toolchain and its flags (CC, CFLAGS, LDFLAGS, OBJCOPY), jsosc (JSOSC, and
-# JSOSC_DEPS, what the C it writes depends on of it), and
+# toolchain and its flags (CC, CFLAGS, LDFLAGS, OBJCOPY), jsc (JSC, and
+# JSC_DEPS, what the C it writes depends on of it), and
 # its objects, by their paths from here: what every kernel has (BASE_OBJ),
 # the entry, which comes first in a link (ENTRY_OBJ, aarch64's and
 # loongarch64's), and that with the Image's header before it (IMAGE_OBJ).
@@ -154,10 +154,10 @@ endif
 # which it remakes when they change.
 override RECORDS := ../obj-$(ARCH)
 
-# What the C jsosc writes is compiled with, besides CFLAGS: the freestanding
+# What the C jsc writes is compiled with, besides CFLAGS: the freestanding
 # headers and the runtime's (compiled.h is what compiled code calls), with
 # header dependencies.
-override JSOSC_CPPFLAGS := -nostdinc -isystem ../freestanding-c-hdrs/include -I ../runtime/src -MD -MP
+override JSC_CPPFLAGS := -nostdinc -isystem ../freestanding-c-hdrs/include -I ../runtime/src -MD -MP
 -include $(wildcard obj-$(ARCH)/cases/*.c.d obj-$(ARCH)/posix/*.c.d)
 
 # $(call link,SCRIPT,OBJECTS): links $@ as ../GNUmakefile links the kernel,
@@ -180,12 +180,12 @@ override LINK_DEPS := $(addprefix ../linker-scripts/,$(ARCH).lds image.lds secti
 .PHONY: cases
 cases: $(CASES:%=bin-$(ARCH)/cases/%)
 
-obj-$(ARCH)/cases/%.c: ../../tests/cases/%.js $(JSOSC_DEPS) GNUmakefile
+obj-$(ARCH)/cases/%.c: ../../tests/cases/%.js $(JSC_DEPS) GNUmakefile
 	mkdir -p "$(dir $@)"
-	$(JSOSC) --arch $(ARCH) $< -o $@
+	$(JSC) --arch $(ARCH) $< -o $@
 
 obj-$(ARCH)/cases/%.c.o: obj-$(ARCH)/cases/%.c GNUmakefile $(RECORDS)/CC $(RECORDS)/CFLAGS
-	$(CC) $(CFLAGS) $(JSOSC_CPPFLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) $(JSC_CPPFLAGS) -c $< -o $@
 
 $(CASES:%=bin-$(ARCH)/cases/%): bin-$(ARCH)/cases/%: obj-$(ARCH)/cases/%.c.o $(BASE_OBJ) $(ENTRY_OBJ) $(LINK_DEPS)
 	$(call link,$(ARCH).lds,$(ENTRY_OBJ) $(BASE_OBJ) $<)
@@ -206,11 +206,11 @@ obj-$(ARCH)/posix/main.js: obj-$(ARCH)/posix/programs.ts $(wildcard posix/*.ts) 
 		--loader:.bin=binary --alias:programs=./obj-$(ARCH)/posix/programs.ts --define:__JSOS_ARCH__='"$(ARCH)"' --define:__JSOS_USER_ARCH__='"$(ARCH)"' \
 		--main-fields=module,main --log-level=warning --outfile=$@
 
-obj-$(ARCH)/posix/main.c: obj-$(ARCH)/posix/main.js $(JSOSC_DEPS) GNUmakefile
-	$(JSOSC) --arch $(ARCH) $< -o $@
+obj-$(ARCH)/posix/main.c: obj-$(ARCH)/posix/main.js $(JSC_DEPS) GNUmakefile
+	$(JSC) --arch $(ARCH) $< -o $@
 
 obj-$(ARCH)/posix/main.c.o: obj-$(ARCH)/posix/main.c GNUmakefile $(RECORDS)/CC $(RECORDS)/CFLAGS
-	$(CC) $(CFLAGS) $(JSOSC_CPPFLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) $(JSC_CPPFLAGS) -c $< -o $@
 
 # On x86-64 a kernel for Limine; elsewhere an Image, which QEMU boots itself.
 .PHONY: posix

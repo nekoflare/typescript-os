@@ -3,7 +3,7 @@
 //
 // The runtime's own functions are most of it, as they are: those whose
 // arguments and results show nothing of how the runtime keeps things. What
-// follows is the rest: where jsosc, compiling the kernel, writes the runtime's
+// follows is the rest: where jsc, compiling the kernel, writes the runtime's
 // structures itself (static strings, function descriptors, inline caches,
 // handlers, objects' slots), a driver's code makes and reads them by calls.
 //

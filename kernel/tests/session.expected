@@ -128,7 +128,7 @@ script: notepad after find: Hello from the OS | ! :)
 wm: open popup #6 over Untitled - Notepad
 wm: open modal dialog About Notepad over Untitled - Notepad
 wm: close popup #6
-script: about notepad: window 354x136 at 275,234, notepad greyed, says Notepad | TypeScriptOS 0.1 | Written in TypeScript, compiled ahead of time to x86-64 by jsosc. | OK
+script: about notepad: window 354x136 at 275,234, notepad greyed, says Notepad | TypeScriptOS 0.1 | Written in TypeScript, compiled ahead of time to x86-64 by jsc. | OK
 wm: focus Untitled - Notepad
 wm: ding, flash About Notepad
 wm: close About Notepad

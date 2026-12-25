@@ -1,6 +1,6 @@
 // Makes dist/ of the SDK's own sources and of what it has of the rest of the
-// repository, so that nothing of that is needed any more: jsosc, the compiler
-// (../../compiler/), and the kernel's own checks of a driver's two files
+// repository, so that nothing of that is needed any more: jsc, the compiler
+// (../../jsc/), and the kernel's own checks of a driver's two files
 // (../../kernel/src/loader/), with which the SDK checks what it made.
 //
 //   node build.mjs
@@ -24,7 +24,7 @@ await esbuild.build({
   absWorkingDir: here,
   entryPoints: {
     cli: "src/cli.ts",
-    jsosc: "../../compiler/src/main.ts",
+    jsc: "../../jsc/src/main.ts",
     globals: "src/globals.ts",
   },
   outdir: "dist",

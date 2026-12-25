@@ -4,7 +4,7 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 
 ## Open decisions
 
-- [ ] Integers are doubles: NaN-boxing has no integer tag, so a counter, an accumulator or `this.pc++` is checked, converted to int32 and back and boxed at each step, and a loop-carried one is a chain of that through memory (V8 keeps such values as small integers in registers). It's most of what's left between jsosc and V8 on small benchmarks (a byte loop 10×, a loop of inlined calls on a top-level `let` 8×). An integer tag in the NaN-boxing (the whole runtime: every number check), or jsosc speculating that a variable stays an integer and falling back to a double when it doesn't?
+- [ ] Integers are doubles: NaN-boxing has no integer tag, so a counter, an accumulator or `this.pc++` is checked, converted to int32 and back and boxed at each step, and a loop-carried one is a chain of that through memory (V8 keeps such values as small integers in registers). It's most of what's left between jsc and V8 on small benchmarks (a byte loop 10×, a loop of inlined calls on a top-level `let` 8×). An integer tag in the NaN-boxing (the whole runtime: every number check), or jsc speculating that a variable stays an integer and falling back to a double when it doesn't?
 - [ ] Icons: they're Microsoft's artwork, fine for a hobby desktop but not for anything distributed; only the ones the shell uses are embedded, by name in two lists (`ICON_FILES` in fb.c, `ICONS` in fb.ts) that must agree
 
 ## Compiler: language features
@@ -80,17 +80,17 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 - [ ] Report more than the first error
 - [ ] test262: 149 known failures (`tests/test262.known`) in the directories that are checked; most aren't, and what fails there is only counted (GitHub's weekly run of all of it)
 - [ ] `__JSOS_ARCH__`: bindings aren't folded, as a `var` (what esbuild makes of a module's `export const`) reads as undefined until its initialiser has run, which code can see. `const ARCH = __JSOS_ARCH__; if (ARCH === ...)` keeps both branches, and the dead one's references. A dead branch also still names what esbuild removed
-- [ ] Maybe a per-arch intrinsic table, now that jsosc knows the architecture, so x86-only intrinsics are compile errors elsewhere (on use: esbuild keeps import specifiers whose uses it dropped)
+- [ ] Maybe a per-arch intrinsic table, now that jsc knows the architecture, so x86-only intrinsics are compile errors elsewhere (on use: esbuild keeps import specifiers whose uses it dropped)
 - [ ] Code size: `.text` is 40 MB for 7.5 MB of JavaScript. What runs once still has its own inline caches and call sequences; the kind and Math copies of versioned bodies are 3-4% of it; NaN-boxing's 64-bit constants (`movabs`, 10 bytes) are everywhere. `hot.txt` goes stale as the code changes (a function no longer listed only loses its fast paths outside loops)
 - [ ] Pixel loops that still don't vectorise: shadowRows and roundRectRows (ToInt32's out-of-range branch can't be if-converted, and nothing proves those values are in range: there's no floating range analysis), and anything with `continue` or big per-pixel branches
 - [ ] A key built at run time (`env[node.name]`, the name a template string) is interned again at each use: `seen` keeps 256 of them, and a key held by thousands of objects misses it (13% of a tree walker). String cells have no room to remember their interned twin
 - [ ] Top-level bindings are always boxed globals, never numeric slots, so a loop over a top-level `let` reads, checks and writes it through memory at each step. And x86-64 has no callee-saved XMM registers: a numeric local live across any call in a loop (a slow path's included) is kept on the stack
 - [ ] Optimisations: parameters (other than views), `var`s, captured variables and function results are boxed, so a value read from a typed array into a `const` is boxed unless written `a[i] >>> 0`/`| 0`; calls that aren't inlined go through argv arrays; only counted loops whose accesses are unchecked can be vectorised
-- [ ] The interpreter under jsosc: `switch` on integers, 32-bit element reads and views of typed arrays could compile to better code (codegen)
+- [ ] The interpreter under jsc: `switch` on integers, 32-bit element reads and views of typed arrays could compile to better code (codegen)
 - [ ] A function that indexes one typed array and only hands another array or object on has a fast copy that never runs: `versionParams` (typed.ts) takes that parameter for a number, even where its type says it isn't. Looking at `saidType` first mends it (tried with h264.js, which works around it; not run through the compiler's tests)
-- [ ] Modules: react-reconciler is ~38% of the kernel's code in one module, so it bounds a full build; jsosc can write a big module as several .c files (`--split`), but the kernel's build doesn't use it yet
+- [ ] Modules: react-reconciler is ~38% of the kernel's code in one module, so it bounds a full build; jsc can write a big module as several .c files (`--split`), but the kernel's build doesn't use it yet
 - [ ] Modules: esbuild calls code splitting a work in progress, with a known issue where split builds can evaluate modules in a different order (the boot log is the same as with one bundle)
-- [ ] kernel/tests/usbtest.mjs runs on real time, ten times fast, so a timeout in the code under test is a few ms of the host's: under load (compiler/tests/run.ts runs everything at once) a check can fail now and then. It needs a virtual clock
+- [ ] kernel/tests/usbtest.mjs runs on real time, ten times fast, so a timeout in the code under test is a few ms of the host's: under load (tests/run.ts runs everything at once) a check can fail now and then. It needs a virtual clock
 - [ ] `kernel/tests/session.expected` has the bytes each npm package leaves in the bundle (`npm ls`), which move when esbuild renames a package's identifiers to dodge new top-level names in the kernel's own code
 
 ## Runtime
@@ -185,7 +185,7 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 - [ ] USB drivers from outside (`defineUsbDriver`) have one interface each, as it's configured: no alternate settings, no second interface (CDC's data interface), no isochronous endpoints, no resetting the device
 - [ ] A driver from outside whose agent was ended (it hung) can't be started again before a restart; and when any driver's agent ends for want of memory, its disks, its display and its input devices aren't taken back (its network cards, sound outputs and serial ports are)
 - [ ] The driver SDK: a sound output can't say what rings its hardware takes (alignment, the most periods): the interface has bounds for all of them; `tests/sdkboot.mjs` starts the kept drivers, but nobody opens the serial port there, which takes a userland
-- [ ] jsosc `--sdk` refuses what jsosc does (class fields with computed names, `super` in object literals); of a driver's packages the build only looks at the globals they use, not at methods that aren't there
+- [ ] jsc `--sdk` refuses what jsc does (class fields with computed names, `super` in object literals); of a driver's packages the build only looks at the globals they use, not at methods that aren't there
 - [ ] Serial ports from outside (`addSerial`) are USB's only, and called `ttyUSB`: PCI's UARTs need a name of their own
 - [ ] Drivers installed from a disk (the Devices app, `loader/install.ts`), still missing: one whose code is loaded already is replaced only by a restart, and so is a display's; a device that a driver of the kernel's own has (disks, USB's controllers, hubs, keyboards, mice and storage) never gets another, as those are there before `/boot` can be read; there's no way to uninstall one, or to go back to the one before; a disk has to be mounted (opened on the desktop) first; which driver of several a device gets can't be chosen: the match that says most has it; without `/etc/fstab` (no userland) `/boot` is read-only, so nothing can be installed; installing the system on another disk doesn't take `/boot/drivers/other` along
 
@@ -411,14 +411,14 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 
 ## Doom
 
-- [ ] Not tried in QEMU yet (written without a build). Speed of the renderer under jsosc unknown; the first open parses the whole IWAD synchronously (the app stalls meanwhile)
+- [ ] Not tried in QEMU yet (written without a build). Speed of the renderer under jsc unknown; the first open parses the whole IWAD synchronously (the app stalls meanwhile)
 - [ ] The renderer of 1993 doesn't change the look of switches that were pressed or of floors that change theirs (DOOM (RT) does), nor animate walls
 - [ ] The line specials that change a room's light do nothing (stubs upstream)
 - [ ] DOOM (RT): invulnerability doesn't turn the colors around; the slime's waves and the light things give each other are the GPU's only
 - [ ] The IWAD is in the kernel's .rodata: if anything in the engine writes into a lump it faults (nothing should)
 - [ ] No sound or music (there's an audio stack now, `aud/stream.ts`, but upstream's mixer and OPL music driver, `launcher/win32Audio.ts`, `oplMusicDriver.ts`, weren't ported to it)
 - [ ] Missing from upstream's host or not wired: demos on the title screen, save/load, the options menu's sliders and toggles (drawn, do nothing), screen size/detail, messages on the HUD ("Picked up a clip"), cheats, mouse turning (no pointer lock), the death view turning to the killer, the automap's zoom/follow keys
-- [ ] `Object.freeze` is an identity function in the engine's `jsos.ts`, and `Math.tan` a constant: the runtime has both now. Private `#names` are renamed (`_x`), though jsosc has them now
+- [ ] `Object.freeze` is an identity function in the engine's `jsos.ts`, and `Math.tan` a constant: the runtime has both now. Private `#names` are renamed (`_x`), though jsc has them now
 - [ ] Freedoom (BSD) would be a freer IWAD; untried: the engine targets DOOM1.WAD, and its renderer keeps vanilla's limits, which some Freedoom levels may exceed
 - [ ] Held keys are cleared only by key-up: if the window loses focus with a key down, it stays down until pressed again
 
@@ -495,7 +495,7 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 - [ ] Floor 0 isn't decoded (no encoder has used it since 2002); Opus isn't decoded (needs SILK and CELT); the last packet's padding isn't trimmed (a few ms more than ffmpeg gives: no DiscardPadding or end granule read); Ogg Vorbis is the Audio Player's (`media/ogg.ts`)
 - [ ] Seeking, a progress bar and a volume are the aero look's only, and it seeks only as far as is loaded (no Cues read; the file is read front to back); every packet is kept in memory for Restart (long videos grow without bound)
 - [ ] It doesn't play MP4 yet, though what that takes is there (`packages/mp4.js`, `packages/h264.js`). To be done:
-  - [ ] Both in `kernel/package.json` (by `file:`) and in `kernel/GNUmakefile`'s `PACKAGES_BUILT`, as acpi.js is, with their `dist/*.js.map` and `src/` (jsosc reads the parameters' types through them), and the web's aliases; the decoder's functions in `kernel/hot.txt`, which `make hot` won't find, as the scripted session plays no video (5 to 18% faster); `.mp4`, `.m4v` and `.mov` in `shell/filetypes.ts`
+  - [ ] Both in `kernel/package.json` (by `file:`) and in `kernel/GNUmakefile`'s `PACKAGES_BUILT`, as acpi.js is, with their `dist/*.js.map` and `src/` (jsc reads the parameters' types through them), and the web's aliases; the decoder's functions in `kernel/hot.txt`, which `make hot` won't find, as the scripted session plays no video (5 to 18% faster); `.mp4`, `.m4v` and `.mov` in `shell/filetypes.ts`
   - [ ] Its reader pushes WebM's packets as they come; mp4.js reads a file at any place. For files that's a `Source` over `fs/client`; over HTTP it takes ranges, which `net/http.ts` doesn't ask for (a file with its `moov` in front could be read as it comes, which mp4.js has no way for)
   - [ ] Sound: `media/aac.ts` decodes AAC LC, but is given ADTS headers: it's to be made from `readAudioConfig`'s. HE-AAC plays at half the rate; MP3 and AC-3, which MP4 files may have, aren't decoded
   - [ ] Pictures: `@/gfx`'s video textures are 8-bit 4:2:0 in BT.601's colors, limited range. HD video is BT.709's, and there's full range, 4:2:2, 4:4:4 and more than 8 bits; nor are rotation (`Track.rotation`) and samples that aren't square drawn

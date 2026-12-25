@@ -16,7 +16,7 @@
 //     kernel linked again: all the runtime has for compiled code, all
 //     intrinsics, what the kernel's modules that a library imports export
 //     (EXPORTS.LIST, by modules.mjs, and the interfaces, MODULES/ID.jsi), and
-//     what LATE.C has (compiler/src/late.ts).
+//     what LATE.C has (jsc/src/late.ts).
 //   node tools/libraries.mjs seal FILE
 //     Puts a sum at the end of a DLL (loader/seal.ts reads it).
 //   node tools/libraries.mjs inf OUT_DIR ABI.S JS_DIR ARCH
@@ -30,8 +30,8 @@
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
-import { mangle } from "../../compiler/src/cbuild.ts";
-import { BUILTIN_GLOBALS, INTRINSICS } from "../../compiler/src/codegen.ts";
+import { mangle } from "../../jsc/src/cbuild.ts";
+import { BUILTIN_GLOBALS, INTRINSICS } from "../../jsc/src/codegen.ts";
 import { areUsb, listedDrivers, servedBy } from "./drivers.mjs";
 
 function writeIfChanged(file, text) {

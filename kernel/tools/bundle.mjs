@@ -1,5 +1,5 @@
 // How esbuild bundles the kernel, for the tools that have it do so:
-// modules.mjs (the modules jsosc compiles), packages.mjs (what npm packages
+// modules.mjs (the modules jsc compiles), packages.mjs (what npm packages
 // went in) and drivers.mjs (what drivers say of themselves).
 import path from "path";
 
@@ -13,7 +13,7 @@ export const kernelDir = (js) => path.join(js, "kernel/src");
  * `platform: "neutral"`: no Node built-ins, which the kernel doesn't have.
  * `inject`: the globals npm packages expect (setTimeout, console, ...) come
  * from src/globals.ts. Packages get their production builds. __JSOS_ARCH__
- * is the architecture (src/arch.d.ts), and jsosc's --arch; __JSOS_USER_ARCH__
+ * is the architecture (src/arch.d.ts), and jsc's --arch; __JSOS_USER_ARCH__
  * is programs', the same. `preserveSymlinks`: the packages of ../packages/
  * are links in node_modules, and npm packages there like any other. `alias`:
  * the "@/x" imports, the kernel's and the drivers' (tsconfig.json's paths,

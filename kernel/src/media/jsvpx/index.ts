@@ -1,6 +1,6 @@
 // jsvpx (https://github.com/jscodec/jsvpx, MIT: LICENSE here; libvpx's
 // LICENSE-VP8), a JavaScript port of libvpx's VP8 decoder, vendored as ES
-// modules so jsosc compiles its functions as top-level functions: direct
+// modules so jsc compiles its functions as top-level functions: direct
 // calls, inlining, unboxed numbers and typed array views (the npm build is
 // one minified webpack bundle of closures). The hot paths are rewritten for
 // that (see README.md here); the rest is jsvpx's code as it was.

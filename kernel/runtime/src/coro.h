@@ -1,5 +1,5 @@
 // Coroutine frames (async.c, generator.c), shared by the async functions
-// and generators jsosc compiles to coroutines (compiler/src/cbuild.ts).
+// and generators jsc compiles to coroutines (jsc/src/cbuild.ts).
 // Internal.
 //
 // A frame is a JSOS_CELL_FRAME cell, scanned conservatively: a 3-word

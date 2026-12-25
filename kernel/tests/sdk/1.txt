@@ -130,7 +130,7 @@ abi = jsval for_in_keys(jsval v)
 abi = jsval global_get(jsval name, const char *message)
 abi = void global_set(jsval name, jsval v, const char *message)
 abi = jsval global_typeof(jsval name)
-abi # ---- arrays. Where it says `a`, it's an array that jsosc's code made itself.
+abi # ---- arrays. Where it says `a`, it's an array that jsc's code made itself.
 abi # array_new: of `length` holes. array_init: a[i] = v, i below its length.
 abi # array_from: of `count` values. array_push, array_push_hole: one more at its end.
 abi # array_length_raw: its length. array_at_raw: a[i], undefined for a hole.

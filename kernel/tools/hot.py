@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Makes hot.txt, the functions jsosc inlines its fast paths in throughout
-# (jsosc --hot; elsewhere only in loops), from the sampling profile `make
+# Makes hot.txt, the functions jsc inlines its fast paths in throughout
+# (jsc --hot; elsewhere only in loops), from the sampling profile `make
 # perf` leaves in test-x86_64/profile.txt: each JavaScript function the profile
 # has at least MIN samples in (on its own, inlined into another, or in a
 # fast path it called), by its name in the source (debug information has its
@@ -56,14 +56,14 @@ def main():
         ls = block.split("\n")
         frames[a] = {(js_name(ls[i]), os.path.basename(ls[i + 1].rsplit(":", 2)[0])) for i in range(0, len(ls) - 1, 2)}
     # A sample in a fast path that wasn't inlined (runtime/src/compiled.h's
-    # jsosn_* and jsosc_* functions, a copy per module) counts for its caller.
+    # jsosn_* and jsc_* functions, a copy per module) counts for its caller.
     nm = subprocess.run(["llvm-nm", "-n", "--defined-only", elf], capture_output=True, text=True, check=True).stdout
     syms = [(int(a, 16), n) for a, k, n in (l.split()[:3] for l in nm.splitlines() if len(l.split()) >= 3) if k in "tT"]
     starts = [a for a, _ in syms]
 
     def helper(a):
         i = bisect.bisect_right(starts, a) - 1
-        return i >= 0 and syms[i][1].startswith(("jsosn_", "jsosc_"))
+        return i >= 0 and syms[i][1].startswith(("jsosn_", "jsc_"))
 
     def js(fs):
         return {f for f in fs if f[1].endswith(SOURCES)}

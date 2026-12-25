@@ -39,7 +39,7 @@ enum jsos_object_class {
 enum {
 #ifdef JSOS_SCRAMBLE
   // Another order, for a test that what's compiled with the driver SDK knows
-  // nothing of this one (compiler/tests/run.ts, sdk-scrambled).
+  // nothing of this one (tests/run.ts, sdk-scrambled).
   OBJ_SCRAMBLED, OBJ_SHAPE, OBJ_PROPS, OBJ_PROTO, OBJ_CLASS,
 #else
   OBJ_CLASS,   // raw jsos_object_class
@@ -175,10 +175,10 @@ jsval jsos_rest_array(uint64_t argc, const jsval *argv, uint64_t start);
 void jsos_array_init(jsval a, uint64_t i, jsval v);
 int jsos_array_append(jsval o, uint64_t argc, const jsval *argv);
 extern JSOS_AGENT jsval jsos_array_push_fn;  // Array.prototype.push as it was made (builtins.c)
-jsval jsos_array_from(const jsval *table, uint64_t n);  // jsosc's constant elements
+jsval jsos_array_from(const jsval *table, uint64_t n);  // jsc's constant elements
 // A tagged template's strings array (builtins.c, GetTemplateObject).
 jsval jsos_template_object(jsval *site, struct jsos_cell *const *cooked, struct jsos_cell *const *raw, uint64_t n);
-jsval jsos_object_literal(struct jsos_cell *const *keys, const jsval *vals, uint64_t n, jsval *ics);  // jsosc's tables
+jsval jsos_object_literal(struct jsos_cell *const *keys, const jsval *vals, uint64_t n, jsval *ics);  // jsc's tables
 
 // o[key] and o[key] = v, with ToPropertyKey(key) and the prototype chain.
 // TypeError on null/undefined.

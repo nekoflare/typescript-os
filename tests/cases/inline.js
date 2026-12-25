@@ -1,6 +1,6 @@
 import { print } from "jsos:intrinsics";
 // Calls to small top-level functions are compiled in place
-// (compiler/src/codegen/inline.rs); they must behave exactly like calls.
+// (jsc/src/codegen/inline.rs); they must behave exactly like calls.
 const p = (...a) => print(a.join(" "));
 const show = (x) => (Object.is(x, -0) ? "-0" : String(x));
 

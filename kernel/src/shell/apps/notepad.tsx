@@ -1183,7 +1183,7 @@ function AboutNotepad({ onClose }: { onClose: () => void }) {
             ["Notepad", "TypeScriptOS 0.1"],
             __JSOS_ARCH__ === "web"
               ? "Written in TypeScript."
-              : `Written in TypeScript, compiled ahead of time to ${ARCH_NAME} by jsosc.`,
+              : `Written in TypeScript, compiled ahead of time to ${ARCH_NAME} by jsc.`,
           ]}
           onClose={onClose}
           testID="notepad-about-ok"
@@ -1206,8 +1206,7 @@ function AboutNotepad({ onClose }: { onClose: () => void }) {
           <Text style={{ fontSize: FONT }}>Notepad</Text>
           <Text style={{ fontSize: FONT }}>TypeScriptOS 0.1</Text>
           <Text style={{ fontSize: FONT }}>
-            Written in TypeScript, compiled ahead of time to {ARCH_NAME} by
-            jsosc.
+            Written in TypeScript, compiled ahead of time to {ARCH_NAME} by jsc.
           </Text>
         </View>
       </View>

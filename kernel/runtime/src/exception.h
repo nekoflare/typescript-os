@@ -41,7 +41,7 @@ extern JSOS_AGENT jsos_handler *jsos_handler_top;
 __attribute__((returns_twice)) int jsos_setjmp(jsos_handler *h);
 _Noreturn void jsos_longjmp(jsos_handler *h);
 
-// A for...of loop's record, in its frame (jsosc's, for loops outside
+// A for...of loop's record, in its frame (jsc's, for loops outside
 // coroutines), in place of a handler: the loop closes its iterator when its
 // body throws, without a jsos_setjmp in the function (which would keep every
 // variable live across it in memory). jsos_throw closes the iterators of the

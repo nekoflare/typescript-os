@@ -826,7 +826,7 @@ int jsos_array_append(jsval o, uint64_t argc, const jsval *argv) {
   return 1;
 }
 
-// An array literal of `n` elements from jsosc's constant table: JS_HOLE for
+// An array literal of `n` elements from jsc's constant table: JS_HOLE for
 // holes and for the elements it stores afterwards (jsos_array_init).
 jsval jsos_array_from(const jsval *table, uint64_t n) {
   jsval a = jsos_array_new(n);
@@ -1435,7 +1435,7 @@ void jsos_define_ic(jsval o, jsval key, jsval v, uint64_t attrs, jsval *ic) {
   }
 }
 
-// An object literal of `n` plain properties from jsosc's tables: the keys
+// An object literal of `n` plain properties from jsc's tables: the keys
 // (static strings), their values, and a transition cache for each. The
 // first cache's third word (which a definition's cache doesn't use) is the
 // shape the literal ends with, once one was made: then the object is made

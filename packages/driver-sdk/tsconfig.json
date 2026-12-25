@@ -8,7 +8,7 @@
     "allowImportingTsExtensions": true,
     "skipLibCheck": true,
     "types": ["node"],
-    "typeRoots": ["../../compiler/node_modules/@types"],
+    "typeRoots": ["../../jsc/node_modules/@types"],
     "paths": {
       "@/*": ["../../kernel/src/*"],
       "esbuild": ["../../kernel/node_modules/esbuild"]

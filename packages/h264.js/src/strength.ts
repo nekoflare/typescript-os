@@ -334,7 +334,7 @@ export function findStrengths(
     out[Edge.H + 3] = pack((h2 >> 12) & 15, (h1 >> 12) & 15);
   }
 
-  // (`refPic` and `mv` have to be indexed right here for jsosc to make this
+  // (`refPic` and `mv` have to be indexed right here for jsc to make this
   // function fast: one that only hands an array on is slow.)
   const mb8 = mb * 8;
   const mb64 = mb * 64;

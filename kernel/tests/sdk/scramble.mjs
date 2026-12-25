@@ -28,7 +28,7 @@ const CHANGES = [
     (_, name, n) => name + other(n),
     20,
   ],
-  // Kinds of cells, but those that jsosc writes itself (strings, BigInts).
+  // Kinds of cells, but those that jsc writes itself (strings, BigInts).
   [
     "gc.h",
     /\b(JSOS_CELL_(?:VALUES|BYTES|OBJECT|SYMBOL|FRAME) = )(\d+)/g,

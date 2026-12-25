@@ -1,4 +1,4 @@
-// jsosc's runtime keeps objects of up to 64 fields quick to read, and makes
+// jsc's runtime keeps objects of up to 64 fields quick to read, and makes
 // hash tables of bigger ones (kernel/runtime/src/object.c, MAX_SHAPED).
 import assert from "node:assert/strict";
 import { test } from "node:test";

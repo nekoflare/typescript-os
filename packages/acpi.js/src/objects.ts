@@ -52,7 +52,7 @@ export function typeName(type: number): string {
  * Anything AML can hold: in the namespace, a local, an argument, a package
  * element. Its `type` tells which class it is, so a test of it narrows:
  * after `o.type === INTEGER`, `o` is an Integer. The classes don't extend
- * a base class: in some engines (jsosc's, for one) constructing a derived
+ * a base class: in some engines (jsc's, for one) constructing a derived
  * class is several times slower, and the interpreter makes a lot of them.
  */
 export type Obj =

@@ -6,7 +6,7 @@
 
 // The square root, which is the instruction on every architecture, as long
 // as nothing asks for errno, which would take libm's sqrt: the runtime and
-// what jsosc writes are compiled with -fno-math-errno.
+// what jsc writes are compiled with -fno-math-errno.
 #ifndef __NO_MATH_ERRNO__
 #error "compile with -fno-math-errno: the square root is the instruction, never libm's sqrt"
 #endif

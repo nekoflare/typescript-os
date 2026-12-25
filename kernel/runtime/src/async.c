@@ -1,5 +1,5 @@
-// Async functions, the runtime's half: jsosc compiles them to coroutines
-// (compiler/src/codegen.ts, "async functions").
+// Async functions, the runtime's half: jsc compiles them to coroutines
+// (jsc/src/codegen.ts, "async functions").
 // Freestanding.
 //
 // A coroutine's frame (coro.h) is a JSOS_CELL_FRAME cell, which the

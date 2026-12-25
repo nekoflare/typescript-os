@@ -4,7 +4,7 @@
 Runs QEMU (the command after "--"), samples its threads with perf events (the
 kernel interface behind `perf kvm`), attributes guest samples to the kernel's
 symbols (--elf: kernel/bin-ARCH/jsos), and serves a web app with the results
-while the VM runs. Where it has debug information (jsosc -g; jsos.debug beside
+while the VM runs. Where it has debug information (jsc -g; jsos.debug beside
 it, which it names), symbols are shown by the names
 and places it gives them (Mixer.fill, src/aud/mixer.ts:339), and hot
 instructions by the source lines they came from.
@@ -128,7 +128,7 @@ class Symbols:
         """Names and places from the debug information, where it has them:
         it names a function by its C name, which jsnames.py reads as the
         source has it (Mixer.fill rather than js_ZMixer_002efill_Z90), and
-        jsosc -g says where it is (src/aud/mixer.ts:339). The symbol's own
+        jsc -g says where it is (src/aud/mixer.ts:339). The symbol's own
         name is kept as "sym"."""
         entries = [e for e in self.info if "addr" in e]
         try:

@@ -4,7 +4,7 @@
 // RAYS, reflected once at most, and one for a shadow, to the middle of a
 // lamp, of the few brightest lamps there.
 //
-// For speed the vectors are plain numbers. And jsosc indexes arrays directly
+// For speed the vectors are plain numbers. And jsc indexes arrays directly
 // that are parameters, or constants of the module; but it takes a parameter
 // that's only handed on for a number, and where it isn't one, the whole
 // function is slow. So the scene, which is handed on, is the module's.
@@ -130,7 +130,7 @@ function trace(
   const x1 = 4 - x0;
   const y1 = 6 - y0;
   const z1 = 8 - z0;
-  // (Numbers for sure, which jsosc keeps in registers.)
+  // (Numbers for sure, which jsc keeps in registers.)
   const low = -EDGE;
   const high = 1 - low;
   const slack = +SLACK;

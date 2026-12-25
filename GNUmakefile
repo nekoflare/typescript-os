@@ -31,7 +31,7 @@
 #                    packages/*/'s, each with its .prettierrc.json)
 #   make cases       boot each tests/cases/*.js's kernel: test-$(ARCH)/cases/
 #                    NAME.serial gets its serial output, NAME.status QEMU's exit
-#                    status (compiler/tests/run.ts compares them with the
+#                    status (tests/run.ts compares them with the
 #                    host's)
 #   make posix       boot kernel/tests/posix's kernel, which runs programs,
 #                    and what they print in test-$(ARCH)/posix/serial
@@ -40,7 +40,7 @@
 #   make perf        the scripted session without the repaint checks, and
 #                    where its time went (kernel/tools/profile.py)
 #   make hot         make perf, then kernel/hot.txt from where its session
-#                    spent its time: the functions jsosc inlines its fast paths
+#                    spent its time: the functions jsc inlines its fast paths
 #                    in throughout
 #   make install-kernel
 #                    the kernel and its libraries, installed as kernel/GNUmakefile's install
@@ -456,7 +456,7 @@ endif
 # sample the vCPUs and a web app at PROFILE_PORT, opened in the browser,
 # shows where the guest's time goes, by the kernel's functions (named, and
 # their lines found, by its debug information: kernel/GNUmakefile's
-# JSOSC_DEBUG), as it runs. Needs KVM and kernel.perf_event_paranoid <= 0.
+# JSC_DEBUG), as it runs. Needs KVM and kernel.perf_event_paranoid <= 0.
 # PROFILE_PERIOD is guest cycles a sample (1000000: ~4 kHz a busy vCPU);
 # PROFILE_BROWSER=0 opens no browser. Profiles are saved in PROFILE_DIR;
 # make profile-view PROFILE=FILE shows one again.
@@ -542,12 +542,12 @@ override QEMU_TEST = qemu-system-$(ARCH) $(QEMUFLAGS) -m $(TEST_MEMORY) $(QEMU_T
 
 # The scripted session, and beside it (make -j) the host's tests of the
 # filesystem drivers, the power graph, glass, the GPU, text, flexbox layout and the
-# network stack, then the USB core's. test.passed says it all passed, for compiler/tests/run.ts,
+# network stack, then the USB core's. test.passed says it all passed, for tests/run.ts,
 # whose one make does other things besides.
 .PHONY: test test-session test-format format
 test: test-format test-session test-fs test-ata test-pwr test-ps2 test-aero test-gpu test-drm test-font test-flex test-net test-e1000 test-loader test-sdk
 	@# After the session: kernel/tests/usbtest.mjs runs on real time (ten
-	@# times fast), which the busiest part of compiler/tests/run.ts, at the start, can
+	@# times fast), which the busiest part of tests/run.ts, at the start, can
 	@# make miss (TODO.md).
 	$(MAKE) --no-print-directory test-usb
 	touch $(T)/test.passed

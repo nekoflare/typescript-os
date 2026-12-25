@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 const here = import.meta.dirname;
 const root = path.join(here, "..");
 function load(name) {
-  for (const dir of [root, path.join(root, "../../compiler")])
+  for (const dir of [root, path.join(root, "../../jsc")])
     if (fs.existsSync(path.join(dir, "node_modules", name)))
       return createRequire(path.join(dir, "package.json"))(name);
   throw new Error(`${name} isn't installed`);

@@ -141,7 +141,7 @@ async function findFiles(
   }
 }
 
-/** What's between the words of a title. (jsosc's runtime has no \p{L}.) */
+/** What's between the words of a title. (jsc's runtime has no \p{L}.) */
 const BETWEEN = /[\s!-/:-@[-`{-~]+/;
 
 /** The program called `text` comes first, then those with words that start with it, then those with it anywhere. */

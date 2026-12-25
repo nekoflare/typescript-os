@@ -4,7 +4,7 @@
 # images Limine boots the kernels from, and boots them.
 #
 # The kernel: TypeScript --tsc--> JS --esbuild--> the kernel's modules and the
-# npm packages they import, a JS file each --jsosc--> C each, compiled as the
+# npm packages they import, a JS file each --jsc--> C each, compiled as the
 # rest of the kernel's C is (the runtime, runtime/src, and the platform
 # layer, platform/), and linked with it into an ELF Limine boots.
 #
@@ -40,7 +40,7 @@
 #
 # Needs GCC and GNU binutils, or Clang, LLD and LLVM's binary utilities
 # (TOOLCHAIN=llvm), node and `npm install` here (tsc, esbuild) and in
-# ../compiler (jsosc's parser), and what ./get-deps fetches.
+# ../jsc (its parser), and what ./get-deps fetches.
 
 # Nuke built-in rules.
 .SUFFIXES:
@@ -106,18 +106,18 @@ CPPFLAGS :=
 # User controllable linker flags. We set none by default.
 LDFLAGS :=
 
-# User controllable jsosc, which node runs from its TypeScript, and what the
+# User controllable jsc, which node runs from its TypeScript, and what the
 # C it writes depends on of it (its sources, the parser `npm install` put in
-# ../compiler/node_modules).
-JSOSC := node $(abspath ../compiler/src/main.ts)
-override JSOSC_DEPS := $(wildcard ../compiler/src/*.ts) ../compiler/package-lock.json
+# ../jsc/node_modules).
+JSC := node $(abspath ../jsc/src/main.ts)
+override JSC_DEPS := $(wildcard ../jsc/src/*.ts) ../jsc/package-lock.json
 
-# User controllable jsosc flag for debug information for the JavaScript too:
+# User controllable jsc flag for debug information for the JavaScript too:
 # the C's `#line`s are the TypeScript's, through the modules' source maps
 # (tools/modules.mjs), and each function's C name is its name in the source
-# (`Mixer.fill`, compiler/src/cbuild.ts's mangle), for kprof, objdump -S and
+# (`Mixer.fill`, jsc/src/cbuild.ts's mangle), for kprof, objdump -S and
 # llvm-symbolizer, in jsos.debug. Empty for none.
-JSOSC_DEBUG := -g
+JSC_DEBUG := -g
 
 # User controllable directory of a Windows installation's fonts: Segoe UI,
 # the modern look's font, is Microsoft's, and stays out of git. Without one
@@ -161,13 +161,16 @@ ifneq ($(BUILD_GOALS),)
     override TCH_TOOLS := $(TOOLS)
     override TCH_CROSS_HINT := use TOOLCHAIN=llvm or a cross compiler for $(ARCH) with TOOLCHAIN_PREFIX
     include gmake-toolchain-helper/init.mk
-    ifeq ($(wildcard ../compiler/node_modules/oxc-parser),)
-        $(error Please run `npm install` in ../compiler first (jsosc's parser))
+    ifeq ($(wildcard ../jsc/src/main.ts),)
+        $(error Please run `git submodule update --init` first (jsc, the compiler))
+    endif
+    ifeq ($(wildcard ../jsc/node_modules/oxc-parser),)
+        $(error Please run `npm install` in ../jsc first (its parser))
     endif
 endif
 
 # Internal C flags that should not be changed by the user. Frame pointers
-# everywhere (jsosc's code has them too): make perf's profiler walks them.
+# everywhere (jsc's code has them too): make perf's profiler walks them.
 override CFLAGS += \
     -Wall \
     -Wextra \
@@ -443,7 +446,7 @@ endif
 
 # Each kind of file depends on records of the variables it is built with,
 # named after them, which the toolchain helper remakes when they change.
-override TCH_RECORDS := $(addprefix obj-$(ARCH)/,CC CFLAGS CPPFLAGS LDFLAGS OBJ JSOSC_DEBUG $(TOOLS))
+override TCH_RECORDS := $(addprefix obj-$(ARCH)/,CC CFLAGS CPPFLAGS LDFLAGS OBJ JSC_DEBUG $(TOOLS))
 ifneq ($(BUILD_GOALS),)
     include gmake-toolchain-helper/records.mk
 endif
@@ -470,7 +473,7 @@ $(JS)/kernel/src/main.js: $(shell find src ../drivers -name '*.ts' -o -name '*.t
 	rm -rf $(JS)
 	node_modules/.bin/tsc -p . --outDir $(JS)
 
-# esbuild resolves the imports, npm packages included, for jsosc, which
+# esbuild resolves the imports, npm packages included, for jsc, which
 # sees only ES modules importing each other by relative paths
 # (tools/bundle.mjs has its options). A first bundle says what npm packages
 # are in the kernel (__JSOS_PACKAGES__, for the Packages app).
@@ -482,7 +485,7 @@ obj-$(ARCH)/packages.json: $(JS)/kernel/src/main.js tools/packages.mjs tools/bun
 # parallel, and an edit recompiles only the modules whose code changed):
 # tools/modules.mjs cuts the bundle into obj-$(ARCH)/mods/ID.js, one per
 # module (an import cycle's modules share one), and lists them in
-# obj-$(ARCH)/mods.mk; jsosc compiles each to C (`--module-id`; main is the
+# obj-$(ARCH)/mods.mk; jsc compiles each to C (`--module-id`; main is the
 # `--entry`, and DYNAMIC_MODULES, which import() can evaluate, are
 # `--dynamic`), which is compiled as any other C is (with the runtime's
 # headers: what compiled code calls is runtime/src/compiled.h) and linked
@@ -491,7 +494,7 @@ obj-$(ARCH)/packages.json: $(JS)/kernel/src/main.js tools/packages.mjs tools/bun
 # Rewritten whenever the bundle's inputs change; mods.mk only when the list
 # of modules does (and each ID.js only when its code does).
 obj-$(ARCH)/mods.mk: $(JS)/kernel/src/main.js package-lock.json obj-$(ARCH)/packages.json tools/modules.mjs tools/graph.mjs tools/drivers.mjs tools/system32.mjs tools/bundle.mjs \
-		../compiler/src/late.ts libraries.json
+		../jsc/src/late.ts libraries.json
 	mkdir -p obj-$(ARCH)/mods
 	node tools/modules.mjs obj-$(ARCH)/mods $(ARCH) obj-$(ARCH)/packages.json $(JS)
 	touch $@
@@ -500,16 +503,16 @@ obj-$(ARCH)/mods/%.js: obj-$(ARCH)/mods.mk ;
 obj-$(ARCH)/mods/%.js.map: obj-$(ARCH)/mods.mk ;
 
 # Calls to another module's functions are direct where its interface says
-# they can be (compiler/src/interface.ts): jsosc writes each module's
+# they can be (jsc/src/interface.ts): jsc writes each module's
 # interface to ID.jsi, only when it changes, and a depfile making the
 # module's C depend on the interfaces of the modules it imports, so
 # editing a function's body recompiles only its own module.
-# jsosc inlines its fast paths in loops, and throughout the functions hot.txt
+# jsc inlines its fast paths in loops, and throughout the functions hot.txt
 # names (the ones the top level's make perf's session spends its time in:
 # make hot); the rest of the code calls them, so that what runs once stays
 # small.
-obj-$(ARCH)/mods/%.c: obj-$(ARCH)/mods/%.js obj-$(ARCH)/mods/%.js.map $(JSOSC_DEPS) hot.txt GNUmakefile obj-$(ARCH)/JSOSC_DEBUG
-	$(JSOSC) --arch $(ARCH) $(JSOSC_DEBUG) --hot hot.txt --module-id $* $(if $(filter main,$*),--entry) \
+obj-$(ARCH)/mods/%.c: obj-$(ARCH)/mods/%.js obj-$(ARCH)/mods/%.js.map $(JSC_DEPS) hot.txt GNUmakefile obj-$(ARCH)/JSC_DEBUG
+	$(JSC) --arch $(ARCH) $(JSC_DEBUG) --hot hot.txt --module-id $* $(if $(filter main,$*),--entry) \
 		$(if $(filter $*,$(DYNAMIC_MODULES)),--dynamic )--interface $(@:.c=.jsi) -MF $(@:.c=.jsd) $< -o $@
 
 obj-$(ARCH)/mods/%.jsi: obj-$(ARCH)/mods/%.c ;
@@ -540,7 +543,7 @@ ifneq ($(LIBRARIES),)
 # fits a kernel compiled now, and the other way round. abi.S and exports.S
 # are only written when they change, so what's made of them stays: the
 # .stamp files say when they were last looked at.
-override ABI_DEPS := $(JSOSC_DEPS) $(wildcard runtime/src/*.h) \
+override ABI_DEPS := $(JSC_DEPS) $(wildcard runtime/src/*.h) \
     $(addprefix obj-$(ARCH)/,CC CFLAGS CPPFLAGS late.c) \
     $(foreach l,$(LIBRARIES),$(LIBRARY_IMPORTS_$(l):%=obj-$(ARCH)/mods/%.jsi))
 obj-$(ARCH)/abi.stamp: $(ABI_DEPS) tools/libraries.mjs GNUmakefile obj-$(ARCH)/mods.mk
@@ -724,7 +727,7 @@ endif
 
 # tests/GNUmakefile's goals, made by one make there, as two at once would
 # race; `make tests` is the test kernels. They're given what they're made
-# of, by their paths from there: the toolchain and its flags, jsosc, and the
+# of, by their paths from there: the toolchain and its flags, jsc, and the
 # objects made here (what every kernel has, ENTRY's, which comes first, and
 # the Image's header with it). The host's tests need none of it.
 override TEST_GOALS := $(or $(filter $(TEST_KERNEL_GOALS) $(TEST_HOST_GOALS),$(MAKECMDGOALS)),$(TEST_KERNEL_GOALS))
@@ -732,9 +735,9 @@ override TEST_KERNELS := $(filter $(TEST_KERNEL_GOALS),$(TEST_GOALS))
 .PHONY: tests $(TEST_KERNEL_GOALS) $(TEST_HOST_GOALS)
 $(TEST_KERNEL_GOALS) $(TEST_HOST_GOALS): tests
 	@:
-tests: $(if $(TEST_KERNELS),$(JSOSC_DEPS) $(ENTRY_OBJ) $(BASE_OBJ) $(if $(filter posix,$(TEST_KERNELS)),$(IMAGE_OBJ)) $(LINK_DEPS))
+tests: $(if $(TEST_KERNELS),$(JSC_DEPS) $(ENTRY_OBJ) $(BASE_OBJ) $(if $(filter posix,$(TEST_KERNELS)),$(IMAGE_OBJ)) $(LINK_DEPS))
 	$(MAKE) -C tests $(TEST_GOALS) ARCH=$(ARCH) $(if $(TEST_KERNELS),CC='$(CC)' CFLAGS='$(CFLAGS)' LDFLAGS='$(LDFLAGS)' \
-		OBJCOPY='$(OBJCOPY)' JSOSC='$(JSOSC)' JSOSC_DEPS='$(addprefix ../,$(JSOSC_DEPS))' BASE_OBJ='$(addprefix ../,$(BASE_OBJ))' \
+		OBJCOPY='$(OBJCOPY)' JSC='$(JSC)' JSC_DEPS='$(addprefix ../,$(JSC_DEPS))' BASE_OBJ='$(addprefix ../,$(BASE_OBJ))' \
 		ENTRY_OBJ='$(addprefix ../,$(ENTRY_OBJ))' IMAGE_OBJ='$(addprefix ../,$(IMAGE_OBJ))')
 
 # Remove object files and the final executables.

@@ -1,0 +1,3 @@
+[submodule "jsc"]
+	path = jsc
+	url = https://github.com/nekoflare/jsc.git

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Runs test262 (tc39's conformance suite) through jsosc and the host runtime.
+"""Runs test262 (tc39's conformance suite) through jsc and the host runtime.
 
     tests/test262.py [PATH...]          default: the directories in DEFAULT
     tests/test262.py --update-known     rewrite test262.known from this run
@@ -23,7 +23,7 @@ Test262:AsyncTestComplete; negative runtime tests need the trap
 each test ends by draining the job queue and dropping them.
 
 Skipped: noStrict/raw/module tests, tests using eval, and features or
-harness files jsosc doesn't have yet (SKIP_FEATURES, SKIP_INCLUDES).
+harness files jsc doesn't have yet (SKIP_FEATURES, SKIP_INCLUDES).
 test262.known lists the tests expected to fail, with why; the run fails
 only on a test failing that isn't listed, and reports listed ones that
 pass now.
@@ -62,7 +62,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 T262 = os.path.join(REPO, "build", "test262")
 RUNTIME = os.path.join(REPO, "build", "test262-runtime")
 LIB = os.path.join(RUNTIME, "libjsos.a")
-JSOSC = ["node", os.path.join(REPO, "compiler", "src", "main.ts")]
+JSC = ["node", os.path.join(REPO, "jsc", "src", "main.ts")]
 KNOWN = os.path.join(REPO, "tests", "test262.known")
 
 
@@ -83,7 +83,7 @@ def fetch(paths):
         git("checkout", "-q", COMMIT)
 
 
-# The C compiler (CC, by default cc), with what the runtime and jsosc's C
+# The C compiler (CC, by default cc), with what the runtime and jsc's C
 # are built with: no errno for the square root, no fused multiply-adds.
 CC = os.environ.get("CC", "cc")
 CFLAGS = ["-march=x86-64", "-fno-math-errno", "-ffp-contract=off"]
@@ -150,15 +150,15 @@ def run(path):
         js, cfile, exe = (os.path.join(d, n) for n in ("t.js", "t.c", "t"))
         with open(js, "w") as f:
             f.write("\n".join(parts))
-        c = subprocess.run([*JSOSC, "--arch", "x86_64", js, "-o", cfile], capture_output=True, text=True)
+        c = subprocess.run([*JSC, "--arch", "x86_64", js, "-o", cfile], capture_output=True, text=True)
         if m["negative"] and m["negative"][0] in ("parse", "resolution"):
-            # An early error: jsosc (oxc) must refuse it.
+            # An early error: jsc (oxc) must refuse it.
             if c.returncode != 0:
                 return rel, "PASS", ""
             return rel, "FAIL", f"expected a {m['negative'][0]} {m['negative'][1]}, but it compiled"
         if c.returncode != 0:
             err = (c.stderr.strip().splitlines() or ["?"])[0]
-            return rel, "FAIL", "jsosc: " + re.sub(r"^.*?error: ", "", err)
+            return rel, "FAIL", "jsc: " + re.sub(r"^.*?error: ", "", err)
         c = subprocess.run([CC, "-O0", *CFLAGS, "-I", os.path.join(REPO, "kernel", "runtime", "src"), cfile, LIB, "-lm", "-o", exe],
                            capture_output=True, text=True)
         if c.returncode != 0:

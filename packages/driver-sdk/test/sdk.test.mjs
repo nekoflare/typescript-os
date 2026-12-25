@@ -56,7 +56,7 @@ before(() => {
     const from = [
       sdk,
       path.join(sdk, "../../kernel"),
-      path.join(sdk, "../../compiler"),
+      path.join(sdk, "../../jsc"),
     ]
       .map((d) => path.join(d, "node_modules", name))
       .find((d) => fs.existsSync(d));

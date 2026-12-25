@@ -80,8 +80,8 @@ function Plain() {
         native {ARCH_NAME}. There is no interpreter and no JIT compiler:{" "}
         <Text style={{ color: accentText(theme) }}>tsc</Text> makes JavaScript,
         esbuild bundles it with React,{" "}
-        <Text style={{ color: accentText(theme) }}>jsosc</Text> compiles it to
-        C, and clang does the rest.
+        <Text style={{ color: accentText(theme) }}>jsc</Text> compiles it to C,
+        and clang does the rest.
       </Text>
       <Text>
         The desktop is React {reactVersion}, unmodified from npm, rendered onto

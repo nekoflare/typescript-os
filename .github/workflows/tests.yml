@@ -39,16 +39,16 @@ jobs:
       matrix:
         include:
           - name: Compiler
-            run: cd compiler && node tests/run.ts --only typecheck,cases,modules,split,sdk,sdk-scrambled,errors,runtime,asm,abi
+            run: node tests/run.ts --only typecheck,cases,modules,split,sdk,sdk-scrambled,errors,runtime,asm,abi
           - name: Compiler, aarch64
             packages: qemu-user
-            run: cd compiler && node tests/run.ts --only cases-aarch64,modules-aarch64
+            run: node tests/run.ts --only cases-aarch64,modules-aarch64
           - name: Compiler, riscv64
             packages: qemu-user
-            run: cd compiler && node tests/run.ts --only cases-riscv64
+            run: node tests/run.ts --only cases-riscv64
           - name: Compiler, loongarch64
             packages: qemu-user
-            run: cd compiler && node tests/run.ts --only cases-loongarch64
+            run: node tests/run.ts --only cases-loongarch64
           - name: Kernel's code, on the host
             packages: dosfstools
             run: make -k -j2 ROOTFS= test-format test-fs test-ata test-pwr test-ps2 test-aero test-gpu test-drm test-arc test-font test-flex test-net test-e1000 test-loader test-sdk test-dom
@@ -67,6 +67,8 @@ jobs:
             run: .github/session.sh
     steps:
       - uses: actions/checkout@v7
+        with:
+          submodules: true
 
       - name: Install the build's tools
         run: |
@@ -85,12 +87,12 @@ jobs:
           cache: npm
           cache-dependency-path: |
             kernel/package-lock.json
-            compiler/package-lock.json
+            jsc/package-lock.json
 
       - name: Install the npm packages
         run: |
           (cd kernel && npm ci)
-          (cd compiler && npm ci)
+          (cd jsc && npm ci)
 
       # As image.yml has it: Limine is the ports' package, which Jinx makes
       # (in user namespaces) where there's none.

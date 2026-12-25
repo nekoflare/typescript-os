@@ -57,7 +57,7 @@ jsval jsos_interned(jsval s);
 // if there is none: for a library's literals (library.h).
 jsval jsos_interned_shared(jsval s);
 static inline int jsos_is_interned(jsval s) { return js_as_cell(s)->flags & JSOS_CELL_INTERNED; }
-// jsosc's table of the program's literals ({count, cells...}), interned at
+// jsc's table of the program's literals ({count, cells...}), interned at
 // startup before the runtime's own strings.
 void jsos_intern_literals(const uint64_t *table);
 // For the collector, after marking: drops the strings nothing else reached.

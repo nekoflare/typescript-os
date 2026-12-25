@@ -7,10 +7,10 @@
 // try, and on every kernel.
 import fs from "node:fs";
 import path from "node:path";
-import { children, lineCol, parse } from "../../../compiler/src/ast.ts";
-import type { Node } from "../../../compiler/src/ast.ts";
-import { Locator, parseSourceMap } from "../../../compiler/src/debug.ts";
-import { Symbols } from "../../../compiler/src/scope.ts";
+import { children, lineCol, parse } from "../../../jsc/src/ast.ts";
+import type { Node } from "../../../jsc/src/ast.ts";
+import { Locator, parseSourceMap } from "../../../jsc/src/debug.ts";
+import { Symbols } from "../../../jsc/src/scope.ts";
 
 /** Globals that are ES2022's, so that a message can say whose fault it is. */
 const ECMASCRIPT = new Set(
@@ -56,7 +56,7 @@ export function unpromised(
 ): string[] {
   const source = fs.readFileSync(file, "utf8");
   const { program, errors } = parse(file, source);
-  // (jsosc says what's wrong with those.)
+  // (jsc says what's wrong with those.)
   if (errors.length > 0) return [];
   const map = parseSourceMap(fs.readFileSync(`${file}.map`, "utf8"));
   const locator = Locator.mapped(

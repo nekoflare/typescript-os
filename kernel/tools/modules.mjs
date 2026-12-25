@@ -1,4 +1,4 @@
-// Cuts the kernel into its modules, for jsosc to compile one at a time:
+// Cuts the kernel into its modules, for jsc to compile one at a time:
 //   node tools/modules.mjs OUT_DIR ARCH PACKAGES_JSON JS_DIR
 // JS_DIR is what tsc made of the repository's sources (GNUmakefile: obj-js),
 // src/'s in its kernel/src/. esbuild bundles main.js there with every module it reaches as an entry
@@ -30,7 +30,7 @@
 // needs too, or another library, is the kernel's (graph.mjs).
 //
 // A DLL's module that something outside the DLL imports is bound late
-// (compiler/src/late.ts): the last line of an importer says which of its
+// (jsc/src/late.ts): the last line of an importer says which of its
 // imports are, that of the module which of its exports they use, and the
 // kernel has these exports' variables, and a record of the module, in
 // OUT_DIR/../late.c. The kernel's first stage, which brings the root up, may
@@ -40,7 +40,7 @@
 // what x does: x's own output, or, where other modules share x's chunk
 // (whose exports are as esbuild names them), its entry point, which only
 // exports them again and is `import/ID`. What import() can evaluate, those
-// and all they import, is DYNAMIC_MODULES, which jsosc compiles with
+// and all they import, is DYNAMIC_MODULES, which jsc compiles with
 // --dynamic.
 //
 // Writes OUT_DIR/ID.js for each module (ID: its path without .js, in src/, or
@@ -57,13 +57,13 @@
 // linked again when these change.
 //
 // Each module's source map goes next to it (ID.js.map), through tsc's to
-// the TypeScript: jsosc -g reads it for the debug information's lines. Its
+// the TypeScript: jsc -g reads it for the debug information's lines. Its
 // sources are relative to the kernel's directory (its sourceRoot). The code
 // stays on its lines, but for those taken out before it, which the map is told.
 import esbuild from "esbuild";
 import fs from "fs";
 import path from "path";
-import { linksLine, programSide } from "../../compiler/src/late.ts";
+import { linksLine, programSide } from "../../jsc/src/late.ts";
 import { eagerUses, firstChain, moduleGraph } from "./graph.mjs";
 import { SYSTEM32, listedDlls } from "./system32.mjs";
 
@@ -254,7 +254,7 @@ for (const [abs, id] of ids) {
       return kw + byPath(target);
     },
   );
-  // The entry point of a CommonJS module, which jsosc has no syntax for.
+  // The entry point of a CommonJS module, which jsc has no syntax for.
   text = text.replace(
     /^export default (require_\w+\(\));$/m,
     (_, call) => `var cjs = ${call}; export { cjs as default };`,
@@ -292,7 +292,7 @@ for (const [id, [abs, text, dropped]] of texts) {
 const isLate = new Set([...links.values()].flatMap((l) => [...l.late]));
 writeIfChanged(
   path.join(outDir, "../late.c"),
-  `// By tools/modules.mjs: what the kernel has of its libraries' modules (compiler/src/late.ts).\n${programSide(
+  `// By tools/modules.mjs: what the kernel has of its libraries' modules (jsc/src/late.ts).\n${programSide(
     [...isLate].map((id) => ({
       id,
       file: `${SYSTEM32}/${libraryOf.get(id).name}.dll`,

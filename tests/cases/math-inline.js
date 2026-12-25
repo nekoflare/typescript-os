@@ -1,5 +1,5 @@
 import { print } from "jsos:intrinsics";
-// Math functions compiled inline (compiler/src/codegen/typed.rs) must agree
+// Math functions compiled inline (jsc/src/codegen/typed.rs) must agree
 // with the runtime's, and stop being inline once Math changes.
 const p = (...a) => print(a.join(" "));
 const show = (x) => (Object.is(x, -0) ? "-0" : String(x));

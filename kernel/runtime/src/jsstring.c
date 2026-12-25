@@ -260,7 +260,7 @@ jsval jsos_intern(jsval s) {
 
 void jsos_intern_freeze(void) { shared_frozen = 1; }
 
-// The compiled program's string literals ({count, cells...}, from jsosc),
+// The compiled program's string literals ({count, cells...}, from jsc),
 // interned before anything else so that property names written in the
 // program are the canonical strings, found by address.
 void jsos_intern_literals(const uint64_t *table) {

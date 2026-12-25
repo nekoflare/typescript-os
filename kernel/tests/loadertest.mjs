@@ -81,7 +81,7 @@ const u64 = (n) => {
   b.writeBigInt64LE(BigInt(n));
   return [...b];
 };
-/** A string literal's cell, as jsosc writes it. */
+/** A string literal's cell, as jsc writes it. */
 const cell = (s, wide = false) => {
   const b = Buffer.alloc(8);
   b.writeUInt16LE(wide ? 4 : 3, 0);

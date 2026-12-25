@@ -215,13 +215,13 @@ var shortpitch = 4;
 var shortpitch2 = 8;
 var shortpitch3 = 12;
 
-// Rewritten for jsosc (JSOS): the same arithmetic, with the arrays only
+// Rewritten for jsc (JSOS): the same arithmetic, with the arrays only
 // ever parameters or the module's scratch array (so they're indexed
 // directly), the constants inline, and the four bytes stored one at a time
 // instead of through a Uint32Array of the same buffer (recon_off is a
 // multiple of 4, so it's the same bytes). The passes are functions of their
 // own, each over arrays of one kind (Int16Array, then Uint8Arrays), which
-// jsosc compiles a copy of per kind; mixed, they'd take the copy that asks
+// jsc compiles a copy of per kind; mixed, they'd take the copy that asks
 // every access what kind it is.
 //
 // A block with only a DC coefficient (most of them, in flat pictures) adds

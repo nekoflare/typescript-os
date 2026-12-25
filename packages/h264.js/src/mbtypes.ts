@@ -91,7 +91,7 @@ export function setIntraType(ctx: Context, t: number): boolean {
   return true;
 }
 
-/** (Quicker than `fill` in jsosc's runtime, for so few.) */
+/** (Quicker than `fill` in jsc's runtime, for so few.) */
 function setFour(a: Int8Array, v: number): void {
   a[0] = v;
   a[1] = v;

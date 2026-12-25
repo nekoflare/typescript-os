@@ -423,7 +423,7 @@ export class HelDevice implements Device {
   }
 }
 
-/** One row of an I420 picture (BT.601's colors), in fixed point: the arrays as parameters, so jsosc indexes them directly. */
+/** One row of an I420 picture (BT.601's colors), in fixed point: the arrays as parameters, so jsc indexes them directly. */
 function yuvRow(
   src: Uint8Array,
   yRow: number,

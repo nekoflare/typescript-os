@@ -1,5 +1,5 @@
 import { print } from "jsos:intrinsics";
-// What type-hints.js was made of (its source map says so): jsosc reads the
+// What type-hints.js was made of (its source map says so): jsc reads the
 // parameters' types here, as hints of which copies of a function to make.
 // They aren't true of every call below.
 function add(px: Uint32Array, from: Uint8Array, n: number): number {

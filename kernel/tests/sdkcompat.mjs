@@ -450,7 +450,7 @@ function outside(name, files) {
   const link = (to, from) => fs.symlinkSync(path.resolve(from), to);
   link(path.join(modules, "typescript"), "node_modules/typescript");
   link(path.join(modules, "esbuild"), "node_modules/esbuild");
-  link(path.join(modules, "oxc-parser"), "../compiler/node_modules/oxc-parser");
+  link(path.join(modules, "oxc-parser"), "../jsc/node_modules/oxc-parser");
   const sdk = path.join(modules, "tsos-driver");
   fs.mkdirSync(sdk);
   const { files: its } = JSON.parse(

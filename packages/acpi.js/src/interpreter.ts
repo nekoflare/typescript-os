@@ -3193,7 +3193,7 @@ export class Interpreter {
       let r: Obj;
       if (this.loading()) {
         // A method that fails while loading fails only its call. (Only then
-        // is there a try: under jsosc, each is a setjmp.)
+        // is there a try: under jsc, each is a setjmp.)
         try {
           r = this.enter(node, this.args, at, m.argCount);
         } catch (e) {

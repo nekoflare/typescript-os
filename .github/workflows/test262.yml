@@ -1,4 +1,4 @@
-# test262, tc39's conformance suite, through jsosc and the runtime on the
+# test262, tc39's conformance suite, through jsc and the runtime on the
 # host (tests/test262.py): too much of it to run at home.
 #
 # - Checked: the directories that have to pass, but for what's listed in
@@ -13,8 +13,7 @@ on:
   push:
     branches: ["**"]
     paths:
-      - "compiler/src/**"
-      - "compiler/package-lock.json"
+      - "jsc"
       - "kernel/runtime/**"
       - "tests/test262*"
       - ".github/workflows/test262.yml"
@@ -44,8 +43,10 @@ jobs:
         part: ${{ fromJSON(github.event_name == 'push' && '[1, 2]' || '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]') }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          submodules: true
 
-      # The runtime and jsosc's C are built with LLVM's toolchain, as the image is.
+      # The runtime and jsc's C are built with LLVM's toolchain, as the image is.
       - name: Install Clang
         run: |
           wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key |
@@ -55,15 +56,15 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang-$LLVM
 
-      # node runs jsosc from its TypeScript.
+      # node runs jsc from its TypeScript.
       - uses: actions/setup-node@v7
         with:
           node-version: 26
           cache: npm
-          cache-dependency-path: compiler/package-lock.json
+          cache-dependency-path: jsc/package-lock.json
 
-      - name: Install jsosc's npm packages
-        working-directory: compiler
+      - name: Install jsc's npm packages
+        working-directory: jsc
         run: npm ci
 
       - name: Run test262

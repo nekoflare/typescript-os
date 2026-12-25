@@ -18,7 +18,7 @@
 // promise to resolve by calling a thenable's then) and queueMicrotask's
 // callbacks share one queue, as in V8, so they interleave as in node. The
 // host runs them: runMicrotasks() empties the queue (the kernel's event loop
-// calls it after each task), and jsosc's jsos_main calls
+// calls it after each task), and jsc's jsos_main calls
 // jsos_run_jobs_at_exit when the program's top level is done.
 //
 // Rejections nobody handled (HostPromiseRejectionTracker) are collected

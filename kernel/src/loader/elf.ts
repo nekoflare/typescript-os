@@ -140,7 +140,7 @@ const RELOCATIONS: Record<
   24: { size: 8, from: "S-P", signed: true }, // PC64
 };
 
-// Static string cells, as jsosc writes them (compiler/src/cbuild.ts,
+// Static string cells, as jsc writes them (jsc/src/cbuild.ts,
 // runtime/src/gc.h): kind, flags, count, then the code units.
 const CELL_HEADER = 8;
 const CELL_STR8 = 3;

@@ -208,7 +208,7 @@ function startEngine(e: Int32Array, data: Uint8Array, pos: number): void {
  * DecodeDecision (9.3.3.2.1): a bin, by the context variable `ctxIdx`.
  * Where `bits` gets below 0, 16 more go into the register: written out in
  * each of these, as a function that indexes one array and only hands on
- * another is slow in jsosc.
+ * another is slow in jsc.
  */
 function decision(
   e: Int32Array,

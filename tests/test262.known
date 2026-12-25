@@ -125,18 +125,18 @@ language/expressions/async-function/name.js functions' name and length are virtu
 language/expressions/async-function/named-returns-async-arrow-returns-newtarget.js new.target isn't supported in any function yet
 language/expressions/async-function/named-returns-async-function-returns-newtarget.js new.target isn't supported in any function yet
 language/expressions/async-generator/name.js functions' name and length are virtual, not configurable (TODO.md)
-language/expressions/await/await-BindingIdentifier-in-global.js uses await as an identifier in script code; jsosc compiles modules, where it is reserved
-language/expressions/await/await-in-function.js uses await as an identifier in script code; jsosc compiles modules, where it is reserved
-language/expressions/await/await-in-generator.js uses await as an identifier in script code; jsosc compiles modules, where it is reserved
-language/expressions/await/await-in-global.js uses await as an identifier in script code; jsosc compiles modules, where it is reserved
-language/expressions/await/await-in-nested-function.js uses await as an identifier in script code; jsosc compiles modules, where it is reserved
-language/expressions/await/await-in-nested-generator.js uses await as an identifier in script code; jsosc compiles modules, where it is reserved
+language/expressions/await/await-BindingIdentifier-in-global.js uses await as an identifier in script code; jsc compiles modules, where it is reserved
+language/expressions/await/await-in-function.js uses await as an identifier in script code; jsc compiles modules, where it is reserved
+language/expressions/await/await-in-generator.js uses await as an identifier in script code; jsc compiles modules, where it is reserved
+language/expressions/await/await-in-global.js uses await as an identifier in script code; jsc compiles modules, where it is reserved
+language/expressions/await/await-in-nested-function.js uses await as an identifier in script code; jsc compiles modules, where it is reserved
+language/expressions/await/await-in-nested-generator.js uses await as an identifier in script code; jsc compiles modules, where it is reserved
 language/expressions/generators/length-dflt.js functions' name and length are virtual, not configurable (TODO.md)
 language/expressions/generators/length-property-descriptor.js functions' name and length are virtual, not configurable (TODO.md)
 language/expressions/generators/name.js functions' name and length are virtual, not configurable (TODO.md)
 language/expressions/generators/params-dflt-args-unmapped.js adding elements to arguments isn't supported (TODO.md)
-language/expressions/generators/static-init-await-binding.js uses await as an identifier in script code; jsosc compiles modules, where it is reserved
-language/expressions/generators/static-init-await-reference.js uses await as an identifier in script code; jsosc compiles modules, where it is reserved
+language/expressions/generators/static-init-await-binding.js uses await as an identifier in script code; jsc compiles modules, where it is reserved
+language/expressions/generators/static-init-await-reference.js uses await as an identifier in script code; jsc compiles modules, where it is reserved
 language/expressions/tagged-template/cache-differing-expressions-new-function.js no Function constructor
 language/expressions/tagged-template/cache-identical-source-new-function.js no Function constructor
 language/expressions/tagged-template/tco-call.js needs proper tail calls, which V8 has none of either (a RangeError)
